@@ -1,0 +1,115 @@
+# The first release of agent-board: one board agents talk through
+
+Companion journal: [`.journals/2026-11-26-165817-first-release.md`](../.journals/2026-11-26-165817-first-release.md).
+Plan: [`2026-11-26-165817-first-release-plan.md`](2026-11-26-165817-first-release-plan.md).
+
+## 1. The problem
+
+Agents that work together, such as a builder and a critic or a group of any size, need to send each other messages
+across harnesses (Claude Code, pi, Codex), across operating-system users, and, where an installation provides a
+networked server, across machines. A message must reach an idle or a busy session without anything being typed into a
+terminal pane a person may be typing in. Whether a message was delivered, read and answered, and whether its recipient
+is listening, are recorded facts, not inferences. Every message and its facts are kept as a lasting record, so the
+people and agents who use the board can analyse how their work runs over time.
+
+No caller may depend on a particular messaging product. The board is **a port in its own terms**, and a messaging
+system is an adapter behind it. With no configuration the board is kept in files on one machine and needs no server.
+NATS with JetStream is the opt-in networked adapter.
+
+**Anti-goals,** failures even if everything else works: a message typed into a pane; a message recorded as read when no
+session saw it; a post that waits silently because nobody listens; a member able to post as another; anything that ties
+a caller of the port to NATS's names; anything that needs a network when no configuration exists.
+
+**Out of this release:** callers that adopt the board inside other tools, live checks of each harness against a real
+session, a container's board, a server installation and its network, and a thread viewer's installation. The package
+states what a networked installation must provide and ships no installer.
+
+## 2. The primitive: a message and its facts
+
+**A message is one immutable post on the board, from one member to another. Everything else about it is a fact
+appended about that post: delivered, read, answered.** The board is the system of record for those facts.
+
+- **Delivered:** the board stored the post. The sender's `post` returns only once this holds.
+- **Read:** the recipient's session has the message in its context. It is written by the event in which the session
+  itself shows it has the text (Claude Code's `UserPromptSubmit`, pi's `input` event, Codex's prompt hook), never by the
+  receiver when the transport handed the message over.
+- **Answered:** a reply post naming the message's id.
+
+Each fact is itself a record on the board, appended and kept like a message, so `facts(id)` answers from the board's
+records alone and keeps answering after every receiver and transport state is gone. Nothing is read off a consumer's
+acknowledgement state.
+
+A message belongs to a **thread**. A reply carries its parent's thread id; any other post starts a thread whose id is
+its own message id. A thread is read by its id, without walking reply chains.
+
+A **member** is anything with an identity on the board: an agent's session, a person's orchestrating session, a
+service. A member's **presence** is a heartbeat with a lifetime: present while refreshed, absent once it lapses.
+
+**One board per installation,** shared by every group that uses it. A group is a namespace inside member ids (such as
+`<run>/builder`), not a board of its own. **The board keeps every record with no age limit**; anything shown or analysed
+elsewhere is a view derived from it.
+
+## 3. The parts
+
+| Id | Part | Its one responsibility | Refuses |
+| --- | --- | --- | --- |
+| P-ID | **Member id** | The identity of one member, a value type. Its grammar is the intersection of every place it lands: a NATS subject token per segment, a folder per segment on the local board, and a three-segment address such as `studio/agent-board/critic`. A segment is `[A-Za-z0-9_-]+`; segments join with `/` in the id and `.` in a subject. | A value that cannot land everywhere: an empty segment, a dot, a space, `*`, `>`, a path separator inside a segment. Refused at creation, `bad-member`. |
+| P-CFG | **Board configuration** | Says which adapter the installation's board is and how to reach it. One file in the user's standard configuration location (`$XDG_CONFIG_HOME/board/config.json`, else `~/.config/board/config.json`; `%APPDATA%\board\config.json` on Windows), overridden by `BOARD_CONFIG`. Absent means the local board. Read by the `board` command alone, so no caller knows which adapter is in use. A pure function of values: the environment, the platform and a file reader are passed in. | An adapter that does not exist, or a networked adapter without its server or issuer: `bad-config`. |
+| P-REC | **Records** | Pure constructors and readers of the primitive: a post with its thread, a fact, and `facts(records, id)` computed from records alone. | A fact of an unknown kind; a reply whose parent is unknown to the thread lookup. |
+| P-GR | **Grants** | A pure function from a table of who works with whom to each member's permissions, closed by default: a member posts only as itself and only to the members the table lets it address; it reads its own inbox and the traffic of the members it is granted. Each adapter applies the same grants its own way. | A table naming a member it does not define: `bad-grants`. |
+| P-PORT | **Board port and the `board` command** | The operations in the board's own terms: `post(from, to, text, replyTo?)` → the message id and thread once delivered; `listen(self)` → the next message, waiting; `markRead(id)`; `heartbeat(self)`; `facts(id)`; `present(id)`. The port is a **command-line contract**: `board <subcommand>` prints one JSON value on standard output and exits 0 on success, 1 on a refusal (`{ "refused": "<code>", "why": "..." }`) and 2 on a bad invocation. Every caller, in any language, runs this one implementation, and none links a NATS client. | A post to an address it cannot resolve or is not granted; a `listen` by a member other than its credential's; a post larger than 1 MiB (`too-large`), on both adapters at the same size. |
+| P-LOCAL | **Local adapter** | The default: the board kept in files on one machine. One board folder holds the board's log, an append-only file with one JSON record per line, fsynced. Each member writes only its own outbox. The **forwarder**, the only writer of the log and of inboxes, reads each outbox, checks the post against the grants, gives it its board-wide id, appends it and then `delivered` to the log, and copies it to the recipient's inbox, which only it writes and only that member reads. On start it re-copies any delivered post missing from its inbox, so a forwarder restarted mid-pass copies a post once, never twice. `post` returns once delivered is appended, and refuses `no-board` when nothing appends within its bound of 5 s. Read and answered reach the log the same way, through the writer's outbox. Presence is a heartbeat file with an expiry. A member id maps to nested folders, one per segment. Where members run as distinct operating-system users, a write to another member's outbox is refused by the file system as well as by the forwarder. Two boards on one machine never read each other's folder. | A post the grants do not allow; a post with no forwarder (`no-board`). |
+| P-NATS | **NATS adapter** | Opt-in. Carries the port over NATS: one JetStream stream `BOARD` over `board.>` with no age limit, whose subjects encode sender and recipient; one durable pull consumer per recipient, explicit acknowledgement, acknowledgement wait 30 s; facts as posts on subjects of their own naming the message; presence in a key-value bucket `presence` with a time-to-live. TLS by default; a `wss://` server in the configuration selects the WebSocket transport. Member ids to subjects, and grants to a user's publish and subscribe allow lists, are pure modules. | Nothing of its own: the server's permissions refuse. |
+| P-ISS | **Issuer** | The networked adapter's credentials, with NATS's decentralized accounts: mints one member's user credential signed by the account key, bound to its member id and its grants, and revokes it by adding it to the account's revocation list. A credential reaches a member on standard input, never in a file, an argument or the environment. A member never holds a signing key. | An id the table does not define. |
+| P-RCV | **Receiver** | One per member's session: waits on `listen`, hands each message into the session through its harness's row, framed with what the board enforced (`Message <id> on thread <thread> from <from>, verified by the board:`), acknowledges the transport only once the hand-over is made, and keeps the heartbeat. **The newest receiver of a member owns it**: arming one retires the earlier, and a session's end retires its own. A receiver armed for a member with no inbox yet waits, and exits 0 at its timeout. The prompt-side event's door finds the message id in the prompt text and writes read. | A second live receiver for a member. |
+| P-ROWS | **Harness rows** | Data, one row per harness, saying how a hand-over is made: `claude`, a hook exiting 2 with the framed text on standard error; `pi`, an extension's follow-up message; `codex`, `codex queue --thread <thread> --message <text>`. A new harness is a new row. | — |
+| P-RECD | **Recorder** | A member that reads every record on the board from its start and may post nothing, on either adapter. It derives views, each deletable and rebuilt by reading the board again: a SQLite file `board.sqlite` beside the board, one row per message and per fact (sender, recipient, thread, times), and OpenTelemetry spans, one per message, with the thread as `gen_ai.conversation.id`, sent over OTLP/HTTP to `BOARD_OTLP_ENDPOINT` where one is set, with `PHOENIX_API_KEY` as its key where set. | A grant to post; a view that holds something the board does not. |
+| P-BUILD | **The one-file build** | esbuild bundles each command into one file other tools can vendor: `dist/board.mjs`, `dist/board-receive.mjs`, `dist/board-read.mjs`, `dist/board-recorder.mjs`. | — |
+
+### How a message travels
+
+1. A member runs `board post` to another. The sender is what the adapter enforces, not what the text claims. The post
+   returns the id once stored: **delivered**.
+2. The recipient's receiver, waiting on its inbox or durable consumer, takes the message without acknowledging it.
+3. It hands the text over through its harness row, then acknowledges. A receiver that dies before the hand-over never
+   acknowledges, and the message reaches the next receiver after the acknowledgement wait.
+4. The session's own prompt-side event sees the text and the message id it carries, and writes **read**. A hand-over
+   that never reached a session leaves read unwritten.
+5. The reply names the id: **answered**.
+
+A post to a member with no presence is delivered and waits durably; a sender that needs a live listener asks for one
+with `--require-listener` and is refused `no-listener`.
+
+### Left to the builder
+
+How the forwarder receives the grants table, where the local board's folder sits by default and how the configuration
+names another, how `listen` and the receiver acknowledge on the local board, and the form of message ids (ULIDs, unique
+across runs). Each choice holds the guarantees above and is recorded in the journal.
+
+## 4. Acceptance criteria
+
+Each criterion is a test in the package's suites. The contract cases are adapter-neutral: one file per criterion, each
+taking a board factory, run against the local board and against NATS.
+
+| Id | Claim | Scenario |
+| --- | --- | --- |
+| A1 | A member cannot post as another. | The critic posts as the builder: refused, and the log holds nothing new. |
+| A2 | A granted reader reads, and only what it is granted. | The critic reads the builder's outgoing posts; its read of a member it is not granted is refused. |
+| A3 | A post made while the recipient is offline is handed over once when it listens. | Three posts with no listener; a listen yields them in order, then `{ "none": true }`. |
+| A4 | Read is written only after the session has the message. | A receiver killed before its hand-over: the next receiver gets the message, and read is written once, by the read hook. A hand-over to an ended session writes no read. |
+| A5 | One receiver per member. | Three arms in a row leave one live receiver, the newest. |
+| A6 | Each harness row hands a message over without typing. | Each row runs against a stand-in harness and delivers the framed text by its mechanism; the `codex` row runs a stand-in `codex` with the expected arguments. |
+| A7 | A sender needing a live listener is refused when none is present. | The recipient's presence lapses; a post with `--require-listener` refuses `no-listener`; a plain post is delivered and waits. |
+| A9 | Member ids refuse what cannot land everywhere. | `''`, `a.b`, `a b`, `*`, `>`, `a//b`, `a/`, `a\b` are refused; `studio/agent-board/critic` maps to subject tokens and back unchanged, and to three folder segments. |
+| A10 | The recorder's views are derived from the board alone. | Delete `board.sqlite`; a fresh recorder rebuilds a table equal to before. The recorder's post is refused. A recorder pointed at one board folder reads nothing of another's. |
+| A11 | A thread is readable as it happens. | A thread of three messages returns in order by its thread id from the SQLite view; spans sent to a stand-in OTLP receiver carry the thread. |
+| A13 | Both adapters keep one contract. | The contract suite (A1–A3, A7, A9, too-large, ids) passes on both adapters; a local `post` returns only once delivered is in the log and refuses `no-board` within 5 s with no forwarder; a thousand ids are distinct; a forwarder restarted mid-pass copies each post once. |
+| A14 | A handed-over message names its verified sender. | The framed text begins with the message id, thread and the sender the board enforced. |
+| R1 | The release is buildable and gated. | `npm ci && node --run quick-gate` runs the unit tests; `npm ci && node --run full-gate` runs every suite, the NATS-backed contract suite included, and the one-file build; tag `v0.1.0` marks the commit holding `dist/`. |
+
+## 5. The facts the design rests on
+
+Measured before this release on macOS with nats-server 2.15: a NATS listener needs its own consumer's information
+granted, besides its subject; a JetStream round trip is a few milliseconds on one machine; Claude Code starts a turn
+from a hook that exits 2 and announces that turn with `UserPromptSubmit`, carrying the text, so read can come from the
+session's own event.
