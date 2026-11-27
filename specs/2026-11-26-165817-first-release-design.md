@@ -78,7 +78,8 @@ Tools that vendor the build call these forms, so they are the port's interface:
 | `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }` |
 | `board facts <msg>` | `{ "delivered"?, "read"?, "answered"? }` |
 | `board present <id>` | `{ "present": true\|false }` |
-| `board forward [--watch <ms>]` (local board only) | one line per pass |
+| `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent that `--as` is granted to read |
+| `board forward [--watch <ms>]` (local board only) | `{ "forwarding": "<board folder>" }` first, then one line per pass |
 
 A bad invocation prints `{ "refused": "bad-invocation", "why" }` and exits 2, so every outcome is one JSON value.
 
@@ -96,11 +97,23 @@ A bad invocation prints `{ "refused": "bad-invocation", "why" }` and exits 2, so
 A post to a member with no presence is delivered and waits durably; a sender that needs a live listener asks for one
 with `--require-listener` and is refused `no-listener`.
 
-### Left to the builder
+### The local board's shape
 
-How the forwarder receives the grants table, where the local board's folder sits by default and how the configuration
-names another, how `listen` and the receiver acknowledge on the local board, and the form of message ids (ULIDs, unique
-across runs). Each choice holds the guarantees above and is recorded in the journal.
+- **A message's identity is the sender's id for it.** `board post` gives each post a ULID and writes it to its outbox
+  under that id; the forwarder appends a post whose id the log does not yet hold and skips one it does. A forwarder
+  restarted mid-pass, or an outbox file seen twice, therefore never appends or copies a post twice.
+- **Each member's own folder** holds its outbox and its own state (what it has acknowledged, its heartbeat); only the
+  member writes it. The folders the board adds beside a member's segments carry a name a segment cannot have, so no
+  member id collides with them. Inboxes and refusals are the forwarder's, one per member, which only it writes.
+- **Grants reach the forwarder as tables in the board folder's `grants` folder,** written by whoever runs the
+  forwarder; the forwarder reads every table there at each pass and applies their union, closed by default. A member
+  never writes a table.
+- **A post the forwarder refuses** is answered in the poster's refusals folder, so `post` returns the refusal (exit 1)
+  rather than waiting out its bound.
+- **Read and answered** reach the log as records through the writer's outbox. The forwarder appends read once, and
+  only from the message's recipient.
+- **The log is readable by the board's members,** since it is the shared record; the command enforces read grants on
+  the local board, and the server enforces them on NATS.
 
 ## 4. Acceptance criteria
 
