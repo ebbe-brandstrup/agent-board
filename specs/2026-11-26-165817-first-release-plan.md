@@ -8,6 +8,14 @@ holds the parts by id and section 4 the criteria; this plan restates neither. Ea
 
 **Journal:** [`.journals/2026-11-26-165817-first-release.md`](../.journals/2026-11-26-165817-first-release.md).
 
+## Implementation handoff
+
+- **Journal:** `.journals/2026-11-26-165817-first-release.md`
+- **Branch:** `implement/first-release`
+- **Merges into:** `main`, left at `96c85255ed5afa7d35275da0e9c61b39c99551dd`.
+- **Baseline:** `f229f2e`.
+- **Batches:** B1 = T1–T3, B2 = T4, B3 = T5, B4 = T6, B5 = T7, then T8 by the orchestrator.
+
 **Stack:** Node 24 ESM with no build step for the source, `node --test`, `node:sqlite`, nats.js v3
 (`@nats-io/transport-node`, `@nats-io/jetstream`, `@nats-io/kv`, `@nats-io/nkeys`, `@nats-io/jwt`), the OpenTelemetry
 OTLP/HTTP trace exporter, and esbuild for the one-file build.
@@ -25,15 +33,15 @@ OTLP/HTTP trace exporter, and esbuild for the one-file build.
 
 ## Tasks
 
-| Task | Delivers | Parts | Criteria |
-| --- | --- | --- | --- |
-| T1 | The package's skeleton: `package.json` (`@ebbe-brandstrup/agent-board`, `bin: { board: bin/board.mjs }`, MIT, Node ≥ 24), `LICENSE`, `README.md`, a CI workflow running the quick gate, and `board --help` listing the six subcommands. | — | R1 |
-| T2 | Member id and the board configuration. | P-ID, P-CFG | A9 |
-| T3 | Records and grants, pure functions only. | P-REC, P-GR | A1 and A2 at the core |
-| T4 | The local board, the `board` command and the contract suite, run on the local adapter. | P-PORT, P-LOCAL | A1, A2, A3, A7, A9, A13 |
-| T5 | The receiver, its harness rows and read from the session's event. | P-RCV, P-ROWS | A4, A5, A6, A14 |
-| T6 | The NATS adapter and the issuer; the contract suite on both adapters. | P-NATS, P-ISS | A1, A2, A3, A7, A13 on NATS |
-| T7 | The recorder and the one-file build; tag `v0.1.0` on the commit holding `dist/`. | P-RECD, P-BUILD | A10, A11, R1 |
-| T8 | The record: `EFFORTS.md`, `CHART.md`, `PROTOTYPING.md`, the journal's closing entry, the roadmap entry removed, this design and plan moved to `specs/done/`. | — | — |
+| Done | Task | Delivers | Parts | Criteria |
+| --- | --- | --- | --- | --- |
+| [ ] | T1 | The package's skeleton: `package.json` (`@ebbe-brandstrup/agent-board`, `bin: { board: bin/board.mjs }`, MIT, Node ≥ 24), `LICENSE`, `README.md`, a CI workflow running the quick gate, and `board --help` listing the six subcommands. | — | R1 |
+| [ ] | T2 | Member id and the board configuration. | P-ID, P-CFG | A9 |
+| [ ] | T3 | Records and grants, pure functions only. | P-REC, P-GR | A1 and A2 at the core |
+| [ ] | T4 | The local board, the `board` command and the contract suite, run on the local adapter. | P-PORT, P-LOCAL | A1, A2, A3, A7, A9, A13 |
+| [ ] | T5 | The receiver, its harness rows and read from the session's event. | P-RCV, P-ROWS | A4, A5, A6, A14 |
+| [ ] | T6 | The NATS adapter and the issuer; the contract suite on both adapters. | P-NATS, P-ISS | A1, A2, A3, A7, A13 on NATS |
+| [ ] | T7 | The recorder and the one-file build; tag `v0.1.0` on the commit holding `dist/`. | P-RECD, P-BUILD | A10, A11, R1 |
+| [ ] | T8 | The record: `EFFORTS.md`, `CHART.md`, `PROTOTYPING.md`, the journal's closing entry, the roadmap entry removed, this design and plan moved to `specs/done/`. | — | — |
 
 Once T7's tag exists, the consumers that vendor the build are told its tag, its commit and where `dist/` is.
