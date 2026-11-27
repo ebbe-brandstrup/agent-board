@@ -1,0 +1,144 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readConfig } from '../src/config.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
+
+const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
+
+function noFile(path) {
+  throw Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), { code: 'ENOENT' });
+}
+
+/** A file reader over a fixed set of files, recording the paths asked for. */
+function filesReader(files) {
+  const asked = [];
+  const readFile = (path) => {
+    asked.push(path);
+    return path in files ? files[path] : noFile(path);
+  };
+  return { readFile, asked };
+}
+
+const posixHome = '/home/member';
+const posix = (overrides = {}) => ({ env: {}, platform: 'linux', homedir: posixHome, ...overrides });
+
+test('with no configuration file the board is the local board in the default state folder', () => {
+  const { readFile, asked } = filesReader({});
+  assert.deepEqual(readConfig(posix({ readFile })), { adapter: 'local', folder: '/home/member/.local/state/board' });
+  assert.deepEqual(asked, ['/home/member/.config/board/config.json']);
+});
+
+test('the XDG variables move both the configuration file and the default folder', () => {
+  const { readFile, asked } = filesReader({});
+  const env = { XDG_CONFIG_HOME: '/xdg/config', XDG_STATE_HOME: '/xdg/state' };
+  assert.deepEqual(readConfig(posix({ env, readFile })), { adapter: 'local', folder: '/xdg/state/board' });
+  assert.deepEqual(asked, ['/xdg/config/board/config.json']);
+});
+
+for (const env of [
+  { XDG_CONFIG_HOME: '', XDG_STATE_HOME: 'relative/state' },
+  { XDG_CONFIG_HOME: 'relative/config', XDG_STATE_HOME: '' },
+]) {
+  test(`empty or relative XDG variables are ignored, as the XDG specification says: ${JSON.stringify(env)}`, () => {
+    const { readFile, asked } = filesReader({});
+    assert.deepEqual(readConfig(posix({ env, readFile })), { adapter: 'local', folder: '/home/member/.local/state/board' });
+    assert.deepEqual(asked, ['/home/member/.config/board/config.json']);
+  });
+}
+
+test('BOARD_CONFIG names the configuration file in place of the standard location', () => {
+  const { readFile, asked } = filesReader({
+    '/elsewhere/board.json': JSON.stringify({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'https://issuer.example' }),
+  });
+  const env = { BOARD_CONFIG: '/elsewhere/board.json', XDG_CONFIG_HOME: '/xdg/config' };
+  assert.deepEqual(readConfig(posix({ env, readFile })), {
+    adapter: 'nats',
+    server: 'tls://board.example:4222',
+    issuer: 'https://issuer.example',
+  });
+  assert.deepEqual(asked, ['/elsewhere/board.json']);
+});
+
+test('a BOARD_CONFIG naming no file is refused as bad-config, so a mistyped override never picks another board', () => {
+  const { readFile } = filesReader({});
+  const env = { BOARD_CONFIG: '/elsewhere/missing.json' };
+  assert.throws(() => readConfig(posix({ env, readFile })), refusedAs('bad-config'));
+});
+
+test('the configuration is frozen', () => {
+  const { readFile } = filesReader({});
+  assert.ok(Object.isFrozen(readConfig(posix({ readFile }))));
+});
+
+const withFile = (content) => {
+  if (typeof content !== 'string') content = JSON.stringify(content);
+  const { readFile } = filesReader({ '/c/config.json': content });
+  return posix({ env: { BOARD_CONFIG: '/c/config.json' }, readFile });
+};
+
+test('a folder field names the local board folder', () => {
+  assert.deepEqual(readConfig(withFile({ adapter: 'local', folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board' });
+});
+
+test('a configuration with no adapter is the local board', () => {
+  assert.deepEqual(readConfig(withFile({ folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board' });
+});
+
+test('a nats configuration keeps its certificate authority', () => {
+  const nats = { adapter: 'nats', server: 'wss://board.example', issuer: 'https://issuer.example', ca: '/etc/board/ca.pem' };
+  assert.deepEqual(readConfig(withFile(nats)), nats);
+});
+
+const refusals = {
+  'an unknown adapter': { adapter: 'kafka' },
+  'nats without an issuer': { adapter: 'nats', server: 'tls://board.example:4222' },
+  'nats without a server': { adapter: 'nats', issuer: 'https://issuer.example' },
+  'nats with an empty server': { adapter: 'nats', server: '', issuer: 'https://issuer.example' },
+  'an unknown key': { adapter: 'local', colour: 'blue' },
+  'a key of the other adapter': { adapter: 'local', server: 'tls://board.example:4222' },
+  'a relative folder': { adapter: 'local', folder: 'board' },
+  'a folder that is not text': { adapter: 'local', folder: 7 },
+  'an adapter that is not text': { adapter: ['local'] },
+  'the adapter "constructor"': { adapter: 'constructor' },
+  'a configuration of 7': 7,
+  'a configuration of true': true,
+  'a file that is not JSON': '{ adapter: local',
+};
+
+for (const [name, content] of Object.entries(refusals)) {
+  test(`${name} is refused as bad-config`, () => {
+    assert.throws(() => readConfig(withFile(content)), refusedAs('bad-config'));
+  });
+}
+
+test('a configuration file that exists but cannot be read is refused as bad-config', () => {
+  const readFile = () => { throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }); };
+  assert.throws(() => readConfig(posix({ readFile })), refusedAs('bad-config'));
+});
+
+const windows = (overrides) => ({ env: {}, platform: 'win32', homedir: 'C:\\Home\\m', ...overrides });
+
+test('on Windows the configuration is under APPDATA and the default folder under LOCALAPPDATA', () => {
+  const { readFile, asked } = filesReader({});
+  const env = { APPDATA: 'D:\\Roaming', LOCALAPPDATA: 'E:\\Local' };
+  assert.deepEqual(readConfig(windows({ env, readFile })), { adapter: 'local', folder: 'E:\\Local\\board' });
+  assert.deepEqual(asked, ['D:\\Roaming\\board\\config.json']);
+});
+
+for (const env of [{}, { APPDATA: '', LOCALAPPDATA: 'Local' }, { APPDATA: 'Roaming', LOCALAPPDATA: '' }]) {
+  test(`on Windows an unset, empty or relative APPDATA or LOCALAPPDATA falls back under the home folder: ${JSON.stringify(env)}`, () => {
+    const { readFile, asked } = filesReader({});
+    assert.deepEqual(readConfig(windows({ env, readFile })), { adapter: 'local', folder: 'C:\\Home\\m\\AppData\\Local\\board' });
+    assert.deepEqual(asked, ['C:\\Home\\m\\AppData\\Roaming\\board\\config.json']);
+  });
+}
+
+test('on Windows a folder field must be a Windows absolute path', () => {
+  const env = { BOARD_CONFIG: 'C:\\c.json' };
+  const absolute = filesReader({ 'C:\\c.json': JSON.stringify({ folder: 'D:\\board' }) });
+  assert.deepEqual(readConfig(windows({ env, readFile: absolute.readFile })), { adapter: 'local', folder: 'D:\\board' });
+  for (const folder of ['board', '/board']) {
+    const relative = filesReader({ 'C:\\c.json': JSON.stringify({ folder }) });
+    assert.throws(() => readConfig(windows({ env, readFile: relative.readFile })), refusedAs('bad-config'), folder);
+  }
+});

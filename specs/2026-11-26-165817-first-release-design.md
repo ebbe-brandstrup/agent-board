@@ -54,7 +54,7 @@ elsewhere is a view derived from it.
 | Id | Part | Its one responsibility | Refuses |
 | --- | --- | --- | --- |
 | P-ID | **Member id** | The identity of one member, a value type. Its grammar is the intersection of every place it lands: a NATS subject token per segment, a folder per segment on the local board, and a three-segment address such as `studio/agent-board/critic`. A segment is `[A-Za-z0-9_-]+`; segments join with `/` in the id and `.` in a subject. | A value that cannot land everywhere: an empty segment, a dot, a space, `*`, `>`, a path separator inside a segment. Refused at creation, `bad-member`. |
-| P-CFG | **Board configuration** | Says which adapter the installation's board is and how to reach it. One file in the user's standard configuration location (`$XDG_CONFIG_HOME/board/config.json`, else `~/.config/board/config.json`; `%APPDATA%\board\config.json` on Windows), overridden by `BOARD_CONFIG`. Absent means the local board. Read by the `board` command alone, so no caller knows which adapter is in use. A pure function of values: the environment, the platform and a file reader are passed in. | An adapter that does not exist, or a networked adapter without its server or issuer: `bad-config`. |
+| P-CFG | **Board configuration** | Says which adapter the installation's board is and how to reach it. One file in the user's standard configuration location (`$XDG_CONFIG_HOME/board/config.json`, else `~/.config/board/config.json`; `%APPDATA%\board\config.json` on Windows), overridden by `BOARD_CONFIG`. No file at the standard location means the local board; a `BOARD_CONFIG` naming no file is refused, so a mistyped override never picks another board. Read by the `board` command alone, so no caller knows which adapter is in use. A pure function of values: the environment, the platform and a file reader are passed in. | An adapter that does not exist, or a networked adapter without its server or issuer: `bad-config`. |
 | P-REC | **Records** | Pure constructors and readers of the primitive: a post with its thread, a fact, and `facts(records, id)` computed from records alone. | A fact of an unknown kind; a reply whose parent is unknown to the thread lookup. |
 | P-GR | **Grants** | A pure function from a table of who works with whom to each member's permissions, closed by default: a member posts only as itself and only to the members the table lets it address; it reads its own inbox and the traffic of the members it is granted. Each adapter applies the same grants its own way. | A table naming a member it does not define: `bad-grants`. |
 | P-PORT | **Board port and the `board` command** | The operations in the board's own terms: `post(from, to, text, replyTo?)` → the message id and thread once delivered; `listen(self)` → the next message, waiting; `markRead(id)`; `heartbeat(self)`; `facts(id)`; `present(id)`. The port is a **command-line contract**: `board <subcommand>` prints one JSON value on standard output and exits 0 on success, 1 on a refusal (`{ "refused": "<code>", "why": "..." }`) and 2 on a bad invocation. Every caller, in any language, runs this one implementation, and none links a NATS client. | A post to an address it cannot resolve or is not granted; a `listen` by a member other than its credential's; a post larger than 1 MiB (`too-large`), on both adapters at the same size. |
@@ -65,6 +65,22 @@ elsewhere is a view derived from it.
 | P-ROWS | **Harness rows** | Data, one row per harness, saying how a hand-over is made: `claude`, a hook exiting 2 with the framed text on standard error; `pi`, an extension's follow-up message; `codex`, `codex queue --thread <thread> --message <text>`. A new harness is a new row. | — |
 | P-RECD | **Recorder** | A member that reads every record on the board from its start and may post nothing, on either adapter. It derives views, each deletable and rebuilt by reading the board again: a SQLite file `board.sqlite` beside the board, one row per message and per fact (sender, recipient, thread, times), and OpenTelemetry spans, one per message, with the thread as `gen_ai.conversation.id`, sent over OTLP/HTTP to `BOARD_OTLP_ENDPOINT` where one is set, with `PHOENIX_API_KEY` as its key where set. | A grant to post; a view that holds something the board does not. |
 | P-BUILD | **The one-file build** | esbuild bundles each command into one file other tools can vendor: `dist/board.mjs`, `dist/board-receive.mjs`, `dist/board-read.mjs`, `dist/board-recorder.mjs`. | — |
+
+### The command's forms
+
+Tools that vendor the build call these forms, so they are the port's interface:
+
+| Form | Prints |
+| --- | --- |
+| `board post --from <id> --to <id> [--reply-to <msg>] [--require-listener] <text>` (`-` reads the text from standard input) | `{ "id", "thread" }` |
+| `board listen --as <id> [--timeout <ms>]` | `{ "id", "from", "thread", "text" }`, or `{ "none": true }` |
+| `board read <msg> --as <id>` | `{ "read": "<msg>" }` |
+| `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }` |
+| `board facts <msg>` | `{ "delivered"?, "read"?, "answered"? }` |
+| `board present <id>` | `{ "present": true\|false }` |
+| `board forward [--watch <ms>]` (local board only) | one line per pass |
+
+A bad invocation prints `{ "refused": "bad-invocation", "why" }` and exits 2, so every outcome is one JSON value.
 
 ### How a message travels
 
