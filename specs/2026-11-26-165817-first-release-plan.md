@@ -14,7 +14,9 @@ holds the parts by id and section 4 the criteria; this plan restates neither. Ea
 - **Branch:** `implement/first-release`
 - **Merges into:** `main`, left at `96c85255ed5afa7d35275da0e9c61b39c99551dd`.
 - **Baseline:** `f229f2e`.
-- **Batches:** B1 = T1–T3, B2 = T4, B3 = T5, B4 = T6, B5 = T7, then T8 by the orchestrator.
+- **Batches:** B1 = T1–T3, B2 = T4, B3 = T5, B4 = the one-file build of the local board and the receiver (T7's
+  build half, an untagged preview for the owner to try), B5 = T6, B6 = the rest of T7 and the tag, then T8 by the
+  orchestrator.
 
 **Stack:** Node 24 ESM with no build step for the source, `node --test`, `node:sqlite`, nats.js v3
 (`@nats-io/transport-node`, `@nats-io/jetstream`, `@nats-io/kv`, `@nats-io/nkeys`, `@nats-io/jwt`), the OpenTelemetry

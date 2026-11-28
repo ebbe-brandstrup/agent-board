@@ -81,7 +81,10 @@ Tools that vendor the build call these forms, so they are the port's interface:
 | `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent that `--as` is granted to read |
 | `board forward [--watch <ms>]` (local board only) | `{ "forwarding": "<board folder>" }` first, then one line per pass |
 
-A bad invocation prints `{ "refused": "bad-invocation", "why" }` and exits 2, so every outcome is one JSON value.
+A bad invocation prints `{ "refused": "bad-invocation", "why" }` and exits 2, so every outcome is one JSON value. A failure that is not a
+refusal, such as a board folder that cannot be written, prints `{ "refused": "board-failed", "why" }` and exits 1. A
+`no-board` refusal after a post was queued carries the post's `id`: the post stays queued and is delivered once a
+forwarder catches up.
 
 ### How a message travels
 
@@ -99,15 +102,22 @@ with `--require-listener` and is refused `no-listener`.
 
 ### The local board's shape
 
-- **A message's identity is the sender's id for it.** `board post` gives each post a ULID and writes it to its outbox
-  under that id; the forwarder appends a post whose id the log does not yet hold and skips one it does. A forwarder
-  restarted mid-pass, or an outbox file seen twice, therefore never appends or copies a post twice.
+- **Every record's identity is given, never assigned by whoever writes it.** A post's id is the ULID its sender gives
+  it; a fact's id is the message's id and the fact's kind, so a message has one delivered, one read and one answered
+  whoever records them and however often. The log is read as a set of records keyed by id, the first occurrence
+  winning, and an inbox copy is named by its post's id. A post is decided once its delivered fact is in the log; a
+  forwarder that finds a post without one appends it. A record appended twice, by a restart, a torn write or two
+  forwarders at once, therefore changes nothing a reader sees, and a request whose outcome is already in the log is
+  settled by that outcome.
 - **Each member's own folder** holds its outbox and its own state (what it has acknowledged, its heartbeat); only the
   member writes it. The folders the board adds beside a member's segments carry a name a segment cannot have, so no
   member id collides with them. Inboxes and refusals are the forwarder's, one per member, which only it writes.
 - **Grants reach the forwarder as tables in the board folder's `grants` folder,** written by whoever runs the
   forwarder; the forwarder reads every table there at each pass and applies their union, closed by default. A member
   never writes a table.
+- **Where members run as distinct operating-system users,** a member's entry in a grants table names its user
+  (`"user"`), and the forwarder accepts an outbox's requests only when that user owns the outbox, so a member cannot
+  make another's outbox first and speak through it. An entry with no user is taken on the grants alone.
 - **A post the forwarder refuses** is answered in the poster's refusals folder, so `post` returns the refusal (exit 1)
   rather than waiting out its bound.
 - **Read and answered** reach the log as records through the writer's outbox. The forwarder appends read once, and
