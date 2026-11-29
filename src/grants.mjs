@@ -5,10 +5,11 @@ import { shaped } from './shape.mjs';
 const TABLE = { members: 'object' };
 /** The grant lists a member entry may carry, and the permission each one becomes. */
 const GRANT_LISTS = { address: 'mayAddress', read: 'mayRead' };
-const ENTRY = Object.fromEntries(Object.keys(GRANT_LISTS).map((list) => [list, 'list?']));
+const ENTRY = { ...Object.fromEntries(Object.keys(GRANT_LISTS).map((list) => [list, 'list?'])), user: 'text?' };
 
 /**
- * @typedef {{ mayAddress: Set<string>, mayRead: Set<string> }} Permissions member ids as text
+ * @typedef {{ mayAddress: Set<string>, mayRead: Set<string>, user?: string }} Permissions member
+ *   ids as text, and the operating-system user the member runs as where its entry names one
  * @typedef {Map<string, Permissions>} Grants keyed by each defined member id's text
  */
 
@@ -16,13 +17,13 @@ const ENTRY = Object.fromEntries(Object.keys(GRANT_LISTS).map((list) => [list, '
  * Turns a table of who works with whom into each member's permissions, closed by default: a member
  * may address and read only whom its entry lists.
  *
- * The table is `{ "members": { "<member id>": { "address": ["<id>", …], "read": ["<id>", …] } } }`;
- * an entry may leave out either list.
+ * The table is `{ "members": { "<member id>": { "address": ["<id>", …], "read": ["<id>", …], "user": "<name>" } } }`;
+ * an entry may leave out either list, and `user`, the operating-system user the member runs as.
  *
  * @param {unknown} table
  * @returns {Grants}
  * @throws {BoardRefusal} `bad-grants` for a table of any other shape, an id that is not a member id,
- *   or a grant naming a member the table does not define
+ *   a `user` that is not non-empty text, or a grant naming a member the table does not define
  */
 export function grantsFrom(table) {
   const { members } = shaped(table, TABLE, { code: 'bad-grants', what: 'a grants table' });
@@ -58,6 +59,28 @@ export function mayRead(grants, reader, whose) {
   return target.equals(reader) || permissions.mayRead.has(target.toString());
 }
 
+/**
+ * The rule for who may make a request of the board at all: a member the grants define.
+ *
+ * @param {Grants} grants
+ * @param {MemberId} member
+ * @throws {BoardRefusal} `not-granted` for a member the grants do not define; `bad-member` for an
+ *   argument that is not a `MemberId`
+ */
+export function refuseUnlessDefined(grants, member) {
+  if (permissionsOfMember(grants, member) === undefined) throw new BoardRefusal('not-granted', `${member} is not a member the grants define`);
+}
+
+/**
+ * @param {Grants} grants
+ * @param {MemberId} member
+ * @returns {string | undefined} the operating-system user the member's entry names, if any
+ * @throws {BoardRefusal} `bad-member` for an argument that is not a `MemberId`
+ */
+export function userOf(grants, member) {
+  return permissionsOfMember(grants, member)?.user;
+}
+
 function permissionsOfMember(grants, member) {
   return grants.get(requireMemberId(member).toString());
 }
@@ -65,7 +88,7 @@ function permissionsOfMember(grants, member) {
 function permissionsFromEntry(id, entry, defined) {
   const lists = shaped(entry, ENTRY, { code: 'bad-grants', what: `the grants of ${id}` });
   const permissions = Object.entries(GRANT_LISTS).map(([list, permission]) => [permission, grantedSet(id, list, lists[list] ?? [], defined)]);
-  return Object.fromEntries(permissions);
+  return Object.fromEntries(lists.user === undefined ? permissions : [...permissions, ['user', lists.user]]);
 }
 
 function grantedSet(id, list, granted, defined) {
@@ -83,4 +106,34 @@ function parsedMemberText(text) {
   } catch (error) {
     throw new BoardRefusal('bad-grants', `the grants table names an invalid member id: ${error.message}`);
   }
+}
+
+/**
+ * The grants of several tables taken together: a member defined in more than one table has every
+ * permission each of them gives it, and a table may grant a member another table defines.
+ *
+ * @param {unknown[]} tables each of the shape `grantsFrom` takes
+ * @returns {Grants} with no tables, grants that let no one do anything
+ * @throws {BoardRefusal} `bad-grants` for a table `grantsFrom` would refuse, judged against the union,
+ *   or tables naming one member two different users
+ */
+export function grantsFromTables(tables) {
+  const merged = new Map();
+  for (const table of tables) {
+    const { members } = shaped(table, TABLE, { code: 'bad-grants', what: 'a grants table' });
+    for (const [id, entry] of Object.entries(members)) merged.set(id, unitedEntry(id, merged.get(id), shaped(entry, ENTRY, { code: 'bad-grants', what: `the grants of ${id}` })));
+  }
+  return grantsFrom({ members: Object.fromEntries(merged) });
+}
+
+function unitedEntry(id, earlier = {}, later) {
+  const lists = Object.keys(GRANT_LISTS).map((list) => [list, [...new Set([...(earlier[list] ?? []), ...(later[list] ?? [])])]]);
+  return Object.fromEntries([...lists, ['user', unitedUser(id, earlier.user, later.user)]]);
+}
+
+function unitedUser(id, earlier, later) {
+  if (earlier !== undefined && later !== undefined && earlier !== later) {
+    throw new BoardRefusal('bad-grants', `the grants tables name ${id} the user ${JSON.stringify(earlier)} and the user ${JSON.stringify(later)}`);
+  }
+  return earlier ?? later;
 }

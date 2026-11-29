@@ -1,0 +1,81 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { formOf, argumentsFor } from '../src/forms.mjs';
+import { BoardId } from '../src/ids.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
+
+const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
+const post = formOf('--from <id> --to <id> [--reply-to <msg>] [--require-listener] <text>');
+const read = formOf('<msg> --as <id>');
+const listen = formOf('--as <id> [--timeout <ms>]');
+const M1 = '01ARYZ6S41TSV4RRFFQ69G5FAV';
+
+test('a form reads its options and positionals, member ids as values and names in camel case', () => {
+  const values = argumentsFor(post, ['--from', 'run/builder', '--to', 'run/critic', '--reply-to', M1, '--require-listener', 'hello']);
+  assert.ok(values.from.equals(MemberId.parse('run/builder')));
+  assert.ok(values.to.equals(MemberId.parse('run/critic')));
+  assert.ok(values.replyTo.equals(BoardId.parse(M1)));
+  assert.equal(values.requireListener, true);
+  assert.equal(values.text, 'hello');
+});
+
+test('an optional option left out is absent and a flag left out is false', () => {
+  const values = argumentsFor(post, ['--from', 'a', '--to', 'b', 'hi']);
+  assert.equal(values.replyTo, undefined);
+  assert.equal(values.requireListener, false);
+});
+
+test('a lone - is a positional', () => {
+  assert.equal(argumentsFor(post, ['--from', 'a', '--to', 'b', '-']).text, '-');
+});
+
+test('a positional may come before the options', () => {
+  const values = argumentsFor(read, [M1, '--as', 'run/critic']);
+  assert.ok(values.msg.equals(BoardId.parse(M1)));
+  assert.ok(values.as.equals(MemberId.parse('run/critic')));
+});
+
+test('milliseconds are read as a whole number', () => {
+  assert.equal(argumentsFor(listen, ['--as', 'a', '--timeout', '250']).timeout, 250);
+  assert.equal(argumentsFor(listen, ['--as', 'a', '--timeout', '0']).timeout, 0);
+});
+
+for (const [name, args] of [
+  ['a missing required option', ['--to', 'b', 'hi']],
+  ['a missing positional', ['--from', 'a', '--to', 'b']],
+  ['an extra positional', ['--from', 'a', '--to', 'b', 'hi', 'there']],
+  ['an unknown option', ['--from', 'a', '--to', 'b', '--loud', 'hi']],
+  ['an option without its value', ['--to', 'b', 'hi', '--from']],
+]) {
+  test(`${name} is a bad invocation`, () => {
+    assert.throws(() => argumentsFor(post, args), refusedAs('bad-invocation'));
+  });
+}
+
+for (const timeout of ['soon', '-1', '1.5', '']) {
+  test(`milliseconds that are not a whole number are a bad invocation: ${JSON.stringify(timeout)}`, () => {
+    assert.throws(() => argumentsFor(listen, ['--as', 'a', '--timeout', timeout]), refusedAs('bad-invocation'));
+  });
+}
+
+for (const args of [['--from', 'a.b', '--to', 'b', 'hi'], ['--from', 'a', '--to', 'b c', 'hi']]) {
+  test(`a malformed member id is refused as bad-member: ${args.join(' ')}`, () => {
+    assert.throws(() => argumentsFor(post, args), refusedAs('bad-member'));
+  });
+}
+
+test('a positional member id is read as a member id', () => {
+  assert.throws(() => argumentsFor(formOf('<id>'), ['a//b']), refusedAs('bad-member'));
+  assert.ok(argumentsFor(formOf('<id>'), ['studio/agent-board/critic']).id.equals(MemberId.parse('studio/agent-board/critic')));
+});
+
+test('a form naming a placeholder no kind of value has is refused when it is made', () => {
+  assert.throws(() => formOf('--as <who>'), /no kind of value/);
+});
+
+for (const args of [['m1', '--as', 'run/critic'], [`8${M1.slice(1)}`, '--as', 'run/critic']]) {
+  test(`a message id that is not a board id is a bad invocation: ${args[0]}`, () => {
+    assert.throws(() => argumentsFor(read, args), (error) => refusedAs('bad-invocation')(error) && /ULID/.test(error.message));
+  });
+}

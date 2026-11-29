@@ -1,39 +1,54 @@
+import { argumentsFor } from './forms.mjs';
+import { BoardRefusal } from './refusal.mjs';
+import { SUBCOMMANDS } from './subcommands.mjs';
+
 /** The exit status of each outcome of a `board` invocation. */
 export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 
-/** The `board` command's subcommands, with the arguments each takes and what it does. */
-export const SUBCOMMANDS = Object.freeze({
-  post: {
-    arguments: '--from <id> --to <id> [--reply-to <msg>] [--require-listener] <text>',
-    does: 'Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has stored it.',
-  },
-  listen: {
-    arguments: '--as <id> [--timeout <ms>]',
-    does: 'Waits for the next message to <id> and prints it, or { "none": true } at the timeout.',
-  },
-  read: { arguments: '<msg> --as <id>', does: 'Records that the message <msg> is in the session of its recipient <id>.' },
-  heartbeat: { arguments: '--as <id> [--ttl <ms>]', does: 'Marks <id> present for the time to live.' },
-  facts: { arguments: '<msg>', does: 'Prints when the message <msg> was delivered, read and answered.' },
-  present: { arguments: '<id>', does: 'Prints whether the member <id> is present.' },
-  forward: { arguments: '[--watch <ms>]', does: 'Runs the local board’s forwarder, printing one line per pass (local board only).' },
-});
+/**
+ * @typedef {object} CommandIo what a subcommand may reach beyond its arguments
+ * @property {() => Promise<{ port: object, forward?: Function }>} board the configured board
+ * @property {() => Promise<object>} port the configured board's port
+ * @property {() => Promise<string>} readStdin all of standard input
+ * @property {(value: unknown) => void} emit prints one JSON value before the final one
+ * @property {() => AbortSignal} [stopSignal] a signal that aborts when the process is asked to stop
+ */
 
 /**
  * Answers one invocation of the `board` command.
  *
  * @param {string[]} args the arguments after the command's name
- * @returns {{ exitCode: number, value: unknown }} the exit status and the one JSON value to print
+ * @param {CommandIo} io
+ * @returns {Promise<{ exitCode: number, value: unknown }>} the exit status and the one JSON value to
+ *   print: the subcommand's answer, or `{ refused, why }` for a refusal (exit 1) or a bad
+ *   invocation (exit 2); any other error is a refusal `board-failed` with the error's message
  */
-export function runCommand(args) {
-  const [subcommand] = args;
-  if (subcommand === '--help') return { exitCode: EXIT.success, value: help() };
-  if (subcommand === undefined) return badInvocation('board needs a subcommand; see board --help');
-  if (Object.hasOwn(SUBCOMMANDS, subcommand)) return badInvocation(`board ${subcommand} is not available in this build`);
-  return badInvocation(`board has no subcommand ${JSON.stringify(subcommand)}; see board --help`);
+export async function runCommand(args, io) {
+  const [name, ...rest] = args;
+  if (name === '--help') return { exitCode: EXIT.success, value: help() };
+  if (name === undefined) return badInvocation('board needs a subcommand; see board --help');
+  if (!Object.hasOwn(SUBCOMMANDS, name)) return badInvocation(`board has no subcommand ${JSON.stringify(name)}; see board --help`);
+  try {
+    const { form, run } = SUBCOMMANDS[name];
+    return { exitCode: EXIT.success, value: await run(argumentsFor(form, rest), io) };
+  } catch (error) {
+    return refused(asRefusal(error), name);
+  }
+}
+
+/** Keeps every outcome inside the contract: an error that is not a refusal is refused as `board-failed`. */
+function asRefusal(error) {
+  return error instanceof BoardRefusal ? error : new BoardRefusal('board-failed', error?.message ?? String(error));
 }
 
 function help() {
-  return { usage: 'board <subcommand> [arguments]', subcommands: SUBCOMMANDS };
+  const subcommands = Object.fromEntries(Object.entries(SUBCOMMANDS).map(([name, row]) => [name, { arguments: row.arguments, does: row.does }]));
+  return { usage: 'board <subcommand> [arguments]', subcommands };
+}
+
+function refused({ code, message, details }, name) {
+  if (code === 'bad-invocation') return badInvocation(`board ${name}: ${message}`);
+  return { exitCode: EXIT.refusal, value: { refused: code, why: message, ...details } };
 }
 
 function badInvocation(why) {

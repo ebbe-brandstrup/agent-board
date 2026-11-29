@@ -1,0 +1,67 @@
+import { readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { boardFolder } from '../../src/local/board-folder.mjs';
+import { writeInBoard } from '../../src/local/files.mjs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { openRecordForReading, openRecordForWriting, RecordUnavailable } from '../../src/local/record-store.mjs';
+import { requestFileName } from '../../src/local/requests.mjs';
+import { MemberId } from '../../src/member-id.mjs';
+import { MEMBERS } from '../contract/members.mjs';
+import { eventually } from './board-factory.mjs';
+
+/**
+ * What a local integration case reads and writes in a board's folder directly, beside the `board`
+ * command: what a member's outbox holds, and what the board's record holds, read through the
+ * record's own reader. Each read or write of the record waits while another connection holds it,
+ * without a limit of its own, until the test's signal aborts. A request is named by what it asks for, `{ message, fact?, attempt? }`, as
+ * `requestFileName` takes it, and written as a member's command writes one, atomically.
+ *
+ * @param {string} root the board folder
+ * @param {AbortSignal} signal the test's signal, which ends every wait
+ */
+export function boardFiles(root, signal) {
+  if (!(signal instanceof AbortSignal)) throw new TypeError("boardFiles takes the test's signal, so the test's end stops its waits");
+  const folder = boardFolder(root);
+  const jsonIn = async (where) => (await readdir(where).catch(() => [])).filter((name) => name.endsWith('.json')).sort();
+  const fromRecord = (query, absent) => onceAvailable(signal, () => queryOnce(query, absent));
+  const queryOnce = (query, absent) => {
+    const record = openRecordForReading(folder.record);
+    if (record === undefined) return absent;
+    try {
+      return query(record);
+    } finally {
+      record.close();
+    }
+  };
+  const refusalNow = (owner, asked) => fromRecord((record) => record.refusal(owner, requestFileName(asked)), undefined);
+  return {
+    folder,
+    writeToOutbox: (owner, asked, text) => writeInBoard(folder.root, path.join(folder.outbox(owner), requestFileName(asked)), text),
+    outboxFiles: (owner) => jsonIn(folder.outbox(owner)),
+    unacknowledgedTo: async (member) => fromRecord((record) => [...record.unacknowledgedTo(member)].map(({ id }) => id.toString()), []),
+    recordedPosts: () => fromRecord((record) => Object.values(MEMBERS).flatMap((member) => record.postsFrom(MemberId.parse(member))), []),
+    refusalOf: (owner, asked) => eventually(signal, () => refusalNow(owner, asked), (refusal) => refusal !== undefined),
+    refusalNow,
+    recordRefusal: (owner, asked, refusal) => onceAvailable(signal, async () => {
+      const record = openRecordForWriting(folder.record);
+      try {
+        await record.decide(() => ({ outcome: 'refused', owner, name: requestFileName(asked), refusal }));
+      } finally {
+        record.close();
+      }
+    }),
+  };
+}
+
+/** What `work` gives once another connection no longer holds the record, or until `signal` aborts. */
+async function onceAvailable(signal, work) {
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      return await work();
+    } catch (error) {
+      if (!(error instanceof RecordUnavailable)) throw error;
+    }
+    await sleep(20, undefined, { signal });
+  }
+}

@@ -1,0 +1,217 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { decideRequest, isSettled, namesToDecide } from '../src/local/forwarder.mjs';
+import { acknowledgeRequest, parseRequestFileName, postRequest, readRequest, requestFileName, serialiseRequest } from '../src/local/requests.mjs';
+import { facts, newPost, newFact } from '../src/records.mjs';
+import { grantsFrom } from '../src/grants.mjs';
+import { BoardId } from '../src/ids.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
+
+const [builder, critic, lead] = ['run/builder', 'run/critic', 'run/lead'].map((id) => MemberId.parse(id));
+const grants = grantsFrom({
+  members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'] }, 'run/lead': {} },
+});
+const now = '2026-11-27T10:00:00.000Z';
+const earlier = '2026-11-27T09:00:00.000Z';
+const [P1, P2, P3] = ['01JDQ0000000000000000000P1', '01JDQ0000000000000000000P2', '01JDQ0000000000000000000P3'].map((text) => BoardId.parse(text));
+const [A1, A2] = ['01JDQ0000000000000000000A1', '01JDQ0000000000000000000A2'].map((text) => BoardId.parse(text));
+const UID = 501;
+const postName = (id) => requestFileName({ message: id });
+const readName = (about, attempt = A1) => requestFileName({ message: about, fact: 'read', attempt });
+
+const postText = (to, text, replyTo) => serialiseRequest(postRequest({ to, text, replyTo }));
+const readText = () => serialiseRequest(readRequest());
+const postEntry = (owner, id, text, uid = UID) => ({ owner, uid, name: postName(id), text });
+const readEntry = (owner, about, uid = UID) => ({ owner, uid, name: readName(about), text: readText() });
+const acknowledgeEntry = (owner, about, uid = UID) => ({ owner, uid, name: requestFileName({ message: about, fact: 'acknowledged', attempt: A1 }), text: serialiseRequest(acknowledgeRequest()) });
+
+/**
+ * The record as a decision looks it up: its records by key, the refusals recorded for each request,
+ * and the posts whose acknowledgement is recorded.
+ */
+const recordOf = (records, refusals = [], acknowledged = []) => ({
+  post: (id) => records.find((record) => record.kind === 'post' && record.id.equals(id)),
+  addressed: (id) => {
+    const found = records.find((record) => record.kind === 'post' && record.id.equals(id));
+    return found === undefined ? undefined : { from: found.from, to: found.to, acknowledged: acknowledged.some((each) => each.equals(id)) };
+  },
+  facts: (id) => facts(records, id),
+  refusal: (owner, name) => refusals.find((each) => each.owner.equals(owner) && each.name === name)?.refusal,
+});
+const decide = (record, entry, { given = grants, userIds = new Map() } = {}) => decideRequest({ record, grants: given, userIds, entry, now });
+const refusedWith = (decision) => (decision.outcome === 'refused' ? decision.refusal.code : `not refused but ${decision.outcome}`);
+
+const logged = newPost({ id: P1, from: builder, to: critic, text: 'first', at: earlier, threadOf: () => undefined });
+const loggedDelivered = newFact({ fact: 'delivered', about: P1, by: builder, at: earlier });
+const loggedRead = newFact({ fact: 'read', about: P1, by: critic, at: earlier });
+const withLoggedPost = () => recordOf([logged, loggedDelivered]);
+
+test('a granted post is recorded with its delivered fact, from its outbox owner, under the id its file names', () => {
+  const decided = decide(withLoggedPost(), postEntry(builder, P2, postText(critic, 'second')));
+  assert.equal(decided.outcome, 'recorded');
+  const [post, delivered] = decided.records;
+  assert.deepEqual([post.kind, post.id.toString(), post.from.toString(), post.to.toString(), post.text, post.thread.toString(), post.at], ['post', P2.toString(), 'run/builder', 'run/critic', 'second', P2.toString(), now]);
+  assert.deepEqual([delivered.id, delivered.fact, delivered.about.toString(), delivered.by.toString(), delivered.at], [P2.factId('delivered'), 'delivered', P2.toString(), 'run/builder', now]);
+  assert.equal(decided.records.length, 2);
+});
+
+test('a request whose outcome the record already holds, a fact or this attempt\'s refusal, is settled and records nothing', () => {
+  assert.deepEqual(decide(withLoggedPost(), postEntry(builder, P1, postText(critic, 'again'))), { outcome: 'settled' });
+  assert.deepEqual(decide(recordOf([logged, loggedDelivered, loggedRead]), readEntry(critic, P1)), { outcome: 'settled' });
+  const refused = [{ owner: builder, name: postName(P2), refusal: new BoardRefusal('not-granted', 'earlier') }];
+  assert.deepEqual(decide(recordOf([], refused), postEntry(builder, P2, postText(critic, 'again'))), { outcome: 'settled' });
+});
+
+test('the refusal of one attempt at a read leaves a later attempt to be decided', () => {
+  const refused = [{ owner: critic, name: readName(P1, A1), refusal: new BoardRefusal('bad-grants', 'earlier') }];
+  const record = recordOf([logged, loggedDelivered], refused);
+  assert.deepEqual(decide(record, { ...readEntry(critic, P1), name: readName(P1, A1) }), { outcome: 'settled' });
+  assert.equal(decide(record, { ...readEntry(critic, P1), name: readName(P1, A2) }).outcome, 'recorded');
+});
+
+const settled = (record, owner, name) => {
+  const asked = parseRequestFileName(name);
+  return isSettled({ post: record.post(asked.message), facts: record.facts(asked.message) }, owner, asked);
+};
+
+test("a post is settled once its delivered fact is recorded, and only for its sender's outbox", () => {
+  assert.equal(settled(withLoggedPost(), builder, postName(P1)), true);
+  assert.equal(settled(recordOf([logged]), builder, postName(P1)), false);
+  assert.equal(settled(withLoggedPost(), critic, postName(P1)), false);
+  assert.equal(settled(recordOf([]), builder, postName(P1)), false);
+});
+
+test("any attempt at a read is settled once the record holds the message's read, for its recipient alone", () => {
+  const record = recordOf([logged, loggedDelivered, loggedRead]);
+  assert.equal(settled(record, critic, readName(P1, A1)), true);
+  assert.equal(settled(record, critic, readName(P1, A2)), true);
+  assert.equal(settled(record, builder, readName(P1)), false);
+  assert.equal(settled(withLoggedPost(), critic, readName(P1)), false);
+});
+
+test('a post to a member its grants do not let it address is refused as not-granted', () => {
+  assert.equal(refusedWith(decide(recordOf([]), postEntry(lead, P2, postText(critic, 'x')))), 'not-granted');
+});
+
+test('a post from a member the tables do not define is refused as not-granted', () => {
+  assert.equal(refusedWith(decide(recordOf([]), postEntry(MemberId.parse('run/stranger'), P2, postText(critic, 'x')))), 'not-granted');
+});
+
+for (const [name, entry, code] of [
+  ['a post claiming another sender', postEntry(builder, P2, JSON.stringify({ kind: 'post', from: 'run/critic', to: 'run/builder', text: 'as the critic' })), 'bad-record'],
+  ['a post over the size limit', postEntry(builder, P2, JSON.stringify({ kind: 'post', to: 'run/critic', text: 'a'.repeat(1024 * 1024 + 1) })), 'too-large'],
+  ['an entry whose name is not a record id', { owner: builder, uid: UID, name: 'notes.json', text: postText(critic, 'x') }, 'bad-record'],
+  ['a read under the name of a post', { owner: critic, uid: UID, name: postName(P2), text: readText() }, 'bad-record'],
+  ['a read named without an attempt', { owner: critic, uid: UID, name: `${P1.factId('read')}.json`, text: readText() }, 'bad-record'],
+  ['a request for a delivered fact', { owner: builder, uid: UID, name: requestFileName({ message: P1, fact: 'delivered', attempt: A1 }), text: readText() }, 'bad-record'],
+]) {
+  test(`${name} is refused as ${code}`, () => {
+    assert.equal(refusedWith(decide(withLoggedPost(), entry)), code);
+  });
+}
+
+test('a post under an id another member already recorded is refused as bad-record', () => {
+  assert.equal(refusedWith(decide(withLoggedPost(), postEntry(critic, P1, postText(builder, 'mine')))), 'bad-record');
+});
+
+test("a reply carries its parent's thread, through a chain of replies", () => {
+  const reply = decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 're', P1))).records[0];
+  assert.ok(reply.thread.equals(P1));
+  const deeper = decide(recordOf([logged, loggedDelivered, reply]), postEntry(builder, P3, postText(critic, 're: re', P2))).records[0];
+  assert.ok(deeper.thread.equals(P1));
+});
+
+test('a reply to a post the board does not hold is refused as unknown-parent', () => {
+  assert.equal(refusedWith(decide(recordOf([]), postEntry(critic, P2, postText(builder, 're', P1)))), 'unknown-parent');
+});
+
+test('grants that could not be read refuse every request with their refusal', () => {
+  const unreadable = new BoardRefusal('bad-grants', 'a grants table must be a JSON object');
+  for (const entry of [postEntry(builder, P2, postText(critic, 'x')), readEntry(critic, P1)]) {
+    const decided = decide(withLoggedPost(), entry, { given: unreadable });
+    assert.deepEqual([decided.outcome, decided.refusal.code, decided.refusal.message], ['refused', 'bad-grants', 'a grants table must be a JSON object']);
+  }
+});
+
+test("the recipient's read is recorded by the recipient under the message's read id", () => {
+  const decided = decide(withLoggedPost(), readEntry(critic, P1));
+  assert.deepEqual(decided.records.map(({ id, fact, about, by, at }) => [id, fact, about.toString(), by.toString(), at]), [[P1.factId('read'), 'read', P1.toString(), 'run/critic', now]]);
+});
+
+test('a read by a member the message was not sent to is refused as not-granted, and of a message the board does not hold as unknown-message', () => {
+  assert.equal(refusedWith(decide(withLoggedPost(), readEntry(builder, P1))), 'not-granted');
+  assert.equal(refusedWith(decide(withLoggedPost(), readEntry(critic, P2))), 'unknown-message');
+});
+
+const withUsers = grantsFrom({ members: { 'run/builder': { address: ['run/critic'], user: 'alice' }, 'run/critic': { address: ['run/builder'] } } });
+
+test("a member whose entry names a user is heard only from an outbox that user owns", () => {
+  const userIds = new Map([['alice', UID]]);
+  assert.equal(decide(recordOf([]), postEntry(builder, P2, postText(critic, 'mine')), { given: withUsers, userIds }).outcome, 'recorded');
+  const taken = decide(recordOf([]), postEntry(builder, P2, postText(critic, 'not mine'), UID + 1), { given: withUsers, userIds });
+  assert.equal(refusedWith(taken), 'not-granted');
+  assert.match(taken.refusal.message, /alice/);
+});
+
+test('a member whose entry names no user is heard from an outbox of any owner', () => {
+  assert.equal(decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 'x'), UID + 7), { given: withUsers, userIds: new Map([['alice', UID]]) }).outcome, 'recorded');
+});
+
+test('a user the forwarder could not find is refused as bad-grants', () => {
+  assert.equal(refusedWith(decide(recordOf([]), postEntry(builder, P2, postText(critic, 'x')), { given: withUsers })), 'bad-grants');
+});
+
+test("the recipient's acknowledgement is decided as the post's acknowledgement, and once the record holds it the request is settled", () => {
+  const decided = decide(withLoggedPost(), acknowledgeEntry(critic, P1));
+  assert.deepEqual([decided.outcome, decided.id?.toString()], ['acknowledged', P1.toString()]);
+  assert.deepEqual(decide(recordOf([logged, loggedDelivered], [], [P1]), acknowledgeEntry(critic, P1)), { outcome: 'settled' });
+});
+
+const deferred = { outcome: 'deferred' };
+
+test('an acknowledgement is never refused, since no one waits to hear of it: whatever would refuse it leaves it waiting for a later pass', () => {
+  const critics = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'], user: 'alice' } } });
+  const userIds = new Map([['alice', UID]]);
+  const waiting = {
+    'by a member the message was not sent to': decide(withLoggedPost(), acknowledgeEntry(builder, P1)),
+    'of a message the board does not hold': decide(withLoggedPost(), acknowledgeEntry(critic, P2)),
+    'from an outbox another user owns': decide(withLoggedPost(), acknowledgeEntry(critic, P1, UID + 1), { given: critics, userIds }),
+    'by a member whose named user the machine does not have': decide(withLoggedPost(), acknowledgeEntry(critic, P1), { given: critics }),
+    'while the grants cannot be read': decide(withLoggedPost(), acknowledgeEntry(critic, P1), { given: new BoardRefusal('bad-grants', 'a grants table must be a JSON object') }),
+  };
+  for (const [cause, decision] of Object.entries(waiting)) assert.deepEqual(decision, deferred, cause);
+});
+
+test("a member's acknowledgement is decided only from an outbox its named user owns", () => {
+  const critics = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'], user: 'alice' } } });
+  const userIds = new Map([['alice', UID]]);
+  assert.equal(decide(withLoggedPost(), acknowledgeEntry(critic, P1), { given: critics, userIds }).outcome, 'acknowledged');
+  assert.equal(decide(withLoggedPost(), acknowledgeEntry(critic, P1, UID + 1), { given: critics, userIds }).outcome, 'deferred');
+});
+
+test("a pass decides every request in an outbox that is its member's, and from one that is not only those whose writer waits to hear the refusal", () => {
+  const critics = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'], user: 'alice' } } });
+  const names = [postName(P2), readName(P1), acknowledgeEntry(critic, P1).name, 'notes.json'];
+  const decided = (given, userIds, uid) => namesToDecide({ grants: given, userIds, owner: critic, uid, names });
+  assert.deepEqual(decided(critics, new Map([['alice', UID]]), UID), names);
+  const awaitedOnly = [postName(P2), readName(P1), 'notes.json'];
+  assert.deepEqual(decided(critics, new Map([['alice', UID]]), UID + 1), awaitedOnly, 'an outbox another user owns');
+  assert.deepEqual(decided(critics, new Map(), UID), awaitedOnly, 'a named user the machine does not have');
+  assert.deepEqual(decided(new BoardRefusal('bad-grants', 'unreadable'), new Map(), UID), awaitedOnly, 'grants that cannot be read');
+});
+
+test('a read and an acknowledgement are their file names, so they are decided without the text of their files', () => {
+  const nameOnly = ({ text, ...entry }) => entry;
+  assert.equal(decide(withLoggedPost(), nameOnly(readEntry(critic, P1))).outcome, 'recorded');
+  assert.equal(decide(withLoggedPost(), nameOnly(acknowledgeEntry(critic, P1))).outcome, 'acknowledged');
+  assert.equal(decide(withLoggedPost(), { ...readEntry(critic, P1), text: 'not a request' }).outcome, 'recorded');
+});
+
+test('a request whose file could not be taken is refused as bad-record, saying why, or deferred where no one waits on it', () => {
+  const untaken = ({ text, ...entry }) => ({ ...entry, unreadable: 'it is not a regular file its member owns' });
+  const refused = decide(withLoggedPost(), untaken(postEntry(builder, P2, postText(critic, 'x'))));
+  assert.deepEqual([refusedWith(refused), /regular file/.test(refused.refusal.message)], ['bad-record', true]);
+  assert.equal(refusedWith(decide(withLoggedPost(), untaken(readEntry(critic, P1)))), 'bad-record');
+  assert.deepEqual(decide(withLoggedPost(), untaken(acknowledgeEntry(critic, P1))), { outcome: 'deferred' });
+});

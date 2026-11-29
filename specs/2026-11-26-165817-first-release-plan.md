@@ -40,7 +40,7 @@ OTLP/HTTP trace exporter, and esbuild for the one-file build.
 | [x] | T1 | The package's skeleton: `package.json` (`@ebbe-brandstrup/agent-board`, `bin: { board: bin/board.mjs }`, MIT, Node ≥ 24), `LICENSE`, `README.md`, a CI workflow running the quick gate, and `board --help` listing the six subcommands and `forward` in the forms the design fixes. | — | R1 |
 | [x] | T2 | Member id and the board configuration. | P-ID, P-CFG | A9 |
 | [x] | T3 | Records and grants, pure functions only. | P-REC, P-GR | A1 and A2 at the core |
-| [ ] | T4 | The local board, the `board` command and the contract suite, run on the local adapter. | P-PORT, P-LOCAL | A1, A2, A3, A7, A9, A13 |
+| [x] | T4 | The local board, the `board` command and the contract suite, run on the local adapter. | P-PORT, P-LOCAL | A1, A2, A3, A7, A9, A13 |
 | [ ] | T5 | The receiver, its harness rows and read from the session's event. | P-RCV, P-ROWS | A4, A5, A6, A14 |
 | [ ] | T6 | The NATS adapter and the issuer; the contract suite on both adapters. | P-NATS, P-ISS | A1, A2, A3, A7, A13 on NATS |
 | [ ] | T7 | The recorder and the one-file build; tag `v0.1.0` on the commit holding `dist/`. | P-RECD, P-BUILD | A10, A11, R1 |

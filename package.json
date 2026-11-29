@@ -11,7 +11,7 @@
     "board": "bin/board.mjs"
   },
   "scripts": {
-    "quick-gate": "node --test \"test/**/*.test.mjs\"",
-    "full-gate": "node --run quick-gate"
+    "quick-gate": "node --test --test-timeout=300000 \"test/**/*.test.mjs\"",
+    "full-gate": "node --run quick-gate && node --test --test-timeout=300000 \"test/**/*.integration.mjs\""
   }
 }

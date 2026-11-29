@@ -1,0 +1,154 @@
+import { describe, test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { openLocalBoard } from '../src/local/adapter.mjs';
+import { boardFolder } from '../src/local/board-folder.mjs';
+import { runForwarder } from '../src/local/forwarding.mjs';
+import { openRecordForWriting } from '../src/local/record-store.mjs';
+import { writeInBoard } from '../src/local/files.mjs';
+import { acknowledgeRequest, ASKS, requestFileName, serialiseRequest } from '../src/local/requests.mjs';
+import { loadSqlite } from '../src/local/sqlite.mjs';
+import { BoardId } from '../src/ids.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { newFact, newPost } from '../src/records.mjs';
+import { GRANTS, MEMBERS } from './contract/members.mjs';
+import { eventually, newLocalBoard } from './local/board-factory.mjs';
+import { boardFiles } from './local/board-files.mjs';
+
+const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
+const { DatabaseSync } = await loadSqlite();
+
+describe("a member's acknowledgement, a request in its outbox like any other", () => {
+  let board;
+  let files;
+  let signal;
+  beforeEach(async (t) => {
+    signal = t.signal;
+    board = await newLocalBoard();
+    files = boardFiles(board.folder, signal);
+    await board.grant(GRANTS);
+  });
+  afterEach(() => board.close());
+
+  const post = async (text) => (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value.id;
+  const recordedAcknowledged = (id) => eventually(signal, () => files.unacknowledgedTo(critic), (waiting) => !waiting.includes(id));
+
+  for (const [hold, how] of [['BEGIN IMMEDIATE', 'for writing'], ['BEGIN EXCLUSIVE', 'for reading and writing']]) {
+    test(`made while another connection holds the record ${how}, is recorded once the record is let go, by the same forwarder`, async () => {
+      await board.start();
+      const id = await post('held');
+      const taken = await openLocalBoard(board.folder).take(critic, { timeout: 2000 });
+      assert.equal(taken.message.id.toString(), id);
+      const holder = new DatabaseSync(files.folder.record);
+      holder.exec(hold);
+      try {
+        await taken.ack();
+        await sleep(3000);
+      } finally {
+        holder.exec('ROLLBACK');
+        holder.close();
+      }
+      assert.deepEqual(await recordedAcknowledged(id), []);
+    });
+  }
+
+  test('made while the grants cannot be read, is recorded once they can, by the same forwarder', async () => {
+    await board.start();
+    const id = await post('grants broken');
+    await board.grant(['not a table'], 'broken');
+    assert.equal((await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '2000'])).value.id, id);
+    await sleep(3000);
+    assert.deepEqual(await files.unacknowledgedTo(critic), [id], 'an acknowledgement waits while the grants cannot be read');
+    await rm(path.join(files.folder.grants, 'broken.json'));
+    assert.deepEqual(await recordedAcknowledged(id), []);
+  });
+
+  test('made by a member whose named user the machine does not have, waits unrefused in its outbox, and the message is not handed over again', async () => {
+    await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
+    await board.start();
+    const id = await post('for a critic the machine lacks');
+    const port = openLocalBoard(board.folder);
+    const handedOver = [];
+    for (let round = 0; round < 3; round += 1) {
+      const taken = await port.take(critic, { timeout: 500 });
+      if (taken !== undefined) {
+        handedOver.push(taken.message.id.toString());
+        await taken.ack();
+      }
+      await sleep(300);
+    }
+    assert.deepEqual(handedOver, [id]);
+    assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
+    assert.equal((await files.outboxFiles(critic)).length, 1);
+  });
+
+  test('made by a member whose named user the machine does not have, is recorded once the grants name no user for it, with nothing else changed', async () => {
+    await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
+    await board.start();
+    const id = await post('for a critic the machine lacks');
+    const taken = await openLocalBoard(board.folder).take(critic, { timeout: 2000 });
+    await taken.ack();
+    await sleep(500);
+    assert.deepEqual(await files.unacknowledgedTo(critic), [id], 'the acknowledgement waits');
+    await board.grant(GRANTS);
+    assert.deepEqual(await recordedAcknowledged(id), []);
+  });
+
+  test("a misconfigured member's waiting acknowledgements are left unread, while another member's posts are delivered", async () => {
+    await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
+    const waiting = { message: BoardId.fresh(), fact: ASKS.acknowledge, attempt: BoardId.fresh() };
+    await files.writeToOutbox(critic, waiting, serialiseRequest(acknowledgeRequest()));
+    await chmod(path.join(files.folder.outbox(critic), requestFileName(waiting)), 0o000);
+    await board.start();
+    assert.equal(typeof (await board.run(['facts', await post('past the waiting requests')])).value.delivered, 'string');
+    await sleep(300);
+    assert.equal(typeof (await board.run(['facts', await post('and still forwarding')])).value.delivered, 'string');
+  });
+});
+
+/** A board whose record holds a backlog of posts to the critic, none acknowledged in the record. */
+async function boardWithBacklog(count) {
+  const folder = boardFolder(path.join(await mkdtemp(path.join(tmpdir(), 'board-backlog-')), 'board'));
+  await mkdir(folder.root);
+  await writeInBoard(folder.root, path.join(folder.grants, 'members.json'), JSON.stringify(GRANTS));
+  const record = openRecordForWriting(folder.record);
+  const ids = Array.from({ length: count }, () => BoardId.fresh());
+  const at = new Date().toISOString();
+  for (const id of ids) {
+    await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
+  }
+  record.close();
+  return { folder, ids };
+}
+
+/** Replaces the stored text of every post in the record, so any read of a post's text fails. */
+function unreadablePostTexts(file) {
+  const database = new DatabaseSync(file);
+  database.exec("UPDATE posts SET record = 'not a record'");
+  database.close();
+}
+
+test("an idle forwarder's pass reads no post's text, neither of the backlog waiting for acknowledgement nor of an acknowledgement already recorded, and records each new acknowledgement", async (t) => {
+  const { signal } = t;
+  const { folder, ids } = await boardWithBacklog(50);
+  unreadablePostTexts(folder.record);
+  const files = boardFiles(folder.root, signal);
+  const acknowledge = (id) => files.writeToOutbox(critic, { message: id, fact: 'acknowledged', attempt: BoardId.fresh() }, serialiseRequest(acknowledgeRequest()));
+  await acknowledge(ids[0]);
+  const lines = [];
+  const stopping = new AbortController();
+  const running = runForwarder(folder.root, { watch: 20, emit: (line) => lines.push(line), signal: stopping.signal });
+  const acknowledgedSoFar = () => lines.reduce((sum, { pass }) => sum + (pass?.acknowledged ?? 0), 0);
+  try {
+    assert.equal(await eventually(signal, async () => acknowledgedSoFar(), (count) => count === 1), 1);
+    await sleep(300);
+    await acknowledge(ids[1]);
+    assert.equal(await eventually(signal, async () => acknowledgedSoFar(), (count) => count === 2), 2);
+  } finally {
+    stopping.abort();
+  }
+  assert.deepEqual(await running, { stopped: folder.root });
+});

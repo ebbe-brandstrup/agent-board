@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MemberId, requireMemberId } from '../src/member-id.mjs';
+import { longestMemberId, MAX_MEMBER_ID_LENGTH, MAX_SEGMENT_LENGTH, MemberId, requireMemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
@@ -79,4 +79,28 @@ test('an object made to look like a member id is not one', () => {
   assert.equal(MemberId.parse('a/b').equals(forged), false);
   const lookalike = Object.create(MemberId.prototype, { segments: { value: Object.freeze(['a', 'b']), enumerable: true } });
   assert.equal(MemberId.parse('a/b').equals(lookalike), false);
+});
+
+const segmentOf = (length) => 'a'.repeat(length);
+const idOf = (segments, length) => Array.from({ length: segments }, () => segmentOf(length)).join('/');
+
+test('a member id refuses a segment longer than a segment may be, in either written form', () => {
+  assert.equal(MemberId.parse(segmentOf(MAX_SEGMENT_LENGTH)).toString().length, MAX_SEGMENT_LENGTH);
+  assert.throws(() => MemberId.parse(`run/${segmentOf(MAX_SEGMENT_LENGTH + 1)}`), refusedAs('bad-member'));
+  assert.throws(() => MemberId.fromSubjectTokens(`run.${segmentOf(MAX_SEGMENT_LENGTH + 1)}`), refusedAs('bad-member'));
+});
+
+test('a member id refuses a whole id longer than an id may be, though each segment is short enough', () => {
+  const segments = Math.ceil((MAX_MEMBER_ID_LENGTH + 1) / (MAX_SEGMENT_LENGTH + 1)) + 1;
+  const tooLong = idOf(segments, MAX_SEGMENT_LENGTH).slice(0, MAX_MEMBER_ID_LENGTH + 1).replace(/\/$/, 'a');
+  assert.equal(tooLong.length, MAX_MEMBER_ID_LENGTH + 1);
+  assert.throws(() => MemberId.parse(tooLong), refusedAs('bad-member'));
+  assert.throws(() => MemberId.fromSubjectTokens(tooLong.replaceAll('/', '.')), refusedAs('bad-member'));
+});
+
+test('the longest member id is as long as an id may be, and reads back unchanged', () => {
+  const longest = longestMemberId();
+  assert.equal(longest.toString().length, MAX_MEMBER_ID_LENGTH);
+  assert.ok(longest.segments.every((segment) => segment.length <= MAX_SEGMENT_LENGTH));
+  assert.ok(MemberId.parse(longest.toString()).equals(longest));
 });

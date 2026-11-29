@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grantsFrom, mayPost, mayRead } from '../src/grants.mjs';
+import { grantsFrom, grantsFromTables, mayPost, mayRead, userOf } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
@@ -101,3 +101,53 @@ for (const [name, broken] of Object.entries(malformed)) {
     assert.throws(() => grantsFrom(broken), refusedAs('bad-grants'));
   });
 }
+
+test('the grants of several tables are their union', () => {
+  const grants = grantsFromTables([
+    { members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {} } },
+    { members: { 'run/critic': { address: ['run/builder'] }, 'other/lead': { address: ['run/critic'] } } },
+  ]);
+  const [builder, critic, lead] = ['run/builder', 'run/critic', 'other/lead'].map((id) => MemberId.parse(id));
+  assert.equal(mayPost(grants, builder, critic), true);
+  assert.equal(mayPost(grants, critic, builder), true);
+  assert.equal(mayPost(grants, lead, critic), true);
+  assert.equal(mayPost(grants, lead, builder), false);
+});
+
+test('a union with no tables grants nothing, and a bad table is refused as bad-grants', () => {
+  const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
+  assert.equal(mayPost(grantsFromTables([]), builder, critic), false);
+  for (const bad of [[], { members: { 'run/builder': { address: 'run/critic' } } }, { members: { 'run/builder': { address: ['run/nobody'] } } }]) {
+    assert.throws(() => grantsFromTables([bad]), (error) => error instanceof BoardRefusal && error.code === 'bad-grants', JSON.stringify(bad));
+  }
+});
+
+test('a member granted something in one table and redefined in another keeps the grants of both', () => {
+  const united = grantsFromTables([
+    { members: { 'run/builder': { address: ['run/critic'], read: ['run/critic'] }, 'run/critic': {}, 'run/lead': {} } },
+    { members: { 'run/builder': { address: ['run/lead'] }, 'run/lead': {} } },
+  ]);
+  const [builder, critic, lead] = ['run/builder', 'run/critic', 'run/lead'].map((id) => MemberId.parse(id));
+  assert.equal(mayPost(united, builder, critic), true);
+  assert.equal(mayPost(united, builder, lead), true);
+  assert.equal(mayRead(united, builder, critic), true);
+});
+
+test("a member's entry may name the operating-system user it runs as, and an entry without one names none", () => {
+  const named = grantsFrom({ members: { 'run/a': { user: 'alice' }, 'run/b': { address: ['run/a'] } } });
+  assert.equal(userOf(named, MemberId.parse('run/a')), 'alice');
+  assert.equal(userOf(named, MemberId.parse('run/b')), undefined);
+  assert.equal(userOf(named, MemberId.parse('run/stranger')), undefined);
+});
+
+for (const user of ['', 7, ['alice']]) {
+  test(`a user that is not non-empty text is refused as bad-grants: ${JSON.stringify(user)}`, () => {
+    assert.throws(() => grantsFrom({ members: { 'run/a': { user } } }), refusedAs('bad-grants'));
+  });
+}
+
+test('tables that name one member two different users are refused as bad-grants, and the same user twice is taken', () => {
+  const a = { members: { 'run/a': { user: 'alice' } } };
+  assert.throws(() => grantsFromTables([a, { members: { 'run/a': { user: 'bob' } } }]), (error) => refusedAs('bad-grants')(error) && /alice/.test(error.message) && /bob/.test(error.message));
+  assert.equal(userOf(grantsFromTables([a, { members: { 'run/a': {} } }, a]), MemberId.parse('run/a')), 'alice');
+});

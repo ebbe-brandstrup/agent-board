@@ -1,0 +1,180 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmod, mkdtemp, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { WRITER_BUSY_BOUND_MS, openRecordForReading, openRecordForWriting, RecordUnavailable } from '../src/local/record-store.mjs';
+import { loadSqlite } from '../src/local/sqlite.mjs';
+import { BoardId } from '../src/ids.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { newFact, newPost } from '../src/records.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
+
+const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
+const [P1, P2, P3] = ['01JDQ0000000000000000000P1', '01JDQ0000000000000000000P2', '01JDQ0000000000000000000P3'].map((text) => BoardId.parse(text));
+const at = (minute) => `2026-11-27T10:0${minute}:00.000Z`;
+const post = (id, text, minute, replyTo, from = builder, to = critic) => newPost({ id, from, to, text, at: at(minute), replyTo, threadOf: () => P1 });
+const fact = (kind, about, minute, by = builder) => newFact({ fact: kind, about, by, at: at(minute) });
+const recorded = (...records) => ({ outcome: 'recorded', records });
+const newRecordFile = async () => path.join(await mkdtemp(path.join(tmpdir(), 'board-record-')), 'record.sqlite');
+
+test('a recorded decision reads back by key: the post, its facts with answered from its first reply, and the posts a member sent in order', async () => {
+  const record = openRecordForWriting(await newRecordFile());
+  await record.decide(() => recorded(post(P1, 'question', 0), fact('delivered', P1, 0)));
+  await record.decide(() => recorded(post(P2, 'answer', 2, P1, critic, builder), fact('delivered', P2, 2, critic)));
+  await record.decide(() => recorded(fact('read', P1, 3, critic)));
+  await record.decide(() => recorded(post(P3, 'more', 4), fact('delivered', P3, 4)));
+  const view = record.view(P1);
+  assert.deepEqual([view.post.text, view.facts], ['question', { delivered: at(0), answered: at(2), read: at(3) }]);
+  assert.deepEqual(record.postsFrom(builder).map(({ text }) => text), ['question', 'more']);
+  assert.deepEqual(record.view(BoardId.parse('01JDQ00000000000000000000X')), { post: undefined, facts: {} });
+  record.close();
+});
+
+test('a record recorded twice keeps its first form', async () => {
+  const record = openRecordForWriting(await newRecordFile());
+  await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));
+  await record.decide(() => recorded(post(P1, 'second', 5), fact('delivered', P1, 5)));
+  assert.deepEqual([record.view(P1).post.text, record.view(P1).facts], ['first', { delivered: at(0) }]);
+  assert.deepEqual(record.postsFrom(builder).map(({ text }) => text), ['first']);
+  record.close();
+});
+
+test("a refusal reads back by its request's owner and name, and answers no other request", async () => {
+  const record = openRecordForWriting(await newRecordFile());
+  await record.decide(() => ({ outcome: 'refused', owner: builder, name: 'a.json', refusal: new BoardRefusal('not-granted', 'run/builder may not post to run/lead') }));
+  const refusal = record.refusal(builder, 'a.json');
+  assert.ok(refusal instanceof BoardRefusal);
+  assert.deepEqual([refusal.code, refusal.message], ['not-granted', 'run/builder may not post to run/lead']);
+  assert.equal(record.refusal(builder, 'b.json'), undefined);
+  assert.equal(record.refusal(critic, 'a.json'), undefined);
+  record.close();
+});
+
+test('a decision that fails records nothing of it', async () => {
+  const record = openRecordForWriting(await newRecordFile());
+  await assert.rejects(record.decide(() => {
+    throw new Error('the decision failed');
+  }), /the decision failed/);
+  await assert.rejects(record.decide(() => recorded(post(P1, 'half', 0), { kind: 'fact', id: 'not a fact' })));
+  assert.deepEqual(record.view(P1), { post: undefined, facts: {} });
+  record.close();
+});
+
+test("a member's unacknowledged posts are those to it, in the order recorded, until a decision records their acknowledgement", async () => {
+  const record = openRecordForWriting(await newRecordFile());
+  for (const [id, text, minute] of [[P1, 'one', 0], [P2, 'two', 1], [P3, 'three', 2]]) await record.decide(() => recorded(post(id, text, minute), fact('delivered', id, minute)));
+  assert.deepEqual([...record.unacknowledgedTo(critic)].map(({ text }) => text), ['one', 'two', 'three']);
+  assert.deepEqual([...record.unacknowledgedTo(builder)], []);
+  await record.decide(() => ({ outcome: 'acknowledged', id: P2 }));
+  assert.deepEqual([...record.unacknowledgedTo(critic)].map(({ text }) => text), ['one', 'three']);
+  record.close();
+});
+
+test("a post's sender, recipient and acknowledgement read back without its text", async () => {
+  const file = await newRecordFile();
+  const record = openRecordForWriting(file);
+  await record.decide(() => recorded(post(P1, 'one', 0), fact('delivered', P1, 0)));
+  await record.decide(() => recorded(post(P2, 'two', 1), fact('delivered', P2, 1)));
+  await record.decide(() => ({ outcome: 'acknowledged', id: P2 }));
+  const { DatabaseSync } = await loadSqlite();
+  const editor = new DatabaseSync(file);
+  editor.exec("UPDATE posts SET record = 'not a record'");
+  editor.close();
+  const addressed = (id) => {
+    const found = record.addressed(id);
+    return found === undefined ? undefined : [found.from.toString(), found.to.toString(), found.acknowledged];
+  };
+  assert.deepEqual([addressed(P1), addressed(P2), addressed(P3)], [['run/builder', 'run/critic', false], ['run/builder', 'run/critic', true], undefined]);
+  record.close();
+});
+
+test('a board with no record yet is read as holding nothing, and reading it creates nothing', async () => {
+  const file = await newRecordFile();
+  assert.equal(openRecordForReading(file), undefined);
+  assert.deepEqual(await readdir(path.dirname(file)), []);
+});
+
+test('a reader reads the record from a folder and a file it cannot write', async () => {
+  const file = await newRecordFile();
+  const writer = openRecordForWriting(file);
+  await writer.decide(() => recorded(post(P1, 'question', 0), fact('delivered', P1, 0)));
+  writer.close();
+  await chmod(file, 0o444);
+  await chmod(path.dirname(file), 0o555);
+  try {
+    const reader = openRecordForReading(file);
+    assert.deepEqual(reader.view(P1).facts, { delivered: at(0) });
+    reader.close();
+  } finally {
+    await chmod(path.dirname(file), 0o755);
+  }
+});
+
+test('a decision waits a short bound while another connection holds the record, gives up as unavailable, and decides once it is let go', async () => {
+  const file = await newRecordFile();
+  const record = openRecordForWriting(file);
+  const { DatabaseSync } = await loadSqlite();
+  const holder = new DatabaseSync(file);
+  holder.exec('BEGIN EXCLUSIVE');
+  const started = Date.now();
+  await assert.rejects(record.decide(() => recorded(post(P1, 'held', 0), fact('delivered', P1, 0))), (error) => error instanceof RecordUnavailable);
+  assert.ok(Date.now() - started >= WRITER_BUSY_BOUND_MS - 20, `${Date.now() - started} ms`);
+  holder.exec('COMMIT');
+  holder.close();
+  await record.decide(() => recorded(post(P1, 'let go', 0), fact('delivered', P1, 0)));
+  assert.equal(record.view(P1).post.text, 'let go');
+  record.close();
+});
+
+test("a pass's decisions are recorded together: where one of them fails, none of them is", async () => {
+  const record = openRecordForWriting(await newRecordFile());
+  await assert.rejects(record.decideAll([() => recorded(post(P1, 'one', 0), fact('delivered', P1, 0)), () => recorded(post(P2, 'two', 1), fact('delivered', P2, 1)), () => {
+    throw new Error('the pass fails here');
+  }]), /the pass fails here/);
+  assert.deepEqual(record.postsFrom(builder), []);
+  const decided = await record.decideAll([() => recorded(post(P1, 'one', 0), fact('delivered', P1, 0)), (held) => (held.post(P1) === undefined ? { outcome: 'settled' } : recorded(post(P2, 'two', 1), fact('delivered', P2, 1)))]);
+  assert.deepEqual(decided.map(({ outcome }) => outcome), ['recorded', 'recorded']);
+  assert.deepEqual(record.postsFrom(builder).map(({ text }) => text), ['one', 'two']);
+  record.close();
+});
+
+test('a decision waiting for a record another connection holds lets other work run, and gives up as unavailable within its bound on the clock', async () => {
+  const file = await newRecordFile();
+  const record = openRecordForWriting(file);
+  const { DatabaseSync } = await loadSqlite();
+  const holder = new DatabaseSync(file);
+  holder.exec('BEGIN EXCLUSIVE');
+  let ticks = 0;
+  const ticking = setInterval(() => (ticks += 1), 1);
+  const started = Date.now();
+  try {
+    await assert.rejects(record.decide(() => recorded(post(P1, 'held', 0), fact('delivered', P1, 0))), (error) => error instanceof RecordUnavailable);
+  } finally {
+    clearInterval(ticking);
+    holder.exec('ROLLBACK');
+    holder.close();
+  }
+  const waited = Date.now() - started;
+  assert.ok(ticks > 0, 'nothing else ran while the decision waited');
+  assert.ok(waited >= WRITER_BUSY_BOUND_MS && waited < WRITER_BUSY_BOUND_MS + 250, `${waited} ms`);
+  record.close();
+});
+
+test('a decision whose commit finds a reader still reading waits for it, and is recorded once the reader finishes', async () => {
+  const file = await newRecordFile();
+  const record = openRecordForWriting(file);
+  const { DatabaseSync } = await loadSqlite();
+  const reader = new DatabaseSync(file);
+  reader.exec('BEGIN');
+  reader.prepare('SELECT count(*) FROM posts').get();
+  setImmediate(() => reader.exec('COMMIT'));
+  try {
+    await record.decide(() => recorded(post(P1, 'after the reader', 0), fact('delivered', P1, 0)));
+  } finally {
+    if (reader.isTransaction) reader.exec('ROLLBACK');
+    reader.close();
+  }
+  assert.equal(record.view(P1).post.text, 'after the reader');
+  record.close();
+});

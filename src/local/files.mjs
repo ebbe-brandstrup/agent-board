@@ -1,0 +1,182 @@
+import { randomBytes } from 'node:crypto';
+import { constants } from 'node:fs';
+import { chmod, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { modeOf } from './board-folder.mjs';
+
+/** How old a temporary file must be before the owner of its folder takes it for a crashed write's. */
+export const STALE_TEMPORARY_MS = 60_000;
+const TEMPORARY = /^\..+\.(?<time>\d+)-[0-9a-f]+\.tmp$/;
+
+/**
+ * @param {string} name the file a write is for
+ * @param {number} now milliseconds since the epoch
+ * @returns {string} a name for the write's temporary file in the same folder, which carries the time
+ *   it was made and which no listing of the folder's files reports
+ */
+export function temporaryNameFor(name, now) {
+  return `.${name}.${now}-${randomBytes(6).toString('hex')}.tmp`;
+}
+
+/**
+ * @param {string} name a file's name
+ * @param {number} now milliseconds since the epoch
+ * @returns {boolean} whether it is a temporary file `temporaryNameFor` named more than
+ *   `STALE_TEMPORARY_MS` before `now`, which no write still in progress holds
+ */
+export function isStaleTemporary(name, now) {
+  const time = TEMPORARY.exec(name)?.groups.time;
+  return time !== undefined && now - Number(time) > STALE_TEMPORARY_MS;
+}
+
+/**
+ * Removes the stale temporary files in each folder, as the folder's owner does when it starts.
+ *
+ * @param {string[]} folders
+ * @param {number} now milliseconds since the epoch
+ */
+export async function clearStaleTemporaries(folders, now) {
+  for (const folder of folders) {
+    const names = await ifPresent(() => readdir(folder), []);
+    for (const name of names.filter((each) => isStaleTemporary(each, now))) await removeIfPresent(path.join(folder, name));
+  }
+}
+
+/**
+ * Writes a file that others read, so a reader sees either no file or the whole text: the text goes
+ * to a temporary file in the same folder, is synced, and is renamed into place. The folder must
+ * exist.
+ *
+ * @param {string} file
+ * @param {string} text
+ */
+export async function writeAtomically(file, text) {
+  const temporary = path.join(path.dirname(file), temporaryNameFor(path.basename(file), Date.now()));
+  await writeSynced(temporary, text);
+  await rename(temporary, file);
+}
+
+/** Creates a file that must not exist yet and returns once its text is synced to disk. */
+export async function writeSynced(file, text) {
+  const handle = await open(file, 'wx');
+  try {
+    await handle.writeFile(text);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+/** @param {string} file @returns {Promise<string | undefined>} the file's text, or undefined where there is no file */
+export async function textIfPresent(file) {
+  return ifPresent(() => readFile(file, 'utf8'), undefined);
+}
+
+/**
+ * The error codes of a file or folder its owner has made unreadable to others, or replaced with a
+ * symbolic link where one is not followed (`ELOOP`, and `EMLINK` on some systems).
+ */
+const UNREADABLE_CODES = new Set(['EACCES', 'EPERM', 'ELOOP', 'EMLINK']);
+
+/**
+ * Takes a request file from a member's folder: only a regular file, reached without following a
+ * symbolic link and owned by the user that owns the folder, so the forwarder never reads through a
+ * member's file what that member could not read itself. The checks are made on the opened file, so a
+ * file swapped in after the folder was listed is judged as it is.
+ *
+ * @param {string} file
+ * @param {{ owner: number, maxBytes: number, body: boolean }} expected the user id that must own the
+ *   file, the most it can legally hold, and whether its text is wanted
+ * @returns {Promise<{ text?: string } | { unreadable: string } | undefined>} its text where wanted, or
+ *   nothing more where not; or why it cannot be taken; or undefined where there is no file
+ * @throws any other error of the file system
+ */
+export async function takeMembersFile(file, { owner, maxBytes, body }) {
+  const handle = await unlessUnreadable(() => ifPresent(() => open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK), undefined), UNTAKEN);
+  if (handle === undefined) return undefined;
+  if (handle === UNTAKEN) return { unreadable: 'it is not a regular file its member owns and the board can read' };
+  try {
+    const status = await handle.stat();
+    if (!status.isFile()) return { unreadable: 'it is not a regular file' };
+    if (status.uid !== owner) return { unreadable: 'its file is owned by another user than the folder it is in' };
+    if (status.size > maxBytes) return { unreadable: `its file is ${status.size} bytes, more than any request holds` };
+    return body ? { text: await handle.readFile('utf8') } : {};
+  } finally {
+    await handle.close();
+  }
+}
+
+const UNTAKEN = Symbol('a file that cannot be taken');
+
+/**
+ * @param {() => Promise<T>} read a read of a file or folder another user owns
+ * @param {T} unreadable what to answer where its owner has made it unreadable
+ * @returns {Promise<T>}
+ * @template T
+ */
+export async function unlessUnreadable(read, unreadable) {
+  try {
+    return await read();
+  } catch (error) {
+    if (UNREADABLE_CODES.has(error?.code)) return unreadable;
+    throw error;
+  }
+}
+
+/**
+ * @param {string} folder
+ * @returns {Promise<import('node:fs').Dirent[]>} the folder's entries, leaving out temporary files;
+ *   none where there is no folder
+ */
+export async function entriesIn(folder) {
+  const entries = await ifPresent(() => readdir(folder, { withFileTypes: true }), []);
+  return entries.filter(({ name }) => !name.endsWith('.tmp'));
+}
+
+/** @param {string} folder @returns {Promise<string[]>} the names of the folder's `.json` files, sorted */
+export async function jsonNamesIn(folder) {
+  return (await entriesIn(folder)).filter((entry) => entry.isFile() && entry.name.endsWith('.json') && !entry.name.startsWith('.')).map(({ name }) => name).sort();
+}
+
+/** @param {string} file removes the file where there is one */
+export async function removeIfPresent(file) {
+  await rm(file, { force: true });
+}
+
+async function ifPresent(read, absent) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error?.code === 'ENOENT') return absent;
+    throw error;
+  }
+}
+
+/**
+ * Makes a folder inside a board folder, and every folder above it, each with the mode `modeOf`
+ * gives it. A folder that exists already is left as it is.
+ *
+ * @param {string} root the board folder
+ * @param {string} folder the folder to make, inside `root` or `root` itself
+ */
+export async function makeBoardFolder(root, folder) {
+  await mkdir(path.dirname(root), { recursive: true });
+  const parts = path.relative(root, folder).split(path.sep).filter(Boolean);
+  for (let depth = 0; depth <= parts.length; depth += 1) await makeOneFolder(path.join(root, ...parts.slice(0, depth)), modeOf(parts.slice(0, depth)));
+}
+
+/** Writes a file atomically inside a board folder, making its folders with their modes first. */
+export async function writeInBoard(root, file, text) {
+  await makeBoardFolder(root, path.dirname(file));
+  await writeAtomically(file, text);
+}
+
+async function makeOneFolder(folder, mode) {
+  try {
+    await mkdir(folder);
+  } catch (error) {
+    if (error?.code === 'EEXIST') return;
+    throw error;
+  }
+  await chmod(folder, mode);
+}

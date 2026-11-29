@@ -2,13 +2,28 @@ import { BoardRefusal } from './refusal.mjs';
 
 const SEGMENT = /^[A-Za-z0-9_-]+$/;
 
+/**
+ * The most characters, each one byte, in one segment of a member id. A segment is one folder name,
+ * which a file system takes up to 255 bytes, and one NATS subject token.
+ */
+export const MAX_SEGMENT_LENGTH = 64;
+
+/**
+ * The most characters, each one byte, in a whole member id written with `/`. The id lands in a
+ * path under the board folder, which macOS takes up to 1024 bytes, beside the files a member keeps
+ * there; this leaves more than half of that path for a deeply placed board folder.
+ */
+export const MAX_MEMBER_ID_LENGTH = 255;
+
 /** Held only by this module, so `parse` and `fromSubjectTokens` are the only ways to make an id. */
 const CONSTRUCTION = Symbol('MemberId construction');
 
 /**
- * The identity of one member of the board: one or more segments, each `[A-Za-z0-9_-]+`, written
- * joined with `/` (as in `studio/agent-board/critic`). That grammar is what can land everywhere a
- * member id is used: as a NATS subject token per segment and as a folder per segment.
+ * The identity of one member of the board: one or more segments, each `[A-Za-z0-9_-]+` and at most
+ * `MAX_SEGMENT_LENGTH` characters, written joined with `/` (as in `studio/agent-board/critic`) in at
+ * most `MAX_MEMBER_ID_LENGTH` characters. That grammar is what can land everywhere a member id is
+ * used: as a NATS subject token per segment, as a folder per segment, and in a path under the board
+ * folder.
  *
  * Instances are immutable and compare by value with `equals`. A value that cannot land everywhere
  * is never made: creation refuses it with `bad-member`.
@@ -94,7 +109,25 @@ function segmentsOf(text, separator) {
       `${JSON.stringify(text)} is not a member id: each segment between "${separator}" must be one or more of A-Z, a-z, 0-9, "_" and "-"`,
     );
   }
+  if (segments.some((segment) => segment.length > MAX_SEGMENT_LENGTH)) {
+    throw new BoardRefusal('bad-member', `${JSON.stringify(text)} is not a member id: each segment is at most ${MAX_SEGMENT_LENGTH} characters`);
+  }
+  if (text.length > MAX_MEMBER_ID_LENGTH) {
+    throw new BoardRefusal('bad-member', `a member id is at most ${MAX_MEMBER_ID_LENGTH} characters, and ${JSON.stringify(text)} is ${text.length}`);
+  }
   return segments;
+}
+
+/** @returns {MemberId} an id of the most characters the grammar admits, its segments as long as they may be */
+export function longestMemberId() {
+  const segments = [];
+  let length = -1;
+  while (length + 1 + MAX_SEGMENT_LENGTH <= MAX_MEMBER_ID_LENGTH) {
+    segments.push('a'.repeat(MAX_SEGMENT_LENGTH));
+    length += 1 + MAX_SEGMENT_LENGTH;
+  }
+  if (length < MAX_MEMBER_ID_LENGTH - 1) segments.push('a'.repeat(MAX_MEMBER_ID_LENGTH - length - 1));
+  return MemberId.parse(segments.join('/'));
 }
 
 function describe(value) {
@@ -111,3 +144,4 @@ export function requireMemberId(value) {
   if (!MemberId.isMemberId(value)) throw new BoardRefusal('bad-member', `a member id value is needed, not ${describe(value)}`);
   return value;
 }
+

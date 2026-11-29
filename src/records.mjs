@@ -1,3 +1,4 @@
+import { BoardId, requireBoardId } from './ids.mjs';
 import { MemberId, requireMemberId } from './member-id.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { kinded } from './shape.mjs';
@@ -7,20 +8,18 @@ export const FACT_KINDS = Object.freeze(['delivered', 'read', 'answered']);
 
 /** The serialised fields of each kind of record, besides `kind`. */
 const RECORDS = {
-  post: { id: 'text', from: 'text', to: 'text', text: 'string', thread: 'text', at: 'text', replyTo: 'text?' },
-  fact: { id: 'text', fact: 'text', about: 'text', by: 'text', at: 'text' },
+  post: { id: 'text', from: 'text', to: 'text', text: 'string', thread: 'text', at: 'time', replyTo: 'text?' },
+  fact: { id: 'text', fact: 'text', about: 'text', by: 'text', at: 'time' },
 };
 const MEMBER_FIELDS = ['from', 'to', 'by'];
+const BOARD_ID_FIELDS = ['id', 'thread', 'replyTo', 'about'];
 const REFUSAL = { code: 'bad-record', what: 'a record' };
 
-/** UTC as `Date#toISOString` writes it for a year of four digits, the form that orders as text. */
-const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-
 /**
- * @typedef {Readonly<{ kind: 'post', id: string, from: MemberId, to: MemberId, text: string,
- *   thread: string, at: string, replyTo?: string }>} Post
+ * @typedef {Readonly<{ kind: 'post', id: BoardId, from: MemberId, to: MemberId, text: string,
+ *   thread: BoardId, at: string, replyTo?: BoardId }>} Post
  * @typedef {Readonly<{ kind: 'fact', id: string, fact: 'delivered' | 'read' | 'answered',
- *   about: string, by: MemberId, at: string }>} Fact
+ *   about: BoardId, by: MemberId, at: string }>} Fact a fact's `id` is `about.factId(fact)`
  */
 
 /**
@@ -28,42 +27,43 @@ const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
  * thread whose id is its own id.
  *
  * @param {object} input
- * @param {string} input.id the post's board-wide id
+ * @param {BoardId} input.id the id its sender gave it
  * @param {MemberId} input.from
  * @param {MemberId} input.to
  * @param {string} input.text
- * @param {string} [input.replyTo] the id of the post this one answers
+ * @param {BoardId} [input.replyTo] the id of the post this one answers
  * @param {string} input.at the time, as `Date#toISOString` writes it, with a four-digit year
- * @param {(id: string) => string | undefined} input.threadOf the thread of a known post, or
+ * @param {(id: BoardId) => BoardId | undefined} input.threadOf the thread of a known post, or
  *   undefined for an id the board does not hold
  * @returns {Post}
  * @throws {BoardRefusal} `bad-member` for a sender or recipient that is not a `MemberId`;
- *   `bad-record` for any other malformed field; `unknown-parent` when `threadOf` does not know a
- *   well-formed `replyTo`
+ *   `bad-record` for an id or `replyTo` that is not a `BoardId`, or any other malformed field;
+ *   `unknown-parent` when `threadOf` does not know a well-formed `replyTo`
  */
 export function newPost({ id, from, to, text, replyTo, at, threadOf }) {
-  const post = { kind: 'post', id, from: memberIdAsText(from), to: memberIdAsText(to), text, replyTo, at };
+  const post = { kind: 'post', id: boardIdAsText(id), from: memberIdAsText(from), to: memberIdAsText(to), text, replyTo: replyTo === undefined ? undefined : boardIdAsText(replyTo), at };
   refuseMalformedBeforeParentLookup(post);
   const thread = replyTo === undefined ? id : parentThread(replyTo, threadOf);
-  return checkedRecord({ ...post, thread });
+  return checkedRecord({ ...post, thread: boardIdAsText(thread) });
 }
 
 /**
- * Makes a fact: a record that something happened to a post.
+ * Makes a fact: a record that something happened to a post. Its id is the post's id and the fact's
+ * kind, so a post has one fact of each kind however often it is recorded.
  *
  * @param {object} input
- * @param {string} input.id the fact's own board-wide id
  * @param {'delivered' | 'read' | 'answered'} input.fact what happened
- * @param {string} input.about the id of the post it happened to
+ * @param {BoardId} input.about the id of the post it happened to
  * @param {MemberId} input.by the member that brought it about
  * @param {string} input.at the time, as `Date#toISOString` writes it, with a four-digit year
  * @returns {Fact}
  * @throws {BoardRefusal} `bad-member` for a `by` that is not a `MemberId`; `bad-fact` for text
- *   that names no kind in `FACT_KINDS`; `bad-record` for any other malformed field, a missing or
- *   non-text `fact` included
+ *   that names no kind in `FACT_KINDS`; `bad-record` for an `about` that is not a `BoardId`, or any
+ *   other malformed field, a missing or non-text `fact` included
  */
-export function newFact({ id, fact, about, by, at }) {
-  return checkedRecord({ kind: 'fact', id, fact, about, by: memberIdAsText(by), at });
+export function newFact({ fact, about, by, at }) {
+  const subject = requireBoardId(about);
+  return checkedRecord({ kind: 'fact', id: typeof fact === 'string' ? subject.factId(fact) : undefined, fact, about: subject.toString(), by: memberIdAsText(by), at });
 }
 
 /**
@@ -72,7 +72,7 @@ export function newFact({ id, fact, about, by, at }) {
  * post replying to it, whichever is earlier. A time with no record is absent.
  *
  * @param {Iterable<Post | Fact>} records
- * @param {string} id the post's id
+ * @param {BoardId} id the post's id
  * @returns {{ delivered?: string, read?: string, answered?: string }}
  */
 export function facts(records, id) {
@@ -90,8 +90,8 @@ function isEarlier(time, than) {
 }
 
 function factKindAbout(record, id) {
-  if (record.kind === 'fact' && record.about === id) return record.fact;
-  if (record.kind === 'post' && record.replyTo === id) return 'answered';
+  if (record.kind === 'fact' && record.about.equals(id)) return record.fact;
+  if (record.kind === 'post' && record.replyTo?.equals(id)) return 'answered';
   return undefined;
 }
 
@@ -111,9 +111,7 @@ export function serialiseRecord(record) {
  *
  * @param {string} line
  * @returns {Post | Fact}
- * @throws {BoardRefusal} `bad-record` for text that is not one record of a known kind with exactly
- *   its fields; `bad-fact` for a `fact` of text that names no kind in `FACT_KINDS`; `bad-member` for a
- *   malformed member id
+ * @throws {BoardRefusal} as `recordFromJson`, and `bad-record` for text that is not JSON
  */
 export function parseRecord(line) {
   let plain;
@@ -122,6 +120,20 @@ export function parseRecord(line) {
   } catch (error) {
     throw new BoardRefusal('bad-record', `a record is one line of JSON: ${error.message}`);
   }
+  return recordFromJson(plain);
+}
+
+/**
+ * Reads one record from the value its serialised line parses to.
+ *
+ * @param {unknown} plain
+ * @returns {Post | Fact}
+ * @throws {BoardRefusal} `bad-record` for anything but one record of a known kind with exactly its
+ *   fields, a message id that is not a ULID, or a fact whose id is not its message's id and kind;
+ *   `bad-fact` for a `fact` of text that names no kind in `FACT_KINDS`; `bad-member` for a malformed
+ *   member id
+ */
+export function recordFromJson(plain) {
   return checkedRecord(plain);
 }
 
@@ -130,8 +142,11 @@ function checkedRecord(plain) {
   if (fields.kind === 'fact' && !FACT_KINDS.includes(fields.fact)) {
     throw new BoardRefusal('bad-fact', `a fact is ${FACT_KINDS.join(', ')}, not ${JSON.stringify(fields.fact)}`);
   }
-  requireTime(fields.at);
   for (const name of MEMBER_FIELDS.filter((field) => field in fields)) fields[name] = MemberId.parse(fields[name]);
+  for (const name of BOARD_ID_FIELDS.filter((field) => field in fields && !(fields.kind === 'fact' && field === 'id'))) fields[name] = BoardId.parse(fields[name]);
+  if (fields.kind === 'fact' && fields.id !== fields.about.factId(fields.fact)) {
+    throw new BoardRefusal('bad-record', `a fact's id is its message's id and its kind, ${fields.about.factId(fields.fact)}, not ${JSON.stringify(fields.id)}`);
+  }
   return Object.freeze(fields);
 }
 
@@ -147,12 +162,10 @@ function refuseMalformedBeforeParentLookup(post) {
   checkedRecord({ ...post, thread: post.id });
 }
 
-function memberIdAsText(value) {
-  return requireMemberId(value).toString();
+function boardIdAsText(value) {
+  return requireBoardId(value).toString();
 }
 
-function requireTime(value) {
-  if (!TIME.test(value) || new Date(value).toISOString() !== value) {
-    throw new BoardRefusal('bad-record', `a record's time is UTC as Date#toISOString writes it, not ${JSON.stringify(value)}`);
-  }
+function memberIdAsText(value) {
+  return requireMemberId(value).toString();
 }

@@ -58,7 +58,7 @@ elsewhere is a view derived from it.
 | P-REC | **Records** | Pure constructors and readers of the primitive: a post with its thread, a fact, and `facts(records, id)` computed from records alone. | A fact of an unknown kind; a reply whose parent is unknown to the thread lookup. |
 | P-GR | **Grants** | A pure function from a table of who works with whom to each member's permissions, closed by default: a member posts only as itself and only to the members the table lets it address; it reads its own inbox and the traffic of the members it is granted. Each adapter applies the same grants its own way. | A table naming a member it does not define: `bad-grants`. |
 | P-PORT | **Board port and the `board` command** | The operations in the board's own terms: `post(from, to, text, replyTo?)` → the message id and thread once delivered; `listen(self)` → the next message, waiting; `markRead(id)`; `heartbeat(self)`; `facts(id)`; `present(id)`. The port is a **command-line contract**: `board <subcommand>` prints one JSON value on standard output and exits 0 on success, 1 on a refusal (`{ "refused": "<code>", "why": "..." }`) and 2 on a bad invocation. Every caller, in any language, runs this one implementation, and none links a NATS client. | A post to an address it cannot resolve or is not granted; a `listen` by a member other than its credential's; a post larger than 1 MiB (`too-large`), on both adapters at the same size. |
-| P-LOCAL | **Local adapter** | The default: the board kept in files on one machine. One board folder holds the board's log, an append-only file with one JSON record per line, fsynced. Each member writes only its own outbox. The **forwarder**, the only writer of the log and of inboxes, reads each outbox, checks the post against the grants, gives it its board-wide id, appends it and then `delivered` to the log, and copies it to the recipient's inbox, which only it writes and only that member reads. On start it re-copies any delivered post missing from its inbox, so a forwarder restarted mid-pass copies a post once, never twice. `post` returns once delivered is appended, and refuses `no-board` when nothing appends within its bound of 5 s. Read and answered reach the log the same way, through the writer's outbox. Presence is a heartbeat file with an expiry. A member id maps to nested folders, one per segment. Where members run as distinct operating-system users, a write to another member's outbox is refused by the file system as well as by the forwarder. Two boards on one machine never read each other's folder. | A post the grants do not allow; a post with no forwarder (`no-board`). |
+| P-LOCAL | **Local adapter** | The default: the board kept on one machine. One board folder holds the board's record, a database written only by the **forwarder**, and one folder per member, which only that member writes: its outbox and its state. The forwarder reads each outbox, checks the request against the grants and decides it in one transaction, which records the post and its `delivered` fact, or the request's refusal, or nothing when its outcome is already recorded. Every command reads its answer from the record by key: `post` returns once delivered is recorded, `listen` hands over the posts to its member that the member has not acknowledged, and `facts` and `posts` query the record. `post` refuses `no-board` when no forwarder is running. Read and answered reach the record the same way, through the writer's outbox. Presence is a heartbeat file with an expiry. A member id maps to nested folders, one per segment. Two boards on one machine never read each other's folder. | A post the grants do not allow; a post with no forwarder (`no-board`); a request to an outbox already holding its bound (`outbox-full`). |
 | P-NATS | **NATS adapter** | Opt-in. Carries the port over NATS: one JetStream stream `BOARD` over `board.>` with no age limit, whose subjects encode sender and recipient; one durable pull consumer per recipient, explicit acknowledgement, acknowledgement wait 30 s; facts as posts on subjects of their own naming the message; presence in a key-value bucket `presence` with a time-to-live. TLS by default; a `wss://` server in the configuration selects the WebSocket transport. Member ids to subjects, and grants to a user's publish and subscribe allow lists, are pure modules. | Nothing of its own: the server's permissions refuse. |
 | P-ISS | **Issuer** | The networked adapter's credentials, with NATS's decentralized accounts: mints one member's user credential signed by the account key, bound to its member id and its grants, and revokes it by adding it to the account's revocation list. A credential reaches a member on standard input, never in a file, an argument or the environment. A member never holds a signing key. | An id the table does not define. |
 | P-RCV | **Receiver** | One per member's session: waits on `listen`, hands each message into the session through its harness's row, framed with what the board enforced (`Message <id> on thread <thread> from <from>, verified by the board:`), acknowledges the transport only once the hand-over is made, and keeps the heartbeat. **The newest receiver of a member owns it**: arming one retires the earlier, and a session's end retires its own. A receiver armed for a member with no inbox yet waits, and exits 0 at its timeout. The prompt-side event's door finds the message id in the prompt text and writes read. | A second live receiver for a member. |
@@ -79,7 +79,7 @@ Tools that vendor the build call these forms, so they are the port's interface:
 | `board facts <msg>` | `{ "delivered"?, "read"?, "answered"? }` |
 | `board present <id>` | `{ "present": true\|false }` |
 | `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent that `--as` is granted to read |
-| `board forward [--watch <ms>]` (local board only) | `{ "forwarding": "<board folder>" }` first, then one line per pass |
+| `board forward [--watch <ms>]` (local board only) | `{ "forwarding": "<board folder>" }` first, one line per pass that changed something, and `{ "stopped": "<board folder>" }` when stopped |
 
 A bad invocation prints `{ "refused": "bad-invocation", "why" }` and exits 2, so every outcome is one JSON value. A failure that is not a
 refusal, such as a board folder that cannot be written, prints `{ "refused": "board-failed", "why" }` and exits 1. A
@@ -102,27 +102,40 @@ with `--require-listener` and is refused `no-listener`.
 
 ### The local board's shape
 
+- **The board's record is one database that only the forwarder writes.** Each request is decided in one
+  transaction, so a decision is recorded whole or not at all, and two forwarders at once are serialised by the
+  database rather than by a lock of the board's own. Nothing on disk is derived from the record, so there is nothing
+  to rebuild, trust or reconcile after a crash, a restart or a second forwarder.
 - **Every record's identity is given, never assigned by whoever writes it.** A post's id is the ULID its sender gives
   it; a fact's id is the message's id and the fact's kind, so a message has one delivered, one read and one answered
-  whoever records them and however often. The log is read as a set of records keyed by id, the first occurrence
-  winning, and an inbox copy is named by its post's id. A post is decided once its delivered fact is in the log; a
-  forwarder that finds a post without one appends it. A record appended twice, by a restart, a torn write or two
-  forwarders at once, therefore changes nothing a reader sees, and a request whose outcome is already in the log is
-  settled by that outcome.
-- **Each member's own folder** holds its outbox and its own state (what it has acknowledged, its heartbeat); only the
-  member writes it. The folders the board adds beside a member's segments carry a name a segment cannot have, so no
-  member id collides with them. Inboxes and refusals are the forwarder's, one per member, which only it writes.
+  whoever records them and however often. A record recorded twice keeps its first form, so a restart or two
+  forwarders deciding the same request change nothing a reader sees, and a request whose outcome is already recorded
+  is settled by that outcome.
+- **Each member's own folder** holds its outbox and its heartbeat; only the member writes it. Everything a member asks
+  of the board, an acknowledgement included, is a request in its outbox, removed once the record holds its outcome.
+  The folders the board adds beside a member's segments carry a name a segment cannot have, so no member id collides
+  with them. What is waiting for a member and what was refused are held in the record.
+- **What one member writes costs the others nothing.** The forwarder looks only in the folders of members the grants
+  define, takes a request only from a regular file the outbox's owner owns, and commits a pass's decisions together. A
+  member's commands refuse `outbox-full` rather than write an outbox past 128 entries; the forwarder serves an outbox
+  of up to 256, so one that concurrent commands left a few entries over still drains, oldest first, and it passes over
+  only an outbox found fuller than that. Each pass therefore does a bounded amount of work per member. A refusal names
+  what was wrong with a request, never what the file held.
 - **Grants reach the forwarder as tables in the board folder's `grants` folder,** written by whoever runs the
   forwarder; the forwarder reads every table there at each pass and applies their union, closed by default. A member
   never writes a table.
 - **Where members run as distinct operating-system users,** a member's entry in a grants table names its user
-  (`"user"`), and the forwarder accepts an outbox's requests only when that user owns the outbox, so a member cannot
-  make another's outbox first and speak through it. An entry with no user is taken on the grants alone.
-- **A post the forwarder refuses** is answered in the poster's refusals folder, so `post` returns the refusal (exit 1)
-  rather than waiting out its bound.
-- **Read and answered** reach the log as records through the writer's outbox. The forwarder appends read once, and
-  only from the message's recipient.
-- **The log is readable by the board's members,** since it is the shared record; the command enforces read grants on
+  (`"user"`), and the board trusts a member's folder, its outbox and its state alike, only when that user owns it, so
+  no member can make another's folder first and speak, acknowledge or keep presence through it. An entry with no user
+  is taken on the grants alone.
+- **What a request asks for is settled from its own outcome:** each attempt has an id of its own, and a requester
+  reads that attempt's outcome, a fact or a refusal, from the record by key. No command's cost grows with the board's
+  history.
+- **A post the forwarder refuses** is answered by its recorded refusal, so `post` returns the refusal (exit 1) rather
+  than waiting out its bound.
+- **Read and answered** reach the record through the writer's outbox. The forwarder records read once, and only from
+  the message's recipient.
+- **The record is readable by the board's members,** since it is shared; the command enforces read grants on
   the local board, and the server enforces them on NATS.
 
 ## 4. Acceptance criteria
@@ -132,17 +145,17 @@ taking a board factory, run against the local board and against NATS.
 
 | Id | Claim | Scenario |
 | --- | --- | --- |
-| A1 | A member cannot post as another. | The critic posts as the builder: refused, and the log holds nothing new. |
+| A1 | A member cannot post as another. | The critic posts as the builder: refused, and the board records nothing new. |
 | A2 | A granted reader reads, and only what it is granted. | The critic reads the builder's outgoing posts; its read of a member it is not granted is refused. |
 | A3 | A post made while the recipient is offline is handed over once when it listens. | Three posts with no listener; a listen yields them in order, then `{ "none": true }`. |
 | A4 | Read is written only after the session has the message. | A receiver killed before its hand-over: the next receiver gets the message, and read is written once, by the read hook. A hand-over to an ended session writes no read. |
 | A5 | One receiver per member. | Three arms in a row leave one live receiver, the newest. |
 | A6 | Each harness row hands a message over without typing. | Each row runs against a stand-in harness and delivers the framed text by its mechanism; the `codex` row runs a stand-in `codex` with the expected arguments. |
 | A7 | A sender needing a live listener is refused when none is present. | The recipient's presence lapses; a post with `--require-listener` refuses `no-listener`; a plain post is delivered and waits. |
-| A9 | Member ids refuse what cannot land everywhere. | `''`, `a.b`, `a b`, `*`, `>`, `a//b`, `a/`, `a\b` are refused; `studio/agent-board/critic` maps to subject tokens and back unchanged, and to three folder segments. |
+| A9 | Member ids refuse what cannot land everywhere. | `''`, `a.b`, `a b`, `*`, `>`, `a//b`, `a/`, `a\b`, a segment over 64 characters and a whole id over 255 are refused; the longest valid id posts, listens and has its facts read; `studio/agent-board/critic` maps to subject tokens and back unchanged, and to three folder segments. |
 | A10 | The recorder's views are derived from the board alone. | Delete `board.sqlite`; a fresh recorder rebuilds a table equal to before. The recorder's post is refused. A recorder pointed at one board folder reads nothing of another's. |
 | A11 | A thread is readable as it happens. | A thread of three messages returns in order by its thread id from the SQLite view; spans sent to a stand-in OTLP receiver carry the thread. |
-| A13 | Both adapters keep one contract. | The contract suite (A1–A3, A7, A9, too-large, ids) passes on both adapters; a local `post` returns only once delivered is in the log and refuses `no-board` within 5 s with no forwarder; a thousand ids are distinct; a forwarder restarted mid-pass copies each post once. |
+| A13 | Both adapters keep one contract. | The contract suite (A1–A3, A7, A9, too-large) passes on both adapters; the case of one caller posting as another runs where the adapter can tell callers apart (NATS by credential; the local board where members are distinct operating-system users, which its owner-of-folder rule enforces and its unit cases pin); a local `post` returns only once delivered is recorded and refuses `no-board` with no forwarder; ids are distinct; a forwarder stopped mid-pass and restarted, or two forwarders at once, hand each post over once. |
 | A14 | A handed-over message names its verified sender. | The framed text begins with the message id, thread and the sender the board enforced. |
 | R1 | The release is buildable and gated. | `npm ci && node --run quick-gate` runs the unit tests; `npm ci && node --run full-gate` runs every suite, the NATS-backed contract suite included, and the one-file build; tag `v0.1.0` marks the commit holding `dist/`. |
 
