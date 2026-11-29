@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grantsFrom, grantsFromTables, mayPost, mayRead, userOf } from '../src/grants.mjs';
+import { grantsFrom, grantsFromTables, mayPost, mayRead, mayShow, userOf } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
@@ -150,4 +150,13 @@ test('tables that name one member two different users are refused as bad-grants,
   const a = { members: { 'run/a': { user: 'alice' } } };
   assert.throws(() => grantsFromTables([a, { members: { 'run/a': { user: 'bob' } } }]), (error) => refusedAs('bad-grants')(error) && /alice/.test(error.message) && /bob/.test(error.message));
   assert.equal(userOf(grantsFromTables([a, { members: { 'run/a': {} } }, a]), MemberId.parse('run/a')), 'alice');
+});
+
+test('a message is shown to its recipient, its sender and a reader granted its sender’s traffic, and to no one else', () => {
+  const message = { from: id('run/builder'), to: id('run/orchestrator') };
+  assert.deepEqual(['run/orchestrator', 'run/builder', 'run/critic'].map((reader) => mayShow(grants, id(reader), message)), [true, true, true]);
+  const between = { from: id('run/critic'), to: id('run/builder') };
+  assert.equal(mayShow(grants, id('run/orchestrator'), between), true);
+  assert.equal(mayShow(grants, id('run/builder'), { from: id('run/orchestrator'), to: id('run/critic') }), false);
+  assert.equal(mayShow(grants, id('run/stranger'), message), false);
 });

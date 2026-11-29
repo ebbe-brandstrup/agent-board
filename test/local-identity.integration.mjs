@@ -1,8 +1,11 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
@@ -13,6 +16,17 @@ import { postRequest, readRequest, serialiseRequest } from '../src/local/request
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+
+const RECEIVE = fileURLToPath(new URL('../bin/board-receive.mjs', import.meta.url));
+
+/** Runs `board-receive` with nothing on standard input, as a receiver started by hand runs. */
+async function runReceiver(env, args) {
+  const child = spawn(process.execPath, [RECEIVE, ...args], { env, stdio: ['ignore', 'pipe', 'ignore'] });
+  let stdout = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  const [status] = await once(child, 'close');
+  return { status, value: JSON.parse(stdout) };
+}
 
 const builder = MemberId.parse(MEMBERS.builder);
 const critic = MemberId.parse(MEMBERS.critic);
@@ -188,6 +202,13 @@ describe('the local board, whose records carry the identities they were given', 
       assert.deepEqual(await files.unacknowledgedTo(critic), [value.id]);
       assert.deepEqual((await listen(300)).value, { none: true });
       assert.equal((await files.outboxFiles(critic)).length, 1);
+    });
+
+    test("a receiver armed in a state folder the member's user does not own is refused as not-granted, not taken for one a newer receiver displaced", async () => {
+      await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'root' } } });
+      await board.start();
+      const { status, value } = await runReceiver(board.env, ['--as', MEMBERS.critic, '--harness', 'codex', '--session', 's', '--timeout', '2000']);
+      assert.deepEqual([status, value.refused], [1, 'not-granted']);
     });
 
     test('a user this machine does not have is refused as bad-grants', async () => {

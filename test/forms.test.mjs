@@ -79,3 +79,10 @@ for (const args of [['m1', '--as', 'run/critic'], [`8${M1.slice(1)}`, '--as', 'r
     assert.throws(() => argumentsFor(read, args), (error) => refusedAs('bad-invocation')(error) && /ULID/.test(error.message));
   });
 }
+
+test('a name is read as the text it is, and an empty name is a bad invocation', () => {
+  const receive = formOf('--as <id> --harness <name> [--session <name>]');
+  const values = argumentsFor(receive, ['--as', 'run/critic', '--harness', 'codex', '--session', '019a-thread']);
+  assert.deepEqual([values.harness, values.session], ['codex', '019a-thread']);
+  assert.throws(() => argumentsFor(receive, ['--as', 'run/critic', '--harness', '']), refusedAs('bad-invocation'));
+});

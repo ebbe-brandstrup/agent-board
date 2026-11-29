@@ -40,12 +40,16 @@ const SCHEMA = `
     recipient TEXT NOT NULL,
     reply_to TEXT,
     record TEXT NOT NULL,
-    acknowledged INTEGER NOT NULL DEFAULT 0
+    acknowledged INTEGER NOT NULL DEFAULT 0,
+    read INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS posts_by_sender ON posts (sender, seq);
   CREATE INDEX IF NOT EXISTS replies ON posts (reply_to, seq) WHERE reply_to IS NOT NULL;
   CREATE INDEX IF NOT EXISTS unacknowledged ON posts (recipient, seq) WHERE acknowledged = 0;
   CREATE TABLE IF NOT EXISTS facts (about TEXT NOT NULL, kind TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (about, kind)) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS unread ON posts (recipient, seq) WHERE read = 0;
+  CREATE TRIGGER IF NOT EXISTS a_read_settles_its_post AFTER INSERT ON facts WHEN NEW.kind = 'read'
+    BEGIN UPDATE posts SET read = 1 WHERE id = NEW.about; END;
   CREATE TABLE IF NOT EXISTS refusals (owner TEXT NOT NULL, request TEXT NOT NULL, code TEXT NOT NULL, why TEXT NOT NULL, PRIMARY KEY (owner, request)) WITHOUT ROWID;
 `;
 
@@ -87,7 +91,8 @@ export class RecordUnavailable extends Error {
  * The board's record, one SQLite database that only the forwarder writes: every post, keyed by the
  * id its sender gave it and kept in the order it was recorded; every fact, keyed by its message and
  * kind; every refusal, keyed by the member and the name of the request it answers; and, for each
- * post, whether its recipient's acknowledgement has been recorded. A record recorded twice keeps its
+ * post, whether its recipient's acknowledgement has been recorded, and whether its read has, which
+ * recording the read fact sets in the same statement. A record recorded twice keeps its
  * first form.
  *
  * Opens the record for the forwarder, making it and its tables where there are none.
@@ -149,6 +154,8 @@ export function openRecordForReading(file) {
  *   sent, in the order recorded
  * @property {(member: object) => Iterable<import('../records.mjs').Post>} unacknowledgedTo the posts
  *   to the member whose acknowledgement is not recorded, in the order recorded
+ * @property {(member: object) => Iterable<import('../records.mjs').Post>} unreadTo the posts to the
+ *   member whose read is not recorded, in the order recorded
  * @property {() => void} close
  *
  * @typedef {object} RecordWriter
@@ -173,6 +180,15 @@ function readerOf(database) {
     refusal: database.prepare('SELECT code, why FROM refusals WHERE owner = ? AND request = ?'),
     postsFrom: database.prepare('SELECT record FROM posts WHERE sender = ? ORDER BY seq'),
     unacknowledgedTo: database.prepare('SELECT record FROM posts WHERE recipient = ? AND acknowledged = 0 ORDER BY seq'),
+    unreadTo: database.prepare('SELECT record FROM posts WHERE recipient = ? AND read = 0 ORDER BY seq'),
+  };
+  const iterate = function* iterate(statement, key) {
+    const rows = orUnavailable(() => statement.iterate(key));
+    for (;;) {
+      const { done, value } = orUnavailable(() => rows.next());
+      if (done) return;
+      yield parseRecord(value.record);
+    }
   };
   const read = (statement, ...keys) => orUnavailable(() => statement.all(...keys)).map(({ record }) => parseRecord(record));
   const post = (id) => read(statements.post, id.toString())[0];
@@ -186,14 +202,8 @@ function readerOf(database) {
       return row === undefined ? undefined : new BoardRefusal(row.code, row.why);
     },
     postsFrom: (member) => read(statements.postsFrom, member.toString()),
-    unacknowledgedTo: function* unacknowledgedTo(member) {
-      const rows = orUnavailable(() => statements.unacknowledgedTo.iterate(member.toString()));
-      for (;;) {
-        const { done, value } = orUnavailable(() => rows.next());
-        if (done) return;
-        yield parseRecord(value.record);
-      }
-    },
+    unacknowledgedTo: (member) => iterate(statements.unacknowledgedTo, member.toString()),
+    unreadTo: (member) => iterate(statements.unreadTo, member.toString()),
     addressed: (id) => {
       const row = orUnavailable(() => statements.addressed.get(id.toString()));
       return row === undefined ? undefined : { from: MemberId.parse(row.sender), to: MemberId.parse(row.recipient), acknowledged: row.acknowledged === 1 };

@@ -30,3 +30,83 @@ that no member can speak as another or corrupt the record. Revisit when a local 
 distinct users, that must not be able to obstruct each other: the record would move to write-ahead logging, whose
 readers never block the writer, once read-only readers under another user are measured to work with it, including
 across a forwarder's restart.
+
+## A stale receiver can retire a live session's receiver in the moment before it arms
+
+A receiver checks that its session is alive and then arms, which retires the member's earlier receiver. A receiver
+whose session dies, or whose process is stopped, between that check and its arm (one file write where an orphaned process passes to the system's first process; the receiver's whole start where a service manager or a container's first process adopts orphans instead) retires a live session's
+receiver for nothing. No message is lost, because a message is settled only by its read, but the live session hears
+nothing until its next prompt (an idle session until someone types to it, a long-running receiver until it is
+started again). Revisit if members are seen going deaf this way: arming would then have to be decided by something
+that can see both sessions, such as the forwarder checking a receiver's session when it reads the armed record.
+
+## A receiver started through a shell outlives a crashed session
+
+A harness's hook that runs the receiver through a shell (`cd … && node …`) puts the shell between the session and the
+receiver, so a session that crashes leaves its receiver running until the member's next arm or the hook's timeout. No
+message is lost, but the member shows present with no session behind it. The instructions say to keep the hook a
+single command, but nothing enforces it, so the hazard arises whenever a hook is written wrapped. Revisit if wrapped
+hooks are seen in use: the harnesses observed carry no process id in their events, so the receiver would need another
+way to learn its session, such as a check the harness itself answers.
+
+## Whether a Codex member's reads are ever written has not been seen
+
+A Codex receiver queues a message into its session's thread once, and read is written only when Codex's prompt-side
+event carries the queued text. That event has not been seen against a real Codex session; if it does not carry the
+text, nothing a Codex member receives is ever read, and each new Codex thread for the member is handed every unread
+message again. The member's hand-over records then grow with them: one per unread message and thread it was handed
+to. A message's records are removed at the member's next arm once its read is recorded. A waiting receiver reads one
+record per unread message it looks at, so its cost follows the member's unread messages; an arm and a run's start
+list all the member's records, so theirs follows the records. Neither is bounded while reads never land. A thread
+is taken as one run because `codex queue` queues on the thread rather than into a process; that is read from its
+help, not seen. Revisit when Codex is used through the board: check the event, and a queue made while no Codex
+process holds the thread, against a real session first.
+
+## A hand-over that fails is not retried in the same run
+
+A receiver records a hand-over before making it, which is what keeps a run of a session from being handed one
+message twice. A hand-over whose mechanism fails is therefore not tried again in that run, and the message waits for
+the session's next run or the member's next session.
+
+- **A command row** (Codex) lists the failure in `failed`, for example a `codex queue` that errs for a passing reason.
+  A Codex thread is one run, so the message waits for the member's next thread. Revisit if Codex hand-overs are seen
+  failing: the row would then record its hand-over after the command succeeds, accepting a second hand-over after a
+  crash in between.
+- **An exit row** (Claude Code, pi) fails when its session is gone before it shows the text: a session closed, killed
+  or crashed between the receiver's exit and the model taking the text. Taking the session up again starts a new run,
+  which is handed the message once: a Claude Code SessionStart whose source is `resume`, or a pi `session_start` whose
+  reason is `resume`. The binary's schema names that source, but which source `claude --resume` and `claude
+  --continue` give from the command line has not been observed. A session never taken up again leaves the message for
+  the member's next session.
+
+## A run's start is not ordered against the other receivers of its process
+
+A new run starts when its first receiver, the one armed by the event that says so, removes the session's records.
+Nothing orders that against the other receivers of the same session, so two narrow cases remain.
+
+- **A prompt in a new process before its run has started.** A receiver armed by a prompt given with the process's
+  start, as `claude --resume <id> "<prompt>"` gives one, runs alongside the SessionStart receiver. It can hand a
+  message over, and record it, before the SessionStart receiver removes the records. If that message's read is not
+  recorded by then, the run is handed it a second time: at most twice per run. How Claude Code orders the two hooks
+  has not been seen.
+- **A receiver of the earlier process still running.** One that checked it owns the member just before the new run's
+  receiver armed, and records a hand-over just after the records were removed, leaves a record the new run takes as
+  its own. The message then waits for the session's next run or the member's next session. It needs the earlier
+  process's receiver to be live at the moment a new process takes the session up.
+
+Both close with an id for a run that every receiver of the run learns by itself, with nothing written first. Claude
+Code's hook input carries none (its fields name the session, its transcript, the working folder, the prompt, the
+permission mode, the agent and the effort, none of them the process). The receiver's parent process is the harness
+only where a hook is a single command, so a run taken from it would make each receiver of a wrapped hook a run of
+its own, and wake the session for every unread message on every prompt. Revisit if Claude Code
+gives its hooks an id of the process, or if a message is seen handed twice to one run.
+
+## That a run is never handed a message it has read rests on how the record is read
+
+A receiver sees a message unread and then checks whether its run was handed it. Arming removes a message's hand-over
+records once its read is recorded, so a read recorded between those two steps, followed by an arm, would let the
+run be handed a message it has already read. The record's rollback journal closes the gap: the unread posts are read
+lazily inside one read of the record, during which the forwarder cannot commit. No test pins it, because the gap
+cannot be opened from outside without changing how the record is read. Revisit when the record moves to write-ahead
+logging, or its unread posts are read up front: the check would then have to hold, in one answer, the read and the
+hand-over, for instance by taking the hand-over records into account in the same read.

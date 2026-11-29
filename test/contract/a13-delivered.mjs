@@ -63,6 +63,15 @@ export function a13Delivered(newBoard) {
       assert.deepEqual([status, value.refused], [1, 'unknown-message']);
     });
 
+    test('a read by anyone but its recipient, or of a message the board does not hold, is refused while the board can record nothing', async () => {
+      const { id } = await post('--from', builder, '--to', critic, 'read me later');
+      await board().stop();
+      const stranger = await board().run(['read', id, '--as', builder]);
+      const unknown = await board().run(['read', BoardId.fresh().toString(), '--as', critic]);
+      assert.deepEqual([stranger.status, stranger.value.refused, unknown.status, unknown.value.refused], [1, 'not-granted', 1, 'unknown-message']);
+      assert.deepEqual(await board().run(['read', id, '--as', critic]), { status: 0, value: { read: id, queued: true } });
+    });
+
     test('a message the board does not hold has no facts', async () => {
       assert.deepEqual(await board().run(['facts', BoardId.fresh().toString()]), { status: 0, value: {} });
     });

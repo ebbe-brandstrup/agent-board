@@ -33,9 +33,10 @@ test('board --help prints one JSON value listing every subcommand with its argum
     facts: '<msg>',
     present: '<id>',
     posts: '--as <id> --from <id>',
+    show: '<msg> --as <id>',
     forward: '[--watch <ms>]',
   });
-  assert.deepEqual(Object.keys(forms), ['post', 'listen', 'read', 'heartbeat', 'facts', 'present', 'posts', 'forward']);
+  assert.deepEqual(Object.keys(forms), ['post', 'listen', 'read', 'heartbeat', 'facts', 'present', 'posts', 'show', 'forward']);
   for (const [name, { does }] of Object.entries(value.subcommands)) assert.ok(does.length > 0, name);
   assert.match(value.subcommands.post.does, /`-`.*standard input/);
 });

@@ -26,10 +26,10 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   read: subcommand(
     '<msg> --as <id>',
-    'Records that the message <msg> is in the session of its recipient <id>.',
+    'Records that the message <msg> is in the session of its recipient <id>; `queued` where the board has the request and records it once its forwarder takes it.',
     async ({ msg, as }, io) => {
-      await (await io.port()).markRead(msg, as);
-      return { read: msg };
+      const { recorded } = await (await io.port()).markRead(msg, as);
+      return recorded ? { read: msg } : { read: msg, queued: true };
     },
   ),
   heartbeat: subcommand(
@@ -52,6 +52,11 @@ export const SUBCOMMANDS = Object.freeze({
     'Prints the posts the member --from sent, when --as is granted to read them.',
     async ({ as, from }, io) => ({ posts: await (await io.port()).posts(as, from) }),
   ),
+  show: subcommand(
+    '<msg> --as <id>',
+    'Prints the message <msg> whole, when <id> is its recipient or may read its sender’s posts.',
+    async ({ msg, as }, io) => (await io.port()).show(as, msg),
+  ),
   forward: subcommand(
     '[--watch <ms>]',
     'Runs the local board’s forwarder, printing a line for each pass that changed something, until it is stopped with SIGTERM or SIGINT (local board only).',
@@ -63,6 +68,6 @@ export const SUBCOMMANDS = Object.freeze({
   ),
 });
 
-function subcommand(form, does, run) {
+export function subcommand(form, does, run) {
   return Object.freeze({ arguments: form, does, form: formOf(form), run });
 }

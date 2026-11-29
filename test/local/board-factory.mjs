@@ -22,6 +22,8 @@ const ONE_USER = 'the local board refuses a caller posting as another member onl
  * machine's own board.
  *
  * - `run(args, { stdin })` runs `board` with no particular caller identity.
+ * - `env` is the environment a member's own commands run with to reach this board, such as a
+ *   receiver and a read door.
  * - `as(member)` is the caller of that member: its `run` runs `board` as that member's caller. The
  *   factory's `capabilities.refusesImpersonation` says whether its boards can refuse a member's
  *   caller posting as another member, with `capabilities.why` saying why not where they cannot.
@@ -46,6 +48,7 @@ export async function newLocalBoard() {
   const run = async (args, input) => valueOf(await runBoard(args, env, input));
   const board = {
     folder,
+    env,
     run,
     runText: (args, input) => runBoard(args, env, input),
     as: () => ({ run }),

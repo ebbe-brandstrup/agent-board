@@ -136,7 +136,7 @@ export function whatToTake({ record, grants, userIds, entry, now }) {
  * @throws {BoardRefusal} `unknown-message` where the board does not hold the message; `not-granted`
  *   where it was sent to someone else
  */
-function refuseUnlessRecipient(post, reader, id) {
+export function refuseUnlessRecipient(post, reader, id) {
   if (post === undefined) throw new BoardRefusal('unknown-message', `the board holds no message ${id}`);
   if (!post.to.equals(reader)) throw new BoardRefusal('not-granted', `${id} is not a message the board delivered to ${reader}`);
 }

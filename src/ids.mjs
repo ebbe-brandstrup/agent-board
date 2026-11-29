@@ -6,10 +6,13 @@ const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const TIME_CHARACTERS = 10;
 const RANDOM_BYTES = 10;
 const LATEST_TIME = 2 ** 48 - 1;
-/** A 48-bit time in ten characters of five bits leaves the first at most 7. */
-const ULID = '[0-7][0-9A-HJKMNP-TV-Z]{25}';
-const BOARD_ID = new RegExp(`^${ULID}$`);
-const RECORD_ID = new RegExp(`^(?<message>${ULID})(?:\\.(?<fact>[a-z]+))?$`);
+/**
+ * A canonical ULID as a regular expression's source, for a pattern that finds board ids inside other
+ * text. A 48-bit time in ten characters of five bits leaves the first at most 7.
+ */
+export const ULID_SOURCE = '[0-7][0-9A-HJKMNP-TV-Z]{25}';
+const BOARD_ID = new RegExp(`^${ULID_SOURCE}$`);
+const RECORD_ID = new RegExp(`^(?<message>${ULID_SOURCE})(?:\\.(?<fact>[a-z]+))?$`);
 
 /** Held only by this module, so `parse` and `fresh` are the only ways to make a board id. */
 const CONSTRUCTION = Symbol('BoardId construction');

@@ -1,0 +1,166 @@
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { eventually } from '../local/board-factory.mjs';
+import { GRANTS } from './members.mjs';
+
+const RECEIVE = fileURLToPath(new URL('../../bin/board-receive.mjs', import.meta.url));
+const READ = fileURLToPath(new URL('../../bin/board-read.mjs', import.meta.url));
+const HARNESS = fileURLToPath(new URL('../harness/', import.meta.url));
+
+/**
+ * The most a receiver contract case takes. Each case waits on its test's signal alone, so a case
+ * that regresses fails by this timeout, in seconds, rather than by the runner's.
+ */
+export const CASE_MS = 30_000;
+
+/** How long `nextHandedOver` waits before it takes the member to have nothing unread. */
+export const NOTHING_UNREAD_AFTER_MS = 3000;
+
+const quoted = (part) => `'${part.replaceAll("'", "'\\''")}'`;
+const commandLine = (parts) => parts.map(quoted).join(' ');
+
+/** The command a harness's settings run to arm a member's receiver, and to run its read door. */
+export const receiveCommand = (member, harness, extra = []) => commandLine([process.execPath, RECEIVE, '--as', member, '--harness', harness, ...extra]);
+export const readCommand = (member, harness) => commandLine([process.execPath, READ, '--as', member, '--harness', harness]);
+
+/**
+ * The sessions and receivers a receiver contract case starts on a board, each reaching the board
+ * through the board's `env`, with the stand-in harnesses' `codex` first on the path. Every process
+ * started is stopped by `close`.
+ *
+ * - `claude(member, { ended?, stoppedBeforeStart?, rewrite?, id?, source? })` and `pi(member)` start a stand-in
+ *   session of that harness, whose `events()` resolves to what it did so far, one object per event, and whose
+ *   `event(name, nth?)` waits for its `nth` event of that name, the first by default. A claude
+ *   session is a new one unless `id` names the session it takes up, and starts with `source`
+ *   (`startup` by default). Its `type()` gives it a prompt typed by hand, holding no message, and its
+ *   `compact()` compacts its conversation in the same process.
+ * - `receiver(member, harness, extra?, env?, input?)` runs `board-receive` as a child of the case's
+ *   own process, with `input` on its standard input, resolving `ended` to its
+ *   `{ status, value, stderr }`.
+ * - `codexCalls()` resolves to each call of the stand-in `codex`, `{ argv, pid }`.
+ * - `nextHandedOver(member)` arms a codex receiver for the member in a session of its own, waits for its first hand-over,
+ *   stops it and resolves to the ids it handed over, oldest first, from the member's oldest unread
+ *   message; none where it has handed nothing over within `NOTHING_UNREAD_AFTER_MS`.
+ *
+ * @param {object} board a board factory's board
+ * @param {AbortSignal} signal the test's signal, which ends every wait
+ */
+export async function sessionsOn(board, signal) {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'board-sessions-'));
+  const codexLog = path.join(scratch, 'codex.jsonl');
+  const env = { ...board.env, PATH: `${HARNESS}${path.delimiter}${board.env.PATH}`, STAND_IN_CODEX_LOG: codexLog };
+  const started = [];
+  const sessionEvents = [];
+  let sessions = 0;
+  let lookers = 0;
+  const linesIn = async (file) => (await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const startSession = (script, member, harness, extraEnv = {}) => {
+    sessions += 1;
+    const events = path.join(scratch, `session-${sessions}.jsonl`);
+    sessionEvents.push(events);
+    const child = spawn(process.execPath, [path.join(HARNESS, script), events, receiveCommand(member, harness)], { env: { ...env, ...extraEnv }, stdio: 'ignore' });
+    started.push(child);
+    const named = (list, name) => list.filter(({ event }) => event === name);
+    const session = {
+      pid: child.pid,
+      events: () => linesIn(events),
+      event: (name, nth = 0) => eventually(signal, session.events, (list) => named(list, name).length > nth).then((list) => named(list, name)[nth]),
+      end: async () => {
+        child.kill('SIGTERM');
+        await exited(child);
+      },
+      crash: async () => {
+        child.kill('SIGKILL');
+        await exited(child);
+      },
+      type: () => child.kill('SIGUSR1'),
+      compact: () => child.kill('SIGUSR2'),
+    };
+    return session;
+  };
+  const receiver = (member, harness, extra = [], extraEnv = {}, input = '') => {
+    const child = spawn(process.execPath, [RECEIVE, '--as', member, '--harness', harness, ...extra], { env: { ...env, ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'] });
+    started.push(child);
+    child.stdin.end(input);
+    const output = { stdout: '', stderr: '' };
+    child.stdout.on('data', (chunk) => { output.stdout += chunk; });
+    child.stderr.on('data', (chunk) => { output.stderr += chunk; });
+    const ended = new Promise((resolve) => child.once('close', (status) => resolve({ status, value: output.stdout === '' ? undefined : JSON.parse(output.stdout), stderr: output.stderr })));
+    return { pid: child.pid, ended, kill: (name) => child.kill(name) };
+  };
+  const codexCalls = () => linesIn(codexLog);
+  return {
+    claude: (member, { ended = false, stoppedBeforeStart = false, rewrite, id, source } = {}) => startSession('stand-in-claude.mjs', member, 'claude', {
+      ...(id === undefined ? {} : { STAND_IN_SESSION_ID: id }),
+      ...(source === undefined ? {} : { STAND_IN_SOURCE: source }),
+      ...(ended ? { STAND_IN_SESSION_ENDED: '1' } : {}),
+      ...(rewrite === undefined ? {} : { STAND_IN_REWRITE: rewrite }),
+      ...(stoppedBeforeStart ? { STAND_IN_STOPPED_BEFORE_START: '1' } : {}),
+    }),
+    pi: (member) => startSession('stand-in-pi.mjs', member, 'pi'),
+    receiver,
+    codexCalls,
+    nextHandedOver: async (member) => {
+      const callsBefore = (await codexCalls()).length;
+      lookers += 1;
+      const next = receiver(member, 'codex', ['--session', `next-${lookers}`, '--timeout', String(NOTHING_UNREAD_AFTER_MS)]);
+      await Promise.race([eventually(signal, codexCalls, (calls) => calls.length > callsBefore), next.ended]);
+      next.kill('SIGTERM');
+      return (await next.ended).value.handedOver;
+    },
+    close: async () => {
+      const receivers = (await Promise.all(sessionEvents.map(linesIn))).flat().filter(({ event }) => event === 'receiver-started');
+      for (const { pid } of [...receivers, ...(await linesIn(codexLog))]) killIfRunning(pid);
+      for (const child of started) child.kill('SIGKILL');
+      await Promise.all(started.map(exited));
+      await rm(scratch, { recursive: true, force: true });
+    },
+  };
+}
+
+/**
+ * Registers the hooks that give each test of a receiver case a fresh board with the members'
+ * grants, a running forwarder and `sessionsOn` it, and that stop every session and receiver before
+ * the board is closed, so none of them outlives its board.
+ *
+ * @param {object} hooks `beforeEach` and `afterEach` from `node:test`
+ * @param {() => Promise<object>} newBoard the adapter's board factory
+ * @returns {{ board: () => object, sessions: () => object, signal: () => AbortSignal }} getters for the test's own
+ */
+export function sessionsForEachTest({ beforeEach, afterEach }, newBoard) {
+  let current;
+  beforeEach(async (t) => {
+    const board = await newBoard();
+    await board.grant(GRANTS);
+    await board.start();
+    current = { board, sessions: await sessionsOn(board, t.signal), signal: t.signal };
+  });
+  afterEach(async () => {
+    await current.sessions.close();
+    await current.board.close();
+  });
+  return { board: () => current.board, sessions: () => current.sessions, signal: () => current.signal };
+}
+
+/** @param {number} pid @returns {boolean} whether a process with this id is running */
+export function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+}
+
+function killIfRunning(pid) {
+  if (isRunning(pid)) process.kill(pid, 'SIGKILL');
+}
+
+function exited(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => child.once('exit', resolve));
+}

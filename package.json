@@ -8,7 +8,9 @@
     "node": ">=24"
   },
   "bin": {
-    "board": "bin/board.mjs"
+    "board": "bin/board.mjs",
+    "board-receive": "bin/board-receive.mjs",
+    "board-read": "bin/board-read.mjs"
   },
   "scripts": {
     "quick-gate": "node --test --test-timeout=300000 \"test/**/*.test.mjs\"",

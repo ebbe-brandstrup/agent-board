@@ -9,6 +9,7 @@ const KINDS = {
   ms: wholeMilliseconds,
   msg: boardIdFromInvocation,
   text: (text) => text,
+  name: nonEmptyText,
 };
 
 const UNITS = /\[--(?<optionalName>[a-z-]+)(?: <(?<optionalKind>[a-z]+)>)?\]|--(?<requiredName>[a-z-]+) <(?<requiredKind>[a-z]+)>|<(?<positionalKind>[a-z]+)>/g;
@@ -22,7 +23,8 @@ const UNITS = /\[--(?<optionalName>[a-z-]+)(?: <(?<optionalKind>[a-z]+)>)?\]|--(
  * Reads a subcommand's form as its help writes it, such as `<msg> --as <id> [--timeout <ms>]`:
  * `--name <kind>` is a required option, `[--name <kind>]` an optional one, `[--name]` a flag and
  * `<kind>` a positional named for its kind. The kinds are `id` (a member id), `ms` (a whole number
- * of milliseconds), `msg` (a message's board id) and `text`.
+ * of milliseconds), `msg` (a message's board id), `text`, and `name` (non-empty text naming
+ * something outside the board, such as a harness or its session).
  *
  * @param {string} text
  * @returns {Form}
@@ -47,8 +49,8 @@ export function formOf(text) {
  * @returns {Record<string, unknown>} each option under its name in camel case (a flag as a boolean,
  *   an optional option left out as absent) and each positional under its kind's name
  * @throws {BoardRefusal} `bad-invocation` for an unknown option or one without its value, a missing
- *   required option or positional, an extra positional, milliseconds that are not a whole number, or a
- *   message id that is not a board id; `bad-member` for a malformed member id
+ *   required option or positional, an extra positional, milliseconds that are not a whole number, a
+ *   message id that is not a board id, or an empty name; `bad-member` for a malformed member id
  */
 export function argumentsFor(form, args) {
   const { values, positionals } = parsedArguments(form, args);
@@ -92,6 +94,11 @@ function valueOf({ kind }, value) {
 function wholeMilliseconds(text) {
   if (!/^\d+$/.test(text)) throw new BoardRefusal('bad-invocation', `milliseconds are a whole number, not ${JSON.stringify(text)}`);
   return Number(text);
+}
+
+function nonEmptyText(text) {
+  if (text === '') throw new BoardRefusal('bad-invocation', 'a name is non-empty text');
+  return text;
 }
 
 function boardIdFromInvocation(text) {

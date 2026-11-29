@@ -1,6 +1,14 @@
 import { BoardRefusal } from './refusal.mjs';
 
-const SEGMENT = /^[A-Za-z0-9_-]+$/;
+const SEGMENT_SOURCE = '[A-Za-z0-9_-]+';
+const SEGMENT = new RegExp(`^${SEGMENT_SOURCE}$`);
+
+/**
+ * The characters of a member id written with `/`, as a regular expression's source, for a pattern
+ * that finds member ids inside other text. A match is still made into an id by `MemberId.parse`,
+ * which also holds the limits on length.
+ */
+export const MEMBER_ID_SOURCE = `${SEGMENT_SOURCE}(?:/${SEGMENT_SOURCE})*`;
 
 /**
  * The most characters, each one byte, in one segment of a member id. A segment is one folder name,

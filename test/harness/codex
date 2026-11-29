@@ -1,0 +1,12 @@
+#!/usr/bin/env node
+/**
+ * A stand-in for the `codex` command: appends its arguments as one JSON line to the file
+ * `STAND_IN_CODEX_LOG` names, then exits `STAND_IN_CODEX_STATUS` (0 by default). With
+ * `STAND_IN_CODEX_HANG=1` it logs its process id as well and never exits, as a hand-over that is
+ * never made.
+ */
+import { appendFileSync } from 'node:fs';
+
+appendFileSync(process.env.STAND_IN_CODEX_LOG, `${JSON.stringify({ argv: process.argv.slice(2), pid: process.pid })}\n`);
+if (process.env.STAND_IN_CODEX_HANG === '1') setInterval(() => {}, 60_000);
+else process.exitCode = Number(process.env.STAND_IN_CODEX_STATUS ?? 0);

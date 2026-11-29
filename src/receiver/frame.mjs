@@ -1,0 +1,79 @@
+import { BoardId, ULID_SOURCE } from '../ids.mjs';
+import { MEMBER_ID_SOURCE } from '../member-id.mjs';
+
+const HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) on thread ${ULID_SOURCE} from ${MEMBER_ID_SOURCE}, verified by the board, \\d+ characters follow:\\n`, 'g');
+
+/** The most digits a body's length is written with, for sizing a bounded frame before its body is known. */
+const LENGTH_DIGITS = 7;
+
+/** What begins each line of a message's text in its frame, marking it as the sender's. */
+const SENDERS_LINE = '| ';
+
+/** Every sequence a reader of the session may break a line at: Unicode's line terminators, a vertical tab and a form feed. */
+const LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
+
+/**
+ * The text a receiver hands into a session for one message: a header naming the message, its
+ * thread, the sender the board enforced and how many characters of body follow; the body; and a
+ * line `End of message <id>.` closing it. The body is the message's text with `| ` before each of
+ * its lines, or, where the whole frame would be more than `maxBytes` bytes of UTF-8, as much of the
+ * start of that as fits, then the board's own line saying how long the whole text is and the
+ * `board show` command that reads it as `reader`.
+ *
+ * Every line of the sender's text is marked, wherever a reader may break it, so none of it stands
+ * where a header or a closing line stands, for a reader of the session as for `framedIds`.
+ *
+ * @param {{ id: BoardId, thread: BoardId, from: MemberId, text: string }} message as the board gives it
+ * @param {{ reader: MemberId, maxBytes?: number }} handOver the member it is handed to, and the most
+ *   its harness row's mechanism carries
+ * @returns {string}
+ */
+export function framed(message, { reader, maxBytes = Infinity }) {
+  const whole = frameOf(message, sendersLines(message.text));
+  if (Buffer.byteLength(whole) <= maxBytes) return whole;
+  const pointer = `\n[The message goes on: its whole text is ${message.text.length} characters; read it with: board show ${message.id} --as ${reader}]`;
+  const fixed = Buffer.byteLength(frameOf(message, pointer, '9'.repeat(LENGTH_DIGITS)));
+  return frameOf(message, `${startWithin(sendersLines(message.text), maxBytes - fixed)}${pointer}`);
+}
+
+/**
+ * The messages a session shows it has, read from the text of its prompt-side event.
+ *
+ * A header counts where a closing line naming the same message follows it. No line of a body
+ * begins unmarked, so no closing line stands inside a body: text in a body that imitates a header
+ * counts only for a message whose own closing line is in the prompt, and nothing in a body hides
+ * a frame after it. A frame therefore counts whatever its harness did to the text inside it, such
+ * as writing its line ends as `\r\n` or changing its length; the stated length is for the reader.
+ *
+ * @param {string} prompt
+ * @returns {BoardId[]} the id of each frame in the prompt, in the order they appear, each once
+ */
+export function framedIds(prompt) {
+  const text = prompt.replaceAll('\r\n', '\n');
+  const closed = [...text.matchAll(HEADER)].filter((match) => text.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
+  return [...new Set(closed.map((match) => match.groups.id))].map((id) => BoardId.parse(id));
+}
+
+function sendersLines(text) {
+  return `${SENDERS_LINE}${text.replace(LINE_BREAK, (lineBreak) => `${lineBreak}${SENDERS_LINE}`)}`;
+}
+
+function closingLine(id) {
+  return `\nEnd of message ${id}.`;
+}
+
+function frameOf({ id, thread, from }, body, length = String(body.length)) {
+  return `Message ${id} on thread ${thread} from ${from}, verified by the board, ${length} characters follow:\n${body}${closingLine(id)}`;
+}
+
+/** The longest start of `text`, whole characters only, that is at most `bytes` bytes of UTF-8. */
+function startWithin(text, bytes) {
+  let start = '';
+  let used = 0;
+  for (const character of text) {
+    used += Buffer.byteLength(character);
+    if (used > bytes) break;
+    start += character;
+  }
+  return start;
+}

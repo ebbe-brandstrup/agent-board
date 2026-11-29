@@ -137,3 +137,16 @@ function unitedUser(id, earlier, later) {
   }
   return earlier ?? later;
 }
+
+/**
+ * The rule for who may be shown one message whole: its recipient, and whoever may read its sender's traffic.
+ *
+ * @param {Grants} grants
+ * @param {MemberId} reader
+ * @param {{ from: MemberId, to: MemberId }} message
+ * @returns {boolean}
+ */
+export function mayShow(grants, reader, message) {
+  if (permissionsOfMember(grants, reader) === undefined) return false;
+  return requireMemberId(message.to).equals(reader) || mayRead(grants, reader, message.from);
+}
