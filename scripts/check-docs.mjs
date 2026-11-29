@@ -1,27 +1,38 @@
 #!/usr/bin/env node
 /**
- * Runs the document checks on this package: `node --run check:docs`. Prints each finding on
- * standard error and exits 1 where there is one, 0 where the documents hold.
+ * Runs the document checks: `node --run check:docs` checks this package's documents;
+ * `node scripts/check-docs.mjs <folder>` checks the Markdown under another folder against this
+ * package's commands. Prints each finding on standard error and exits 1 where there is one, 0
+ * where the documents hold.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brokenLinks, commandFormFindings, documentedCommandForms, helpCommandForms } from './docs-check.mjs';
+import { grantsFrom } from '../src/grants.mjs';
+import { COMMANDS } from './commands.mjs';
+import { brokenLinks, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings } from './docs-check.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const COMMANDS = ['board', 'board-receive', 'board-read'];
-const COMMAND_DOCUMENTS = ['README.md'];
+const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = path.resolve(process.argv[2] ?? PACKAGE);
+const COMMAND_DOCUMENT = 'README.md';
 const SKIPPED_FOLDERS = new Set(['.git', 'node_modules', 'dist']);
 
-const helps = COMMANDS.map((name) => JSON.parse(execFileSync(process.execPath, [path.join(ROOT, 'bin', `${name}.mjs`), '--help'], { encoding: 'utf8' })));
-const documented = COMMAND_DOCUMENTS.flatMap((file) => documentedCommandForms(readFileSync(path.join(ROOT, file), 'utf8')));
+const helps = Object.fromEntries(COMMANDS.map((name) => [name, helpOf(name)]));
 const markdown = markdownFiles(ROOT).map((file) => ({ path: path.relative(ROOT, file).split(path.sep).join('/'), text: readFileSync(file, 'utf8') }));
-const isFile = (file) => existsSync(path.join(ROOT, file)) && statSync(path.join(ROOT, file)).isFile();
+const commandDocument = markdown.find(({ path: file }) => file === COMMAND_DOCUMENT)?.text ?? '';
 
-const findings = [...commandFormFindings(documented, helpCommandForms(helps)), ...brokenLinks(markdown, isFile)];
+const findings = [
+  ...commandFormFindings(documentedCommandForms(commandDocument, COMMANDS), helpCommandForms(Object.values(helps))),
+  ...markdown.flatMap(({ path: file, text }) => [...invocationFindings(text, helps), ...jsonBlockFindings(text, grantsFrom)].map((finding) => `${file}: ${finding}`)),
+  ...brokenLinks(markdown, (file) => existsSync(path.join(ROOT, file))),
+];
 for (const finding of findings) console.error(finding);
 process.exit(findings.length > 0 ? 1 : 0);
+
+function helpOf(name) {
+  return JSON.parse(execFileSync(process.execPath, [path.join(PACKAGE, 'bin', `${name}.mjs`), '--help'], { encoding: 'utf8' }));
+}
 
 function markdownFiles(folder) {
   return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {

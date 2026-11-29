@@ -4,10 +4,10 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { runCommand } from '../src/command.mjs';
+import { commandPath } from './commands.mjs';
 
-const board = fileURLToPath(new URL('../bin/board.mjs', import.meta.url));
+const board = commandPath('board');
 const scratch = mkdtempSync(path.join(tmpdir(), 'board-command-'));
 const localConfig = path.join(scratch, 'local.json');
 writeFileSync(localConfig, JSON.stringify({ folder: path.join(scratch, 'board') }));

@@ -1,0 +1,33 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const CHECK = fileURLToPath(new URL('../scripts/check-docs.mjs', import.meta.url));
+const README = fileURLToPath(new URL('../README.md', import.meta.url));
+
+function documentsFolder(t) {
+  const folder = mkdtempSync(path.join(tmpdir(), 'check-docs-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  copyFileSync(README, path.join(folder, 'README.md'));
+  return folder;
+}
+
+test("documents that hold pass the check, exiting 0 with nothing on standard error", (t) => {
+  const { status, stderr } = spawnSync(process.execPath, [CHECK, documentsFolder(t)], { encoding: 'utf8' });
+  assert.deepEqual([status, stderr], [0, '']);
+});
+
+test('a document that breaks a check fails it, exiting 1 and naming the document and what broke', (t) => {
+  const folder = documentsFolder(t);
+  writeFileSync(path.join(folder, 'GUIDE.md'), 'See [the notes](NOTES.md).\n\n```sh\nnode /path/to/dist/board.mjs forwad\n```\n');
+  const { status, stderr } = spawnSync(process.execPath, [CHECK, folder], { encoding: 'utf8' });
+  assert.equal(status, 1);
+  assert.deepEqual(stderr.trimEnd().split('\n').sort(), [
+    'GUIDE.md links to NOTES.md, which does not exist',
+    'GUIDE.md: runs board with forwad, which is not one of its subcommands: node /path/to/dist/board.mjs forwad',
+  ]);
+});
