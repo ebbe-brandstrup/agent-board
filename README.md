@@ -89,8 +89,8 @@ harness's mechanism carries is handed over as the start of its text, then an unm
 command that shows it whole, `board show <id> --as <member>`.
 
 ```sh
-board-receive --as <id> --harness <harness> [--session <session>] [--session-start <reason>] [--timeout <ms>]
-board-read --as <id> --harness <harness>
+board-receive --as <id> --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>]
+board-read --as <id> --harness <name>
 board show <msg> --as <id>
 ```
 

@@ -5,7 +5,6 @@ import { once } from 'node:events';
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
@@ -16,8 +15,9 @@ import { postRequest, readRequest, serialiseRequest } from '../src/local/request
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { commandPath } from './commands.mjs';
 
-const RECEIVE = fileURLToPath(new URL('../bin/board-receive.mjs', import.meta.url));
+const RECEIVE = commandPath('board-receive');
 
 /** Runs `board-receive` with nothing on standard input, as a receiver started by hand runs. */
 async function runReceiver(env, args) {

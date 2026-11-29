@@ -5,9 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eventually } from '../local/board-factory.mjs';
 import { GRANTS } from './members.mjs';
+import { commandPath } from '../commands.mjs';
 
-const RECEIVE = fileURLToPath(new URL('../../bin/board-receive.mjs', import.meta.url));
-const READ = fileURLToPath(new URL('../../bin/board-read.mjs', import.meta.url));
+const RECEIVE = commandPath('board-receive');
+const READ = commandPath('board-read');
 const HARNESS = fileURLToPath(new URL('../harness/', import.meta.url));
 
 /**

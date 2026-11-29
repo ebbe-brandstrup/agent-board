@@ -14,6 +14,12 @@
   },
   "scripts": {
     "quick-gate": "node --test --test-timeout=300000 \"test/**/*.test.mjs\"",
-    "full-gate": "node --run quick-gate && node --test --test-timeout=300000 \"test/**/*.integration.mjs\""
+    "build": "node scripts/build.mjs",
+    "check:docs": "node scripts/check-docs.mjs",
+    "check:dist": "node scripts/build.mjs --check",
+    "full-gate": "node --run quick-gate && node --run check:docs && node --test --test-timeout=300000 \"test/**/*.integration.mjs\" && node --run check:dist && BOARD_COMMANDS_FROM=dist node --test --test-timeout=300000 test/local.integration.mjs test/local-receiver.integration.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

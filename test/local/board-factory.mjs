@@ -4,14 +4,14 @@ import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { boardFolder } from '../../src/local/board-folder.mjs';
 import { writeInBoard } from '../../src/local/files.mjs';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
+import { commandPath } from '../commands.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 
-const BOARD = fileURLToPath(new URL('../../bin/board.mjs', import.meta.url));
+const BOARD = commandPath('board');
 
 /** Why the local board, run by one operating-system user, cannot refuse one member's caller posting as another. */
 const ONE_USER = 'the local board refuses a caller posting as another member only where members run as distinct operating-system users, and this suite runs as one';
