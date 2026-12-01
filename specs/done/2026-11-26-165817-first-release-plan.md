@@ -6,7 +6,7 @@ harness rows, the recorder, one contract suite both adapters pass, and a one-fil
 **Design:** [`2026-11-26-165817-first-release-design.md`](2026-11-26-165817-first-release-design.md). Its section 3
 holds the parts by id and section 4 the criteria; this plan restates neither. Each task names what it delivers.
 
-**Journal:** [`.journals/2026-11-26-165817-first-release.md`](../.journals/2026-11-26-165817-first-release.md).
+**Journal:** [`.journals/2026-11-26-165817-first-release.md`](../../.journals/2026-11-26-165817-first-release.md).
 
 ## Implementation handoff
 
@@ -47,6 +47,6 @@ sent with `fetch` for the recorder's spans, and esbuild for the one-file build.
 | [x] | T5 | The receiver, its harness rows and read from the session's event. | P-RCV, P-ROWS | A4, A5, A6, A14 |
 | [x] | T6 | The NATS adapter and the issuer; the contract suite on both adapters. | P-NATS, P-ISS | A1, A2, A3, A7, A13 on NATS |
 | [x] | T7 | The recorder and the one-file build; tag `v0.1.0` on the commit holding `dist/`. | P-RECD, P-BUILD | A10, A11, R1 |
-| [ ] | T8 | The record: `EFFORTS.md`, `CHART.md`, `PROTOTYPING.md`, the journal's closing entry, the roadmap entry removed, this design and plan moved to `specs/done/`. | — | — |
+| [x] | T8 | The record: `EFFORTS.md`, `CHART.md`, `PROTOTYPING.md`, the journal's closing entry, the roadmap entry removed, this design and plan moved to `specs/done/`. | — | — |
 
 Once T7's tag exists, the consumers that vendor the build are told its tag, its commit and where `dist/` is.

@@ -1,6 +1,6 @@
 # The first release of agent-board: one board agents talk through
 
-Companion journal: [`.journals/2026-11-26-165817-first-release.md`](../.journals/2026-11-26-165817-first-release.md).
+Companion journal: [`.journals/2026-11-26-165817-first-release.md`](../../.journals/2026-11-26-165817-first-release.md).
 Plan: [`2026-11-26-165817-first-release-plan.md`](2026-11-26-165817-first-release-plan.md).
 
 ## 1. The problem
