@@ -11,7 +11,7 @@ const critic = MemberId.parse('run/critic');
 const builder = MemberId.parse('run/builder');
 const messageSaying = (text) => {
   const id = BoardId.fresh();
-  return { id, from: builder, thread: id, text };
+  return { id, from: builder, thread: id, text, verifiedBy: 'credential' };
 };
 
 /** A board that refuses the reads in `refusals`, by code, and holds for later the reads in `queued`. */

@@ -15,7 +15,7 @@ export function a3Offline(newBoard) {
       const heard = [];
       for (let index = 0; index < 3; index += 1) heard.push(await board().run(['listen', '--as', critic, '--timeout', '2000']));
       assert.deepEqual(heard.map(({ status }) => status), [0, 0, 0]);
-      assert.deepEqual(heard.map(({ value }) => value), posted.map(({ id, thread }, index) => ({ id, from: builder, thread, text: ['one', 'two', 'three'][index] })));
+      assert.deepEqual(heard.map(({ value }) => value), posted.map(({ id, thread }, index) => ({ id, from: builder, thread, text: ['one', 'two', 'three'][index], verifiedBy: newBoard.verifiesSenders.withoutUser })));
       assert.deepEqual(await board().run(['listen', '--as', critic, '--timeout', '300']), { status: 0, value: { none: true } });
     });
   });

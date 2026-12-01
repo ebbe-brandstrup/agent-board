@@ -51,7 +51,7 @@ test("a taken message's acknowledgement is a request in its recipient's outbox, 
   const id = BoardId.fresh();
   const at = new Date().toISOString();
   const record = openRecordForWriting(folder.record);
-  await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'take me', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
+  await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'take me', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
   record.close();
   const board = openLocalBoard(root);
   const taken = await board.take(critic, { timeout: 0 });

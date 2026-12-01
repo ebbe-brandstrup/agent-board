@@ -10,7 +10,7 @@ import { framed } from '../src/receiver/frame.mjs';
 const critic = MemberId.parse('run/critic');
 const messageSaying = (text) => {
   const id = BoardId.fresh();
-  return { id, from: MemberId.parse('run/builder'), thread: id, text };
+  return { id, from: MemberId.parse('run/builder'), thread: id, text, verifiedBy: 'credential' };
 };
 
 const SESSION = 'claude-session-1';

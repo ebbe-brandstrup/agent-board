@@ -7,18 +7,16 @@ import { BoardRefusal } from '../refusal.mjs';
  * it; where the entry names no user, any owner's folder is taken on the grants alone.
  *
  * @param {object} input
- * @param {Map<string, object> | BoardRefusal} input.grants the union of the grants tables, or the
- *   refusal they were read with
+ * @param {import('../grants.mjs').Grants} input.grants the union of the grants tables
  * @param {Map<string, number>} input.userIds the user id of each user the grants name, where found
  * @param {MemberId} input.member
  * @param {number} input.uid the user id that owns the folder
  * @param {string} input.what how a refusal names the folder
- * @returns {BoardRefusal | undefined} undefined where the folder is the member's; otherwise the
- *   grants' own refusal where they could not be read, `bad-grants` for a named user the machine
- *   does not have, and `not-granted` for a folder another user owns
+ * @returns {BoardRefusal | undefined} undefined where the folder is the member's; otherwise
+ *   `bad-grants` for a named user the machine does not have, and `not-granted` for a folder another
+ *   user owns
  */
 export function membersFolderRefusal({ grants, userIds, member, uid, what }) {
-  if (grants instanceof BoardRefusal) return grants;
   const user = userOf(grants, member);
   if (user === undefined) return undefined;
   if (!userIds.has(user)) return new BoardRefusal('bad-grants', `the grants name the user ${JSON.stringify(user)} for ${member}, and no such user was found`);
@@ -27,7 +25,28 @@ export function membersFolderRefusal({ grants, userIds, member, uid, what }) {
 }
 
 /**
- * @param {{ grants: Map<string, object> | BoardRefusal, userIds: Map<string, number>, member: MemberId, uid: number }} input
+ * Where a request in a member's outbox comes from, as the board's one rule takes it: refused where
+ * the outbox is not the member's; otherwise verified by the operating-system user the member's entry
+ * names, which owns the outbox, where no other member's entry names that user; and otherwise taken
+ * on the grants alone, since any process of the board's user, or of a user several members share,
+ * may write the outbox.
+ *
+ * @param {{ grants: import('../grants.mjs').Grants, userIds: Map<string, number>, member: MemberId, uid: number }} input
+ *   as `membersFolderRefusal` takes it
+ * @returns {{ refusal: BoardRefusal } | { verifiedBy: 'os-user' | 'grants-alone' }}
+ */
+export function outboxOrigin(input) {
+  const refusal = membersFolderRefusal({ ...input, what: 'the outbox' });
+  if (refusal !== undefined) return { refusal };
+  return { verifiedBy: isUserOfOneMember(input.grants, userOf(input.grants, input.member)) ? 'os-user' : 'grants-alone' };
+}
+
+function isUserOfOneMember(grants, user) {
+  return user !== undefined && [...grants.members.values()].filter((permissions) => permissions.user === user).length === 1;
+}
+
+/**
+ * @param {{ grants: import('../grants.mjs').Grants, userIds: Map<string, number>, member: MemberId, uid: number }} input
  *   as `membersFolderRefusal` takes it
  * @returns {boolean} whether the folder is the member's
  */

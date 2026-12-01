@@ -78,6 +78,12 @@ test("the forwarder writes the board and removes requests, and the installation'
   assert.ok(installationPermissions().pub.allow.every((subject) => subject.includes('issued')));
 });
 
+test('the forwarder may read which members were issued credentials, and write nothing there', () => {
+  const forwarder = forwarderPermissions().pub.allow;
+  assert.ok(forwarder.includes('$JS.API.DIRECT.GET.KV_issued'));
+  assert.ok(!forwarder.some((subject) => subject.startsWith('$KV.issued')));
+});
+
 test('a member the grants do not define is refused as not-granted', () => {
   assert.throws(() => permissionsFor(grants, stranger), (error) => error instanceof BoardRefusal && error.code === 'not-granted');
 });

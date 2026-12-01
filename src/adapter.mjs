@@ -24,13 +24,14 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   failed, is refused `no-board` with its `id`: the request may be on the board, where the
  *   forwarder delivers or refuses it, so a caller follows it with `facts` rather than posting again.
  * - `take(member, { timeout? })` resolves to the member's next message not yet acknowledged, as
- *   `{ message: { id, from, thread, text }, ack() }`, waiting at most `timeout` milliseconds where
+ *   `{ message: { id, from, thread, text, verifiedBy }, ack() }`, `verifiedBy` being what the
+ *   board verified the sender by (`VERIFIED_BY`), waiting at most `timeout` milliseconds where
  *   given; `undefined` when the wait ends with none. Until `ack()` resolves, no later message is
  *   taken, and the same message is taken again: at once on the local board, and on NATS once its
  *   acknowledgement wait has passed.
  * - `nextUnread(member, { session, timeout?, except? })` resolves to the oldest message to the member
  *   whose read the board does not hold, that was not handed to the current run of `session`, a
- *   `SessionId`, and whose id is not in `except`, as `{ id, from, thread, text }`, waiting at most
+ *   `SessionId`, and whose id is not in `except`, as `{ id, from, thread, text, verifiedBy }`, waiting at most
  *   `timeout` milliseconds where given; `undefined` when the wait ends with none. Acknowledgements do
  *   not count: only a read settles a message here.
  * - `unreadCount(member, session)` resolves to how many messages `nextUnread` would give the current
@@ -116,7 +117,7 @@ export async function postMessage(port, { from, to, text, replyTo, requireListen
  * @param {BoardPort} port
  * @param {MemberId} member
  * @param {{ timeout?: number }} wait
- * @returns {Promise<{ id: string, from: MemberId, thread: string, text: string } | { none: true }>}
+ * @returns {Promise<{ id: string, from: MemberId, thread: string, text: string, verifiedBy: string } | { none: true }>}
  */
 export async function listenOnce(port, member, wait) {
   const taken = await port.take(member, wait);

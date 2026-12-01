@@ -19,7 +19,8 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  *   the revision it was changed from, so a change made on an older revision is refused; read through
  *   the stream's leader, as `receivers` is, so a read after a commit sees it.
  * - `forwarders`: each running forwarder's record, `{ holder, until }`, under its holder.
- * - `issued`: the user keys the installation issued to each member, which only the installation reads.
+ * - `issued`: the user keys the installation issued to each member, which the installation reads and
+ *   writes, and a forwarder reads to learn whom credentials were issued to.
  *
  * Removing a key leaves a marker that lapses after `MARKER_TTL`, so a bucket lists only what it
  * holds, never what it once held.

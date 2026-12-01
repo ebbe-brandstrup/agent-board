@@ -50,7 +50,7 @@ export function a9Ids(newBoard) {
       const toStudio = await board().run(['post', '--from', builder, '--to', studioCritic, 'hello studio']);
       assert.equal(toStudio.status, 0);
       const heard = await board().run(['listen', '--as', studioCritic, '--timeout', '2000']);
-      assert.deepEqual(heard.value, { id: toStudio.value.id, from: builder, thread: toStudio.value.thread, text: 'hello studio' });
+      assert.deepEqual(heard.value, { id: toStudio.value.id, from: builder, thread: toStudio.value.thread, text: 'hello studio', verifiedBy: newBoard.verifiesSenders.withoutUser });
       const fromStudio = await board().run(['post', '--from', studioCritic, '--to', builder, '--reply-to', toStudio.value.id, 'hello builder']);
       assert.equal(fromStudio.status, 0);
       const back = await board().run(['listen', '--as', builder, '--timeout', '2000']);

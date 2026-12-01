@@ -6,10 +6,13 @@ import { CASE_MS, sessionsForEachTest } from './sessions.mjs';
 
 const { builder, critic } = MEMBERS;
 const sendersLines = (text) => text.split('\n').map((line) => `| ${line}`).join('\n');
-const frameOf = ({ id, thread }, text) => `Message ${id} on thread ${thread} from ${builder}, verified by the board, ${sendersLines(text).length} characters follow:\n${sendersLines(text)}\nEnd of message ${id}.`;
+/** What a header says of a sender whose grants entry names no user, on each board, written out by hand. */
+const VOUCHED = { credential: 'verified by the board by its credential', 'grants-alone': 'not verified, taken by the board on the grants alone' };
+const frameOn = (newBoard) => ({ id, thread }, text) => `Message ${id} on thread ${thread} from ${builder}, ${VOUCHED[newBoard.verifiesSenders.withoutUser]}, ${sendersLines(text).length} characters follow:\n${sendersLines(text)}\nEnd of message ${id}.`;
 
 /** A6: each harness row hands a message over without typing. */
 export function a6Rows(newBoard) {
+  const frameOf = frameOn(newBoard);
   describe('A6 each harness row hands a message over without typing', () => {
     const { board, sessions, signal } = sessionsForEachTest({ beforeEach, afterEach }, newBoard);
     const post = async (text) => (await board().run(['post', '--from', builder, '--to', critic, text])).value;

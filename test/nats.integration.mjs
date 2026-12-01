@@ -11,6 +11,7 @@ import { a13Delivered } from './contract/a13-delivered.mjs';
 import { tooLarge } from './contract/too-large.mjs';
 import { showMessage } from './contract/show.mjs';
 import { forwarders } from './contract/forwarders.mjs';
+import { grantsFaults } from './contract/grants-faults.mjs';
 import { newNatsBoard } from './nats/board-factory.mjs';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -39,7 +40,7 @@ const LOOK_BOUND_MS = 2500;
 /** How long a client waits for the server's answer to one request. */
 const REQUEST_TIMEOUT_MS = 5000;
 
-for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders]) contractCase(newNatsBoard);
+for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults]) contractCase(newNatsBoard);
 
 const isRunning = (pid) => {
   try {
@@ -205,7 +206,7 @@ describe('the NATS board', () => {
     const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
     const at = new Date().toISOString();
     const ids = Array.from({ length: count }, () => BoardId.fresh());
-    await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'read', at })))));
+    await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'read', verifiedBy: 'credential', at })))));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.fact('read', { to: critic, id, from: builder }), serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at })))));
   };
 
@@ -231,7 +232,7 @@ describe('the NATS board', () => {
     const js = (await asAdmin(t)).jetstream();
     const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
     const ids = Array.from({ length: 500 }, () => BoardId.fresh());
-    for (const id of ids) await js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'backlog', at: new Date().toISOString() })));
+    for (const id of ids) await js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'backlog', verifiedBy: 'credential', at: new Date().toISOString() })));
     const session = SessionId.parse('s');
     const handing = await portOf(MEMBERS.critic);
     t.after(() => handing.close());

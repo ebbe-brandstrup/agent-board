@@ -33,7 +33,7 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  */
 export function permissionsFor(grants, member) {
   refuseUnlessDefined(grants, member);
-  const defined = [...grants.keys()].map((id) => MemberId.parse(id));
+  const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
   const key = SUBJECTS.memberKey(member);
   const lengths = (members) => [...new Set(members.map((one) => one.segments.length))].sort((a, b) => a - b);
   const readable = defined.filter((from) => mayRead(grants, member, from));
@@ -70,8 +70,9 @@ export function permissionsFor(grants, member) {
 
 /**
  * The permissions of a forwarder, the installation's writer of the board: it reads every request and
- * removes each once decided, reads and writes the board's record, and keeps its own record in
- * `forwarders`. It makes no stream, and writes no member's keys.
+ * removes each once decided, reads and writes the board's record, keeps its own record in
+ * `forwarders`, and reads which members the installation issued credentials to in `issued`. It
+ * makes no stream, and writes no member's keys.
  *
  * @returns {{ pub: { allow: string[] }, sub: { allow: string[] } }}
  */
@@ -88,6 +89,7 @@ export function forwarderPermissions() {
         `${API}.STREAM.MSG.DELETE.${REQUESTS}`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}.>`,
+        `${API}.DIRECT.GET.KV_${BUCKETS.issued}`,
       ],
     },
     sub: { allow: ['_INBOX.>'] },

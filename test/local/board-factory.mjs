@@ -28,6 +28,8 @@ const ONE_USER = 'the local board refuses a caller posting as another member onl
  * out the board's default.
  *
  * - `run(args, { stdin })` runs `board` with no particular caller identity.
+ * - `grant(table, name?)` writes a grants table as JSON, `writeGrantsText(name, text)` writes a
+ *   table's text as it is given, and `removeGrantsTable(name)` removes one.
  * - `envOf(member)` is the environment that member's own commands run with to reach this board,
  *   such as its receiver and its read door; on the local board, every member's is the same.
  * - `as(member)` is the caller of that member: its `run` runs `board` as that member's caller.
@@ -62,6 +64,8 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {
     runText: (args, input) => runBoard(args, env, input),
     as: () => ({ run }),
     grant: (table, name = 'contract') => writeGrants(folder, name, table),
+    writeGrantsText: (name, text) => writeInBoard(folder, path.join(folder, 'grants', `${name}.json`), text),
+    removeGrantsTable: (name) => rm(path.join(folder, 'grants', `${name}.json`)),
     start: async () => {
       forwarders.push(await startForwarder(env, home, folder));
     },
@@ -109,6 +113,9 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {
 }
 
 newLocalBoard.capabilities = Object.freeze({ refusesImpersonation: ONE_USER, queuesReads: true });
+
+/** What this board verifies a sender by, where its grants entry names an operating-system user and where it does not. */
+newLocalBoard.verifiesSenders = Object.freeze({ withUser: 'os-user', withoutUser: 'grants-alone' });
 
 /** A connection holding the record for writing, once no other connection does, or until `signal` aborts. */
 async function recordHeldForWriting(file, signal) {

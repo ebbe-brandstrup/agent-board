@@ -13,7 +13,7 @@ import { scratchFolders } from './scratch.mjs';
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const [P1, P2, P3] = ['01JDQ0000000000000000000P1', '01JDQ0000000000000000000P2', '01JDQ0000000000000000000P3'].map((text) => BoardId.parse(text));
 const at = (minute) => `2026-11-27T10:0${minute}:00.000Z`;
-const post = (id, text, minute, replyTo, from = builder, to = critic) => newPost({ id, from, to, text, at: at(minute), replyTo, threadOf: () => P1 });
+const post = (id, text, minute, replyTo, from = builder, to = critic) => newPost({ id, from, to, text, verifiedBy: 'grants-alone', at: at(minute), replyTo, threadOf: () => P1 });
 const fact = (kind, about, minute, by = builder) => newFact({ fact: kind, about, by, at: at(minute) });
 const recorded = (...records) => ({ outcome: 'recorded', records });
 const newScratch = scratchFolders('board-record-');

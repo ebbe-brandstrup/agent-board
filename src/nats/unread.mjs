@@ -1,4 +1,4 @@
-import { parseRecord } from '../records.mjs';
+import { handedMessage, parseRecord } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { handedTo } from '../wake-record.mjs';
 import { isLive } from './board-client.mjs';
@@ -85,8 +85,7 @@ export function unreadOf(client, member, wakes) {
       }
       const stored = await client.get(STREAM, SUBJECTS.post(address));
       if (stored === null) continue;
-      const { id, from, thread, text } = parseRecord(stored.string());
-      return { found: { id, from, thread, text }, settled };
+      return { found: handedMessage(parseRecord(stored.string())), settled };
     }
     return { settled };
   }

@@ -12,13 +12,14 @@ import { a13Delivered } from './contract/a13-delivered.mjs';
 import { tooLarge } from './contract/too-large.mjs';
 import { showMessage } from './contract/show.mjs';
 import { forwarders } from './contract/forwarders.mjs';
+import { grantsFaults } from './contract/grants-faults.mjs';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 
-for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders]) contractCase(newLocalBoard);
+for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults]) contractCase(newLocalBoard);
 
 const builder = MemberId.parse(MEMBERS.builder);
 const NO_BOARD_BOUND_MS = 5000;

@@ -4,7 +4,7 @@ import { decideRequest } from '../forwarder/decisions.mjs';
 import { forwarderRecord, hasLiveForwarder, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 import { runForwarding } from '../forwarder/run.mjs';
 import { readGrants } from '../local/grants-folder.mjs';
-import { MemberId } from '../member-id.mjs';
+import { requesters } from '../grants.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { asRefusal, connectWith } from './board-client.mjs';
 import { mintUser } from './credential.mjs';
@@ -41,6 +41,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: 'forwarder', permissions: forwarderPermissions() });
   const holder = randomBytes(8).toString('hex');
   const connection = reconnecting(() => connectWith(config, credential));
+  const issued = issuedMembers();
   const putRecord = async () => (await (await connection.open()).bucket(BUCKETS.forwarders)).put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock(), watch)));
   return runForwarding({
     where: config.server,
@@ -49,7 +50,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
       await putRecord();
     },
     open: async () => {},
-    pass: () => connection.whileOpen((client) => forwardOnce(client, grants, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 } }),
+    pass: () => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued }, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 } }),
     renew: putRecord,
     outlives: (error) => isUnansweredInTime(error) || isConnectionLost(error),
     release: async () => {
@@ -118,16 +119,20 @@ async function forwarderRecords(client) {
 }
 
 /**
- * One pass: decides every request in the slots of each member the grants define. A pass stops where
- * the server does not answer in time, keeping what it decided, and the next pass goes on from there;
- * each record is written once, so a decision cut short is made again whole.
+ * One pass: decides every request in the slots of each member the grants define or a fault in them
+ * left out (`requesters`), and of each member the installation issued a credential to, and says
+ * what the grants left out. A member issued a credential and since dropped from the tables can still
+ * write its slots while that credential lasts, so its requests are refused, as from a member the
+ * grants do not define, rather than left to wait. A pass stops where the server does not answer in
+ * time, keeping what it decided, and the next pass goes on from there; each record is written once,
+ * so a decision cut short is made again whole.
  */
-async function forwardOnce(client, grantsFolder, clock) {
+async function forwardOnce(client, { grantsFolder, issued }, clock) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
-  const grants = await grantsOrRefusal(grantsFolder);
+  const grants = await readGrants(grantsFolder);
   const now = new Date(clock()).toISOString();
   try {
-    for (const owner of grants instanceof BoardRefusal ? [] : [...grants.keys()].map((id) => MemberId.parse(id))) {
+    for (const owner of membersToDecide(requesters(grants), await issued.since(client))) {
       for (const request of await requestsOf(client, owner)) {
         const outcome = await decideAndRemove(client, request, { owner, grants, now });
         if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
@@ -136,14 +141,51 @@ async function forwardOnce(client, grantsFolder, clock) {
   } catch (error) {
     if (!isUnansweredInTime(error)) throw error;
   }
-  return { pass };
+  return { pass, faults: grants.faults };
 }
+
+function membersToDecide(fromGrants, fromIssued) {
+  const named = new Set(fromGrants.map(String));
+  return [...fromGrants, ...fromIssued.filter((member) => !named.has(member.toString()))];
+}
+
+/**
+ * The members the installation has issued a credential to, read from the `issued` bucket as it
+ * grows: each call reads only the keys written since the last, so a pass costs one request where
+ * nothing was issued. A member stays once issued. Its credentials may have been revoked since, and
+ * then the server refuses whatever it would write, so it costs each pass one look at its empty
+ * slots, and any request it wrote before the revocation is refused once and removed.
+ *
+ * @returns {{ since: (client: object) => Promise<import('../member-id.mjs').MemberId[]> }}
+ */
+function issuedMembers() {
+  const members = new Map();
+  let next = 1;
+  return {
+    since: async (client) => {
+      for (;;) {
+        const entry = await client.first(`KV_${BUCKETS.issued}`, `$KV.${BUCKETS.issued}.>`, next);
+        if (entry === null) break;
+        next = entry.seq + 1;
+        const member = SUBJECTS.issuedMember(entry.subject.slice(`$KV.${BUCKETS.issued}.`.length));
+        members.set(member.toString(), member);
+      }
+      return [...members.values()];
+    },
+  };
+}
+
+/**
+ * Where every request on this board comes from: the server lets only a member's own credential write
+ * the slots named for it, so the slot a request is read from verifies its sender.
+ */
+const CREDENTIAL = Object.freeze({ verifiedBy: 'credential' });
 
 /** Decides one request, appends its outcome, and removes the request once the record holds it; resolves to the outcome appended, if any. */
 async function decideAndRemove(client, request, { owner, grants, now }) {
   const entry = { owner, name: request.header?.get(REQUEST_NAME_HEADER) || '', text: request.string() };
   const record = await recordFor(client, entry);
-  const decision = decideRequest({ record, grants, entry, now });
+  const decision = decideRequest({ record, grants, entry, origin: CREDENTIAL, now });
   if (!(await append(client, record, decision))) return undefined;
   await client.jsm.streams.deleteMessage(REQUESTS, request.seq, false).catch(() => {});
   return decision.outcome;
@@ -166,11 +208,3 @@ async function requestsOf(client, owner) {
   return requests;
 }
 
-async function grantsOrRefusal(folder) {
-  try {
-    return await readGrants(folder);
-  } catch (error) {
-    if (error instanceof BoardRefusal) return error;
-    throw error;
-  }
-}

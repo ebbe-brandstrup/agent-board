@@ -2,14 +2,13 @@ import { randomBytes } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { setImmediate as otherWorkFirst, setTimeout as sleep } from 'node:timers/promises';
-import { BoardRefusal } from '../refusal.mjs';
 import { boardFolder } from './board-folder.mjs';
 import { clearStaleTemporaries, makeBoardFolder, takeMembersFile, unlessUnreadable } from './files.mjs';
 import { forwarderRecord, releaseForwarderRecord, renewForwarderRecord, takeForwarderRecord } from './forwarder-record.mjs';
 import { runForwarding } from '../forwarder/run.mjs';
 import { decideRequest, isDecided, namesToDecide, whatToTake } from './forwarder.mjs';
 import { readGrants } from './grants-folder.mjs';
-import { MemberId } from '../member-id.mjs';
+import { requesters } from '../grants.mjs';
 import { userIdCache } from './os-users.mjs';
 import { readOutbox } from './outbox.mjs';
 import { openRecordForWriting, RecordUnavailable } from './record-store.mjs';
@@ -20,8 +19,8 @@ import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
  *
  * It takes a forwarder record of its own, refusing while another forwarder's is live, keeps it
  * renewed while it runs, and emits `{ forwarding: <board folder> }`. Each pass looks in the outbox of
- * each member the grants define and no other folder, takes a request only from a regular file the
- * outbox's owner owns (`takeMembersFile`), passes over an outbox that holds more than
+ * each member the grants define or a fault in them left out (`requesters`), and no other folder,
+ * takes a request only from a regular file the outbox's owner owns (`takeMembersFile`), passes over an outbox that holds more than
  * `MAX_SERVED_OUTBOX_ENTRIES` (`readOutbox`), and decides every request whose outcome the record
  * does not hold in one transaction, recording each post and its delivered fact, read,
  * acknowledgement or refusal (`decideRequest`). A request deferred, or met by a record that is not available, waits in
@@ -86,25 +85,30 @@ async function recordOnceAvailable(folder, watch, openRecord) {
   }
 }
 
-/** One pass: decides the undecided requests, stopping where the record is not available now. */
+/**
+ * One pass: decides the undecided requests, stopping where the record is not available now, and
+ * says what the grants it decided by left out.
+ */
 async function forwardOnce(folder, run) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
+  const judged = await grantsAndUsers(folder, run.userIds);
   try {
-    await decideRequests(folder, run, await grantsOrRefusal(folder, run.userIds), pass);
+    await decideRequests(folder, run, judged, pass);
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
   }
-  return { pass };
+  return { pass, faults: judged.grants.faults };
 }
 
 /**
- * Takes every request this pass decides from the outbox of each member the grants define, letting
+ * Takes every request this pass decides from the outbox of each member the grants define or left
+ * out (`requesters`), letting
  * other work run between one member and the next, and decides them all in one transaction.
  */
 async function decideRequests(folder, run, judged, pass) {
   const now = new Date(run.clock()).toISOString();
   const entries = [];
-  for (const owner of grantedMembers(judged.grants)) {
+  for (const owner of requesters(judged.grants)) {
     await otherWorkFirst();
     entries.push(...(await takenRequests(folder, run, { ...judged, owner, now })));
   }
@@ -136,10 +140,6 @@ async function takenRequests(folder, { record }, { grants, userIds, owner, now }
   return taken;
 }
 
-function grantedMembers(grants) {
-  return grants instanceof BoardRefusal ? [] : [...grants.keys()].map((id) => MemberId.parse(id));
-}
-
 /**
  * The user id that owns a member's outbox, or undefined where there is none, its owner has made it
  * unreachable, or it is not a folder of its own but a symbolic link.
@@ -156,12 +156,7 @@ async function outboxOwner(outbox) {
   }, undefined);
 }
 
-async function grantsOrRefusal(folder, userIds) {
-  try {
-    const grants = await readGrants(folder.grants);
-    return { grants, userIds: userIds([...grants.values()].map(({ user }) => user).filter((user) => user !== undefined)) };
-  } catch (error) {
-    if (error instanceof BoardRefusal) return { grants: error, userIds: new Map() };
-    throw error;
-  }
+async function grantsAndUsers(folder, userIds) {
+  const grants = await readGrants(folder.grants);
+  return { grants, userIds: userIds([...grants.members.values()].map(({ user }) => user).filter((user) => user !== undefined)) };
 }

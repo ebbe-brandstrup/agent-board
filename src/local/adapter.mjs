@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { asPort } from '../adapter.mjs';
 import { mayRead, refuseUnlessDefined, userOf } from '../grants.mjs';
 import { BoardId, requireBoardId } from '../ids.mjs';
+import { handedMessage } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { parseArmedReceiver, serialiseArmedReceiver } from './armed-receiver.mjs';
@@ -195,7 +196,7 @@ async function nextUnread(folder, member, session, timeout, except) {
   const deadline = timeout === undefined ? Infinity : Date.now() + timeout;
   for (;;) {
     const next = (await waitingFor(folder, member, session, except))[0];
-    if (next !== undefined) return messageOf(next);
+    if (next !== undefined) return handedMessage(next);
     if (Date.now() >= deadline) return undefined;
     await sleep(Math.min(POLL_MS, deadline - Date.now()));
   }
@@ -238,10 +239,6 @@ async function changeWakeRecord(folder, member, change) {
   }
 }
 
-function messageOf({ id, from, thread, text }) {
-  return { id, from, thread, text };
-}
-
 async function facts(folder, reader, id) {
   const grants = await readGrants(folder.grants);
   return answerFromRecord(folder, (record) => (isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {}));
@@ -252,12 +249,13 @@ async function show(folder, reader, id) {
   return messageShownTo(await readGrants(folder.grants), reader, post, id);
 }
 
-function taken(folder, member, { id, from, thread, text }) {
+function taken(folder, member, post) {
+  const { id } = post;
   const ack = async () => {
     const asked = { message: id, fact: ASKS.acknowledge, attempt: BoardId.fresh() };
     await requestsOf(folder, member, asked).write(requestFileName(asked), acknowledgeRequest());
   };
-  return { message: messageOf({ id, from, thread, text }), ack };
+  return { message: handedMessage(post), ack };
 }
 
 async function heartbeat(folder, member, ttl) {

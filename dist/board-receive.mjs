@@ -2636,7 +2636,7 @@ var SUBCOMMANDS = Object.freeze({
   ),
   forward: subcommand(
     "[--watch <ms>] [--grants <name>]",
-    "Runs the board\u2019s forwarder, the only writer of its record, printing a line for each pass that changed something, until it is stopped with SIGTERM or SIGINT. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input.",
+    'Runs the board\u2019s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input.',
     async ({ watch, grants }, io2) => (await io2.board()).forward({ watch, grants, readInput: io2.readStdin, emit: io2.emit, signal: io2.stopSignal?.() })
   ),
   keep: subcommand(
@@ -2873,11 +2873,20 @@ import { setTimeout as sleep4 } from "node:timers/promises";
 var TABLE = { members: "object" };
 var GRANT_LISTS = { address: "mayAddress", read: "mayRead" };
 var ENTRY = { ...Object.fromEntries(Object.keys(GRANT_LISTS).map((list) => [list, "list?"])), user: "text?" };
-function grantsFrom(table) {
-  const { members } = shaped(table, TABLE, { code: "bad-grants", what: "a grants table" });
-  const entries = Object.entries(members);
-  const defined = new Set(entries.map(([id]) => parsedMemberText(id)));
-  return new Map(entries.map(([id, entry]) => [parsedMemberText(id), permissionsFromEntry(id, entry, defined)]));
+function grantsFromTables(tables) {
+  const faults = [];
+  const accepted = tables.flatMap((table) => {
+    const read = readTable(table);
+    if (read.fault === void 0) return [read];
+    faults.push(read.fault);
+    return [];
+  });
+  const { merged, conflicts } = mergedEntries(accepted);
+  faults.push(...conflicts);
+  const defined = new Set(merged.keys());
+  for (const { name, members: members2 } of accepted) faults.push(...danglingGrants(name, members2, defined));
+  const members = new Map([...merged].map(([id, entry]) => [id, permissionsFromEntry(entry, defined)]));
+  return Object.freeze({ members, faults: Object.freeze(faults.map(Object.freeze)) });
 }
 function mayPost(grants, from, to) {
   const target = requireMemberId(to).toString();
@@ -2890,26 +2899,91 @@ function mayRead(grants, reader, whose) {
   return target.equals(reader) || permissions.mayRead.has(target.toString());
 }
 function refuseUnlessDefined(grants, member) {
-  if (permissionsOfMember(grants, member) === void 0) throw new BoardRefusal("not-granted", `${member} is not a member the grants define`);
+  if (permissionsOfMember(grants, member) !== void 0) return;
+  const text2 = member.toString();
+  const causes = grants.faults.filter(({ members }) => members === void 0 || members.includes(text2)).map(({ why }) => `; ${why}`);
+  throw new BoardRefusal("not-granted", `${member} is not a member the grants define${causes.join("")}`);
+}
+function requesters(grants) {
+  const left = grants.faults.flatMap(({ members }) => members ?? []);
+  return [.../* @__PURE__ */ new Set([...grants.members.keys(), ...left])].map((id) => MemberId.parse(id));
 }
 function userOf(grants, member) {
   return permissionsOfMember(grants, member)?.user;
 }
 function permissionsOfMember(grants, member) {
-  return grants.get(requireMemberId(member).toString());
+  return grants.members.get(requireMemberId(member).toString());
 }
-function permissionsFromEntry(id, entry, defined) {
-  const lists = shaped(entry, ENTRY, { code: "bad-grants", what: `the grants of ${id}` });
-  const permissions = Object.entries(GRANT_LISTS).map(([list, permission]) => [permission, grantedSet(id, list, lists[list] ?? [], defined)]);
-  return Object.fromEntries(lists.user === void 0 ? permissions : [...permissions, ["user", lists.user]]);
-}
-function grantedSet(id, list, granted, defined) {
-  const members = granted.map(parsedMemberText);
-  const undefinedMember = members.find((member) => !defined.has(member));
-  if (undefinedMember !== void 0) {
-    throw new BoardRefusal("bad-grants", `the ${list} grants of ${id} name ${undefinedMember}, which the table does not define`);
+function readTable({ name, text: text2 }) {
+  let table;
+  try {
+    table = JSON.parse(text2);
+  } catch (error) {
+    return { fault: refusedTable(name, `it is not JSON: ${error.message}`, void 0) };
   }
-  return new Set(members);
+  try {
+    const { members } = shaped(table, TABLE, { code: "bad-grants", what: "a grants table" });
+    const entries = Object.entries(members).map(([id, entry]) => [parsedMemberText(id), checkedEntry(id, entry)]);
+    return { name, members: new Map(entries) };
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return { fault: refusedTable(name, error.message, namedMembers(table)) };
+  }
+}
+function checkedEntry(id, entry) {
+  const lists = shaped(entry, ENTRY, { code: "bad-grants", what: `the grants of ${id}` });
+  for (const list of Object.keys(GRANT_LISTS)) lists[list] = (lists[list] ?? []).map(parsedMemberText);
+  return lists;
+}
+function refusedTable(name, why, members) {
+  return { table: name, why: `the board refused the grants table ${name}, so it grants nothing: ${why}`, members };
+}
+function namedMembers(table) {
+  const members = table?.members;
+  if (members === null || typeof members !== "object" || Array.isArray(members)) return void 0;
+  return Object.keys(members).flatMap((id) => {
+    try {
+      return [parsedMemberText(id)];
+    } catch {
+      return [];
+    }
+  });
+}
+function mergedEntries(accepted) {
+  const merged = /* @__PURE__ */ new Map();
+  const users = /* @__PURE__ */ new Map();
+  const conflicts = [];
+  for (const { name, members } of accepted) {
+    for (const [id, entry] of members) {
+      const earlier = merged.get(id) ?? { address: [], read: [] };
+      merged.set(id, { address: [.../* @__PURE__ */ new Set([...earlier.address, ...entry.address])], read: [.../* @__PURE__ */ new Set([...earlier.read, ...entry.read])] });
+      if (entry.user !== void 0) users.set(id, [...users.get(id) ?? [], { name, user: entry.user }]);
+    }
+  }
+  for (const [id, given] of users) {
+    if (new Set(given.map(({ user }) => user)).size > 1) {
+      merged.delete(id);
+      conflicts.push(conflictingUsers(id, given));
+    } else {
+      merged.set(id, { ...merged.get(id), user: given[0].user });
+    }
+  }
+  return { merged, conflicts };
+}
+function conflictingUsers(id, given) {
+  const named = given.map(({ name, user }) => `${name} the user ${JSON.stringify(user)}`).join(" and ");
+  return { table: given.map(({ name }) => name).join(", "), why: `the grants tables give ${id} different users, ${named}, so no table grants ${id} anything`, members: [id] };
+}
+function danglingGrants(name, members, defined) {
+  return [...members].flatMap(([id, entry]) => Object.keys(GRANT_LISTS).flatMap((list) => entry[list].filter((granted) => !defined.has(granted)).map((granted) => ({
+    table: name,
+    why: `the ${list} grants of ${id} in ${name} name ${granted}, which no grants table defines, so that grant grants nothing`,
+    members: []
+  }))));
+}
+function permissionsFromEntry(entry, defined) {
+  const permissions = Object.entries(GRANT_LISTS).map(([list, permission]) => [permission, new Set(entry[list].filter((granted) => defined.has(granted)))]);
+  return Object.fromEntries(entry.user === void 0 ? permissions : [...permissions, ["user", entry.user]]);
 }
 function parsedMemberText(text2) {
   try {
@@ -2918,27 +2992,93 @@ function parsedMemberText(text2) {
     throw new BoardRefusal("bad-grants", `the grants table names an invalid member id: ${error.message}`);
   }
 }
-function grantsFromTables(tables) {
-  const merged = /* @__PURE__ */ new Map();
-  for (const table of tables) {
-    const { members } = shaped(table, TABLE, { code: "bad-grants", what: "a grants table" });
-    for (const [id, entry] of Object.entries(members)) merged.set(id, unitedEntry(id, merged.get(id), shaped(entry, ENTRY, { code: "bad-grants", what: `the grants of ${id}` })));
-  }
-  return grantsFrom({ members: Object.fromEntries(merged) });
-}
-function unitedEntry(id, earlier = {}, later) {
-  const lists = Object.keys(GRANT_LISTS).map((list) => [list, [.../* @__PURE__ */ new Set([...earlier[list] ?? [], ...later[list] ?? []])]]);
-  return Object.fromEntries([...lists, ["user", unitedUser(id, earlier.user, later.user)]]);
-}
-function unitedUser(id, earlier, later) {
-  if (earlier !== void 0 && later !== void 0 && earlier !== later) {
-    throw new BoardRefusal("bad-grants", `the grants tables name ${id} the user ${JSON.stringify(earlier)} and the user ${JSON.stringify(later)}`);
-  }
-  return earlier ?? later;
-}
 function mayShow(grants, reader, message) {
   if (permissionsOfMember(grants, reader) === void 0) return false;
   return requireMemberId(message.to).equals(reader) || mayRead(grants, reader, message.from);
+}
+
+// src/records.mjs
+var FACT_KINDS = Object.freeze(["delivered", "read", "answered"]);
+var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone"]);
+var RECORDS = {
+  post: { id: "text", from: "text", to: "text", text: "string", verifiedBy: "text", thread: "text", at: "time", replyTo: "text?" },
+  fact: { id: "text", fact: "text", about: "text", by: "text", at: "time" }
+};
+var MEMBER_FIELDS = ["from", "to", "by"];
+var BOARD_ID_FIELDS = ["id", "thread", "replyTo", "about"];
+var REFUSAL2 = { code: "bad-record", what: "a record" };
+function newPost({ id, from, to, text: text2, verifiedBy, replyTo, at, threadOf }) {
+  const post3 = { kind: "post", id: boardIdAsText(id), from: memberIdAsText(from), to: memberIdAsText(to), text: text2, verifiedBy, replyTo: replyTo === void 0 ? void 0 : boardIdAsText(replyTo), at };
+  refuseMalformedBeforeParentLookup(post3);
+  const thread = replyTo === void 0 ? id : parentThread(replyTo, threadOf);
+  return checkedRecord({ ...post3, thread: boardIdAsText(thread) });
+}
+function newFact({ fact, about, by, at }) {
+  const subject = requireBoardId(about);
+  return checkedRecord({ kind: "fact", id: typeof fact === "string" ? subject.factId(fact) : void 0, fact, about: subject.toString(), by: memberIdAsText(by), at });
+}
+function facts(records, id) {
+  const times = {};
+  for (const record of records) {
+    const kind = factKindAbout(record, id);
+    if (kind !== void 0 && isEarlier(record.at, times[kind])) times[kind] = record.at;
+  }
+  return times;
+}
+function isEarlier(time, than) {
+  return than === void 0 || time < than;
+}
+function factKindAbout(record, id) {
+  return record.kind === "fact" && record.about.equals(id) ? record.fact : void 0;
+}
+function handedMessage({ id, from, thread, text: text2, verifiedBy }) {
+  return { id, from, thread, text: text2, verifiedBy };
+}
+function serialiseRecord(record) {
+  return JSON.stringify(record);
+}
+function parseRecord(line) {
+  let plain;
+  try {
+    plain = JSON.parse(line);
+  } catch (error) {
+    throw new BoardRefusal("bad-record", `a record is one line of JSON: ${error.message}`);
+  }
+  return recordFromJson(plain);
+}
+function recordFromJson(plain) {
+  return checkedRecord(plain);
+}
+function checkedRecord(plain) {
+  const fields = kinded(plain, { key: "kind", kinds: RECORDS }, REFUSAL2);
+  if (fields.kind === "post" && !VERIFIED_BY.includes(fields.verifiedBy)) {
+    throw new BoardRefusal("bad-record", `a post's sender is verified by ${VERIFIED_BY.join(", ")}, not ${JSON.stringify(fields.verifiedBy)}`);
+  }
+  if (fields.kind === "fact" && !FACT_KINDS.includes(fields.fact)) {
+    throw new BoardRefusal("bad-fact", `a fact is ${FACT_KINDS.join(", ")}, not ${JSON.stringify(fields.fact)}`);
+  }
+  for (const name of MEMBER_FIELDS.filter((field) => field in fields)) fields[name] = MemberId.parse(fields[name]);
+  for (const name of BOARD_ID_FIELDS.filter((field) => field in fields && !(fields.kind === "fact" && field === "id"))) fields[name] = BoardId.parse(fields[name]);
+  if (fields.kind === "fact" && fields.id !== fields.about.factId(fields.fact)) {
+    throw new BoardRefusal("bad-record", `a fact's id is its message's id and its kind, ${fields.about.factId(fields.fact)}, not ${JSON.stringify(fields.id)}`);
+  }
+  return Object.freeze(fields);
+}
+function parentThread(replyTo, threadOf) {
+  const thread = threadOf(replyTo);
+  if (thread === void 0) {
+    throw new BoardRefusal("unknown-parent", `the post ${JSON.stringify(replyTo)} this replies to is not on the board`);
+  }
+  return thread;
+}
+function refuseMalformedBeforeParentLookup(post3) {
+  checkedRecord({ ...post3, thread: post3.id });
+}
+function boardIdAsText(value) {
+  return requireBoardId(value).toString();
+}
+function memberIdAsText(value) {
+  return requireMemberId(value).toString();
 }
 
 // src/session-id.mjs
@@ -2985,7 +3125,7 @@ function requireSessionId(value) {
 
 // src/local/armed-receiver.mjs
 var ARMED = { receiver: "text" };
-var REFUSAL2 = { code: "bad-record", what: "a member's armed receiver" };
+var REFUSAL3 = { code: "bad-record", what: "a member's armed receiver" };
 function serialiseArmedReceiver(receiver) {
   return JSON.stringify({ receiver: receiver.toString() });
 }
@@ -2996,7 +3136,7 @@ function parseArmedReceiver(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-record", `a member's armed receiver is JSON: ${error.message}`);
   }
-  return BoardId.parse(shaped(plain, ARMED, REFUSAL2).receiver);
+  return BoardId.parse(shaped(plain, ARMED, REFUSAL3).receiver);
 }
 
 // src/local/board-folder.mjs
@@ -3123,89 +3263,19 @@ async function makeOneFolder(folder, mode) {
 
 // src/local/folder-owner.mjs
 function membersFolderRefusal({ grants, userIds, member, uid, what }) {
-  if (grants instanceof BoardRefusal) return grants;
   const user = userOf(grants, member);
   if (user === void 0) return void 0;
   if (!userIds.has(user)) return new BoardRefusal("bad-grants", `the grants name the user ${JSON.stringify(user)} for ${member}, and no such user was found`);
   if (userIds.get(user) !== uid) return new BoardRefusal("not-granted", `${what} of ${member} is owned by the user with id ${uid}, not by ${JSON.stringify(user)}, whom the grants name for it`);
   return void 0;
 }
-
-// src/records.mjs
-var FACT_KINDS = Object.freeze(["delivered", "read", "answered"]);
-var RECORDS = {
-  post: { id: "text", from: "text", to: "text", text: "string", thread: "text", at: "time", replyTo: "text?" },
-  fact: { id: "text", fact: "text", about: "text", by: "text", at: "time" }
-};
-var MEMBER_FIELDS = ["from", "to", "by"];
-var BOARD_ID_FIELDS = ["id", "thread", "replyTo", "about"];
-var REFUSAL3 = { code: "bad-record", what: "a record" };
-function newPost({ id, from, to, text: text2, replyTo, at, threadOf }) {
-  const post3 = { kind: "post", id: boardIdAsText(id), from: memberIdAsText(from), to: memberIdAsText(to), text: text2, replyTo: replyTo === void 0 ? void 0 : boardIdAsText(replyTo), at };
-  refuseMalformedBeforeParentLookup(post3);
-  const thread = replyTo === void 0 ? id : parentThread(replyTo, threadOf);
-  return checkedRecord({ ...post3, thread: boardIdAsText(thread) });
+function outboxOrigin(input) {
+  const refusal = membersFolderRefusal({ ...input, what: "the outbox" });
+  if (refusal !== void 0) return { refusal };
+  return { verifiedBy: isUserOfOneMember(input.grants, userOf(input.grants, input.member)) ? "os-user" : "grants-alone" };
 }
-function newFact({ fact, about, by, at }) {
-  const subject = requireBoardId(about);
-  return checkedRecord({ kind: "fact", id: typeof fact === "string" ? subject.factId(fact) : void 0, fact, about: subject.toString(), by: memberIdAsText(by), at });
-}
-function facts(records, id) {
-  const times = {};
-  for (const record of records) {
-    const kind = factKindAbout(record, id);
-    if (kind !== void 0 && isEarlier(record.at, times[kind])) times[kind] = record.at;
-  }
-  return times;
-}
-function isEarlier(time, than) {
-  return than === void 0 || time < than;
-}
-function factKindAbout(record, id) {
-  return record.kind === "fact" && record.about.equals(id) ? record.fact : void 0;
-}
-function serialiseRecord(record) {
-  return JSON.stringify(record);
-}
-function parseRecord(line) {
-  let plain;
-  try {
-    plain = JSON.parse(line);
-  } catch (error) {
-    throw new BoardRefusal("bad-record", `a record is one line of JSON: ${error.message}`);
-  }
-  return recordFromJson(plain);
-}
-function recordFromJson(plain) {
-  return checkedRecord(plain);
-}
-function checkedRecord(plain) {
-  const fields = kinded(plain, { key: "kind", kinds: RECORDS }, REFUSAL3);
-  if (fields.kind === "fact" && !FACT_KINDS.includes(fields.fact)) {
-    throw new BoardRefusal("bad-fact", `a fact is ${FACT_KINDS.join(", ")}, not ${JSON.stringify(fields.fact)}`);
-  }
-  for (const name of MEMBER_FIELDS.filter((field) => field in fields)) fields[name] = MemberId.parse(fields[name]);
-  for (const name of BOARD_ID_FIELDS.filter((field) => field in fields && !(fields.kind === "fact" && field === "id"))) fields[name] = BoardId.parse(fields[name]);
-  if (fields.kind === "fact" && fields.id !== fields.about.factId(fields.fact)) {
-    throw new BoardRefusal("bad-record", `a fact's id is its message's id and its kind, ${fields.about.factId(fields.fact)}, not ${JSON.stringify(fields.id)}`);
-  }
-  return Object.freeze(fields);
-}
-function parentThread(replyTo, threadOf) {
-  const thread = threadOf(replyTo);
-  if (thread === void 0) {
-    throw new BoardRefusal("unknown-parent", `the post ${JSON.stringify(replyTo)} this replies to is not on the board`);
-  }
-  return thread;
-}
-function refuseMalformedBeforeParentLookup(post3) {
-  checkedRecord({ ...post3, thread: post3.id });
-}
-function boardIdAsText(value) {
-  return requireBoardId(value).toString();
-}
-function memberIdAsText(value) {
-  return requireMemberId(value).toString();
+function isUserOfOneMember(grants, user) {
+  return user !== void 0 && [...grants.members.values()].filter((permissions) => permissions.user === user).length === 1;
 }
 
 // src/forwarder/requests.mjs
@@ -3278,16 +3348,16 @@ function isSettled(view, owner, asked) {
   const rule = kindAsking(asked.fact)?.settledBy;
   return rule !== void 0 && view.post?.[rule.member].equals(owner) === true && rule.holds(view);
 }
-function decideRequest({ record, grants, entry, outsider, now }) {
+function decideRequest({ record, grants, entry, origin, now }) {
   if (isDecided(record, entry)) return { outcome: "settled" };
   let kind;
   try {
     const asked = parseRequestFileName(entry.name);
     kind = kindNamed(asked, entry.name);
     const request = requestIn(entry, kind);
-    if (grants instanceof BoardRefusal) throw grants;
-    if (outsider !== void 0) throw outsider;
-    return kind.decide({ record, grants, owner: entry.owner, id: asked.message, request, now });
+    refuseUnlessDefined(grants, entry.owner);
+    if (origin.refusal !== void 0) throw origin.refusal;
+    return kind.decide({ record, grants, owner: entry.owner, verifiedBy: origin.verifiedBy, id: asked.message, request, now });
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
     if (kind?.awaited === false) return { outcome: "deferred" };
@@ -3344,12 +3414,12 @@ function requestIn(entry, kind) {
 function kindAsking(asks) {
   return Object.values(KINDS2).find((kind) => kind.asks === asks);
 }
-function decidePost({ record, grants, owner, id, request, now }) {
+function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
   if (!mayPost(grants, owner, request.to)) throw new BoardRefusal("not-granted", `${owner} may not post to ${request.to}`);
   const recorded = record.post(id);
   if (recorded !== void 0 && !recorded.from.equals(owner)) throw new BoardRefusal("bad-record", `the id ${id} is already the id of a post from ${recorded.from}`);
   const threadOf = (parent) => parentShownTo(grants, owner, record.post(parent))?.thread;
-  const post3 = newPost({ id, from: owner, to: request.to, text: request.text, replyTo: request.replyTo, at: now, threadOf });
+  const post3 = newPost({ id, from: owner, to: request.to, text: request.text, verifiedBy, replyTo: request.replyTo, at: now, threadOf });
   return { outcome: "recorded", records: [post3, newFact({ fact: "delivered", about: id, by: owner, at: now }), ...answeredBy(record, post3)] };
 }
 function parentShownTo(grants, sender, parent) {
@@ -3379,8 +3449,7 @@ function requestOrUndefined(name) {
 
 // src/local/forwarder.mjs
 function decideRequest2({ record, grants, userIds, entry, now }) {
-  const outsider = grants instanceof BoardRefusal ? void 0 : membersFolderRefusal({ grants, userIds, member: entry.owner, uid: entry.uid, what: "the outbox" });
-  return decideRequest({ record, grants, entry, outsider, now });
+  return decideRequest({ record, grants, entry, origin: outboxOrigin({ grants, userIds, member: entry.owner, uid: entry.uid }), now });
 }
 function namesToDecide({ grants, userIds, owner, uid, names }) {
   if (membersFolderRefusal({ grants, userIds, member: owner, uid, what: "the outbox" }) === void 0) return names;
@@ -3461,15 +3530,8 @@ async function recordIn(file) {
 import path5 from "node:path";
 async function readGrants(folder) {
   const names = await jsonNamesIn(folder);
-  const texts = await Promise.all(names.map(async (name) => [name, await textIfPresent(path5.join(folder, name))]));
-  return grantsFromTables(texts.filter(([, text2]) => text2 !== void 0).map(([name, text2]) => tableOf(name, text2)));
-}
-function tableOf(name, text2) {
-  try {
-    return JSON.parse(text2);
-  } catch (error) {
-    throw new BoardRefusal("bad-grants", `the grants table ${name} is not JSON: ${error.message}`);
-  }
+  const texts = await Promise.all(names.map(async (name) => ({ name, text: await textIfPresent(path5.join(folder, name)) })));
+  return grantsFromTables(texts.filter(({ text: text2 }) => text2 !== void 0));
 }
 
 // src/local/heartbeat.mjs
@@ -4084,7 +4146,7 @@ async function nextUnread(folder, member, session, timeout2, except) {
   const deadline2 = timeout2 === void 0 ? Infinity : Date.now() + timeout2;
   for (; ; ) {
     const next = (await waitingFor(folder, member, session, except))[0];
-    if (next !== void 0) return messageOf(next);
+    if (next !== void 0) return handedMessage(next);
     if (Date.now() >= deadline2) return void 0;
     await sleep4(Math.min(POLL_MS2, deadline2 - Date.now()));
   }
@@ -4112,9 +4174,6 @@ async function changeWakeRecord(folder, member, change) {
     if (await commitWakeRecord({ root: folder.root, file: folder.wakes(member) }, version4, changed)) return true;
   }
 }
-function messageOf({ id, from, thread, text: text2 }) {
-  return { id, from, thread, text: text2 };
-}
 async function facts2(folder, reader, id) {
   const grants = await readGrants(folder.grants);
   return answerFromRecord(folder, (record) => isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {});
@@ -4123,12 +4182,13 @@ async function show(folder, reader, id) {
   const post3 = await answerFromRecord(folder, (record) => record.post(id));
   return messageShownTo(await readGrants(folder.grants), reader, post3, id);
 }
-function taken(folder, member, { id, from, thread, text: text2 }) {
+function taken(folder, member, post3) {
+  const { id } = post3;
   const ack = async () => {
     const asked = { message: id, fact: ASKS.acknowledge, attempt: BoardId.fresh() };
     await requestsOf(folder, member, asked).write(requestFileName(asked), acknowledgeRequest());
   };
-  return { message: messageOf({ id, from, thread, text: text2 }), ack };
+  return { message: handedMessage(post3), ack };
 }
 async function heartbeat(folder, member, ttl) {
   await tidyOutbox(folder, member);
@@ -4214,12 +4274,14 @@ async function runForwarding(door, { watch, emit: emit2, signal }) {
 }
 async function forwardWhileHeld(door, { watch, emit: emit2, signal }) {
   const keeping = keepRenewed(door, watch);
+  const said = { faults: [] };
   try {
     await door.open();
     emit2({ forwarding: door.where });
     for (; ; ) {
-      const line = await door.pass();
+      const { faults, ...line } = await door.pass();
       keeping.throwIfFailed();
+      sayFaultsWhereChanged(said, faults, emit2);
       if (watch === void 0) return line;
       if (didSomething(line)) emit2(line);
       if (!await sleptUnlessStopped(watch, signal)) return { stopped: door.where };
@@ -4228,6 +4290,13 @@ async function forwardWhileHeld(door, { watch, emit: emit2, signal }) {
     await keeping.stop();
     await door.release();
   }
+}
+function sayFaultsWhereChanged(said, faults, emit2) {
+  if (faults === void 0) return;
+  const reported = faults.map(({ table, why }) => ({ table, why }));
+  if (JSON.stringify(reported) === JSON.stringify(said.faults)) return;
+  said.faults = reported;
+  emit2({ grants: { faults: reported } });
 }
 function keepRenewed(door, watch) {
   let failed;
@@ -4298,17 +4367,18 @@ async function recordOnceAvailable(folder, watch, openRecord) {
 }
 async function forwardOnce(folder, run) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
+  const judged = await grantsAndUsers(folder, run.userIds);
   try {
-    await decideRequests(folder, run, await grantsOrRefusal(folder, run.userIds), pass);
+    await decideRequests(folder, run, judged, pass);
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
   }
-  return { pass };
+  return { pass, faults: judged.grants.faults };
 }
 async function decideRequests(folder, run, judged, pass) {
   const now = new Date(run.clock()).toISOString();
   const entries = [];
-  for (const owner of grantedMembers(judged.grants)) {
+  for (const owner of requesters(judged.grants)) {
     await otherWorkFirst();
     entries.push(...await takenRequests(folder, run, { ...judged, owner, now }));
   }
@@ -4332,9 +4402,6 @@ async function takenRequests(folder, { record }, { grants, userIds, owner, now }
   }
   return taken3;
 }
-function grantedMembers(grants) {
-  return grants instanceof BoardRefusal ? [] : [...grants.keys()].map((id) => MemberId.parse(id));
-}
 async function outboxOwner(outbox) {
   return unlessUnreadable(async () => {
     try {
@@ -4346,14 +4413,9 @@ async function outboxOwner(outbox) {
     }
   }, void 0);
 }
-async function grantsOrRefusal(folder, userIds) {
-  try {
-    const grants = await readGrants(folder.grants);
-    return { grants, userIds: userIds([...grants.values()].map(({ user }) => user).filter((user) => user !== void 0)) };
-  } catch (error) {
-    if (error instanceof BoardRefusal) return { grants: error, userIds: /* @__PURE__ */ new Map() };
-    throw error;
-  }
+async function grantsAndUsers(folder, userIds) {
+  const grants = await readGrants(folder.grants);
+  return { grants, userIds: userIds([...grants.members.values()].map(({ user }) => user).filter((user) => user !== void 0)) };
 }
 
 // node_modules/@nats-io/nats-core/lib/esm/encoders.js
@@ -15336,6 +15398,7 @@ var SUBJECTS = Object.freeze({
   unreadOf: (member) => `${tokens(member)}.${END}.>`,
   issued: (member, user) => `${tokens(member)}.${END}.${user}`,
   issuedTo: (member) => `${tokens(member)}.${END}.*`,
+  issuedMember: (key) => MemberId.fromSubjectTokens(key.split(`.${END}.`)[0]),
   listener: (member) => `listener-${digest(member)}`,
   views: (member) => Array.from({ length: VIEWS }, (_, index) => `view-${digest(member)}-${index}`),
   inboxPrefix: (member) => `_INBOX.${tokens(member)}.${END}`
@@ -15566,7 +15629,7 @@ var API = "$JS.API";
 var DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
 function permissionsFor(grants, member) {
   refuseUnlessDefined(grants, member);
-  const defined = [...grants.keys()].map((id) => MemberId.parse(id));
+  const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
   const key = SUBJECTS.memberKey(member);
   const lengths = (members) => [...new Set(members.map((one) => one.segments.length))].sort((a, b) => a - b);
   const readable = defined.filter((from) => mayRead(grants, member, from));
@@ -15612,7 +15675,8 @@ function forwarderPermissions() {
         `${API}.DIRECT.GET.${REQUESTS2}.>`,
         `${API}.STREAM.MSG.DELETE.${REQUESTS2}`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
-        `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}.>`
+        `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}.>`,
+        `${API}.DIRECT.GET.KV_${BUCKETS.issued}`
       ]
     },
     sub: { allow: ["_INBOX.>"] }
@@ -15756,6 +15820,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: "forwarder", permissions: forwarderPermissions() });
   const holder = randomBytes4(8).toString("hex");
   const connection = reconnecting(() => connectWith(config, credential));
+  const issued = issuedMembers();
   const putRecord = async () => (await (await connection.open()).bucket(BUCKETS.forwarders)).put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock(), watch)));
   return runForwarding({
     where: config.server,
@@ -15765,7 +15830,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
     },
     open: async () => {
     },
-    pass: () => connection.whileOpen((client) => forwardOnce2(client, grants, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 } }),
+    pass: () => connection.whileOpen((client) => forwardOnce2(client, { grantsFolder: grants, issued }, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 } }),
     renew: putRecord,
     outlives: (error) => isUnansweredInTime(error) || isConnectionLost(error),
     release: async () => {
@@ -15815,12 +15880,12 @@ async function forwarderRecords(client) {
   }
   return found;
 }
-async function forwardOnce2(client, grantsFolder, clock) {
+async function forwardOnce2(client, { grantsFolder, issued }, clock) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
-  const grants = await grantsOrRefusal2(grantsFolder);
+  const grants = await readGrants(grantsFolder);
   const now = new Date(clock()).toISOString();
   try {
-    for (const owner of grants instanceof BoardRefusal ? [] : [...grants.keys()].map((id) => MemberId.parse(id))) {
+    for (const owner of membersToDecide(requesters(grants), await issued.since(client))) {
       for (const request of await requestsOf2(client, owner)) {
         const outcome2 = await decideAndRemove(client, request, { owner, grants, now });
         if (Object.hasOwn(pass, outcome2)) pass[outcome2] += 1;
@@ -15829,12 +15894,33 @@ async function forwardOnce2(client, grantsFolder, clock) {
   } catch (error) {
     if (!isUnansweredInTime(error)) throw error;
   }
-  return { pass };
+  return { pass, faults: grants.faults };
 }
+function membersToDecide(fromGrants, fromIssued) {
+  const named = new Set(fromGrants.map(String));
+  return [...fromGrants, ...fromIssued.filter((member) => !named.has(member.toString()))];
+}
+function issuedMembers() {
+  const members = /* @__PURE__ */ new Map();
+  let next = 1;
+  return {
+    since: async (client) => {
+      for (; ; ) {
+        const entry = await client.first(`KV_${BUCKETS.issued}`, `$KV.${BUCKETS.issued}.>`, next);
+        if (entry === null) break;
+        next = entry.seq + 1;
+        const member = SUBJECTS.issuedMember(entry.subject.slice(`$KV.${BUCKETS.issued}.`.length));
+        members.set(member.toString(), member);
+      }
+      return [...members.values()];
+    }
+  };
+}
+var CREDENTIAL = Object.freeze({ verifiedBy: "credential" });
 async function decideAndRemove(client, request, { owner, grants, now }) {
   const entry = { owner, name: request.header?.get(REQUEST_NAME_HEADER) || "", text: request.string() };
   const record = await recordFor(client, entry);
-  const decision = decideRequest({ record, grants, entry, now });
+  const decision = decideRequest({ record, grants, entry, origin: CREDENTIAL, now });
   if (!await append(client, record, decision)) return void 0;
   await client.jsm.streams.deleteMessage(REQUESTS2, request.seq, false).catch(() => {
   });
@@ -15853,14 +15939,6 @@ async function requestsOf2(client, owner) {
     seq = next.seq + 1;
   }
   return requests;
-}
-async function grantsOrRefusal2(folder) {
-  try {
-    return await readGrants(folder);
-  } catch (error) {
-    if (error instanceof BoardRefusal) return error;
-    throw error;
-  }
 }
 
 // src/nats/unread.mjs
@@ -15912,8 +15990,7 @@ function unreadOf(client, member, wakes) {
       }
       const stored2 = await client.get(STREAM, SUBJECTS.post(address));
       if (stored2 === null) continue;
-      const { id, from, thread, text: text2 } = parseRecord(stored2.string());
-      return { found: { id, from, thread, text: text2 }, settled };
+      return { found: handedMessage(parseRecord(stored2.string())), settled };
     }
     return { settled };
   }
@@ -16160,9 +16237,8 @@ async function take2(client, member, { timeout: timeout2 } = {}) {
   }
 }
 function taken2(client, pulled) {
-  const { id, from, thread, text: text2 } = parseRecord(pulled.string());
   return {
-    message: { id, from, thread, text: text2 },
+    message: handedMessage(parseRecord(pulled.string())),
     ack: async () => {
       await client.nc.request(pulled.reply, "+ACK", { timeout: 5e3, noMux: true });
     }
@@ -16490,7 +16566,12 @@ function jsonObjectOrUndefined(text2) {
 }
 
 // src/receiver/frame.mjs
-var HEADER2 = new RegExp(`Message (?<id>${ULID_SOURCE}) on thread ${ULID_SOURCE} from ${MEMBER_ID_SOURCE}, verified by the board, \\d+ characters follow:\\n`, "g");
+var VOUCHED = Object.freeze({
+  "os-user": "verified by the board by its operating-system user",
+  credential: "verified by the board by its credential",
+  "grants-alone": "not verified, taken by the board on the grants alone"
+});
+var HEADER2 = new RegExp(`Message (?<id>${ULID_SOURCE}) on thread ${ULID_SOURCE} from ${MEMBER_ID_SOURCE}, (?:${Object.values(VOUCHED).join("|")}), \\d+ characters follow:\\n`, "g");
 var LENGTH_DIGITS = 7;
 var SENDERS_LINE = "| ";
 var BETWEEN_FRAMES = "\n\n";
@@ -16529,8 +16610,8 @@ function closingLine(id) {
   return `
 End of message ${id}.`;
 }
-function frameOf({ id, thread, from }, body, length = String(body.length)) {
-  return `Message ${id} on thread ${thread} from ${from}, verified by the board, ${length} characters follow:
+function frameOf({ id, thread, from, verifiedBy }, body, length = String(body.length)) {
+  return `Message ${id} on thread ${thread} from ${from}, ${VOUCHED[verifiedBy]}, ${length} characters follow:
 ${body}${closingLine(id)}`;
 }
 function startWithin(text2, bytes) {

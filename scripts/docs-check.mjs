@@ -57,10 +57,12 @@ export function invocationFindings(markdown, helps) {
 
 /**
  * @param {string} markdown
- * @param {(table: unknown) => unknown} parseGrants the board's own reading of a grants table, which throws on a table it refuses
- * @returns {string[]} a finding for each `json` code block that does not parse, and each grants table, one with `members`, the board refuses
+ * @param {(table: unknown) => string[]} leftOut the board's own reading of a grants table: why it
+ *   leaves out each part of the table it does not take
+ * @returns {string[]} a finding for each `json` code block that does not parse, and for each part of
+ *   a grants table, a block with `members`, the board leaves out
  */
-export function jsonBlockFindings(markdown, parseGrants) {
+export function jsonBlockFindings(markdown, leftOut) {
   return codeBlocks(markdown).filter(({ language }) => language === 'json').flatMap(({ lines }) => {
     let value;
     try {
@@ -69,12 +71,7 @@ export function jsonBlockFindings(markdown, parseGrants) {
       return [`a JSON block does not parse: ${error.message}`];
     }
     if (value === null || typeof value !== 'object' || !('members' in value)) return [];
-    try {
-      parseGrants(value);
-      return [];
-    } catch (error) {
-      return [`a grants table the board refuses: ${error.message}`];
-    }
+    return leftOut(value).map((why) => `a grants table the board does not take whole: ${why}`);
   });
 }
 

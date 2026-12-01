@@ -65,7 +65,7 @@ test('a command a document runs, in a code line or inside a JSON string, must na
   ]);
 });
 
-test('a JSON code block must parse, and one holding a grants table must be a table the board takes', () => {
+test('a JSON code block must parse, and one holding a grants table must be a table the board takes whole', () => {
   const readme = [
     '```json',
     '{ "members": { "run/a": { "address": ["run/b"] } } }',
@@ -77,13 +77,11 @@ test('a JSON code block must parse, and one holding a grants table must be a tab
     '{ "members": { "run/a": { "adress": ["run/b"] } } }',
     '```',
   ].join('\n');
-  const parseGrants = (table) => {
-    if (Object.values(table.members).some((member) => !('address' in member))) throw new Error('a member names no address');
-  };
-  const findings = jsonBlockFindings(readme, parseGrants);
+  const leftOut = (table) => (Object.values(table.members).some((member) => !('address' in member)) ? ['a member names no address'] : []);
+  const findings = jsonBlockFindings(readme, leftOut);
   assert.equal(findings.length, 2);
   assert.match(findings[0], /^a JSON block does not parse: /);
-  assert.equal(findings[1], 'a grants table the board refuses: a member names no address');
+  assert.equal(findings[1], 'a grants table the board does not take whole: a member names no address');
 });
 
 test('a relative link to nothing is broken; a web link, an anchor, a folder, a link from the root and a link in code are not', () => {

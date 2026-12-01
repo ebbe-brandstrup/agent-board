@@ -26,8 +26,3 @@ test('a user the machine has no account for owns no folder, and is refused as ba
   assert.equal(membersFolderRefusal({ grants, userIds: new Map(), member: builder, uid: 501, what: 'the outbox' }).code, 'bad-grants');
 });
 
-test('grants that could not be read make no folder anyone\'s, with their own refusal', () => {
-  const unreadable = new BoardRefusal('bad-grants', 'a grants table must be a JSON object');
-  assert.equal(owned(critic, 501, { grants: unreadable, userIds }), false);
-  assert.equal(membersFolderRefusal({ grants: unreadable, userIds, member: critic, uid: 501, what: 'the outbox' }), unreadable);
-});

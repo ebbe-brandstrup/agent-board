@@ -43,6 +43,30 @@ test('a run says where it forwards, then each pass that did something, then that
   assert.deepEqual(asked.filter((step) => step !== 'renew'), ['take', 'open', 'release', 'close']);
 });
 
+test("a run says what the board left out of the grants when that first differs from what it last said, and when it clears", async () => {
+  const left = [{ table: 'lead.json', why: 'the board refused the grants table lead.json, so it grants nothing: it is not JSON' }];
+  const busy = { pass: { recorded: 1, acknowledged: 0, refused: 0 } };
+  const passes = [{ ...idle, faults: [] }, { ...busy, faults: left }, { ...idle, faults: left }, { ...idle }, { ...idle, faults: [] }];
+  const { door } = doorOf({ passes });
+  const stopping = new AbortController();
+  const pass = door.pass;
+  door.pass = async () => {
+    if (passes.length === 1) stopping.abort();
+    return pass();
+  };
+  const lines = [];
+  await runForwarding(door, { watch: 20, emit: (line) => lines.push(line), signal: stopping.signal });
+  assert.deepEqual(lines, [{ forwarding: 'the-board' }, { grants: { faults: left } }, busy, { grants: { faults: [] } }]);
+});
+
+test('a single pass says what the board left out of the grants before it answers', async () => {
+  const left = [{ table: 'lead.json', why: 'refused' }];
+  const { door } = doorOf({ passes: [{ ...idle, faults: left }] });
+  const lines = [];
+  const answered = await runForwarding(door, { emit: (line) => lines.push(line) });
+  assert.deepEqual([lines, answered], [[{ forwarding: 'the-board' }, { grants: { faults: left } }], idle]);
+});
+
 test("a running forwarder's record is renewed on a timer of its own, during a pass and no longer once the run ends", async () => {
   const stopping = new AbortController();
   const renewalsSoFar = () => asked.filter((step) => step === 'renew').length;

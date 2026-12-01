@@ -1,21 +1,20 @@
-import { BoardRefusal } from '../refusal.mjs';
 import { decideRequest as decideByTheRule, kindAsking, requestOrUndefined } from '../forwarder/decisions.mjs';
-import { membersFolderRefusal } from './folder-owner.mjs';
+import { membersFolderRefusal, outboxOrigin } from './folder-owner.mjs';
 
 export { isDecided, isSettled, isShownTo, messageShownTo, refuseUnlessRecipient, requestOrUndefined } from '../forwarder/decisions.mjs';
 
 /**
  * Decides one request from a local outbox by the board's one rule (`decideRequest` in
- * `../forwarder/decisions.mjs`), hearing it only from an outbox that is its owner's: where the
- * owner's grants entry names a user, an outbox that user owns.
+ * `../forwarder/decisions.mjs`), hearing it only from an outbox that is its owner's (`outboxOrigin`):
+ * where the owner's grants entry names a user, an outbox that user owns; where it names none, any
+ * outbox. The post records what that verified its sender by.
  *
- * @param {{ record: object, grants: Map<string, object> | BoardRefusal, userIds: Map<string, number>,
+ * @param {{ record: object, grants: import('../grants.mjs').Grants, userIds: Map<string, number>,
  *   entry: { owner: import('../member-id.mjs').MemberId, uid: number, name: string, text?: string, unreadable?: string }, now: string }} input
  * @returns {import('../forwarder/decisions.mjs').Decision}
  */
 export function decideRequest({ record, grants, userIds, entry, now }) {
-  const outsider = grants instanceof BoardRefusal ? undefined : membersFolderRefusal({ grants, userIds, member: entry.owner, uid: entry.uid, what: 'the outbox' });
-  return decideByTheRule({ record, grants, entry, outsider, now });
+  return decideByTheRule({ record, grants, entry, origin: outboxOrigin({ grants, userIds, member: entry.owner, uid: entry.uid }), now });
 }
 
 /**
@@ -24,7 +23,7 @@ export function decideRequest({ record, grants, userIds, entry, now }) {
  * outcome, which are refused; a request of a kind nobody waits on would only be deferred, so it is
  * left in place unread, and a backlog of them costs a pass nothing but its listing.
  *
- * @param {{ grants: Map<string, object> | BoardRefusal, userIds: Map<string, number>, owner: MemberId,
+ * @param {{ grants: import('../grants.mjs').Grants, userIds: Map<string, number>, owner: MemberId,
  *   uid: number, names: string[] }} input the outbox's member, its owning user id and its file names
  * @returns {string[]}
  */
@@ -39,7 +38,7 @@ export function namesToDecide({ grants, userIds, owner, uid, names }) {
  * outbox without its file being opened; `'text'` for one whose text holds fields; `'file'` for one
  * that is its name, whose file is only checked.
  *
- * @param {{ record: RecordLookUp, grants: Map<string, object> | BoardRefusal, userIds: Map<string, number>,
+ * @param {{ record: RecordLookUp, grants: import('../grants.mjs').Grants, userIds: Map<string, number>,
  *   entry: { owner: MemberId, uid: number, name: string }, now: string }} input
  * @returns {'nothing' | 'file' | 'text'}
  */

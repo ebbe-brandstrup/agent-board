@@ -6,9 +6,17 @@ import { kinded } from './shape.mjs';
 /** The kinds of fact the board records about a post. */
 export const FACT_KINDS = Object.freeze(['delivered', 'read', 'answered']);
 
+/**
+ * What the board verified a post's sender by, recorded with the post by the forwarder that decides it:
+ * the operating-system user that owns the sender's outbox, which the grants name for it; the sender's
+ * credential, the only one the server lets write its requests; or nothing beyond the grants, which
+ * take any outbox in the member's folder as the member's.
+ */
+export const VERIFIED_BY = Object.freeze(['os-user', 'credential', 'grants-alone']);
+
 /** The serialised fields of each kind of record, besides `kind`. */
 const RECORDS = {
-  post: { id: 'text', from: 'text', to: 'text', text: 'string', thread: 'text', at: 'time', replyTo: 'text?' },
+  post: { id: 'text', from: 'text', to: 'text', text: 'string', verifiedBy: 'text', thread: 'text', at: 'time', replyTo: 'text?' },
   fact: { id: 'text', fact: 'text', about: 'text', by: 'text', at: 'time' },
 };
 const MEMBER_FIELDS = ['from', 'to', 'by'];
@@ -17,7 +25,7 @@ const REFUSAL = { code: 'bad-record', what: 'a record' };
 
 /**
  * @typedef {Readonly<{ kind: 'post', id: BoardId, from: MemberId, to: MemberId, text: string,
- *   thread: BoardId, at: string, replyTo?: BoardId }>} Post
+ *   verifiedBy: 'os-user' | 'credential' | 'grants-alone', thread: BoardId, at: string, replyTo?: BoardId }>} Post
  * @typedef {Readonly<{ kind: 'fact', id: string, fact: 'delivered' | 'read' | 'answered',
  *   about: BoardId, by: MemberId, at: string }>} Fact a fact's `id` is `about.factId(fact)`
  */
@@ -31,17 +39,18 @@ const REFUSAL = { code: 'bad-record', what: 'a record' };
  * @param {MemberId} input.from
  * @param {MemberId} input.to
  * @param {string} input.text
+ * @param {'os-user' | 'credential' | 'grants-alone'} input.verifiedBy what the board verified its sender by, one of `VERIFIED_BY`
  * @param {BoardId} [input.replyTo] the id of the post this one answers
  * @param {string} input.at the time, as `Date#toISOString` writes it, with a four-digit year
  * @param {(id: BoardId) => BoardId | undefined} input.threadOf the thread of a known post, or
  *   undefined for an id the board does not hold
  * @returns {Post}
  * @throws {BoardRefusal} `bad-member` for a sender or recipient that is not a `MemberId`;
- *   `bad-record` for an id or `replyTo` that is not a `BoardId`, or any other malformed field;
- *   `unknown-parent` when `threadOf` does not know a well-formed `replyTo`
+ *   `bad-record` for an id or `replyTo` that is not a `BoardId`, a `verifiedBy` not in `VERIFIED_BY`,
+ *   or any other malformed field; `unknown-parent` when `threadOf` does not know a well-formed `replyTo`
  */
-export function newPost({ id, from, to, text, replyTo, at, threadOf }) {
-  const post = { kind: 'post', id: boardIdAsText(id), from: memberIdAsText(from), to: memberIdAsText(to), text, replyTo: replyTo === undefined ? undefined : boardIdAsText(replyTo), at };
+export function newPost({ id, from, to, text, verifiedBy, replyTo, at, threadOf }) {
+  const post = { kind: 'post', id: boardIdAsText(id), from: memberIdAsText(from), to: memberIdAsText(to), text, verifiedBy, replyTo: replyTo === undefined ? undefined : boardIdAsText(replyTo), at };
   refuseMalformedBeforeParentLookup(post);
   const thread = replyTo === undefined ? id : parentThread(replyTo, threadOf);
   return checkedRecord({ ...post, thread: boardIdAsText(thread) });
@@ -93,6 +102,17 @@ function factKindAbout(record, id) {
 }
 
 /**
+ * A post as the board hands it to its recipient: its id, sender, thread and text, and what the board
+ * verified its sender by.
+ *
+ * @param {Post} post
+ * @returns {{ id: BoardId, from: MemberId, thread: BoardId, text: string, verifiedBy: string }}
+ */
+export function handedMessage({ id, from, thread, text, verifiedBy }) {
+  return { id, from, thread, text, verifiedBy };
+}
+
+/**
  * The serialised form of a record that adapters store and exchange: one line of JSON, member ids
  * written as text.
  *
@@ -136,6 +156,9 @@ export function recordFromJson(plain) {
 
 function checkedRecord(plain) {
   const fields = kinded(plain, { key: 'kind', kinds: RECORDS }, REFUSAL);
+  if (fields.kind === 'post' && !VERIFIED_BY.includes(fields.verifiedBy)) {
+    throw new BoardRefusal('bad-record', `a post's sender is verified by ${VERIFIED_BY.join(', ')}, not ${JSON.stringify(fields.verifiedBy)}`);
+  }
   if (fields.kind === 'fact' && !FACT_KINDS.includes(fields.fact)) {
     throw new BoardRefusal('bad-fact', `a fact is ${FACT_KINDS.join(', ')}, not ${JSON.stringify(fields.fact)}`);
   }

@@ -43,7 +43,7 @@ const stars = (length) => '*.'.repeat(length);
  * - `memberKey(member)`: a member's key in the `presence`, `receivers` and `wakes` buckets.
  * - `unreadOf(member)`: a member's entries in the `unread` bucket, keyed by their message's address.
  * - `issued(member, user)`, `issuedTo(member)`: the installation's record of the user keys issued to
- *   a member, in the `issued` bucket.
+ *   a member, in the `issued` bucket; `issuedMember(key)` reads the member back from such a key.
  * - `listener(member)`: the name of the member's durable listener, which its permissions bind to it.
  * - `views(member)`: the names of the consumers a member may make for a listing or a follow, `VIEWS`
  *   of them, which its permissions bind to it; each is used by one listing at a time.
@@ -71,6 +71,7 @@ export const SUBJECTS = Object.freeze({
   unreadOf: (member) => `${tokens(member)}.${END}.>`,
   issued: (member, user) => `${tokens(member)}.${END}.${user}`,
   issuedTo: (member) => `${tokens(member)}.${END}.*`,
+  issuedMember: (key) => MemberId.fromSubjectTokens(key.split(`.${END}.`)[0]),
   listener: (member) => `listener-${digest(member)}`,
   views: (member) => Array.from({ length: VIEWS }, (_, index) => `view-${digest(member)}-${index}`),
   inboxPrefix: (member) => `_INBOX.${tokens(member)}.${END}`,

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grantsFrom, grantsFromTables, mayPost, mayRead, mayShow, userOf } from '../src/grants.mjs';
+import { grantsFrom, grantsFromTables, mayPost, mayRead, mayShow, refuseUnlessDefined, requesters, userOf } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
@@ -63,19 +63,25 @@ test('a member not in the table reads nothing, its own traffic included', () => 
 });
 
 test("each member's permissions are listed by its member id's text", () => {
-  assert.deepEqual([...grants.keys()].sort(), ['run/builder', 'run/critic', 'run/orchestrator']);
-  assert.deepEqual(grants.get('run/critic'), { mayAddress: new Set(['run/builder', 'run/orchestrator']), mayRead: new Set(['run/builder']) });
+  assert.deepEqual([...grants.members.keys()].sort(), ['run/builder', 'run/critic', 'run/orchestrator']);
+  assert.deepEqual(grants.members.get('run/critic'), { mayAddress: new Set(['run/builder', 'run/orchestrator']), mayRead: new Set(['run/builder']) });
 });
 
 test('a member may leave out address or read, and is then granted none of it', () => {
   const sparse = grantsFrom({ members: { 'run/a': {}, 'run/b': { address: ['run/a'] } } });
-  assert.deepEqual(sparse.get('run/a'), { mayAddress: new Set(), mayRead: new Set() });
+  assert.deepEqual(sparse.members.get('run/a'), { mayAddress: new Set(), mayRead: new Set() });
   assert.equal(mayPost(sparse, id('run/b'), id('run/a')), true);
 });
 
-test('a table naming a member it does not define is refused as bad-grants', () => {
-  assert.throws(() => grantsFrom({ members: { 'run/a': { address: ['run/ghost'], read: [] } } }), refusedAs('bad-grants'));
-  assert.throws(() => grantsFrom({ members: { 'run/a': { address: [], read: ['run/ghost'] } } }), refusedAs('bad-grants'));
+test('a grant naming a member no table defines grants nothing, is reported against its table, and leaves the rest of its table in force', () => {
+  const dangling = grantsFromTables([{ name: 'team.json', text: JSON.stringify({ members: { 'run/a': { address: ['run/ghost', 'run/b'], read: ['run/ghost'] }, 'run/b': {} } }) }]);
+  assert.equal(mayPost(dangling, id('run/a'), id('run/ghost')), false);
+  assert.equal(mayRead(dangling, id('run/a'), id('run/ghost')), false);
+  assert.equal(mayPost(dangling, id('run/a'), id('run/b')), true);
+  assert.deepEqual(dangling.faults.map(({ table, why }) => [table, why]), [
+    ['team.json', 'the address grants of run/a in team.json name run/ghost, which no grants table defines, so that grant grants nothing'],
+    ['team.json', 'the read grants of run/a in team.json name run/ghost, which no grants table defines, so that grant grants nothing'],
+  ]);
 });
 
 const malformed = {
@@ -87,47 +93,69 @@ const malformed = {
   'a member id that is not one': { members: { 'run.a': {} } },
   'a member entry with an unknown key': { members: { 'run/a': { write: [] } } },
   'a grant list that is not a list': { members: { 'run/a': { address: 'run/a' } } },
+  'a grant id that is not one': { members: { 'run/a': { address: ['run a'] } } },
 };
 
-test('a grant id that is not one is refused as bad-grants, saying why it is not a member id', () => {
-  assert.throws(
-    () => grantsFrom({ members: { 'run/a': { address: ['run a'] } } }),
-    (error) => refusedAs('bad-grants')(error) && /"run a" is not a member id/.test(error.message),
-  );
-});
+const team = { name: 'team.json', text: JSON.stringify({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'] } } }) };
 
 for (const [name, broken] of Object.entries(malformed)) {
-  test(`${name} is refused as bad-grants`, () => {
-    assert.throws(() => grantsFrom(broken), refusedAs('bad-grants'));
+  test(`${name} is refused whole, grants nothing, and is reported by its name, while every other table stays in force`, () => {
+    const grants = grantsFromTables([team, { name: 'broken.json', text: JSON.stringify(broken) }]);
+    assert.equal(mayPost(grants, id('run/builder'), id('run/critic')), true);
+    assert.equal(mayPost(grants, id('run/a'), id('run/a')), false);
+    assert.equal(grants.faults.length, 1);
+    assert.equal(grants.faults[0].table, 'broken.json');
+    assert.match(grants.faults[0].why, /^the board refused the grants table broken\.json, so it grants nothing: /);
   });
 }
 
+test('a refused table says why in its own words', () => {
+  const { faults } = grantsFromTables([{ name: 'broken.json', text: JSON.stringify({ members: { 'run/a': { address: ['run a'] } } }) }]);
+  assert.match(faults[0].why, /"run a" is not a member id/);
+  const { faults: notJson } = grantsFromTables([{ name: 'cut.json', text: '{ "members": ' }]);
+  assert.match(notJson[0].why, /^the board refused the grants table cut\.json, so it grants nothing: it is not JSON: /);
+});
+
+test("a member of a refused table is refused as not-granted with a reason naming that table, and so is any member where a refused table's members cannot be read", () => {
+  const lead = { name: 'lead.json', text: JSON.stringify({ members: { 'run/lead': { address: ['run/builder'], write: [] } } }) };
+  const grants = grantsFromTables([team, lead]);
+  assert.throws(() => refuseUnlessDefined(grants, id('run/lead')), (error) => refusedAs('not-granted')(error) && /lead\.json/.test(error.message));
+  assert.throws(() => refuseUnlessDefined(grants, id('run/stranger')), (error) => refusedAs('not-granted')(error) && !/lead\.json/.test(error.message));
+  refuseUnlessDefined(grants, id('run/builder'));
+  const unreadable = grantsFromTables([team, { name: 'cut.json', text: '{' }]);
+  assert.throws(() => refuseUnlessDefined(unreadable, id('run/stranger')), (error) => refusedAs('not-granted')(error) && /cut\.json/.test(error.message));
+});
+
+test("the members whose requests a forwarder decides are those the grants define and those a refused table names, so the latter's requests are refused with its reason", () => {
+  const lead = { name: 'lead.json', text: JSON.stringify({ members: { 'run/lead': { write: [] } } }) };
+  assert.deepEqual(requesters(grantsFromTables([team, lead])).map(String).sort(), ['run/builder', 'run/critic', 'run/lead']);
+});
+
 test('the grants of several tables are their union', () => {
   const grants = grantsFromTables([
-    { members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {} } },
-    { members: { 'run/critic': { address: ['run/builder'] }, 'other/lead': { address: ['run/critic'] } } },
+    { name: 'a.json', text: JSON.stringify({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {} } }) },
+    { name: 'b.json', text: JSON.stringify({ members: { 'run/critic': { address: ['run/builder'] }, 'other/lead': { address: ['run/critic'] } } }) },
   ]);
-  const [builder, critic, lead] = ['run/builder', 'run/critic', 'other/lead'].map((id) => MemberId.parse(id));
+  const [builder, critic, lead] = ['run/builder', 'run/critic', 'other/lead'].map((each) => MemberId.parse(each));
   assert.equal(mayPost(grants, builder, critic), true);
   assert.equal(mayPost(grants, critic, builder), true);
   assert.equal(mayPost(grants, lead, critic), true);
   assert.equal(mayPost(grants, lead, builder), false);
+  assert.deepEqual(grants.faults, []);
 });
 
-test('a union with no tables grants nothing, and a bad table is refused as bad-grants', () => {
-  const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
-  assert.equal(mayPost(grantsFromTables([]), builder, critic), false);
-  for (const bad of [[], { members: { 'run/builder': { address: 'run/critic' } } }, { members: { 'run/builder': { address: ['run/nobody'] } } }]) {
-    assert.throws(() => grantsFromTables([bad]), (error) => error instanceof BoardRefusal && error.code === 'bad-grants', JSON.stringify(bad));
-  }
+test('a union with no tables grants nothing and reports nothing', () => {
+  const none = grantsFromTables([]);
+  assert.equal(mayPost(none, id('run/builder'), id('run/critic')), false);
+  assert.deepEqual(none.faults, []);
 });
 
 test('a member granted something in one table and redefined in another keeps the grants of both', () => {
   const united = grantsFromTables([
-    { members: { 'run/builder': { address: ['run/critic'], read: ['run/critic'] }, 'run/critic': {}, 'run/lead': {} } },
-    { members: { 'run/builder': { address: ['run/lead'] }, 'run/lead': {} } },
+    { name: 'a.json', text: JSON.stringify({ members: { 'run/builder': { address: ['run/critic'], read: ['run/critic'] }, 'run/critic': {}, 'run/lead': {} } }) },
+    { name: 'b.json', text: JSON.stringify({ members: { 'run/builder': { address: ['run/lead'] }, 'run/lead': {} } }) },
   ]);
-  const [builder, critic, lead] = ['run/builder', 'run/critic', 'run/lead'].map((id) => MemberId.parse(id));
+  const [builder, critic, lead] = ['run/builder', 'run/critic', 'run/lead'].map((each) => MemberId.parse(each));
   assert.equal(mayPost(united, builder, critic), true);
   assert.equal(mayPost(united, builder, lead), true);
   assert.equal(mayRead(united, builder, critic), true);
@@ -141,15 +169,20 @@ test("a member's entry may name the operating-system user it runs as, and an ent
 });
 
 for (const user of ['', 7, ['alice']]) {
-  test(`a user that is not non-empty text is refused as bad-grants: ${JSON.stringify(user)}`, () => {
-    assert.throws(() => grantsFrom({ members: { 'run/a': { user } } }), refusedAs('bad-grants'));
+  test(`a table giving a user that is not non-empty text is refused whole: ${JSON.stringify(user)}`, () => {
+    const grants = grantsFrom({ members: { 'run/a': { user } } });
+    assert.equal(grants.members.size, 0);
+    assert.match(grants.faults[0].why, /user must be non-empty text/);
   });
 }
 
-test('tables that name one member two different users are refused as bad-grants, and the same user twice is taken', () => {
-  const a = { members: { 'run/a': { user: 'alice' } } };
-  assert.throws(() => grantsFromTables([a, { members: { 'run/a': { user: 'bob' } } }]), (error) => refusedAs('bad-grants')(error) && /alice/.test(error.message) && /bob/.test(error.message));
-  assert.equal(userOf(grantsFromTables([a, { members: { 'run/a': {} } }, a]), MemberId.parse('run/a')), 'alice');
+test('a member two tables give different users is left without grants, reported against both tables, and the same user twice is taken', () => {
+  const a = { name: 'a.json', text: JSON.stringify({ members: { 'run/a': { user: 'alice' }, 'run/b': { address: ['run/a'] } } }) };
+  const conflicting = grantsFromTables([a, { name: 'c.json', text: JSON.stringify({ members: { 'run/a': { user: 'bob' } } }) }]);
+  assert.throws(() => refuseUnlessDefined(conflicting, id('run/a')), (error) => refusedAs('not-granted')(error) && /a\.json/.test(error.message) && /c\.json/.test(error.message) && /alice/.test(error.message) && /bob/.test(error.message));
+  assert.equal(mayPost(conflicting, id('run/b'), id('run/a')), false);
+  refuseUnlessDefined(conflicting, id('run/b'));
+  assert.equal(userOf(grantsFromTables([a, { name: 'd.json', text: JSON.stringify({ members: { 'run/a': {} } }) }, { ...a, name: 'e.json' }]), MemberId.parse('run/a')), 'alice');
 });
 
 test('a message is shown to its recipient, its sender and a reader granted its sender’s traffic, and to no one else', () => {

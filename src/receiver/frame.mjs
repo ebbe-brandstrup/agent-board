@@ -1,7 +1,18 @@
 import { BoardId, ULID_SOURCE } from '../ids.mjs';
 import { MEMBER_ID_SOURCE } from '../member-id.mjs';
 
-const HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) on thread ${ULID_SOURCE} from ${MEMBER_ID_SOURCE}, verified by the board, \\d+ characters follow:\\n`, 'g');
+/**
+ * What a header says of its sender for each way the board verifies one (`VERIFIED_BY`), so a frame
+ * vouches for no more than the board enforced for that post. A message reaches a frame only from a
+ * post record, which refuses any other value.
+ */
+const VOUCHED = Object.freeze({
+  'os-user': 'verified by the board by its operating-system user',
+  credential: 'verified by the board by its credential',
+  'grants-alone': 'not verified, taken by the board on the grants alone',
+});
+
+const HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) on thread ${ULID_SOURCE} from ${MEMBER_ID_SOURCE}, (?:${Object.values(VOUCHED).join('|')}), \\d+ characters follow:\\n`, 'g');
 
 /** The most digits a body's length is written with, for sizing a bounded frame before its body is known. */
 const LENGTH_DIGITS = 7;
@@ -17,7 +28,8 @@ const LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
 
 /**
  * The text a receiver hands into a session for one message: a header naming the message, its
- * thread, the sender the board enforced and how many characters of body follow; the body; and a
+ * thread, the sender the board enforced, what the board verified that sender by, and how many
+ * characters of body follow; the body; and a
  * line `End of message <id>.` closing it. The body is the message's text with `| ` before each of
  * its lines, or, where the whole frame would be more than `maxBytes` bytes of UTF-8, as much of the
  * start of that as fits, then the board's own line saying how long the whole text is and the
@@ -26,7 +38,7 @@ const LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
  * Every line of the sender's text is marked, wherever a reader may break it, so none of it stands
  * where a header or a closing line stands, for a reader of the session as for `framedIds`.
  *
- * @param {{ id: BoardId, thread: BoardId, from: MemberId, text: string }} message as the board gives it
+ * @param {{ id: BoardId, thread: BoardId, from: MemberId, text: string, verifiedBy: string }} message as the board gives it
  * @param {{ reader: MemberId, maxBytes?: number }} handOver the member it is handed to, and the most
  *   its harness row's mechanism carries
  * @returns {string}
@@ -110,8 +122,8 @@ function closingLine(id) {
   return `\nEnd of message ${id}.`;
 }
 
-function frameOf({ id, thread, from }, body, length = String(body.length)) {
-  return `Message ${id} on thread ${thread} from ${from}, verified by the board, ${length} characters follow:\n${body}${closingLine(id)}`;
+function frameOf({ id, thread, from, verifiedBy }, body, length = String(body.length)) {
+  return `Message ${id} on thread ${thread} from ${from}, ${VOUCHED[verifiedBy]}, ${length} characters follow:\n${body}${closingLine(id)}`;
 }
 
 /** The longest start of `text`, whole characters only, that is at most `bytes` bytes of UTF-8. */

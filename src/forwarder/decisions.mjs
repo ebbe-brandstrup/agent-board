@@ -1,4 +1,4 @@
-import { mayPost, mayShow } from '../grants.mjs';
+import { mayPost, mayShow, refuseUnlessDefined } from '../grants.mjs';
 import { newFact, newPost } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { ASKS, parseRequest, parseRequestFileName } from './requests.mjs';
@@ -59,35 +59,36 @@ export function isSettled(view, owner, asked) {
 
 /**
  * Decides one outbox request against the board's record. A request whose outcome the record holds,
- * what it asks for or a refusal of this attempt, is settled. A post is recorded with its delivered
- * fact when its outbox's owner may address its recipient; a read is recorded, and an acknowledgement
- * decided as its message's, when its outbox's owner is the message's recipient. Where the owner's
- * grants entry names a user, a request is heard only from an outbox that user owns. Its file's
- * name says its kind; a file that could not be read holds no request. Anything else is refused, to
- * the outbox's owner under the request's name, except a request of a kind nobody waits on, an
- * acknowledgement, which is deferred instead. Both adapters' forwarders decide by this one rule;
- * what an adapter knows of where a request came from reaches it as `outsider`.
+ * what it asks for or a refusal of this attempt, is settled. A request from a member the grants do
+ * not define is refused with `refuseUnlessDefined`'s reason, which names the grants table that left
+ * it out. A post is recorded with its delivered fact when its outbox's owner may address its
+ * recipient, with what the adapter verified its sender by; a read is recorded, and an
+ * acknowledgement decided as its message's, when its outbox's owner is the message's recipient. Its
+ * file's name says its kind; a file that could not be read holds no request. Anything else is
+ * refused, to the outbox's owner under the request's name, except a request of a kind nobody waits
+ * on, an acknowledgement, which is deferred instead. Both adapters' forwarders decide by this one
+ * rule; what an adapter knows of where a request came from reaches it as `origin`.
  *
  * @param {object} input
  * @param {RecordLookUp} input.record
- * @param {Map<string, object> | BoardRefusal} input.grants the union of the grants tables, or the
- *   refusal they were read with
+ * @param {import('../grants.mjs').Grants} input.grants the union of the grants tables
  * @param {Entry} input.entry
- * @param {BoardRefusal} [input.outsider] why the request is not its owner's to make, where the
- *   adapter finds it is not: on the local board, an outbox another user owns
+ * @param {{ refusal: BoardRefusal } | { verifiedBy: 'os-user' | 'credential' | 'grants-alone' }} input.origin
+ *   why the request is not its owner's to make, where the adapter finds it is not, as on the local
+ *   board an outbox another user owns; otherwise what the adapter verified its owner by
  * @param {string} input.now the time of the decision, as `Date#toISOString` writes it
  * @returns {Decision}
  */
-export function decideRequest({ record, grants, entry, outsider, now }) {
+export function decideRequest({ record, grants, entry, origin, now }) {
   if (isDecided(record, entry)) return { outcome: 'settled' };
   let kind;
   try {
     const asked = parseRequestFileName(entry.name);
     kind = kindNamed(asked, entry.name);
     const request = requestIn(entry, kind);
-    if (grants instanceof BoardRefusal) throw grants;
-    if (outsider !== undefined) throw outsider;
-    return kind.decide({ record, grants, owner: entry.owner, id: asked.message, request, now });
+    refuseUnlessDefined(grants, entry.owner);
+    if (origin.refusal !== undefined) throw origin.refusal;
+    return kind.decide({ record, grants, owner: entry.owner, verifiedBy: origin.verifiedBy, id: asked.message, request, now });
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
     if (kind?.awaited === false) return { outcome: 'deferred' };
@@ -203,12 +204,12 @@ export function kindAsking(asks) {
   return Object.values(KINDS).find((kind) => kind.asks === asks);
 }
 
-function decidePost({ record, grants, owner, id, request, now }) {
+function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
   if (!mayPost(grants, owner, request.to)) throw new BoardRefusal('not-granted', `${owner} may not post to ${request.to}`);
   const recorded = record.post(id);
   if (recorded !== undefined && !recorded.from.equals(owner)) throw new BoardRefusal('bad-record', `the id ${id} is already the id of a post from ${recorded.from}`);
   const threadOf = (parent) => parentShownTo(grants, owner, record.post(parent))?.thread;
-  const post = newPost({ id, from: owner, to: request.to, text: request.text, replyTo: request.replyTo, at: now, threadOf });
+  const post = newPost({ id, from: owner, to: request.to, text: request.text, verifiedBy, replyTo: request.replyTo, at: now, threadOf });
   return { outcome: 'recorded', records: [post, newFact({ fact: 'delivered', about: id, by: owner, at: now }), ...answeredBy(record, post)] };
 }
 

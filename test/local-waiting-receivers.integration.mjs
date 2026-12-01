@@ -72,7 +72,7 @@ async function recordPostsTo(file, member, count) {
   try {
     await record.decideAll(ids.map((id) => () => ({
       outcome: 'recorded',
-      records: [newPost({ id, from, to: member, text: 'handed, never read', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: from, at })],
+      records: [newPost({ id, from, to: member, text: 'handed, never read', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: from, at })],
     })));
   } finally {
     record.close();

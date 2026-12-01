@@ -58,7 +58,7 @@ describe("the NATS board's wake record and looks, beyond what every board does",
     const { nc, js } = await asAdmin(t);
     const at = new Date().toISOString();
     const ids = Array.from({ length: 200 }, () => BoardId.fresh());
-    await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'read', at })))));
+    await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'read', verifiedBy: 'credential', at })))));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.fact('read', { to: critic, id, from: builder }), serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at })))));
     const ready = await post('ready');
     const unreadEntries = async () => {

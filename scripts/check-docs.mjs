@@ -28,7 +28,7 @@ const commandDocument = markdown.find(({ path: file }) => file === COMMAND_DOCUM
 
 const findings = [
   ...commandFormFindings(documentedCommandForms(commandDocument, COMMANDS), helpCommandForms(Object.values(helps))),
-  ...markdown.flatMap(({ path: file, text }) => [...invocationFindings(text, helps), ...jsonBlockFindings(text, grantsFrom), ...claudeHookFindings(text, CLAUDE_RECEIVER)].map((finding) => `${file}: ${finding}`)),
+  ...markdown.flatMap(({ path: file, text }) => [...invocationFindings(text, helps), ...jsonBlockFindings(text, (table) => grantsFrom(table).faults.map(({ why }) => why)), ...claudeHookFindings(text, CLAUDE_RECEIVER)].map((finding) => `${file}: ${finding}`)),
   ...brokenLinks(markdown, (file) => existsSync(path.join(ROOT, file))),
 ];
 for (const finding of findings) console.error(finding);

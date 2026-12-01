@@ -5,7 +5,7 @@ import { ASKS, postRequest, readRequest, serialiseRequest } from '../forwarder/r
 import { submitPost, submitRead, wroteNothing } from '../forwarder/submission.mjs';
 import { BoardId, requireBoardId } from '../ids.mjs';
 import { requireMemberId } from '../member-id.mjs';
-import { parseRecord } from '../records.mjs';
+import { handedMessage, parseRecord } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { asRefusal, BUCKETS, connectBoard, isLive } from './board-client.mjs';
@@ -261,9 +261,8 @@ async function take(client, member, { timeout } = {}) {
 }
 
 function taken(client, pulled) {
-  const { id, from, thread, text } = parseRecord(pulled.string());
   return {
-    message: { id, from, thread, text },
+    message: handedMessage(parseRecord(pulled.string())),
     ack: async () => {
       await client.nc.request(pulled.reply, '+ACK', { timeout: 5000, noMux: true });
     },

@@ -6,7 +6,8 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { grantsFromTables } from '../../src/grants.mjs';
 import { MemberId } from '../../src/member-id.mjs';
-import { credentialFrom, mintCredential } from '../../src/nats/credential.mjs';
+import { credentialFrom } from '../../src/nats/credential.mjs';
+import { issue } from '../../src/nats/installation.mjs';
 import { keep } from '../../src/nats/keeper.mjs';
 import { commandPath } from '../commands.mjs';
 import { CASE_WAKE_INTERVAL_MS } from '../local/board-factory.mjs';
@@ -18,7 +19,8 @@ const BOARD = commandPath('board');
 /**
  * A board factory for the contract cases: a NATS board on a server of its own (`startNatsServer`),
  * reached through the `board` command with `BOARD_CONFIG` naming it. Each member the grants define
- * has its credential minted with the server's signing key and kept by a keeper in this process, so
+ * has its credential issued as `board issue` issues it, recorded in the `issued` bucket, and kept by
+ * a keeper in this process, so
  * each member's commands reach the board as that member and no other. The factory's board has the
  * local factory's shape, its wake interval included, with these differences:
  *
@@ -26,7 +28,9 @@ const BOARD = commandPath('board');
  *   member, and otherwise as the first member they define.
  * - `envOf(member)` names that member's keeper in `BOARD_KEEPER`.
  * - `grant(table, name?)` writes a table into the grants folder its forwarders read, and issues every
- *   member's credential again under the tables together.
+ *   member's credential again under the tables together; `writeGrantsText(name, text)` writes a
+ *   table's text and `removeGrantsTable(name)` removes one, each issuing nothing, so each member
+ *   keeps the credential it holds.
  * - `start()` starts a forwarder, `board forward --grants`, with the signing key on its standard
  *   input (another one where one runs); `stop()` stops every one; `killForwarders()` kills every
  *   one, leaving their records to lapse; `pauseForwarders()` and
@@ -68,11 +72,11 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {}
     grant: async (table, name = 'contract') => {
       tables.set(name, table);
       await writeFile(path.join(grantsFolder, `${name}.json`), JSON.stringify(table));
-      const grants = grantsFromTables([...tables.values()]);
+      const grants = grantsFromTables([...tables].map(([each, written]) => ({ name: `${each}.json`, text: JSON.stringify(written) })));
       const issued = new Map();
       try {
-        for (const id of grants.keys()) {
-          const { credential } = await mintCredential({ account: server.account, signingSeed: server.signingSeed, grants, member: MemberId.parse(id) });
+        for (const id of grants.members.keys()) {
+          const { credential } = await issue({ server: server.url, issuer: server.account }, { member: MemberId.parse(id), grants: grantsFolder, input: server.signingSeed });
           issued.set(id, await keep(await credentialFrom(credential, { account: server.account })));
         }
       } catch (error) {
@@ -84,6 +88,8 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {}
       first = [...issued.keys()][0];
       for (const keeper of replaced.values()) await keeper.close();
     },
+    writeGrantsText: (name, text) => writeFile(path.join(grantsFolder, `${name}.json`), text),
+    removeGrantsTable: (name) => rm(path.join(grantsFolder, `${name}.json`)),
     start: async () => {
       forwarders.push(await startForwarder({ ...process.env, BOARD_CONFIG: config }, home, { grantsFolder, signingSeed: server.signingSeed, url: server.url }));
     },
@@ -113,6 +119,9 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {}
 }
 
 newNatsBoard.capabilities = Object.freeze({ refusesImpersonation: true, queuesReads: true });
+
+/** What this board verifies a sender by, where its grants entry names an operating-system user and where it does not. */
+newNatsBoard.verifiesSenders = Object.freeze({ withUser: 'credential', withoutUser: 'credential' });
 
 /**
  * Runs `board forward --watch 20 --grants <folder>` with the signing key on its standard input and its

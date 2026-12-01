@@ -68,3 +68,10 @@ test("a member's listener is named by the member alone, so every credential of t
   assert.notEqual(SUBJECTS.listener(critic), SUBJECTS.listener(studio));
   assert.match(SUBJECTS.listener(critic), /^listener-[0-9a-f]{40}$/);
 });
+
+test('a key of the issued bucket reads back as the member it was issued to, whatever its user key', () => {
+  for (const text of ['run/critic', 'studio/agent-board/critic']) {
+    const member = MemberId.parse(text);
+    assert.equal(SUBJECTS.issuedMember(SUBJECTS.issued(member, 'UABCDEF')).toString(), text);
+  }
+});

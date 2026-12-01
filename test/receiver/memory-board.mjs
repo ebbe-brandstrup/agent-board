@@ -16,7 +16,7 @@ export const INTERVAL = 1000;
 
 export const messageSaying = (text) => {
   const id = BoardId.fresh();
-  return { id, from: builder, thread: id, text };
+  return { id, from: builder, thread: id, text, verifiedBy: 'credential' };
 };
 
 export const frameFor = (message, maxBytes) => framed(message, { reader: critic, maxBytes });

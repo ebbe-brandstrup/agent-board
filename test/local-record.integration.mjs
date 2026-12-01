@@ -32,7 +32,7 @@ function killedMidDecision(file) {
     const { MemberId } = await import(${JSON.stringify(MEMBER_IDS)});
     const [from, to, at] = [MemberId.parse('run/builder'), MemberId.parse('run/critic'), new Date().toISOString()];
     function* records() {
-      for (let index = 0; index < 8; index += 1) yield newPost({ id: BoardId.fresh(), from, to, text: 'x'.repeat(1024 * 1024), at, threadOf: () => undefined });
+      for (let index = 0; index < 8; index += 1) yield newPost({ id: BoardId.fresh(), from, to, text: 'x'.repeat(1024 * 1024), verifiedBy: 'grants-alone', at, threadOf: () => undefined });
       process.kill(process.pid, 'SIGKILL');
     }
     await openRecordForWriting(${JSON.stringify(file)}).decide(() => ({ outcome: 'recorded', records: records() }));
@@ -64,7 +64,7 @@ function decidedInOwnProcess(file, id) {
     const { BoardId } = await import(${JSON.stringify(IDS)});
     const { MemberId } = await import(${JSON.stringify(MEMBER_IDS)});
     const [id, from, to, at] = [BoardId.parse(${JSON.stringify(id.toString())}), MemberId.parse('run/builder'), MemberId.parse('run/critic'), new Date().toISOString()];
-    const decision = () => ({ outcome: 'recorded', records: [newPost({ id, from, to, text: 'at once', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: from, at })] });
+    const decision = () => ({ outcome: 'recorded', records: [newPost({ id, from, to, text: 'at once', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: from, at })] });
     for (;;) {
       try {
         const record = openRecordForWriting(${JSON.stringify(file)});

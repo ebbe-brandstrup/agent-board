@@ -107,15 +107,12 @@ describe('the local board, whose records carry the identities they were given', 
     assert.deepEqual(await board.run(['read', value.id, '--as', MEMBERS.critic]), { status: 0, value: { read: value.id } });
   });
 
-  test('a read refused while the grants could not be read succeeds when retried once they can', async () => {
+  test('a read and a post are decided as before while another grants table, one the board refuses, sits beside their own', async () => {
     await board.start();
     const { value } = await post('read me');
     await board.grant(['not a table'], 'broken');
-    const refused = await board.run(['read', value.id, '--as', MEMBERS.critic]);
-    assert.deepEqual([refused.status, refused.value.refused], [1, 'bad-grants']);
-    await rm(path.join(files.folder.grants, 'broken.json'));
-    assert.equal((await post('the grants are back')).status, 0);
     assert.deepEqual(await board.run(['read', value.id, '--as', MEMBERS.critic]), { status: 0, value: { read: value.id } });
+    assert.equal((await post('still granted')).status, 0);
   });
 
   test('a refusal answers only the attempt it was written for, so a later attempt at the same read is decided afresh', async () => {

@@ -57,14 +57,11 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     });
   }
 
-  test('made while the grants cannot be read, is recorded once they can, by the same forwarder', async () => {
+  test('made while another grants table, one the board refuses, sits beside its member\'s own, is recorded', async () => {
     await board.start();
-    const id = await post('grants broken');
+    const id = await post('one table broken');
     await board.grant(['not a table'], 'broken');
     assert.equal((await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '2000'])).value.id, id);
-    await sleep(3000);
-    assert.deepEqual(await files.unacknowledgedTo(critic), [id], 'an acknowledgement waits while the grants cannot be read');
-    await rm(path.join(files.folder.grants, 'broken.json'));
     assert.deepEqual(await recordedAcknowledged(id), []);
   });
 
@@ -120,7 +117,7 @@ async function boardWithBacklog(count) {
   const ids = Array.from({ length: count }, () => BoardId.fresh());
   const at = new Date().toISOString();
   for (const id of ids) {
-    await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
+    await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
   }
   record.close();
   return { folder, ids };
