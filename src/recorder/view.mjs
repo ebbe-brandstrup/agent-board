@@ -1,0 +1,131 @@
+import { loadSqlite } from '../local/sqlite.mjs';
+import { BoardRefusal } from '../refusal.mjs';
+
+const { DatabaseSync } = await loadSqlite();
+
+/**
+ * The number SQLite's `application_id` holds in a recorder's view, "Bord" in ASCII, so a view is told
+ * from any other database by its header rather than by the tables it happens to hold.
+ */
+const VIEW_APPLICATION_ID = 0x426f7264;
+
+/**
+ * The write-ahead log lets people and tools read the view while the recorder writes it, and a
+ * reader never holds the recorder back.
+ */
+const PRAGMAS = 'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;';
+
+const SCHEMA = `
+  PRAGMA application_id = ${VIEW_APPLICATION_ID};
+  CREATE TABLE messages (id TEXT PRIMARY KEY, thread TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+    reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL);
+  CREATE INDEX messages_by_thread ON messages (thread, at, id);
+  CREATE TABLE facts (message TEXT NOT NULL, kind TEXT NOT NULL, member TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (message, kind));
+  CREATE TABLE position (only INTEGER PRIMARY KEY CHECK (only = 1), position TEXT NOT NULL);
+  CREATE TABLE unsent_spans (seq INTEGER PRIMARY KEY, message TEXT NOT NULL UNIQUE);
+`;
+
+/** How long a write waits for a reader's checkpoint or another writer before it is refused. */
+const BUSY_MS = 5000;
+
+/**
+ * The recorder's SQLite view: one row per message and per fact it was given, and where on the board
+ * it has got to, so a recorder started again goes on from there. Every row is the board's: a row is
+ * keyed by its message, or its message and kind, and a row given again changes nothing. Deleting the
+ * file is how the view is rebuilt, by the recorder reading the board from its start.
+ *
+ * A view also queues each message it takes for the first time until `sent` says its span reached
+ * a trace receiver, so neither a receiver that is down nor one named only later loses a span, and
+ * a message given again is not queued again.
+ *
+ * @param {string} file where the view is, made where there is no file
+ * @returns {{ file: string, position: () => string | undefined, apply: Function, newestMessage: () => string | undefined,
+ *   unsent: (most: number) => import('./rows.mjs').MessageRow[], sent: (ids: string[]) => void, close: () => void }}
+ * @throws {BoardRefusal} `bad-view` for a file that is not a recorder's view, which it leaves as it is
+ */
+export function openView(file) {
+  const database = openedAsView(file);
+  const statements = {
+    position: database.prepare('SELECT position FROM position'),
+    setPosition: database.prepare('INSERT INTO position (only, position) VALUES (1, ?) ON CONFLICT (only) DO UPDATE SET position = excluded.position'),
+    message: database.prepare('INSERT OR IGNORE INTO messages (id, thread, sender, recipient, reply_to, verified_by, at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+    fact: database.prepare('INSERT OR IGNORE INTO facts (message, kind, member, at) VALUES (?, ?, ?, ?)'),
+    queue: database.prepare('INSERT OR IGNORE INTO unsent_spans (message) VALUES (?)'),
+    newestMessage: database.prepare('SELECT id FROM messages ORDER BY at DESC, id DESC LIMIT 1'),
+    newestFact: database.prepare('SELECT message FROM facts ORDER BY at DESC, message DESC LIMIT 1'),
+    unsent: database.prepare('SELECT messages.* FROM unsent_spans JOIN messages ON messages.id = unsent_spans.message ORDER BY unsent_spans.seq LIMIT ?'),
+    sent: database.prepare('DELETE FROM unsent_spans WHERE message = ?'),
+  };
+  return {
+    file,
+    position: () => statements.position.get()?.position,
+    /**
+     * Takes rows and the position the board gave with them, all together.
+     *
+     * @param {{ messages: import('./rows.mjs').MessageRow[], facts: import('./rows.mjs').FactRow[] }} rows
+     * @param {string} position
+     * @returns {number} how many of the rows were new to the view
+     */
+    apply: ({ messages, facts }, position) => inTransaction(database, () => {
+      let added = 0;
+      for (const row of messages) {
+        const { changes } = statements.message.run(row.id, row.thread, row.sender, row.recipient, row.replyTo, row.verifiedBy, row.at, row.text);
+        added += changes;
+        if (changes > 0) statements.queue.run(row.id);
+      }
+      for (const { message, kind, by, at } of facts) added += statements.fact.run(message, kind, by, at).changes;
+      statements.setPosition.run(position);
+      return added;
+    }),
+    newestMessage: () => statements.newestMessage.get()?.id ?? statements.newestFact.get()?.message,
+    unsent: (most) => statements.unsent.all(most).map(messageRow),
+    sent: (ids) => inTransaction(database, () => {
+      for (const id of ids) statements.sent.run(id);
+    }),
+    close: () => database.close(),
+  };
+}
+
+/** Opens the file, making the view's tables where it holds no tables at all. */
+function openedAsView(file) {
+  let database;
+  try {
+    database = new DatabaseSync(file, { timeout: BUSY_MS });
+    const { application_id: id } = database.prepare('PRAGMA application_id').get();
+    if (id === VIEW_APPLICATION_ID) return withPragmas(database);
+    const tables = database.prepare('SELECT count(*) AS count FROM sqlite_master').get().count;
+    if (id !== 0 || tables > 0) throw notAView(file, 'it holds other tables than a view’s');
+    withPragmas(database);
+    inTransaction(database, () => database.exec(SCHEMA));
+    return database;
+  } catch (error) {
+    database?.close();
+    if (error instanceof BoardRefusal) throw error;
+    throw notAView(file, error.message);
+  }
+}
+
+function withPragmas(database) {
+  database.exec(PRAGMAS);
+  return database;
+}
+
+function notAView(file, why) {
+  return new BoardRefusal('bad-view', `${file} is not a recorder's view of the board (${why}); name another file, or remove it and the recorder makes it`);
+}
+
+function messageRow(row) {
+  return { id: row.id, thread: row.thread, sender: row.sender, recipient: row.recipient, replyTo: row.reply_to, verifiedBy: row.verified_by, at: row.at, text: row.text };
+}
+
+function inTransaction(database, work) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    database.exec('COMMIT');
+    return result;
+  } catch (error) {
+    if (database.isTransaction) database.exec('ROLLBACK');
+    throw error;
+  }
+}

@@ -45,12 +45,24 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS posts_by_sender ON posts (sender, seq);
   CREATE INDEX IF NOT EXISTS unacknowledged ON posts (recipient, seq) WHERE acknowledged = 0;
-  CREATE TABLE IF NOT EXISTS facts (about TEXT NOT NULL, kind TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (about, kind)) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS posts_by_recipient ON posts (recipient, seq);
+  CREATE TABLE IF NOT EXISTS facts (seq INTEGER PRIMARY KEY, about TEXT NOT NULL, kind TEXT NOT NULL, record TEXT NOT NULL, UNIQUE (about, kind));
   CREATE INDEX IF NOT EXISTS unread ON posts (recipient, seq) WHERE read = 0;
   CREATE TRIGGER IF NOT EXISTS a_read_settles_its_post AFTER INSERT ON facts WHEN NEW.kind = 'read'
     BEGIN UPDATE posts SET read = 1 WHERE id = NEW.about; END;
   CREATE TABLE IF NOT EXISTS refusals (owner TEXT NOT NULL, request TEXT NOT NULL, code TEXT NOT NULL, why TEXT NOT NULL, PRIMARY KEY (owner, request)) WITHOUT ROWID;
 `;
+
+/**
+ * The statement reading each source of records after a place in it: the posts, or the facts about
+ * the posts, a member sent or received, each in the order recorded.
+ */
+const SOURCES = {
+  'posts sender': 'SELECT seq, record FROM posts WHERE sender = ? AND seq > ? ORDER BY seq LIMIT ?',
+  'posts recipient': 'SELECT seq, record FROM posts WHERE recipient = ? AND seq > ? ORDER BY seq LIMIT ?',
+  'facts sender': 'SELECT facts.seq, facts.record FROM facts JOIN posts ON posts.id = facts.about WHERE posts.sender = ? AND facts.seq > ? ORDER BY facts.seq LIMIT ?',
+  'facts recipient': 'SELECT facts.seq, facts.record FROM facts JOIN posts ON posts.id = facts.about WHERE posts.recipient = ? AND facts.seq > ? ORDER BY facts.seq LIMIT ?',
+};
 
 /** How each kind of record is recorded: the statement and the values it takes from the record. */
 const INSERTS = {
@@ -155,6 +167,9 @@ export function openRecordForReading(file) {
  *   to the member whose acknowledgement is not recorded, in the order recorded
  * @property {(member: object) => Iterable<import('../records.mjs').Post>} unreadTo the posts to the
  *   member whose read is not recorded, in the order recorded
+ * @property {(source: { records: 'posts' | 'facts', of: 'sender' | 'recipient', member: object }, seq: number, limit: number) => { seq: number, record: object }[]} recordsAfter
+ *   at most `limit` records of one source recorded after its place `seq`, 0 for its start, each with
+ *   its place, in the order recorded: the posts the member sent or received, or the facts about them
  * @property {() => void} close
  *
  * @typedef {object} RecordWriter
@@ -179,6 +194,7 @@ function readerOf(database) {
     postsFrom: database.prepare('SELECT record FROM posts WHERE sender = ? ORDER BY seq'),
     unacknowledgedTo: database.prepare('SELECT record FROM posts WHERE recipient = ? AND acknowledged = 0 ORDER BY seq'),
     unreadTo: database.prepare('SELECT record FROM posts WHERE recipient = ? AND read = 0 ORDER BY seq'),
+    sources: Object.fromEntries(Object.entries(SOURCES).map(([source, sql]) => [source, database.prepare(sql)])),
   };
   const iterate = function* iterate(statement, key) {
     const rows = orUnavailable(() => statement.iterate(key));
@@ -202,6 +218,8 @@ function readerOf(database) {
     postsFrom: (member) => read(statements.postsFrom, member.toString()),
     unacknowledgedTo: (member) => iterate(statements.unacknowledgedTo, member.toString()),
     unreadTo: (member) => iterate(statements.unreadTo, member.toString()),
+    recordsAfter: ({ records, of, member }, seq, limit) => orUnavailable(() => statements.sources[`${records} ${of}`].all(member.toString(), seq, limit))
+      .map((row) => ({ seq: row.seq, record: parseRecord(row.record) })),
     addressed: (id) => {
       const row = orUnavailable(() => statements.addressed.get(id.toString()));
       return row === undefined ? undefined : { from: MemberId.parse(row.sender), to: MemberId.parse(row.recipient), acknowledged: row.acknowledged === 1 };

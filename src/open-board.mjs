@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { openLocalBoard } from './local/adapter.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { runForwarder } from './local/forwarding.mjs';
@@ -22,24 +23,29 @@ function forwardingOnNats(config) {
   };
 }
 
+/** The recorder's view beside a board kept in a folder: outside it, since nothing in the board's folder is derived from its record. */
+const VIEW = 'board.sqlite';
+
 /**
  * How each adapter named in a configuration opens: its port, the long-lived process it has where
- * it has one (a board's forwarder, a NATS member's keeper), the NATS installation's own doors, and how
- * to let it go once a command is done with it.
+ * it has one (a board's forwarder, a NATS member's keeper), the NATS installation's own doors, where
+ * the board is (its folder or server), where the recorder's view goes where the board has a place
+ * beside it, and how to let it go once a command is done with it.
  */
 const ADAPTERS = {
-  local: ({ folder }) => ({ port: openLocalBoard(folder), forward: forwardingLocally(folder), close: async () => {} }),
+  local: ({ folder }) => ({ port: openLocalBoard(folder), forward: forwardingLocally(folder), where: folder, view: path.join(path.dirname(folder), VIEW), close: async () => {} }),
   nats: (config, { env }) => {
     const { port, close } = openNatsBoard(config, env);
     const installation = { issue: (request) => issue(config, request), revoke: (request) => revoke(config, request), provision: (request) => provision(config, request) };
-    return { port, forward: forwardingOnNats(config), keep: (options) => runKeeper(config, options), installation, close };
+    return { port, forward: forwardingOnNats(config), keep: (options) => runKeeper(config, options), installation, where: config.server, close };
   },
 };
 
 /**
  * @param {{ adapter: string }} config as `readConfig` returns it
  * @param {{ env: Record<string, string | undefined> }} context the process's environment
- * @returns {{ port: import('./adapter.mjs').BoardPort, forward?: Function, keep?: Function, installation?: object, close: () => Promise<void>, wakeInterval: number }}
+ * @returns {{ port: import('./adapter.mjs').BoardPort, forward?: Function, keep?: Function, installation?: object, where: string, view?: string,
+ *   close: () => Promise<void>, wakeInterval: number }}
  *   the configured board, with its wake interval
  */
 export function openBoard(config, context) {

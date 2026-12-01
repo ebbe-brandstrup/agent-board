@@ -2,15 +2,22 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { commandPath } from './commands.mjs';
 
-const BOARD = commandPath('board');
-
 /**
  * Runs `board` with `args` in `env`, with `stdin` on its standard input.
  *
  * @returns {Promise<{ status: number, stdout: string, stderr: string }>}
  */
-export async function runBoard(args, env, { stdin } = {}) {
-  const child = spawn(process.execPath, [BOARD, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+export async function runBoard(args, env, input) {
+  return runCommand('board', args, env, input);
+}
+
+/**
+ * Runs the package's command `name` with `args` in `env`, with `stdin` on its standard input.
+ *
+ * @returns {Promise<{ status: number, stdout: string, stderr: string }>}
+ */
+export async function runCommand(name, args, env, { stdin } = {}) {
+  const child = spawn(process.execPath, [commandPath(name), ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const [stdout, stderr] = [collect(child.stdout), collect(child.stderr)];
   child.stdin.end(stdin ?? '');
   const [status] = await once(child, 'close');

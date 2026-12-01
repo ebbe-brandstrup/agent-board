@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { grantsFrom } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { forwarderPermissions, installationPermissions, permissionsFor, postFilters, readableFilters } from '../src/nats/permissions.mjs';
+import { factFilters, forwarderPermissions, installationPermissions, permissionsFor, postFilters, readableFilters } from '../src/nats/permissions.mjs';
 import { SLOTS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -58,8 +58,18 @@ test("a reader's permissions grow with the members it may read, not with whom th
   const many = Array.from({ length: 40 }, (_, index) => `run/member-${index}`);
   const wide = grantsFrom({ members: { 'run/reader': { read: many }, ...Object.fromEntries(many.map((id) => [id, { address: many }])) } });
   const filters = permissionsFor(wide, MemberId.parse('run/reader')).pub.allow.filter((subject) => subject.endsWith('.run.member-7'));
-  const listings = SUBJECTS.views(MemberId.parse('run/reader')).map((view) => `$JS.API.CONSUMER.CREATE.BOARD.${view}.board.post.*.*.=.*.run.member-7`);
-  assert.deepEqual(filters, ['$JS.API.DIRECT.GET.BOARD.board.post.*.*.=.*.run.member-7', '$JS.API.DIRECT.GET.BOARD.board.fact.*.*.*.=.*.run.member-7', ...listings]);
+  const listings = (filter) => SUBJECTS.views(MemberId.parse('run/reader')).map((view) => `$JS.API.CONSUMER.CREATE.BOARD.${view}.${filter}`);
+  assert.deepEqual(filters, ['$JS.API.DIRECT.GET.BOARD.board.post.*.*.=.*.run.member-7', '$JS.API.DIRECT.GET.BOARD.board.fact.*.*.*.=.*.run.member-7', ...listings('board.post.*.*.=.*.run.member-7'), ...listings('board.fact.*.*.*.=.*.run.member-7')]);
+});
+
+test("a reader that may post lists the posts of each member it may read, and no facts, so the history's listings add nothing to its credential", () => {
+  const many = Array.from({ length: 40 }, (_, index) => `run/member-${index}`);
+  const wide = grantsFrom({ members: { 'run/reader': { read: many, address: [many[0]] }, ...Object.fromEntries(many.map((id) => [id, { address: many }])) } });
+  const reader = MemberId.parse('run/reader');
+  const allow = permissionsFor(wide, reader).pub.allow;
+  const listings = (filter) => SUBJECTS.views(reader).map((view) => `$JS.API.CONSUMER.CREATE.BOARD.${view}.${filter}`);
+  assert.deepEqual(allow.filter((subject) => subject.endsWith('.run.member-7')), ['$JS.API.DIRECT.GET.BOARD.board.post.*.*.=.*.run.member-7', '$JS.API.DIRECT.GET.BOARD.board.fact.*.*.*.=.*.run.member-7', ...listings('board.post.*.*.=.*.run.member-7')]);
+  assert.deepEqual(allow.filter((subject) => /^\$JS\.API\.CONSUMER\.CREATE\.BOARD\.view-.*\.board\.(fact\.|post\.run\.reader\.)/.test(subject)), []);
 });
 
 test("a member's listener is the one consumer named for it, on the posts to it, and replies reach it under its own prefix alone", () => {
@@ -86,4 +96,15 @@ test('the forwarder may read which members were issued credentials, and write no
 
 test('a member the grants do not define is refused as not-granted', () => {
   assert.throws(() => permissionsFor(grants, stranger), (error) => error instanceof BoardRefusal && error.code === 'not-granted');
+});
+
+test('a member that posts nothing may list, under each of its views, every filter of posts and facts it may get by subject, and only those', () => {
+  const watching = grantsFrom({ members: { ...Object.fromEntries([...grants.members.keys()].map((id) => [id, {}])), 'run/builder': { address: ['run/critic', 'studio/agent-board/critic'] }, 'run/critic': { address: ['run/builder'] }, 'run/watcher': { read: ['run/builder', 'run/critic'] } } });
+  const watcher = MemberId.parse('run/watcher');
+  const permissions = permissionsFor(watching, watcher);
+  const filters = [...postFilters(permissions), ...factFilters(permissions)];
+  assert.deepEqual(factFilters(permissions), ['board.fact.*.run.watcher.=.>', 'board.fact.*.*.*.=.*.run.builder', 'board.fact.*.*.*.*.=.*.run.builder', 'board.fact.*.*.*.=.*.run.critic']);
+  const listed = permissions.pub.allow.filter((subject) => /^\$JS\.API\.CONSUMER\.CREATE\.BOARD\.view-/.test(subject)).map((subject) => subject.split('.').slice(6).join('.'));
+  assert.deepEqual([...new Set(listed)].sort(), [...filters].sort());
+  for (const filter of filters) assert.equal(listed.filter((one) => one === filter).length, SUBJECTS.views(watcher).length, filter);
 });

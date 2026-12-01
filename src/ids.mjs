@@ -83,6 +83,13 @@ export class BoardId {
     return BoardId.isBoardId(other) && other.toString() === this.#text;
   }
 
+  /** @returns {string} the id's 128 bits as 32 lower-case hexadecimal digits, the time's 48 first */
+  hex() {
+    let bits = 0n;
+    for (const character of this.#text) bits = (bits << 5n) | BigInt(ALPHABET.indexOf(character));
+    return bits.toString(16).padStart(32, '0');
+  }
+
   /**
    * @param {string} kind a fact's kind, lower-case letters
    * @returns {string} the id of the fact of that kind about this message, which `parseRecordId` reads back

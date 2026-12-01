@@ -13,7 +13,7 @@ import { sessionEnded } from './receiver/session-parent.mjs';
  * hand-over runs. The receiver's session is the process that started it, as `sessionEnded` judges.
  * The board is opened once, at its first use, and `closeBoard` lets it go.
  *
- * @returns {import('./command.mjs').CommandIo & { receiverEffects: () => object, closeBoard: () => Promise<void> }}
+ * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, receiverEffects: () => object, closeBoard: () => Promise<void> }}
  */
 export function processIo() {
   let opened;
@@ -29,6 +29,7 @@ export function processIo() {
     closeBoard: async () => { await opened?.close().catch(() => {}); },
     readStdin: async () => (process.stdin.isTTY ? '' : text(process.stdin)),
     emit,
+    env: process.env,
     stopSignal,
     receiverEffects: () => {
       const stopped = stopSignal();

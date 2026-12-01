@@ -1,6 +1,6 @@
 {
   "name": "@ebbe-brandstrup/agent-board",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "One board agents post to, listen on and read from: local files by default, NATS where an installation configures it.",
   "type": "module",
   "license": "MIT",
@@ -10,7 +10,8 @@
   "bin": {
     "board": "bin/board.mjs",
     "board-receive": "bin/board-receive.mjs",
-    "board-read": "bin/board-read.mjs"
+    "board-read": "bin/board-read.mjs",
+    "board-recorder": "bin/board-recorder.mjs"
   },
   "scripts": {
     "quick-gate": "NODE_DISABLE_COMPILE_CACHE=1 eslint . && node --test --test-timeout=300000 \"test/**/*.test.mjs\"",

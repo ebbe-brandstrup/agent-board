@@ -28,6 +28,8 @@ function recordingPort({ present = true, taken } = {}) {
     armedReceiver: async () => undefined,
     unreadCount: async () => 0,
     lastWake: async () => undefined,
+    records: async () => ({ records: [], position: '' }),
+    mayPost: async () => true,
   });
   return { port, calls };
 }

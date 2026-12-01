@@ -189,3 +189,25 @@ request per entry, to learn whether its read is held, so a wake to a member with
 many requests. It is made once per wake, and wakes are at most one per interval, so it is bounded by the member's
 unread messages and never by its history. Revisit if a wake to a member with a large backlog is seen slow, by counting
 from the wake record and the unread listing alone.
+
+## On NATS, a recorder's credential reads at most about thirty members
+
+A member's credential carries its permissions, and a listing's permission names both the consumer and its filter, so
+each filter a member lists costs one permission under each of its views. A member whose grants let it post to no one,
+as a recorder's do, lists every filter the board's records are read from: the posts of each member it may read and
+the facts about them. Its credential therefore grows by about 1.4 KiB for each member it may read, and the issuer
+refuses one longer than one protocol line takes (`too-large`). Measured with two-segment ids: such a reader of 1
+member has a credential of about 18,000 bytes, one of 30 members about 58,000, and the most members it reads is 32,
+against a limit of 61,440 bytes. A member that may post lists only posts, and reads up to 58. An installation with
+more members than that cannot record them all from one credential. Listing under one consumer name rather than
+under each view would shrink the growth, at the cost of two recorders of one member contending for that name;
+wildcarding the name would let a member take another's. Revisit with grants by prefix or group, when a reader's
+permissions can name a group of senders in one filter.
+
+## On NATS, a watching recorder makes and removes consumers every interval, even when nothing changed
+
+Each pass of a recorder lists every filter of its grants from where its view got to, and on NATS each listing is a
+consumer made, read and removed: about 2(N+1) consumers a pass for a recorder reading N members, every `--watch`
+interval, whether or not the board changed. The member limit above bounds N. Revisit if a server's load from
+recorders is seen, or when recording more members than one credential reads; following the filters with one
+long-lived consumer each, as the listener does, would make an idle pass free.

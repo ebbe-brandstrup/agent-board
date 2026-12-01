@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { grantsFrom, grantsFromTables, mayPost, mayRead, mayShow, refuseUnlessDefined, requesters, userOf } from '../src/grants.mjs';
+import { grantsFrom, grantsFromTables, mayPost, mayPostAny, mayRead, mayShow, refuseUnlessDefined, requesters, userOf } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
@@ -192,4 +192,10 @@ test('a message is shown to its recipient, its sender and a reader granted its s
   assert.equal(mayShow(grants, id('run/orchestrator'), between), true);
   assert.equal(mayShow(grants, id('run/builder'), { from: id('run/orchestrator'), to: id('run/critic') }), false);
   assert.equal(mayShow(grants, id('run/stranger'), message), false);
+});
+
+test('a member granted to address anyone may post, and one granted only to read, or not defined, may not', () => {
+  const grants = grantsFrom({ members: { 'run/builder': { address: ['run/recorder'] }, 'run/recorder': { read: ['run/builder'] } } });
+  const [builder, recorder, stranger] = ['run/builder', 'run/recorder', 'run/stranger'].map((id) => MemberId.parse(id));
+  assert.deepEqual([mayPostAny(grants, builder), mayPostAny(grants, recorder), mayPostAny(grants, stranger)], [true, false, false]);
 });

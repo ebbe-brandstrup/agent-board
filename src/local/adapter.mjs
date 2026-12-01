@@ -20,23 +20,12 @@ import { userIdsOf } from './os-users.mjs';
 import { EMPTY_WAKE_RECORD, handedIds, handedTo, lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
 import { commitWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { readOutbox, writeIntoOutbox } from './outbox.mjs';
-import { openRecordForReading, RecordUnavailable } from './record-store.mjs';
+import { answerFromRecord, pollRecord } from './record-reads.mjs';
+import { grantedToPost, readRecords } from './history.mjs';
 import { acknowledgeRequest, ASKS, postRequest, readRequest, requestFileName, serialiseRequest } from '../forwarder/requests.mjs';
-import { DECISION_BOUND_MS, submitPost, submitRead } from '../forwarder/submission.mjs';
+import { submitPost, submitRead } from '../forwarder/submission.mjs';
 
 const POLL_MS = 20;
-
-/** What a board whose forwarder has not yet made its record holds: nothing. */
-const EMPTY_RECORD = Object.freeze({
-  post: () => undefined,
-  facts: () => ({}),
-  addressed: () => undefined,
-  view: () => ({ post: undefined, facts: {} }),
-  refusal: () => undefined,
-  postsFrom: () => [],
-  unacknowledgedTo: () => [],
-  unreadTo: () => [],
-});
 
 /**
  * The local board's port. Every answer is read from the board's record by key, which only the
@@ -87,6 +76,8 @@ export function openLocalBoard(root) {
     armedReceiver: (member) => armedReceiver(folder, member),
     unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session)),
     lastWake: async (member) => lastWakeOf((await wakeRecordOf(folder, member)).record),
+    records: (reader, { after } = {}) => readRecords(folder, reader, after),
+    mayPost: (member) => grantedToPost(folder, member),
   });
 }
 
@@ -318,46 +309,4 @@ async function posts(folder, reader, from) {
   await tidyOutbox(folder, reader);
   if (!mayRead(await readGrants(folder.grants), reader, from)) throw new BoardRefusal('not-granted', `${reader} may not read the posts of ${from}`);
   return answerFromRecord(folder, (record) => record.postsFrom(from));
-}
-
-/**
- * @returns {Promise<T | undefined>} the query's answer from the record as it is now; undefined where
- *   the record is not available now
- * @template T
- */
-async function pollRecord(folder, query) {
-  try {
-    return await readRecord(folder, query);
-  } catch (error) {
-    if (error instanceof RecordUnavailable) return undefined;
-    throw error;
-  }
-}
-
-/**
- * @returns {Promise<T>} the query's answer, waiting up to `DECISION_BOUND_MS` while the record is not available
- * @throws {BoardRefusal} `no-board` where it stays unavailable that long
- * @template T
- */
-async function answerFromRecord(folder, query) {
-  const deadline = Date.now() + DECISION_BOUND_MS;
-  for (;;) {
-    try {
-      return await readRecord(folder, query);
-    } catch (error) {
-      if (!(error instanceof RecordUnavailable)) throw error;
-      if (Date.now() >= deadline) throw new BoardRefusal('no-board', `${error.message}; a running forwarder finishes what a stopped one left`);
-    }
-    await sleep(POLL_MS);
-  }
-}
-
-async function readRecord(folder, query) {
-  const record = openRecordForReading(folder.record);
-  if (record === undefined) return query(EMPTY_RECORD);
-  try {
-    return await query(record);
-  } finally {
-    record.close();
-  }
 }

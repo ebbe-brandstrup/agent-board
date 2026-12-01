@@ -10,6 +10,7 @@ import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { asRefusal, BUCKETS, connectBoard, isLive } from './board-client.mjs';
 import { hasForwarder } from './forwarding.mjs';
+import { grantedToPost, readRecords } from './history.mjs';
 import { REQUEST_NAME_HEADER, SLOTS, STREAM } from './layout.mjs';
 import { postFilters, readableFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -41,7 +42,11 @@ const json = (value) => JSON.stringify(value);
  *
  * Every operation settles `no-board` once the connection closes, whatever it waits on. A post and a
  * read settle so step by step, through their door, so a request that may have been written is
- * answered queued rather than as though nothing were sent (`submission.mjs`).
+ * answered queued rather than as though nothing were sent (`submission.mjs`). An operation begun
+ * after the connection was lost, or could not be made, makes it again, so a process that goes on
+ * past a `no-board`, such as a watching recorder, reaches a server that is back. Once `close` is
+ * called, every operation is refused `no-board` and none connects again, so a closed port holds
+ * no connection open.
  *
  * @param {{ server: string, ca?: string }} config
  * @param {Record<string, string | undefined>} env the environment, for `BOARD_KEEPER`
@@ -49,7 +54,20 @@ const json = (value) => JSON.stringify(value);
  */
 export function openNatsBoard(config, env) {
   let client;
-  const connected = () => (client ??= connectBoard(config, env.BOARD_KEEPER).then(withReceiversParts));
+  let current;
+  let closed = false;
+  const connected = () => {
+    if (closed) throw new BoardRefusal('no-board', `the connection to ${config.server} was closed by its process`);
+    if (current?.isClosed()) [client, current] = [undefined, undefined];
+    client ??= connectBoard(config, env.BOARD_KEEPER).then(withReceiversParts).then(
+      (made) => (current = made),
+      (error) => {
+        client = undefined;
+        throw error;
+      },
+    );
+    return client;
+  };
   const run = (operation, settled) => async (...args) => {
     try {
       const opened = await connected();
@@ -78,8 +96,11 @@ export function openNatsBoard(config, env) {
     armedReceiver: as(armedReceiver),
     unreadCount: as(unreadCount),
     lastWake: as(lastWake),
+    records: as(records),
+    mayPost: as(mayPost),
   });
   const close = async () => {
+    closed = true;
     if (client === undefined) return;
     const opened = await client.catch(() => undefined);
     await opened?.close();
@@ -318,4 +339,14 @@ async function startRun(client, member, session) {
   requireCaller(client, member);
   const started = requireSessionId(session);
   await client.wakes.change((record, read) => withRunStarted(record, started, read));
+}
+
+async function records(client, reader, { after } = {}) {
+  requireCaller(client, reader);
+  return readRecords(client, after);
+}
+
+async function mayPost(client, member) {
+  requireCaller(client, member);
+  return grantedToPost(client);
 }

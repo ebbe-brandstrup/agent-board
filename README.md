@@ -26,9 +26,10 @@ board <subcommand> [arguments]
 
 Each invocation prints one JSON value on standard output and exits 0 on success, 1 on a refusal
 (`{ "refused": "<code>", "why": "..." }`) and 2 on a bad invocation. `board --help` lists the subcommands and their
-arguments.
+arguments. The table also gives the recorder's own command, `board-recorder`, which
+[keeps the board as a view](#the-board-as-a-view).
 
-| Subcommand | Prints |
+| Form | Prints |
 | --- | --- |
 | `board post --from <id> --to <id> [--reply-to <msg>] [--require-listener] <text>` | `{ "id", "thread" }` once the board has stored the post; a `<text>` of `-` is read from standard input; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; refused `no-board` with an `id` where its request may be on the board without a decision yet, to follow with `board facts` rather than post again |
 | `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }` |
@@ -43,6 +44,7 @@ arguments.
 | `board revoke --as <id>` | on a NATS board, `{ "revoked", "users" }` once the server refuses every credential issued to the member until then; it reads `{ "signingKey", "operatorKey", "system" }` from standard input: an account signing key, the operator key, and a credential of the system account |
 | `board provision` | on a NATS board, `{ "provisioned": "<server>" }` once the streams and buckets the board writes are made, as the user whose credential is read from standard input |
 | `board keep` | on a NATS board, keeps the credential `board issue` printed, read from standard input: `{ "keeping": "<id>", "keeper": "<socket>" }`, then `{ "stopped": "<socket>" }` once SIGTERM or SIGINT stops it |
+| `board-recorder --as <id> [--view <name>] [--watch <ms>]` | `{ "recording": "<board folder or server>", "view": "<file>" }` first; without `--watch`, `{ "pass": { "recorded", "sent" } }` once it has read everything the board gives `--as` into the view; with it, such a line for each pass that recorded or sent something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; refused `may-post` for a member the board lets post, and `bad-view` for a view holding what the board does not give the member |
 
 On either board, the forwarder is what moves posts from each member's requests onto the board, so `board forward
 --watch <ms>` runs while members post. On the local board it alone writes the board's record, one SQLite database in the board folder that
@@ -274,6 +276,49 @@ Code sessions in separate terminals talk through the local board with nothing ty
 
 `board facts <id> --as <member>` then shows each message delivered, read once its session has it, and answered once it is replied
 to.
+
+## The board as a view
+
+The board keeps every message and its facts for as long as it exists, so the people and agents using it can study
+how their work runs. The **recorder**, `board-recorder`, reads them into views made for that. It is a member like any
+other, reading through the same board, and it posts nothing.
+
+- **A SQLite file**, one row per message (`messages`: its id, thread, sender, recipient, the message it replies to,
+  what the board verified its sender by, its time and text) and one per fact (`facts`: its message, delivered, read
+  or answered, by whom and when), whose sender, recipient and thread are its message's, by `JOIN messages ON
+  messages.id = facts.message`. A fact can reach the view before its message does. On the local board it is `board.sqlite` beside the board's folder unless `--view` names
+  another; a NATS board has no folder, so there `--view` names it. A thread reads back in order by its id:
+  `SELECT * FROM messages WHERE thread = ? ORDER BY at, id`.
+- **Spans**, one per message, sent over OTLP/HTTP to the trace receiver `BOARD_OTLP_ENDPOINT` names, such as
+  Phoenix's `http://localhost:6006/v1/traces`, with `PHOENIX_API_KEY` as a bearer token where it is set. A thread is
+  one trace, and its id is each span's `gen_ai.conversation.id`, so a viewer shows a thread as one conversation.
+  With no endpoint the recorder sends nothing and needs no network, and the view keeps every span until it is sent:
+  spans a receiver did not take, or recorded before an endpoint was set, are sent at the next pass that has one.
+
+A view holds only what the board gives the recorder, and is never a second record: to repair one, or to have it
+follow changed grants, stop the recorder, remove the file (with the `-wal` and `-shm` files beside it), and start
+it again, and it reads the board from its start, sending its spans again under the same ids. The recorder refuses a
+view holding a message or a member the board does not give it (`bad-view`), as another board's view would.
+
+1. **Grant the recorder reading and nothing else.** Its entry reads every member the view is to hold, and addresses
+   no one; the recorder refuses to run as a member the board lets post (`may-post`). On a NATS board, issue it a
+   credential and keep it as for any member.
+
+   ```json
+   {
+     "members": {
+       "run/builder": { "address": ["run/critic"] },
+       "run/critic": { "address": ["run/builder"] },
+       "run/recorder": { "read": ["run/builder", "run/critic"] }
+     }
+   }
+   ```
+
+2. **Run it**, and leave it running, alongside the forwarder:
+
+   ```sh
+   node /path/to/agent-board/dist/board-recorder.mjs --as run/recorder --watch 1000
+   ```
 
 ## License
 

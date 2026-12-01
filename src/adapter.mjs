@@ -73,6 +73,19 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   receivers armed at once, exactly one is, and it is armed for every reader after. Only the
  *   member arms its own receivers: the local board takes an armed receiver only from a state folder
  *   that is the member's, and the networked board only from the member's credential.
+ * - `records(reader, { after })` resolves to `{ records, position }`: posts and facts of messages the
+ *   reader may read (its own, those to it, and those from members it may read), from the board's
+ *   start where `after` is undefined, and otherwise those the read that gave `after` as its
+ *   `position` had not given. It may give fewer than all of them, so a reader calls again with
+ *   each `position` until `records` is empty, and it may give a record again, so a reader applies
+ *   them by id. The position is the board's own text, to be kept and given back as it is. The board
+ *   gives its records only to a reader whose grants let it post to no one, as a recorder's do, so
+ *   only such a reader's credential carries what reading them takes. Refuses `not-granted` for a
+ *   reader the grants do not define or let post, and `bad-position` for an `after` this
+ *   board's `records` did not give, or that has read from what the reader may no longer read, since
+ *   what it gave from there is no longer the reader's.
+ * - `mayPost(member)` resolves to whether the board takes a post from `member` to any member at all,
+ *   as its grants say.
  * - `armedReceiver(member)` resolves to the board id of the member's armed receiver, or undefined
  *   where none was ever armed; refuses `not-granted` where what names it was not written by the
  *   member. It answers the same after that receiver has ended, so a receiver armed earlier never
@@ -80,9 +93,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  *
  * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, markRead: Function,
  *   heartbeat: Function, facts: Function, present: Function, posts: Function, show: Function,
- *   armReceiver: Function, armedReceiver: Function, unreadCount: Function, lastWake: Function }} BoardPort
+ *   armReceiver: Function, armedReceiver: Function, unreadCount: Function, lastWake: Function, records: Function,
+ *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'markRead', 'heartbeat', 'facts', 'present', 'posts', 'show', 'armReceiver', 'armedReceiver', 'lastWake']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'markRead', 'heartbeat', 'facts', 'present', 'posts', 'show', 'armReceiver', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

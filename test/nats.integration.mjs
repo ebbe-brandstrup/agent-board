@@ -12,6 +12,8 @@ import { tooLarge } from './contract/too-large.mjs';
 import { showMessage } from './contract/show.mjs';
 import { forwarders } from './contract/forwarders.mjs';
 import { grantsFaults } from './contract/grants-faults.mjs';
+import { a10Recorder } from './contract/a10-recorder.mjs';
+import { a11Thread } from './contract/a11-thread.mjs';
 import { newNatsBoard } from './nats/board-factory.mjs';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -30,6 +32,9 @@ import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
 import { SUBJECTS, VIEWS } from '../src/nats/subjects.mjs';
 import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
 import { runBoard, valueOf } from './run-board.mjs';
+import { RECORDER, RECORDER_GRANTS, recordWatching, viewTables } from './contract/recorder.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 
 /** Long enough for a command to have reached the server and begun its wait. */
 const WAITING_MS = 1500;
@@ -40,7 +45,7 @@ const LOOK_BOUND_MS = 2500;
 /** How long a client waits for the server's answer to one request. */
 const REQUEST_TIMEOUT_MS = 5000;
 
-for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults]) contractCase(newNatsBoard);
+for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newNatsBoard);
 
 const isRunning = (pid) => {
   try {
@@ -83,6 +88,30 @@ describe('the NATS board', () => {
     t.after(critic.close);
     const next = await critic.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout: 2000 });
     assert.deepEqual([next?.id.toString(), next?.text], [posted.id, 'unread']);
+  });
+
+  test('the board gives its records only to a member that posts nothing, and refuses one that may post as not-granted', async (t) => {
+    await board.grant(RECORDER_GRANTS, 'recorder');
+    const posted = (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'in the history'])).value;
+    const recorder = await portOf(RECORDER);
+    t.after(recorder.close);
+    const given = await recorder.port.records(MemberId.parse(RECORDER), {});
+    assert.ok(given.records.some((record) => record.id?.toString() === posted.id), JSON.stringify(given.records));
+    const builder = await portOf(MEMBERS.builder);
+    t.after(builder.close);
+    await assert.rejects(builder.port.records(MemberId.parse(MEMBERS.builder), {}), (error) => error instanceof BoardRefusal && error.code === 'not-granted');
+  });
+
+  test('a port once closed refuses every later operation as no-board, and connects no more', async () => {
+    const critic = MemberId.parse(MEMBERS.critic);
+    const used = await portOf(MEMBERS.critic);
+    assert.equal(await used.port.mayPost(critic), true);
+    await used.close();
+    const neverUsed = await portOf(MEMBERS.critic);
+    await neverUsed.close();
+    for (const { port } of [used, neverUsed]) {
+      await assert.rejects(port.mayPost(critic), (error) => error instanceof BoardRefusal && error.code === 'no-board');
+    }
   });
 
   test('a listen waiting on the board settles as no-board, exit 1, once its server goes', async () => {
@@ -292,6 +321,28 @@ describe('the NATS board', () => {
     assert.equal(typeof posted.value.id, 'string', JSON.stringify(posted.value));
     await eventually(t.signal, () => board.run(['facts', posted.value.id, '--as', MEMBERS.critic]), (shown) => shown.value.delivered !== undefined);
     assert.ok(isRunning(forwarder), 'the same forwarder still runs');
+  });
+
+  test('a watching recorder goes on recording once its server is back', async (t) => {
+    await board.grant(RECORDER_GRANTS, 'recorder');
+    const folder = await mkdtemp(path.join(tmpdir(), 'board-recorder-'));
+    t.after(() => rm(folder, { recursive: true, force: true }));
+    const view = path.join(folder, 'board.sqlite');
+    const stop = recordWatching(board, view);
+    t.after(stop);
+    const before = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'before the restart']);
+    const ids = () => {
+      try {
+        return viewTables(view).messages.map(({ id }) => id);
+      } catch {
+        return [];
+      }
+    };
+    await eventually(t.signal, async () => ids(), (held) => held.includes(before.value.id));
+    await board.server.restart();
+    const after = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'after the restart']);
+    assert.equal(after.status, 0, JSON.stringify(after.value));
+    await eventually(t.signal, async () => ids(), (held) => held.includes(after.value.id));
   });
 
   test('a post whose connection closes once its request is written answers queued with its id, and is delivered once', async (t) => {

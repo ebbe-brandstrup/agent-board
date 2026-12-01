@@ -13,13 +13,18 @@ import { tooLarge } from './contract/too-large.mjs';
 import { showMessage } from './contract/show.mjs';
 import { forwarders } from './contract/forwarders.mjs';
 import { grantsFaults } from './contract/grants-faults.mjs';
+import { a10Recorder } from './contract/a10-recorder.mjs';
+import { a11Thread } from './contract/a11-thread.mjs';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { RECORDER, RECORDER_GRANTS, recordOnce, viewTables } from './contract/recorder.mjs';
+import { openLocalBoard } from '../src/local/adapter.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
 
-for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults]) contractCase(newLocalBoard);
+for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newLocalBoard);
 
 const builder = MemberId.parse(MEMBERS.builder);
 const NO_BOARD_BOUND_MS = 5000;
@@ -128,6 +133,26 @@ describe('the local board', () => {
     await board.start();
     assert.equal((await files.refusalOf(builder, asked))?.code, 'bad-record');
     assert.deepEqual(await files.recordedPosts(), []);
+  });
+
+  test("the board gives its records only to a member that posts nothing, and refuses one that may post as not-granted", async () => {
+    await board.grant(RECORDER_GRANTS, 'recorder');
+    await board.start();
+    const { value } = await post('in the history');
+    const port = openLocalBoard(board.folder);
+    const given = await port.records(MemberId.parse(RECORDER), {});
+    assert.ok(given.records.some((record) => record.id?.toString() === value.id), JSON.stringify(given.records));
+    await assert.rejects(port.records(MemberId.parse(MEMBERS.builder), {}), (error) => error instanceof BoardRefusal && error.code === 'not-granted');
+  });
+
+  test("a recorder given no view keeps it as board.sqlite beside the board's folder, not inside it", async () => {
+    await board.grant(RECORDER_GRANTS, 'recorder');
+    await board.start();
+    const { value } = await post('kept beside');
+    const recorded = await recordOnce(board, {});
+    const beside = path.join(path.dirname(board.folder), 'board.sqlite');
+    assert.deepEqual([recorded.status, recorded.lines[0]], [0, { recording: board.folder, view: beside }]);
+    assert.deepEqual(viewTables(beside).messages.map(({ id }) => id), [value.id]);
   });
 
   test('the forwarder refuses a request over the size limit before recording it', async () => {

@@ -1,4 +1,4 @@
-import { mayPost, mayRead, refuseUnlessDefined } from '../grants.mjs';
+import { mayPost, mayPostAny, mayRead, refuseUnlessDefined } from '../grants.mjs';
 import { MemberId } from '../member-id.mjs';
 import { BUCKETS, REQUESTS, SLOTS, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -13,12 +13,17 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  * - **It writes only requests**, to its own slots, each named, and its own keys: its presence, armed
  *   receiver, wake record and unread entries. Every record of the board is the
  *   forwarder's to write.
- * - **It reads under its grants**, by direct get by subject or a listing of its own: the records of
- *   messages to it, and of messages from itself and from each member it may read; the refusals of its
- *   own requests; and the forwarders' records. It may not ask for a stream's or a consumer's
- *   information beyond its own consumers', so it learns no subject, id or entry beyond those. The
+ * - **It reads under its grants**, by direct get by subject: the records of messages to it, and of
+ *   messages from itself and from each member it may read; the refusals of its own requests; and the
+ *   forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
+ *   consumers', so it learns no subject, id or entry beyond those. The
  *   stream sequences the server reports with what it reads and writes still show how much the board
  *   holds and when it grew, which the owner accepts (TECH_DEBT).
+ * - **It lists** the posts from itself and from each member it may read; a member whose grants let
+ *   it post to no one, as a recorder's do, lists every filter it may get, facts and posts to it
+ *   included, which is what the board's `records` reads. Each listing permission names one view and
+ *   one filter, so carrying them only for that member keeps every other reader's credential as
+ *   small as its posts' listings make it.
  * - Its **listener** is the one durable consumer named for it (`SUBJECTS.listener`), on the posts to
  *   it, and its listings and follows use the consumers named for it (`SUBJECTS.views`), each on a
  *   filter it may read; no other member's permissions admit any of those names, so none is secret.
@@ -43,8 +48,10 @@ export function permissionsFor(grants, member) {
   const listener = SUBJECTS.listener(member);
   const views = SUBJECTS.views(member);
   const ownKeys = (bucket) => `$KV.${bucket}.${key}.=.>`;
+  const records = [SUBJECTS.postsTo(member), SUBJECTS.factsTo(member), ...postsFrom, ...factsFrom];
+  const listed = mayPostAny(grants, member) ? postsFrom : records;
   const listings = [
-    ...postsFrom.map((filter) => [STREAM, filter]),
+    ...listed.map((filter) => [STREAM, filter]),
     [`KV_${BUCKETS.unread}`, ownKeys(BUCKETS.unread)],
     [`KV_${BUCKETS.receivers}`, `$KV.${BUCKETS.receivers}.${key}`],
     [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`],
@@ -55,7 +62,7 @@ export function permissionsFor(grants, member) {
     `$KV.${BUCKETS.receivers}.${key}`,
     `$KV.${BUCKETS.wakes}.${key}`,
     `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`,
-    ...[SUBJECTS.postsTo(member), SUBJECTS.factsTo(member), ...postsFrom, ...factsFrom, SUBJECTS.refusalsOf(member)].map((filter) => `${DIRECT}${filter}`),
+    ...[...records, SUBJECTS.refusalsOf(member)].map((filter) => `${DIRECT}${filter}`),
     ...listings.flatMap(([stream, filter]) => views.map((view) => `${API}.CONSUMER.CREATE.${stream}.${view}.${filter}`)),
     ...[...new Set(listings.map(([stream]) => stream))].flatMap((stream) => views.flatMap((view) => [`${API}.CONSUMER.INFO.${stream}.${view}`, `${API}.CONSUMER.DELETE.${stream}.${view}`])),
     `${API}.CONSUMER.CREATE.${STREAM}.${listener}.${SUBJECTS.postsTo(member)}`,
@@ -133,5 +140,20 @@ export function readableFilters(permissions, from) {
  * @returns {string[]}
  */
 export function postFilters(permissions) {
-  return permissions.pub.allow.filter((subject) => subject.startsWith(`${DIRECT}board.post.`)).map((subject) => subject.slice(DIRECT.length));
+  return gettable(permissions, 'board.post.');
+}
+
+/**
+ * Every filter of facts a credential with these permissions may get by subject: those about
+ * messages to it, and about messages from each member it may read.
+ *
+ * @param {{ pub: { allow: string[] } }} permissions
+ * @returns {string[]}
+ */
+export function factFilters(permissions) {
+  return gettable(permissions, 'board.fact.');
+}
+
+function gettable(permissions, prefix) {
+  return permissions.pub.allow.filter((subject) => subject.startsWith(`${DIRECT}${prefix}`)).map((subject) => subject.slice(DIRECT.length));
 }

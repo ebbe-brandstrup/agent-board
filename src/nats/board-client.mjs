@@ -188,7 +188,7 @@ export function isWrongLastSequence(error) {
  * @returns {Promise<{ caughtUp: () => Promise<void>, stop: () => Promise<void> } | undefined>}
  *   undefined where every name stays held until `deadline`
  */
-async function delivering({ nc, jsm, inboxPrefix, views }, stream, filter, { deliverPolicy, onMessage, deadline }) {
+async function delivering({ nc, jsm, inboxPrefix, views }, stream, filter, { deliverPolicy, startSeq, onMessage, deadline }) {
   const inbox = createInbox(inboxPrefix);
   let received = 0;
   const subscription = nc.subscribe(inbox, {
@@ -200,13 +200,13 @@ async function delivering({ nc, jsm, inboxPrefix, views }, stream, filter, { del
   });
   let name;
   try {
-    name = await createdOnAFreeName(jsm, stream, views(), { filter_subject: filter, deliver_subject: inbox, ack_policy: 'none', deliver_policy: deliverPolicy, inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, deadline);
+    name = await createdOnAFreeName(jsm, stream, views(), { filter_subject: filter, deliver_subject: inbox, ack_policy: 'none', deliver_policy: deliverPolicy, ...(startSeq === undefined ? {} : { opt_start_seq: startSeq }), inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, deadline);
   } finally {
     if (name === undefined) subscription.unsubscribe();
   }
   if (name === undefined) return undefined;
   return {
-    caughtUp: () => caughtUp(jsm, stream, name, () => received),
+    caughtUp: (enough) => caughtUp(jsm, stream, name, () => received, enough),
     stop: async () => {
       subscription.unsubscribe();
       await jsm.consumers.delete(stream, name).catch(() => {});
@@ -244,8 +244,9 @@ async function createdOnAFreeName(jsm, stream, names, config, deadline) {
  * answers at the moment they are asked, so a message that lapses before it is delivered is simply
  * no longer pending.
  */
-export async function caughtUp(jsm, stream, name, received) {
+export async function caughtUp(jsm, stream, name, received, enough = () => false) {
   for (;;) {
+    if (enough()) return;
     const info = await jsm.consumers.info(stream, name);
     if (info.num_pending === 0 && received() >= info.delivered.consumer_seq) return;
     await sleep(CATCH_UP_POLL_MS);
@@ -259,24 +260,30 @@ function isHeld(error) {
 
 /**
  * Every message on `filter` in `stream`, oldest first; with `lastPerSubject`, only each subject's
- * last, as a bucket's current entries.
+ * last, as a bucket's current entries; with `after`, only those after that sequence, and with
+ * `most`, the oldest `most` of them.
  *
  * @returns {Promise<object[]>} the messages, each with `subject`, `seq`, `time`, `headers` and `data`
  */
-async function listing(connection, stream, filter, { lastPerSubject = false } = {}) {
+async function listing(connection, stream, filter, { lastPerSubject = false, after, most = Infinity } = {}) {
   const messages = [];
   const view = await delivering(connection, stream, filter, {
-    deliverPolicy: lastPerSubject ? 'last_per_subject' : 'all',
+    ...deliveryFrom({ lastPerSubject, after }),
     onMessage: (message) => messages.push(stored(message)),
     deadline: Date.now() + REQUEST_MS,
   });
   if (view === undefined) throw new BoardRefusal('no-board', `every view of this member on ${stream} stayed in use for ${REQUEST_MS} ms`);
   try {
-    await view.caughtUp();
+    await view.caughtUp(() => messages.length >= most);
   } finally {
     await view.stop();
   }
-  return messages.sort((a, b) => a.seq - b.seq);
+  return messages.sort((a, b) => a.seq - b.seq).slice(0, most);
+}
+
+function deliveryFrom({ lastPerSubject, after }) {
+  if (lastPerSubject) return { deliverPolicy: 'last_per_subject' };
+  return after === undefined ? { deliverPolicy: 'all' } : { deliverPolicy: 'by_start_sequence', startSeq: after + 1 };
 }
 
 /**

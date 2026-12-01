@@ -1,0 +1,25 @@
+import path from 'node:path';
+import { BoardRefusal } from '../refusal.mjs';
+import { subcommand } from '../subcommands.mjs';
+import { otlpSender, otlpTarget } from './otlp.mjs';
+import { recordBoard } from './recording.mjs';
+
+/**
+ * `board-recorder`: the board's recorder, a member that reads every record the board gives it into
+ * a SQLite view, and sends a span of each message to a trace receiver where `BOARD_OTLP_ENDPOINT`
+ * names one, as `recordBoard` says. The view is the file `--view` names, and on the local board
+ * `board.sqlite` beside the board's folder where it names none; a NATS board has no folder, so
+ * there `--view` is needed.
+ */
+export const RECORD = subcommand(
+  '--as <id> [--view <name>] [--watch <ms>]',
+  "Reads every record the board gives the member <id>, from the board's start, into the SQLite view --view (on the local board, board.sqlite beside the board's folder where none is named): one row per message and per fact. Where BOARD_OTLP_ENDPOINT names an OTLP/HTTP trace receiver, it also sends one span per message there, its thread as gen_ai.conversation.id, with PHOENIX_API_KEY as its key where set. It prints { \"recording\", \"view\" } first; without --watch it makes one pass and prints what it recorded and sent; with --watch it makes a pass every <ms>, printing a line for each that recorded or sent something, until SIGTERM or SIGINT stops it. It refuses a member the board lets post (may-post), and a view holding what the board does not give the member (bad-view): remove that file, and the recorder makes it again from the board.",
+  async ({ as, view, watch }, io) => {
+    const board = await io.board();
+    const file = view ?? board.view;
+    if (file === undefined) throw new BoardRefusal('bad-invocation', 'a NATS board has no folder to keep the view beside, so name its file with --view');
+    const target = otlpTarget(io.env ?? {});
+    const send = target === undefined ? undefined : otlpSender(target);
+    return recordBoard({ port: board.port, member: as, file: path.resolve(file), where: board.where, send, watch, emit: io.emit, signal: io.stopSignal?.() });
+  },
+);

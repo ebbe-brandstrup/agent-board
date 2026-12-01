@@ -76,6 +76,16 @@ export function mayPost(grants, from, to) {
 
 /**
  * @param {Grants} grants
+ * @param {MemberId} member
+ * @returns {boolean} whether `member` is defined and may address any member at all
+ * @throws {BoardRefusal} `bad-member` for an argument that is not a `MemberId`
+ */
+export function mayPostAny(grants, member) {
+  return (permissionsOfMember(grants, member)?.mayAddress.size ?? 0) > 0;
+}
+
+/**
+ * @param {Grants} grants
  * @param {MemberId} reader
  * @param {MemberId} whose
  * @returns {boolean} whether `reader` is defined and may read the traffic of `whose`: its own, and

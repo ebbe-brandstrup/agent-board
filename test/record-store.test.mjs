@@ -179,3 +179,19 @@ test('a decision whose commit finds a reader still reading waits for it, and is 
   assert.equal(record.view(P1).post.text, 'after the reader');
   record.close();
 });
+
+test("the records after a place in one source are read in the order recorded, a source being the posts or facts of a member's sent or received messages", async () => {
+  const record = openRecordForWriting(await newRecordFile());
+  await record.decide(() => recorded(post(P1, 'one', 0), fact('delivered', P1, 0)));
+  await record.decide(() => recorded(post(P2, 'two', 1, P1, critic, builder), fact('delivered', P2, 1, critic), fact('answered', P1, 1, critic)));
+  await record.decide(() => recorded(fact('read', P1, 2, critic)));
+  await record.decide(() => recorded(post(P3, 'three', 3), fact('delivered', P3, 3)));
+  const read = (source, seq, limit = 10) => record.recordsAfter(source, seq, limit).map(({ record: one }) => (one.kind === 'post' ? one.text : `${one.fact} ${one.about.toString().slice(-2)}`));
+  assert.deepEqual(read({ records: 'posts', of: 'sender', member: builder }, 0), ['one', 'three']);
+  assert.deepEqual(read({ records: 'posts', of: 'recipient', member: builder }, 0), ['two']);
+  assert.deepEqual(read({ records: 'facts', of: 'sender', member: builder }, 0), ['delivered P1', 'answered P1', 'read P1', 'delivered P3']);
+  assert.deepEqual(read({ records: 'facts', of: 'recipient', member: builder }, 0), ['delivered P2']);
+  const [first] = record.recordsAfter({ records: 'posts', of: 'sender', member: builder }, 0, 1);
+  assert.deepEqual([read({ records: 'posts', of: 'sender', member: builder }, 0, 1), read({ records: 'posts', of: 'sender', member: builder }, first.seq)], [['one'], ['three']]);
+  record.close();
+});

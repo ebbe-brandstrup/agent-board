@@ -65,6 +65,8 @@ export function boardHolding(messages, { duringWait = () => {}, committedFirstEl
     present: unused,
     posts: unused,
     show: unused,
+    records: unused,
+    mayPost: unused,
     heartbeat: async (member, ttl) => {
       calls.push(['heartbeat', member.toString(), ttl, time]);
       return { until: new Date(time + ttl).toISOString() };

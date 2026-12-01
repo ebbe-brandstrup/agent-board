@@ -1,4 +1,4 @@
-import { setTimeout as sleep } from 'node:timers/promises';
+import { sleptUnlessStopped } from '../watch.mjs';
 import { livenessSpan, RENEWALS_PER_SPAN } from './liveness.mjs';
 
 /**
@@ -86,15 +86,4 @@ function keepRenewed(door, watch) {
 
 function didSomething({ pass }) {
   return Object.values(pass).some((count) => count > 0);
-}
-
-async function sleptUnlessStopped(watch, signal) {
-  if (signal?.aborted) return false;
-  try {
-    await sleep(watch, undefined, { signal });
-    return true;
-  } catch (error) {
-    if (error?.name === 'AbortError') return false;
-    throw error;
-  }
 }
