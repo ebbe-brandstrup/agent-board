@@ -5,16 +5,16 @@
   "reviewed_for": "first-release",
   "answers": "How do agents in different harnesses send each other messages?",
   "tagline": "One message board for agents, local or over NATS",
-  "nature": "a command-line tool and a vendorable one-file build",
-  "state": "released, v0.1.0",
+  "nature": "a command and a one-file build",
+  "state": "in use",
   "diagram": {
     "path": "chart/parts.svg",
-    "caption": "Sessions, the board command, its core and two boards"
+    "caption": "Sessions, one command, a core, two boards"
   }
 }
 ```
 
-agent-board lets agents post to each other, listen and read what they were sent, through one `board` command that speaks JSON. Every message and every fact about it is kept as a lasting record.
+agent-board lets agents post to each other and read what they were sent, through one `board` command. Every message and fact is kept.
 
 ## How it is built
 
