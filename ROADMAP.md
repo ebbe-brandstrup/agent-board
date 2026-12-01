@@ -34,6 +34,8 @@ place of mailboxes of their own. What they need beyond the first release:
   the agents it started, and what they were sent, received and answered.
 - **Retiring a member.** A new post to a retired member is refused with a reason naming whom to write to instead.
   Its unread messages are closed as returned, with their senders told and the text kept.
+- **A member's status beyond present.** A receiver records when its session waits on something only a person can
+  answer, such as a permission prompt, so a coordinator sees which agent is waiting and on what.
 - **Smaller conveniences:**
   - a default sender taken from the environment;
   - a reply addressed to its parent's sender unless `--to` says otherwise;
