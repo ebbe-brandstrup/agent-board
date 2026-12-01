@@ -1,7 +1,9 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { openBoard } from '../src/open-board.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../src/command.mjs';
@@ -9,6 +11,7 @@ import { commandPath } from './commands.mjs';
 
 const board = commandPath('board');
 const scratch = mkdtempSync(path.join(tmpdir(), 'board-command-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
 const localConfig = path.join(scratch, 'local.json');
 writeFileSync(localConfig, JSON.stringify({ folder: path.join(scratch, 'board') }));
 
@@ -21,6 +24,8 @@ function runBoardWith(env, ...args) {
   return { status, value: stdout === '' ? undefined : JSON.parse(stdout) };
 }
 
+const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
+
 test('board --help prints one JSON value listing every subcommand with its arguments, and exits 0', () => {
   const { status, value } = runBoard('--help');
   assert.equal(status, 0);
@@ -30,13 +35,17 @@ test('board --help prints one JSON value listing every subcommand with its argum
     listen: '--as <id> [--timeout <ms>]',
     read: '<msg> --as <id>',
     heartbeat: '--as <id> [--ttl <ms>]',
-    facts: '<msg>',
+    facts: '<msg> --as <id>',
     present: '<id>',
     posts: '--as <id> --from <id>',
     show: '<msg> --as <id>',
-    forward: '[--watch <ms>]',
+    forward: '[--watch <ms>] [--grants <name>]',
+    keep: '',
+    issue: '--as <id> --grants <name>',
+    revoke: '--as <id>',
+    provision: '',
   });
-  assert.deepEqual(Object.keys(forms), ['post', 'listen', 'read', 'heartbeat', 'facts', 'present', 'posts', 'show', 'forward']);
+  assert.deepEqual(Object.keys(forms), ['post', 'listen', 'read', 'heartbeat', 'facts', 'present', 'posts', 'show', 'forward', 'keep', 'issue', 'revoke', 'provision']);
   for (const [name, { does }] of Object.entries(value.subcommands)) assert.ok(does.length > 0, name);
   assert.match(value.subcommands.post.does, /`-`.*standard input/);
 });
@@ -85,23 +94,31 @@ test('a board configuration naming no file is refused as bad-config, exit 1', ()
   assert.equal(value.refused, 'bad-config');
 });
 
-test('the forwarder runs only on a board that has one: elsewhere it is refused as not-supported, exit 1', async () => {
-  const { exitCode, value } = await runCommand(['forward'], { board: async () => ({ port: {} }) });
-  assert.equal(exitCode, 1);
-  assert.equal(value.refused, 'not-supported');
-  assert.match(value.why, /local board/);
+test("every board's forwarder takes its grants where its adapter keeps them: a local one refuses --grants, a NATS one needs it", async () => {
+  const local = openBoard({ adapter: 'local', folder: path.join(scratch, 'unused') }, { env: {} });
+  await assert.rejects(local.forward({ grants: scratch, emit: () => {} }), refusedAs('bad-invocation'));
+  const nats = openBoard({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }, { env: {} });
+  await assert.rejects(nats.forward({ readInput: async () => '', emit: () => {} }), refusedAs('bad-invocation'));
 });
 
-test('a NATS board, which this build does not carry, is refused as not-supported, exit 1', () => {
+test("a keeper and the installation's doors run only on a NATS board: elsewhere each is refused as not-supported, exit 1", async () => {
+  for (const args of [['keep'], ['issue', '--as', 'run/critic', '--grants', 'grants'], ['revoke', '--as', 'run/critic'], ['provision']]) {
+    const { exitCode, value } = await runCommand(args, { board: async () => ({ port: {} }), readStdin: async () => '' });
+    assert.deepEqual([exitCode, value.refused], [1, 'not-supported'], args[0]);
+    assert.match(value.why, /NATS board/, args[0]);
+  }
+});
+
+test('a NATS board reached with no keeper is refused as no-credential, exit 1, without reaching for its server', () => {
   const config = path.join(scratch, 'nats.json');
-  writeFileSync(config, JSON.stringify({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'https://issuer.example' }));
-  const { status, value } = runBoardWith({ BOARD_CONFIG: config }, 'present', 'run/critic');
-  assert.deepEqual([status, value.refused], [1, 'not-supported']);
-  assert.match(value.why, /NATS/);
+  writeFileSync(config, JSON.stringify({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }));
+  const { status, value } = runBoardWith({ BOARD_CONFIG: config, BOARD_KEEPER: '' }, 'present', 'run/critic');
+  assert.deepEqual([status, value.refused], [1, 'no-credential']);
+  assert.match(value.why, /board keep/);
 });
 
 test('a message id that is not a board id is a bad invocation, exit 2', () => {
-  const { status, value } = runBoard('facts', 'm1');
+  const { status, value } = runBoard('facts', 'm1', '--as', 'run/critic');
   assert.deepEqual([status, value.refused], [2, 'bad-invocation']);
 });
 

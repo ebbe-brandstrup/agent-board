@@ -44,7 +44,6 @@ const SCHEMA = `
     read INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS posts_by_sender ON posts (sender, seq);
-  CREATE INDEX IF NOT EXISTS replies ON posts (reply_to, seq) WHERE reply_to IS NOT NULL;
   CREATE INDEX IF NOT EXISTS unacknowledged ON posts (recipient, seq) WHERE acknowledged = 0;
   CREATE TABLE IF NOT EXISTS facts (about TEXT NOT NULL, kind TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (about, kind)) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS unread ON posts (recipient, seq) WHERE read = 0;
@@ -176,7 +175,6 @@ function readerOf(database) {
     post: database.prepare('SELECT record FROM posts WHERE id = ?'),
     addressed: database.prepare('SELECT sender, recipient, acknowledged FROM posts WHERE id = ?'),
     facts: database.prepare('SELECT record FROM facts WHERE about = ?'),
-    firstReply: database.prepare('SELECT record FROM posts WHERE reply_to = ? ORDER BY seq LIMIT 1'),
     refusal: database.prepare('SELECT code, why FROM refusals WHERE owner = ? AND request = ?'),
     postsFrom: database.prepare('SELECT record FROM posts WHERE sender = ? ORDER BY seq'),
     unacknowledgedTo: database.prepare('SELECT record FROM posts WHERE recipient = ? AND acknowledged = 0 ORDER BY seq'),
@@ -192,7 +190,7 @@ function readerOf(database) {
   };
   const read = (statement, ...keys) => orUnavailable(() => statement.all(...keys)).map(({ record }) => parseRecord(record));
   const post = (id) => read(statements.post, id.toString())[0];
-  const factsOf = (id) => facts([...read(statements.facts, id.toString()), ...read(statements.firstReply, id.toString())], id);
+  const factsOf = (id) => facts(read(statements.facts, id.toString()), id);
   return {
     post,
     facts: factsOf,

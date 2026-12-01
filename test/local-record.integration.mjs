@@ -8,7 +8,7 @@ import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { hasLiveForwarder, isLive, LIVENESS_FLOOR_MS, readForwarderRecords } from '../src/local/forwarder-record.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
-import { postRequest, serialiseRequest } from '../src/local/requests.mjs';
+import { postRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 
@@ -115,13 +115,13 @@ describe("the local board's record, which only forwarders write", () => {
     const killed = killedMidDecision(files.folder.record);
     assert.equal(killed.signal, 'SIGKILL', killed.stderr);
     assert.equal(await readOnlyOpenOf(files.folder.record), 776, 'the rollback journal the decision left is hot');
-    const commands = [['facts', earlier.id], ['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder], ['listen', '--as', MEMBERS.critic, '--timeout', '1000']];
+    const commands = [['facts', earlier.id, '--as', MEMBERS.critic], ['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder], ['listen', '--as', MEMBERS.critic, '--timeout', '1000']];
     for (const args of commands) {
       const { status, value } = await board.run(args);
       assert.deepEqual([status, value.refused], [1, 'no-board'], args.join(' '));
     }
     await board.start();
-    assert.equal(typeof (await board.run(['facts', earlier.id])).value.delivered, 'string');
+    assert.equal(typeof (await board.run(['facts', earlier.id, '--as', MEMBERS.critic])).value.delivered, 'string');
     assert.deepEqual((await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value.posts.map(({ id }) => id), [earlier.id]);
     assert.deepEqual((await listenAll()).map(({ id }) => id), [earlier.id]);
   });
@@ -167,7 +167,7 @@ describe("the local board's record, which only forwarders write", () => {
     const heard = (await listenAll()).map(({ id }) => id);
     assert.deepEqual([...heard].sort(), [...ids.map(String), posted.value.id].sort());
     assert.equal(heard.length, new Set(heard).size);
-    for (const id of heard) assert.equal(typeof (await board.run(['facts', id])).value.delivered, 'string', id);
+    for (const id of heard) assert.equal(typeof (await board.run(['facts', id, '--as', MEMBERS.critic])).value.delivered, 'string', id);
     for (const pid of board.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);
   });
 
@@ -185,7 +185,7 @@ describe("the local board's record, which only forwarders write", () => {
       for (const pid of board.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);
       holder.exec('COMMIT');
       held = false;
-      assert.equal(typeof (await eventually(signal, async () => (await board.run(['facts', id.toString()])).value, (facts) => facts.delivered !== undefined)).delivered, 'string');
+      assert.equal(typeof (await eventually(signal, async () => (await board.run(['facts', id.toString(), '--as', MEMBERS.critic])).value, (facts) => facts.delivered !== undefined)).delivered, 'string');
     } finally {
       if (held) holder.exec('ROLLBACK');
       holder.close();

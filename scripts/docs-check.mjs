@@ -14,7 +14,7 @@ import path from 'node:path';
 export function helpCommandForms(helps) {
   return helps.flatMap(({ usage, subcommands = {} }) => [
     usage,
-    ...Object.entries(subcommands).map(([name, { arguments: args }]) => `${commandOf(usage)} ${name} ${args}`),
+    ...Object.entries(subcommands).map(([name, { arguments: args }]) => [commandOf(usage), name, args].filter((part) => part !== '').join(' ')),
   ]);
 }
 

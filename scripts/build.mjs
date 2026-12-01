@@ -15,6 +15,12 @@ import { COMMANDS } from './commands.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = path.join(ROOT, 'dist');
 
+/**
+ * A module written as CommonJS, such as the NATS client's signing library, asks for Node's own
+ * modules with `require`, which an ES module bundle does not define; each file defines it first.
+ */
+const REQUIRE = "import { createRequire as __boardRequire } from 'node:module'; const require = __boardRequire(import.meta.url);";
+
 const options = {
   entryPoints: COMMANDS.map((name) => path.join(ROOT, 'bin', `${name}.mjs`)),
   outdir: DIST,
@@ -24,6 +30,7 @@ const options = {
   format: 'esm',
   target: 'node24',
   legalComments: 'none',
+  banner: { js: REQUIRE },
   logLevel: 'warning',
 };
 

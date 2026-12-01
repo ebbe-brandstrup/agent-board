@@ -28,7 +28,8 @@ export const WAIT_SLICE_MS = 500;
  * of its session, once it is armed, starts the run with no hand-overs recorded, so a message handed
  * to an earlier run and never read, as one whose process ended before it showed the message, is
  * handed to the new run, as it is to the member's next session. A hand-over another receiver of the
- * run recorded first is not made; one that fails is reported, and reaches only a later run.
+ * run recorded first is not made, nor one of a message whose read the board holds once the hand-over
+ * is recorded; one that fails is reported, and reaches only a later run.
  *
  * The receiver does not arm where its session has already ended or it is asked to stop. It ends,
  * handing nothing more over, once a newer receiver is armed for the member or none is, once its
@@ -73,6 +74,7 @@ export async function receive({ port, member, harness, session, newRun = false, 
     const endedHolding = await whyItMustEnd({ port, member, receiver, effects });
     if (endedHolding !== undefined) return { ...outcome, ended: endedHolding };
     if (!(await port.recordHandOver(member, session, message.id))) continue;
+    if (await isRead(port, member, message.id)) continue;
     const text = framed(message, { reader: member, maxBytes: harness.maxBytes });
     const exit = await HAND_OVERS[harness.handOver.by]({ harness, session, message, text, effects, outcome });
     if (exit !== undefined) return { ...outcome, ended: 'handed-over', exit };
@@ -106,6 +108,16 @@ async function whyItMustEnd({ port, member, receiver, effects }) {
   if (armed === undefined) return 'not-armed';
   if (!receiver.equals(armed)) return 'newer-receiver';
   return undefined;
+}
+
+/**
+ * Whether the board holds the message's read. A receiver asks once its hand-over is recorded: a read
+ * is never undone, and a hand-over record goes only once its message's read is held, so a message
+ * seen unread whose record was removed before this receiver checked it is seen read here. That keeps
+ * a run from being handed a message it has read, whatever order the board's own reads come in.
+ */
+async function isRead(port, member, id) {
+  return (await port.facts(member, id)).read !== undefined;
 }
 
 /** @returns {Promise<number>} when the next heartbeat is due */

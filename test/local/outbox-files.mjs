@@ -1,7 +1,7 @@
 import { rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeInBoard } from '../../src/local/files.mjs';
-import { acknowledgeRequest, ASKS, postRequest, requestFileName, serialiseRequest } from '../../src/local/requests.mjs';
+import { acknowledgeRequest, ASKS, postRequest, requestFileName, serialiseRequest } from '../../src/forwarder/requests.mjs';
 import { BoardId } from '../../src/ids.mjs';
 
 /** Fresh message ids in the order their names sort, which is the order the board decides them in. */

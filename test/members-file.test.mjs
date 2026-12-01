@@ -1,16 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { link, mkdir, mkdtemp, stat, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { link, mkdir, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { takeMembersFile } from '../src/local/files.mjs';
+import { scratchFolders } from './scratch.mjs';
 
 /** A file another operating-system user owns, which this user may read. */
 const OTHERS_FILE = '/private/etc/shells';
 const owner = process.getuid();
 const expected = { owner, maxBytes: 1024, body: true };
-const newFolder = () => mkdtemp(path.join(tmpdir(), 'board-members-file-'));
+const newFolder = scratchFolders('board-members-file-');
 const untaken = (taken) => typeof taken?.unreadable === 'string' && taken.text === undefined;
 
 test("a regular file its folder's owner owns is taken, with its text where wanted", async () => {

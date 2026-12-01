@@ -26,11 +26,14 @@ const [session, laterSession] = [SessionId.parse('the-session'), SessionId.parse
  * Such a wait also lets the event loop turn, so a receiver that never ends is failed by the test
  * runner's timeout rather than holding the loop. `duringWait` runs inside each wait, as another
  * process would act while the receiver waits. A hand-over of a message in `recordedFirstElsewhere`
- * is recorded by another receiver of the session between this one's wait and its own record.
+ * is recorded by another receiver of the session between this one's wait and its own record. A
+ * message in `readWhileRecording` has its read recorded by its session between this receiver's wait
+ * and its record of the hand-over, as a prompt that carried it would.
  */
-function boardHolding(messages, { duringWait = () => {}, recordedFirstElsewhere = [], recordFails } = {}) {
+function boardHolding(messages, { duringWait = () => {}, recordedFirstElsewhere = [], readWhileRecording = [], recordFails } = {}) {
   const calls = [];
   const handed = new Set();
+  const read = new Set();
   let armed;
   let time = 0;
   const handedKey = (to, id) => `${to}/${id}`;
@@ -38,7 +41,10 @@ function boardHolding(messages, { duringWait = () => {}, recordedFirstElsewhere 
     post: unused,
     take: unused,
     markRead: unused,
-    facts: unused,
+    facts: async (reader, id) => {
+      calls.push(['facts', id.toString(), reader.toString()]);
+      return read.has(id.toString()) ? { delivered: 'then', read: 'later' } : { delivered: 'then' };
+    },
     present: unused,
     posts: unused,
     show: unused,
@@ -69,6 +75,7 @@ function boardHolding(messages, { duringWait = () => {}, recordedFirstElsewhere 
       calls.push(['recordHandOver', to.toString(), id.toString()]);
       if (recordFails !== undefined) throw recordFails;
       if (recordedFirstElsewhere.includes(id)) handed.add(handedKey(to, id));
+      if (readWhileRecording.includes(id)) read.add(id.toString());
       const first = !handed.has(handedKey(to, id));
       handed.add(handedKey(to, id));
       return first;
@@ -121,12 +128,26 @@ test('a receiver that starts a new run of its session is handed again what its e
 test('a receiver starting a new run arms itself before it starts the run, and starts it before it waits for anything', async () => {
   const board = boardHolding([messageSaying('hi')]);
   await receiveWith(board, { harness: HARNESS_ROWS.claude, newRun: true });
-  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'startRun', 'heartbeat', 'nextUnread', 'recordHandOver']);
+  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'startRun', 'heartbeat', 'nextUnread', 'recordHandOver', 'facts']);
+});
+
+test('a receiver asks whether a message is read as its member, its recipient', async () => {
+  const message = messageSaying('mine');
+  const board = boardHolding([message]);
+  await receiveWith(board, { harness: HARNESS_ROWS.claude });
+  assert.deepEqual(board.calls.filter(([name]) => name === 'facts'), [['facts', message.id.toString(), critic.toString()]]);
 });
 
 test('a receiver that finds its hand-over already recorded for its session, as another receiver of it made, does not make it', async () => {
   const [taken, next] = [messageSaying('recorded by another receiver'), messageSaying('next')];
   const board = boardHolding([taken, next], { recordedFirstElsewhere: [taken.id] });
+  const outcome = await receiveWith(board, { harness: HARNESS_ROWS.claude });
+  assert.deepEqual([outcome.handedOver, outcome.ended], [[next.id.toString()], 'handed-over']);
+});
+
+test('a receiver does not hand over a message whose read the board holds once its hand-over is recorded, and hands the next', async () => {
+  const [readMeanwhile, next] = [messageSaying('read by its session as this receiver took it'), messageSaying('next')];
+  const board = boardHolding([readMeanwhile, next], { readWhileRecording: [readMeanwhile.id] });
   const outcome = await receiveWith(board, { harness: HARNESS_ROWS.claude });
   assert.deepEqual([outcome.handedOver, outcome.ended], [[next.id.toString()], 'handed-over']);
 });
@@ -139,7 +160,7 @@ test('a receiver whose hand-over cannot be recorded hands nothing over', async (
 test('a receiver arms itself, and keeps its heartbeat, before it waits for anything, and records a hand-over before it makes it', async () => {
   const board = boardHolding([messageSaying('hi')]);
   await receiveWith(board, { harness: HARNESS_ROWS.pi });
-  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'heartbeat', 'nextUnread', 'recordHandOver']);
+  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'heartbeat', 'nextUnread', 'recordHandOver', 'facts']);
 });
 
 test('a receiver whose session has ended before it arms does not arm, so it retires no one', async () => {

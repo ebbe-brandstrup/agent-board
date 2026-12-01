@@ -45,7 +45,7 @@ OTLP/HTTP trace exporter, and esbuild for the one-file build.
 | [x] | T3 | Records and grants, pure functions only. | P-REC, P-GR | A1 and A2 at the core |
 | [x] | T4 | The local board, the `board` command and the contract suite, run on the local adapter. | P-PORT, P-LOCAL | A1, A2, A3, A7, A9, A13 |
 | [x] | T5 | The receiver, its harness rows and read from the session's event. | P-RCV, P-ROWS | A4, A5, A6, A14 |
-| [ ] | T6 | The NATS adapter and the issuer; the contract suite on both adapters. | P-NATS, P-ISS | A1, A2, A3, A7, A13 on NATS |
+| [x] | T6 | The NATS adapter and the issuer; the contract suite on both adapters. | P-NATS, P-ISS | A1, A2, A3, A7, A13 on NATS |
 | [ ] | T7 | The recorder and the one-file build; tag `v0.1.0` on the commit holding `dist/`. | P-RECD, P-BUILD | A10, A11, R1 |
 | [ ] | T8 | The record: `EFFORTS.md`, `CHART.md`, `PROTOTYPING.md`, the journal's closing entry, the roadmap entry removed, this design and plan moved to `specs/done/`. | — | — |
 

@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, readdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { WRITER_BUSY_BOUND_MS, openRecordForReading, openRecordForWriting, RecordUnavailable } from '../src/local/record-store.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
@@ -9,6 +8,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { scratchFolders } from './scratch.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const [P1, P2, P3] = ['01JDQ0000000000000000000P1', '01JDQ0000000000000000000P2', '01JDQ0000000000000000000P3'].map((text) => BoardId.parse(text));
@@ -16,12 +16,13 @@ const at = (minute) => `2026-11-27T10:0${minute}:00.000Z`;
 const post = (id, text, minute, replyTo, from = builder, to = critic) => newPost({ id, from, to, text, at: at(minute), replyTo, threadOf: () => P1 });
 const fact = (kind, about, minute, by = builder) => newFact({ fact: kind, about, by, at: at(minute) });
 const recorded = (...records) => ({ outcome: 'recorded', records });
-const newRecordFile = async () => path.join(await mkdtemp(path.join(tmpdir(), 'board-record-')), 'record.sqlite');
+const newScratch = scratchFolders('board-record-');
+const newRecordFile = async () => path.join(await newScratch(), 'record.sqlite');
 
-test('a recorded decision reads back by key: the post, its facts with answered from its first reply, and the posts a member sent in order', async () => {
+test('a recorded decision reads back by key: the post, its facts, and the posts a member sent in order', async () => {
   const record = openRecordForWriting(await newRecordFile());
   await record.decide(() => recorded(post(P1, 'question', 0), fact('delivered', P1, 0)));
-  await record.decide(() => recorded(post(P2, 'answer', 2, P1, critic, builder), fact('delivered', P2, 2, critic)));
+  await record.decide(() => recorded(post(P2, 'answer', 2, P1, critic, builder), fact('delivered', P2, 2, critic), fact('answered', P1, 2, critic)));
   await record.decide(() => recorded(fact('read', P1, 3, critic)));
   await record.decide(() => recorded(post(P3, 'more', 4), fact('delivered', P3, 4)));
   const view = record.view(P1);

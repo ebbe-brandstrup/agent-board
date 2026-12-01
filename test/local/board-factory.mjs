@@ -8,6 +8,7 @@ import { boardFolder } from '../../src/local/board-folder.mjs';
 import { writeInBoard } from '../../src/local/files.mjs';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
 import { commandPath } from '../commands.mjs';
+import { runBoard, valueOf } from '../run-board.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 
@@ -22,17 +23,20 @@ const ONE_USER = 'the local board refuses a caller posting as another member onl
  * machine's own board.
  *
  * - `run(args, { stdin })` runs `board` with no particular caller identity.
- * - `env` is the environment a member's own commands run with to reach this board, such as a
- *   receiver and a read door.
- * - `as(member)` is the caller of that member: its `run` runs `board` as that member's caller. The
- *   factory's `capabilities.refusesImpersonation` says whether its boards can refuse a member's
- *   caller posting as another member, with `capabilities.why` saying why not where they cannot.
+ * - `envOf(member)` is the environment that member's own commands run with to reach this board,
+ *   such as its receiver and its read door; on the local board, every member's is the same.
+ * - `as(member)` is the caller of that member: its `run` runs `board` as that member's caller.
+ * - The factory's `capabilities` name what only some boards do, each `true` where its boards do it
+ *   and otherwise the reason they do not: `refusesImpersonation`, refusing a member's caller posting
+ *   as another member, and `queuesReads`, taking a read while the board can record nothing and
+ *   recording it later.
  * - `holdDelivery()` keeps the board from deciding anything while its forwarders keep running and
  *   counting as running, by holding the record for writing, and resolves to a function that lets
  *   the board go on. It needs a forwarder started, which makes the record.
  * - `pauseForwarders()` stops every forwarder's process, so each stops deciding and stops renewing
  *   its forwarder record, and resolves to a function that resumes them.
- * - `start()` starts a forwarder (another one where one runs), `stop()` stops every one.
+ * - `start()` starts a forwarder (another one where one runs), `stop()` stops every one, and
+ *   `killForwarders()` kills every one, leaving their records to lapse.
  *
  * @returns {Promise<object>}
  */
@@ -48,7 +52,7 @@ export async function newLocalBoard() {
   const run = async (args, input) => valueOf(await runBoard(args, env, input));
   const board = {
     folder,
-    env,
+    envOf: () => env,
     run,
     runText: (args, input) => runBoard(args, env, input),
     as: () => ({ run }),
@@ -69,6 +73,13 @@ export async function newLocalBoard() {
       return async () => {
         if (holders.delete(holder)) letGo(holder);
       };
+    },
+    killForwarders: async () => {
+      for (const forwarder of forwarders) {
+        process.kill(forwarder.pid, 'SIGKILL');
+        await forwarder.stop();
+      }
+      forwarders = [];
     },
     pauseForwarders: async () => {
       const paused = [...forwarders];
@@ -92,7 +103,7 @@ export async function newLocalBoard() {
   return board;
 }
 
-newLocalBoard.capabilities = Object.freeze({ refusesImpersonation: false, why: ONE_USER });
+newLocalBoard.capabilities = Object.freeze({ refusesImpersonation: ONE_USER, queuesReads: true });
 
 /** A connection holding the record for writing, once no other connection does, or until `signal` aborts. */
 async function recordHeldForWriting(file, signal) {
@@ -120,28 +131,6 @@ function letGo(holder) {
 
 async function linesOf(output) {
   return (await readFile(output, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
-}
-
-async function runBoard(args, env, { stdin } = {}) {
-  const child = spawn(process.execPath, [BOARD, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-  const [stdout, stderr] = [collect(child.stdout), collect(child.stderr)];
-  child.stdin.end(stdin ?? '');
-  const [status] = await once(child, 'close');
-  return { status, stdout: await stdout, stderr: await stderr };
-}
-
-function valueOf({ status, stdout, stderr }) {
-  try {
-    return { status, value: JSON.parse(stdout) };
-  } catch {
-    throw new Error(`board printed no JSON value (exit ${status}): ${stdout}${stderr}`);
-  }
-}
-
-async function collect(stream) {
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return Buffer.concat(chunks).toString('utf8');
 }
 
 async function writeGrants(folder, name, table) {

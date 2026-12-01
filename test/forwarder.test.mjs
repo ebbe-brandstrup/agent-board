@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decideRequest, isSettled, namesToDecide } from '../src/local/forwarder.mjs';
-import { acknowledgeRequest, parseRequestFileName, postRequest, readRequest, requestFileName, serialiseRequest } from '../src/local/requests.mjs';
+import { acknowledgeRequest, parseRequestFileName, postRequest, readRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { facts, newPost, newFact } from '../src/records.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
@@ -122,8 +122,25 @@ test("a reply carries its parent's thread, through a chain of replies", () => {
   assert.ok(deeper.thread.equals(P1));
 });
 
+test("a reply's decision records its parent answered by it, and a later reply records no second answered", () => {
+  const first = decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 're', P1)));
+  const answered = first.records.filter((record) => record.kind === 'fact' && record.fact === 'answered');
+  assert.deepEqual(answered.map(({ about, by, at }) => [about.toString(), by.toString(), at]), [[P1.toString(), critic.toString(), now]]);
+  const second = decide(recordOf([logged, loggedDelivered, ...first.records]), postEntry(critic, P3, postText(builder, 're again', P1)));
+  assert.deepEqual(second.records.filter((record) => record.kind === 'fact' && record.fact === 'answered'), []);
+  assert.deepEqual(decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 'not a reply'))).records.filter((record) => record.fact === 'answered'), []);
+});
+
 test('a reply to a post the board does not hold is refused as unknown-parent', () => {
   assert.equal(refusedWith(decide(recordOf([]), postEntry(critic, P2, postText(builder, 're', P1)))), 'unknown-parent');
+});
+
+test('a reply to a post its sender may not read is refused exactly as one to a post the board does not hold', () => {
+  const leadAddressesCritic = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {}, 'run/lead': { address: ['run/critic'] } } });
+  const replyBy = (parent) => decide(withLoggedPost(), postEntry(lead, P2, postText(critic, 're', parent)), { given: leadAddressesCritic });
+  const why = (decided, parent) => decided.refusal?.message.replaceAll(parent.toString(), '<id>');
+  assert.deepEqual([refusedWith(replyBy(P1)), why(replyBy(P1), P1)], [refusedWith(replyBy(P3)), why(replyBy(P3), P3)]);
+  assert.equal(refusedWith(replyBy(P1)), 'unknown-parent');
 });
 
 test('grants that could not be read refuse every request with their refusal', () => {
@@ -139,9 +156,19 @@ test("the recipient's read is recorded by the recipient under the message's read
   assert.deepEqual(decided.records.map(({ id, fact, about, by, at }) => [id, fact, about.toString(), by.toString(), at]), [[P1.factId('read'), 'read', P1.toString(), 'run/critic', now]]);
 });
 
-test('a read by a member the message was not sent to is refused as not-granted, and of a message the board does not hold as unknown-message', () => {
+test('a read by a member that may read the message and was not sent it is refused as not-granted, and of a message the board does not hold as unknown-message', () => {
   assert.equal(refusedWith(decide(withLoggedPost(), readEntry(builder, P1))), 'not-granted');
   assert.equal(refusedWith(decide(withLoggedPost(), readEntry(critic, P2))), 'unknown-message');
+});
+
+test('a read by a member that may not read the message is refused exactly as one of an id the board does not hold, and its acknowledgement waits as one would', () => {
+  const answerWithoutId = (decided, id) => JSON.stringify({ ...decided, name: undefined, code: decided.refusal?.code, why: decided.refusal?.message }).replaceAll(id.toString(), '<id>');
+  for (const [entryOf, outcome] of [[readEntry, 'refused'], [acknowledgeEntry, 'deferred']]) {
+    const unreadable = decide(withLoggedPost(), entryOf(lead, P1));
+    assert.equal(answerWithoutId(unreadable, P1), answerWithoutId(decide(withLoggedPost(), entryOf(lead, P2)), P2));
+    assert.equal(unreadable.outcome, outcome);
+  }
+  assert.equal(refusedWith(decide(withLoggedPost(), readEntry(lead, P1))), 'unknown-message');
 });
 
 const withUsers = grantsFrom({ members: { 'run/builder': { address: ['run/critic'], user: 'alice' }, 'run/critic': { address: ['run/builder'] } } });

@@ -1,16 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  forwarderRecord, hasLiveForwarder, keepForwarderRecord, readForwarderRecords, releaseForwarderRecord, renewForwarderRecord, takeForwarderRecord,
+  forwarderRecord, hasLiveForwarder, readForwarderRecords, releaseForwarderRecord, renewForwarderRecord, takeForwarderRecord,
 } from '../src/local/forwarder-record.mjs';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { scratchFolders } from './scratch.mjs';
 
 const NOW = Date.parse('2026-11-27T10:00:00.000Z');
-const newFolder = async () => path.join(await mkdtemp(path.join(tmpdir(), 'board-forwarders-')), 'forwarders');
+const newScratch = scratchFolders('board-forwarders-');
+const newFolder = async () => path.join(await newScratch(), 'forwarders');
 const liveAt = async (folder, now) => hasLiveForwarder(await readForwarderRecords(folder), now);
 
 test("a forwarder's renewal written from a time already past leaves another forwarder's live record live", async () => {
@@ -48,22 +48,4 @@ test("a forwarder that stops removes its own record and no other's", async () =>
 
 test('a board with no forwarder records has no live forwarder', async () => {
   assert.equal(await liveAt(await newFolder(), NOW), false);
-});
-
-test('a kept record is renewed on a timer of its own until the keeping stops', async () => {
-  const folder = await newFolder();
-  const started = Date.now();
-  await takeForwarderRecord(folder, forwarderRecord('running', started, 20), started);
-  const until = async () => Date.parse((await readForwarderRecords(folder))[0].until);
-  const keeping = keepForwarderRecord(folder, 'running', 20, Date.now);
-  let renewed;
-  try {
-    await sleep(1200);
-    renewed = await until();
-    assert.ok(renewed >= started + 2000 + 1000, `renewed until ${new Date(renewed).toISOString()}`);
-  } finally {
-    await keeping.stop();
-  }
-  await sleep(700);
-  assert.equal(await until(), renewed);
 });

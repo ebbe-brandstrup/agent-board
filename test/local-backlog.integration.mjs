@@ -7,7 +7,7 @@ import { placeInOutbox, postTo, waitingAcknowledgement } from './local/outbox-fi
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { MAX_SERVED_OUTBOX_ENTRIES } from '../src/local/outbox.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
-import { requestFileName } from '../src/local/requests.mjs';
+import { requestFileName } from '../src/forwarder/requests.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { MemberId } from '../src/member-id.mjs';
 

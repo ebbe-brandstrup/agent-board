@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { access, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder, modeOf } from '../src/local/board-folder.mjs';
 import { temporaryNameFor, writeInBoard } from '../src/local/files.mjs';
-import { ASKS, requestFileName } from '../src/local/requests.mjs';
+import { ASKS, requestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { longestMemberId } from '../src/member-id.mjs';
+import { scratchFolders } from './scratch.mjs';
+
+const newDeep = scratchFolders('deep-');
 
 test('the folder holding members, and each member id segment in it, is shared and sticky', () => {
   assert.equal(modeOf(['members']), 0o1777);
@@ -34,7 +36,7 @@ const PATH_MAX = 1024;
  * measured with no symbolic link in it, since the file system counts the path it resolves.
  */
 async function folderOfLength(length) {
-  let folder = await mkdtemp(path.join(await realpath(tmpdir()), 'deep-'));
+  let folder = await newDeep();
   while (folder.length < length) {
     const room = length - folder.length - 1;
     folder = path.join(folder, 'd'.repeat(Math.min(room, 200)));

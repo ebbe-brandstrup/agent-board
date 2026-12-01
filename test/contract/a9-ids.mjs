@@ -43,7 +43,7 @@ export function a9Ids(newBoard) {
       assert.deepEqual([heard.value.id, heard.value.from], [sent.value.id, builder]);
       const back = await board().run(['post', '--from', LONGEST, '--to', builder, '--reply-to', sent.value.id, 'from the longest']);
       assert.equal(back.status, 0, JSON.stringify(back.value));
-      assert.equal(typeof (await board().run(['facts', sent.value.id])).value.answered, 'string');
+      assert.equal(typeof (await board().run(['facts', sent.value.id, '--as', builder])).value.answered, 'string');
     });
 
     test('a three-segment member id posts and listens', async () => {

@@ -38,9 +38,9 @@ export const SUBCOMMANDS = Object.freeze({
     async ({ as, ttl = DEFAULT_TTL_MS }, io) => ({ present: true, ...(await (await io.port()).heartbeat(as, ttl)) }),
   ),
   facts: subcommand(
-    '<msg>',
-    'Prints when the message <msg> was delivered, read and answered.',
-    async ({ msg }, io) => (await io.port()).facts(msg),
+    '<msg> --as <id>',
+    'Prints when the message <msg> was delivered, read and answered, when <id> is its recipient or may read its sender’s posts; nothing otherwise, as for a message the board does not hold.',
+    async ({ msg, as }, io) => (await io.port()).facts(as, msg),
   ),
   present: subcommand(
     '<id>',
@@ -58,15 +58,41 @@ export const SUBCOMMANDS = Object.freeze({
     async ({ msg, as }, io) => (await io.port()).show(as, msg),
   ),
   forward: subcommand(
-    '[--watch <ms>]',
-    'Runs the local board’s forwarder, printing a line for each pass that changed something, until it is stopped with SIGTERM or SIGINT (local board only).',
-    async ({ watch }, io) => {
-      const { forward } = await io.board();
-      if (forward === undefined) throw new BoardRefusal('not-supported', 'the forwarder runs on the local board only');
-      return forward({ watch, emit: io.emit, signal: io.stopSignal?.() });
+    '[--watch <ms>] [--grants <name>]',
+    'Runs the board’s forwarder, the only writer of its record, printing a line for each pass that changed something, until it is stopped with SIGTERM or SIGINT. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input.',
+    async ({ watch, grants }, io) => (await io.board()).forward({ watch, grants, readInput: io.readStdin, emit: io.emit, signal: io.stopSignal?.() }),
+  ),
+  keep: subcommand(
+    '',
+    'Keeps the credential `board issue` printed, read from standard input, for one member’s commands, which reach it through BOARD_KEEPER, printing { "keeping", "keeper" } with its socket first and { "stopped" } once SIGTERM or SIGINT stops it (NATS board only).',
+    async (_, io) => {
+      const { keep } = await io.board();
+      if (keep === undefined) throw new BoardRefusal('not-supported', 'a keeper runs on the NATS board only');
+      return keep({ input: await io.readStdin(), emit: io.emit, signal: io.stopSignal?.() });
     },
   ),
+  issue: subcommand(
+    '--as <id> --grants <name>',
+    'Mints the credential of the member <id> under the grants tables in the folder --grants, signed by the account signing key read from standard input, and prints it for `board keep` (NATS board only).',
+    async ({ as, grants }, io) => (await installationOf(io)).issue({ member: as, grants, input: await io.readStdin() }),
+  ),
+  revoke: subcommand(
+    '--as <id>',
+    'Revokes every credential issued to the member <id> until now, with { "signingKey", "operatorKey", "system" } read from standard input: the signing key that minted them, the operator key and a credential of the system account (NATS board only).',
+    async ({ as }, io) => (await installationOf(io)).revoke({ member: as, input: await io.readStdin() }),
+  ),
+  provision: subcommand(
+    '',
+    'Makes the stream and buckets the board writes, where they are not made already, as the user whose credential is read from standard input (NATS board only).',
+    async (_, io) => (await installationOf(io)).provision({ input: await io.readStdin() }),
+  ),
 });
+
+async function installationOf(io) {
+  const { installation } = await io.board();
+  if (installation === undefined) throw new BoardRefusal('not-supported', 'credentials and the stream are for a NATS board only');
+  return installation;
+}
 
 export function subcommand(form, does, run) {
   return Object.freeze({ arguments: form, does, form: formOf(form), run });

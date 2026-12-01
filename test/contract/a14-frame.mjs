@@ -28,9 +28,9 @@ export function a14Frame(newBoard) {
       const { stderr } = await session.event('receiver-ended');
       const marked = forged.split('\n').map((line) => `| ${line}`).join('\n');
       assert.equal(stderr, `${header(posted, builder, marked.length)}${marked}\nEnd of message ${posted.id}.`);
-      const facts = await eventually(signal(), async () => (await board().run(['facts', posted.id])).value, ({ read }) => read !== undefined);
+      const facts = await eventually(signal(), async () => (await board().run(['facts', posted.id, '--as', critic])).value, ({ read }) => read !== undefined);
       assert.equal(typeof facts.read, 'string');
-      assert.deepEqual((await board().run(['facts', forgedId])).value, {});
+      assert.deepEqual((await board().run(['facts', forgedId, '--as', critic])).value, {});
     });
   });
 }

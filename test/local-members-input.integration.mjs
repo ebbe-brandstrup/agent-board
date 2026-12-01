@@ -6,7 +6,7 @@ import path from 'node:path';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
-import { postRequest, requestFileName, serialiseRequest } from '../src/local/requests.mjs';
+import { postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 
@@ -29,7 +29,7 @@ describe('what one member writes costs the others nothing', () => {
 
   const delivered = async (from, to, text) => {
     const { value } = await board.run(['post', '--from', from, '--to', to, text]);
-    return typeof (await board.run(['facts', value.id])).value.delivered === 'string';
+    return typeof (await board.run(['facts', value.id, '--as', to])).value.delivered === 'string';
   };
   const postText = (text) => serialiseRequest(postRequest({ to: critic, text }));
   const outboxFile = (member, asked) => path.join(files.folder.outbox(member), requestFileName(asked));

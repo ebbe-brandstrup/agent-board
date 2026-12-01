@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { asPort } from '../adapter.mjs';
-import { mayRead, mayShow, refuseUnlessDefined, userOf } from '../grants.mjs';
+import { mayRead, refuseUnlessDefined, userOf } from '../grants.mjs';
 import { BoardId, requireBoardId } from '../ids.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
@@ -10,18 +10,17 @@ import { parseArmedReceiver, serialiseArmedReceiver } from './armed-receiver.mjs
 import { boardFolder } from './board-folder.mjs';
 import { clearStaleTemporaries, removeIfPresent, textIfPresent, unlessUnreadable, writeInBoard } from './files.mjs';
 import { membersFolderRefusal } from './folder-owner.mjs';
-import { isDecided, isSettled, refuseUnlessRecipient } from './forwarder.mjs';
+import { isDecided, isSettled, isShownTo, messageShownTo, refuseUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
 import { hasLiveForwarder, readForwarderRecords } from './forwarder-record.mjs';
 import { readGrants } from './grants-folder.mjs';
-import { isHandedTo, messagesHandedOver, recordHandOver, removeHandOversOfRead, startRun } from './hand-overs.mjs';
+import { handOverRecords, isHandedTo, recordHandOver, removeRecordsOfRead, startRun } from './hand-overs.mjs';
 import { heartbeatFor, isPresent, parseHeartbeat, serialiseHeartbeat } from './heartbeat.mjs';
 import { userIdsOf } from './os-users.mjs';
 import { readOutbox, writeIntoOutbox } from './outbox.mjs';
 import { openRecordForReading, RecordUnavailable } from './record-store.mjs';
-import { acknowledgeRequest, ASKS, parseRequestFileName, postRequest, readRequest, requestFileName, serialiseRequest } from './requests.mjs';
+import { acknowledgeRequest, ASKS, postRequest, readRequest, requestFileName, serialiseRequest } from '../forwarder/requests.mjs';
+import { DECISION_BOUND_MS, submitPost, submitRead } from '../forwarder/submission.mjs';
 
-/** How long a request waits for the forwarder to decide it before the post is reported queued. */
-export const DECISION_BOUND_MS = 5000;
 const POLL_MS = 20;
 
 /** What a board whose forwarder has not yet made its record holds: nothing. */
@@ -72,7 +71,7 @@ export function openLocalBoard(root) {
     take: (member, { timeout } = {}) => take(folder, member, timeout),
     markRead: (id, reader) => markRead(folder, id, reader),
     heartbeat: (member, ttl) => heartbeat(folder, member, ttl),
-    facts: (id) => answerFromRecord(folder, (record) => record.facts(id)),
+    facts: (reader, id) => facts(folder, reader, id),
     present: (member) => present(folder, member),
     posts: (reader, from) => posts(folder, reader, from),
     nextUnread: (member, { session, timeout } = {}) => nextUnread(folder, member, requireSessionId(session), timeout),
@@ -85,95 +84,52 @@ export function openLocalBoard(root) {
 }
 
 async function post(folder, { from, to, text, replyTo }) {
-  const id = BoardId.fresh();
+  const asked = { message: BoardId.fresh() };
   await tidyOutbox(folder, from);
-  const view = await submit(folder, from, { message: id }, postRequest({ to, text, replyTo }));
-  return { id, thread: view.post.thread };
+  refuseUnlessDefined(await readGrants(folder.grants), from);
+  const view = await submitPost(requestsOf(folder, from, asked), asked, postRequest({ to, text, replyTo }));
+  return { id: asked.message, thread: view.post.thread };
 }
 
 /**
- * Asks for the reader's read of a message, writing the request even where no forwarder is running,
- * once the record shows the read is one the forwarder takes: of a message it holds, by its
- * recipient. A record that cannot be read now leaves that to the forwarder.
+ * Asks for the reader's read of a message (`submitRead`), once the record shows the read is one the
+ * forwarder takes: of a message it holds, by its recipient. A record that cannot be read now leaves
+ * that to the forwarder.
  *
- * @returns {Promise<{ recorded: boolean }>} whether the record holds the read, or the request waits
- *   for a forwarder to record it
+ * @returns {Promise<{ recorded: boolean }>}
  * @throws {BoardRefusal} `unknown-message` and `not-granted` as the forwarder refuses them
  */
 async function markRead(folder, id, reader) {
   await tidyOutbox(folder, reader);
   const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh() };
-  const known = await pollRecord(folder, (record) => ({ view: record.view(id), addressed: record.addressed(id) }));
-  if (known !== undefined && isSettled(known.view, reader, asked)) return { recorded: true };
-  if (known !== undefined) refuseUnlessRecipient(known.addressed, reader, id);
-  refuseUnlessDefined(await readGrants(folder.grants), reader);
-  const written = await writeRequest(folder, reader, asked, readRequest());
-  if (!(await forwarderLive(folder))) return { recorded: false };
-  if ((await decisionOn(folder, reader, asked, written)) === undefined) return { recorded: false };
-  return { recorded: true };
+  const grants = await readGrants(folder.grants);
+  const addressed = await pollRecord(folder, (record) => ({ post: record.addressed(id) }));
+  if (addressed !== undefined) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
+  refuseUnlessDefined(grants, reader);
+  return submitRead(requestsOf(folder, reader, asked), asked, readRequest());
 }
 
 /**
- * Settles a member's request: at once, writing nothing, where the record already holds what it asks
- * for; otherwise by writing it to the member's outbox and waiting until the record holds its outcome.
- * A settled or refused request is removed; an undecided one stays queued. Since the forwarder looks
- * only in the outboxes of members the grants define, a request is refused at once, writing nothing,
- * where the grants cannot be read or do not define its writer.
- *
- * @returns {Promise<import('./forwarder.mjs').MessageView>} the view of its message that settles it
- * @throws {BoardRefusal} `bad-grants` for grants that cannot be read; `not-granted` for a writer they
- *   do not define; `outbox-full` where the writer's outbox has no room (`writeIntoOutbox`); and as
- *   `openLocalBoard` says
+ * The member's outbox and the record, as the door `submission.mjs` submits a request through: a
+ * request is a file in the outbox, removed once the record holds its outcome.
  */
-async function submit(folder, writer, asked, request) {
-  const settled = await pollRecord(folder, (record) => settledView(record, writer, asked));
-  if (settled !== undefined) return settled;
-  refuseUnlessDefined(await readGrants(folder.grants), writer);
-  await refuseUnlessForwarderLive(folder);
-  const view = await decisionOn(folder, writer, asked, await writeRequest(folder, writer, asked, request));
-  if (view === undefined) throw queued(asked.message);
-  return view;
-}
-
-/**
- * Waits up to `DECISION_BOUND_MS` for the record to decide a written request, removing it once decided.
- *
- * @returns {Promise<import('./forwarder.mjs').MessageView | undefined>} the view that settles it, or
- *   undefined where it is still queued at the bound
- * @throws {BoardRefusal} the refusal the record holds for it
- */
-async function decisionOn(folder, writer, asked, { name, file }) {
-  const deadline = Date.now() + DECISION_BOUND_MS;
-  for (;;) {
-    const outcome = await pollRecord(folder, (record) => outcomeOf(record, writer, asked, name));
-    if (outcome !== undefined) {
-      await removeIfPresent(file);
-      if (outcome.refusal !== undefined) throw outcome.refusal;
-      return outcome.view;
-    }
-    if (Date.now() >= deadline) return undefined;
-    await sleep(POLL_MS);
-  }
-}
-
-/** Writes a request into the member's outbox, where the outbox has room for it. */
-async function writeRequest(folder, member, asked, request) {
-  const name = requestFileName(asked);
-  const file = path.join(folder.outbox(member), name);
-  await writeIntoOutbox({ root: folder.root, outbox: folder.outbox(member), name, text: serialiseRequest(request), member });
-  return { name, file };
+function requestsOf(folder, member, asked) {
+  return {
+    held: () => pollRecord(folder, (record) => settledView(record, member, asked)),
+    refusal: (name) => pollRecord(folder, (record) => record.refusal(member, name)),
+    forwarderLive: () => forwarderLive(folder),
+    write: async (name, request) => {
+      const file = path.join(folder.outbox(member), name);
+      await writeIntoOutbox({ root: folder.root, outbox: folder.outbox(member), name, text: serialiseRequest(request), member });
+      return { remove: () => removeIfPresent(file) };
+    },
+    noForwarder: `no forwarder is running for ${folder.root}, so nothing was posted; start one with \`board forward --watch <ms>\``,
+  };
 }
 
 function settledView(record, member, asked) {
   const view = record.view(asked.message);
   return isSettled(view, member, asked) ? view : undefined;
-}
-
-function outcomeOf(record, member, asked, name) {
-  const view = settledView(record, member, asked);
-  if (view !== undefined) return { view };
-  const refusal = record.refusal(member, name);
-  return refusal === undefined ? undefined : { refusal };
 }
 
 /** Clears the member's stale temporary files, and removes its outbox requests whose outcome the record holds. */
@@ -187,17 +143,6 @@ async function tidyOutbox(folder, member) {
 
 async function forwarderLive(folder) {
   return hasLiveForwarder(await readForwarderRecords(folder.forwarders), Date.now());
-}
-
-async function refuseUnlessForwarderLive(folder) {
-  if (!(await forwarderLive(folder))) {
-    throw new BoardRefusal('no-board', `no forwarder is running for ${folder.root}, so nothing was posted; start one with \`board forward --watch <ms>\``);
-  }
-}
-
-function queued(follow) {
-  const why = `the forwarder did not take the request within ${DECISION_BOUND_MS} ms; it stays queued and is delivered when the forwarder catches up; follow it with \`board facts ${follow}\``;
-  return new BoardRefusal('no-board', why, { id: follow.toString() });
 }
 
 async function take(folder, member, timeout) {
@@ -226,38 +171,31 @@ async function firstUnacknowledged(folder, record, member) {
 async function askedBy(folder, member, fact) {
   const asked = new Set();
   for (const name of (await readOutbox(folder.outbox(member))).names) {
-    const request = requestNameOrUndefined(name);
+    const request = requestOrUndefined(name);
     if (request?.fact === fact) asked.add(request.message.toString());
   }
   return asked;
 }
 
-function requestNameOrUndefined(name) {
-  try {
-    return parseRequestFileName(name);
-  } catch (error) {
-    if (error instanceof BoardRefusal) return undefined;
-    throw error;
-  }
-}
-
-/** Waits for the oldest post to the member whose read the record does not hold and that was not handed to the current run of `session`. */
+/**
+ * Waits for the oldest post to the member whose read the record does not hold and that was not
+ * handed to the current run of `session`. The unread posts are taken from the record whole, and
+ * the hand-over records are checked once the record's read has ended, so a waiting receiver holds
+ * the record no longer than any other command's read. A message read and its record removed
+ * between the two can be given here; the receiver's check of the read once its hand-over is
+ * recorded is what keeps it from a run that has read it.
+ */
 async function nextUnread(folder, member, session, timeout) {
   const deadline = timeout === undefined ? Infinity : Date.now() + timeout;
   for (;;) {
-    const next = await answerFromRecord(folder, (record) => firstNotHandedTo(record.unreadTo(member), folder.handOvers(member), session));
+    const unread = await answerFromRecord(folder, (record) => [...record.unreadTo(member)]);
+    const next = await firstNotHandedTo(unread, folder.handOvers(member), session);
     if (next !== undefined) return messageOf(next);
     if (Date.now() >= deadline) return undefined;
     await sleep(Math.min(POLL_MS, deadline - Date.now()));
   }
 }
 
-/**
- * Runs inside the record's read, while `posts` is read lazily from it, so the forwarder cannot
- * commit a read, and an arm cannot then remove that message's hand-over records, between seeing a
- * post unread and checking its record. Reading the posts up front, or a record whose readers do not
- * hold off its writer, would let a run be handed a message it has already read.
- */
 async function firstNotHandedTo(posts, handOvers, session) {
   for (const post of posts) if (!(await isHandedTo(handOvers, session, post.id))) return post;
   return undefined;
@@ -267,17 +205,20 @@ function messageOf({ id, from, thread, text }) {
   return { id, from, thread, text };
 }
 
+async function facts(folder, reader, id) {
+  const grants = await readGrants(folder.grants);
+  return answerFromRecord(folder, (record) => (isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {}));
+}
+
 async function show(folder, reader, id) {
   const post = await answerFromRecord(folder, (record) => record.post(id));
-  if (post === undefined) throw new BoardRefusal('unknown-message', `the board holds no message ${id}`);
-  if (!mayShow(await readGrants(folder.grants), reader, post)) throw new BoardRefusal('not-granted', `${reader} may not read the message ${id}`);
-  return post;
+  return messageShownTo(await readGrants(folder.grants), reader, post, id);
 }
 
 function taken(folder, member, { id, from, thread, text }) {
-  const asked = () => ({ message: id, fact: ASKS.acknowledge, attempt: BoardId.fresh() });
   const ack = async () => {
-    await writeRequest(folder, member, asked(), acknowledgeRequest());
+    const asked = { message: id, fact: ASKS.acknowledge, attempt: BoardId.fresh() };
+    await requestsOf(folder, member, asked).write(requestFileName(asked), acknowledgeRequest());
   };
   return { message: messageOf({ id, from, thread, text }), ack };
 }
@@ -304,9 +245,10 @@ async function present(folder, member) {
  */
 async function armReceiver(folder, member, receiver) {
   const handOvers = folder.handOvers(member);
-  const handedOver = await messagesHandedOver(handOvers);
+  const records = await handOverRecords(handOvers);
+  const handedOver = [...new Set(records.map(({ message }) => message))];
   const read = await pollRecord(folder, (record) => handedOver.filter((id) => record.facts(BoardId.parse(id)).read !== undefined));
-  if (read !== undefined) await removeHandOversOfRead(handOvers, read);
+  if (read !== undefined) await removeRecordsOfRead(handOvers, records, read);
   await writeInBoard(folder.root, folder.receiver(member), serialiseArmedReceiver(requireBoardId(receiver)));
 }
 

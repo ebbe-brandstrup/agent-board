@@ -29,8 +29,8 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
 
 /**
  * The sessions and receivers a receiver contract case starts on a board, each reaching the board
- * through the board's `env`, with the stand-in harnesses' `codex` first on the path. Every process
- * started is stopped by `close`.
+ * through its member's environment, the board's `envOf(member)`, with the stand-in harnesses'
+ * `codex` first on the path. Every process started is stopped by `close`.
  *
  * - `claude(member, { ended?, stoppedBeforeStart?, rewrite?, id?, source? })` and `pi(member)` start a stand-in
  *   session of that harness, whose `events()` resolves to what it did so far, one object per event, and whose
@@ -52,7 +52,7 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
 export async function sessionsOn(board, signal) {
   const scratch = await mkdtemp(path.join(tmpdir(), 'board-sessions-'));
   const codexLog = path.join(scratch, 'codex.jsonl');
-  const env = { ...board.env, PATH: `${HARNESS}${path.delimiter}${board.env.PATH}`, STAND_IN_CODEX_LOG: codexLog };
+  const envOf = (member) => ({ ...board.envOf(member), PATH: `${HARNESS}${path.delimiter}${board.envOf(member).PATH}`, STAND_IN_CODEX_LOG: codexLog });
   const started = [];
   const sessionEvents = [];
   let sessions = 0;
@@ -62,7 +62,7 @@ export async function sessionsOn(board, signal) {
     sessions += 1;
     const events = path.join(scratch, `session-${sessions}.jsonl`);
     sessionEvents.push(events);
-    const child = spawn(process.execPath, [path.join(HARNESS, script), events, receiveCommand(member, harness)], { env: { ...env, ...extraEnv }, stdio: 'ignore' });
+    const child = spawn(process.execPath, [path.join(HARNESS, script), events, receiveCommand(member, harness)], { env: { ...envOf(member), ...extraEnv }, stdio: 'ignore' });
     started.push(child);
     const named = (list, name) => list.filter(({ event }) => event === name);
     const session = {
@@ -83,7 +83,7 @@ export async function sessionsOn(board, signal) {
     return session;
   };
   const receiver = (member, harness, extra = [], extraEnv = {}, input = '') => {
-    const child = spawn(process.execPath, [RECEIVE, '--as', member, '--harness', harness, ...extra], { env: { ...env, ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [RECEIVE, '--as', member, '--harness', harness, ...extra], { env: { ...envOf(member), ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'] });
     started.push(child);
     child.stdin.end(input);
     const output = { stdout: '', stderr: '' };

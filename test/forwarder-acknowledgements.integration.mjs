@@ -1,7 +1,6 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { openLocalBoard } from '../src/local/adapter.mjs';
@@ -9,7 +8,7 @@ import { boardFolder } from '../src/local/board-folder.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { writeInBoard } from '../src/local/files.mjs';
-import { acknowledgeRequest, ASKS, requestFileName, serialiseRequest } from '../src/local/requests.mjs';
+import { acknowledgeRequest, ASKS, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -17,6 +16,9 @@ import { newFact, newPost } from '../src/records.mjs';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
+import { scratchFolders } from './scratch.mjs';
+
+const newScratch = scratchFolders('board-backlog-');
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
 const { DatabaseSync } = await loadSqlite();
@@ -103,15 +105,15 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     await files.writeToOutbox(critic, waiting, serialiseRequest(acknowledgeRequest()));
     await chmod(path.join(files.folder.outbox(critic), requestFileName(waiting)), 0o000);
     await board.start();
-    assert.equal(typeof (await board.run(['facts', await post('past the waiting requests')])).value.delivered, 'string');
+    assert.equal(typeof (await board.run(['facts', await post('past the waiting requests'), '--as', MEMBERS.critic])).value.delivered, 'string');
     await sleep(300);
-    assert.equal(typeof (await board.run(['facts', await post('and still forwarding')])).value.delivered, 'string');
+    assert.equal(typeof (await board.run(['facts', await post('and still forwarding'), '--as', MEMBERS.critic])).value.delivered, 'string');
   });
 });
 
 /** A board whose record holds a backlog of posts to the critic, none acknowledged in the record. */
 async function boardWithBacklog(count) {
-  const folder = boardFolder(path.join(await mkdtemp(path.join(tmpdir(), 'board-backlog-')), 'board'));
+  const folder = boardFolder(path.join(await newScratch(), 'board'));
   await mkdir(folder.root);
   await writeInBoard(folder.root, path.join(folder.grants, 'members.json'), JSON.stringify(GRANTS));
   const record = openRecordForWriting(folder.record);

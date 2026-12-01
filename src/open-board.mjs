@@ -1,20 +1,46 @@
-import { BoardRefusal } from './refusal.mjs';
 import { openLocalBoard } from './local/adapter.mjs';
+import { BoardRefusal } from './refusal.mjs';
 import { runForwarder } from './local/forwarding.mjs';
+import { openNatsBoard } from './nats/adapter.mjs';
+import { runNatsForwarder } from './nats/forwarding.mjs';
+import { issue, provision, revoke } from './nats/installation.mjs';
+import { runKeeper } from './nats/keeping.mjs';
 
-/** How each adapter named in a configuration opens: its port, and its forwarder where it has one. */
+/** The local forwarder reads the grants in its board's folder, so it takes none named. */
+function forwardingLocally(folder) {
+  return async ({ grants, ...options }) => {
+    if (grants !== undefined) throw new BoardRefusal('bad-invocation', "the local board's forwarder reads the grants in its board's folder; --grants is for a NATS board's");
+    return runForwarder(folder, options);
+  };
+}
+
+/** The NATS forwarder reads the grants tables in the folder `--grants` names, and the account's signing key on standard input. */
+function forwardingOnNats(config) {
+  return async ({ grants, readInput, ...options }) => {
+    if (grants === undefined) throw new BoardRefusal('bad-invocation', "a NATS board's forwarder names the folder of its grants tables with --grants");
+    return runNatsForwarder(config, { ...options, grants, input: await readInput() });
+  };
+}
+
+/**
+ * How each adapter named in a configuration opens: its port, the long-lived process it has where
+ * it has one (a board's forwarder, a NATS member's keeper), the NATS installation's own doors, and how
+ * to let it go once a command is done with it.
+ */
 const ADAPTERS = {
-  local: ({ folder }) => ({ port: openLocalBoard(folder), forward: (options) => runForwarder(folder, options) }),
-  nats: () => {
-    throw new BoardRefusal('not-supported', 'the NATS board is not available in this build');
+  local: ({ folder }) => ({ port: openLocalBoard(folder), forward: forwardingLocally(folder), close: async () => {} }),
+  nats: (config, { env }) => {
+    const { port, close } = openNatsBoard(config, env);
+    const installation = { issue: (request) => issue(config, request), revoke: (request) => revoke(config, request), provision: (request) => provision(config, request) };
+    return { port, forward: forwardingOnNats(config), keep: (options) => runKeeper(config, options), installation, close };
   },
 };
 
 /**
  * @param {{ adapter: string }} config as `readConfig` returns it
- * @returns {{ port: import('./adapter.mjs').BoardPort, forward?: Function }} the configured board
- * @throws {BoardRefusal} `not-supported` for an adapter this build does not carry
+ * @param {{ env: Record<string, string | undefined> }} context the process's environment
+ * @returns {{ port: import('./adapter.mjs').BoardPort, forward?: Function, keep?: Function, installation?: object, close: () => Promise<void> }} the configured board
  */
-export function openBoard(config) {
-  return ADAPTERS[config.adapter](config);
+export function openBoard(config, context) {
+  return ADAPTERS[config.adapter](config, context);
 }

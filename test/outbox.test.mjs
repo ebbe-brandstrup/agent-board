@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, opendir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, opendir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { MAX_OUTBOX_ENTRIES, MAX_SERVED_OUTBOX_ENTRIES, readOutbox, writeIntoOutbox } from '../src/local/outbox.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { scratchFolders } from './scratch.mjs';
 
 const member = MemberId.parse('run/builder');
-const newOutbox = () => mkdtemp(path.join(tmpdir(), 'board-outbox-'));
+const newOutbox = scratchFolders('board-outbox-');
 const requestName = (index) => `${String(index).padStart(4, '0')}.json`;
 
 /** A member's outbox in a fresh board folder, made and empty. */

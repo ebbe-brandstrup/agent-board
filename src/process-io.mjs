@@ -10,11 +10,13 @@ import { sessionEnded } from './receiver/session-parent.mjs';
  * What a command run as its own process reaches: the board its configuration names, its standard
  * streams, the signals that ask it to stop, and, for a receiver, its session and the commands a
  * hand-over runs. The receiver's session is the process that started it, as `sessionEnded` judges.
+ * The board is opened once, at its first use, and `closeBoard` lets it go.
  *
- * @returns {import('./command.mjs').CommandIo & { receiverEffects: () => object }}
+ * @returns {import('./command.mjs').CommandIo & { receiverEffects: () => object, closeBoard: () => Promise<void> }}
  */
 export function processIo() {
-  const board = async () => openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }));
+  let opened;
+  const board = async () => (opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: process.env }));
   const stopSignal = () => {
     const stop = new AbortController();
     for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => stop.abort());
@@ -23,6 +25,7 @@ export function processIo() {
   return {
     board,
     port: async () => (await board()).port,
+    closeBoard: async () => { await opened?.close().catch(() => {}); },
     readStdin: async () => (process.stdin.isTTY ? '' : text(process.stdin)),
     emit,
     stopSignal,

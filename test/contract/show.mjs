@@ -5,6 +5,9 @@ import { MEMBERS, freshBoardForEachTest } from './members.mjs';
 
 const { orchestrator, builder, critic, outsider } = MEMBERS;
 
+/** A command's answer with the message id it names written as `<id>`, so answers about two ids compare. */
+export const answerWithoutId = ({ status, value }, id) => ({ status, value: JSON.parse(JSON.stringify(value).replaceAll(id, '<id>')) });
+
 /** A message is shown whole, by its id, to whom the grants let read it. */
 export function showMessage(newBoard) {
   describe('board show: one message by its id, under the reader’s grants', () => {
@@ -19,13 +22,17 @@ export function showMessage(newBoard) {
       }
     });
 
-    test('a member neither party to the message nor granted its sender’s traffic is refused as not-granted', async () => {
+    test('a member neither party to the message nor granted its sender’s traffic is answered exactly as for an id the board does not hold', async () => {
       const { value: posted } = await board().run(['post', '--from', critic, '--to', builder, 'between us']);
+      const absent = BoardId.fresh().toString();
       for (const reader of [outsider, orchestrator.replace('orchestrator', 'nobody')]) {
-        const { status, value } = await board().run(['show', posted.id, '--as', reader]);
-        assert.deepEqual([status, value.refused], [1, 'not-granted'], reader);
-        assert.equal(value.text, undefined);
+        const unreadable = await board().run(['show', posted.id, '--as', reader]);
+        const missing = await board().run(['show', absent, '--as', reader]);
+        assert.equal(unreadable.status, 1, reader);
+        assert.equal(unreadable.value.text, undefined, reader);
+        assert.deepEqual(answerWithoutId(unreadable, posted.id), answerWithoutId(missing, absent), reader);
       }
+      assert.equal((await board().run(['show', posted.id, '--as', outsider])).value.refused, 'unknown-message');
     });
 
     test('a message the board does not hold is refused as unknown-message', async () => {

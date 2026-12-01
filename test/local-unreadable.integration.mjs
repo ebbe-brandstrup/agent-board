@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
-import { acknowledgeRequest, ASKS, MAX_REQUEST_BYTES, postRequest, requestFileName, serialiseRequest } from '../src/local/requests.mjs';
+import { acknowledgeRequest, ASKS, MAX_REQUEST_BYTES, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 
@@ -38,7 +38,7 @@ describe("a member's file that the forwarder or another member cannot read", () 
   };
   const delivered = async (from, to) => {
     const { value } = await board.run(['post', '--from', from, '--to', to, `from ${from}`]);
-    return typeof (await board.run(['facts', value.id])).value.delivered === 'string';
+    return typeof (await board.run(['facts', value.id, '--as', to])).value.delivered === 'string';
   };
   const stillForwarding = async () => {
     await sleep(300);

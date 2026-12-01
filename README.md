@@ -28,24 +28,66 @@ arguments.
 
 | Subcommand | Prints |
 | --- | --- |
-| `board post --from <id> --to <id> [--reply-to <msg>] [--require-listener] <text>` | `{ "id", "thread" }` once the board has stored the post; a `<text>` of `-` is read from standard input |
+| `board post --from <id> --to <id> [--reply-to <msg>] [--require-listener] <text>` | `{ "id", "thread" }` once the board has stored the post; a `<text>` of `-` is read from standard input; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; refused `no-board` with an `id` where its request may be on the board without a decision yet, to follow with `board facts` rather than post again |
 | `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text" }`, or `{ "none": true }` |
-| `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": true }` once the board holds the request to record it when its forwarder runs |
+| `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": true }` once the board holds the request to record it when its forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
 | `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }` |
-| `board facts <msg>` | when the message was delivered, read and answered |
+| `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it; `{}` otherwise, as for a message the board does not hold |
 | `board present <id>` | `{ "present": true }` or `{ "present": false }` |
 | `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them |
-| `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts |
-| `board forward [--watch <ms>]` | on the local board, runs the forwarder: `{ "forwarding": "<board folder>" }`, then a line for each pass that changed something, and `{ "stopped": "<board folder>" }` once SIGTERM or SIGINT stops it |
+| `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts; otherwise refused `unknown-message`, exactly as for an id the board does not hold |
+| `board forward [--watch <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input |
+| `board issue --as <id> --grants <name>` | on a NATS board, `{ "member", "credential" }`: a new credential for the member, minted under the grants tables in the folder `--grants` names, with the account signing key read from standard input |
+| `board revoke --as <id>` | on a NATS board, `{ "revoked", "users" }` once the server refuses every credential issued to the member until then; it reads `{ "signingKey", "operatorKey", "system" }` from standard input: an account signing key, the operator key, and a credential of the system account |
+| `board provision` | on a NATS board, `{ "provisioned": "<server>" }` once the streams and buckets the board writes are made, as the user whose credential is read from standard input |
+| `board keep` | on a NATS board, keeps the credential `board issue` printed, read from standard input: `{ "keeping": "<id>", "keeper": "<socket>" }`, then `{ "stopped": "<socket>" }` once SIGTERM or SIGINT stops it |
 
-On the local board, the forwarder is what moves posts from each member's outbox onto the board, so `board forward
---watch <ms>` runs while members post. It alone writes the board's record, one SQLite database in the board folder that
+On either board, the forwarder is what moves posts from each member's requests onto the board, so `board forward
+--watch <ms>` runs while members post. On the local board it alone writes the board's record, one SQLite database in the board folder that
 every member's commands read. Who may post to and read whom is set by grants tables, JSON files in the board
 folder's `grants` folder; with no table, no member may post. Where members run as distinct operating-system users, a
 member's entry names its user (`"user"`), and the board then trusts that member's folders, its outbox and its
 heartbeat, only where its user owns them. A member's command is refused `outbox-full` rather than fill its outbox
 past a bound. The forwarder serves an outbox up to a larger bound, so one that commands writing at once left a few
 requests over still drains, oldest first, and it passes over only an outbox that holds more than that.
+
+On a NATS board the server holds the board, and the installation runs the forwarder, which alone writes the board's
+records. Each member reaches the server with a credential of its own, a NATS user named by its member id whose
+permissions are its grants: it may write only requests, to slots of its own, and keys of its own, and read only the
+records of messages to it, from it, and from the members it may read, so the server refuses a member speaking as
+another or reading what it may not read, and the forwarder decides each request by the same rules as the local
+board's.
+
+### Setting up a NATS board
+
+1. **A server.** `nats-server` with JetStream, in operator (JWT) mode, with a system account and a resolver that
+   takes claim updates (`resolver: { type: full }`), so a revocation reaches it. It takes a request of the largest
+   size and a member's credential on one protocol line: `max_payload` of 8 MiB and `max_control_line` of 64 KiB.
+2. **An account for the board**, with JetStream and a signing key. Keep the signing key, the operator's key and a
+   credential of the system account with whoever runs the installation; members never hold them.
+3. **The configuration**, in each member's and the installation's `board` configuration:
+
+   ```json
+   { "adapter": "nats", "server": "tls://board.example:4222", "issuer": "<the account's public key>" }
+   ```
+
+   `server` is a `tls://` or `wss://` URL; `nats://` and `ws://` are taken only for a server on the same machine. A
+   `ca` key names the file of a certificate authority the system does not trust, for `tls://`.
+4. **The streams and buckets**, once: `board provision`, with a credential of an account user that may make streams on
+   standard input.
+5. **The grants**: tables in a folder, as on the local board. Run the forwarder with them and an account signing key,
+   and leave it running; it reconnects when the server restarts:
+
+   ```sh
+   node /path/to/agent-board/dist/board.mjs forward --watch 200 --grants /srv/board/grants < signing-key
+   ```
+
+6. **Each member's credential**: `board issue --as <id> --grants /srv/board/grants < signing-key` mints a new one.
+   Give it on standard input to `board keep` where the member's session runs. The keeper holds it in memory, prints
+   `{ "keeping", "keeper" }` with its socket, and signs for the member's commands; no command, file, argument or
+   environment variable holds the credential itself. Start the session with `BOARD_KEEPER` set to that socket, so its
+   hooks and the commands its agent runs inherit it. `board revoke --as <id>` refuses every credential the member was
+   issued until then, and a credential issued after it is honoured.
 
 ## Messages reaching a session
 
@@ -57,11 +99,11 @@ the one before, and a receiver ends with its session.
 **A receiver settles nothing; a message is settled by its read**, and read is written by the session itself. Where a
 harness arms receivers from the session's own events, the receiver reads the event first and marks read each message
 framed in the event's prompt, then arms. A harness whose receiver runs on its own runs the read door, the `board-read`
-command, on its prompt-side event. A read the board cannot record yet, as while no forwarder runs, waits in the
-member's outbox until it is.
+command, on its prompt-side event. A read the board cannot record yet, as while no forwarder runs, waits among the
+member's requests until it is.
 
 **A run of a session is handed each message once.** A receiver learns its session from its harness, and records each
-hand-over by its session and message, in the member's own folder, before making it; it never hands a session a message
+hand-over by its session and message, somewhere only the member writes, before making it; it never hands a session a message
 already handed to it in the same run. A run is the session as one holder keeps it, such as one process of its harness,
 and a harness's row says where a new run starts: a Claude Code session started or resumed in a new process, a pi
 session started, taken up or forked. A new run starts with none of the earlier runs' hand-overs, since a message
@@ -164,8 +206,9 @@ Code sessions in separate terminals talk through the local board with nothing ty
 
    A message wakes the session through the receiver armed last. The prompt it starts runs `UserPromptSubmit`, whose
    receiver marks read what the prompt carries and then arms as the next receiver. Keep each command a single command,
-   so the receiver's parent is the session and it ends when the session does. Give the hook a long `timeout`, in
-   seconds, so the receiver outlasts an idle stretch.
+   so the receiver's parent is the session and it ends when the session does. The hook's `timeout`, in seconds,
+   bounds how long an idle session stays reachable: the receiver ends there, the member stops showing present, and
+   messages wait unread until the session's next prompt arms a receiver again. Give it a long one.
 
 4. **Tell each agent what it is.** An agent not told about the board may take a message for text it should not act
    on. Start each session with its settings and a few sentences, for example:
@@ -181,7 +224,7 @@ Code sessions in separate terminals talk through the local board with nothing ty
    node /path/to/agent-board/dist/board.mjs post --from run/critic --to <member> --reply-to <id> '<reply>'."
    ```
 
-`board facts <id>` then shows each message delivered, read once its session has it, and answered once it is replied
+`board facts <id> --as <member>` then shows each message delivered, read once its session has it, and answered once it is replied
 to.
 
 ## License

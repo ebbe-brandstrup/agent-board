@@ -1,9 +1,9 @@
-import { access, open, readdir } from 'node:fs/promises';
+import { lstat, open, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { BoardId } from '../ids.mjs';
 import { SessionId } from '../session-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { makeBoardFolder, removeIfPresent } from './files.mjs';
+import { makeBoardFolder } from './files.mjs';
 
 /**
  * A member's record of what its receivers handed to the current run of each of its sessions, in a
@@ -12,17 +12,22 @@ import { makeBoardFolder, removeIfPresent } from './files.mjs';
  * contains. A file is made once, exclusively, so of receivers recording the same hand-over at once
  * exactly one makes it, and nothing rewrites it.
  *
- * What a receiver reads to learn whether its session was handed a message is that one file,
+ * A record is its name: whatever sits at a message's and a session's name, of any kind, is that
+ * hand-over, to every operation here, and its removal removes whatever is there. A name of any other
+ * form is not a record and is passed over and left.
+ *
+ * What a receiver reads to learn whether its session was handed a message is that one name,
  * whatever other sessions were handed, so a receiver's cost follows the member's unread messages,
  * never the number of sessions or their records.
  *
- * Records are removed one file at a time, by name, and never with the folder that holds them, so a
- * record made while others are removed is made whole or not at all: it can only be left behind, as
- * one of a message already read, which no receiver asks about. A message's records are removed only
- * once the board's record holds its read, which is never undone, and a record of a read message is
- * never consulted, so they are removed when a receiver arms rather than by the read itself;
- * `startRun` removes a session's records whenever a new run of it starts. Only a regular file named
- * by a message id and a session id is a record: anything else in the folder is passed over and left.
+ * Records are removed one name at a time, never with the folder that holds them, so a record made
+ * while others are removed is made whole or not at all. A message's records are removed once the
+ * board's record holds its read, which is never undone, so a record made while they are removed can
+ * only be left behind as one of a message already read, which no receiver asks about; they are
+ * removed when a receiver arms rather than by the read itself. `startRun` removes a session's records
+ * whenever a new run of it starts, and a record made while it does may survive into the new run.
+ *
+ * Every operation refuses `bad-record` where the hand-overs folder, or a folder above it, is not a folder.
  */
 
 /**
@@ -32,14 +37,16 @@ import { makeBoardFolder, removeIfPresent } from './files.mjs';
  * @returns {Promise<boolean>} true where this call recorded the hand-over, false where it was recorded already
  */
 export async function recordHandOver({ root, folder }, session, id) {
-  await makeBoardFolder(root, folder);
-  try {
-    await (await open(recordOf(folder, session, id), 'wx')).close();
-    return true;
-  } catch (error) {
-    if (error?.code === 'EEXIST') return false;
-    throw error;
-  }
+  return inFolder(folder, async () => {
+    await makeBoardFolder(root, folder);
+    try {
+      await (await open(recordOf(folder, session, id), 'wx')).close();
+      return true;
+    } catch (error) {
+      if (error?.code === 'EEXIST') return false;
+      throw error;
+    }
+  });
 }
 
 /**
@@ -49,13 +56,15 @@ export async function recordHandOver({ root, folder }, session, id) {
  * @returns {Promise<boolean>} whether the message was handed to the session's current run
  */
 export async function isHandedTo(folder, session, id) {
-  try {
-    await access(recordOf(folder, session, id));
-    return true;
-  } catch (error) {
-    if (error?.code === 'ENOENT') return false;
-    throw error;
-  }
+  return inFolder(folder, async () => {
+    try {
+      await lstat(recordOf(folder, session, id));
+      return true;
+    } catch (error) {
+      if (error?.code === 'ENOENT') return false;
+      throw error;
+    }
+  });
 }
 
 /**
@@ -65,39 +74,61 @@ export async function isHandedTo(folder, session, id) {
  * @param {import('../session-id.mjs').SessionId} session
  */
 export async function startRun(folder, session) {
-  for (const record of await recordsIn(folder)) if (record.session === session.toString()) await removeIfPresent(path.join(folder, record.name));
+  for (const record of await recordsIn(folder)) if (record.session === session.toString()) await removeRecord(folder, record);
 }
 
 /**
  * @param {string} folder the member's hand-overs folder
- * @returns {Promise<string[]>} the ids of the messages it holds records of, each once
+ * @returns {Promise<{ name: string, message: string, session: string }[]>} the records it holds
  */
-export async function messagesHandedOver(folder) {
-  return [...new Set((await recordsIn(folder)).map(({ message }) => message))];
+export async function handOverRecords(folder) {
+  return recordsIn(folder);
 }
 
 /**
- * Removes the records of each message in `read`.
+ * Removes those of `records` whose message is in `read`.
  *
  * @param {string} folder the member's hand-overs folder
+ * @param {{ name: string, message: string }[]} records as `handOverRecords` listed them
  * @param {string[]} read ids of messages whose read the board's record holds
  */
-export async function removeHandOversOfRead(folder, read) {
+export async function removeRecordsOfRead(folder, records, read) {
   const messages = new Set(read.map(String));
-  for (const record of await recordsIn(folder)) if (messages.has(record.message)) await removeIfPresent(path.join(folder, record.name));
+  for (const record of records) if (messages.has(record.message)) await removeRecord(folder, record);
 }
 
 function recordOf(folder, session, id) {
   return path.join(folder, `${id}.${session}`);
 }
 
+/** Removes whatever sits at the record's name. */
+async function removeRecord(folder, { name }) {
+  await rm(path.join(folder, name), { recursive: true, force: true });
+}
+
 /** The folder's records, by message and session. */
 async function recordsIn(folder) {
-  const entries = await readdir(folder, { withFileTypes: true }).catch((error) => {
+  const names = await inFolder(folder, () => readdir(folder).catch((error) => {
     if (error?.code === 'ENOENT') return [];
     throw error;
-  });
-  return entries.filter((entry) => entry.isFile()).map(({ name }) => recordNamed(name)).filter(Boolean);
+  }));
+  return names.map(recordNamed).filter(Boolean);
+}
+
+/**
+ * @returns {Promise<T>} what `work` gives
+ * @throws {BoardRefusal} `bad-record` where the folder, or one above it, is not a folder
+ * @template T
+ */
+async function inFolder(folder, work) {
+  try {
+    return await work();
+  } catch (error) {
+    if (error?.code === 'ENOTDIR') {
+      throw new BoardRefusal('bad-record', `the member's hand-overs ${folder} is not a folder`);
+    }
+    throw error;
+  }
 }
 
 /** @returns {{ name: string, message: string, session: string } | undefined} the record a file of this name is, if it is one */

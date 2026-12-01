@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { acknowledgeRequest, ASKS, MAX_REQUEST_BYTES, postRequest, readRequest, serialiseRequest, parseRequest, requestFileName, parseRequestFileName } from '../src/local/requests.mjs';
+import { acknowledgeRequest, ASKS, MAX_REQUEST_BYTES, postRequest, readRequest, serialiseRequest, parseRequest, requestFileName, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { longestMemberId, MemberId } from '../src/member-id.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';

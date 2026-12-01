@@ -1,0 +1,107 @@
+import { createHash } from 'node:crypto';
+import { BoardId } from '../ids.mjs';
+import { MemberId } from '../member-id.mjs';
+import { BoardRefusal } from '../refusal.mjs';
+
+/**
+ * The token that ends a member's tokens wherever another value follows them. A member id's segments
+ * are `[A-Za-z0-9_-]+` and a board id is a ULID, so neither is ever `=`, and `=` is a token both a
+ * subject and a key-value key take; a member's tokens followed by it therefore never begin another
+ * member's.
+ */
+const END = '=';
+
+const tokens = (member) => member.toSubjectTokens();
+const digest = (member) => createHash('sha256').update(member.toString()).digest('hex').slice(0, 40);
+
+/** How many listings a member may have open at once on one stream, such as a receiver's follow and a listing of its hand-overs. */
+export const VIEWS = 4;
+const stars = (length) => '*.'.repeat(length);
+
+/**
+ * The NATS board's subjects and keys, the one place their form is written. Members are written as
+ * subject tokens, one per segment.
+ *
+ * The board's records are written by its forwarder alone, each at the **address** of the message it
+ * concerns, `<to>.=.<id>.<from>`: `board.post.<address>` the post, and `board.fact.<kind>.<address>`
+ * each fact. A reader's grants are therefore a few filters over addresses (`permissions.mjs`): the
+ * records of messages to it, and of messages from each member it may read. Beside them the
+ * forwarder keeps, by id, `board.id.<id>`, the message's address, for itself alone, so a member
+ * learns nothing of a message it may not read, not even that its id is on the board; and, by the
+ * request they answer, `board.refused.<owner>.=.<request name>`. A member writes nothing there: its requests
+ * go to its own slots, `req.<digest of the member>.<slot>`, named by a digest so a member's grants
+ * can name each of its slots and stay one size whatever the length of its id.
+ *
+ * - `post`, `fact(kind, address)`, `id`, `refused(owner, name)`, `request(owner, slot)`:
+ *   single subjects.
+ * - `parsePost(subject)`, `parseAddress(text)`: what they name, read back.
+ * - `postsTo`, `factsTo`, `postsFrom(from, length)`, `factsFrom(from, length)`: the filters of the
+ *   records of messages to one member, and of one sender's messages to every recipient whose id has
+ *   `length` segments; `=` is never a segment or an id, so another length never matches.
+ *   `withId(filter, id)` narrows one of those post or fact filters to one message id.
+ * - `requestsOf(member)`, `refusalsOf(member)`: a member's slots, and the refusals of its requests.
+ * - `memberKey(member)`: a member's key in the `presence` and `receivers` buckets.
+ * - `unreadOf(member)`: a member's entries in the `unread` bucket, keyed by their message's address.
+ * - `handOver(member, session, id)`, `handOversOfSession`, `handOversOfMessage`: a member's hand-over
+ *   records in the `handovers` bucket, and the filters of one session's or one message's.
+ * - `issued(member, user)`, `issuedTo(member)`: the installation's record of the user keys issued to
+ *   a member, in the `issued` bucket.
+ * - `listener(member)`: the name of the member's durable listener, which its permissions bind to it.
+ * - `views(member)`: the names of the consumers a member may make for a listing or a follow, `VIEWS`
+ *   of them, which its permissions bind to it; each is used by one listing at a time.
+ * - `inboxPrefix(member)`: the prefix of the subjects replies and deliveries to the member reach it on.
+ */
+export const SUBJECTS = Object.freeze({
+  post: (address) => `board.post.${addressText(address)}`,
+  fact: (kind, address) => `board.fact.${kind}.${addressText(address)}`,
+  id: (id) => `board.id.${id}`,
+  refused: (owner, name) => `board.refused.${tokens(owner)}.${END}.${name}`,
+  request: (owner, slot) => `req.${digest(owner)}.${slot}`,
+  parsePost: (subject) => {
+    if (typeof subject !== 'string' || !subject.startsWith('board.post.')) throw notA('post subject', subject);
+    return parseAddress(subject.slice('board.post.'.length), 'post subject');
+  },
+  parseAddress: (text) => parseAddress(text, 'message address'),
+  postsTo: (member) => `board.post.${tokens(member)}.${END}.>`,
+  factsTo: (member) => `board.fact.*.${tokens(member)}.${END}.>`,
+  postsFrom: (from, length) => `board.post.${stars(length)}${END}.*.${tokens(from)}`,
+  factsFrom: (from, length) => `board.fact.*.${stars(length)}${END}.*.${tokens(from)}`,
+  withId: (filter, id) => (filter.endsWith(`.${END}.>`) ? `${filter.slice(0, -1)}${id}.>` : filter.replace(`.${END}.*.`, `.${END}.${id}.`)),
+  requestsOf: (member) => `req.${digest(member)}.*`,
+  refusalsOf: (member) => `board.refused.${tokens(member)}.${END}.>`,
+  memberKey: (member) => tokens(member),
+  unreadOf: (member) => `${tokens(member)}.${END}.>`,
+  handOver: (member, session, id) => `${tokens(member)}.${END}.${session}.${id}`,
+  handOversOfSession: (member, session) => `${tokens(member)}.${END}.${session}.*`,
+  handOversOfMessage: (member, id) => `${tokens(member)}.${END}.*.${id}`,
+  issued: (member, user) => `${tokens(member)}.${END}.${user}`,
+  issuedTo: (member) => `${tokens(member)}.${END}.*`,
+  listener: (member) => `listener-${digest(member)}`,
+  views: (member) => Array.from({ length: VIEWS }, (_, index) => `view-${digest(member)}-${index}`),
+  inboxPrefix: (member) => `_INBOX.${tokens(member)}.${END}`,
+});
+
+/** @param {{ to: MemberId, id: BoardId | string, from: MemberId }} address */
+function addressText({ to, id, from }) {
+  return `${tokens(to)}.${END}.${id}.${tokens(from)}`;
+}
+
+/** Reads `<to>.=.<id>.<from>`. */
+function parseAddress(text, what) {
+  const parts = typeof text === 'string' ? text.split('.') : [];
+  const end = parts.indexOf(END);
+  try {
+    return Object.freeze({
+      to: MemberId.fromSubjectTokens(parts.slice(0, end).join('.')),
+      id: BoardId.parse(parts[end + 1]),
+      from: MemberId.fromSubjectTokens(parts.slice(end + 2).join('.')),
+    });
+  } catch (error) {
+    if (error instanceof BoardRefusal) throw notA(what, text);
+    throw error;
+  }
+}
+
+function notA(what, text) {
+  return new BoardRefusal('bad-record', `${JSON.stringify(text)} is not a ${what} of the board`);
+}

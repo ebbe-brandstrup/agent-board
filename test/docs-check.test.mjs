@@ -89,3 +89,7 @@ test('a relative link to nothing is broken; a web link, an anchor, a folder, a l
   const exists = (file) => ['README.md', 'specs'].includes(file);
   assert.deepEqual(brokenLinks(files, exists), ['docs/guide.md links to missing.md, which does not exist']);
 });
+
+test('a subcommand that takes no arguments is given as its name alone', () => {
+  assert.deepEqual(helpCommandForms([{ usage: 'board <subcommand> [arguments]', subcommands: { keep: { arguments: '' } } }]), ['board <subcommand> [arguments]', 'board keep']);
+});

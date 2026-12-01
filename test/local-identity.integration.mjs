@@ -11,7 +11,7 @@ import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { forwarderRecord, readForwarderRecords, serialiseForwarderRecord } from '../src/local/forwarder-record.mjs';
 import { temporaryNameFor, writeInBoard } from '../src/local/files.mjs';
-import { postRequest, readRequest, serialiseRequest } from '../src/local/requests.mjs';
+import { postRequest, readRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -72,7 +72,7 @@ describe('the local board, whose records carry the identities they were given', 
     await board.start();
     const { value } = await post('read me');
     assert.equal((await board.run(['read', value.id, '--as', MEMBERS.critic])).status, 0);
-    const read = (await board.run(['facts', value.id])).value.read;
+    const read = (await board.run(['facts', value.id, '--as', MEMBERS.critic])).value.read;
     await files.writeToOutbox(critic, { message: BoardId.parse(value.id), fact: 'read', attempt: BoardId.fresh() }, serialiseRequest(readRequest()));
     const release = await board.holdDelivery();
     try {
@@ -80,7 +80,7 @@ describe('the local board, whose records carry the identities they were given', 
     } finally {
       await release();
     }
-    assert.equal((await board.run(['facts', value.id])).value.read, read);
+    assert.equal((await board.run(['facts', value.id, '--as', MEMBERS.critic])).value.read, read);
     assert.deepEqual(await files.outboxFiles(critic), []);
   });
 
@@ -91,7 +91,7 @@ describe('the local board, whose records carry the identities they were given', 
       await files.writeToOutbox(builder, delivered, serialiseRequest(postRequest({ to: critic, text: 'left behind' })));
       await files.writeToOutbox(builder, refused, JSON.stringify({ kind: 'post', to: MEMBERS.outsider, text: 'not granted' }));
       await board.start();
-      await eventually(signal, async () => (await board.run(['facts', delivered.message.toString()])).value.delivered, Boolean);
+      await eventually(signal, async () => (await board.run(['facts', delivered.message.toString(), '--as', MEMBERS.critic])).value.delivered, Boolean);
       assert.equal((await files.refusalOf(builder, refused))?.code, 'not-granted');
       assert.equal((await files.outboxFiles(builder)).length, 2);
       assert.equal((await board.run([command, '--as', MEMBERS.builder, ...args])).status, 0);
@@ -207,7 +207,7 @@ describe('the local board, whose records carry the identities they were given', 
     test("a receiver armed in a state folder the member's user does not own is refused as not-granted, not taken for one a newer receiver displaced", async () => {
       await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'root' } } });
       await board.start();
-      const { status, value } = await runReceiver(board.env, ['--as', MEMBERS.critic, '--harness', 'codex', '--session', 's', '--timeout', '2000']);
+      const { status, value } = await runReceiver(board.envOf(MEMBERS.critic), ['--as', MEMBERS.critic, '--harness', 'codex', '--session', 's', '--timeout', '2000']);
       assert.deepEqual([status, value.refused], [1, 'not-granted']);
     });
 

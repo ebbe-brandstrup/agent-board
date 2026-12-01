@@ -23,6 +23,13 @@ const REFUSAL = { code: 'bad-record', what: 'an outbox request' };
 export const MAX_REQUEST_BYTES = Buffer.byteLength(serialiseRequest(postRequest({ to: longestMemberId(), text: '', replyTo: BoardId.fresh() }))) + 6 * MAX_TEXT_BYTES;
 
 /**
+ * The most requests a member's own commands leave waiting for the forwarder at once, on either
+ * adapter: its outbox's entries on the local board, its slots on NATS. An honest member has a
+ * handful: a post or a read waits for its decision before its command ends.
+ */
+export const MAX_OUTBOX_ENTRIES = 128;
+
+/**
  * What the file name of each kind of request says it asks the board to hold about its message,
  * besides its message's id: nothing more for a post, whose name is its own id.
  */

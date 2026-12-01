@@ -44,7 +44,10 @@ const PLATFORMS = {
  * board. The local board's folder is the file's `folder` where given, else `board` under the user's
  * state folder (`$XDG_STATE_HOME`, else `<home>/.local/state`; on `win32` `%LOCALAPPDATA%`, else
  * `<home>\AppData\Local`). A configuration without `adapter` is the local board. An empty or
- * relative folder variable counts as unset.
+ * relative folder variable counts as unset. A NATS board names its `server`, as a `tls://` or
+ * `wss://` URL, or `nats://` or `ws://` for a server on this machine, its `issuer`, the public key
+ * of the account its members' credentials are issued for, and, for `tls://` or `nats://`, where its
+ * server's certificate authority is not one the system trusts, that authority's file as `ca`.
  *
  * @param {object} input
  * @param {Record<string, string | undefined>} input.env the process environment
@@ -55,13 +58,14 @@ const PLATFORMS = {
  * @returns {Readonly<LocalBoard | NatsBoard>}
  * @throws {BoardRefusal} `bad-config` for a `BOARD_CONFIG` naming no file, a file that cannot be
  *   read or is not JSON, an unknown adapter or key, a missing or empty field, or a `folder` that is
- *   not an absolute path
+ *   not an absolute path, a NATS `issuer` that is not an account's public key, a NATS `server` that
+ *   is not reached encrypted or not on this machine, or a `ca` with a WebSocket server
  */
 export function readConfig({ env, platform, readFile, homedir }) {
   const folders = userFolders(env, PLATFORMS[platform === 'win32' ? 'win32' : 'other'], homedir);
   const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
   const configured = kinded(loadFile(readFile, location), { key: 'adapter', kinds: ADAPTERS, absent: 'local' }, REFUSAL);
-  const board = configured.adapter === 'local' ? { ...configured, folder: localFolder(configured.folder, folders) } : configured;
+  const board = configured.adapter === 'local' ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
   return Object.freeze(board);
 }
 
@@ -89,6 +93,43 @@ function loadFile(readFile, { path: location, mayBeAbsent }) {
     return JSON.parse(text);
   } catch (error) {
     throw new BoardRefusal('bad-config', `the board configuration ${location} is not JSON: ${error.message}`);
+  }
+}
+
+/** An account's public key: `A` and 55 characters of base32. */
+const ACCOUNT_KEY = /^A[A-Z2-7]{55}$/;
+/** The schemes a NATS server is reached by, and whether each is encrypted. */
+const SCHEMES = { 'tls:': true, 'wss:': true, 'nats:': false, 'ws:': false };
+/** The hosts a connection reaches without leaving the machine. */
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function natsBoard(configured) {
+  if (!ACCOUNT_KEY.test(configured.issuer)) {
+    throw new BoardRefusal('bad-config', `a NATS board's issuer is the public key of the account its credentials are issued for, not ${JSON.stringify(configured.issuer)}`);
+  }
+  refuseUnreachableSafely(configured);
+  return configured;
+}
+
+/**
+ * A NATS board is reached encrypted: `tls://` or `wss://`, and `nats://` or `ws://` only to a server
+ * on the same machine. A `ca` file is taken for `tls://` and `nats://`; a WebSocket connection takes
+ * the system's certificate authorities alone.
+ */
+function refuseUnreachableSafely({ server, ca }) {
+  let url;
+  try {
+    url = new URL(server);
+  } catch {
+    throw new BoardRefusal('bad-config', `a NATS board's server is a URL, not ${JSON.stringify(server)}`);
+  }
+  const encrypted = SCHEMES[url.protocol];
+  if (encrypted === undefined) throw new BoardRefusal('bad-config', `a NATS board's server is a tls://, wss://, nats:// or ws:// URL, not ${JSON.stringify(server)}`);
+  if (!encrypted && !LOOPBACK.has(url.hostname)) {
+    throw new BoardRefusal('bad-config', `a NATS board is reached encrypted, by tls:// or wss://; ${url.protocol}// is taken only for a server on this machine, not ${url.hostname}`);
+  }
+  if (ca !== undefined && url.protocol.startsWith('ws')) {
+    throw new BoardRefusal('bad-config', `a WebSocket connection takes the system's certificate authorities alone, so a ca file is taken only with tls:// or nats://`);
   }
 }
 

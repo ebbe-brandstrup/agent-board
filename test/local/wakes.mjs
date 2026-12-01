@@ -8,7 +8,7 @@ import { boardFiles } from './board-files.mjs';
 import { BoardId } from '../../src/ids.mjs';
 import { boardFolder } from '../../src/local/board-folder.mjs';
 import { MAX_OUTBOX_ENTRIES } from '../../src/local/outbox.mjs';
-import { readRequest, serialiseRequest } from '../../src/local/requests.mjs';
+import { readRequest, serialiseRequest } from '../../src/forwarder/requests.mjs';
 import { MemberId } from '../../src/member-id.mjs';
 import { HEARTBEAT_EVERY_MS, HEARTBEAT_TTL_MS } from '../../src/receiver/receiver.mjs';
 

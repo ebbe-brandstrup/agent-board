@@ -80,7 +80,7 @@ describe("the local board's unread posts to a member", () => {
     assert.deepEqual((await board.run(['read', posted.id, '--as', MEMBERS.critic])).value, { read: posted.id, queued: true });
     assert.deepEqual(await recordedHandOvers(), recordsOf([[posted.id, session]]));
     await board.start();
-    await eventually(AbortSignal.timeout(20_000), async () => (await board.run(['facts', posted.id])).value, ({ read }) => read !== undefined);
+    await eventually(AbortSignal.timeout(20_000), async () => (await board.run(['facts', posted.id, '--as', MEMBERS.critic])).value, ({ read }) => read !== undefined);
     await port.armReceiver(critic, BoardId.fresh());
     assert.deepEqual(await recordedHandOvers(), []);
   });
@@ -119,7 +119,7 @@ describe("the local board's unread posts to a member", () => {
     assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
     assert.equal(await nextId(), posted.id);
     await board.start();
-    const facts = await eventually(AbortSignal.timeout(20_000), async () => (await board.run(['facts', posted.id])).value, ({ read }) => read !== undefined);
+    const facts = await eventually(AbortSignal.timeout(20_000), async () => (await board.run(['facts', posted.id, '--as', MEMBERS.critic])).value, ({ read }) => read !== undefined);
     assert.equal(typeof facts.read, 'string');
     assert.equal(await nextId(), undefined);
   });

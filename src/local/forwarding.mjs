@@ -5,14 +5,15 @@ import { setImmediate as otherWorkFirst, setTimeout as sleep } from 'node:timers
 import { BoardRefusal } from '../refusal.mjs';
 import { boardFolder } from './board-folder.mjs';
 import { clearStaleTemporaries, makeBoardFolder, takeMembersFile, unlessUnreadable } from './files.mjs';
-import { forwarderRecord, keepForwarderRecord, releaseForwarderRecord, takeForwarderRecord } from './forwarder-record.mjs';
+import { forwarderRecord, releaseForwarderRecord, renewForwarderRecord, takeForwarderRecord } from './forwarder-record.mjs';
+import { runForwarding } from '../forwarder/run.mjs';
 import { decideRequest, isDecided, namesToDecide, whatToTake } from './forwarder.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { MemberId } from '../member-id.mjs';
 import { userIdCache } from './os-users.mjs';
 import { readOutbox } from './outbox.mjs';
 import { openRecordForWriting, RecordUnavailable } from './record-store.mjs';
-import { MAX_REQUEST_BYTES } from './requests.mjs';
+import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 
 /**
  * Runs the local board's forwarder, the only writer of the board's record.
@@ -45,32 +46,24 @@ import { MAX_REQUEST_BYTES } from './requests.mjs';
  */
 export async function runForwarder(root, { watch, emit, clock = Date.now, signal, openRecord = openRecordForWriting }) {
   const folder = boardFolder(root);
-  await makeForwarderFolders(folder);
   const holder = randomBytes(8).toString('hex');
-  await takeForwarderRecord(folder.forwarders, forwarderRecord(holder, clock(), watch), clock());
-  const keeping = keepForwarderRecord(folder.forwarders, holder, watch, clock);
   const run = { record: undefined, userIds: userIdCache(), clock };
-  try {
-    await clearStaleTemporaries([folder.root, folder.forwarders], clock());
-    run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord);
-    emit({ forwarding: root });
-    for (;;) {
-      const line = await forwardOnce(folder, run);
-      throwIfRenewalFailed(keeping);
-      if (watch === undefined) return line;
-      if (didSomething(line)) emit(line);
-      if (!(await sleptUnlessStopped(watch, signal))) return { stopped: root };
-    }
-  } finally {
-    run.record?.close();
-    await keeping.stop();
-    await releaseForwarderRecord(folder.forwarders, holder);
-  }
-}
-
-function throwIfRenewalFailed(keeping) {
-  const failure = keeping.failure();
-  if (failure !== undefined) throw failure;
+  return runForwarding({
+    where: root,
+    take: async () => {
+      await makeForwarderFolders(folder);
+      await takeForwarderRecord(folder.forwarders, forwarderRecord(holder, clock(), watch), clock());
+    },
+    open: async () => {
+      await clearStaleTemporaries([folder.root, folder.forwarders], clock());
+      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord);
+    },
+    pass: () => forwardOnce(folder, run),
+    renew: () => renewForwarderRecord(folder.forwarders, holder, watch, clock),
+    outlives: () => false,
+    release: () => releaseForwarderRecord(folder.forwarders, holder),
+    close: async () => run.record?.close(),
+  }, { watch, emit, signal });
 }
 
 async function makeForwarderFolders(folder) {
@@ -145,21 +138,6 @@ async function takenRequests(folder, { record }, { grants, userIds, owner, now }
 
 function grantedMembers(grants) {
   return grants instanceof BoardRefusal ? [] : [...grants.keys()].map((id) => MemberId.parse(id));
-}
-
-function didSomething({ pass }) {
-  return Object.values(pass).some((count) => count > 0);
-}
-
-async function sleptUnlessStopped(watch, signal) {
-  if (signal?.aborted) return false;
-  try {
-    await sleep(watch, undefined, { signal });
-    return true;
-  } catch (error) {
-    if (error?.name === 'AbortError') return false;
-    throw error;
-  }
 }
 
 /**

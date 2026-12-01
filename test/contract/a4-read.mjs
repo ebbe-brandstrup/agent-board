@@ -13,7 +13,7 @@ export function a4Read(newBoard) {
   describe('A4 read is written only after the session has the message', () => {
     const { board, sessions, signal } = sessionsForEachTest({ beforeEach, afterEach }, newBoard);
     const post = async (text) => (await board().run(['post', '--from', builder, '--to', critic, text])).value;
-    const factsOf = async (id) => (await board().run(['facts', id])).value;
+    const factsOf = async (id) => (await board().run(['facts', id, '--as', critic])).value;
     const readOf = (id) => eventually(signal(), () => factsOf(id), ({ read }) => read !== undefined).then(({ read }) => read);
 
     test("a receiver killed during its hand-over leaves the message unread, and the member's next session is handed it", { timeout: CASE_MS }, async () => {
@@ -32,9 +32,9 @@ export function a4Read(newBoard) {
       assert.deepEqual(await sessions().nextHandedOver(critic), [posted.id]);
       const [{ argv }] = await sessions().codexCalls();
       const prompt = `the session's prompt: ${argv.at(-1)}`;
-      assert.deepEqual(await runReadHook(board().env, prompt), { read: [posted.id], queued: [], refused: [] });
+      assert.deepEqual(await runReadHook(board().envOf(critic), prompt), { read: [posted.id], queued: [], refused: [] });
       const read = await readOf(posted.id);
-      assert.deepEqual(await runReadHook(board().env, prompt), { read: [posted.id], queued: [], refused: [] });
+      assert.deepEqual(await runReadHook(board().envOf(critic), prompt), { read: [posted.id], queued: [], refused: [] });
       assert.equal((await factsOf(posted.id)).read, read);
       assert.deepEqual(await sessions().nextHandedOver(critic), []);
     });
@@ -73,7 +73,7 @@ export function a4Read(newBoard) {
 
     test('a prompt that holds no message marks nothing read', { timeout: CASE_MS }, async () => {
       const posted = await post('unseen');
-      assert.deepEqual(await runReadHook(board().env, `what is next after ${posted.id} on thread ${posted.thread} from ${builder}?`), { read: [], queued: [], refused: [] });
+      assert.deepEqual(await runReadHook(board().envOf(critic), `what is next after ${posted.id} on thread ${posted.thread} from ${builder}?`), { read: [], queued: [], refused: [] });
       assert.deepEqual(Object.keys(await factsOf(posted.id)), ['delivered']);
     });
   });

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { readConfig } from '../src/config.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
+/** An account's public key, as `nsc` writes one: the issuer of a NATS board's credentials. */
+const ISSUER = 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA';
+
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
 function noFile(path) {
@@ -48,13 +51,13 @@ for (const env of [
 
 test('BOARD_CONFIG names the configuration file in place of the standard location', () => {
   const { readFile, asked } = filesReader({
-    '/elsewhere/board.json': JSON.stringify({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'https://issuer.example' }),
+    '/elsewhere/board.json': JSON.stringify({ adapter: 'nats', server: 'tls://board.example:4222', issuer: ISSUER }),
   });
   const env = { BOARD_CONFIG: '/elsewhere/board.json', XDG_CONFIG_HOME: '/xdg/config' };
   assert.deepEqual(readConfig(posix({ env, readFile })), {
     adapter: 'nats',
     server: 'tls://board.example:4222',
-    issuer: 'https://issuer.example',
+    issuer: ISSUER,
   });
   assert.deepEqual(asked, ['/elsewhere/board.json']);
 });
@@ -85,15 +88,27 @@ test('a configuration with no adapter is the local board', () => {
 });
 
 test('a nats configuration keeps its certificate authority', () => {
-  const nats = { adapter: 'nats', server: 'wss://board.example', issuer: 'https://issuer.example', ca: '/etc/board/ca.pem' };
+  const nats = { adapter: 'nats', server: 'tls://board.example', issuer: ISSUER, ca: '/etc/board/ca.pem' };
   assert.deepEqual(readConfig(withFile(nats)), nats);
+});
+
+test('a nats server is reached encrypted, or unencrypted only on this machine', () => {
+  for (const server of ['tls://board.example:4222', 'wss://board.example', 'nats://127.0.0.1:4222', 'ws://localhost:8080', 'nats://[::1]:4222']) {
+    assert.equal(readConfig(withFile({ adapter: 'nats', server, issuer: ISSUER })).server, server);
+  }
 });
 
 const refusals = {
   'an unknown adapter': { adapter: 'kafka' },
   'nats without an issuer': { adapter: 'nats', server: 'tls://board.example:4222' },
-  'nats without a server': { adapter: 'nats', issuer: 'https://issuer.example' },
-  'nats with an empty server': { adapter: 'nats', server: '', issuer: 'https://issuer.example' },
+  'nats without a server': { adapter: 'nats', issuer: ISSUER },
+  'nats with an empty server': { adapter: 'nats', server: '', issuer: ISSUER },
+  'nats with an issuer that is not an account key': { adapter: 'nats', server: 'tls://board.example:4222', issuer: 'https://issuer.example' },
+  'nats reached unencrypted on another machine': { adapter: 'nats', server: 'nats://board.example:4222', issuer: ISSUER },
+  'nats reached by an unencrypted WebSocket on another machine': { adapter: 'nats', server: 'ws://board.example', issuer: ISSUER },
+  'nats with a server that is not a URL': { adapter: 'nats', server: 'board.example', issuer: ISSUER },
+  'nats with a server of another scheme': { adapter: 'nats', server: 'https://board.example', issuer: ISSUER },
+  'nats over a WebSocket with a ca file': { adapter: 'nats', server: 'wss://board.example', issuer: ISSUER, ca: '/etc/board/ca.pem' },
   'an unknown key': { adapter: 'local', colour: 'blue' },
   'a key of the other adapter': { adapter: 'local', server: 'tls://board.example:4222' },
   'a relative folder': { adapter: 'local', folder: 'board' },

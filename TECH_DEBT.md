@@ -5,9 +5,29 @@ Compromises that shipped with a known, accepted downside. Each entry says what w
 ## The local board's read grants are enforced by the command, not the file system
 
 The board's record is shared and its members can read it, so a member that bypasses the `board` command can read traffic its grants do not cover. Posting as another member is still refused (by the forwarder's grants, and by
-the file system where members are distinct users), and NATS enforces read grants on the server. Revisit when a local
+the file system where members are distinct users), and NATS enforces read grants on the server, short of the volume
+and timing the next entry describes. The `board` command itself answers by the grants: `show`, `read`, `facts` and a
+reply treat a message the member may not read as one the board does not hold. Revisit when a local
 installation must keep members from reading each other's traffic: the forwarder would then keep a derived view per
 reader, posts and facts alike, and the record would be readable by the forwarder alone.
+
+## On NATS, a member can infer the board's overall volume and timing
+
+The server reports a stream sequence with what a member reads and writes: the acknowledgement of a write to its own
+slot or its own unread key, and the sequence of a record it gets. Each sequence counts everything the stream holds,
+so a member that polls them learns how many posts, requests and records the whole board has, and when they grew. It
+learns no sender, recipient, id or text of a message it may not read. The owner accepts this. Revisit when members
+on one server must not see each other's activity levels: the forwarder would then write each member's records to
+streams of that member's own, so a sequence counts only what the member may read.
+
+## On NATS, an idle board still asks the server a few times a second
+
+A waiting receiver looks for its member's unread messages and checks that it is still the armed receiver once a
+slice, twice a second; each look and each check makes, reads and removes a consumer of the member's own, so a view's name is held
+no longer than the look. A forwarder asks once a pass, for each member the grants define, whether its slots hold a request.
+The cost follows the number of waiting receivers and members, never the board's history. Revisit when an
+installation has enough members that this load shows on its server: a receiver would then wait on a subscription
+the server wakes, and a forwarder on one consumer of every slot.
 
 ## Where members are distinct operating-system users, one member can claim a post id another queued
 
@@ -40,6 +60,15 @@ nothing until its next prompt (an idle session until someone types to it, a long
 started again). Revisit if members are seen going deaf this way: arming would then have to be decided by something
 that can see both sessions, such as the forwarder checking a receiver's session when it reads the armed record.
 
+## An idle session is reachable only until its receiver's hook times out
+
+A receiver runs as a harness hook, and the harness ends it at the hook's timeout. A session idle longer than that
+has no receiver: it hears nothing until its next prompt arms one. Nothing is lost, since the message waits unread
+and the next receiver hands it over. The receiver is what keeps its member present, renewing its heartbeat while it
+waits, so the member's presence lapses within a heartbeat's time to live, and `post --require-listener` to it is
+refused `no-listener`: a sender can tell. Revisit when a harness can arm a hook again without a model turn, or if
+members are seen going deaf this way.
+
 ## A receiver started through a shell outlives a crashed session
 
 A harness's hook that runs the receiver through a shell (`cd … && node …`) puts the shell between the session and the
@@ -56,7 +85,7 @@ event carries the queued text. That event has not been seen against a real Codex
 text, nothing a Codex member receives is ever read, and each new Codex thread for the member is handed every unread
 message again. The member's hand-over records then grow with them: one per unread message and thread it was handed
 to. A message's records are removed at the member's next arm once its read is recorded. A waiting receiver reads one
-record per unread message it looks at, so its cost follows the member's unread messages; an arm and a run's start
+record per unread message it looks at, after its read of the board's record has ended, so its cost follows the member's unread messages and the forwarder does not share it; an arm and a run's start
 list all the member's records, so theirs follows the records. Neither is bounded while reads never land. A thread
 is taken as one run because `codex queue` queues on the thread rather than into a process; that is read from its
 help, not seen. Revisit when Codex is used through the board: check the event, and a queue made while no Codex
@@ -101,12 +130,11 @@ only where a hook is a single command, so a run taken from it would make each re
 its own, and wake the session for every unread message on every prompt. Revisit if Claude Code
 gives its hooks an id of the process, or if a message is seen handed twice to one run.
 
-## That a run is never handed a message it has read rests on how the record is read
+## On NATS, presence and a forwarder's liveness follow their writer's clock
 
-A receiver sees a message unread and then checks whether its run was handed it. Arming removes a message's hand-over
-records once its read is recorded, so a read recorded between those two steps, followed by an arm, would let the
-run be handed a message it has already read. The record's rollback journal closes the gap: the unread posts are read
-lazily inside one read of the record, during which the forwarder cannot commit. No test pins it, because the gap
-cannot be opened from outside without changing how the record is read. Revisit when the record moves to write-ahead
-logging, or its unread posts are read up front: the check would then have to hold, in one answer, the read and the
-hand-over, for instance by taking the hand-over records into account in the same read.
+A heartbeat writes the time it lasts until, and `present` compares it with the reader's clock; the bucket's own
+time-to-live counts seconds, and presence counts milliseconds. Members whose clocks disagree see each other present
+for longer or shorter by that difference. A forwarder's liveness record is judged the same way, so a member whose
+clock runs ahead of the forwarder's can take a running forwarder for none and be refused `no-board`. Revisit when
+members run on machines whose clocks are not kept in step, or when the server's per-message time-to-live counts
+milliseconds.

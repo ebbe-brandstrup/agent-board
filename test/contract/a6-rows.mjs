@@ -13,7 +13,7 @@ export function a6Rows(newBoard) {
   describe('A6 each harness row hands a message over without typing', () => {
     const { board, sessions, signal } = sessionsForEachTest({ beforeEach, afterEach }, newBoard);
     const post = async (text) => (await board().run(['post', '--from', builder, '--to', critic, text])).value;
-    const readOf = (id) => eventually(signal(), async () => (await board().run(['facts', id])).value, ({ read }) => read !== undefined);
+    const readOf = (id) => eventually(signal(), async () => (await board().run(['facts', id, '--as', critic])).value, ({ read }) => read !== undefined);
 
     test('claude: the receiver exits 2 with the framed text on standard error, and the receiver the prompt it wakes arms marks it read', { timeout: CASE_MS }, async () => {
       const session = sessions().claude(critic);

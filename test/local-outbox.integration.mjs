@@ -10,7 +10,7 @@ import { idsInOrder, placeInOutbox, postTo, waitingAcknowledgement } from './loc
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { MAX_OUTBOX_ENTRIES } from '../src/local/outbox.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
-import { postRequest, serialiseRequest } from '../src/local/requests.mjs';
+import { postRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 
@@ -56,7 +56,7 @@ describe("a member's outbox holds at most a bounded number of requests, and a pa
       await board.start();
       assert.deepEqual(await allRecorded(ids.length), ids.map(String));
       const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'recovered']);
-      assert.equal(typeof (await board.run(['facts', posted.value.id])).value.delivered, 'string', JSON.stringify(posted.value));
+      assert.equal(typeof (await board.run(['facts', posted.value.id, '--as', MEMBERS.critic])).value.delivered, 'string', JSON.stringify(posted.value));
     });
   }
 
@@ -69,7 +69,7 @@ describe("a member's outbox holds at most a bounded number of requests, and a pa
     assert.equal((await readdir(outbox)).length, MAX_OUTBOX_ENTRIES);
     await rm(path.join(outbox, (await readdir(outbox))[0]));
     const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'room again']);
-    assert.equal(typeof (await board.run(['facts', posted.value.id])).value.delivered, 'string');
+    assert.equal(typeof (await board.run(['facts', posted.value.id, '--as', MEMBERS.critic])).value.delivered, 'string');
   });
 
   test("posts made at once by a member whose outbox is nearly full are each queued or refused outbox-full, and every post queued is delivered once the forwarder goes on", async () => {

@@ -17,7 +17,7 @@ const SESSION = 'claude-session-1';
 
 /**
  * What `board-receive` reaches, around a board in memory whose reads fail with an error that is not
- * a refusal, and whose record shows the messages in `handed` handed to the session `SESSION`.
+ * a refusal, so none is read, and whose record shows the messages in `handed` handed to the session `SESSION`.
  */
 function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION } }) {
   const armed = [];
@@ -25,6 +25,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
   let time = 0;
   const port = {
     markRead: async () => { throw new Error('disk on fire'); },
+    facts: async () => ({ delivered: new Date(time).toISOString() }),
     armReceiver: async (member, receiver) => { armed.push(receiver); },
     armedReceiver: async () => armed.at(-1),
     heartbeat: async () => ({ until: new Date(time).toISOString() }),

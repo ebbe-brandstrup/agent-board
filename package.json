@@ -13,13 +13,22 @@
     "board-read": "bin/board-read.mjs"
   },
   "scripts": {
-    "quick-gate": "node --test --test-timeout=300000 \"test/**/*.test.mjs\"",
+    "quick-gate": "NODE_DISABLE_COMPILE_CACHE=1 eslint . && node --test --test-timeout=300000 \"test/**/*.test.mjs\"",
     "build": "node scripts/build.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check:dist": "node scripts/build.mjs --check",
-    "full-gate": "node --run quick-gate && node --run check:docs && node --test --test-timeout=300000 \"test/**/*.integration.mjs\" && node --run check:dist && BOARD_COMMANDS_FROM=dist node --test --test-timeout=300000 test/local.integration.mjs test/local-receiver.integration.mjs"
+    "full-gate": "node --run quick-gate && node --run check:docs && node --test --test-timeout=300000 \"test/**/*.integration.mjs\" && node --run check:dist && BOARD_COMMANDS_FROM=dist node --test --test-timeout=300000 test/local.integration.mjs test/local-receiver.integration.mjs test/nats.integration.mjs test/nats-receiver.integration.mjs"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "globals": "17.14.0"
+  },
+  "dependencies": {
+    "@nats-io/jetstream": "3.5.0",
+    "@nats-io/jwt": "0.1.0",
+    "@nats-io/kv": "3.5.0",
+    "@nats-io/nkeys": "2.1.0",
+    "@nats-io/transport-node": "3.5.0"
   }
 }

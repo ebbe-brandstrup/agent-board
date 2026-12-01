@@ -1,0 +1,150 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { headers } from '@nats-io/nats-core';
+import { connect, credsAuthenticator } from '@nats-io/transport-node';
+import { jetstreamManager } from '@nats-io/jetstream';
+import { BoardId } from '../src/ids.mjs';
+import { grantsFrom } from '../src/grants.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { mintCredential } from '../src/nats/credential.mjs';
+import { REQUESTS, SLOTS, STREAM } from '../src/nats/layout.mjs';
+import { SUBJECTS } from '../src/nats/subjects.mjs';
+import { GRANTS, MEMBERS } from './contract/members.mjs';
+import { startNatsServer } from './nats/server.mjs';
+
+const [builder, critic, outsider] = [MEMBERS.builder, MEMBERS.critic, MEMBERS.outsider].map((id) => MemberId.parse(id));
+const grants = grantsFrom(GRANTS);
+let server;
+let admin;
+
+/**
+ * These cases reach the server with nothing of the board's own between: a NATS client holding a
+ * member's issued credential, doing what the board's commands never would. What they assert is what
+ * the server keeps, so they hold only while the member's permissions refuse.
+ */
+before(async () => {
+  server = await startNatsServer();
+  admin = await connected(server.admin);
+});
+
+after(async () => {
+  await admin?.close();
+  await server?.stop();
+});
+
+async function connected(credential, member) {
+  return connect({
+    servers: server.url,
+    authenticator: credsAuthenticator(new TextEncoder().encode(credential)),
+    ...(member === undefined ? {} : { inboxPrefix: SUBJECTS.inboxPrefix(member) }),
+    timeout: 2000,
+  });
+}
+
+async function asMember(t, member) {
+  const { credential } = await mintCredential({ account: server.account, signingSeed: server.signingSeed, grants, member });
+  const nc = await connected(credential, member);
+  t.after(() => nc.close());
+  return nc;
+}
+
+async function storedOn(stream, subject) {
+  const jsm = await jetstreamManager(admin);
+  return jsm.streams.getMessage(stream, { last_by_subj: subject }).then((message) => message?.string() ?? null, () => null);
+}
+
+test("A1: a member's credential writes no request in another member's slots, and no record of the board", async (t) => {
+  const critics = await asMember(t, critic);
+  const forged = { to: builder, id: BoardId.fresh(), from: critic };
+  const asBuilder = { to: critic, id: BoardId.fresh(), from: builder };
+  const subjects = [
+    [REQUESTS, SUBJECTS.request(builder, 0)],
+    [STREAM, SUBJECTS.post(asBuilder)],
+    [STREAM, SUBJECTS.post(forged)],
+    [STREAM, SUBJECTS.fact('read', forged)],
+  ];
+  for (const [, subject] of subjects) critics.publish(subject, JSON.stringify({ kind: 'post', to: critic.toString(), text: 'forged' }));
+  await critics.flush();
+  for (const [stream, subject] of subjects) assert.equal(await storedOn(stream, subject), null, subject);
+});
+
+test("A2: a member's credential reads no record of a message it is neither party to nor granted, by a get or a listing", async (t) => {
+  const address = { to: critic, id: BoardId.fresh(), from: builder };
+  await (await jetstreamManager(admin)).jetstream().publish(SUBJECTS.post(address), JSON.stringify({ text: 'between the builder and the critic' }));
+  const outsiders = await jetstreamManager(await asMember(t, outsider), { checkAPI: false });
+  await assert.rejects(outsiders.direct.getMessage(STREAM, { last_by_subj: SUBJECTS.post(address) }));
+  await assert.rejects(outsiders.consumers.add(STREAM, { filter_subject: SUBJECTS.postsTo(critic), deliver_subject: `${SUBJECTS.inboxPrefix(outsider)}.listing` }));
+});
+
+test("a member's credential makes no consumer under another member's listener or view name, on any filter it may read", async (t) => {
+  const builders = await jetstreamManager(await asMember(t, builder), { checkAPI: false });
+  const ownFilter = 'board.post.*.*.=.*.run.builder';
+  for (const name of [SUBJECTS.listener(critic), ...SUBJECTS.views(critic)]) {
+    await assert.rejects(builders.consumers.add(STREAM, { name, filter_subject: ownFilter, ack_policy: 'explicit' }), name);
+    await assert.rejects((await jetstreamManager(admin)).consumers.info(STREAM, name), name);
+  }
+});
+
+test("a member's credential gets nothing by subject from another member's refusals, unread entries or hand-over records", async (t) => {
+  const builders = await jetstreamManager(await asMember(t, builder), { checkAPI: false });
+  const js = (await jetstreamManager(admin)).jetstream();
+  const address = { to: critic, id: BoardId.fresh(), from: builder };
+  const theirs = [
+    [STREAM, SUBJECTS.refused(critic, 'a-request')],
+    ['KV_unread', `$KV.unread.run.critic.=.${address.id}.run.builder`],
+    ['KV_handovers', `$KV.handovers.${SUBJECTS.handOver(critic, 'session', address.id)}`],
+  ];
+  for (const [, subject] of theirs) await js.publish(subject, '{}');
+  for (const [stream, subject] of theirs) await assert.rejects(builders.direct.getMessage(stream, { last_by_subj: subject }), subject);
+});
+
+test("a member's credential writes a request only to its own named slots, so the server bounds how many it has waiting", async (t) => {
+  const builders = await asMember(t, builder);
+  const unnamed = ['zzz', '500', String(SLOTS)].map((slot) => SUBJECTS.request(builder, slot));
+  for (const subject of unnamed) builders.publish(subject, '{}');
+  await builders.flush();
+  for (const subject of unnamed) assert.equal(await storedOn(REQUESTS, subject), null, subject);
+});
+
+test("a member's credential writes no other member's presence or armed receiver, and reads no bucket message by sequence", async (t) => {
+  const builders = await asMember(t, builder);
+  const theirs = [['KV_presence', `$KV.presence.${SUBJECTS.memberKey(critic)}`], ['KV_receivers', `$KV.receivers.${SUBJECTS.memberKey(critic)}`]];
+  for (const [, subject] of theirs) builders.publish(subject, '{}');
+  await builders.flush();
+  for (const [stream, subject] of theirs) assert.equal(await storedOn(stream, subject), null, subject);
+  const managed = await jetstreamManager(builders, { checkAPI: false });
+  await assert.rejects(managed.streams.getMessage('KV_receivers', { seq: 1 }));
+});
+
+test("a member's credential writes and removes nothing under another member's unread entries or hand-over records", async (t) => {
+  const builders = await asMember(t, builder);
+  const js = (await jetstreamManager(admin)).jetstream();
+  const id = BoardId.fresh();
+  const theirs = [
+    ['KV_unread', `$KV.unread.run.critic.=.${id}.run.builder`],
+    ['KV_handovers', `$KV.handovers.${SUBJECTS.handOver(critic, 'session', id)}`],
+  ];
+  for (const [, subject] of theirs) await js.publish(subject, 'kept');
+  for (const [, subject] of theirs) builders.publish(subject, 'forged');
+  const removal = headers();
+  removal.set('KV-Operation', 'PURGE');
+  for (const [, subject] of theirs) builders.publish(subject, '', { headers: removal });
+  await builders.flush();
+  for (const [stream, subject] of theirs) assert.equal(await storedOn(stream, subject), 'kept', subject);
+});
+
+test("a member's credential answers every get about an id it may not read exactly as about an id the board does not hold", async (t) => {
+  const js = (await jetstreamManager(admin)).jetstream();
+  const unreadable = BoardId.fresh();
+  const address = { to: builder, id: unreadable, from: critic };
+  for (const subject of [SUBJECTS.post(address), SUBJECTS.fact('delivered', address), SUBJECTS.id(unreadable), `board.known.${unreadable}`]) await js.publish(subject, '{}');
+  const outsiders = await jetstreamManager(await asMember(t, outsider), { checkAPI: false });
+  const answersAbout = async (id) => {
+    const probes = [`board.known.${id}`, SUBJECTS.id(id), SUBJECTS.post({ ...address, id }), SUBJECTS.fact('delivered', { ...address, id })];
+    return Promise.all(probes.map((subject) => outsiders.direct.getMessage(STREAM, { last_by_subj: subject }).then(
+      (message) => (message === null ? 'none' : 'held'),
+      (error) => `refused: ${String(error.message).replaceAll(String(id), '<id>')}`,
+    )));
+  };
+  assert.deepEqual(await answersAbout(unreadable), await answersAbout(BoardId.fresh()));
+});

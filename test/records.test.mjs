@@ -88,26 +88,25 @@ test('a fact of an unknown kind is refused as bad-fact', () => {
 const delivered = newFact({ fact: 'delivered', about: m1, by: builder, at: '2026-11-27T10:00:00.010Z' });
 const read = newFact({ fact: 'read', about: m1, by: critic, at: '2026-11-27T10:01:00.000Z' });
 
-test('the facts of a message with a reply report it delivered, read and answered at the reply', () => {
-  assert.deepEqual(facts([first, delivered, read, reply], m1), {
+test('the facts of a message report it delivered, read and answered at the time of each fact, and a reply alone answers nothing', () => {
+  const answered = newFact({ fact: 'answered', about: m1, by: critic, at: '2026-11-27T10:05:00.000Z' });
+  assert.deepEqual(facts([first, delivered, read, reply, answered], m1), {
     delivered: '2026-11-27T10:00:00.010Z',
     read: '2026-11-27T10:01:00.000Z',
     answered: '2026-11-27T10:05:00.000Z',
   });
+  assert.deepEqual(facts([first, delivered, reply], m1), { delivered: '2026-11-27T10:00:00.010Z' });
 });
 
 test('a message with no facts and no reply has no times', () => {
   assert.deepEqual(facts([first, reply], m2), {});
 });
 
-test('answered is the earliest of the reply posts and explicit answered facts about the message', () => {
+test('a time is the earliest fact of its kind about the message', () => {
   const answeredEarlier = newFact({ fact: 'answered', about: m1, by: critic, at: '2026-11-27T10:04:00.000Z' });
   const answeredLater = newFact({ fact: 'answered', about: m1, by: critic, at: '2026-11-27T10:09:00.000Z' });
-  assert.equal(facts([first, reply, answeredEarlier], m1).answered, '2026-11-27T10:04:00.000Z');
-  assert.equal(facts([first, answeredEarlier, reply], m1).answered, '2026-11-27T10:04:00.000Z');
-  assert.equal(facts([first, answeredLater, reply], m1).answered, '2026-11-27T10:05:00.000Z');
-  assert.equal(facts([first, reply, answeredLater], m1).answered, '2026-11-27T10:05:00.000Z');
-  assert.equal(facts([first, answeredLater], m1).answered, '2026-11-27T10:09:00.000Z');
+  assert.equal(facts([first, answeredLater, answeredEarlier], m1).answered, '2026-11-27T10:04:00.000Z');
+  assert.equal(facts([first, answeredEarlier, answeredLater], m1).answered, '2026-11-27T10:04:00.000Z');
 });
 
 test('a repeated fact reports its earliest time, whatever order the records are in', () => {

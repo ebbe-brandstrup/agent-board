@@ -11,13 +11,14 @@ import { a9Ids } from './contract/a9-ids.mjs';
 import { a13Delivered } from './contract/a13-delivered.mjs';
 import { tooLarge } from './contract/too-large.mjs';
 import { showMessage } from './contract/show.mjs';
+import { forwarders } from './contract/forwarders.mjs';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 
-for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage]) contractCase(newLocalBoard);
+for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders]) contractCase(newLocalBoard);
 
 const builder = MemberId.parse(MEMBERS.builder);
 const NO_BOARD_BOUND_MS = 5000;
@@ -49,7 +50,7 @@ describe('the local board', () => {
     await board.start();
     const posted = await board.runText(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'quiet']);
     const { id } = JSON.parse(posted.stdout);
-    for (const args of [['facts', id], ['listen', '--as', MEMBERS.critic, '--timeout', '500'], ['read', id, '--as', MEMBERS.critic], ['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder]]) {
+    for (const args of [['facts', id, '--as', MEMBERS.critic], ['listen', '--as', MEMBERS.critic, '--timeout', '500'], ['read', id, '--as', MEMBERS.critic], ['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder]]) {
       const { status, stdout, stderr } = await board.runText(args);
       assert.deepEqual([status, stdout.trimEnd().split('\n').length, stderr], [0, 1, ''], args.join(' '));
     }
@@ -66,7 +67,7 @@ describe('the local board', () => {
     assert.deepEqual((await listen(500)).value, { none: true });
   });
 
-  test('a post the forwarder has not taken within its bound is refused as no-board with its id, stays queued, and is delivered once the forwarder runs', async () => {
+  test('a post the forwarder has not taken within its bound is refused as no-board with its id, and is delivered once the forwarder runs', async () => {
     await board.start();
     const release = await board.holdDelivery();
     const started = Date.now();
@@ -74,11 +75,11 @@ describe('the local board', () => {
     const elapsed = Date.now() - started;
     await release();
     assert.deepEqual([status, value.refused, typeof value.id], [1, 'no-board', 'string']);
-    assert.match(value.why, /queued/);
+    assert.match(value.why, /may be on the board/);
     assert.ok(elapsed >= NO_BOARD_BOUND_MS && elapsed < 9000, `${elapsed} ms`);
     const heard = await listen(2000);
     assert.deepEqual([heard.value.id, heard.value.text], [value.id, 'queued']);
-    assert.equal(typeof (await board.run(['facts', value.id])).value.delivered, 'string');
+    assert.equal(typeof (await board.run(['facts', value.id, '--as', MEMBERS.critic])).value.delivered, 'string');
   });
 
   test('an acknowledged message is not handed over again, before the forwarder records the acknowledgement, after it, or by a restarted forwarder', async () => {

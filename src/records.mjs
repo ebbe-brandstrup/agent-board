@@ -67,9 +67,8 @@ export function newFact({ fact, about, by, at }) {
 }
 
 /**
- * The times at which a post was delivered, read and answered, from the given records alone. Each
- * time is the earliest record of it. A post is answered by an `answered` fact about it or by a
- * post replying to it, whichever is earlier. A time with no record is absent.
+ * The times at which a post was delivered, read and answered, from the given records alone: each
+ * the earliest fact of its kind about the post. A time with no fact is absent.
  *
  * @param {Iterable<Post | Fact>} records
  * @param {BoardId} id the post's id
@@ -90,9 +89,7 @@ function isEarlier(time, than) {
 }
 
 function factKindAbout(record, id) {
-  if (record.kind === 'fact' && record.about.equals(id)) return record.fact;
-  if (record.kind === 'post' && record.replyTo?.equals(id)) return 'answered';
-  return undefined;
+  return record.kind === 'fact' && record.about.equals(id) ? record.fact : undefined;
 }
 
 /**

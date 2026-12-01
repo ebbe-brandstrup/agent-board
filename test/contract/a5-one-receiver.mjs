@@ -96,7 +96,7 @@ export function a5OneReceiver(newBoard) {
       const newer = sessions().claude(critic);
       assert.deepEqual((await newer.event('receiver-ended', 0)).value.handedOver, [posted.id]);
       displaced.kill('SIGKILL');
-      const facts = await eventually(signal(), async () => (await board().run(['facts', posted.id])).value, ({ read }) => read !== undefined);
+      const facts = await eventually(signal(), async () => (await board().run(['facts', posted.id, '--as', critic])).value, ({ read }) => read !== undefined);
       assert.deepEqual(Object.keys(facts), ['delivered', 'read']);
       assert.deepEqual(await sessions().nextHandedOver(critic), []);
     });

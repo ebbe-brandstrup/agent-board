@@ -4,7 +4,7 @@ import { boardFolder } from '../../src/local/board-folder.mjs';
 import { writeInBoard } from '../../src/local/files.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { openRecordForReading, openRecordForWriting, RecordUnavailable } from '../../src/local/record-store.mjs';
-import { requestFileName } from '../../src/local/requests.mjs';
+import { requestFileName } from '../../src/forwarder/requests.mjs';
 import { MemberId } from '../../src/member-id.mjs';
 import { MEMBERS } from '../contract/members.mjs';
 import { eventually } from './board-factory.mjs';

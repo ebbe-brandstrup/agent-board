@@ -18,18 +18,20 @@ import { requireWithinLimit } from './text-limit.mjs';
  * never depends on its read being recorded.
  *
  * - `post({ from, to, text, replyTo? })` resolves to `{ id, thread }` once the board has stored
- *   the post and its delivered fact; refuses a post the grants do not allow.
+ *   the post and its delivered fact; refuses a post the grants do not allow, and `unknown-parent` a
+ *   reply to a message the sender may not read, as to one the board does not hold. Once its request
+ *   may have been written, a post whose decision is not seen, by the bound or because waiting
+ *   failed, is refused `no-board` with its `id`: the request may be on the board, where the
+ *   forwarder delivers or refuses it, so a caller follows it with `facts` rather than posting again.
  * - `take(member, { timeout? })` resolves to the member's next message not yet acknowledged, as
  *   `{ message: { id, from, thread, text }, ack() }`, waiting at most `timeout` milliseconds where
- *   given; `undefined` when the wait ends with none. Until `ack()` resolves, the same message is
- *   taken again.
+ *   given; `undefined` when the wait ends with none. Until `ack()` resolves, no later message is
+ *   taken, and the same message is taken again: at once on the local board, and on NATS once its
+ *   acknowledgement wait has passed.
  * - `nextUnread(member, { session, timeout? })` resolves to the oldest message to the member whose
  *   read the board does not hold and that was not handed to the current run of `session`, a `SessionId`, as
  *   `{ id, from, thread, text }`, waiting at most `timeout` milliseconds where given; `undefined`
  *   when the wait ends with none. Acknowledgements do not count: only a read settles a message here.
- *   On NATS this is derived from the facts on the stream, such as an ordered consumer over the
- *   member's inbox that passes over each post whose read fact is held, never from a durable
- *   consumer's acknowledgements.
  * - `startRun(member, session)` resolves once a new run of the member's `session` has started: no
  *   hand-over to the session is recorded any more, so `nextUnread` for it gives again each message
  *   whose read the board does not hold. Other sessions' records are left as they are.
@@ -41,16 +43,18 @@ import { requireWithinLimit } from './text-limit.mjs';
  * - `markRead(id, reader)` resolves to `{ recorded: true }` once the board holds a read of the
  *   message, or to `{ recorded: false }` once the board has the reader's request for it and will
  *   record it later, as when it cannot record anything now; refuses `unknown-message` for a message
- *   the board does not hold and `not-granted` for a reader that is not its recipient, whether or
- *   not it can record anything now. A second read changes nothing.
+ *   the board does not hold or the reader may not read, the one answer for both, and `not-granted`
+ *   for a reader that may read it and is not its recipient, whether or not it can record anything
+ *   now. A second read changes nothing.
  * - `heartbeat(member, ttl)` resolves to `{ until }`, the time the member is present until.
- * - `facts(id)` resolves to `{ delivered?, read?, answered? }`.
+ * - `facts(reader, id)` resolves to `{ delivered?, read?, answered? }`, and to `{}` for a message
+ *   the board does not hold and for one the reader may not read, the same answer for both.
  * - `present(member)` resolves to whether the member's heartbeat has not lapsed.
  * - `posts(reader, from)` resolves to the posts `from` sent, oldest first; refuses a reader not
  *   granted the traffic of `from`.
  * - `show(reader, id)` resolves to the post `id` whole; refuses `unknown-message` for a message the
- *   board does not hold, and `not-granted` for a reader that is neither its recipient nor granted
- *   its sender's traffic.
+ *   board does not hold and for one the reader may not read (neither its recipient nor granted its
+ *   sender's traffic), the same answer for both, so a reader cannot tell them apart.
  * - `armReceiver(member, receiver)` resolves once `receiver`, a board id the receiver gives itself,
  *   is the member's armed receiver. Of receivers armed one after another, the last is armed; of
  *   receivers armed at once, exactly one is, and it is armed for every reader after. Only the

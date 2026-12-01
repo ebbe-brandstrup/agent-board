@@ -1,14 +1,11 @@
 import { opendir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { MAX_OUTBOX_ENTRIES } from '../forwarder/requests.mjs';
+import { wroteNothing } from '../forwarder/submission.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { makeBoardFolder, temporaryNameFor, writeSynced } from './files.mjs';
 
-/**
- * The most entries a member's own commands write a member's outbox up to (`writeIntoOutbox`). An
- * honest member's outbox holds a handful: its commands remove what the board has decided, and a post
- * or a read waits for its decision before its command ends.
- */
-export const MAX_OUTBOX_ENTRIES = 128;
+export { MAX_OUTBOX_ENTRIES };
 
 /**
  * The most entries an outbox may hold and still be read (`readOutbox`), so no pass reads more than
@@ -64,10 +61,10 @@ export async function writeIntoOutbox({ root, outbox, name, text, member }, { op
   const { count } = await countedEntries(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
   if (count > MAX_OUTBOX_ENTRIES) {
     await rm(temporary, { force: true });
-    throw new BoardRefusal(
+    throw wroteNothing(new BoardRefusal(
       'outbox-full',
       `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`,
-    );
+    ));
   }
   await rename(temporary, path.join(outbox, name));
 }
