@@ -4136,24 +4136,10 @@ var Position = class _Position {
   }
   /**
    * @param {Map<string, number>} moved the new place of each source that gave records
-   * @param {string[]} sources the sources the reader reads now; any other is left out
-   * @returns {Position}
+   * @returns {Position} this position with those sources moved on, and every other where it was
    */
-  movedTo(moved, sources) {
-    return new _Position(new Map(sources.map((source) => [source, moved.get(source) ?? this.of(source)]).filter(([, place]) => place > 0)));
-  }
-  /** @param {string[]} sources @returns {string[]} the sources this position has read from that are not among `sources` */
-  beyond(sources) {
-    return [...this.#places.keys()].filter((source) => !sources.includes(source));
-  }
-  /**
-   * @param {string[]} sources the sources the reader reads now
-   * @throws {BoardRefusal} `bad-position` where the position has read from a source not among them:
-   *   what it gave from there is no longer the reader's to read
-   */
-  refuseBeyond(sources) {
-    const beyond = this.beyond(sources);
-    if (beyond.length > 0) throw new BoardRefusal("bad-position", `the position has read ${beyond.join(", ")}, which the reader may no longer read`);
+  movedTo(moved) {
+    return new _Position(new Map([...this.#places, ...moved].filter(([, place]) => place > 0)));
   }
   /** @returns {string} the text `parse` reads back, its sources in order */
   toString() {
@@ -4172,12 +4158,11 @@ async function readRecords(folder, reader, after) {
   refuseUnlessDefined(grants, reader);
   refuseWhereGrantedToPost(grants, reader);
   const sources = sourcesOf(grants, reader);
-  position.refuseBeyond(sources.map(({ key }) => key));
   const read = await answerFromRecord(folder, (record) => sources.map((source) => [source.key, record.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]));
   const moved = new Map(read.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
   return {
     records: read.flatMap(([, rows]) => rows.map(({ record }) => record)),
-    position: position.movedTo(moved, sources.map(({ key }) => key)).toString()
+    position: position.movedTo(moved).toString()
   };
 }
 function refuseWhereGrantedToPost(grants, reader) {
@@ -16075,13 +16060,12 @@ async function readRecords2(client, after) {
   const position = Position.parse(after);
   if (grantedToPost2(client)) throw new BoardRefusal("not-granted", `${client.member} may post, and the board gives its records only to a member that posts nothing`);
   const sources = [...postFilters(client.permissions), ...factFilters(client.permissions)];
-  position.refuseBeyond(sources);
   const read = [];
   for (const filter of sources) read.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE2 })]);
   const moved = new Map(read.filter(([, stored2]) => stored2.length > 0).map(([filter, stored2]) => [filter, stored2.at(-1).seq]));
   return {
     records: read.flatMap(([, stored2]) => stored2.map((one) => parseRecord(one.string()))),
-    position: position.movedTo(moved, sources).toString()
+    position: position.movedTo(moved).toString()
   };
 }
 function grantedToPost2(client) {
@@ -16754,7 +16738,7 @@ function openView(file) {
     message: database.prepare("INSERT OR IGNORE INTO messages (id, thread, sender, recipient, reply_to, verified_by, at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
     fact: database.prepare("INSERT OR IGNORE INTO facts (message, kind, member, at) VALUES (?, ?, ?, ?)"),
     queue: database.prepare("INSERT OR IGNORE INTO unsent_spans (message) VALUES (?)"),
-    newestMessage: database.prepare("SELECT id FROM messages ORDER BY at DESC, id DESC LIMIT 1"),
+    newestOfEachSender: database.prepare("SELECT id, max(at) AS at FROM messages GROUP BY sender ORDER BY at DESC, id DESC"),
     newestFact: database.prepare("SELECT message FROM facts ORDER BY at DESC, message DESC LIMIT 1"),
     unsent: database.prepare("SELECT messages.* FROM unsent_spans JOIN messages ON messages.id = unsent_spans.message ORDER BY unsent_spans.seq LIMIT ?"),
     sent: database.prepare("DELETE FROM unsent_spans WHERE message = ?")
@@ -16780,7 +16764,11 @@ function openView(file) {
       statements.setPosition.run(position);
       return added;
     }),
-    newestMessage: () => statements.newestMessage.get()?.id ?? statements.newestFact.get()?.message,
+    newestOfEachSender: () => {
+      const ids = statements.newestOfEachSender.all().map(({ id }) => id);
+      const fact = statements.newestFact.get()?.message;
+      return ids.length > 0 || fact === void 0 ? ids : [fact];
+    },
     unsent: (most) => statements.unsent.all(most).map(messageRow2),
     sent: (ids) => inTransaction2(database, () => {
       for (const id of ids) statements.sent.run(id);
@@ -16848,13 +16836,21 @@ async function recordBoard({ port, member, file, where, send: send2, watch, emit
   }
 }
 async function refuseUnlessTheBoardsView({ port, member, view, file }) {
-  const newest = view.newestMessage();
-  if (newest === void 0) return;
+  const newest = view.newestOfEachSender();
+  for (const id of newest) {
+    if (await shownTo(port, member, id)) return;
+  }
+  if (newest.length > 0) {
+    throw new BoardRefusal("bad-view", `the view ${file} holds messages the board does not give ${member}, such as ${newest[0]}: it is another board's view; name another file, or remove it and the recorder makes it again from the board`);
+  }
+}
+async function shownTo(port, member, id) {
   try {
-    await port.show(member, BoardId.parse(newest));
+    await port.show(member, BoardId.parse(id));
+    return true;
   } catch (error) {
     if (!(error instanceof BoardRefusal && error.code === "unknown-message")) throw error;
-    throw new BoardRefusal("bad-view", `the view ${file} holds the message ${newest}, which the board does not give ${member}: it is another board's view, or holds what the board no longer gives; remove it, and the recorder makes it again from the board`);
+    return false;
   }
 }
 async function passUnlessUnreachable(context) {
@@ -16884,7 +16880,7 @@ async function recordsAfter(port, member, view) {
     return await port.records(member, { after: view.position() });
   } catch (error) {
     if (!(error instanceof BoardRefusal && error.code === "bad-position")) throw error;
-    throw new BoardRefusal("bad-view", `the view ${view.file} holds what the board no longer gives ${member} (${error.message}); remove it, and the recorder makes it again from the board`);
+    throw new BoardRefusal("bad-view", `the view ${view.file} holds a position this board does not give ${member} (${error.message}); remove it, and the recorder makes it again from the board`);
   }
 }
 async function sendQueuedSpans(view, send2, emit2) {

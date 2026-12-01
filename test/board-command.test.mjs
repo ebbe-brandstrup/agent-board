@@ -7,6 +7,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../src/command.mjs';
+import { BoardId } from '../src/ids.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { framed } from '../src/receiver/frame.mjs';
 import { commandPath } from './commands.mjs';
 
 const board = commandPath('board');
@@ -115,6 +118,16 @@ test('a NATS board reached with no keeper is refused as no-credential, exit 1, w
   const { status, value } = runBoardWith({ BOARD_CONFIG: config, BOARD_KEEPER: '' }, 'present', 'run/critic');
   assert.deepEqual([status, value.refused], [1, 'no-credential']);
   assert.match(value.why, /board keep/);
+});
+
+test('board-read on a NATS board with no keeper refuses, exit 1, with the reason on standard error', () => {
+  const config = path.join(scratch, 'nats-read.json');
+  writeFileSync(config, JSON.stringify({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }));
+  const id = BoardId.fresh();
+  const frame = framed({ id, from: MemberId.parse('run/builder'), thread: id, text: 'handed over', verifiedBy: 'credential' }, { reader: MemberId.parse('run/critic') });
+  const { status, stderr } = spawnSync(process.execPath, [commandPath('board-read'), '--as', 'run/critic', '--harness', 'pi'], { input: frame, encoding: 'utf8', env: { ...process.env, BOARD_CONFIG: config, BOARD_KEEPER: '' } });
+  assert.equal(status, 1);
+  assert.match(stderr, /^board-read: the NATS board takes a member's credential from its keeper; start one with `board keep`/);
 });
 
 test('a message id that is not a board id is a bad invocation, exit 2', () => {

@@ -13,15 +13,16 @@ export const RECORDS_PER_SOURCE = 500;
  * time, each source from its own place in `after`. A reader's sources are the posts to it and the
  * facts about them, and, for each member the grants let it read, itself included, the posts that
  * member sent and the facts about them. A source's place is the record's own order for its kind of
- * record, so a member the grants let it read later is read from its start.
+ * record, so a member the grants let it read later is read from its start, and one they stop
+ * letting it read, for a while or for good, keeps its place in the position.
  *
  * @param {object} folder the board folder, as `boardFolder` gives it
  * @param {import('../member-id.mjs').MemberId} reader
  * @param {string | undefined} after a position `records` gave, undefined for the board's start
  * @returns {Promise<{ records: object[], position: string }>}
- * @throws {BoardRefusal} `not-granted` for a reader the grants do not define or let post; `bad-position` for an
- *   `after` that is not a position's text, or that has read from a source the reader no longer
- *   reads; `no-board` where the record stays unavailable
+ * @throws {BoardRefusal} `not-granted` for a reader the grants do not define or let post;
+ *   `bad-position` for an `after` that is not a position's text; `no-board` where the record stays
+ *   unavailable
  */
 export async function readRecords(folder, reader, after) {
   const position = Position.parse(after);
@@ -29,12 +30,11 @@ export async function readRecords(folder, reader, after) {
   refuseUnlessDefined(grants, reader);
   refuseWhereGrantedToPost(grants, reader);
   const sources = sourcesOf(grants, reader);
-  position.refuseBeyond(sources.map(({ key }) => key));
   const read = await answerFromRecord(folder, (record) => sources.map((source) => [source.key, record.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]));
   const moved = new Map(read.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
   return {
     records: read.flatMap(([, rows]) => rows.map(({ record }) => record)),
-    position: position.movedTo(moved, sources.map(({ key }) => key)).toString(),
+    position: position.movedTo(moved).toString(),
   };
 }
 

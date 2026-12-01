@@ -31,8 +31,7 @@ const SPANS_PER_SEND = 100;
  * @param {AbortSignal} [input.signal]
  * @returns {Promise<{ pass: { recorded: number, sent: number } } | { stopped: string }>}
  * @throws {BoardRefusal} `may-post` where the board takes a post from the member; `bad-view` for a
- *   file that is not a view, or a view holding a message, or one from a source, the board does not
- *   give the member; and
+ *   file that is not a view, or another board's view; and
  *   every refusal of a pass but `no-board` while watching
  */
 export async function recordBoard({ port, member, file, where, send, watch, emit, signal }) {
@@ -55,18 +54,29 @@ export async function recordBoard({ port, member, file, where, send, watch, emit
 }
 
 /**
- * A view holds only what the board gives the member, so its newest message must be one the board
- * shows it; one that is not is another board's view, an earlier board's at the same place, or one
- * holding a member the recorder may no longer read.
+ * A view is this board's where the board shows the member the newest message of at least one of
+ * the view's senders. Asking for one per sender, not only the newest of all, keeps a view whose
+ * newest messages are from a member the recorder no longer reads, for a while or for good; a view
+ * none of whose senders' newest message the board shows is another board's, or an earlier board's
+ * at the same place.
  */
 async function refuseUnlessTheBoardsView({ port, member, view, file }) {
-  const newest = view.newestMessage();
-  if (newest === undefined) return;
+  const newest = view.newestOfEachSender();
+  for (const id of newest) {
+    if (await shownTo(port, member, id)) return;
+  }
+  if (newest.length > 0) {
+    throw new BoardRefusal('bad-view', `the view ${file} holds messages the board does not give ${member}, such as ${newest[0]}: it is another board's view; name another file, or remove it and the recorder makes it again from the board`);
+  }
+}
+
+async function shownTo(port, member, id) {
   try {
-    await port.show(member, BoardId.parse(newest));
+    await port.show(member, BoardId.parse(id));
+    return true;
   } catch (error) {
     if (!(error instanceof BoardRefusal && error.code === 'unknown-message')) throw error;
-    throw new BoardRefusal('bad-view', `the view ${file} holds the message ${newest}, which the board does not give ${member}: it is another board's view, or holds what the board no longer gives; remove it, and the recorder makes it again from the board`);
+    return false;
   }
 }
 
@@ -95,13 +105,13 @@ async function recordedFromBoard(port, member, view) {
   }
 }
 
-/** A position the board refuses is the view's: it holds what the board no longer gives the member. */
+/** A position the board refuses is the view's: its text is not one this board's `records` gave. */
 async function recordsAfter(port, member, view) {
   try {
     return await port.records(member, { after: view.position() });
   } catch (error) {
     if (!(error instanceof BoardRefusal && error.code === 'bad-position')) throw error;
-    throw new BoardRefusal('bad-view', `the view ${view.file} holds what the board no longer gives ${member} (${error.message}); remove it, and the recorder makes it again from the board`);
+    throw new BoardRefusal('bad-view', `the view ${view.file} holds a position this board does not give ${member} (${error.message}); remove it, and the recorder makes it again from the board`);
   }
 }
 

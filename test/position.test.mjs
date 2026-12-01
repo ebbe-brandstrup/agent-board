@@ -9,11 +9,11 @@ test("the board's start is place 0 in every source", () => {
   assert.equal(Position.parse(undefined).of('posts from run/builder'), 0);
 });
 
-test('a position moved on reads back from its text with each source where it was left, and keeps only the sources still read', () => {
-  const moved = Position.parse(undefined).movedTo(new Map([['a', 3], ['b', 7]]), ['a', 'b']);
-  const again = Position.parse(moved.toString()).movedTo(new Map([['b', 9]]), ['b', 'c']);
-  assert.deepEqual([again.of('a'), again.of('b'), again.of('c')], [0, 9, 0]);
-  assert.deepEqual(JSON.parse(again.toString()), { b: 9 });
+test('a position moved on reads back from its text with each source where it was left, a source not read this time included', () => {
+  const moved = Position.parse(undefined).movedTo(new Map([['a', 3], ['b', 7]]));
+  const again = Position.parse(moved.toString()).movedTo(new Map([['b', 9]]));
+  assert.deepEqual([again.of('a'), again.of('b'), again.of('c')], [3, 9, 0]);
+  assert.deepEqual(JSON.parse(again.toString()), { a: 3, b: 9 });
 });
 
 for (const text of ['', 'not json', '[]', '{"a":-1}', '{"a":1.5}', '{"a":"3"}', 'null']) {
@@ -21,8 +21,3 @@ for (const text of ['', 'not json', '[]', '{"a":-1}', '{"a":1.5}', '{"a":"3"}', 
     assert.throws(() => Position.parse(text), refusedAs('bad-position'));
   });
 }
-
-test('a position names the sources it has read that are not among those given', () => {
-  const position = Position.parse(undefined).movedTo(new Map([['a', 3], ['b', 7]]), ['a', 'b']);
-  assert.deepEqual([position.beyond(['a', 'b', 'c']), position.beyond(['b'])], [[], ['a']]);
-});

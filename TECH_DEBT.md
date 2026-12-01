@@ -196,10 +196,12 @@ A member's credential carries its permissions, and a listing's permission names 
 each filter a member lists costs one permission under each of its views. A member whose grants let it post to no one,
 as a recorder's do, lists every filter the board's records are read from: the posts of each member it may read and
 the facts about them. Its credential therefore grows by about 1.4 KiB for each member it may read, and the issuer
-refuses one longer than one protocol line takes (`too-large`). Measured with two-segment ids: such a reader of 1
-member has a credential of about 18,000 bytes, one of 30 members about 58,000, and the most members it reads is 32,
-against a limit of 61,440 bytes. A member that may post lists only posts, and reads up to 58. An installation with
-more members than that cannot record them all from one credential. Listing under one consumer name rather than
+refuses one longer than one protocol line takes (`too-large`), 61,440 bytes. Measured by encoding the credential the
+issuer mints for a reader of every member, each member granted to address all the others: with ids of 14 characters such as
+`team/member-07` such a reader reads at most 32 members, and with ids of 6 or 7 characters such as `run/07` or
+`a/b-007`, 34; most of each permission is the subject around the id, so shorter ids gain little. A member that may
+post lists only posts, and reads up to 58 with the 14-character ids. An installation with more members than that
+cannot record them all from one credential. Listing under one consumer name rather than
 under each view would shrink the growth, at the cost of two recorders of one member contending for that name;
 wildcarding the name would let a member take another's. Revisit with grants by prefix or group, when a reader's
 permissions can name a group of senders in one filter.

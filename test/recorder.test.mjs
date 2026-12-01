@@ -75,7 +75,16 @@ test('a recorder started again goes on from where its view got to, and reads not
   assert.deepEqual(calls.filter(([name]) => name === 'records').map(([, after]) => after), ['3']);
 });
 
-test("a view whose newest message the board does not show the recorder is refused as bad-view, and the board's records are not read", async () => {
+test("a view whose newest message is from a sender the board no longer shows the recorder is kept, where it shows another sender's newest", async () => {
+  const fromCritic = newPost({ id: BoardId.fresh(), from: critic, to: builder, text: 'from the critic', verifiedBy: 'grants-alone', at: at(1), threadOf: () => undefined });
+  const fromBuilder = postAt(2);
+  const { port } = boardHolding([fromCritic, fromBuilder]);
+  const { file } = await recording(port);
+  const { port: narrowed } = boardHolding([fromCritic, fromBuilder], { shows: (id) => id !== fromBuilder.id.toString() });
+  assert.deepEqual((await recording(narrowed, { file })).outcome, { pass: { recorded: 0, sent: 0 } });
+});
+
+test("a view of which the board shows the recorder no sender's newest message is refused as bad-view, and the board's records are not read", async () => {
   const kept = postAt(1);
   const { port } = boardHolding([kept]);
   const { file } = await recording(port);

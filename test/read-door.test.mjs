@@ -54,6 +54,12 @@ test('a frame the board refuses to mark read, such as one sent to another member
   assert.deepEqual(outcome, { read: [mine.id.toString()], queued: [], refused: [{ id: theirs.id.toString(), refused: 'not-granted' }] });
 });
 
+test('a refusal that concerns the door rather than a message, such as no credential, refuses the whole read', async () => {
+  const [first, second] = [messageSaying('one'), messageSaying('two')];
+  const board = boardRefusing({ [first.id.toString()]: 'no-credential', [second.id.toString()]: 'no-credential' });
+  await assert.rejects(readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.pi, input: `${framed(first, { reader: critic })}\n${framed(second, { reader: critic })}` }), (error) => error instanceof BoardRefusal && error.code === 'no-credential');
+});
+
 test('an error that is not a refusal is not taken for one', async () => {
   const port = { markRead: async () => { throw new Error('disk on fire'); } };
   await assert.rejects(readFromPrompt({ port, member: critic, harness: HARNESS_ROWS.pi, input: framed(messageSaying('x'), { reader: critic }) }), /disk on fire/);

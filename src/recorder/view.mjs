@@ -38,8 +38,11 @@ const BUSY_MS = 5000;
  * a trace receiver, so neither a receiver that is down nor one named only later loses a span, and
  * a message given again is not queued again.
  *
+ * `newestOfEachSender` gives the id of each sender's newest message, newest first, or, in a view
+ * holding facts and no message, the message of its newest fact.
+ *
  * @param {string} file where the view is, made where there is no file
- * @returns {{ file: string, position: () => string | undefined, apply: Function, newestMessage: () => string | undefined,
+ * @returns {{ file: string, position: () => string | undefined, apply: Function, newestOfEachSender: () => string[],
  *   unsent: (most: number) => import('./rows.mjs').MessageRow[], sent: (ids: string[]) => void, close: () => void }}
  * @throws {BoardRefusal} `bad-view` for a file that is not a recorder's view, which it leaves as it is
  */
@@ -51,7 +54,7 @@ export function openView(file) {
     message: database.prepare('INSERT OR IGNORE INTO messages (id, thread, sender, recipient, reply_to, verified_by, at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
     fact: database.prepare('INSERT OR IGNORE INTO facts (message, kind, member, at) VALUES (?, ?, ?, ?)'),
     queue: database.prepare('INSERT OR IGNORE INTO unsent_spans (message) VALUES (?)'),
-    newestMessage: database.prepare('SELECT id FROM messages ORDER BY at DESC, id DESC LIMIT 1'),
+    newestOfEachSender: database.prepare('SELECT id, max(at) AS at FROM messages GROUP BY sender ORDER BY at DESC, id DESC'),
     newestFact: database.prepare('SELECT message FROM facts ORDER BY at DESC, message DESC LIMIT 1'),
     unsent: database.prepare('SELECT messages.* FROM unsent_spans JOIN messages ON messages.id = unsent_spans.message ORDER BY unsent_spans.seq LIMIT ?'),
     sent: database.prepare('DELETE FROM unsent_spans WHERE message = ?'),
@@ -77,7 +80,11 @@ export function openView(file) {
       statements.setPosition.run(position);
       return added;
     }),
-    newestMessage: () => statements.newestMessage.get()?.id ?? statements.newestFact.get()?.message,
+    newestOfEachSender: () => {
+      const ids = statements.newestOfEachSender.all().map(({ id }) => id);
+      const fact = statements.newestFact.get()?.message;
+      return ids.length > 0 || fact === undefined ? ids : [fact];
+    },
     unsent: (most) => statements.unsent.all(most).map(messageRow),
     sent: (ids) => inTransaction(database, () => {
       for (const id of ids) statements.sent.run(id);

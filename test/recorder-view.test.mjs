@@ -38,17 +38,19 @@ test('a row applied again changes nothing, and counts as nothing new', async () 
   const view = openView(await newViewFile());
   assert.equal(view.apply({ messages: [first], facts: [delivered] }, '{}'), 2);
   assert.equal(view.apply({ messages: [{ ...first, text: 'another text' }], facts: [delivered] }, '{}'), 0);
-  assert.equal(view.newestMessage(), M1);
+  assert.deepEqual(view.newestOfEachSender(), [M1]);
   view.close();
 });
 
-test("the newest message is the latest by time, and with no message the newest fact's message", async () => {
+test("each sender's newest message, newest first, and with no message the newest fact's message", async () => {
   const view = openView(await newViewFile());
-  assert.equal(view.newestMessage(), undefined);
+  assert.deepEqual(view.newestOfEachSender(), []);
   view.apply({ messages: [], facts: [delivered] }, '{}');
-  assert.equal(view.newestMessage(), M1);
-  view.apply({ messages: [reply, first], facts: [] }, '{}');
-  assert.equal(view.newestMessage(), M2);
+  assert.deepEqual(view.newestOfEachSender(), [M1]);
+  const M3 = '01JDQ0000000000000000000M3';
+  const fromCritic = { ...message(M3, '2026-11-27T10:00:30.000Z'), sender: 'run/critic', recipient: 'run/builder' };
+  view.apply({ messages: [reply, first, fromCritic], facts: [] }, '{}');
+  assert.deepEqual(view.newestOfEachSender(), [M2, M3]);
   view.close();
 });
 

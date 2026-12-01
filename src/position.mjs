@@ -3,8 +3,10 @@ import { BoardRefusal } from './refusal.mjs';
 /**
  * Where a reader has got to in the board's records: for each source it reads, the place of the
  * last record it was given, a source being one stream of records in the board's own order, such as
- * the posts one member sent. A source it has not read from is at its start, place 0. Its text is
- * the board's to give and take back; a reader keeps it as it is.
+ * the posts one member sent. A source it has not read from is at its start, place 0. A source the
+ * reader does not read for a while, because a grant was narrowed or a grants table refused, keeps
+ * its place, so the reader reads on from there once it reads that source again. Its text is the
+ * board's to give and take back; a reader keeps it as it is.
  */
 export class Position {
   #places;
@@ -42,26 +44,10 @@ export class Position {
 
   /**
    * @param {Map<string, number>} moved the new place of each source that gave records
-   * @param {string[]} sources the sources the reader reads now; any other is left out
-   * @returns {Position}
+   * @returns {Position} this position with those sources moved on, and every other where it was
    */
-  movedTo(moved, sources) {
-    return new Position(new Map(sources.map((source) => [source, moved.get(source) ?? this.of(source)]).filter(([, place]) => place > 0)));
-  }
-
-  /** @param {string[]} sources @returns {string[]} the sources this position has read from that are not among `sources` */
-  beyond(sources) {
-    return [...this.#places.keys()].filter((source) => !sources.includes(source));
-  }
-
-  /**
-   * @param {string[]} sources the sources the reader reads now
-   * @throws {BoardRefusal} `bad-position` where the position has read from a source not among them:
-   *   what it gave from there is no longer the reader's to read
-   */
-  refuseBeyond(sources) {
-    const beyond = this.beyond(sources);
-    if (beyond.length > 0) throw new BoardRefusal('bad-position', `the position has read ${beyond.join(', ')}, which the reader may no longer read`);
+  movedTo(moved) {
+    return new Position(new Map([...this.#places, ...moved].filter(([, place]) => place > 0)));
   }
 
   /** @returns {string} the text `parse` reads back, its sources in order */

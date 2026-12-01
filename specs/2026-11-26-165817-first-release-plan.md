@@ -22,8 +22,8 @@ holds the parts by id and section 4 the criteria; this plan restates neither. Ea
   the gates run and that a change touching only documents runs `check:docs` in place of the full gate.
 
 **Stack:** Node 24 ESM with no build step for the source, `node --test`, `node:sqlite`, nats.js v3
-(`@nats-io/transport-node`, `@nats-io/jetstream`, `@nats-io/kv`, `@nats-io/nkeys`, `@nats-io/jwt`), the OpenTelemetry
-OTLP/HTTP trace exporter, and esbuild for the one-file build.
+(`@nats-io/transport-node`, `@nats-io/jetstream`, `@nats-io/kv`, `@nats-io/nkeys`, `@nats-io/jwt`), OTLP/HTTP JSON
+sent with `fetch` for the recorder's spans, and esbuild for the one-file build.
 
 ## Constraints on every task
 

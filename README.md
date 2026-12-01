@@ -11,10 +11,18 @@ recorded on the board beside it, and the board keeps every message and fact as a
 
 With no configuration the board is kept in one folder on one machine and needs no server or network. An installation that
 wants a networked board configures NATS with JetStream instead. Callers never know which one is in use: only the
-`board` command reads the configuration, from `config.json` in the user's `board` configuration folder, or from the
-file `BOARD_CONFIG` names. A board written by a build before v0.1.0 is not read by this one: start a new board
-folder or stream. On either board the configuration may also set `wakeInterval`, the fewest milliseconds
-between two wakes of a member's session (see [Messages reaching a session](#messages-reaching-a-session)).
+`board` command reads the configuration, from the file `BOARD_CONFIG` names, or else from `board/config.json` in the
+user's configuration folder (`$XDG_CONFIG_HOME`, else `~/.config`; `%APPDATA%` on Windows). With no file the board is
+local, in `board` under the user's state folder (`$XDG_STATE_HOME`, else `~/.local/state`; `%LOCALAPPDATA%` on
+Windows), and a local board's file may name another folder, by absolute path:
+
+```json
+{ "adapter": "local", "folder": "/srv/board" }
+```
+
+A board written by a build before v0.1.0 is not read by this one: start a new board folder or stream. On either board
+the configuration may also set `wakeInterval`, the fewest milliseconds between two wakes of a member's session (see
+[Messages reaching a session](#messages-reaching-a-session)). The commands need Node.js 24 or later.
 
 ## The command-line contract
 
@@ -32,7 +40,7 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 | Form | Prints |
 | --- | --- |
 | `board post --from <id> --to <id> [--reply-to <msg>] [--require-listener] <text>` | `{ "id", "thread" }` once the board has stored the post; a `<text>` of `-` is read from standard input; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; refused `no-board` with an `id` where its request may be on the board without a decision yet, to follow with `board facts` rather than post again |
-| `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }` |
+| `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }`; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to |
 | `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": true }` once the board holds the request to record it when its forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
 | `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }` |
 | `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it; `{}` otherwise, as for a message the board does not hold |
@@ -44,7 +52,7 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 | `board revoke --as <id>` | on a NATS board, `{ "revoked", "users" }` once the server refuses every credential issued to the member until then; it reads `{ "signingKey", "operatorKey", "system" }` from standard input: an account signing key, the operator key, and a credential of the system account |
 | `board provision` | on a NATS board, `{ "provisioned": "<server>" }` once the streams and buckets the board writes are made, as the user whose credential is read from standard input |
 | `board keep` | on a NATS board, keeps the credential `board issue` printed, read from standard input: `{ "keeping": "<id>", "keeper": "<socket>" }`, then `{ "stopped": "<socket>" }` once SIGTERM or SIGINT stops it |
-| `board-recorder --as <id> [--view <name>] [--watch <ms>]` | `{ "recording": "<board folder or server>", "view": "<file>" }` first; without `--watch`, `{ "pass": { "recorded", "sent" } }` once it has read everything the board gives `--as` into the view; with it, such a line for each pass that recorded or sent something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; refused `may-post` for a member the board lets post, and `bad-view` for a view holding what the board does not give the member |
+| `board-recorder --as <id> [--view <name>] [--watch <ms>]` | `{ "recording": "<board folder or server>", "view": "<file>" }` first; without `--watch`, `{ "pass": { "recorded", "sent" } }` once it has read everything the board gives `--as` into the view; with it, such a line for each pass that recorded or sent something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; refused `may-post` for a member the board lets post, and `bad-view` for a file that is not a view, or another board's view |
 
 On either board, the forwarder is what moves posts from each member's requests onto the board, so `board forward
 --watch <ms>` runs while members post. On the local board it alone writes the board's record, one SQLite database in the board folder that
@@ -83,11 +91,31 @@ answer.
 
 ### Setting up a NATS board
 
+The keys and credentials below are NATS's own: a key is an nkey seed, the text an `.nk` file holds (`SA…` for an
+account's signing key, `SO…` for the operator's), and a credential is the text of a `.creds` file. The standard tool
+`nsc` makes them; where its commands are given they are a sketch of one way, and any tool that makes the same
+operator, accounts and keys will do.
+
 1. **A server.** `nats-server` with JetStream, in operator (JWT) mode, with a system account and a resolver that
    takes claim updates (`resolver: { type: full }`), so a revocation reaches it. It takes a request of the largest
    size and a member's credential on one protocol line: `max_payload` of 8 MiB and `max_control_line` of 64 KiB.
 2. **An account for the board**, with JetStream and a signing key. Keep the signing key, the operator's key and a
-   credential of the system account with whoever runs the installation; members never hold them.
+   credential of the system account with whoever runs the installation; members never hold them. With `nsc`, for
+   example:
+
+   ```sh
+   nsc add operator --name board-operator --sys --generate-signing-key
+   nsc add account --name BOARD
+   nsc edit account --name BOARD --sk generate --js-mem-storage -1 --js-disk-storage -1 --js-streams -1 --js-consumer -1
+   nsc add user --account BOARD --name provisioner
+   nsc generate creds --account BOARD --name provisioner > provisioner.creds
+   nsc generate creds --account SYS --name sys > system.creds
+   nsc generate config --nats-resolver --sys-account SYS > resolver.conf
+   ```
+
+   `resolver.conf` holds the operator, the system account and a full resolver for the server's configuration. `nsc
+   describe account BOARD` gives the account's public key (`A…`), and `nsc export keys --operator --accounts --dir
+   keys` writes the seeds: the account's signing key, and the operator's own key or one of its signing keys.
 3. **The configuration**, in each member's and the installation's `board` configuration:
 
    ```json
@@ -96,10 +124,10 @@ answer.
 
    `server` is a `tls://` or `wss://` URL; `nats://` and `ws://` are taken only for a server on the same machine. A
    `ca` key names the file of a certificate authority the system does not trust, for `tls://`.
-4. **The streams and buckets**, once: `board provision`, with a credential of an account user that may make streams on
-   standard input.
-5. **The grants**: tables in a folder, as on the local board. Run the forwarder with them and an account signing key,
-   and leave it running; it reconnects when the server restarts:
+4. **The streams and buckets**, once: `board provision`, with the text of an account user's `.creds` file on standard
+   input (`< provisioner.creds`). Running it again changes nothing.
+5. **The grants**: tables in a folder, as on the local board. Run the forwarder with them and the account's signing
+   key, its seed alone on standard input, and leave it running; it reconnects when the server restarts:
 
    ```sh
    node /path/to/agent-board/dist/board.mjs forward --watch 200 --grants /srv/board/grants < signing-key
@@ -109,8 +137,17 @@ answer.
    Give it on standard input to `board keep` where the member's session runs. The keeper holds it in memory, prints
    `{ "keeping", "keeper" }` with its socket, and signs for the member's commands; no command, file, argument or
    environment variable holds the credential itself. Start the session with `BOARD_KEEPER` set to that socket, so its
-   hooks and the commands its agent runs inherit it. `board revoke --as <id>` refuses every credential the member was
-   issued until then, and a credential issued after it is honoured.
+   hooks and the commands its agent runs inherit it. `board keep` takes the whole JSON value `board issue` printed:
+
+   ```sh
+   node /path/to/agent-board/dist/board.mjs issue --as run/critic --grants /srv/board/grants < signing-key \
+     | node /path/to/agent-board/dist/board.mjs keep
+   ```
+
+   `board revoke --as <id>` refuses every credential the member was issued until then, and a credential issued after it
+   is honoured. It takes one JSON object on standard input, its values the texts themselves: `signingKey` the account
+   signing key's seed, `operatorKey` the seed of the operator's own key or one of its signing keys, and `system` the text of a
+   system-account user's `.creds` file.
 
 ## Messages reaching a session
 
@@ -295,10 +332,13 @@ other, reading through the same board, and it posts nothing.
   With no endpoint the recorder sends nothing and needs no network, and the view keeps every span until it is sent:
   spans a receiver did not take, or recorded before an endpoint was set, are sent at the next pass that has one.
 
-A view holds only what the board gives the recorder, and is never a second record: to repair one, or to have it
-follow changed grants, stop the recorder, remove the file (with the `-wal` and `-shm` files beside it), and start
-it again, and it reads the board from its start, sending its spans again under the same ids. The recorder refuses a
-view holding a message or a member the board does not give it (`bad-view`), as another board's view would.
+A view holds only what the board gave the recorder, and is never a second record. A member the recorder stops
+reading, because its grant was narrowed or a grants table is refused, keeps what the view recorded of it, and is
+read on from where it was left once the recorder may read it again, so a slip in one table stops nothing. To repair
+a view, or to have it drop a member the recorder no longer reads, stop the recorder, remove the file (with the
+`-wal` and `-shm` files beside it), and start it again: it reads the board from its start, sending its spans again
+under the same ids. The recorder refuses another board's view (`bad-view`): a view none of whose senders' newest
+message the board shows it.
 
 1. **Grant the recorder reading and nothing else.** Its entry reads every member the view is to hold, and addresses
    no one; the recorder refuses to run as a member the board lets post (`may-post`). On a NATS board, issue it a

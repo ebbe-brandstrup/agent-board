@@ -81,9 +81,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   them by id. The position is the board's own text, to be kept and given back as it is. The board
  *   gives its records only to a reader whose grants let it post to no one, as a recorder's do, so
  *   only such a reader's credential carries what reading them takes. Refuses `not-granted` for a
- *   reader the grants do not define or let post, and `bad-position` for an `after` this
- *   board's `records` did not give, or that has read from what the reader may no longer read, since
- *   what it gave from there is no longer the reader's.
+ *   reader the grants do not define or let post, and `bad-position` for an `after` that is not a
+ *   position's text. A member the reader stops reading, for a while or for good, keeps its place in
+ *   the position, and is read on from there once the reader may read it again; what was given
+ *   before stays the reader's.
  * - `mayPost(member)` resolves to whether the board takes a post from `member` to any member at all,
  *   as its grants say.
  * - `armedReceiver(member)` resolves to the board id of the member's armed receiver, or undefined

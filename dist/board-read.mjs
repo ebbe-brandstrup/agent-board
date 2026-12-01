@@ -4136,24 +4136,10 @@ var Position = class _Position {
   }
   /**
    * @param {Map<string, number>} moved the new place of each source that gave records
-   * @param {string[]} sources the sources the reader reads now; any other is left out
-   * @returns {Position}
+   * @returns {Position} this position with those sources moved on, and every other where it was
    */
-  movedTo(moved, sources) {
-    return new _Position(new Map(sources.map((source) => [source, moved.get(source) ?? this.of(source)]).filter(([, place]) => place > 0)));
-  }
-  /** @param {string[]} sources @returns {string[]} the sources this position has read from that are not among `sources` */
-  beyond(sources) {
-    return [...this.#places.keys()].filter((source) => !sources.includes(source));
-  }
-  /**
-   * @param {string[]} sources the sources the reader reads now
-   * @throws {BoardRefusal} `bad-position` where the position has read from a source not among them:
-   *   what it gave from there is no longer the reader's to read
-   */
-  refuseBeyond(sources) {
-    const beyond = this.beyond(sources);
-    if (beyond.length > 0) throw new BoardRefusal("bad-position", `the position has read ${beyond.join(", ")}, which the reader may no longer read`);
+  movedTo(moved) {
+    return new _Position(new Map([...this.#places, ...moved].filter(([, place]) => place > 0)));
   }
   /** @returns {string} the text `parse` reads back, its sources in order */
   toString() {
@@ -4172,12 +4158,11 @@ async function readRecords(folder, reader, after) {
   refuseUnlessDefined(grants, reader);
   refuseWhereGrantedToPost(grants, reader);
   const sources = sourcesOf(grants, reader);
-  position.refuseBeyond(sources.map(({ key }) => key));
   const read = await answerFromRecord(folder, (record) => sources.map((source) => [source.key, record.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]));
   const moved = new Map(read.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
   return {
     records: read.flatMap(([, rows]) => rows.map(({ record }) => record)),
-    position: position.movedTo(moved, sources.map(({ key }) => key)).toString()
+    position: position.movedTo(moved).toString()
   };
 }
 function refuseWhereGrantedToPost(grants, reader) {
@@ -16075,13 +16060,12 @@ async function readRecords2(client, after) {
   const position = Position.parse(after);
   if (grantedToPost2(client)) throw new BoardRefusal("not-granted", `${client.member} may post, and the board gives its records only to a member that posts nothing`);
   const sources = [...postFilters(client.permissions), ...factFilters(client.permissions)];
-  position.refuseBeyond(sources);
   const read = [];
   for (const filter of sources) read.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE2 })]);
   const moved = new Map(read.filter(([, stored2]) => stored2.length > 0).map(([filter, stored2]) => [filter, stored2.at(-1).seq]));
   return {
     records: read.flatMap(([, stored2]) => stored2.map((one) => parseRecord(one.string()))),
-    position: position.movedTo(moved, sources).toString()
+    position: position.movedTo(moved).toString()
   };
 }
 function grantedToPost2(client) {
@@ -16805,6 +16789,7 @@ function startWithin(text2, bytes) {
 }
 
 // src/receiver/read-door.mjs
+var REFUSALS_OF_A_MESSAGE = /* @__PURE__ */ new Set(["unknown-message", "not-granted"]);
 async function readFromPrompt({ port, member, harness, input }) {
   const outcome2 = { read: [], queued: [], refused: [] };
   for (const id of framedIds(promptOf(harness, input))) {
@@ -16812,7 +16797,7 @@ async function readFromPrompt({ port, member, harness, input }) {
       const { recorded } = await port.markRead(id, member);
       outcome2[recorded ? "read" : "queued"].push(id.toString());
     } catch (error) {
-      if (!(error instanceof BoardRefusal)) throw error;
+      if (!(error instanceof BoardRefusal && REFUSALS_OF_A_MESSAGE.has(error.code))) throw error;
       outcome2.refused.push({ id: id.toString(), refused: error.code });
     }
   }
