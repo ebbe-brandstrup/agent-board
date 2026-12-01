@@ -7,14 +7,15 @@ const TYPES = {
   list: { accepts: Array.isArray, described: 'a list' },
   object: { accepts: isJsonObject, described: 'a JSON object' },
   time: { accepts: isTime, described: 'a UTC time as Date#toISOString writes it, with a four-digit year' },
+  milliseconds: { accepts: (value) => Number.isSafeInteger(value) && value > 0, described: 'a whole number of milliseconds above 0' },
 };
 
 /** UTC as `Date#toISOString` writes it for a year of four digits, the form that orders as text. */
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
- * @typedef {Record<string, string>} Fields each field's type: `text`, `string`, `list`, `object` or
- *   `time`, with a `?` suffix for an optional field
+ * @typedef {Record<string, string>} Fields each field's type: `text`, `string`, `list`, `object`,
+ *   `time` or `milliseconds`, with a `?` suffix for an optional field
  * @typedef {{ code: string, what: string }} Refusal the code to refuse with, and how the refusal's
  *   reason names the value
  */

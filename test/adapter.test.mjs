@@ -22,10 +22,12 @@ function recordingPort({ present = true, taken } = {}) {
     posts: async () => [],
     nextUnread: async () => undefined,
     startRun: async () => {},
-    recordHandOver: async () => true,
+    commitWake: async () => true,
     show: async () => ({}),
     armReceiver: async () => {},
     armedReceiver: async () => undefined,
+    unreadCount: async () => 0,
+    lastWake: async () => undefined,
   });
   return { port, calls };
 }

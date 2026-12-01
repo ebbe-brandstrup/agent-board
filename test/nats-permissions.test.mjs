@@ -22,7 +22,7 @@ const allowedOf = (member) => permissionsFor(grants, member).pub.allow;
 test("a member writes nothing of the board's: only requests to its own slots, each named, and its own keys", () => {
   const written = allowedOf(critic).filter((subject) => !subject.startsWith('$JS.'));
   const slots = Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(MemberId.parse('run/critic'), slot));
-  assert.deepEqual(written, [...slots, '$KV.presence.run.critic', '$KV.receivers.run.critic', '$KV.unread.run.critic.=.>', '$KV.handovers.run.critic.=.>']);
+  assert.deepEqual(written, [...slots, '$KV.presence.run.critic', '$KV.receivers.run.critic', '$KV.wakes.run.critic', '$KV.unread.run.critic.=.>']);
   assert.ok(!allowedOf(builder).some((subject) => subject.startsWith('board.')));
 });
 

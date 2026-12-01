@@ -14,13 +14,18 @@ const { DatabaseSync } = await loadSqlite();
 
 const BOARD = commandPath('board');
 
+/** The wake interval of a case's board where the case gives none: short, so cases with several wakes stay quick. */
+export const CASE_WAKE_INTERVAL_MS = 250;
+
 /** Why the local board, run by one operating-system user, cannot refuse one member's caller posting as another. */
 const ONE_USER = 'the local board refuses a caller posting as another member only where members run as distinct operating-system users, and this suite runs as one';
 
 /**
  * A board factory for the contract cases: a local board in a fresh temporary folder, reached
  * through the `board` command with `BOARD_CONFIG` naming that folder, so no case touches the
- * machine's own board.
+ * machine's own board. Its configuration sets the wake interval a case gives, and
+ * `CASE_WAKE_INTERVAL_MS` otherwise, so a case's sessions are woken one after another without waiting
+ * out the board's default.
  *
  * - `run(args, { stdin })` runs `board` with no particular caller identity.
  * - `envOf(member)` is the environment that member's own commands run with to reach this board,
@@ -40,11 +45,11 @@ const ONE_USER = 'the local board refuses a caller posting as another member onl
  *
  * @returns {Promise<object>}
  */
-export async function newLocalBoard() {
+export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {}) {
   const home = await mkdtemp(path.join(tmpdir(), 'board-contract-'));
   const folder = path.join(home, 'board');
   const config = path.join(home, 'config.json');
-  await writeFile(config, JSON.stringify({ adapter: 'local', folder }));
+  await writeFile(config, JSON.stringify({ adapter: 'local', folder, wakeInterval }));
   const env = { ...process.env, BOARD_CONFIG: config };
   let forwarders = [];
   const holders = new Set();

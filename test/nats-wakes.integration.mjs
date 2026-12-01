@@ -1,0 +1,75 @@
+import { describe, test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { connect, credsAuthenticator } from '@nats-io/transport-node';
+import { jetstream } from '@nats-io/jetstream';
+import { Kvm } from '@nats-io/kv';
+import { GRANTS, MEMBERS } from './contract/members.mjs';
+import { wakeRecordContract } from './contract/wake-records.mjs';
+import { newNatsBoard } from './nats/board-factory.mjs';
+import { BoardId } from '../src/ids.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { openNatsBoard } from '../src/nats/adapter.mjs';
+import { BUCKETS } from '../src/nats/layout.mjs';
+import { SUBJECTS } from '../src/nats/subjects.mjs';
+import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
+import { SessionId } from '../src/session-id.mjs';
+
+const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
+const session = SessionId.parse('s');
+
+wakeRecordContract(newNatsBoard, async (board, member) => {
+  const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
+  return openNatsBoard(JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), { BOARD_KEEPER });
+});
+
+describe("the NATS board's wake record and looks, beyond what every board does", () => {
+  let board;
+  beforeEach(async () => {
+    board = await newNatsBoard();
+    await board.grant(GRANTS);
+    await board.start();
+  });
+  afterEach(() => board.close());
+
+  const portOf = async (t, member) => {
+    const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
+    const opened = openNatsBoard(JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), { BOARD_KEEPER });
+    t.after(opened.close);
+    return opened.port;
+  };
+  const asAdmin = async (t) => {
+    const nc = await connect({ servers: board.server.url, authenticator: credsAuthenticator(new TextEncoder().encode(board.server.admin)) });
+    t.after(() => nc.close());
+    return { nc, js: jetstream(nc) };
+  };
+  const post = async (text) => (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value;
+
+  test("a member may not commit another member's wake, nor read its wake record", async (t) => {
+    const port = await portOf(t, MEMBERS.builder);
+    const refused = (error) => error instanceof BoardRefusal && error.code === 'not-granted';
+    await assert.rejects(port.commitWake(critic, { session, ids: [], at: Date.now() }), refused);
+    await assert.rejects(port.lastWake(critic), refused);
+    assert.equal(await (await portOf(t, MEMBERS.critic)).lastWake(critic), undefined);
+  });
+
+  test('a look that finds a message to hand over also settles a share of the read messages it passed over', async (t) => {
+    const { nc, js } = await asAdmin(t);
+    const at = new Date().toISOString();
+    const ids = Array.from({ length: 200 }, () => BoardId.fresh());
+    await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'read', at })))));
+    await Promise.all(ids.map((id) => js.publish(SUBJECTS.fact('read', { to: critic, id, from: builder }), serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at })))));
+    const ready = await post('ready');
+    const unreadEntries = async () => {
+      const kv = await new Kvm(nc).open(BUCKETS.unread);
+      let count = 0;
+      for await (const key of await kv.keys(SUBJECTS.unreadOf(critic))) count += key === undefined ? 0 : 1;
+      return count;
+    };
+    assert.equal(await unreadEntries(), 201);
+    const found = await (await portOf(t, MEMBERS.critic)).nextUnread(critic, { session, timeout: 0 });
+    assert.equal(found?.id.toString(), ready.id);
+    assert.ok(await unreadEntries() < 201, 'the look settled none of the read messages it passed over');
+  });
+});

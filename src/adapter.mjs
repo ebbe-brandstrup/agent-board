@@ -8,10 +8,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  * A message is settled two ways, for two kinds of consumer. A consumer that listens settles what
  * it takes by acknowledging it (`take`). A member's receiver settles nothing: a message is settled
  * for its member by its read, which only the session's own prompt-side event writes. A receiver
- * records each hand-over by its session and message before making it (`recordHandOver`), and never
- * takes a message already handed to its session's current run (`nextUnread`). A run is the session
+ * commits each wake whole, with the messages it hands to its session's run, before making it
+ * (`commitWake`), and never takes a message already handed to that run (`nextUnread`). A run is the session
  * as one holder keeps it, such as one process of its harness, and a new run starts with none of the
- * earlier runs' hand-overs (`startRun`), since what was handed into a holder that has ended may have
+ * earlier runs were handed (`startRun`), since what was handed into a holder that has ended may have
  * ended with it. So a message is handed to each run of the member's sessions at most once, apart from a run's
  * start, which is not ordered against the run's other receivers, to the member's sessions at
  * least once until it is read, and read once. Whether a run is handed a message again
@@ -28,24 +28,36 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   given; `undefined` when the wait ends with none. Until `ack()` resolves, no later message is
  *   taken, and the same message is taken again: at once on the local board, and on NATS once its
  *   acknowledgement wait has passed.
- * - `nextUnread(member, { session, timeout? })` resolves to the oldest message to the member whose
- *   read the board does not hold and that was not handed to the current run of `session`, a `SessionId`, as
- *   `{ id, from, thread, text }`, waiting at most `timeout` milliseconds where given; `undefined`
- *   when the wait ends with none. Acknowledgements do not count: only a read settles a message here.
- * - `startRun(member, session)` resolves once a new run of the member's `session` has started: no
- *   hand-over to the session is recorded any more, so `nextUnread` for it gives again each message
- *   whose read the board does not hold. Other sessions' records are left as they are.
- * - `recordHandOver(member, session, id)` resolves to `true` once it has recorded that the message
- *   `id` is handed to the member's `session`, and to `false` where that was recorded already, so of
- *   receivers recording the same hand-over at once exactly one is answered `true`. The record is
- *   written once, by the member alone, and goes once the board holds the message's read or a new
- *   run of the session starts.
+ * - `nextUnread(member, { session, timeout?, except? })` resolves to the oldest message to the member
+ *   whose read the board does not hold, that was not handed to the current run of `session`, a
+ *   `SessionId`, and whose id is not in `except`, as `{ id, from, thread, text }`, waiting at most
+ *   `timeout` milliseconds where given; `undefined` when the wait ends with none. Acknowledgements do
+ *   not count: only a read settles a message here.
+ * - `unreadCount(member, session)` resolves to how many messages `nextUnread` would give the current
+ *   run of `session` now, one after another: those to the member whose read the board does not hold
+ *   and that were not handed to the run.
+ * - `startRun(member, session)` resolves once a new run of the member's `session` has started: the
+ *   run was handed nothing, so `nextUnread` for it gives again each message whose read the board
+ *   does not hold. What other sessions' runs were handed is left as it is.
+ * - `commitWake(member, { session, ids, at, follows })` commits one wake of the member's session
+ *   whole: the messages `ids` are handed to the current run of `session`, and `at`, milliseconds
+ *   since the epoch, is the member's last wake. `follows` is the member's last wake as the caller
+ *   knows it, undefined where it knows of none. It resolves to `true` once the board holds the wake,
+ *   and to `false`, recording nothing, where the member's last wake is not `follows`, so a wake that
+ *   another came between is never made inside the interval since that one, or where one of `ids` was
+ *   handed to the run already, so of receivers of one run committing the same message at once
+ *   exactly one is answered `true`. A wake of no ids, as a renewal, is under the same rule. Only the
+ *   member commits its wakes; what a run was handed goes once the board holds the message's read or
+ *   a new run of the session starts.
  * - `markRead(id, reader)` resolves to `{ recorded: true }` once the board holds a read of the
  *   message, or to `{ recorded: false }` once the board has the reader's request for it and will
  *   record it later, as when it cannot record anything now; refuses `unknown-message` for a message
  *   the board does not hold or the reader may not read, the one answer for both, and `not-granted`
  *   for a reader that may read it and is not its recipient, whether or not it can record anything
  *   now. A second read changes nothing.
+ * - `lastWake(member)` resolves to the time the member's session was last woken, as the last
+ *   `commitWake` committed it, or undefined where none was. Like `armedReceiver`, it answers every
+ *   reader after a commit with that time or a later one.
  * - `heartbeat(member, ttl)` resolves to `{ until }`, the time the member is present until.
  * - `facts(reader, id)` resolves to `{ delivered?, read?, answered? }`, and to `{}` for a message
  *   the board does not hold and for one the reader may not read, the same answer for both.
@@ -65,11 +77,11 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   member. It answers the same after that receiver has ended, so a receiver armed earlier never
  *   takes the member back.
  *
- * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, recordHandOver: Function, markRead: Function,
+ * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, markRead: Function,
  *   heartbeat: Function, facts: Function, present: Function, posts: Function, show: Function,
- *   armReceiver: Function, armedReceiver: Function }} BoardPort
+ *   armReceiver: Function, armedReceiver: Function, unreadCount: Function, lastWake: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'startRun', 'recordHandOver', 'markRead', 'heartbeat', 'facts', 'present', 'posts', 'show', 'armReceiver', 'armedReceiver']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'markRead', 'heartbeat', 'facts', 'present', 'posts', 'show', 'armReceiver', 'armedReceiver', 'lastWake']);
 
 /**
  * @param {object} implementation an adapter's operations

@@ -39,8 +39,9 @@ const ADAPTERS = {
 /**
  * @param {{ adapter: string }} config as `readConfig` returns it
  * @param {{ env: Record<string, string | undefined> }} context the process's environment
- * @returns {{ port: import('./adapter.mjs').BoardPort, forward?: Function, keep?: Function, installation?: object, close: () => Promise<void> }} the configured board
+ * @returns {{ port: import('./adapter.mjs').BoardPort, forward?: Function, keep?: Function, installation?: object, close: () => Promise<void>, wakeInterval: number }}
+ *   the configured board, with its wake interval
  */
 export function openBoard(config, context) {
-  return ADAPTERS[config.adapter](config, context);
+  return { ...ADAPTERS[config.adapter](config, context), wakeInterval: config.wakeInterval };
 }

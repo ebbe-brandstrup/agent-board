@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { eventually } from '../local/board-factory.mjs';
 import { GRANTS } from './members.mjs';
 import { commandPath } from '../commands.mjs';
@@ -24,7 +24,10 @@ const quoted = (part) => `'${part.replaceAll("'", "'\\''")}'`;
 const commandLine = (parts) => parts.map(quoted).join(' ');
 
 /** The command a harness's settings run to arm a member's receiver, and to run its read door. */
-export const receiveCommand = (member, harness, extra = []) => commandLine([process.execPath, RECEIVE, '--as', member, '--harness', harness, ...extra]);
+export const receiveCommand = (member, harness, extra = [], nodeArgs = []) => commandLine([process.execPath, ...nodeArgs, RECEIVE, '--as', member, '--harness', harness, ...extra]);
+
+/** The node arguments that run a receiver on the clock `clock-ahead.mjs` gives it. */
+const CLOCK_AHEAD_ARGS = ['--import', pathToFileURL(path.join(HARNESS, 'clock-ahead.mjs')).href];
 export const readCommand = (member, harness) => commandLine([process.execPath, READ, '--as', member, '--harness', harness]);
 
 /**
@@ -32,8 +35,10 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
  * through its member's environment, the board's `envOf(member)`, with the stand-in harnesses'
  * `codex` first on the path. Every process started is stopped by `close`.
  *
- * - `claude(member, { ended?, stoppedBeforeStart?, rewrite?, id?, source? })` and `pi(member)` start a stand-in
- *   session of that harness, whose `events()` resolves to what it did so far, one object per event, and whose
+ * - `claude(member, { ended?, stoppedBeforeStart?, rewrite?, id?, source?, receiveArgs?, clockAhead? })` and `pi(member)`
+ *   start a stand-in session of that harness, its hooks running `board-receive` with `receiveArgs` after the usual
+ *   ones, and, with `clockAhead: { after, by }`, on a clock that runs `by` milliseconds ahead from `after` into each
+ *   receiver's process, whose `events()` resolves to what it did so far, one object per event, and whose
  *   `event(name, nth?)` waits for its `nth` event of that name, the first by default. A claude
  *   session is a new one unless `id` names the session it takes up, and starts with `source`
  *   (`startup` by default). Its `type()` gives it a prompt typed by hand, holding no message, and its
@@ -41,7 +46,7 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
  * - `receiver(member, harness, extra?, env?, input?)` runs `board-receive` as a child of the case's
  *   own process, with `input` on its standard input, resolving `ended` to its
  *   `{ status, value, stderr }`.
- * - `codexCalls()` resolves to each call of the stand-in `codex`, `{ argv, pid }`.
+ * - `codexCalls()` resolves to each call of the stand-in `codex`, `{ argv, pid, at }`.
  * - `nextHandedOver(member)` arms a codex receiver for the member in a session of its own, waits for its first hand-over,
  *   stops it and resolves to the ids it handed over, oldest first, from the member's oldest unread
  *   message; none where it has handed nothing over within `NOTHING_UNREAD_AFTER_MS`.
@@ -58,11 +63,11 @@ export async function sessionsOn(board, signal) {
   let sessions = 0;
   let lookers = 0;
   const linesIn = async (file) => (await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  const startSession = (script, member, harness, extraEnv = {}) => {
+  const startSession = (script, member, harness, extraEnv = {}, receiveArgs = [], nodeArgs = []) => {
     sessions += 1;
     const events = path.join(scratch, `session-${sessions}.jsonl`);
     sessionEvents.push(events);
-    const child = spawn(process.execPath, [path.join(HARNESS, script), events, receiveCommand(member, harness)], { env: { ...envOf(member), ...extraEnv }, stdio: 'ignore' });
+    const child = spawn(process.execPath, [path.join(HARNESS, script), events, receiveCommand(member, harness, receiveArgs, nodeArgs)], { env: { ...envOf(member), ...extraEnv }, stdio: 'ignore' });
     started.push(child);
     const named = (list, name) => list.filter(({ event }) => event === name);
     const session = {
@@ -94,13 +99,14 @@ export async function sessionsOn(board, signal) {
   };
   const codexCalls = () => linesIn(codexLog);
   return {
-    claude: (member, { ended = false, stoppedBeforeStart = false, rewrite, id, source } = {}) => startSession('stand-in-claude.mjs', member, 'claude', {
+    claude: (member, { ended = false, stoppedBeforeStart = false, rewrite, id, source, receiveArgs, clockAhead } = {}) => startSession('stand-in-claude.mjs', member, 'claude', {
       ...(id === undefined ? {} : { STAND_IN_SESSION_ID: id }),
       ...(source === undefined ? {} : { STAND_IN_SOURCE: source }),
       ...(ended ? { STAND_IN_SESSION_ENDED: '1' } : {}),
       ...(rewrite === undefined ? {} : { STAND_IN_REWRITE: rewrite }),
       ...(stoppedBeforeStart ? { STAND_IN_STOPPED_BEFORE_START: '1' } : {}),
-    }),
+      ...(clockAhead === undefined ? {} : { STAND_IN_CLOCK_AHEAD_AFTER_MS: String(clockAhead.after), STAND_IN_CLOCK_AHEAD_BY_MS: String(clockAhead.by) }),
+    }, receiveArgs, clockAhead === undefined ? [] : CLOCK_AHEAD_ARGS),
     pi: (member) => startSession('stand-in-pi.mjs', member, 'pi'),
     receiver,
     codexCalls,

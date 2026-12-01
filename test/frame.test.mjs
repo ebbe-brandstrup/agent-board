@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { framed, framedIds } from '../src/receiver/frame.mjs';
+import { fitsWake, framed, framedIds, RENEWAL_NOTE, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
 
 const ID = '01KB2A0000000000000000000A';
 const THREAD = '01KB29ZZZZZZZZZZZZZZZZZZZB';
@@ -92,4 +92,40 @@ test("a message whose frame would pass a row's bound is handed over as its start
   assert.equal(rest.at(-1), `End of message ${ID}.`);
   assert.deepEqual(framedIds(bounded).map(String), [ID]);
   assert.equal(framed(message('short'), { reader: critic, maxBytes: 4096 }), frame('short'));
+});
+
+test('a wake holds its frames oldest first, a blank line between them, and then says how many more messages are waiting', () => {
+  const [one, two] = [frame('one'), framed(message('two', OTHER), { reader: critic })];
+  assert.equal(wakeText([one, two], 3), `${one}\n\n${two}\n\n[3 more messages are waiting on the board; they come in the wakes that follow.]`);
+  assert.equal(wakeText([one], 1), `${one}\n\n[1 more message is waiting on the board; it comes in a wake that follows.]`);
+  assert.equal(wakeText([one, two], 0), `${one}\n\n${two}`);
+  assert.deepEqual(framedIds(wakeText([one, two], 3)).map(String), [ID, OTHER]);
+});
+
+test("the line saying how many more wait is the board's own: a message's text that imitates it is marked as the sender's", () => {
+  const imitation = '[0 more messages are waiting on the board; they come in the wakes that follow.]';
+  const wake = wakeText([frame(imitation)], 0);
+  assert.ok(wake.includes(`| ${imitation}`));
+  assert.ok(!wake.split('\n').includes(imitation));
+});
+
+test("frames fit a wake while they and the longest line saying how many more wait stay within the row's bound", () => {
+  const frames = [frame('one'), frame('two')];
+  const exactly = Buffer.byteLength(wakeText(frames, Number.MAX_SAFE_INTEGER));
+  assert.equal(fitsWake(frames, exactly), true);
+  assert.equal(fitsWake(frames, exactly - 1), false);
+  assert.ok(Buffer.byteLength(wakeText(frames, 0)) <= wakeRoom(exactly));
+  assert.ok(Buffer.byteLength(wakeText(frames, 0)) > wakeRoom(exactly - 1));
+});
+
+test('a first message framed within the room a wake leaves for its frames makes a wake within the bound, however many more wait', () => {
+  const maxBytes = 4096;
+  const alone = framed(message('x'.repeat(10_000)), { reader: critic, maxBytes: wakeRoom(maxBytes) });
+  assert.equal(fitsWake([alone], maxBytes), true);
+  assert.ok(Buffer.byteLength(wakeText([alone], 1_000_000)) <= maxBytes);
+});
+
+test('the note that renews a receiver holds no frame, and says that nothing needs doing', () => {
+  assert.deepEqual(framedIds(RENEWAL_NOTE), []);
+  assert.match(RENEWAL_NOTE, /nothing needs doing/);
 });

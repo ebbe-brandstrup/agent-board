@@ -11,12 +11,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { grantsFrom } from '../src/grants.mjs';
 import { COMMANDS } from './commands.mjs';
-import { brokenLinks, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings } from './docs-check.mjs';
+import { argumentsFor } from '../src/forms.mjs';
+import { RECEIVE } from '../src/receiver/commands.mjs';
+import { CLAUDE_HOOK_TIMEOUT_LIMIT_S } from '../src/receiver/harness-rows.mjs';
+import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings } from './docs-check.mjs';
 
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
 const ROOT = path.resolve(process.argv[2] ?? PACKAGE);
 const COMMAND_DOCUMENT = 'README.md';
 const SKIPPED_FOLDERS = new Set(['.git', 'node_modules', 'dist']);
+const CLAUDE_RECEIVER = { limit: CLAUDE_HOOK_TIMEOUT_LIMIT_S, receiverArguments: (args) => argumentsFor(RECEIVE.form, args) };
 
 const helps = Object.fromEntries(COMMANDS.map((name) => [name, helpOf(name)]));
 const markdown = markdownFiles(ROOT).map((file) => ({ path: path.relative(ROOT, file).split(path.sep).join('/'), text: readFileSync(file, 'utf8') }));
@@ -24,7 +28,7 @@ const commandDocument = markdown.find(({ path: file }) => file === COMMAND_DOCUM
 
 const findings = [
   ...commandFormFindings(documentedCommandForms(commandDocument, COMMANDS), helpCommandForms(Object.values(helps))),
-  ...markdown.flatMap(({ path: file, text }) => [...invocationFindings(text, helps), ...jsonBlockFindings(text, grantsFrom)].map((finding) => `${file}: ${finding}`)),
+  ...markdown.flatMap(({ path: file, text }) => [...invocationFindings(text, helps), ...jsonBlockFindings(text, grantsFrom), ...claudeHookFindings(text, CLAUDE_RECEIVER)].map((finding) => `${file}: ${finding}`)),
   ...brokenLinks(markdown, (file) => existsSync(path.join(ROOT, file))),
 ];
 for (const finding of findings) console.error(finding);

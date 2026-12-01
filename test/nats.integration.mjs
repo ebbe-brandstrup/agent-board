@@ -186,7 +186,7 @@ describe('the NATS board', () => {
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), JSON.stringify({ text: 'backlog' }))));
     const handing = await portOf(MEMBERS.critic);
     t.after(() => handing.close());
-    for (const id of ids) await handing.port.recordHandOver(critic, session, id);
+    await handing.port.commitWake(critic, { session, ids: ids.map(String), at: Date.now() });
     const looking = await portOf(MEMBERS.critic);
     t.after(() => looking.close());
     const timedLook = async () => {
@@ -235,7 +235,7 @@ describe('the NATS board', () => {
     const session = SessionId.parse('s');
     const handing = await portOf(MEMBERS.critic);
     t.after(() => handing.close());
-    for (const id of ids.slice(0, -1)) await handing.port.recordHandOver(critic, session, id);
+    await handing.port.commitWake(critic, { session, ids: ids.slice(0, -1).map(String), at: Date.now() });
     const looking = await portOf(MEMBERS.critic);
     t.after(() => looking.close());
     const found = await looking.port.nextUnread(critic, { session, timeout: 0 });

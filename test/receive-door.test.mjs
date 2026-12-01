@@ -19,8 +19,9 @@ const SESSION = 'claude-session-1';
  * What `board-receive` reaches, around a board in memory whose reads fail with an error that is not
  * a refusal, so none is read, and whose record shows the messages in `handed` handed to the session `SESSION`.
  */
-function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION } }) {
+function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION }, wakeInterval = 1000, wokenAt }) {
   const armed = [];
+  const wakes = [];
   const recorded = new Set(handed.map((message) => `${SESSION}/${message.id}`));
   let time = 0;
   const port = {
@@ -32,22 +33,30 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     startRun: async (member, session) => {
       for (const key of [...recorded]) if (key.startsWith(`${session}/`)) recorded.delete(key);
     },
-    recordHandOver: async (member, session, id) => !recorded.has(`${session}/${id}`) && Boolean(recorded.add(`${session}/${id}`)),
-    nextUnread: async (member, { session, timeout }) => {
-      const next = unread.find(({ id }) => !recorded.has(`${session}/${id}`));
+    commitWake: async (member, { session, ids, at }) => {
+      if (ids.some((id) => recorded.has(`${session}/${id}`))) return false;
+      for (const id of ids) recorded.add(`${session}/${id}`);
+      wakes.push(at);
+      return true;
+    },
+    nextUnread: async (member, { session, timeout, except = [] }) => {
+      const next = unread.find(({ id }) => !recorded.has(`${session}/${id}`) && !except.map(String).includes(id.toString()));
       if (next === undefined) {
         time += timeout;
         await setImmediate();
       }
       return next;
     },
+    unreadCount: async (member, session) => unread.filter(({ id }) => !recorded.has(`${session}/${id}`)).length,
+    lastWake: async () => wakes.at(-1) ?? wokenAt,
   };
   const io = {
+    board: async () => ({ port, wakeInterval }),
     port: async () => port,
     readStdin: async () => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...event }),
-    receiverEffects: () => ({ now: () => time, sessionEnded: () => false, stopped: () => false }),
+    receiverEffects: () => ({ now: () => time, sleep: async (ms) => { time += ms; await setImmediate(); }, sessionEnded: () => false, stopped: () => false }),
   };
-  return { io, armed };
+  return { io, armed, wakes };
 }
 
 test('a receiver whose read step fails with an error that is not a refusal still arms, hands over only what its session was not handed, and reports the error', async () => {
@@ -98,4 +107,11 @@ test('a receiver given --session-start where its row reads the run from its even
   const { exitCode, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--session-start', 'startup'], io, { forHarness: true });
   assert.deepEqual([exitCode, armed.length], [1, 0]);
   assert.match(stderr, /takes no --session-start/);
+});
+
+test("a receiver keeps the board's configured wake interval since the member's last wake before it wakes its session", async () => {
+  const waiting = messageSaying('waiting');
+  const { io, wakes } = ioWhoseReadsFail([waiting], { prompt: '', wakeInterval: 7000, wokenAt: 0 });
+  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  assert.deepEqual([exitCode, value.handedOver, wakes], [2, [waiting.id.toString()], [7000]]);
 });

@@ -11,7 +11,8 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  * subscribe to, closed by default.
  *
  * - **It writes only requests**, to its own slots, each named, and its own keys: its presence, armed
- *   receiver, unread entries and hand-over records. Every record of the board is the forwarder's to write.
+ *   receiver, wake record and unread entries. Every record of the board is the
+ *   forwarder's to write.
  * - **It reads under its grants**, by direct get by subject or a listing of its own: the records of
  *   messages to it, and of messages from itself and from each member it may read; the refusals of its
  *   own requests; and the forwarders' records. It may not ask for a stream's or a consumer's
@@ -45,15 +46,15 @@ export function permissionsFor(grants, member) {
   const listings = [
     ...postsFrom.map((filter) => [STREAM, filter]),
     [`KV_${BUCKETS.unread}`, ownKeys(BUCKETS.unread)],
-    [`KV_${BUCKETS.handovers}`, ownKeys(BUCKETS.handovers)],
     [`KV_${BUCKETS.receivers}`, `$KV.${BUCKETS.receivers}.${key}`],
+    [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`],
   ];
   const allow = [
     ...Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(member, slot)),
     `$KV.${BUCKETS.presence}.${key}`,
     `$KV.${BUCKETS.receivers}.${key}`,
+    `$KV.${BUCKETS.wakes}.${key}`,
     `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`,
-    ownKeys(BUCKETS.handovers),
     ...[SUBJECTS.postsTo(member), SUBJECTS.factsTo(member), ...postsFrom, ...factsFrom, SUBJECTS.refusalsOf(member)].map((filter) => `${DIRECT}${filter}`),
     ...listings.flatMap(([stream, filter]) => views.map((view) => `${API}.CONSUMER.CREATE.${stream}.${view}.${filter}`)),
     ...[...new Set(listings.map(([stream]) => stream))].flatMap((stream) => views.flatMap((view) => [`${API}.CONSUMER.INFO.${stream}.${view}`, `${API}.CONSUMER.DELETE.${stream}.${view}`])),
@@ -62,7 +63,7 @@ export function permissionsFor(grants, member) {
     `$JS.ACK.${STREAM}.${listener}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
-    ...[BUCKETS.unread, BUCKETS.handovers].map((bucket) => `${API}.DIRECT.GET.KV_${bucket}.${ownKeys(bucket)}`),
+    `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownKeys(BUCKETS.unread)}`,
   ];
   return { pub: { allow }, sub: { allow: [`${SUBJECTS.inboxPrefix(member)}.>`] } };
 }

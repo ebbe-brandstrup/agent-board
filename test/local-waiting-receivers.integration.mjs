@@ -7,7 +7,7 @@ import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
 import { DECISION_BOUND_MS } from '../src/forwarder/submission.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
-import { recordHandOver } from '../src/local/hand-overs.mjs';
+import { openLocalBoard } from '../src/local/adapter.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -42,7 +42,7 @@ test('receivers waiting on a member with thousands of handed, unread messages do
   const folder = boardFolder(board.folder);
   const critic = MemberId.parse(MEMBERS.critic);
   const ids = await recordPostsTo(folder.record, critic, HANDED_UNREAD);
-  for (const id of ids) await recordHandOver({ root: folder.root, folder: folder.handOvers(critic) }, SessionId.parse(SESSION), id);
+  await openLocalBoard(board.folder).commitWake(critic, { session: SessionId.parse(SESSION), ids: ids.map(String), at: Date.now() });
 
   const waiters = Array.from({ length: WAITING_RECEIVERS }, () => spawn(process.execPath, ['--input-type=module', '-e', WAITER, board.folder, MEMBERS.critic, SESSION], { stdio: ['ignore', 'ignore', 'inherit'] }));
   waitersFirst = () => Promise.all(waiters.map((waiter) => {

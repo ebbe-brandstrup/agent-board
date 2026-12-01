@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { brokenLinks, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings } from '../scripts/docs-check.mjs';
+import { argumentsFor } from '../src/forms.mjs';
+import { RECEIVE } from '../src/receiver/commands.mjs';
+import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings } from '../scripts/docs-check.mjs';
 
 const COMMANDS = ['board', 'board-receive', 'board-read'];
 const BOARD_HELP = {
@@ -92,4 +94,39 @@ test('a relative link to nothing is broken; a web link, an anchor, a folder, a l
 
 test('a subcommand that takes no arguments is given as its name alone', () => {
   assert.deepEqual(helpCommandForms([{ usage: 'board <subcommand> [arguments]', subcommands: { keep: { arguments: '' } } }]), ['board <subcommand> [arguments]', 'board keep']);
+});
+
+const receiverArguments = (args) => argumentsFor(RECEIVE.form, args);
+const LIMIT = 2147483;
+const receiverHook = (command, fields) => ({ type: 'command', command, ...fields });
+const settingsWith = (hooks) => `\`\`\`json\n${JSON.stringify({ hooks: { SessionStart: [{ hooks }] } })}\n\`\`\``;
+const findingsFor = (hook) => claudeHookFindings(settingsWith([hook]), { limit: LIMIT, receiverArguments });
+
+test('a Claude Code hook a document gives for a claude receiver runs with asyncRewake and the longest timeout Claude Code holds, however the command spells its harness', () => {
+  for (const command of ['node dist/board-receive.mjs --as run/critic --harness claude', "node '/a path/dist/board-receive.mjs' --harness=claude --as run/critic", 'board-receive --as run/critic --harness "claude"']) {
+    assert.deepEqual(findingsFor(receiverHook(command, { asyncRewake: true, timeout: LIMIT })), [], command);
+    assert.equal(findingsFor(receiverHook(command, { asyncRewake: true, timeout: 60 })).length, 1, command);
+  }
+});
+
+test('a claude receiver hook with a timeout below, above or without the limit, or without asyncRewake, is a finding that says what it does and what to give', () => {
+  const command = 'node dist/board-receive.mjs --as run/critic --harness=claude';
+  assert.deepEqual(findingsFor(receiverHook(command, { asyncRewake: true, timeout: 86400 })), [`a claude receiver hook with a timeout of 86400, which ends the receiver before it renews itself; give ${LIMIT}`]);
+  assert.deepEqual(findingsFor(receiverHook(command, { asyncRewake: true, timeout: LIMIT + 1 })), [`a claude receiver hook with a timeout of ${LIMIT + 1}, more than Claude Code holds, which ends the receiver at once; give ${LIMIT}`]);
+  assert.deepEqual(findingsFor(receiverHook(command, { asyncRewake: true })), [`a claude receiver hook with no timeout, so Claude Code's default ends the receiver before it renews itself; give ${LIMIT}`]);
+  assert.deepEqual(findingsFor(receiverHook(command, { timeout: LIMIT })), ['a claude receiver hook without asyncRewake, whose exit wakes nothing']);
+});
+
+test('a claude receiver hook given --timeout is a finding, since the receiver then ends quietly before it renews itself', () => {
+  for (const command of ['node dist/board-receive.mjs --as run/critic --harness claude --timeout 5000', 'board-receive --timeout=5000 --as run/critic --harness=claude']) {
+    assert.deepEqual(findingsFor(receiverHook(command, { asyncRewake: true, timeout: LIMIT })), ['a claude receiver hook given --timeout, which ends the receiver quietly before it renews itself, leaving an idle session deaf; give none'], command);
+  }
+});
+
+test("a hook for another harness's receiver, or for another command, is left alone, and one whose arguments the receiver refuses is a finding", () => {
+  assert.deepEqual(findingsFor(receiverHook('node dist/board-receive.mjs --as run/critic --harness pi', { timeout: 5 })), []);
+  assert.deepEqual(findingsFor(receiverHook('echo --harness claude board-receive', { timeout: 5 })), []);
+  assert.deepEqual(findingsFor(receiverHook('node dist/board-read.mjs --as run/critic --harness claude', { timeout: 5 })), []);
+  const [refused] = findingsFor(receiverHook('node dist/board-receive.mjs --as run/critic --harness claude --wait 5', { asyncRewake: true, timeout: LIMIT }));
+  assert.match(refused, /^a board-receive hook whose arguments the receiver refuses: /);
 });

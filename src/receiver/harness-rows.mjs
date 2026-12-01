@@ -1,5 +1,9 @@
 import { BoardRefusal } from '../refusal.mjs';
 import { SessionId } from '../session-id.mjs';
+import { MAX_TEXT_BYTES } from '../text-limit.mjs';
+
+/** The longest `timeout`, in seconds, Claude Code holds a hook for: its timer overflows past it and ends the hook at once. */
+export const CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2_147_483;
 
 const SESSION = '{session}';
 const TEXT = '{text}';
@@ -50,12 +54,21 @@ const TEXT = '{text}';
  * the event on standard input. Such a receiver first writes read for each message framed in the
  * event's prompt, then arms.
  *
- * `maxBytes`, where a row has it, is the most its mechanism carries: a larger frame is handed over
- * bounded, as `framed` says. `codex queue` takes the message as one argument, and Linux lets one
- * argument hold at most 128 KiB. Claude Code shows an `asyncRewake` hook's standard error to the
- * model whole, but drops all of it once the hook's output passes 8 MiB, and cuts a blocking error
- * from any other hook at 50,000 characters; the claude row keeps to the smaller, which a byte bound
- * keeps to for any text.
+ * `maxBytes` is the most one hand-over carries, the bound of a wake: a wake holds as many unread
+ * messages as fit within it, and a first message too large for it alone is handed over bounded, as
+ * `framed` says. `codex queue` takes the message as one argument, and Linux lets one argument hold
+ * at most 128 KiB. Claude Code shows an `asyncRewake` hook's standard error to the model whole, but
+ * drops all of it once the hook's output passes 8 MiB, and cuts a blocking error from any other hook
+ * at 50,000 characters; the claude row keeps to the smaller, which a byte bound keeps to for any
+ * text. pi's follow-up message has no limit of its own that has been measured, so its row takes the
+ * board's largest message, and no wake pushes more into a session at once than one message could.
+ *
+ * `longestWait` is the longest, in milliseconds, a receiver of the row may wait before its harness
+ * ends it; a receiver whose row hands over by exiting renews itself then, as `receive` says. Claude
+ * Code ends an `asyncRewake` hook at its `timeout`, and a `timeout` above
+ * `CLAUDE_HOOK_TIMEOUT_LIMIT_S` overflows its timer and ends the hook at once, so the claude row
+ * waits a minute less than that limit, the room renewing takes. pi's extension and a codex receiver
+ * run for as long as they are left to, so their rows wait without a limit.
  */
 export const HARNESS_ROWS = Object.freeze({
   claude: row({
@@ -65,8 +78,17 @@ export const HARNESS_ROWS = Object.freeze({
     run: { from: 'event', field: 'source', starts: ['startup', 'resume', 'fork'] },
     armedByEvents: true,
     maxBytes: 50_000,
+    longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
   }),
-  pi: row({ handOver: { by: 'exit', stream: 'stdout', status: 0 }, prompt: { by: 'text' }, session: { from: 'argument' }, run: { from: 'argument', starts: ['startup', 'new', 'resume', 'fork'] }, armedByEvents: true }),
+  pi: row({
+    handOver: { by: 'exit', stream: 'stdout', status: 0 },
+    prompt: { by: 'text' },
+    session: { from: 'argument' },
+    run: { from: 'argument', starts: ['startup', 'new', 'resume', 'fork'] },
+    armedByEvents: true,
+    maxBytes: MAX_TEXT_BYTES,
+    longestWait: Infinity,
+  }),
   codex: row({
     handOver: { by: 'command', argv: ['codex', 'queue', '--thread', '{session}', '--message', '{text}'] },
     prompt: { by: 'json', field: 'prompt' },
@@ -74,6 +96,7 @@ export const HARNESS_ROWS = Object.freeze({
     run: { from: 'none' },
     armedByEvents: false,
     maxBytes: 100_000,
+    longestWait: Infinity,
   }),
 });
 
@@ -161,8 +184,8 @@ export function promptOf(harness, input) {
   return text;
 }
 
-function row({ handOver, prompt, session, run, armedByEvents, maxBytes }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, ...(maxBytes === undefined ? {} : { maxBytes }) });
+function row({ handOver, prompt, session, run, armedByEvents, maxBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, longestWait });
 }
 
 function jsonObjectOrUndefined(text) {

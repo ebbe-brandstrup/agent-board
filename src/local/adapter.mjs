@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -13,9 +14,10 @@ import { membersFolderRefusal } from './folder-owner.mjs';
 import { isDecided, isSettled, isShownTo, messageShownTo, refuseUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
 import { hasLiveForwarder, readForwarderRecords } from './forwarder-record.mjs';
 import { readGrants } from './grants-folder.mjs';
-import { handOverRecords, isHandedTo, recordHandOver, removeRecordsOfRead, startRun } from './hand-overs.mjs';
 import { heartbeatFor, isPresent, parseHeartbeat, serialiseHeartbeat } from './heartbeat.mjs';
 import { userIdsOf } from './os-users.mjs';
+import { EMPTY_WAKE_RECORD, handedIds, handedTo, lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
+import { commitWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { readOutbox, writeIntoOutbox } from './outbox.mjs';
 import { openRecordForReading, RecordUnavailable } from './record-store.mjs';
 import { acknowledgeRequest, ASKS, postRequest, readRequest, requestFileName, serialiseRequest } from '../forwarder/requests.mjs';
@@ -47,9 +49,9 @@ const EMPTY_RECORD = Object.freeze({
  * that member's outbox whose outcome the record holds.
  *
  * The unread posts to a member are those whose read the record does not hold, less, for each
- * session, the ones the member's record of hand-overs says were handed to its current run
- * (`hand-overs.mjs`). A message's hand-overs are removed by arming, once the record holds its
- * read; starting a run removes the session's own.
+ * session, the ones the member's wake record says were handed to its current run. The wake record
+ * is committed whole, a version at a time (`wake-records.mjs`); each change drops the messages
+ * whose read the record holds.
  *
  * @param {string} root the board folder
  * @returns {import('../adapter.mjs').BoardPort} whose `post` refuses `no-board` at once, writing
@@ -74,12 +76,16 @@ export function openLocalBoard(root) {
     facts: (reader, id) => facts(folder, reader, id),
     present: (member) => present(folder, member),
     posts: (reader, from) => posts(folder, reader, from),
-    nextUnread: (member, { session, timeout } = {}) => nextUnread(folder, member, requireSessionId(session), timeout),
-    startRun: (member, session) => startRun(folder.handOvers(member), requireSessionId(session)),
-    recordHandOver: (member, session, id) => recordHandOver({ root: folder.root, folder: folder.handOvers(member) }, requireSessionId(session), requireBoardId(id)),
+    nextUnread: (member, { session, timeout, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout, new Set(except.map(String))),
+    startRun: async (member, session) => {
+      await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, requireSessionId(session), read));
+    },
+    commitWake: (member, { session, ids, at, follows }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session: requireSessionId(session), ids: ids.map((id) => BoardId.parse(String(id)).toString()), at, follows }, read)),
     show: (reader, id) => show(folder, reader, id),
     armReceiver: (member, receiver) => armReceiver(folder, member, receiver),
     armedReceiver: (member) => armedReceiver(folder, member),
+    unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session)),
+    lastWake: async (member) => lastWakeOf((await wakeRecordOf(folder, member)).record),
   });
 }
 
@@ -178,27 +184,58 @@ async function askedBy(folder, member, fact) {
 }
 
 /**
- * Waits for the oldest post to the member whose read the record does not hold and that was not
- * handed to the current run of `session`. The unread posts are taken from the record whole, and
- * the hand-over records are checked once the record's read has ended, so a waiting receiver holds
- * the record no longer than any other command's read. A message read and its record removed
- * between the two can be given here; the receiver's check of the read once its hand-over is
- * recorded is what keeps it from a run that has read it.
+ * Waits for the oldest post to the member whose read the record does not hold, that was not handed
+ * to the current run of `session` and is not in `except`. The unread posts are taken from the
+ * record whole, and the wake record is read once the record's read has ended, so a waiting
+ * receiver holds the record no longer than any other command's read. A message read and dropped
+ * from the wake record between the two can be given here; the receiver's check of the read once its
+ * wake is committed is what keeps it from a run that has read it.
  */
-async function nextUnread(folder, member, session, timeout) {
+async function nextUnread(folder, member, session, timeout, except) {
   const deadline = timeout === undefined ? Infinity : Date.now() + timeout;
   for (;;) {
-    const unread = await answerFromRecord(folder, (record) => [...record.unreadTo(member)]);
-    const next = await firstNotHandedTo(unread, folder.handOvers(member), session);
+    const next = (await waitingFor(folder, member, session, except))[0];
     if (next !== undefined) return messageOf(next);
     if (Date.now() >= deadline) return undefined;
     await sleep(Math.min(POLL_MS, deadline - Date.now()));
   }
 }
 
-async function firstNotHandedTo(posts, handOvers, session) {
-  for (const post of posts) if (!(await isHandedTo(handOvers, session, post.id))) return post;
-  return undefined;
+async function unreadCount(folder, member, session) {
+  return (await waitingFor(folder, member, session, new Set())).length;
+}
+
+/** The unread posts to the member, oldest first, that the run of `session` was not handed and `except` does not name. */
+async function waitingFor(folder, member, session, except) {
+  const unread = await answerFromRecord(folder, (record) => [...record.unreadTo(member)]);
+  const handed = handedTo((await wakeRecordOf(folder, member)).record, session);
+  return unread.filter(({ id }) => !handed.has(id.toString()) && !except.has(id.toString()));
+}
+
+/** The member's wake record, taken only from a state folder that is the member's. */
+async function wakeRecordOf(folder, member) {
+  const file = folder.wakes(member);
+  if (!existsSync(file) || (await stateFolderRefusal(folder, member)) !== undefined) return { record: EMPTY_WAKE_RECORD, version: -1 };
+  return readWakeRecord(file);
+}
+
+/**
+ * Changes the member's wake record and commits it whole, reading it again and changing it again
+ * where another of the member's receivers committed first.
+ *
+ * @param {(record: object, read: Set<string>) => object | undefined} change the record changed, given
+ *   the ids it holds whose read the board's record holds; undefined refuses the change
+ * @returns {Promise<boolean>} whether the change was committed
+ */
+async function changeWakeRecord(folder, member, change) {
+  for (;;) {
+    const { record, version } = await wakeRecordOf(folder, member);
+    const held = handedIds(record);
+    const read = await pollRecord(folder, (board) => held.filter((id) => board.facts(BoardId.parse(id)).read !== undefined));
+    const changed = change(record, new Set(read ?? []));
+    if (changed === undefined) return false;
+    if (await commitWakeRecord({ root: folder.root, file: folder.wakes(member) }, version, changed)) return true;
+  }
 }
 
 function messageOf({ id, from, thread, text }) {
@@ -244,11 +281,6 @@ async function present(folder, member) {
  * order receivers armed at once and every reader after sees the one renamed last.
  */
 async function armReceiver(folder, member, receiver) {
-  const handOvers = folder.handOvers(member);
-  const records = await handOverRecords(handOvers);
-  const handedOver = [...new Set(records.map(({ message }) => message))];
-  const read = await pollRecord(folder, (record) => handedOver.filter((id) => record.facts(BoardId.parse(id)).read !== undefined));
-  if (read !== undefined) await removeRecordsOfRead(handOvers, records, read);
   await writeInBoard(folder.root, folder.receiver(member), serialiseArmedReceiver(requireBoardId(receiver)));
 }
 

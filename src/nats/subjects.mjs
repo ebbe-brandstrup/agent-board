@@ -14,7 +14,7 @@ const END = '=';
 const tokens = (member) => member.toSubjectTokens();
 const digest = (member) => createHash('sha256').update(member.toString()).digest('hex').slice(0, 40);
 
-/** How many listings a member may have open at once on one stream, such as a receiver's follow and a listing of its hand-overs. */
+/** How many listings a member may have open at once on one stream, such as a receiver's follow and a listing of its unread entries. */
 export const VIEWS = 4;
 const stars = (length) => '*.'.repeat(length);
 
@@ -40,10 +40,8 @@ const stars = (length) => '*.'.repeat(length);
  *   `length` segments; `=` is never a segment or an id, so another length never matches.
  *   `withId(filter, id)` narrows one of those post or fact filters to one message id.
  * - `requestsOf(member)`, `refusalsOf(member)`: a member's slots, and the refusals of its requests.
- * - `memberKey(member)`: a member's key in the `presence` and `receivers` buckets.
+ * - `memberKey(member)`: a member's key in the `presence`, `receivers` and `wakes` buckets.
  * - `unreadOf(member)`: a member's entries in the `unread` bucket, keyed by their message's address.
- * - `handOver(member, session, id)`, `handOversOfSession`, `handOversOfMessage`: a member's hand-over
- *   records in the `handovers` bucket, and the filters of one session's or one message's.
  * - `issued(member, user)`, `issuedTo(member)`: the installation's record of the user keys issued to
  *   a member, in the `issued` bucket.
  * - `listener(member)`: the name of the member's durable listener, which its permissions bind to it.
@@ -71,9 +69,6 @@ export const SUBJECTS = Object.freeze({
   refusalsOf: (member) => `board.refused.${tokens(member)}.${END}.>`,
   memberKey: (member) => tokens(member),
   unreadOf: (member) => `${tokens(member)}.${END}.>`,
-  handOver: (member, session, id) => `${tokens(member)}.${END}.${session}.${id}`,
-  handOversOfSession: (member, session) => `${tokens(member)}.${END}.${session}.*`,
-  handOversOfMessage: (member, id) => `${tokens(member)}.${END}.*.${id}`,
   issued: (member, user) => `${tokens(member)}.${END}.${user}`,
   issuedTo: (member) => `${tokens(member)}.${END}.*`,
   listener: (member) => `listener-${digest(member)}`,

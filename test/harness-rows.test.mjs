@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { HARNESS_ROWS, handOverCommand, harnessRow, promptOf, sessionOf, startsRun } from '../src/receiver/harness-rows.mjs';
+import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, handOverCommand, harnessRow, promptOf, sessionOf, startsRun } from '../src/receiver/harness-rows.mjs';
+import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { SessionId } from '../src/session-id.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
@@ -89,4 +90,15 @@ test('codex queue takes a message in one argument, so its row carries at most wh
 
 test("claude hands a message over in the text of a blocking error, so its row carries at most the 50,000 characters Claude Code keeps of one, far below the 8 MiB past which it drops a hook's standard error", () => {
   assert.equal(HARNESS_ROWS.claude.maxBytes, 50_000);
+});
+
+test("pi's follow-up message has no limit of its own that was measured, so its row carries at most the board's largest message", () => {
+  assert.equal(HARNESS_ROWS.pi.maxBytes, MAX_TEXT_BYTES);
+});
+
+test("claude ends an asyncRewake hook at its timeout, at most 2,147,483 seconds before its timer overflows and kills the hook at once, so its receiver waits at most a minute less than that, and the others' wait without a limit", () => {
+  assert.equal(CLAUDE_HOOK_TIMEOUT_LIMIT_S, 2_147_483);
+  assert.ok(CLAUDE_HOOK_TIMEOUT_LIMIT_S * 1000 <= 2 ** 31 - 1, 'the hook timeout the recipe gives fits the timer Claude Code sets from it');
+  assert.equal(HARNESS_ROWS.claude.longestWait, (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000);
+  assert.deepEqual([HARNESS_ROWS.pi.longestWait, HARNESS_ROWS.codex.longestWait], [Infinity, Infinity]);
 });

@@ -41,14 +41,15 @@ export const CONDITIONS = Object.freeze({
 
 /**
  * Registers, for each named condition and for one, two and three unread messages, a case that
- * starts a stand-in Claude Code session and asserts it is woken once for each message: each
- * message wakes it once, nothing else does, and neither the session's later receivers, a prompt
- * typed by hand nor a compaction of its conversation wake it again.
+ * starts a stand-in Claude Code session and asserts each message reaches it in one wake: the
+ * messages waiting when it starts wake it once, together, nothing else does, and neither the
+ * session's later receivers, a prompt typed by hand nor a compaction of its conversation wake it
+ * again.
  *
  * @param {string[]} names keys of `CONDITIONS`
  */
 export function wakeOncePerMessage(names) {
-  describe('a session is woken once for each message it is handed, whatever happens to its read', () => {
+  describe('a session is handed each message in one wake, whatever happens to its read', () => {
     const { board, sessions, signal } = sessionsForEachTest({ beforeEach, afterEach }, newLocalBoard);
     const { postNumbered, aReceiverWaitsAWholeInterval, wakesBy } = wakeWatch(board, signal);
     for (const name of names) {
@@ -58,12 +59,12 @@ export function wakeOncePerMessage(names) {
           const posted = await postNumbered(count);
           await condition.board?.({ board: board(), signal: signal() });
           const session = sessions().claude(critic, { rewrite: condition.rewrite });
-          await session.event('prompt', count - 1);
+          await session.event('prompt');
           await typedAndCompacted(session);
           await aReceiverWaitsAWholeInterval();
           const events = await session.events();
           assert.deepEqual(posted.map(({ id }) => wakesBy(events, id).length), posted.map(() => 1));
-          assert.equal(events.filter(({ event }) => event === 'prompt').length, count);
+          assert.equal(events.filter(({ event }) => event === 'prompt').length, 1);
         });
       }
     }
@@ -73,28 +74,28 @@ export function wakeOncePerMessage(names) {
 /**
  * Registers a case where a stand-in Claude Code session is woken for two unread messages under the
  * named condition, ends, and is taken up again under its id in a new process, and asserts that each
- * run is woken once for each message, however its later prompts and compactions go.
+ * run is handed each message in one wake, however its later prompts and compactions go.
  *
  * @param {string} name a key of `CONDITIONS` under which reads are not recorded
  */
 export function wakeOncePerRun(name) {
-  describe('a session taken up again under its id in a new process is a new run of it, woken once more for each message it never read', () => {
+  describe('a session taken up again under its id in a new process is a new run of it, handed once more each message it never read', () => {
     const { board, sessions, signal } = sessionsForEachTest({ beforeEach, afterEach }, newLocalBoard);
     const { postNumbered, aReceiverWaitsAWholeInterval, wakesBy } = wakeWatch(board, signal);
     test(`2 unread, with ${name}`, { timeout: WAKE_CASE_MS }, async () => {
       const posted = await postNumbered(2);
       await CONDITIONS[name].board({ board: board(), signal: signal() });
       const first = sessions().claude(critic, { id: 'taken-up-again' });
-      await first.event('prompt', 1);
+      await first.event('prompt');
       await first.end();
       const second = sessions().claude(critic, { id: 'taken-up-again', source: 'resume' });
-      await second.event('prompt', 1);
+      await second.event('prompt');
       await typedAndCompacted(second);
       await aReceiverWaitsAWholeInterval();
       for (const run of [first, second]) {
         const events = await run.events();
         assert.deepEqual(posted.map(({ id }) => wakesBy(events, id).length), [1, 1]);
-        assert.equal(events.filter(({ event }) => event === 'prompt').length, 2);
+        assert.equal(events.filter(({ event }) => event === 'prompt').length, 1);
       }
     });
   });

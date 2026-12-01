@@ -9,6 +9,7 @@ import { MemberId } from '../../src/member-id.mjs';
 import { credentialFrom, mintCredential } from '../../src/nats/credential.mjs';
 import { keep } from '../../src/nats/keeper.mjs';
 import { commandPath } from '../commands.mjs';
+import { CASE_WAKE_INTERVAL_MS } from '../local/board-factory.mjs';
 import { runBoard, valueOf } from '../run-board.mjs';
 import { startNatsServer } from './server.mjs';
 
@@ -19,7 +20,7 @@ const BOARD = commandPath('board');
  * reached through the `board` command with `BOARD_CONFIG` naming it. Each member the grants define
  * has its credential minted with the server's signing key and kept by a keeper in this process, so
  * each member's commands reach the board as that member and no other. The factory's board has the
- * local factory's shape, with these differences:
+ * local factory's shape, its wake interval included, with these differences:
  *
  * - `run(args)` runs `board` as the member its `--from` or `--as` names, where the grants define that
  *   member, and otherwise as the first member they define.
@@ -34,13 +35,13 @@ const BOARD = commandPath('board');
  *
  * @returns {Promise<object>}
  */
-export async function newNatsBoard() {
+export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {}) {
   const server = await startNatsServer();
   const home = await mkdtemp(path.join(tmpdir(), 'board-nats-contract-'));
   const config = path.join(home, 'config.json');
   const grantsFolder = path.join(home, 'grants');
   await mkdir(grantsFolder);
-  await writeFile(config, JSON.stringify({ adapter: 'nats', server: server.url, issuer: server.account }));
+  await writeFile(config, JSON.stringify({ adapter: 'nats', server: server.url, issuer: server.account, wakeInterval }));
   const tables = new Map();
   let keepers = new Map();
   let forwarders = [];

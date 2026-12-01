@@ -14,7 +14,8 @@ const STATE = '.state';
  * - `forwarders`: one record per running forwarder, each saying until when it runs, written by that forwarder alone.
  * - `grants`: the grants tables, written by whoever runs the forwarder.
  * - under `members`, one nested folder per member id segment, holding the member's outbox and its
- *   state (its heartbeat, its armed receiver and its record of hand-overs), which only that member writes.
+ *   state (its heartbeat, its armed receiver and its wake record), which only
+ *   that member writes.
  *
  * @param {string} root the board folder
  */
@@ -30,7 +31,7 @@ export function boardFolder(root) {
     state: (member) => memberFolder(member, STATE),
     heartbeat: (member) => memberFolder(member, STATE, 'heartbeat.json'),
     receiver: (member) => memberFolder(member, STATE, 'receiver.json'),
-    handOvers: (member) => memberFolder(member, STATE, 'hand-overs'),
+    wakes: (member) => memberFolder(member, STATE, 'wakes.sqlite'),
   });
 }
 

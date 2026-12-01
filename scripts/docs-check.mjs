@@ -79,6 +79,102 @@ export function jsonBlockFindings(markdown, parseGrants) {
 }
 
 /**
+ * A claude receiver renews itself before Claude Code ends its hook only where the hook's `timeout` is
+ * the longest Claude Code holds and the receiver is given no `--timeout` of its own, and wakes its
+ * session only where the hook runs with `asyncRewake`, so every hook a document gives that runs
+ * `board-receive` for the `claude` harness must say all three. A hook's command is read as the
+ * receiver reads its arguments, so every spelling it takes is checked.
+ *
+ * @param {string} markdown
+ * @param {{ limit: number, receiverArguments: (args: string[]) => { harness: string, timeout?: number } }} receiver the
+ *   longest hook `timeout`, in seconds, Claude Code holds; and the receiver's own reading of its
+ *   arguments, which throws on arguments it refuses
+ * @returns {string[]} a finding for each such hook in a `json` code block that says otherwise, and
+ *   for each `board-receive` hook whose arguments the receiver refuses
+ */
+export function claudeHookFindings(markdown, { limit, receiverArguments }) {
+  const hooks = codeBlocks(markdown).filter(({ language }) => language === 'json').flatMap(({ lines }) => {
+    try {
+      return commandHooksIn(JSON.parse(lines.join('\n')));
+    } catch {
+      return [];
+    }
+  });
+  return hooks.flatMap((hook) => {
+    const args = receiverArgsIn(hook.command);
+    if (args === undefined) return [];
+    let given;
+    try {
+      given = receiverArguments(args);
+    } catch (error) {
+      return [`a board-receive hook whose arguments the receiver refuses: ${error.message}`];
+    }
+    return given.harness === 'claude' ? claudeHookProblems(hook, given, limit) : [];
+  });
+}
+
+function claudeHookProblems(hook, given, limit) {
+  return [
+    ...(hook.asyncRewake === true ? [] : ['a claude receiver hook without asyncRewake, whose exit wakes nothing']),
+    ...(hook.timeout === limit ? [] : [timeoutProblem(hook.timeout, limit)]),
+    ...(given.timeout === undefined ? [] : ['a claude receiver hook given --timeout, which ends the receiver quietly before it renews itself, leaving an idle session deaf; give none']),
+  ];
+}
+
+function timeoutProblem(timeout, limit) {
+  if (timeout === undefined) return `a claude receiver hook with no timeout, so Claude Code's default ends the receiver before it renews itself; give ${limit}`;
+  if (timeout > limit) return `a claude receiver hook with a timeout of ${timeout}, more than Claude Code holds, which ends the receiver at once; give ${limit}`;
+  return `a claude receiver hook with a timeout of ${timeout}, which ends the receiver before it renews itself; give ${limit}`;
+}
+
+/**
+ * The arguments a hook's command gives `board-receive`, where the command runs it, as the program
+ * itself or as the script `node` runs; undefined otherwise.
+ */
+function receiverArgsIn(command) {
+  const words = shellWords(command);
+  const program = path.posix.basename(words[0] ?? '') === 'node' ? words.findIndex((word, index) => index > 0 && !word.startsWith('-')) : 0;
+  return program !== -1 && /^board-receive(\.mjs)?$/.test(path.posix.basename(words[program] ?? '')) ? words.slice(program + 1) : undefined;
+}
+
+/** A command line's words, as a POSIX shell splits them, with single and double quotes and backslashes taken out. */
+function shellWords(command) {
+  const words = [];
+  let word;
+  let quote;
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index];
+    if (quote === "'") {
+      if (char === "'") quote = undefined;
+      else word += char;
+    } else if (char === '\\' && index + 1 < command.length) {
+      index += 1;
+      word = (word ?? '') + command[index];
+    } else if (quote === '"') {
+      if (char === '"') quote = undefined;
+      else word += char;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+      word ??= '';
+    } else if (/\s/.test(char)) {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+    } else {
+      word = (word ?? '') + char;
+    }
+  }
+  if (word !== undefined) words.push(word);
+  return words;
+}
+
+/** Every object holding a `command` text anywhere inside a parsed JSON value. */
+function commandHooksIn(value) {
+  if (value === null || typeof value !== 'object') return [];
+  const nested = Object.values(value).flatMap(commandHooksIn);
+  return typeof value.command === 'string' ? [value, ...nested] : nested;
+}
+
+/**
  * @param {Array<{ path: string, text: string }>} files Markdown files, by path relative to the package
  * @param {(file: string) => boolean} exists whether a path relative to the package names a file or folder
  * @returns {string[]} a finding for each relative link, outside code, whose target does not exist

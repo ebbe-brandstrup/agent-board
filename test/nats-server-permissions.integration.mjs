@@ -85,14 +85,14 @@ test("a member's credential makes no consumer under another member's listener or
   }
 });
 
-test("a member's credential gets nothing by subject from another member's refusals, unread entries or hand-over records", async (t) => {
+test("a member's credential gets nothing by subject from another member's refusals, unread entries or wake record", async (t) => {
   const builders = await jetstreamManager(await asMember(t, builder), { checkAPI: false });
   const js = (await jetstreamManager(admin)).jetstream();
   const address = { to: critic, id: BoardId.fresh(), from: builder };
   const theirs = [
     [STREAM, SUBJECTS.refused(critic, 'a-request')],
     ['KV_unread', `$KV.unread.run.critic.=.${address.id}.run.builder`],
-    ['KV_handovers', `$KV.handovers.${SUBJECTS.handOver(critic, 'session', address.id)}`],
+    ['KV_wakes', `$KV.wakes.${SUBJECTS.memberKey(critic)}`],
   ];
   for (const [, subject] of theirs) await js.publish(subject, '{}');
   for (const [stream, subject] of theirs) await assert.rejects(builders.direct.getMessage(stream, { last_by_subj: subject }), subject);
@@ -116,13 +116,13 @@ test("a member's credential writes no other member's presence or armed receiver,
   await assert.rejects(managed.streams.getMessage('KV_receivers', { seq: 1 }));
 });
 
-test("a member's credential writes and removes nothing under another member's unread entries or hand-over records", async (t) => {
+test("a member's credential writes and removes nothing under another member's unread entries or wake record", async (t) => {
   const builders = await asMember(t, builder);
   const js = (await jetstreamManager(admin)).jetstream();
   const id = BoardId.fresh();
   const theirs = [
     ['KV_unread', `$KV.unread.run.critic.=.${id}.run.builder`],
-    ['KV_handovers', `$KV.handovers.${SUBJECTS.handOver(critic, 'session', id)}`],
+    ['KV_wakes', `$KV.wakes.${SUBJECTS.memberKey(critic)}`],
   ];
   for (const [, subject] of theirs) await js.publish(subject, 'kept');
   for (const [, subject] of theirs) builders.publish(subject, 'forged');

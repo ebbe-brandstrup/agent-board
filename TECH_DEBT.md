@@ -60,15 +60,6 @@ nothing until its next prompt (an idle session until someone types to it, a long
 started again). Revisit if members are seen going deaf this way: arming would then have to be decided by something
 that can see both sessions, such as the forwarder checking a receiver's session when it reads the armed record.
 
-## An idle session is reachable only until its receiver's hook times out
-
-A receiver runs as a harness hook, and the harness ends it at the hook's timeout. A session idle longer than that
-has no receiver: it hears nothing until its next prompt arms one. Nothing is lost, since the message waits unread
-and the next receiver hands it over. The receiver is what keeps its member present, renewing its heartbeat while it
-waits, so the member's presence lapses within a heartbeat's time to live, and `post --require-listener` to it is
-refused `no-listener`: a sender can tell. Revisit when a harness can arm a hook again without a model turn, or if
-members are seen going deaf this way.
-
 ## A receiver started through a shell outlives a crashed session
 
 A harness's hook that runs the receiver through a shell (`cd … && node …`) puts the shell between the session and the
@@ -83,21 +74,36 @@ way to learn its session, such as a check the harness itself answers.
 A Codex receiver queues a message into its session's thread once, and read is written only when Codex's prompt-side
 event carries the queued text. That event has not been seen against a real Codex session; if it does not carry the
 text, nothing a Codex member receives is ever read, and each new Codex thread for the member is handed every unread
-message again. The member's hand-over records then grow with them: one per unread message and thread it was handed
-to. A message's records are removed at the member's next arm once its read is recorded. A waiting receiver reads one
-record per unread message it looks at, after its read of the board's record has ended, so its cost follows the member's unread messages and the forwarder does not share it; an arm and a run's start
-list all the member's records, so theirs follows the records. Neither is bounded while reads never land. A thread
-is taken as one run because `codex queue` queues on the thread rather than into a process; that is read from its
+message again, and the member's wake record grows with them, as the entry below says. A thread is taken as one run because `codex queue` queues on the thread rather than into a process; that is read from its
 help, not seen. Revisit when Codex is used through the board: check the event, and a queue made while no Codex
 process holds the thread, against a real session first.
 
+## A member's wake record keeps what each session's run was handed until it is read
+
+The wake record holds, for every session of the member, the messages its current run was handed and has not read. A
+message leaves it at the next commit after its read is recorded, and a session's entry empties only as its messages
+are read or a new run of it starts. A session that ends without reading what it was handed, for any harness, leaves
+its entry behind, and every look and every commit reads the record whole. So the record is bounded by the member's
+unread messages times the sessions they were handed to, not by its history, and it is unbounded while a member's
+reads never land, as a Codex member's might. Revisit if a member's record is seen grow: an entry could go once its
+session's receiver has been retired for longer than any run lasts.
+
+## On the local board, a member process stopped while it writes its wake record holds its other receivers
+
+The local wake record is a SQLite file, and its commit is one statement holding the file's write lock. A process of
+the member stopped, as by a debugger or a terminal's suspend, in the middle of that statement holds every other commit
+of the member until it resumes; they wait 30 seconds on their own clock, then are refused `no-board`, naming the wake
+record and saying another of the member's processes holds it, which a harness shows as a failed hook. Reads never
+wait, and a process stopped anywhere else holds nothing. Revisit if a member is seen stopped this way, or if a file
+system offers a compare-and-swap that needs no lock.
+
 ## A hand-over that fails is not retried in the same run
 
-A receiver records a hand-over before making it, which is what keeps a run of a session from being handed one
-message twice. A hand-over whose mechanism fails is therefore not tried again in that run, and the message waits for
+A receiver commits its wake before making it, which is what keeps a run of a session from being handed one message
+twice. A hand-over whose mechanism fails is therefore not tried again in that run, and the message waits for
 the session's next run or the member's next session.
 
-- **A command row** (Codex) lists the failure in `failed`, for example a `codex queue` that errs for a passing reason.
+- **A command row** (Codex) lists each message of the failed wake in `failed`, for example a `codex queue` that errs for a passing reason.
   A Codex thread is one run, so the message waits for the member's next thread. Revisit if Codex hand-overs are seen
   failing: the row would then record its hand-over after the command succeeds, accepting a second hand-over after a
   crash in between.
@@ -110,17 +116,17 @@ the session's next run or the member's next session.
 
 ## A run's start is not ordered against the other receivers of its process
 
-A new run starts when its first receiver, the one armed by the event that says so, removes the session's records.
+A new run starts when its first receiver, the one armed by the event that says so, commits the session's run as
+handed nothing.
 Nothing orders that against the other receivers of the same session, so two narrow cases remain.
 
 - **A prompt in a new process before its run has started.** A receiver armed by a prompt given with the process's
-  start, as `claude --resume <id> "<prompt>"` gives one, runs alongside the SessionStart receiver. It can hand a
-  message over, and record it, before the SessionStart receiver removes the records. If that message's read is not
+  start, as `claude --resume <id> "<prompt>"` gives one, runs alongside the SessionStart receiver. It can commit
+  and make a wake before the SessionStart receiver starts the run. If that message's read is not
   recorded by then, the run is handed it a second time: at most twice per run. How Claude Code orders the two hooks
   has not been seen.
 - **A receiver of the earlier process still running.** One that checked it owns the member just before the new run's
-  receiver armed, and records a hand-over just after the records were removed, leaves a record the new run takes as
-  its own. The message then waits for the session's next run or the member's next session. It needs the earlier
+  receiver armed, and commits a wake just after the run started, leaves a hand-over the new run takes as its own. The message then waits for the session's next run or the member's next session. It needs the earlier
   process's receiver to be live at the moment a new process takes the session up.
 
 Both close with an id for a run that every receiver of the run learns by itself, with nothing written first. Claude
@@ -138,3 +144,48 @@ for longer or shorter by that difference. A forwarder's liveness record is judge
 clock runs ahead of the forwarder's can take a running forwarder for none and be refused `no-board`. Revisit when
 members run on machines whose clocks are not kept in step, or when the server's per-message time-to-live counts
 milliseconds.
+
+## A person's own Claude Code settings can give the receiver's hook a shorter timeout
+
+The receiver renews itself just before its row's longest wait, which holds only where the hook's `timeout` is the
+longest Claude Code holds and the receiver is given no `--timeout`. The document check refuses either in the hooks this
+package's documents give, but a person who writes their own settings, or merges ours with theirs, can give a smaller
+`timeout`. Claude Code then ends the receiver before it renews, and the idle session is deaf until it is next typed
+to. The member stops showing present once its heartbeat lapses, so `--require-listener` tells a sender, but nothing
+tells the person. Revisit if Claude Code tells a hook its `timeout`, so the receiver can renew within it, or if a
+session is seen deaf this way.
+
+## A wake Claude Code holds back leaves the session deaf until its next turn
+
+A claude receiver wakes its session by exiting, with a wake of messages or the note that renews it, and only the turn
+that wake starts arms the next receiver. Claude Code may hold a wake back, keeping its text for the next turn and
+starting none, as it does after a quick run of hook wakes. No receiver is then armed until the person next types: the
+member stops showing present, `--require-listener` is refused, and posts wait unread, none lost. The owner accepts
+this, since a receiver has no way to arm its successor except through the session's turn; the wake interval spaces
+the board's own wakes, without depending on how many Claude Code allows. Revisit if Claude Code gives a hook a way to arm again without a turn, or if a held
+wake is seen in use.
+
+## The wake interval follows the clock of the receiver that woke the session
+
+A wake records the time its receiver's clock gave, and the next receiver counts the interval from it on its own
+clock. A last wake later than the reader's now counts as now, so a writer whose clock runs ahead holds the next wake
+back by one interval at most. A writer whose clock runs behind leaves a last wake in the past, and a reader with a
+correct clock may then wake the session again inside the interval. It needs one member's sessions on machines whose
+clocks disagree, which only a NATS board allows. Revisit with the presence entry above, when members run on
+machines whose clocks are not kept in step.
+
+## A committed wake whose messages were all read meanwhile still counts toward the interval
+
+A receiver commits its wake, then leaves out each message whose read the board holds by then, since its session has
+read it. Where that leaves nothing, the receiver wakes nothing, but the committed wake is the member's last, and the
+next message waits up to one interval for it. The commit cannot wait for that question, because a read that lands
+between the question and the commit would then be handed over again. The cost is one interval's delay, at most once
+per such race. Revisit if wakes are seen held back this way.
+
+## On NATS, counting what more waits costs a request per unread message
+
+Each wake says how many more messages wait. On NATS that count is a listing of the member's unread entries and one
+request per entry, to learn whether its read is held, so a wake to a member with many unread messages costs that
+many requests. It is made once per wake, and wakes are at most one per interval, so it is bounded by the member's
+unread messages and never by its history. Revisit if a wake to a member with a large backlog is seen slow, by counting
+from the wake record and the unread listing alone.

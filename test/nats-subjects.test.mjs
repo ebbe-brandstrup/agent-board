@@ -55,13 +55,9 @@ test("a reader's filters take the records to one member, and one sender's to rec
   assert.equal(SUBJECTS.withId(SUBJECTS.factsTo(critic), id), `board.fact.*.run.critic.=.${id}.>`);
 });
 
-test("a member's keys: its own key, its unread entries, its hand-over records, and the keys issued to it", () => {
-  const session = SessionId.parse('s-1');
+test("a member's keys: its own key, its unread entries, and the keys issued to it", () => {
   assert.equal(SUBJECTS.memberKey(studio), 'studio.agent-board.critic');
   assert.equal(SUBJECTS.unreadOf(critic), 'run.critic.=.>');
-  assert.equal(SUBJECTS.handOver(critic, session, id), `run.critic.=.s-1.${id}`);
-  assert.equal(SUBJECTS.handOversOfSession(critic, session), 'run.critic.=.s-1.*');
-  assert.equal(SUBJECTS.handOversOfMessage(critic, id), `run.critic.=.*.${id}`);
   assert.equal(SUBJECTS.issued(critic, 'UABC'), 'run.critic.=.UABC');
   assert.equal(SUBJECTS.issuedTo(critic), 'run.critic.=.*');
   assert.equal(SUBJECTS.inboxPrefix(critic), '_INBOX.run.critic.=');

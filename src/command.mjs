@@ -7,7 +7,7 @@ export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 
 /**
  * @typedef {object} CommandIo what a subcommand may reach beyond its arguments
- * @property {() => Promise<{ port: object, forward?: Function }>} board the configured board
+ * @property {() => Promise<{ port: object, forward?: Function, wakeInterval: number }>} board the configured board
  * @property {() => Promise<object>} port the configured board's port
  * @property {() => Promise<string>} readStdin all of standard input
  * @property {(value: unknown) => void} emit prints one JSON value before the final one

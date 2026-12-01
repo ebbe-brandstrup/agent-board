@@ -14,6 +14,8 @@ import { REQUEST_NAME_HEADER, SLOTS, STREAM } from './layout.mjs';
 import { postFilters, readableFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { unreadOf } from './unread.mjs';
+import { lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
+import { wakeRecordsOf } from './wake-records.mjs';
 
 /** How long an acknowledgement leaves a taken message to its taker before it is taken again. */
 export const ACK_WAIT_MS = 30_000;
@@ -34,8 +36,8 @@ const json = (value) => JSON.stringify(value);
  *
  * `take` is the member's durable listener: a message is settled for listening by its
  * acknowledgement, and one taken and not acknowledged holds back the later ones and is taken again
- * once `ACK_WAIT_MS` has passed. A receiver's unread messages and hand-overs are kept as `unread.mjs`
- * says.
+ * once `ACK_WAIT_MS` has passed. A receiver's unread messages are looked for as `unread.mjs` says,
+ * and its member's wake record is kept as `wake-records.mjs` says.
  *
  * Every operation settles `no-board` once the connection closes, whatever it waits on. A post and a
  * read settle so step by step, through their door, so a request that may have been written is
@@ -47,7 +49,7 @@ const json = (value) => JSON.stringify(value);
  */
 export function openNatsBoard(config, env) {
   let client;
-  const connected = () => (client ??= connectBoard(config, env.BOARD_KEEPER).then((made) => ({ ...made, unread: unreadOf(made, made.member) })));
+  const connected = () => (client ??= connectBoard(config, env.BOARD_KEEPER).then(withReceiversParts));
   const run = (operation, settled) => async (...args) => {
     try {
       const opened = await connected();
@@ -71,9 +73,11 @@ export function openNatsBoard(config, env) {
     show: as(show),
     nextUnread: as(nextUnread),
     startRun: as(startRun),
-    recordHandOver: as(recordHandOver),
+    commitWake: as(commitWake),
     armReceiver: as(armReceiver),
     armedReceiver: as(armedReceiver),
+    unreadCount: as(unreadCount),
+    lastWake: as(lastWake),
   });
   const close = async () => {
     if (client === undefined) return;
@@ -81,6 +85,14 @@ export function openNatsBoard(config, env) {
     await opened?.close();
   };
   return { port, close };
+}
+
+/** A connection's client, with the member's unread messages and wake record kept over it. */
+function withReceiversParts(made) {
+  const unreadRef = {};
+  const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
+  unreadRef.unread = unreadOf(made, made.member, wakes);
+  return { ...made, unread: unreadRef.unread, wakes };
 }
 
 /** @throws {BoardRefusal} `not-granted` where `member` is not the member whose credential the board was reached with */
@@ -281,18 +293,30 @@ async function armedReceiver(client, member) {
   return entry !== undefined && isLive(entry) ? BoardId.parse(JSON.parse(new TextDecoder().decode(entry.data)).receiver) : undefined;
 }
 
-async function nextUnread(client, member, { session, timeout } = {}) {
+async function nextUnread(client, member, { session, timeout, except = [] } = {}) {
   requireCaller(client, member);
   requireSessionId(session);
-  return client.unread.next(session, timeout === undefined ? Infinity : Date.now() + timeout);
+  return client.unread.next(session, timeout === undefined ? Infinity : Date.now() + timeout, except.map(String));
+}
+
+async function unreadCount(client, member, session) {
+  requireCaller(client, member);
+  return client.unread.count(requireSessionId(session));
+}
+
+async function commitWake(client, member, { session, ids, at, follows }) {
+  requireCaller(client, member);
+  const wake = { session: requireSessionId(session), ids: ids.map((id) => BoardId.parse(String(id)).toString()), at, follows };
+  return client.wakes.change((record, read) => withWake(record, wake, read));
+}
+
+async function lastWake(client, member) {
+  requireCaller(client, member);
+  return lastWakeOf((await client.wakes.read()).record);
 }
 
 async function startRun(client, member, session) {
   requireCaller(client, member);
-  await client.unread.startRun(requireSessionId(session));
-}
-
-async function recordHandOver(client, member, session, id) {
-  requireCaller(client, member);
-  return client.unread.recordHandOver(requireSessionId(session), requireBoardId(id));
+  const started = requireSessionId(session);
+  await client.wakes.change((record, read) => withRunStarted(record, started, read));
 }

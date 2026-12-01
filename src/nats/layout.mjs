@@ -15,7 +15,9 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  *   stream's leader, never a replica, so a read after an arm sees that arm or a later one.
  * - `unread`: one entry per post, which the server copies from `BOARD` itself, keyed by the post's
  *   address; a member's receivers remove an entry once its read is held.
- * - `handovers`: a member's hand-over records, one key per session and message.
+ * - `wakes`: each member's wake record (`wake-record.mjs`) under its key, committed whole against
+ *   the revision it was changed from, so a change made on an older revision is refused; read through
+ *   the stream's leader, as `receivers` is, so a read after a commit sees it.
  * - `forwarders`: each running forwarder's record, `{ holder, until }`, under its holder.
  * - `issued`: the user keys the installation issued to each member, which only the installation reads.
  *
@@ -24,7 +26,7 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  */
 export const STREAM = 'BOARD';
 export const REQUESTS = 'REQUESTS';
-export const BUCKETS = Object.freeze({ presence: 'presence', receivers: 'receivers', unread: 'unread', handovers: 'handovers', forwarders: 'forwarders', issued: 'issued' });
+export const BUCKETS = Object.freeze({ presence: 'presence', receivers: 'receivers', unread: 'unread', wakes: 'wakes', forwarders: 'forwarders', issued: 'issued' });
 export const MARKER_TTL = '1s';
 /** The header a request's message carries its name in, as the local board names a request's file. */
 export const REQUEST_NAME_HEADER = 'Board-Request';
@@ -63,7 +65,7 @@ export function bucketOptions() {
     [BUCKETS.presence]: { history: 1, allow_direct: true },
     [BUCKETS.receivers]: { history: 1, allow_direct: false },
     [BUCKETS.unread]: { history: 1, allow_direct: true, markerTTL: 1000 },
-    [BUCKETS.handovers]: { history: 1, allow_direct: true, markerTTL: 1000 },
+    [BUCKETS.wakes]: { history: 1, allow_direct: false },
     [BUCKETS.forwarders]: { history: 1, allow_direct: true, markerTTL: 1000 },
     [BUCKETS.issued]: { history: 1, allow_direct: true },
   };

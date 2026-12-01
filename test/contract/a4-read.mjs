@@ -64,9 +64,10 @@ export function a4Read(newBoard) {
     });
 
     test('the receiver a prompt arms writes read for what the prompt carries, and hands over the next message', { timeout: CASE_MS }, async () => {
-      const [first, second] = [await post('one'), await post('two')];
+      const first = await post('one');
       const session = sessions().claude(critic);
       assert.deepEqual((await session.event('receiver-ended', 0)).value.handedOver, [first.id]);
+      const second = await post('two');
       const secondEnded = await session.event('receiver-ended', 1);
       assert.deepEqual([secondEnded.value.read, secondEnded.value.handedOver], [[first.id], [second.id]]);
     });

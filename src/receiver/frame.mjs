@@ -9,6 +9,9 @@ const LENGTH_DIGITS = 7;
 /** What begins each line of a message's text in its frame, marking it as the sender's. */
 const SENDERS_LINE = '| ';
 
+/** What stands between two frames of one wake. */
+const BETWEEN_FRAMES = '\n\n';
+
 /** Every sequence a reader of the session may break a line at: Unicode's line terminators, a vertical tab and a form feed. */
 const LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
 
@@ -35,6 +38,51 @@ export function framed(message, { reader, maxBytes = Infinity }) {
   const fixed = Buffer.byteLength(frameOf(message, pointer, '9'.repeat(LENGTH_DIGITS)));
   return frameOf(message, `${startWithin(sendersLines(message.text), maxBytes - fixed)}${pointer}`);
 }
+
+/**
+ * The text of one wake: the frames of the messages it hands over, oldest first, a blank line between
+ * two, and, where more messages wait that it does not hold, the board's own line saying how many.
+ * That line is unmarked, as a header is, so no line of a message's text can stand where it stands.
+ *
+ * @param {string[]} frames each as `framed` made it, at least one
+ * @param {number} waiting how many more unread messages wait for the session
+ * @returns {string}
+ */
+export function wakeText(frames, waiting) {
+  return [...frames, ...(waiting > 0 ? [waitingLine(waiting)] : [])].join(BETWEEN_FRAMES);
+}
+
+/**
+ * @param {number} maxBytes the most a wake may be, its row's bound
+ * @returns {number} the most its frames may take, leaving room for the longest line saying how many more wait
+ */
+export function wakeRoom(maxBytes) {
+  return maxBytes - WAITING_LINE_ROOM;
+}
+
+/**
+ * @param {string[]} frames
+ * @param {number} maxBytes the most a wake may be, its row's bound
+ * @returns {boolean} whether a wake of these frames stays within `maxBytes`, however many more wait
+ */
+export function fitsWake(frames, maxBytes) {
+  return Buffer.byteLength(wakeText(frames, 0)) <= wakeRoom(maxBytes);
+}
+
+/**
+ * What a receiver hands over when it renews itself: a wake that carries no message, so that the turn
+ * it starts arms the session's next receiver. It holds no frame, so its read marks nothing read.
+ */
+export const RENEWAL_NOTE = '[This wake carries no message: the board is renewing its receiver for this session, and nothing needs doing.]';
+
+function waitingLine(waiting) {
+  return waiting === 1
+    ? '[1 more message is waiting on the board; it comes in a wake that follows.]'
+    : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;
+}
+
+/** The room the longest line saying how many more wait takes, with what stands between it and the last frame. */
+const WAITING_LINE_ROOM = Buffer.byteLength(`${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`);
 
 /**
  * The messages a session shows it has, read from the text of its prompt-side event.

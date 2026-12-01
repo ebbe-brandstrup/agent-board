@@ -11,22 +11,23 @@ import { receive } from './receiver.mjs';
  * it learns whether it starts a new run of the session the same way, from the event or `--session-start`.
  * Where its harness arms receivers from the session's events, it first writes read for each
  * message framed in the event's prompt; it arms whatever that read step did, reporting a failure as
- * `readFailed`. It prints one JSON value when it ends, `{ read, queued, refused, readFailed?,
+ * `readFailed`. It wakes the session as `receive` says, at most once per the board's configured wake
+ * interval. It prints one JSON value when it ends, `{ read, queued, refused, readFailed?,
  * handedOver, failed, ended }`, the first four as `readForReceiver` answers. A row that hands over
- * by exiting exits with that row's status and puts the framed text where the row says: on
- * standard error, or as `text` in the printed value.
+ * by exiting exits with that row's status and puts the wake's text, or the note that renews the
+ * receiver, where the row says: on standard error, or as `text` in the printed value.
  */
 export const RECEIVE = subcommand(
   '--as <id> --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>]',
-  "Writes read for the messages framed in the session event on standard input where the harness gives one, then arms the member <id>'s receiver for this session, retiring the earlier one, and hands the session each unread message it was not yet handed in its current run, as the harness's row says, until a newer receiver is armed, the session ends, the receiver is stopped or the timeout passes. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise.",
+  "Writes read for the messages framed in the session event on standard input where the harness gives one, then arms the member <id>'s receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. It goes on until a newer receiver is armed, the session ends or the receiver is stopped. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise.",
   async ({ as, harness: name, session: argument, sessionStart, timeout }, io) => {
     const harness = harnessRow(name);
     const input = harness.armedByEvents ? await io.readStdin() : '';
     const session = sessionOf(harness, { input, argument });
     const newRun = startsRun(harness, { input, sessionStart });
-    const port = await io.port();
+    const { port, wakeInterval } = await io.board();
     const reads = harness.armedByEvents ? await readForReceiver({ port, member: as, harness, input }) : NOTHING_READ;
-    const outcome = await receive({ port, member: as, harness, session, newRun, timeout, receiver: BoardId.fresh(), effects: io.receiverEffects() });
+    const outcome = await receive({ port, member: as, harness, session, newRun, timeout, interval: wakeInterval, receiver: BoardId.fresh(), effects: io.receiverEffects() });
     return answerFor({ ...reads, ...outcome });
   },
 );

@@ -2561,7 +2561,7 @@ function requireWithinLimit(text2) {
 }
 
 // src/adapter.mjs
-var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "startRun", "recordHandOver", "markRead", "heartbeat", "facts", "present", "posts", "show", "armReceiver", "armedReceiver"]);
+var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "markRead", "heartbeat", "facts", "present", "posts", "show", "armReceiver", "armedReceiver", "lastWake"]);
 function asPort(implementation) {
   const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== "function");
   if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(", ")}`);
@@ -2714,6 +2714,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
+import { setTimeout as sleep8 } from "node:timers/promises";
 
 // src/config.mjs
 import path from "node:path";
@@ -2724,7 +2725,8 @@ var TYPES = {
   string: { accepts: (value) => typeof value === "string", described: "text" },
   list: { accepts: Array.isArray, described: "a list" },
   object: { accepts: isJsonObject, described: "a JSON object" },
-  time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" }
+  time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" },
+  milliseconds: { accepts: (value) => Number.isSafeInteger(value) && value > 0, described: "a whole number of milliseconds above 0" }
 };
 var TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 function shaped(value, fields, refusal) {
@@ -2767,10 +2769,12 @@ function isJsonObject(value) {
 }
 
 // src/config.mjs
+var SETTINGS = { wakeInterval: "milliseconds?" };
 var ADAPTERS = {
-  local: { folder: "text?" },
-  nats: { server: "text", issuer: "text", ca: "text?" }
+  local: { folder: "text?", ...SETTINGS },
+  nats: { server: "text", issuer: "text", ca: "text?", ...SETTINGS }
 };
+var DEFAULT_WAKE_INTERVAL_MS = 1e4;
 var REFUSAL = { code: "bad-config", what: "the board configuration" };
 var PLATFORMS = {
   win32: {
@@ -2792,7 +2796,7 @@ function readConfig({ env, platform, readFile: readFile3, homedir: homedir2 }) {
   const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
   const configured = kinded(loadFile(readFile3, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL);
   const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
-  return Object.freeze(board);
+  return Object.freeze({ ...board, wakeInterval: configured.wakeInterval ?? DEFAULT_WAKE_INTERVAL_MS });
 }
 function userFolders(env, platform, homedir2) {
   const folder = ([variable, underHome]) => {
@@ -2854,9 +2858,10 @@ function localFolder(folder, { isAbsolute, defaultFolder }) {
 }
 
 // src/local/adapter.mjs
+import { existsSync as existsSync3 } from "node:fs";
 import { stat } from "node:fs/promises";
 import path8 from "node:path";
-import { setTimeout as sleep3 } from "node:timers/promises";
+import { setTimeout as sleep4 } from "node:timers/promises";
 
 // src/grants.mjs
 var TABLE = { members: "object" };
@@ -3004,7 +3009,7 @@ function boardFolder(root) {
     state: (member) => memberFolder(member, STATE),
     heartbeat: (member) => memberFolder(member, STATE, "heartbeat.json"),
     receiver: (member) => memberFolder(member, STATE, "receiver.json"),
-    handOvers: (member) => memberFolder(member, STATE, "hand-overs")
+    wakes: (member) => memberFolder(member, STATE, "wakes.sqlite")
   });
 }
 function modeOf(parts) {
@@ -3461,80 +3466,6 @@ function tableOf(name, text2) {
   }
 }
 
-// src/local/hand-overs.mjs
-import { lstat, open as open2, readdir as readdir2, rm as rm2 } from "node:fs/promises";
-import path6 from "node:path";
-async function recordHandOver({ root, folder }, session, id) {
-  return inFolder(folder, async () => {
-    await makeBoardFolder(root, folder);
-    try {
-      await (await open2(recordOf(folder, session, id), "wx")).close();
-      return true;
-    } catch (error) {
-      if (error?.code === "EEXIST") return false;
-      throw error;
-    }
-  });
-}
-async function isHandedTo(folder, session, id) {
-  return inFolder(folder, async () => {
-    try {
-      await lstat(recordOf(folder, session, id));
-      return true;
-    } catch (error) {
-      if (error?.code === "ENOENT") return false;
-      throw error;
-    }
-  });
-}
-async function startRun(folder, session) {
-  for (const record of await recordsIn(folder)) if (record.session === session.toString()) await removeRecord(folder, record);
-}
-async function handOverRecords(folder) {
-  return recordsIn(folder);
-}
-async function removeRecordsOfRead(folder, records, read) {
-  const messages = new Set(read.map(String));
-  for (const record of records) if (messages.has(record.message)) await removeRecord(folder, record);
-}
-function recordOf(folder, session, id) {
-  return path6.join(folder, `${id}.${session}`);
-}
-async function removeRecord(folder, { name }) {
-  await rm2(path6.join(folder, name), { recursive: true, force: true });
-}
-async function recordsIn(folder) {
-  const names = await inFolder(folder, () => readdir2(folder).catch((error) => {
-    if (error?.code === "ENOENT") return [];
-    throw error;
-  }));
-  return names.map(recordNamed).filter(Boolean);
-}
-async function inFolder(folder, work) {
-  try {
-    return await work();
-  } catch (error) {
-    if (error?.code === "ENOTDIR") {
-      throw new BoardRefusal("bad-record", `the member's hand-overs ${folder} is not a folder`);
-    }
-    throw error;
-  }
-}
-function recordNamed(name) {
-  const [message, session, ...rest] = name.split(".");
-  if (rest.length > 0 || !parses(BoardId, message) || !parses(SessionId, session)) return void 0;
-  return { name, message, session };
-}
-function parses(type, text2) {
-  try {
-    type.parse(text2);
-    return true;
-  } catch (error) {
-    if (error instanceof BoardRefusal) return false;
-    throw error;
-  }
-}
-
 // src/local/heartbeat.mjs
 var HEARTBEAT = { until: "time" };
 var REFUSAL6 = { code: "bad-record", what: "a heartbeat" };
@@ -3584,12 +3515,176 @@ function idOfNamedUser(name) {
   }
 }
 
+// src/wake-record.mjs
+var RECORD2 = { last: "time?", runs: "object" };
+var REFUSAL7 = { code: "bad-record", what: "a member's wake record" };
+var EMPTY_WAKE_RECORD = Object.freeze({ last: void 0, runs: Object.freeze({}) });
+function lastWakeOf(record) {
+  return record.last;
+}
+function handedTo(record, session) {
+  return new Set(record.runs[session.toString()] ?? []);
+}
+function handedIds(record) {
+  return [...new Set(Object.values(record.runs).flat())];
+}
+function withWake(record, { session, ids, at, follows }, read) {
+  const remaining = withoutRead(record.runs, read);
+  const handed = new Set(remaining[session.toString()] ?? []);
+  if (record.last !== follows) return void 0;
+  if (ids.some((id) => handed.has(String(id)))) return void 0;
+  const run = [...handed, ...ids.map(String)];
+  return frozenRecord(at, { ...remaining, ...run.length > 0 ? { [session.toString()]: run } : {} });
+}
+function withRunStarted(record, session, read) {
+  const { [session.toString()]: _started, ...others } = withoutRead(record.runs, read);
+  return frozenRecord(record.last, others);
+}
+function serialiseWakeRecord(record) {
+  return JSON.stringify({ ...record.last === void 0 ? {} : { last: new Date(record.last).toISOString() }, runs: record.runs });
+}
+function parseWakeRecord(text2) {
+  let plain;
+  try {
+    plain = JSON.parse(text2);
+  } catch (error) {
+    throw new BoardRefusal("bad-record", `a member's wake record is JSON: ${error.message}`);
+  }
+  const { last, runs } = shaped(plain, RECORD2, REFUSAL7);
+  const parsedRuns = Object.entries(runs).map(([session, ids]) => [asRecorded(() => SessionId.parse(session)).toString(), messageIds(ids)]);
+  return frozenRecord(last === void 0 ? void 0 : Date.parse(last), Object.fromEntries(parsedRuns));
+}
+function messageIds(ids) {
+  if (!Array.isArray(ids)) throw new BoardRefusal("bad-record", "a run in a member's wake record must be a list of message ids");
+  return ids.map((id) => asRecorded(() => BoardId.parse(String(id))).toString());
+}
+function asRecorded(parse) {
+  try {
+    return parse();
+  } catch (error) {
+    if (error instanceof BoardRefusal) throw new BoardRefusal("bad-record", `a member's wake record holds ${error.message}`);
+    throw error;
+  }
+}
+function withoutRead(runs, read) {
+  const kept = Object.entries(runs).map(([session, ids]) => [session, ids.filter((id) => !read.has(id))]);
+  return Object.fromEntries(kept.filter(([, ids]) => ids.length > 0));
+}
+function frozenRecord(last, runs) {
+  return Object.freeze({ last, runs: Object.freeze(Object.fromEntries(Object.entries(runs).map(([session, ids]) => [session, Object.freeze([...ids])]))) });
+}
+
+// src/local/wake-records.mjs
+import { existsSync, statSync } from "node:fs";
+import path6 from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+// src/local/sqlite.mjs
+async function loadSqlite() {
+  const emitWarning = process.emitWarning;
+  process.emitWarning = (warning, ...rest) => {
+    if (isSqliteWarning(warning, rest[0])) return void 0;
+    return emitWarning.call(process, warning, ...rest);
+  };
+  try {
+    return await import("node:sqlite");
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}
+function isSqliteWarning(warning, typeOrOptions) {
+  const type = typeof typeOrOptions === "string" ? typeOrOptions : typeOrOptions?.type ?? warning?.name;
+  return type === "ExperimentalWarning" && String(warning?.message ?? warning).startsWith("SQLite");
+}
+
+// src/local/wake-records.mjs
+var { DatabaseSync } = await loadSqlite();
+var BUSY_BOUND_MS = 3e4;
+var BUSY_RETRY_MS = 5;
+var PRAGMAS = "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;";
+var SCHEMA = "CREATE TABLE IF NOT EXISTS wake_record (only INTEGER PRIMARY KEY CHECK (only = 1), version INTEGER NOT NULL, record TEXT NOT NULL)";
+var BUSY_CODES = /* @__PURE__ */ new Set([5, 6]);
+var NOT_A_DATABASE = 26;
+async function readWakeRecord(file, { busyBound = BUSY_BOUND_MS } = {}) {
+  if (!existsSync(file)) return { record: EMPTY_WAKE_RECORD, version: -1 };
+  const row2 = await withDatabase(file, busyBound, (database) => tableRow(database));
+  return row2 === void 0 ? { record: EMPTY_WAKE_RECORD, version: -1 } : { record: parseWakeRecord(row2.record), version: Number(row2.version) };
+}
+async function commitWakeRecord({ root, file }, version4, record, { busyBound = BUSY_BOUND_MS } = {}) {
+  await makeBoardFolder(root, path6.dirname(file));
+  const text2 = serialiseWakeRecord(record);
+  return withDatabase(file, busyBound, (database) => {
+    const { changes } = version4 === -1 ? database.prepare("INSERT INTO wake_record (only, version, record) VALUES (1, 0, ?) ON CONFLICT DO NOTHING").run(text2) : database.prepare("UPDATE wake_record SET version = version + 1, record = ? WHERE only = 1 AND version = ?").run(text2, version4);
+    return Number(changes) === 1;
+  });
+}
+function tableRow(database) {
+  return database.prepare("SELECT version, record FROM wake_record WHERE only = 1").get();
+}
+async function withDatabase(file, busyBound, work) {
+  const giveUpAt = Date.now() + busyBound;
+  for (; ; ) {
+    try {
+      return onceOpen(file, work);
+    } catch (error) {
+      if (!isBusy(error)) throw error;
+      if (Date.now() >= giveUpAt) throw new BoardRefusal("no-board", `the member's wake record ${file} is held by another of the member's processes, for longer than ${busyBound} ms`);
+    }
+    await sleep(BUSY_RETRY_MS);
+  }
+}
+var connections = /* @__PURE__ */ new Map();
+function onceOpen(file, work) {
+  try {
+    return work(connectionTo(file));
+  } catch (error) {
+    if (primaryCode(error) === NOT_A_DATABASE) {
+      forget(file);
+      throw new BoardRefusal("bad-record", `the member's wake record ${file} is not a database the board wrote`);
+    }
+    throw error;
+  }
+}
+function connectionTo(file) {
+  const held = connections.get(file);
+  if (held !== void 0 && isTheFileAt(file, held.identity)) return held.database;
+  forget(file);
+  const database = new DatabaseSync(file, { timeout: 0 });
+  try {
+    database.exec(PRAGMAS);
+    database.exec(SCHEMA);
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+  connections.set(file, { database, identity: identityOf(file) });
+  return database;
+}
+function identityOf(file) {
+  const { dev, ino } = statSync(file);
+  return { dev, ino };
+}
+function isTheFileAt(file, { dev, ino }) {
+  const now = statSync(file, { throwIfNoEntry: false });
+  return now !== void 0 && now.dev === dev && now.ino === ino;
+}
+function forget(file) {
+  connections.get(file)?.database.close();
+  connections.delete(file);
+}
+function isBusy(error) {
+  return BUSY_CODES.has(primaryCode(error));
+}
+function primaryCode(error) {
+  return error?.code === "ERR_SQLITE_ERROR" ? error.errcode & 255 : void 0;
+}
+
 // src/local/outbox.mjs
-import { opendir, rename as rename2, rm as rm3 } from "node:fs/promises";
+import { opendir, rename as rename2, rm as rm2 } from "node:fs/promises";
 import path7 from "node:path";
 
 // src/forwarder/submission.mjs
-import { setTimeout as sleep } from "node:timers/promises";
+import { setTimeout as sleep2 } from "node:timers/promises";
 var DECISION_BOUND_MS = 5e3;
 var POLL_MS = 20;
 async function submitPost(door, asked, request) {
@@ -3640,7 +3735,7 @@ async function decisionWithinBound(door, name) {
     const refused2 = await door.refusal(name);
     if (refused2 !== void 0) return { refused: refused2 };
     if (Date.now() >= deadline2) return {};
-    await sleep(POLL_MS);
+    await sleep2(POLL_MS);
   }
 }
 function queued(id, failure) {
@@ -3662,7 +3757,7 @@ async function writeIntoOutbox({ root, outbox, name, text: text2, member }, { op
   await writeSynced(temporary, text2);
   const { count } = await countedEntries(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
   if (count > MAX_OUTBOX_ENTRIES) {
-    await rm3(temporary, { force: true });
+    await rm2(temporary, { force: true });
     throw wroteNothing(new BoardRefusal(
       "outbox-full",
       `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`
@@ -3697,34 +3792,14 @@ function isRequest(entry) {
 }
 
 // src/local/record-store.mjs
-import { existsSync } from "node:fs";
-import { setTimeout as sleep2 } from "node:timers/promises";
-
-// src/local/sqlite.mjs
-async function loadSqlite() {
-  const emitWarning = process.emitWarning;
-  process.emitWarning = (warning, ...rest) => {
-    if (isSqliteWarning(warning, rest[0])) return void 0;
-    return emitWarning.call(process, warning, ...rest);
-  };
-  try {
-    return await import("node:sqlite");
-  } finally {
-    process.emitWarning = emitWarning;
-  }
-}
-function isSqliteWarning(warning, typeOrOptions) {
-  const type = typeof typeOrOptions === "string" ? typeOrOptions : typeOrOptions?.type ?? warning?.name;
-  return type === "ExperimentalWarning" && String(warning?.message ?? warning).startsWith("SQLite");
-}
-
-// src/local/record-store.mjs
-var { DatabaseSync } = await loadSqlite();
+import { existsSync as existsSync2 } from "node:fs";
+import { setTimeout as sleep3 } from "node:timers/promises";
+var { DatabaseSync: DatabaseSync2 } = await loadSqlite();
 var WRITER_BUSY_BOUND_MS = 100;
 var WRITER_RETRY_MS = 5;
 var UNAVAILABLE_CODES = /* @__PURE__ */ new Set([5, 6, 261, 262, 517, 776]);
 var WRITER_PRAGMAS = `PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;`;
-var SCHEMA = `
+var SCHEMA2 = `
   CREATE TABLE IF NOT EXISTS posts (
     seq INTEGER PRIMARY KEY,
     id TEXT NOT NULL UNIQUE,
@@ -3771,11 +3846,11 @@ var RecordUnavailable = class extends Error {
   }
 };
 function openRecordForWriting(file) {
-  const database = open3(file, { busyBound: 0 });
+  const database = open2(file, { busyBound: 0 });
   try {
     orUnavailable(() => {
       database.exec(WRITER_PRAGMAS);
-      inTransaction(database, () => database.exec(SCHEMA));
+      inTransaction(database, () => database.exec(SCHEMA2));
     });
   } catch (error) {
     database.close();
@@ -3784,8 +3859,8 @@ function openRecordForWriting(file) {
   return { ...readerOf(database), ...writerOf(database) };
 }
 function openRecordForReading(file) {
-  if (!existsSync(file)) return void 0;
-  const database = open3(file, { readOnly: true, busyBound: 0 });
+  if (!existsSync2(file)) return void 0;
+  const database = open2(file, { readOnly: true, busyBound: 0 });
   let made;
   try {
     made = orUnavailable(() => database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'refusals'").get());
@@ -3799,8 +3874,8 @@ function openRecordForReading(file) {
   }
   return readerOf(database);
 }
-function open3(file, { readOnly = false, busyBound }) {
-  return orUnavailable(() => new DatabaseSync(file, { readOnly, timeout: busyBound }));
+function open2(file, { readOnly = false, busyBound }) {
+  return orUnavailable(() => new DatabaseSync2(file, { readOnly, timeout: busyBound }));
 }
 function readerOf(database) {
   const statements = {
@@ -3876,7 +3951,7 @@ async function onceAvailable(work, deadline2) {
       if (!UNAVAILABLE_CODES.has(error?.errcode)) throw error;
       if (Date.now() >= deadline2) throw new RecordUnavailable(error);
     }
-    await sleep2(WRITER_RETRY_MS);
+    await sleep3(WRITER_RETRY_MS);
   }
 }
 function inTransaction(database, work) {
@@ -3921,12 +3996,16 @@ function openLocalBoard(root) {
     facts: (reader, id) => facts2(folder, reader, id),
     present: (member) => present(folder, member),
     posts: (reader, from) => posts(folder, reader, from),
-    nextUnread: (member, { session, timeout: timeout2 } = {}) => nextUnread(folder, member, requireSessionId(session), timeout2),
-    startRun: (member, session) => startRun(folder.handOvers(member), requireSessionId(session)),
-    recordHandOver: (member, session, id) => recordHandOver({ root: folder.root, folder: folder.handOvers(member) }, requireSessionId(session), requireBoardId(id)),
+    nextUnread: (member, { session, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout2, new Set(except.map(String))),
+    startRun: async (member, session) => {
+      await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, requireSessionId(session), read));
+    },
+    commitWake: (member, { session, ids, at, follows }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session: requireSessionId(session), ids: ids.map((id) => BoardId.parse(String(id)).toString()), at, follows }, read)),
     show: (reader, id) => show(folder, reader, id),
     armReceiver: (member, receiver) => armReceiver(folder, member, receiver),
-    armedReceiver: (member) => armedReceiver(folder, member)
+    armedReceiver: (member) => armedReceiver(folder, member),
+    unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session)),
+    lastWake: async (member) => lastWakeOf((await wakeRecordOf(folder, member)).record)
   });
 }
 async function post(folder, { from, to, text: text2, replyTo }) {
@@ -3979,7 +4058,7 @@ async function take(folder, member, timeout2) {
     const next = await answerFromRecord(folder, (record) => firstUnacknowledged(folder, record, member));
     if (next !== void 0) return taken(folder, member, next);
     if (Date.now() >= deadline2) return void 0;
-    await sleep3(Math.min(POLL_MS2, deadline2 - Date.now()));
+    await sleep4(Math.min(POLL_MS2, deadline2 - Date.now()));
   }
 }
 async function firstUnacknowledged(folder, record, member) {
@@ -3995,19 +4074,37 @@ async function askedBy(folder, member, fact) {
   }
   return asked;
 }
-async function nextUnread(folder, member, session, timeout2) {
+async function nextUnread(folder, member, session, timeout2, except) {
   const deadline2 = timeout2 === void 0 ? Infinity : Date.now() + timeout2;
   for (; ; ) {
-    const unread = await answerFromRecord(folder, (record) => [...record.unreadTo(member)]);
-    const next = await firstNotHandedTo(unread, folder.handOvers(member), session);
+    const next = (await waitingFor(folder, member, session, except))[0];
     if (next !== void 0) return messageOf(next);
     if (Date.now() >= deadline2) return void 0;
-    await sleep3(Math.min(POLL_MS2, deadline2 - Date.now()));
+    await sleep4(Math.min(POLL_MS2, deadline2 - Date.now()));
   }
 }
-async function firstNotHandedTo(posts3, handOvers, session) {
-  for (const post3 of posts3) if (!await isHandedTo(handOvers, session, post3.id)) return post3;
-  return void 0;
+async function unreadCount(folder, member, session) {
+  return (await waitingFor(folder, member, session, /* @__PURE__ */ new Set())).length;
+}
+async function waitingFor(folder, member, session, except) {
+  const unread = await answerFromRecord(folder, (record) => [...record.unreadTo(member)]);
+  const handed = handedTo((await wakeRecordOf(folder, member)).record, session);
+  return unread.filter(({ id }) => !handed.has(id.toString()) && !except.has(id.toString()));
+}
+async function wakeRecordOf(folder, member) {
+  const file = folder.wakes(member);
+  if (!existsSync3(file) || await stateFolderRefusal(folder, member) !== void 0) return { record: EMPTY_WAKE_RECORD, version: -1 };
+  return readWakeRecord(file);
+}
+async function changeWakeRecord(folder, member, change) {
+  for (; ; ) {
+    const { record, version: version4 } = await wakeRecordOf(folder, member);
+    const held = handedIds(record);
+    const read = await pollRecord(folder, (board) => held.filter((id) => board.facts(BoardId.parse(id)).read !== void 0));
+    const changed = change(record, new Set(read ?? []));
+    if (changed === void 0) return false;
+    if (await commitWakeRecord({ root: folder.root, file: folder.wakes(member) }, version4, changed)) return true;
+  }
 }
 function messageOf({ id, from, thread, text: text2 }) {
   return { id, from, thread, text: text2 };
@@ -4038,11 +4135,6 @@ async function present(folder, member) {
   return text2 !== void 0 && isPresent(parseHeartbeat(text2), Date.now());
 }
 async function armReceiver(folder, member, receiver) {
-  const handOvers = folder.handOvers(member);
-  const records = await handOverRecords(handOvers);
-  const handedOver = [...new Set(records.map(({ message }) => message))];
-  const read = await pollRecord(folder, (record) => handedOver.filter((id) => record.facts(BoardId.parse(id)).read !== void 0));
-  if (read !== void 0) await removeRecordsOfRead(handOvers, records, read);
   await writeInBoard(folder.root, folder.receiver(member), serialiseArmedReceiver(requireBoardId(receiver)));
 }
 async function armedReceiver(folder, member) {
@@ -4085,7 +4177,7 @@ async function answerFromRecord(folder, query) {
       if (!(error instanceof RecordUnavailable)) throw error;
       if (Date.now() >= deadline2) throw new BoardRefusal("no-board", `${error.message}; a running forwarder finishes what a stopped one left`);
     }
-    await sleep3(POLL_MS2);
+    await sleep4(POLL_MS2);
   }
 }
 async function readRecord(folder, query) {
@@ -4100,12 +4192,12 @@ async function readRecord(folder, query) {
 
 // src/local/forwarding.mjs
 import { randomBytes as randomBytes3 } from "node:crypto";
-import { lstat as lstat2 } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path9 from "node:path";
-import { setImmediate as otherWorkFirst, setTimeout as sleep5 } from "node:timers/promises";
+import { setImmediate as otherWorkFirst, setTimeout as sleep6 } from "node:timers/promises";
 
 // src/forwarder/run.mjs
-import { setTimeout as sleep4 } from "node:timers/promises";
+import { setTimeout as sleep5 } from "node:timers/promises";
 async function runForwarding(door, { watch, emit: emit2, signal }) {
   try {
     await door.take();
@@ -4155,7 +4247,7 @@ function didSomething({ pass }) {
 async function sleptUnlessStopped(watch, signal) {
   if (signal?.aborted) return false;
   try {
-    await sleep4(watch, void 0, { signal });
+    await sleep5(watch, void 0, { signal });
     return true;
   } catch (error) {
     if (error?.name === "AbortError") return false;
@@ -4195,7 +4287,7 @@ async function recordOnceAvailable(folder, watch, openRecord) {
     } catch (error) {
       if (!(error instanceof RecordUnavailable)) throw error;
     }
-    await sleep5(Math.max(watch, 20));
+    await sleep6(Math.max(watch, 20));
   }
 }
 async function forwardOnce(folder, run) {
@@ -4240,7 +4332,7 @@ function grantedMembers(grants) {
 async function outboxOwner(outbox) {
   return unlessUnreadable(async () => {
     try {
-      const status = await lstat2(outbox);
+      const status = await lstat(outbox);
       return status.isDirectory() ? status.uid : void 0;
     } catch (error) {
       if (error?.code === "ENOENT") return void 0;
@@ -10523,7 +10615,7 @@ async function parseCreds(creds) {
 }
 
 // src/nats/board-client.mjs
-import { setTimeout as sleep6 } from "node:timers/promises";
+import { setTimeout as sleep7 } from "node:timers/promises";
 
 // node_modules/@nats-io/jetstream/lib/esm/types.js
 function isOrderedPushConsumerOptions(v) {
@@ -14635,7 +14727,7 @@ var KvJsMsgEntryImpl = class {
 import { createConnection, isIP as isIP2 } from "node:net";
 import { connect as tlsConnect, TLSSocket } from "node:tls";
 import { resolve } from "node:path";
-import { existsSync as existsSync2, readFile as readFile2 } from "node:fs";
+import { existsSync as existsSync4, readFile as readFile2 } from "node:fs";
 import dns from "node:dns";
 
 // node_modules/@nats-io/transport-node/lib/esm/version.js
@@ -14790,7 +14882,7 @@ var NodeTransport = class {
     const d = deferred();
     try {
       fn = resolve(fn);
-      if (!existsSync2(fn)) {
+      if (!existsSync4(fn)) {
         d.reject(new Error(`${fn} doesn't exist`));
       }
       readFile2(fn, (err, data) => {
@@ -15099,7 +15191,7 @@ function connect(opts = {}) {
 }
 
 // src/nats/keeper.mjs
-import { mkdtemp, rm as rm4 } from "node:fs/promises";
+import { mkdtemp, rm as rm3 } from "node:fs/promises";
 import { createConnection as createConnection2, createServer as createServer2 } from "node:net";
 import { tmpdir } from "node:os";
 import path10 from "node:path";
@@ -15114,14 +15206,14 @@ async function keep(credential) {
       server.listen(socket, resolve2);
     });
   } catch (error) {
-    await rm4(folder, { recursive: true, force: true });
+    await rm3(folder, { recursive: true, force: true });
     throw error;
   }
   return {
     socket,
     close: async () => {
       await new Promise((resolve2) => server.close(resolve2));
-      await rm4(folder, { recursive: true, force: true });
+      await rm3(folder, { recursive: true, force: true });
     }
   };
 }
@@ -15179,7 +15271,7 @@ async function askKeeper(socket, request = {}) {
 // src/nats/layout.mjs
 var STREAM = "BOARD";
 var REQUESTS2 = "REQUESTS";
-var BUCKETS = Object.freeze({ presence: "presence", receivers: "receivers", unread: "unread", handovers: "handovers", forwarders: "forwarders", issued: "issued" });
+var BUCKETS = Object.freeze({ presence: "presence", receivers: "receivers", unread: "unread", wakes: "wakes", forwarders: "forwarders", issued: "issued" });
 var MARKER_TTL = "1s";
 var REQUEST_NAME_HEADER = "Board-Request";
 var SLOTS = MAX_OUTBOX_ENTRIES;
@@ -15200,7 +15292,7 @@ function bucketOptions() {
     [BUCKETS.presence]: { history: 1, allow_direct: true },
     [BUCKETS.receivers]: { history: 1, allow_direct: false },
     [BUCKETS.unread]: { history: 1, allow_direct: true, markerTTL: 1e3 },
-    [BUCKETS.handovers]: { history: 1, allow_direct: true, markerTTL: 1e3 },
+    [BUCKETS.wakes]: { history: 1, allow_direct: false },
     [BUCKETS.forwarders]: { history: 1, allow_direct: true, markerTTL: 1e3 },
     [BUCKETS.issued]: { history: 1, allow_direct: true }
   };
@@ -15236,9 +15328,6 @@ var SUBJECTS = Object.freeze({
   refusalsOf: (member) => `board.refused.${tokens(member)}.${END}.>`,
   memberKey: (member) => tokens(member),
   unreadOf: (member) => `${tokens(member)}.${END}.>`,
-  handOver: (member, session, id) => `${tokens(member)}.${END}.${session}.${id}`,
-  handOversOfSession: (member, session) => `${tokens(member)}.${END}.${session}.*`,
-  handOversOfMessage: (member, id) => `${tokens(member)}.${END}.*.${id}`,
   issued: (member, user) => `${tokens(member)}.${END}.${user}`,
   issuedTo: (member) => `${tokens(member)}.${END}.*`,
   listener: (member) => `listener-${digest(member)}`,
@@ -15399,14 +15488,14 @@ async function createdOnAFreeName(jsm, stream, names, config, deadline2) {
       }
     }
     if (Date.now() >= deadline2) return void 0;
-    await sleep6(Math.min(VIEW_RETRY_MS, Math.max(0, deadline2 - Date.now())));
+    await sleep7(Math.min(VIEW_RETRY_MS, Math.max(0, deadline2 - Date.now())));
   }
 }
 async function caughtUp(jsm, stream, name, received) {
   for (; ; ) {
     const info = await jsm.consumers.info(stream, name);
     if (info.num_pending === 0 && received() >= info.delivered.consumer_seq) return;
-    await sleep6(CATCH_UP_POLL_MS);
+    await sleep7(CATCH_UP_POLL_MS);
   }
 }
 function isHeld(error) {
@@ -15484,15 +15573,15 @@ function permissionsFor(grants, member) {
   const listings = [
     ...postsFrom.map((filter) => [STREAM, filter]),
     [`KV_${BUCKETS.unread}`, ownKeys(BUCKETS.unread)],
-    [`KV_${BUCKETS.handovers}`, ownKeys(BUCKETS.handovers)],
-    [`KV_${BUCKETS.receivers}`, `$KV.${BUCKETS.receivers}.${key}`]
+    [`KV_${BUCKETS.receivers}`, `$KV.${BUCKETS.receivers}.${key}`],
+    [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`]
   ];
   const allow = [
     ...Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(member, slot)),
     `$KV.${BUCKETS.presence}.${key}`,
     `$KV.${BUCKETS.receivers}.${key}`,
+    `$KV.${BUCKETS.wakes}.${key}`,
     `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`,
-    ownKeys(BUCKETS.handovers),
     ...[SUBJECTS.postsTo(member), SUBJECTS.factsTo(member), ...postsFrom, ...factsFrom, SUBJECTS.refusalsOf(member)].map((filter) => `${DIRECT}${filter}`),
     ...listings.flatMap(([stream, filter]) => views.map((view) => `${API}.CONSUMER.CREATE.${stream}.${view}.${filter}`)),
     ...[...new Set(listings.map(([stream]) => stream))].flatMap((stream) => views.flatMap((view) => [`${API}.CONSUMER.INFO.${stream}.${view}`, `${API}.CONSUMER.DELETE.${stream}.${view}`])),
@@ -15501,7 +15590,7 @@ function permissionsFor(grants, member) {
     `$JS.ACK.${STREAM}.${listener}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
-    ...[BUCKETS.unread, BUCKETS.handovers].map((bucket) => `${API}.DIRECT.GET.KV_${bucket}.${ownKeys(bucket)}`)
+    `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownKeys(BUCKETS.unread)}`
   ];
   return { pub: { allow }, sub: { allow: [`${SUBJECTS.inboxPrefix(member)}.>`] } };
 }
@@ -15682,18 +15771,18 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
 }
 function reconnecting(connect2) {
   let current;
-  const open4 = async () => {
+  const open3 = async () => {
     if (current === void 0 || current.isClosed()) current = await connect2();
     return current;
   };
   return {
-    open: open4,
+    open: open3,
     close: async () => {
       await current?.close();
     },
     whileOpen: async (work, lost) => {
       try {
-        const client = await open4();
+        const client = await open3();
         return await client.whileOpen(work(client));
       } catch (error) {
         if (!isConnectionLost(error)) throw error;
@@ -15769,16 +15858,10 @@ async function grantsOrRefusal2(folder) {
 }
 
 // src/nats/unread.mjs
-function unreadOf(client, member) {
-  const handed = /* @__PURE__ */ new Map();
-  async function handedToRun(session) {
-    if (!handed.has(session.toString())) {
-      const ids = (await handOverRecords2(SUBJECTS.handOversOfSession(member, session))).map((record) => record.split(".").at(-1));
-      handed.set(session.toString(), new Set(ids));
-    }
-    return handed.get(session.toString());
-  }
-  async function next(session, deadline2) {
+var SETTLE_SHARE_MS = 50;
+function unreadOf(client, member, wakes) {
+  const handedToRun = async (session) => handedTo((await wakes.read()).record, session);
+  async function next(session, deadline2, except) {
     const entries = /* @__PURE__ */ new Map();
     let changed = () => {
     };
@@ -15796,9 +15879,10 @@ function unreadOf(client, member) {
         const wake = new Promise((resolve2) => {
           changed = resolve2;
         });
-        const { found, settled } = await firstNotHandedTo2(session, entries);
+        const passing = /* @__PURE__ */ new Set([...await handedToRun(session), ...except]);
+        const { found, settled } = await firstNotIn(passing, entries);
+        await settleUntil(settled, entries, found === void 0 ? deadline2 : Date.now() + SETTLE_SHARE_MS);
         if (found !== void 0) return found;
-        await settleUntil(settled, entries, deadline2);
         const left = deadline2 - Date.now();
         if (left <= 0) return void 0;
         await Promise.race([wake, new Promise((resolve2) => setTimeout(resolve2, left).unref?.())]);
@@ -15807,36 +15891,55 @@ function unreadOf(client, member) {
       await view.stop();
     }
   }
-  async function firstNotHandedTo2(session, entries) {
-    const known = await handedToRun(session);
+  async function firstNotIn(passing, entries) {
     const settled = [];
     for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
       const address = addressOrUndefined(key);
       if (address === void 0) {
-        settled.push({ key });
+        settled.push(key);
         continue;
       }
-      if (known.has(address.id.toString())) continue;
+      if (passing.has(address.id.toString())) continue;
       if (await client.get(STREAM, SUBJECTS.fact("read", address)) !== null) {
-        settled.push({ key, address });
+        settled.push(key);
         continue;
       }
       const stored2 = await client.get(STREAM, SUBJECTS.post(address));
       if (stored2 === null) continue;
       const { id, from, thread, text: text2 } = parseRecord(stored2.string());
-      return { found: { id, from, thread, text: text2 } };
+      return { found: { id, from, thread, text: text2 }, settled };
     }
     return { settled };
   }
+  async function count(session) {
+    const known = await handedToRun(session);
+    let waiting = 0;
+    for (const address of await liveAddresses()) {
+      if (known.has(address.id.toString())) continue;
+      if (await client.get(STREAM, SUBJECTS.fact("read", address)) === null) waiting += 1;
+    }
+    return waiting;
+  }
+  async function readAmong(ids) {
+    if (ids.length === 0) return /* @__PURE__ */ new Set();
+    const live = new Map((await liveAddresses()).map((address) => [address.id.toString(), address]));
+    const read = /* @__PURE__ */ new Set();
+    for (const id of ids) {
+      const address = live.get(id);
+      if (address === void 0 || await client.get(STREAM, SUBJECTS.fact("read", address)) !== null) read.add(id);
+    }
+    return read;
+  }
+  async function liveAddresses() {
+    const prefix = `$KV.${BUCKETS.unread}.`;
+    const listed = await client.list(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true });
+    return listed.filter(isLive2).map(({ subject }) => addressOrUndefined(subject.slice(prefix.length))).filter((address) => address !== void 0);
+  }
   async function settleUntil(settled, entries, deadline2) {
-    for (const { key, address } of settled) {
+    for (const key of settled) {
       if (Date.now() >= deadline2) return;
-      if (address === void 0) {
-        await client.removeKey(BUCKETS.unread, key);
-        entries.delete(key);
-      } else {
-        await settle(key, address, entries);
-      }
+      await client.removeKey(BUCKETS.unread, key);
+      entries.delete(key);
     }
   }
   function addressOrUndefined(key) {
@@ -15847,34 +15950,36 @@ function unreadOf(client, member) {
       throw error;
     }
   }
-  async function settle(key, { id }, entries) {
-    await client.removeKey(BUCKETS.unread, key);
-    entries.delete(key);
-    for (const record of await handOverRecords2(SUBJECTS.handOversOfMessage(member, id))) await client.removeKey(BUCKETS.handovers, record);
-    for (const known of handed.values()) known.delete(id.toString());
+  return { next, count, readAmong };
+}
+
+// src/nats/wake-records.mjs
+function wakeRecordsOf(client, member, readAmong) {
+  const key = SUBJECTS.memberKey(member);
+  async function read() {
+    const [entry] = await client.list(`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`, { lastPerSubject: true });
+    if (entry === void 0) return { record: EMPTY_WAKE_RECORD, revision: 0 };
+    return { record: isLive2(entry) ? parseWakeRecord(new TextDecoder().decode(entry.data)) : EMPTY_WAKE_RECORD, revision: entry.seq };
   }
-  async function handOverRecords2(filter) {
-    const prefix = `$KV.${BUCKETS.handovers}.`;
-    return (await client.list(`KV_${BUCKETS.handovers}`, `${prefix}${filter}`, { lastPerSubject: true })).filter(isLive2).map(({ subject }) => subject.slice(prefix.length));
-  }
-  return {
-    next,
-    startRun: async (session) => {
-      handed.delete(session.toString());
-      for (const record of await handOverRecords2(SUBJECTS.handOversOfSession(member, session))) await client.removeKey(BUCKETS.handovers, record);
-    },
-    recordHandOver: async (session, id) => {
-      try {
-        await (await client.bucket(BUCKETS.handovers)).create(SUBJECTS.handOver(member, session, id), "");
-      } catch (error) {
-        if (!isWrongLastSequence(error)) throw error;
-        (await handedToRun(session)).add(id.toString());
-        return false;
-      }
-      (await handedToRun(session)).add(id.toString());
-      return true;
+  async function change(changeOf) {
+    for (; ; ) {
+      const { record, revision } = await read();
+      const changed = changeOf(record, await readAmong(handedIds(record)));
+      if (changed === void 0) return false;
+      if (await committed(revision, serialiseWakeRecord(changed))) return true;
     }
-  };
+  }
+  async function committed(revision, text2) {
+    const bucket = await client.bucket(BUCKETS.wakes);
+    try {
+      await bucket.put(key, text2, { previousSeq: revision });
+      return true;
+    } catch (error) {
+      if (isWrongLastSequence(error)) return false;
+      throw error;
+    }
+  }
+  return { read, change };
 }
 
 // src/nats/adapter.mjs
@@ -15882,7 +15987,7 @@ var ACK_WAIT_MS = 3e4;
 var json = (value) => JSON.stringify(value);
 function openNatsBoard(config, env) {
   let client;
-  const connected = () => client ??= connectBoard(config, env.BOARD_KEEPER).then((made) => ({ ...made, unread: unreadOf(made, made.member) }));
+  const connected = () => client ??= connectBoard(config, env.BOARD_KEEPER).then(withReceiversParts);
   const run = (operation, settled) => async (...args) => {
     try {
       const opened = await connected();
@@ -15903,10 +16008,12 @@ function openNatsBoard(config, env) {
     posts: as(posts2),
     show: as(show2),
     nextUnread: as(nextUnread2),
-    startRun: as(startRun2),
-    recordHandOver: as(recordHandOver2),
+    startRun: as(startRun),
+    commitWake: as(commitWake),
     armReceiver: as(armReceiver2),
-    armedReceiver: as(armedReceiver2)
+    armedReceiver: as(armedReceiver2),
+    unreadCount: as(unreadCount2),
+    lastWake: as(lastWake)
   });
   const close = async () => {
     if (client === void 0) return;
@@ -15914,6 +16021,12 @@ function openNatsBoard(config, env) {
     await opened?.close();
   };
   return { port, close };
+}
+function withReceiversParts(made) {
+  const unreadRef = {};
+  const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
+  unreadRef.unread = unreadOf(made, made.member, wakes);
+  return { ...made, unread: unreadRef.unread, wakes };
 }
 function requireCaller(client, member) {
   if (!requireMemberId(member).equals(client.member)) {
@@ -16068,18 +16181,28 @@ async function armedReceiver2(client, member) {
   const [entry] = await client.list(`KV_${BUCKETS.receivers}`, `$KV.${BUCKETS.receivers}.${SUBJECTS.memberKey(member)}`, { lastPerSubject: true });
   return entry !== void 0 && isLive2(entry) ? BoardId.parse(JSON.parse(new TextDecoder().decode(entry.data)).receiver) : void 0;
 }
-async function nextUnread2(client, member, { session, timeout: timeout2 } = {}) {
+async function nextUnread2(client, member, { session, timeout: timeout2, except = [] } = {}) {
   requireCaller(client, member);
   requireSessionId(session);
-  return client.unread.next(session, timeout2 === void 0 ? Infinity : Date.now() + timeout2);
+  return client.unread.next(session, timeout2 === void 0 ? Infinity : Date.now() + timeout2, except.map(String));
 }
-async function startRun2(client, member, session) {
+async function unreadCount2(client, member, session) {
   requireCaller(client, member);
-  await client.unread.startRun(requireSessionId(session));
+  return client.unread.count(requireSessionId(session));
 }
-async function recordHandOver2(client, member, session, id) {
+async function commitWake(client, member, { session, ids, at, follows }) {
   requireCaller(client, member);
-  return client.unread.recordHandOver(requireSessionId(session), requireBoardId(id));
+  const wake = { session: requireSessionId(session), ids: ids.map((id) => BoardId.parse(String(id)).toString()), at, follows };
+  return client.wakes.change((record, read) => withWake(record, wake, read));
+}
+async function lastWake(client, member) {
+  requireCaller(client, member);
+  return lastWakeOf((await client.wakes.read()).record);
+}
+async function startRun(client, member, session) {
+  requireCaller(client, member);
+  const started = requireSessionId(session);
+  await client.wakes.change((record, read) => withRunStarted(record, started, read));
 }
 
 // src/nats/provision.mjs
@@ -16217,7 +16340,7 @@ var ADAPTERS2 = {
   }
 };
 function openBoard(config, context) {
-  return ADAPTERS2[config.adapter](config, context);
+  return { ...ADAPTERS2[config.adapter](config, context), wakeInterval: config.wakeInterval };
 }
 
 // src/receiver/session-parent.mjs
@@ -16247,7 +16370,7 @@ function processIo() {
     stopSignal,
     receiverEffects: () => {
       const stopped = stopSignal();
-      return { now: Date.now, sessionEnded, stopped: () => stopped.aborted, run: runToItsEnd };
+      return { now: Date.now, sleep: (ms) => sleep8(ms), sessionEnded, stopped: () => stopped.aborted, run: runToItsEnd };
     }
   };
 }
@@ -16276,6 +16399,7 @@ async function runToItsEnd([command, ...args]) {
 }
 
 // src/receiver/harness-rows.mjs
+var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
 var SESSION2 = "{session}";
 var TEXT = "{text}";
 var HARNESS_ROWS = Object.freeze({
@@ -16285,16 +16409,26 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "event", field: "session_id" },
     run: { from: "event", field: "source", starts: ["startup", "resume", "fork"] },
     armedByEvents: true,
-    maxBytes: 5e4
+    maxBytes: 5e4,
+    longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3
   }),
-  pi: row({ handOver: { by: "exit", stream: "stdout", status: 0 }, prompt: { by: "text" }, session: { from: "argument" }, run: { from: "argument", starts: ["startup", "new", "resume", "fork"] }, armedByEvents: true }),
+  pi: row({
+    handOver: { by: "exit", stream: "stdout", status: 0 },
+    prompt: { by: "text" },
+    session: { from: "argument" },
+    run: { from: "argument", starts: ["startup", "new", "resume", "fork"] },
+    armedByEvents: true,
+    maxBytes: MAX_TEXT_BYTES,
+    longestWait: Infinity
+  }),
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", "{session}", "--message", "{text}"] },
     prompt: { by: "json", field: "prompt" },
     session: { from: "argument" },
     run: { from: "none" },
     armedByEvents: false,
-    maxBytes: 1e5
+    maxBytes: 1e5,
+    longestWait: Infinity
   })
 });
 function harnessRow(name) {
@@ -16343,8 +16477,8 @@ function promptOf(harness, input) {
   if (event === void 0 || typeof text2 !== "string") throw new BoardRefusal("bad-invocation", `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
   return text2;
 }
-function row({ handOver, prompt, session, run, armedByEvents, maxBytes }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, ...maxBytes === void 0 ? {} : { maxBytes } });
+function row({ handOver, prompt, session, run, armedByEvents, maxBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, longestWait });
 }
 function jsonObjectOrUndefined(text2) {
   try {
@@ -16359,6 +16493,7 @@ function jsonObjectOrUndefined(text2) {
 var HEADER2 = new RegExp(`Message (?<id>${ULID_SOURCE}) on thread ${ULID_SOURCE} from ${MEMBER_ID_SOURCE}, verified by the board, \\d+ characters follow:\\n`, "g");
 var LENGTH_DIGITS = 7;
 var SENDERS_LINE = "| ";
+var BETWEEN_FRAMES = "\n\n";
 var LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
 function framed(message, { reader, maxBytes = Infinity }) {
   const whole = frameOf(message, sendersLines(message.text));
@@ -16368,6 +16503,20 @@ function framed(message, { reader, maxBytes = Infinity }) {
   const fixed = Buffer.byteLength(frameOf(message, pointer, "9".repeat(LENGTH_DIGITS)));
   return frameOf(message, `${startWithin(sendersLines(message.text), maxBytes - fixed)}${pointer}`);
 }
+function wakeText(frames, waiting) {
+  return [...frames, ...waiting > 0 ? [waitingLine(waiting)] : []].join(BETWEEN_FRAMES);
+}
+function wakeRoom(maxBytes) {
+  return maxBytes - WAITING_LINE_ROOM;
+}
+function fitsWake(frames, maxBytes) {
+  return Buffer.byteLength(wakeText(frames, 0)) <= wakeRoom(maxBytes);
+}
+var RENEWAL_NOTE = "[This wake carries no message: the board is renewing its receiver for this session, and nothing needs doing.]";
+function waitingLine(waiting) {
+  return waiting === 1 ? "[1 more message is waiting on the board; it comes in a wake that follows.]" : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;
+}
+var WAITING_LINE_ROOM = Buffer.byteLength(`${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`);
 function framedIds(prompt) {
   const text2 = prompt.replaceAll("\r\n", "\n");
   const closed = [...text2.matchAll(HEADER2)].filter((match) => text2.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
@@ -16421,43 +16570,95 @@ async function readForReceiver(input) {
 var HEARTBEAT_TTL_MS = 3e4;
 var HEARTBEAT_EVERY_MS = HEARTBEAT_TTL_MS / 3;
 var WAIT_SLICE_MS = 500;
-async function receive({ port, member, harness, session, newRun = false, timeout: timeout2, receiver, effects }) {
+async function receive({ port, member, harness, session, newRun = false, timeout: timeout2 = Infinity, interval, receiver, effects }) {
   requireSessionId(session);
   const outcome2 = { handedOver: [], failed: [] };
   const endedFirst = endedInItsProcess(effects);
   if (endedFirst !== void 0) return { ...outcome2, ended: endedFirst };
   await port.armReceiver(member, receiver);
   if (newRun) await port.startRun(member, session);
-  const deadline2 = timeout2 === void 0 ? Infinity : effects.now() + timeout2;
+  const handOver = HAND_OVERS[harness.handOver.by];
+  const { deadline: deadline2, atDeadline } = endOf(harness, handOver, effects.now(), timeout2);
+  let lastWake2 = await port.lastWake(member);
+  let wakeFrom = nextWakeFrom(lastWake2, interval, effects.now());
   let heartbeatDue = -Infinity;
   for (; ; ) {
-    const ended = await whyItMustEnd({ port, member, receiver, effects }) ?? (effects.now() >= deadline2 ? "timeout" : void 0);
+    const ended = await whyItMustEnd({ port, member, receiver, effects });
     if (ended !== void 0) return { ...outcome2, ended };
+    if (effects.now() >= deadline2) return { ...outcome2, ...await atDeadline({ port, member, harness, session, lastWake: lastWake2, effects }) };
     if (effects.now() >= heartbeatDue) heartbeatDue = await keepHeartbeat(port, member, effects.now());
     const wait = Math.min(WAIT_SLICE_MS, deadline2 - effects.now(), heartbeatDue - effects.now());
-    const message = await port.nextUnread(member, { session, timeout: wait });
-    if (message === void 0) continue;
-    const endedHolding = await whyItMustEnd({ port, member, receiver, effects });
-    if (endedHolding !== void 0) return { ...outcome2, ended: endedHolding };
-    if (!await port.recordHandOver(member, session, message.id)) continue;
-    if (await isRead(port, member, message.id)) continue;
-    const text2 = framed(message, { reader: member, maxBytes: harness.maxBytes });
-    const exit = await HAND_OVERS[harness.handOver.by]({ harness, session, message, text: text2, effects, outcome: outcome2 });
-    if (exit !== void 0) return { ...outcome2, ended: "handed-over", exit };
+    if (effects.now() < wakeFrom) {
+      await effects.sleep(Math.min(wait, wakeFrom - effects.now()));
+      continue;
+    }
+    const first = await port.nextUnread(member, { session, timeout: wait });
+    if (first === void 0) continue;
+    const gathered = await gatheredWake({ port, member, harness, session, first });
+    const endedWhileGathering = await whyItMustEnd({ port, member, receiver, effects });
+    if (endedWhileGathering !== void 0) return { ...outcome2, ended: endedWhileGathering };
+    const waitingAfter = Math.max(0, await port.unreadCount(member, session) - gathered.length);
+    const at = effects.now();
+    if (!await port.commitWake(member, { session, ids: gathered.map(({ id }) => id.toString()), at, follows: lastWake2 })) {
+      lastWake2 = await port.lastWake(member);
+      wakeFrom = nextWakeFrom(lastWake2, interval, effects.now());
+      continue;
+    }
+    lastWake2 = at;
+    wakeFrom = at + interval;
+    const wake = await committedWake({ port, member, gathered, waitingAfter });
+    if (wake.ids.length === 0) continue;
+    const handedOver = await handOver.wake({ harness, session, wake, effects, outcome: outcome2 });
+    if (handedOver !== void 0) return { ...outcome2, ...handedOver };
   }
 }
+function endOf(harness, handOver, now, timeout2) {
+  const renewsAt = now + harness.longestWait;
+  if (renewsAt <= now + timeout2) return { deadline: renewsAt, atDeadline: handOver.atLongestWait };
+  return { deadline: now + timeout2, atDeadline: async () => ({ ended: "timeout" }) };
+}
+async function gatheredWake({ port, member, harness, session, first }) {
+  const gathered = [];
+  for (let message = first; message !== void 0; message = await port.nextUnread(member, { session, timeout: 0, except: gathered.map(({ id }) => id) })) {
+    const frame = framed(message, { reader: member, maxBytes: wakeRoom(harness.maxBytes) });
+    if (!fitsWake([...gathered.map((each) => each.frame), frame], harness.maxBytes)) break;
+    gathered.push({ id: message.id, frame });
+  }
+  return gathered;
+}
+async function committedWake({ port, member, gathered, waitingAfter }) {
+  const unread = [];
+  for (const each of gathered) if (!await isReadAsFarAsKnown(port, member, each.id)) unread.push(each);
+  if (unread.length === 0) return { ids: [], text: "" };
+  return { ids: unread.map(({ id }) => id.toString()), text: wakeText(unread.map(({ frame }) => frame), waitingAfter) };
+}
 var HAND_OVERS = {
-  exit: async ({ harness, message, text: text2, outcome: outcome2 }) => {
-    outcome2.handedOver.push(message.id.toString());
-    return { stream: harness.handOver.stream, status: harness.handOver.status, text: text2 };
+  exit: {
+    wake: async ({ harness, wake, outcome: outcome2 }) => {
+      outcome2.handedOver.push(...wake.ids);
+      return { ended: "handed-over", exit: exitOf(harness, wake.text) };
+    },
+    atLongestWait: async ({ port, member, harness, session, lastWake: lastWake2, effects }) => {
+      if (!await port.commitWake(member, { session, ids: [], at: effects.now(), follows: lastWake2 })) return { ended: "newer-receiver" };
+      return { ended: "renewed", exit: exitOf(harness, RENEWAL_NOTE) };
+    }
   },
-  command: async ({ harness, session, message, text: text2, effects, outcome: outcome2 }) => {
-    const { status } = await effects.run(handOverCommand(harness, { session, text: text2 }));
-    if (status === 0) outcome2.handedOver.push(message.id.toString());
-    else outcome2.failed.push({ id: message.id.toString(), status });
-    return void 0;
+  command: {
+    wake: async ({ harness, session, wake, effects, outcome: outcome2 }) => {
+      const { status } = await effects.run(handOverCommand(harness, { session, text: wake.text }));
+      if (status === 0) outcome2.handedOver.push(...wake.ids);
+      else outcome2.failed.push(...wake.ids.map((id) => ({ id, status })));
+      return void 0;
+    },
+    atLongestWait: async () => ({ ended: "timeout" })
   }
 };
+function exitOf(harness, text2) {
+  return { stream: harness.handOver.stream, status: harness.handOver.status, text: text2 };
+}
+function nextWakeFrom(lastWake2, interval, now) {
+  return lastWake2 === void 0 ? -Infinity : Math.min(lastWake2, now) + interval;
+}
 function endedInItsProcess(effects) {
   if (effects.stopped()) return "stopped";
   if (effects.sessionEnded()) return "session-ended";
@@ -16471,8 +16672,13 @@ async function whyItMustEnd({ port, member, receiver, effects }) {
   if (!receiver.equals(armed)) return "newer-receiver";
   return void 0;
 }
-async function isRead(port, member, id) {
-  return (await port.facts(member, id)).read !== void 0;
+async function isReadAsFarAsKnown(port, member, id) {
+  try {
+    return (await port.facts(member, id)).read !== void 0;
+  } catch (error) {
+    if (error instanceof BoardRefusal) return false;
+    throw error;
+  }
 }
 async function keepHeartbeat(port, member, now) {
   await port.heartbeat(member, HEARTBEAT_TTL_MS);
@@ -16482,15 +16688,15 @@ async function keepHeartbeat(port, member, now) {
 // src/receiver/commands.mjs
 var RECEIVE = subcommand(
   "--as <id> --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>]",
-  "Writes read for the messages framed in the session event on standard input where the harness gives one, then arms the member <id>'s receiver for this session, retiring the earlier one, and hands the session each unread message it was not yet handed in its current run, as the harness's row says, until a newer receiver is armed, the session ends, the receiver is stopped or the timeout passes. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise.",
+  "Writes read for the messages framed in the session event on standard input where the harness gives one, then arms the member <id>'s receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. It goes on until a newer receiver is armed, the session ends or the receiver is stopped. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise.",
   async ({ as, harness: name, session: argument, sessionStart, timeout: timeout2 }, io2) => {
     const harness = harnessRow(name);
     const input = harness.armedByEvents ? await io2.readStdin() : "";
     const session = sessionOf(harness, { input, argument });
     const newRun = startsRun(harness, { input, sessionStart });
-    const port = await io2.port();
+    const { port, wakeInterval } = await io2.board();
     const reads = harness.armedByEvents ? await readForReceiver({ port, member: as, harness, input }) : NOTHING_READ;
-    const outcome2 = await receive({ port, member: as, harness, session, newRun, timeout: timeout2, receiver: BoardId.fresh(), effects: io2.receiverEffects() });
+    const outcome2 = await receive({ port, member: as, harness, session, newRun, timeout: timeout2, interval: wakeInterval, receiver: BoardId.fresh(), effects: io2.receiverEffects() });
     return answerFor({ ...reads, ...outcome2 });
   }
 );
