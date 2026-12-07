@@ -14,7 +14,7 @@ const EMPTY_RECORD = Object.freeze({
   refusal: () => undefined,
   postsFrom: () => [],
   unacknowledgedTo: () => [],
-  unreadTo: () => [],
+  unreadAfter: () => [],
   recordsAfter: () => [],
 });
 

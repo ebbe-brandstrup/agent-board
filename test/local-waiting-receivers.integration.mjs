@@ -14,7 +14,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { SessionId } from '../src/session-id.mjs';
 
-const HANDED_UNREAD = 10000;
+const HANDED_UNREAD = 30000;
 const WAITING_RECEIVERS = 3;
 const PROBES = 10;
 const SESSION = 'scan';

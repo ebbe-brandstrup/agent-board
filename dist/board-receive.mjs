@@ -3975,7 +3975,7 @@ function readerOf(database) {
     refusal: database.prepare("SELECT code, why FROM refusals WHERE owner = ? AND request = ?"),
     postsFrom: database.prepare("SELECT record FROM posts WHERE sender = ? ORDER BY seq"),
     unacknowledgedTo: database.prepare("SELECT record FROM posts WHERE recipient = ? AND acknowledged = 0 ORDER BY seq"),
-    unreadTo: database.prepare("SELECT record FROM posts WHERE recipient = ? AND read = 0 ORDER BY seq"),
+    unreadAfter: database.prepare("SELECT seq, id FROM posts WHERE recipient = ? AND read = 0 AND seq > ? ORDER BY seq LIMIT ?"),
     sources: Object.fromEntries(Object.entries(SOURCES).map(([source, sql]) => [source, database.prepare(sql)]))
   };
   const iterate = function* iterate2(statement, key) {
@@ -3999,7 +3999,7 @@ function readerOf(database) {
     },
     postsFrom: (member) => read(statements.postsFrom, member.toString()),
     unacknowledgedTo: (member) => iterate(statements.unacknowledgedTo, member.toString()),
-    unreadTo: (member) => iterate(statements.unreadTo, member.toString()),
+    unreadAfter: (member, seq, limit) => orUnavailable(() => statements.unreadAfter.all(member.toString(), seq, limit)),
     recordsAfter: ({ records: records2, of, member }, seq, limit) => orUnavailable(() => statements.sources[`${records2} ${of}`].all(member.toString(), seq, limit)).map((row2) => ({ seq: row2.seq, record: parseRecord(row2.record) })),
     addressed: (id) => {
       const row2 = orUnavailable(() => statements.addressed.get(id.toString()));
@@ -4076,7 +4076,7 @@ var EMPTY_RECORD = Object.freeze({
   refusal: () => void 0,
   postsFrom: () => [],
   unacknowledgedTo: () => [],
-  unreadTo: () => [],
+  unreadAfter: () => [],
   recordsAfter: () => []
 });
 async function pollRecord(folder, query) {
@@ -4185,6 +4185,7 @@ function sourcesOf(grants, reader) {
 
 // src/local/adapter.mjs
 var POLL_MS3 = 20;
+var UNREAD_PAGE = 500;
 function openLocalBoard(root) {
   const folder = boardFolder(root);
   return asPort({
@@ -4278,8 +4279,8 @@ async function askedBy(folder, member, fact) {
 async function nextUnread(folder, member, session, timeout2, except) {
   const deadline2 = timeout2 === void 0 ? Infinity : Date.now() + timeout2;
   for (; ; ) {
-    const next = (await waitingFor(folder, member, session, except))[0];
-    if (next !== void 0) return handedMessage(next);
+    const [next] = await waitingFor(folder, member, session, except);
+    if (next !== void 0) return handedMessage(await answerFromRecord(folder, (record) => record.post(BoardId.parse(next))));
     if (Date.now() >= deadline2) return void 0;
     await sleep5(Math.min(POLL_MS3, deadline2 - Date.now()));
   }
@@ -4288,9 +4289,18 @@ async function unreadCount(folder, member, session) {
   return (await waitingFor(folder, member, session, /* @__PURE__ */ new Set())).length;
 }
 async function waitingFor(folder, member, session, except) {
-  const unread = await answerFromRecord(folder, (record) => [...record.unreadTo(member)]);
+  const unread = await unreadIdsTo(folder, member);
   const handed = handedTo((await wakeRecordOf(folder, member)).record, session);
-  return unread.filter(({ id }) => !handed.has(id.toString()) && !except.has(id.toString()));
+  return unread.filter((id) => !handed.has(id) && !except.has(id));
+}
+async function unreadIdsTo(folder, member) {
+  const ids = [];
+  for (let after = 0; ; ) {
+    const page = await answerFromRecord(folder, (record) => record.unreadAfter(member, after, UNREAD_PAGE));
+    ids.push(...page.map(({ id }) => id));
+    if (page.length < UNREAD_PAGE) return ids;
+    after = page.at(-1).seq;
+  }
 }
 async function wakeRecordOf(folder, member) {
   const file = folder.wakes(member);
@@ -16079,7 +16089,6 @@ function grantedToPost2(client) {
 }
 
 // src/nats/unread.mjs
-var SETTLE_SHARE_MS = 50;
 function unreadOf(client, member, wakes) {
   const handedToRun = async (session) => handedTo((await wakes.read()).record, session);
   async function next(session, deadline2, except) {
@@ -16101,8 +16110,7 @@ function unreadOf(client, member, wakes) {
           changed = resolve2;
         });
         const passing = /* @__PURE__ */ new Set([...await handedToRun(session), ...except]);
-        const { found, settled } = await firstNotIn(passing, entries);
-        await settleUntil(settled, entries, found === void 0 ? deadline2 : Date.now() + SETTLE_SHARE_MS);
+        const found = await firstNotIn(passing, entries, deadline2);
         if (found !== void 0) return found;
         const left = deadline2 - Date.now();
         if (left <= 0) return void 0;
@@ -16112,24 +16120,26 @@ function unreadOf(client, member, wakes) {
       await view.stop();
     }
   }
-  async function firstNotIn(passing, entries) {
-    const settled = [];
+  async function firstNotIn(passing, entries, deadline2) {
+    let worked = false;
     for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
       const address = addressOrUndefined(key);
-      if (address === void 0) {
-        settled.push(key);
-        continue;
-      }
-      if (passing.has(address.id.toString())) continue;
-      if (await client.get(STREAM, SUBJECTS.fact("read", address)) !== null) {
-        settled.push(key);
-        continue;
-      }
-      const stored2 = await client.get(STREAM, SUBJECTS.post(address));
-      if (stored2 === null) continue;
-      return { found: handedMessage(parseRecord(stored2.string())), settled };
+      if (address !== void 0 && passing.has(address.id.toString())) continue;
+      if (worked && Date.now() >= deadline2) return void 0;
+      worked = true;
+      const found = await unreadMessageOrRemove(key, address, entries);
+      if (found !== void 0) return found;
     }
-    return { settled };
+    return void 0;
+  }
+  async function unreadMessageOrRemove(key, address, entries) {
+    if (address === void 0 || await client.get(STREAM, SUBJECTS.fact("read", address)) !== null) {
+      await client.removeKey(BUCKETS.unread, key);
+      entries.delete(key);
+      return void 0;
+    }
+    const stored2 = await client.get(STREAM, SUBJECTS.post(address));
+    return stored2 === null ? void 0 : handedMessage(parseRecord(stored2.string()));
   }
   async function count(session) {
     const known = await handedToRun(session);
@@ -16154,13 +16164,6 @@ function unreadOf(client, member, wakes) {
     const prefix = `$KV.${BUCKETS.unread}.`;
     const listed = await client.list(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true });
     return listed.filter(isLive2).map(({ subject }) => addressOrUndefined(subject.slice(prefix.length))).filter((address) => address !== void 0);
-  }
-  async function settleUntil(settled, entries, deadline2) {
-    for (const key of settled) {
-      if (Date.now() >= deadline2) return;
-      await client.removeKey(BUCKETS.unread, key);
-      entries.delete(key);
-    }
   }
   function addressOrUndefined(key) {
     try {

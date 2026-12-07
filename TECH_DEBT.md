@@ -213,3 +213,12 @@ consumer made, read and removed: about 2(N+1) consumers a pass for a recorder re
 interval, whether or not the board changed. The member limit above bounds N. Revisit if a server's load from
 recorders is seen, or when recording more members than one credential reads; following the filters with one
 long-lived consumer each, as the listener does, would make an idle pass free.
+
+## On NATS, counting a member's waiting messages costs one request per unread entry
+
+When a receiver wakes a session it says how many more messages wait, and on NATS that count asks the server about
+each of the member's unread entries not handed to the run, with no time bound. Entries whose read the board holds
+are counted out but not removed, so until looks drain them the count's cost grows with that backlog. A look itself is
+bounded by its deadline and removes what it passes, so the backlog shrinks with each wait, and the count runs once
+per wake. Revisit if a wake is seen to lag on a member with a large backlog; the count could stop at the frame's
+bound, or be given by the same walk that finds the messages.

@@ -26,6 +26,12 @@ import { acknowledgeRequest, ASKS, postRequest, readRequest, requestFileName, se
 import { submitPost, submitRead } from '../forwarder/submission.mjs';
 
 const POLL_MS = 20;
+/**
+ * How many of a member's unread posts one read of the record takes, so a read holds the record for
+ * a time that does not grow with the member's backlog, and stays well inside the forwarder's wait to
+ * write it (`WRITER_BUSY_BOUND_MS`).
+ */
+const UNREAD_PAGE = 500;
 
 /**
  * The local board's port. Every answer is read from the board's record by key, which only the
@@ -177,17 +183,17 @@ async function askedBy(folder, member, fact) {
 
 /**
  * Waits for the oldest post to the member whose read the record does not hold, that was not handed
- * to the current run of `session` and is not in `except`. The unread posts are taken from the
- * record whole, and the wake record is read once the record's read has ended, so a waiting
- * receiver holds the record no longer than any other command's read. A message read and dropped
- * from the wake record between the two can be given here; the receiver's check of the read once its
- * wake is committed is what keeps it from a run that has read it.
+ * to the current run of `session` and is not in `except`. The unread posts are taken from the record
+ * a page at a time, and the wake record is read once they all have been, so a waiting receiver holds
+ * the record no longer than one page's read, whatever the member's backlog. A message read and
+ * dropped from the wake record between the two can be given here; the receiver's check of the read
+ * once its wake is committed is what keeps it from a run that has read it.
  */
 async function nextUnread(folder, member, session, timeout, except) {
   const deadline = timeout === undefined ? Infinity : Date.now() + timeout;
   for (;;) {
-    const next = (await waitingFor(folder, member, session, except))[0];
-    if (next !== undefined) return handedMessage(next);
+    const [next] = await waitingFor(folder, member, session, except);
+    if (next !== undefined) return handedMessage(await answerFromRecord(folder, (record) => record.post(BoardId.parse(next))));
     if (Date.now() >= deadline) return undefined;
     await sleep(Math.min(POLL_MS, deadline - Date.now()));
   }
@@ -197,11 +203,22 @@ async function unreadCount(folder, member, session) {
   return (await waitingFor(folder, member, session, new Set())).length;
 }
 
-/** The unread posts to the member, oldest first, that the run of `session` was not handed and `except` does not name. */
+/** The ids of the unread posts to the member, oldest first, that the run of `session` was not handed and `except` does not name. */
 async function waitingFor(folder, member, session, except) {
-  const unread = await answerFromRecord(folder, (record) => [...record.unreadTo(member)]);
+  const unread = await unreadIdsTo(folder, member);
   const handed = handedTo((await wakeRecordOf(folder, member)).record, session);
-  return unread.filter(({ id }) => !handed.has(id.toString()) && !except.has(id.toString()));
+  return unread.filter((id) => !handed.has(id) && !except.has(id));
+}
+
+/** The ids of the posts to the member whose read the record does not hold, oldest first, each page of them from a read of its own. */
+async function unreadIdsTo(folder, member) {
+  const ids = [];
+  for (let after = 0; ;) {
+    const page = await answerFromRecord(folder, (record) => record.unreadAfter(member, after, UNREAD_PAGE));
+    ids.push(...page.map(({ id }) => id));
+    if (page.length < UNREAD_PAGE) return ids;
+    after = page.at(-1).seq;
+  }
 }
 
 /** The member's wake record, taken only from a state folder that is the member's. */

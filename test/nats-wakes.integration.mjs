@@ -18,6 +18,8 @@ import { SessionId } from '../src/session-id.mjs';
 
 const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
 const session = SessionId.parse('s');
+/** Far longer than a look past a few hundred entries takes, so a look given it ends by finding, not by its deadline. */
+const FINDS_WITHIN_MS = 60000;
 
 wakeRecordContract(newNatsBoard, async (board, member) => {
   const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
@@ -54,7 +56,7 @@ describe("the NATS board's wake record and looks, beyond what every board does",
     assert.equal(await (await portOf(t, MEMBERS.critic)).lastWake(critic), undefined);
   });
 
-  test('a look that finds a message to hand over also settles a share of the read messages it passed over', async (t) => {
+  test('a look that finds a message to hand over has removed every read message it passed over', async (t) => {
     const { nc, js } = await asAdmin(t);
     const at = new Date().toISOString();
     const ids = Array.from({ length: 200 }, () => BoardId.fresh());
@@ -68,8 +70,8 @@ describe("the NATS board's wake record and looks, beyond what every board does",
       return count;
     };
     assert.equal(await unreadEntries(), 201);
-    const found = await (await portOf(t, MEMBERS.critic)).nextUnread(critic, { session, timeout: 0 });
+    const found = await (await portOf(t, MEMBERS.critic)).nextUnread(critic, { session, timeout: FINDS_WITHIN_MS });
     assert.equal(found?.id.toString(), ready.id);
-    assert.ok(await unreadEntries() < 201, 'the look settled none of the read messages it passed over');
+    assert.equal(await unreadEntries(), 1, 'only the message handed over keeps its entry');
   });
 });

@@ -165,8 +165,9 @@ export function openRecordForReading(file) {
  *   sent, in the order recorded
  * @property {(member: object) => Iterable<import('../records.mjs').Post>} unacknowledgedTo the posts
  *   to the member whose acknowledgement is not recorded, in the order recorded
- * @property {(member: object) => Iterable<import('../records.mjs').Post>} unreadTo the posts to the
- *   member whose read is not recorded, in the order recorded
+ * @property {(member: object, seq: number, limit: number) => { seq: number, id: string }[]} unreadAfter
+ *   at most `limit` of the posts to the member whose read is not recorded, recorded after the place
+ *   `seq`, 0 for the start, each as its place and id, in the order recorded
  * @property {(source: { records: 'posts' | 'facts', of: 'sender' | 'recipient', member: object }, seq: number, limit: number) => { seq: number, record: object }[]} recordsAfter
  *   at most `limit` records of one source recorded after its place `seq`, 0 for its start, each with
  *   its place, in the order recorded: the posts the member sent or received, or the facts about them
@@ -193,7 +194,7 @@ function readerOf(database) {
     refusal: database.prepare('SELECT code, why FROM refusals WHERE owner = ? AND request = ?'),
     postsFrom: database.prepare('SELECT record FROM posts WHERE sender = ? ORDER BY seq'),
     unacknowledgedTo: database.prepare('SELECT record FROM posts WHERE recipient = ? AND acknowledged = 0 ORDER BY seq'),
-    unreadTo: database.prepare('SELECT record FROM posts WHERE recipient = ? AND read = 0 ORDER BY seq'),
+    unreadAfter: database.prepare('SELECT seq, id FROM posts WHERE recipient = ? AND read = 0 AND seq > ? ORDER BY seq LIMIT ?'),
     sources: Object.fromEntries(Object.entries(SOURCES).map(([source, sql]) => [source, database.prepare(sql)])),
   };
   const iterate = function* iterate(statement, key) {
@@ -217,7 +218,7 @@ function readerOf(database) {
     },
     postsFrom: (member) => read(statements.postsFrom, member.toString()),
     unacknowledgedTo: (member) => iterate(statements.unacknowledgedTo, member.toString()),
-    unreadTo: (member) => iterate(statements.unreadTo, member.toString()),
+    unreadAfter: (member, seq, limit) => orUnavailable(() => statements.unreadAfter.all(member.toString(), seq, limit)),
     recordsAfter: ({ records, of, member }, seq, limit) => orUnavailable(() => statements.sources[`${records} ${of}`].all(member.toString(), seq, limit))
       .map((row) => ({ seq: row.seq, record: parseRecord(row.record) })),
     addressed: (id) => {

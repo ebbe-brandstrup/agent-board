@@ -32,6 +32,7 @@ import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
 import { SUBJECTS, VIEWS } from '../src/nats/subjects.mjs';
 import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
 import { runBoard, valueOf } from './run-board.mjs';
+import { latencyProxy } from './nats/latency-proxy.mjs';
 import { RECORDER, RECORDER_GRANTS, recordWatching, viewTables } from './contract/recorder.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -239,21 +240,37 @@ describe('the NATS board', () => {
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.fact('read', { to: critic, id, from: builder }), serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at })))));
   };
 
-  test('a look past a backlog of messages read and not yet settled ends by its timeout', async (t) => {
-    await readAndUnsettled(t, 3000);
-    const looking = await portOf(MEMBERS.critic);
-    t.after(() => looking.close());
+  /** A member's port whose every answer from the server arrives `delayMs` late, connected before it is handed over. */
+  const slowPortOf = async (t, member, delayMs) => {
+    const proxy = await latencyProxy(board.server.url, { delayMs });
+    t.after(() => proxy.close());
+    const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
+    const opened = openNatsBoard({ ...JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), server: proxy.url }, { BOARD_KEEPER });
+    t.after(() => opened.close());
+    await opened.port.lastWake(MemberId.parse(member));
+    return opened.port;
+  };
+
+  test("a look past a backlog of messages read and not yet settled overruns its timeout by an entry's work, not by the backlog's", async (t) => {
+    const [backlog, answerMs, timeout] = [200, 50, 1000];
+    const passingTheBacklogMs = backlog * answerMs;
+    await readAndUnsettled(t, backlog);
+    const looking = await slowPortOf(t, MEMBERS.critic, answerMs);
     const started = Date.now();
-    assert.equal(await looking.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout: 1000 }), undefined);
-    assert.ok(Date.now() - started < SETTLES_AFTER_ONE_SECOND_WITHIN_MS, `${Date.now() - started} ms`);
+    assert.equal(await looking.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout }), undefined);
+    const took = Date.now() - started;
+    assert.ok(took < timeout + passingTheBacklogMs / 4, `${took} ms for a ${timeout} ms look past ${backlog} entries each answered ${answerMs} ms late`);
   });
 
-  test('a look with no time to wait finds an unread message behind a backlog of messages read and not yet settled', async (t) => {
-    await readAndUnsettled(t, 1500);
+  test('looks with no time to wait each remove what they pass of a backlog of messages read and not yet settled, so one reaches the message behind it', async (t) => {
+    const backlog = 40;
+    await readAndUnsettled(t, backlog);
     const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'ready']);
     const looking = await portOf(MEMBERS.critic);
     t.after(() => looking.close());
-    const found = await looking.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout: 0 });
+    const look = () => looking.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout: 0 });
+    let found;
+    for (let looks = 0; found === undefined && looks <= backlog; looks += 1) found = await look();
     assert.equal(found?.id.toString(), posted.value.id);
   });
 
