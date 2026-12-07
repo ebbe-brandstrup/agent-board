@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
 import { commandPath } from '../commands.mjs';
-import { runCommand } from '../run-board.mjs';
+import { runCommand, stopWithin } from '../run-board.mjs';
 import { MEMBERS } from './members.mjs';
 
 const { DatabaseSync } = await loadSqlite();
@@ -28,15 +28,12 @@ export async function recordOnce(board, { member = RECORDER, view, env = {} }) {
 
 /**
  * Starts `board-recorder --watch` as the recorder's member against `board`, and returns a function
- * that stops it and resolves once it has ended.
+ * that stops it as `stopWithin` does.
  */
 export function recordWatching(board, view) {
   const child = spawn(process.execPath, [commandPath('board-recorder'), '--as', RECORDER, '--view', view, '--watch', '50'], { env: board.envOf(RECORDER), stdio: 'ignore' });
   const exited = once(child, 'exit');
-  return async () => {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-    await exited;
-  };
+  return () => stopWithin(child, exited, `the watching recorder ${child.pid}`);
 }
 
 /** @returns {{ messages: object[], facts: object[] }} the view's tables whole, each row as a plain object, in a fixed order */

@@ -222,3 +222,11 @@ are counted out but not removed, so until looks drain them the count's cost grow
 bounded by its deadline and removes what it passes, so the backlog shrinks with each wait, and the count runs once
 per wake. Revisit if a wake is seen to lag on a member with a large backlog; the count could stop at the frame's
 bound, or be given by the same walk that finds the messages.
+
+## On NATS, waiting for a follow to catch up has no overall deadline
+
+When a look or listing follows a member's entries, it first waits until the server has nothing more pending for the
+follow. Each poll in that wait is bounded and a closed connection ends it, but the wait as a whole is not, so a
+server that kept reporting pending entries without delivering them would hold a look past its deadline. It has not
+been seen. Revisit if a look is seen to overrun with a live connection; bounding it needs a rule for what counts as
+progress, and touches the receiver's unread path.

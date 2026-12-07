@@ -57,6 +57,58 @@ export async function connectWith(config, credential) {
 }
 
 /**
+ * A connection to the board kept for a process's operations, made again whenever the one before
+ * has closed, so a server restarted, or a network that dropped, costs the operations in between and
+ * not the process. Every caller shares the connection made or being made: work begun together while none is
+ * open waits for the one connection made for it, rather than each making its own, so `close()`
+ * reaches every connection this made. Once `close()` is called, no connection is made again.
+ *
+ * - `open()` resolves to the open connection, making it where there is none; it rejects as `connect`
+ *   does where it cannot be made, and the next `open()` tries again; after `close()`, it rejects
+ *   `no-board`.
+ * - `whileOpen(work, lost)` runs `work` on the connection and resolves to `lost` where the
+ *   connection closes, or cannot be made, first; any other failure of `work` is thrown.
+ * - `close()` closes the connection, waiting for one still being made.
+ *
+ * @param {() => Promise<{ isClosed: () => boolean, close: () => Promise<void>, whileOpen: (work: Promise<unknown>) => Promise<unknown> }>} connect
+ * @param {string} where the board, as a refusal after `close()` names it
+ */
+export function reconnecting(connect, where) {
+  let made;
+  let current;
+  let closed = false;
+  const open = () => {
+    if (closed) return Promise.reject(new BoardRefusal('no-board', `the connection to ${where} was closed by its process`));
+    if (current?.isClosed()) [made, current] = [undefined, undefined];
+    made ??= connect().then(
+      (client) => (current = client),
+      (error) => {
+        made = undefined;
+        throw error;
+      },
+    );
+    return made;
+  };
+  return {
+    open,
+    whileOpen: async (work, lost) => {
+      try {
+        const client = await open();
+        return await client.whileOpen(work(client));
+      } catch (error) {
+        if (asRefusal(error)?.code !== 'no-board') throw error;
+        return lost;
+      }
+    },
+    close: async () => {
+      closed = true;
+      const client = await made?.catch(() => undefined);
+      await client?.close();
+    },
+  };
+}
+
+/**
  * A connection and the few ways the board uses it: a get by subject, a listing by filter, a write
  * once, an atomic batch, a pull of one message, a key-value bucket. Every failure leaves here as a
  * board refusal: `not-granted` for one the server's permissions refuse, `no-board` for a server

@@ -8,7 +8,7 @@ import { boardFolder } from '../../src/local/board-folder.mjs';
 import { writeInBoard } from '../../src/local/files.mjs';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
 import { commandPath } from '../commands.mjs';
-import { runBoard, valueOf } from '../run-board.mjs';
+import { runBoard, stopAll, stopWithin, valueOf } from '../run-board.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 
@@ -98,15 +98,19 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {
       };
     },
     stop: async () => {
-      for (const forwarder of forwarders) await forwarder.stop();
+      const stopping = forwarders;
       forwarders = [];
+      await stopAll(stopping);
     },
     close: async () => {
       closing.abort();
       for (const holder of holders) letGo(holder);
       holders.clear();
-      await board.stop();
-      await rm(home, { recursive: true, force: true });
+      try {
+        await board.stop();
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
     },
   };
   return board;
@@ -166,13 +170,7 @@ async function startForwarder(env, home, folder) {
   return {
     output,
     pid: child.pid,
-    stop: async () => {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGCONT');
-        child.kill('SIGTERM');
-      }
-      return exited;
-    },
+    stop: () => stopWithin(child, exited, `the forwarder ${child.pid}`),
   };
 }
 

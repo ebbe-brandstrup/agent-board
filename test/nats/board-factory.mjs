@@ -11,7 +11,7 @@ import { issue } from '../../src/nats/installation.mjs';
 import { keep } from '../../src/nats/keeper.mjs';
 import { commandPath } from '../commands.mjs';
 import { CASE_WAKE_INTERVAL_MS } from '../local/board-factory.mjs';
-import { runBoard, valueOf } from '../run-board.mjs';
+import { runBoard, stopAll, stopWithin, valueOf } from '../run-board.mjs';
 import { startNatsServer } from './server.mjs';
 
 const BOARD = commandPath('board');
@@ -96,8 +96,9 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {}
     forwarderPids: () => forwarders.map(({ pid }) => pid),
     forwarderLines: async () => (await readFile(forwarders[0].output, 'utf8')).split('\n').filter((line) => line !== '').map((line) => JSON.parse(line)),
     stop: async () => {
-      for (const forwarder of forwarders) await forwarder.stop();
+      const stopping = forwarders;
       forwarders = [];
+      await stopAll(stopping);
     },
     killForwarders: async () => {
       for (const forwarder of forwarders) {
@@ -109,10 +110,13 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {}
     pauseForwarders,
     holdDelivery: pauseForwarders,
     close: async () => {
-      await board.stop();
-      for (const keeper of keepers.values()) await keeper.close();
-      await server.stop();
-      await rm(home, { recursive: true, force: true });
+      try {
+        await board.stop();
+      } finally {
+        for (const keeper of keepers.values()) await keeper.close();
+        await server.stop();
+        await rm(home, { recursive: true, force: true });
+      }
     },
   };
   return board;
@@ -144,13 +148,7 @@ export async function startForwarder(env, home, { grantsFolder, signingSeed, url
   return {
     output,
     pid: child.pid,
-    stop: async () => {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGCONT');
-        child.kill('SIGTERM');
-      }
-      return exited;
-    },
+    stop: () => stopWithin(child, exited, `the forwarder ${child.pid}`),
   };
 }
 

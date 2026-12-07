@@ -8,7 +8,7 @@ import { requireMemberId } from '../member-id.mjs';
 import { handedMessage, parseRecord } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
-import { asRefusal, BUCKETS, connectBoard, isLive } from './board-client.mjs';
+import { asRefusal, BUCKETS, connectBoard, isLive, reconnecting } from './board-client.mjs';
 import { hasForwarder } from './forwarding.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { REQUEST_NAME_HEADER, SLOTS, STREAM } from './layout.mjs';
@@ -53,24 +53,10 @@ const json = (value) => JSON.stringify(value);
  * @returns {{ port: import('../adapter.mjs').BoardPort, close: () => Promise<void> }}
  */
 export function openNatsBoard(config, env) {
-  let client;
-  let current;
-  let closed = false;
-  const connected = () => {
-    if (closed) throw new BoardRefusal('no-board', `the connection to ${config.server} was closed by its process`);
-    if (current?.isClosed()) [client, current] = [undefined, undefined];
-    client ??= connectBoard(config, env.BOARD_KEEPER).then(withReceiversParts).then(
-      (made) => (current = made),
-      (error) => {
-        client = undefined;
-        throw error;
-      },
-    );
-    return client;
-  };
+  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER).then(withReceiversParts), config.server);
   const run = (operation, settled) => async (...args) => {
     try {
-      const opened = await connected();
+      const opened = await connection.open();
       return await settled(opened, operation(opened, ...args));
     } catch (error) {
       throw asRefusal(error, config.server);
@@ -99,13 +85,7 @@ export function openNatsBoard(config, env) {
     records: as(records),
     mayPost: as(mayPost),
   });
-  const close = async () => {
-    closed = true;
-    if (client === undefined) return;
-    const opened = await client.catch(() => undefined);
-    await opened?.close();
-  };
-  return { port, close };
+  return { port, close: connection.close };
 }
 
 /** A connection's client, with the member's unread messages and wake record kept over it. */

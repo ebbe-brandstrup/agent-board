@@ -6,7 +6,7 @@ import { runForwarding } from '../forwarder/run.mjs';
 import { readGrants } from '../local/grants-folder.mjs';
 import { requesters } from '../grants.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { asRefusal, connectWith } from './board-client.mjs';
+import { asRefusal, connectWith, reconnecting } from './board-client.mjs';
 import { mintUser } from './credential.mjs';
 import { BUCKETS, REQUEST_NAME_HEADER, REQUESTS, SLOTS } from './layout.mjs';
 import { forwarderPermissions } from './permissions.mjs';
@@ -40,7 +40,7 @@ import { SUBJECTS } from './subjects.mjs';
 export async function runNatsForwarder(config, { grants, input, watch, emit, signal, clock = Date.now }) {
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: 'forwarder', permissions: forwarderPermissions() });
   const holder = randomBytes(8).toString('hex');
-  const connection = reconnecting(() => connectWith(config, credential));
+  const connection = reconnecting(() => connectWith(config, credential), config.server);
   const issued = issuedMembers();
   const putRecord = async () => (await (await connection.open()).bucket(BUCKETS.forwarders)).put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock(), watch)));
   return runForwarding({
@@ -58,35 +58,6 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
     },
     close: () => connection.close(),
   }, { watch, emit, signal });
-}
-
-/**
- * A connection made again whenever the one before has closed, so a server restarted, or a network
- * that dropped, costs the passes in between and not the forwarder. `whileOpen(work, lost)` runs
- * `work` on the connection and resolves to `lost` where the connection closes, or cannot be made,
- * first; `close()` closes the connection it holds.
- */
-export function reconnecting(connect) {
-  let current;
-  const open = async () => {
-    if (current === undefined || current.isClosed()) current = await connect();
-    return current;
-  };
-  return {
-    open,
-    close: async () => {
-      await current?.close();
-    },
-    whileOpen: async (work, lost) => {
-      try {
-        const client = await open();
-        return await client.whileOpen(work(client));
-      } catch (error) {
-        if (!isConnectionLost(error)) throw error;
-        return lost;
-      }
-    },
-  };
 }
 
 /** Whether `error` says the server could not be reached or the connection went, as a refusal or as the client's own error. */

@@ -15558,6 +15558,40 @@ async function connectBoard(config, keeper) {
 async function connectWith(config, credential) {
   return openClient(config, { authenticator: credsAuthenticator(new TextEncoder().encode(credential)), inboxPrefix: "_INBOX" });
 }
+function reconnecting(connect2, where) {
+  let made;
+  let current;
+  let closed = false;
+  const open3 = () => {
+    if (closed) return Promise.reject(new BoardRefusal("no-board", `the connection to ${where} was closed by its process`));
+    if (current?.isClosed()) [made, current] = [void 0, void 0];
+    made ??= connect2().then(
+      (client) => current = client,
+      (error) => {
+        made = void 0;
+        throw error;
+      }
+    );
+    return made;
+  };
+  return {
+    open: open3,
+    whileOpen: async (work, lost) => {
+      try {
+        const client = await open3();
+        return await client.whileOpen(work(client));
+      } catch (error) {
+        if (asRefusal2(error)?.code !== "no-board") throw error;
+        return lost;
+      }
+    },
+    close: async () => {
+      closed = true;
+      const client = await made?.catch(() => void 0);
+      await client?.close();
+    }
+  };
+}
 async function openClient({ server, ca }, { authenticator, inboxPrefix, views = () => [`view_${nuid2.next()}`] }) {
   const nc = await reaching(server, () => transportFor(server)({ servers: server, authenticator, inboxPrefix, timeout: REQUEST_MS, reconnect: false, ...tlsFor(server, ca) }));
   const closed = nc.closed().then((error) => {
@@ -15947,7 +15981,7 @@ function addressOf({ to, id, from }) {
 async function runNatsForwarder(config, { grants, input, watch, emit: emit2, signal, clock = Date.now }) {
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: "forwarder", permissions: forwarderPermissions() });
   const holder = randomBytes4(8).toString("hex");
-  const connection = reconnecting(() => connectWith(config, credential));
+  const connection = reconnecting(() => connectWith(config, credential), config.server);
   const issued = issuedMembers();
   const putRecord = async () => (await (await connection.open()).bucket(BUCKETS.forwarders)).put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock(), watch)));
   return runForwarding({
@@ -15967,28 +16001,6 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
     },
     close: () => connection.close()
   }, { watch, emit: emit2, signal });
-}
-function reconnecting(connect2) {
-  let current;
-  const open3 = async () => {
-    if (current === void 0 || current.isClosed()) current = await connect2();
-    return current;
-  };
-  return {
-    open: open3,
-    close: async () => {
-      await current?.close();
-    },
-    whileOpen: async (work, lost) => {
-      try {
-        const client = await open3();
-        return await client.whileOpen(work(client));
-      } catch (error) {
-        if (!isConnectionLost(error)) throw error;
-        return lost;
-      }
-    }
-  };
 }
 function isConnectionLost(error) {
   return asRefusal2(error)?.code === "no-board";
@@ -16208,24 +16220,10 @@ function wakeRecordsOf(client, member, readAmong) {
 var ACK_WAIT_MS = 3e4;
 var json = (value) => JSON.stringify(value);
 function openNatsBoard(config, env) {
-  let client;
-  let current;
-  let closed = false;
-  const connected = () => {
-    if (closed) throw new BoardRefusal("no-board", `the connection to ${config.server} was closed by its process`);
-    if (current?.isClosed()) [client, current] = [void 0, void 0];
-    client ??= connectBoard(config, env.BOARD_KEEPER).then(withReceiversParts).then(
-      (made) => current = made,
-      (error) => {
-        client = void 0;
-        throw error;
-      }
-    );
-    return client;
-  };
+  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER).then(withReceiversParts), config.server);
   const run = (operation, settled) => async (...args) => {
     try {
-      const opened = await connected();
+      const opened = await connection.open();
       return await settled(opened, operation(opened, ...args));
     } catch (error) {
       throw asRefusal2(error, config.server);
@@ -16252,13 +16250,7 @@ function openNatsBoard(config, env) {
     records: as(records),
     mayPost: as(mayPost2)
   });
-  const close = async () => {
-    closed = true;
-    if (client === void 0) return;
-    const opened = await client.catch(() => void 0);
-    await opened?.close();
-  };
-  return { port, close };
+  return { port, close: connection.close };
 }
 function withReceiversParts(made) {
   const unreadRef = {};
