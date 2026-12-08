@@ -37,7 +37,7 @@ function doorAnswering({ held = async () => undefined, refusal = async () => und
   return { door, writes, clock, renew: () => { until = leaseUntil(clock.now(), FORWARDER_LEASE); } };
 }
 
-const posting = (clock, from = builder) => ({ clock, from });
+const posting = (clock, from = builder) => ({ clock, from, livenessEvery: FORWARDER_LEASE / 4 });
 
 test('the next step is delivered once the board holds the post, refused once the forwarder refused it, and checked for a live forwarder only after those', () => {
   const held = { thread: 'T' };
@@ -176,14 +176,14 @@ test('a read waits however long a live forwarder takes, ten minutes included, an
   const clock = virtualClock();
   const release = clock.now() + TEN_MINUTES + 1;
   const { door, renew } = doorAnswering({ clock, held: async () => { renew(); return clock.now() >= release ? { read: true } : undefined; } });
-  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, { clock }), { recorded: true });
+  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, { clock, livenessEvery: FORWARDER_LEASE / 4 }), { recorded: true });
   assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) > TEN_MINUTES);
 });
 
 test('a read with no live forwarder writes its request and answers queued at once', async () => {
   const clock = virtualClock();
   const { door, writes } = doorAnswering({ live: false, clock });
-  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, { clock }), { recorded: false, queued: 'no-forwarder' });
+  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, { clock, livenessEvery: FORWARDER_LEASE / 4 }), { recorded: false, queued: 'no-forwarder' });
   assert.equal(writes.length, 1);
   assert.deepEqual(clock.slept, []);
 });
@@ -191,19 +191,49 @@ test('a read with no live forwarder writes its request and answers queued at onc
 test('a read whose forwarder lapses while it waits answers queued', async () => {
   const clock = virtualClock();
   const { door } = doorAnswering({ clock });
-  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, { clock }), { recorded: false, queued: 'no-forwarder' });
+  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, { clock, livenessEvery: FORWARDER_LEASE / 4 }), { recorded: false, queued: 'no-forwarder' });
 });
 
 test('a read the board already holds is recorded, writing nothing', async () => {
   const clock = virtualClock();
   const { door, writes } = doorAnswering({ live: false, clock });
   door.held = async () => ({ read: true });
-  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, { clock }), { recorded: true });
+  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, { clock, livenessEvery: FORWARDER_LEASE / 4 }), { recorded: true });
   assert.equal(writes.length, 0);
 });
 
 test('a read whose wait for its outcome fails once its request is written answers queued as unreachable', async () => {
   const clock = virtualClock();
   const { door } = doorAnswering({ clock, held: async () => { throw closed(); } });
-  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, { clock }), { recorded: false, queued: 'unreachable' });
+  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, { clock, livenessEvery: FORWARDER_LEASE / 4 }), { recorded: false, queued: 'unreachable' });
+});
+
+test('a waiting post asks whether a forwarder is live once a quarter of the lease, not at each poll', async () => {
+  const clock = virtualClock();
+  const release = clock.now() + 100_000;
+  const { door, renew } = doorAnswering({ clock, held: async () => { renew(); return clock.now() >= release ? sentBy(builder) : undefined; } });
+  let asked = 0;
+  const forwarderLive = door.forwarderLive;
+  door.forwarderLive = async () => { asked += 1; return forwarderLive(); };
+  await submitPost(door, { message: BoardId.fresh() }, request, posting(clock));
+  assert.ok(asked >= 40 && asked <= 42, `${asked} looks`);
+});
+
+test('a read whose request could not be written is refused as the board reports it, not answered queued', async () => {
+  const clock = virtualClock();
+  const { door } = doorAnswering({ clock });
+  door.write = async () => { throw closed(); };
+  await assert.rejects(submitRead(door, readAsked(), { kind: 'read' }, { clock, livenessEvery: 1 }), (error) => error.code === 'no-board' && error.details.id === undefined);
+});
+
+test('a post whose request is already on the board under its id, with other content, is refused id-reused, and with the same content waits as that post', async () => {
+  const clock = virtualClock();
+  const { door, writes } = doorAnswering({ clock });
+  door.write = async (name, written) => {
+    writes.push(name);
+    return { remove: async () => {}, existing: { ...sentBy(builder), text: `${written.text} before` } };
+  };
+  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => error.code === 'id-reused');
+  door.write = async (name, written) => ({ remove: async () => {}, existing: sentBy(builder, written) });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { queued: 'no-forwarder' });
 });

@@ -49,6 +49,18 @@ export function forwarders(newBoard) {
       assert.deepEqual((await listenAll()).map((message) => [message.id, message.text]), [[id, 'once']]);
     });
 
+    test('a post retried under its own id with other text while it is queued is refused id-reused, and the first text is delivered', async ({ signal }) => {
+      const id = '01ARYZ6S41TSV4RRFFQ69G5FAW';
+      const own = (text) => board.run(['post', '--from', builder, '--to', critic, '--id', id, text]);
+      const first = await own('the first text');
+      assert.deepEqual([first.status, first.value.queued], [0, 'no-forwarder']);
+      const retried = await own('other text');
+      assert.deepEqual([retried.status, retried.value.refused], [1, 'id-reused']);
+      await board.start();
+      await eventually(signal, () => board.run(['facts', id, '--as', critic]), ({ value: facts }) => typeof facts.delivered === 'string');
+      assert.deepEqual((await listenAll()).map((message) => [message.id, message.text]), [[id, 'the first text']]);
+    });
+
     test('two forwarders running at once hand each post over once, and the board shows each delivered', async () => {
       await board.start();
       const resumeFirst = await board.pauseForwarders();

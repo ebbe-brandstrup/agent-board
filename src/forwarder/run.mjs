@@ -1,4 +1,4 @@
-import { RENEWALS_PER_LEASE } from './liveness.mjs';
+import { leaseSlice } from './liveness.mjs';
 
 /**
  * Runs a board's forwarder through its store, the same on every board: it takes a forwarder record
@@ -85,7 +85,7 @@ function sayFaultsWhereChanged(said, faults, emit) {
  *   at the next call.
  */
 function renewalOf(door, { clock, leases }) {
-  const every = Math.max(1, Math.floor(leases.forwarder / RENEWALS_PER_LEASE));
+  const every = leaseSlice(leases.forwarder);
   let renewedAt = clock.now();
   const progressed = async () => {
     if (clock.now() - renewedAt < every) return;

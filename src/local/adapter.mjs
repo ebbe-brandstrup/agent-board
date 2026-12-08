@@ -22,7 +22,8 @@ import { commitWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { readOutbox, writeIntoOutbox } from './outbox.mjs';
 import { answerFromRecord, pollRecord } from './record-reads.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
-import { acknowledgeRequest, ASKS, postRequest, readRequest, requestFileName, serialiseRequest } from '../forwarder/requests.mjs';
+import { leaseSlice } from '../forwarder/liveness.mjs';
+import { acknowledgeRequest, ASKS, parseRequest, postRequest, readRequest, requestFileName, serialiseRequest } from '../forwarder/requests.mjs';
 import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
 
 const POLL_MS = 20;
@@ -92,9 +93,10 @@ export function openLocalBoard(root, timing) {
 async function post(folder, { from, to, text, replyTo, id }, timing) {
   const asked = { message: id ?? BoardId.fresh() };
   await tidyOutbox(folder, from, timing);
-  refuseUnlessDefined(await readGrants(folder.grants), from);
-  const held = () => pollRecord(folder, (record) => record.post(asked.message));
-  const settled = await submitPost(requestsOf(folder, from, asked, timing, held), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock });
+  const grants = await readGrants(folder.grants);
+  refuseUnlessDefined(grants, from);
+  const held = () => pollRecord(folder, (record) => shownPost(grants, from, record.post(asked.message)));
+  const settled = await submitPost(requestsOf(folder, from, asked, timing, held), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder) });
   return answerOfPost(asked.message, settled);
 }
 
@@ -114,7 +116,7 @@ async function markRead(folder, id, reader, timing) {
   if (addressed !== undefined) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
   refuseUnlessDefined(grants, reader);
   const held = () => pollRecord(folder, (record) => settledView(record, reader, asked));
-  return submitRead(requestsOf(folder, reader, asked, timing, held), asked, readRequest(), { clock: timing.clock });
+  return submitRead(requestsOf(folder, reader, asked, timing, held), asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder) });
 }
 
 /**
@@ -128,10 +130,26 @@ function requestsOf(folder, member, asked, timing, held) {
     forwarderLive: () => forwarderLive(folder, timing),
     write: async (name, request) => {
       const file = path.join(folder.outbox(member), name);
-      await writeIntoOutbox({ root: folder.root, outbox: folder.outbox(member), name, text: serialiseRequest(request), member }, { now: timing.clock.now });
-      return { remove: () => removeIfPresent(file) };
+      const first = await writeIntoOutbox({ root: folder.root, outbox: folder.outbox(member), name, text: serialiseRequest(request), member }, { now: timing.clock.now });
+      return { remove: () => removeIfPresent(file), existing: first === undefined ? undefined : postAsked(member, first) };
     },
   };
+}
+
+/** The post the board holds, where the sender may read it, so another member's post under the same id is not seen. */
+function shownPost(grants, member, post) {
+  return isShownTo(grants, member, post) ? post : undefined;
+}
+
+/** What the request already in an outbox asks for, as a post of the outbox's member; undefined where it asks for none. */
+function postAsked(member, text) {
+  try {
+    const { to, text: said, replyTo } = parseRequest(text);
+    return { from: member, to, text: said, replyTo };
+  } catch (error) {
+    if (error instanceof BoardRefusal) return undefined;
+    throw error;
+  }
 }
 
 function settledView(record, member, asked) {

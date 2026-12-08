@@ -58,7 +58,7 @@ test('a granted post is recorded with its delivered fact, from its outbox owner,
 });
 
 test('a request whose outcome the record already holds, a fact or this attempt\'s refusal, is settled and records nothing', () => {
-  assert.deepEqual(decide(withLoggedPost(), postEntry(builder, P1, postText(critic, 'again'))), { outcome: 'settled' });
+  assert.deepEqual(decide(withLoggedPost(), postEntry(builder, P1, postText(critic, 'first'))), { outcome: 'settled' });
   assert.deepEqual(decide(recordOf([logged, loggedDelivered, loggedRead]), readEntry(critic, P1)), { outcome: 'settled' });
   const refused = [{ owner: builder, name: postName(P2), refusal: new BoardRefusal('not-granted', 'earlier') }];
   assert.deepEqual(decide(recordOf([], refused), postEntry(builder, P2, postText(critic, 'again'))), { outcome: 'settled' });
@@ -114,6 +114,16 @@ for (const [name, entry, code] of [
 
 test('a post under an id another member already recorded is refused as id-reused', () => {
   assert.equal(refusedWith(decide(withLoggedPost(), postEntry(critic, P1, postText(builder, 'mine')))), 'id-reused');
+});
+
+for (const [what, text] of [['another text', postText(critic, 'different')], ['another recipient', postText(builder, 'first')], ['another parent', postText(critic, 'first', P2)]]) {
+  test(`a request for a post the board already holds, from its sender, with ${what}, is refused as id-reused, not settled`, () => {
+    assert.equal(refusedWith(decide(withLoggedPost(), postEntry(builder, P1, text))), 'id-reused');
+  });
+}
+
+test('a request for a post the board already holds, from its sender, with the same text, is settled', () => {
+  assert.deepEqual(decide(withLoggedPost(), postEntry(builder, P1, postText(critic, 'first'))), { outcome: 'settled' });
 });
 
 test("a reply carries its parent's thread, through a chain of replies", () => {

@@ -1,4 +1,4 @@
-import { opendir, rename, rm } from 'node:fs/promises';
+import { link, opendir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { MAX_OUTBOX_ENTRIES } from '../forwarder/requests.mjs';
 import { wroteNothing } from '../forwarder/submission.mjs';
@@ -47,6 +47,10 @@ export async function readOutbox(outbox, { openFolder = opendir } = {}) {
  * at once can leave the outbox a few entries past the bound, which `MAX_SERVED_OUTBOX_ENTRIES`
  * leaves room for.
  *
+ * The request never replaces one already in the outbox under its name: the temporary is linked
+ * into place, which fails where the name is taken, and the temporary is removed either way. The
+ * request under a name is therefore the first one written, whoever writes it again.
+ *
  * A request whose temporary was removed meanwhile, as a stale one by another command of the member
  * that found it older than the staleness lease, is written again under a new temporary: the
  * request's name is its identity, so the second write is the same request.
@@ -57,10 +61,13 @@ export async function readOutbox(outbox, { openFolder = opendir } = {}) {
  * @param {{ now: () => number, openFolder?: typeof opendir }} options `now` is milliseconds since the
  *   epoch, which stamps each temporary; `openFolder` opens the outbox for the count, and defaults to
  *   `opendir`; a caller passes another only to observe or to order the counts
+ * @returns {Promise<string | undefined>} undefined where the request was written; where the outbox
+ *   already held a request under that name, left as it was, that request's text
  * @throws {BoardRefusal} `outbox-full`, leaving nothing written, where the count is past the bound
  */
 export async function writeIntoOutbox({ root, outbox, name, text, member }, { now, openFolder = opendir }) {
   await makeBoardFolder(root, outbox);
+  let existing;
   await placedFromTemporary(
     async () => {
       const temporary = path.join(outbox, temporaryNameFor(name, now()));
@@ -76,9 +83,19 @@ export async function writeIntoOutbox({ root, outbox, name, text, member }, { no
           `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`,
         ));
       }
-      await rename(temporary, path.join(outbox, name));
+      const target = path.join(outbox, name);
+      let taken = false;
+      try {
+        await link(temporary, target);
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error;
+        taken = true;
+      }
+      await rm(temporary, { force: true });
+      existing = taken ? await readFile(target, 'utf8') : undefined;
     },
   );
+  return existing;
 }
 
 /** The outbox's entries counted up to `most`, with the names of the requests among them. */

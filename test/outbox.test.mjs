@@ -124,3 +124,13 @@ test("a request whose temporary file is swept as stale before it is renamed is w
   assert.deepEqual(await readdir(outbox), ['slow.json']);
   assert.equal(await readFile(path.join(outbox, 'slow.json'), 'utf8'), '{"name":"slow.json"}');
 });
+
+test('a request written under a name the outbox already holds leaves the request there as it is, and answers its text', async () => {
+  const { root, outbox } = await boardsOutbox();
+  const clock = virtualClock();
+  const write = (text) => writeIntoOutbox({ root, outbox, name: 'same.json', text, member }, { now: clock.now });
+  assert.equal(await write('first'), undefined);
+  assert.equal(await write('second'), 'first');
+  assert.equal(await readFile(path.join(outbox, 'same.json'), 'utf8'), 'first');
+  assert.deepEqual((await readdir(outbox)).filter((name) => name.endsWith('.tmp')), []);
+});

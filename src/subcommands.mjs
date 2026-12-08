@@ -23,7 +23,7 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   read: subcommand(
     '<msg> --as <id>',
-    'Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`) where the board has the request and records it once a forwarder takes it.',
+    'Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`, or `unreachable` where the board was lost while waiting for its outcome) where the board has the request and records it once a forwarder takes it.',
     async ({ msg, as }, io) => {
       const { recorded, queued } = await (await io.port()).markRead(msg, as);
       return recorded ? { read: msg } : { read: msg, queued };

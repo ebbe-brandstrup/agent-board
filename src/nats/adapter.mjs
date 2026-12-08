@@ -2,6 +2,7 @@ import { headers } from '@nats-io/nats-core';
 import { asPort } from '../adapter.mjs';
 import { noMessage, refuseUnlessRecipient } from '../forwarder/decisions.mjs';
 import { ASKS, postRequest, readRequest, serialiseRequest } from '../forwarder/requests.mjs';
+import { leaseSlice } from '../forwarder/liveness.mjs';
 import { answerOfPost, submitPost, submitRead, wroteNothing } from '../forwarder/submission.mjs';
 import { BoardId, requireBoardId } from '../ids.mjs';
 import { requireMemberId } from '../member-id.mjs';
@@ -69,9 +70,9 @@ export function openNatsBoard(config, env, timing) {
   /** A submission, whose door settles each step itself, so it knows whether its request may be written. */
   const submitting = (operation) => run(operation, (_, work) => work);
   const port = asPort({
-    post: submitting((client, message) => post(client, message, timing.clock)),
+    post: submitting((client, message) => post(client, message, timing)),
     take: as(take),
-    markRead: submitting((client, id, reader) => markRead(client, id, reader, timing.clock)),
+    markRead: submitting((client, id, reader) => markRead(client, id, reader, timing)),
     heartbeat: as((client, member, ttl) => heartbeat(client, member, ttl, timing.clock)),
     facts: as(facts),
     present: as((client, member) => present(client, member, timing.clock)),
@@ -105,17 +106,17 @@ function requireCaller(client, member) {
   }
 }
 
-async function post(client, { from, to, text, replyTo, id }, clock) {
+async function post(client, { from, to, text, replyTo, id }, timing) {
   requireCaller(client, from);
   const request = postRequest({ to, text, replyTo });
   const asked = { message: id ?? BoardId.fresh() };
   const address = { to: request.to, id: asked.message, from };
   refuseUnlessAddressable(client, address);
-  const door = requestsOf(client, clock, async () => {
+  const door = requestsOf(client, timing.clock, async () => {
     const stored = await client.get(STREAM, SUBJECTS.post(address));
     return stored === null ? undefined : parseRecord(stored.string());
   }, () => readableMessage(client, asked.message));
-  const settled = await submitPost(door, asked, request, { from, clock });
+  const settled = await submitPost(door, asked, request, { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder) });
   return answerOfPost(asked.message.toString(), settled);
 }
 
@@ -214,13 +215,13 @@ async function messageFor(client, id) {
   return found;
 }
 
-async function markRead(client, id, reader, clock) {
+async function markRead(client, id, reader, timing) {
   requireCaller(client, reader);
   const message = BoardId.parse(String(id));
   const found = await client.whileOpen(messageFor(client, message));
   refuseUnlessRecipient(found, reader, message);
   const asked = { message, fact: ASKS.read, attempt: BoardId.fresh() };
-  return submitRead(requestsOf(client, clock, () => client.get(STREAM, SUBJECTS.fact('read', found))), asked, readRequest(), { clock });
+  return submitRead(requestsOf(client, timing.clock, () => client.get(STREAM, SUBJECTS.fact('read', found))), asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder) });
 }
 
 async function facts(client, reader, id) {

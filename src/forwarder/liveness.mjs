@@ -4,6 +4,15 @@ import { shaped } from '../shape.mjs';
 
 /** How many times a kept record is renewed within the length it stays live. */
 export const RENEWALS_PER_LEASE = 4;
+
+/**
+ * @param {number} length milliseconds a forwarder's record stays live
+ * @returns {number} the slice of it that paces looking at the record, the renewals' and a waiting
+ *   post's alike: at least 1 ms
+ */
+export function leaseSlice(length) {
+  return Math.max(1, Math.floor(length / RENEWALS_PER_LEASE));
+}
 const RECORD = { holder: 'text', until: 'time' };
 const REFUSAL = { code: 'bad-record', what: "a forwarder's record" };
 

@@ -80,7 +80,7 @@ export function isSettled(view, owner, asked) {
  * @returns {Decision}
  */
 export function decideRequest({ record, grants, entry, origin, now }) {
-  if (isDecided(record, entry)) return { outcome: 'settled' };
+  if (isDecided(record, entry)) return samePostHeld(record, entry) ? { outcome: 'settled' } : { outcome: 'refused', owner: entry.owner, name: entry.name, refusal: idReused(parseRequestFileName(entry.name).message) };
   let kind;
   try {
     const asked = parseRequestFileName(entry.name);
@@ -93,6 +93,23 @@ export function decideRequest({ record, grants, entry, origin, now }) {
     if (!(error instanceof BoardRefusal)) throw error;
     if (kind?.awaited === false) return { outcome: 'deferred' };
     return { outcome: 'refused', owner: entry.owner, name: entry.name, refusal: error };
+  }
+}
+
+/**
+ * Whether a decided request is for the post the board holds under its id, or is no post request at
+ * all: a request for a post the board already holds under its id, with other content, is not the
+ * same request settled but a different post, refused `id-reused`.
+ */
+function samePostHeld(record, { owner, name, text }) {
+  const asked = requestOrUndefined(name);
+  const held = asked === undefined || asked.fact !== undefined || record.refusal(owner, name) !== undefined ? undefined : record.post(asked.message);
+  if (held === undefined) return true;
+  try {
+    return samePost(held, { from: owner, request: parseRequest(text) });
+  } catch (error) {
+    if (error instanceof BoardRefusal) return true;
+    throw error;
   }
 }
 

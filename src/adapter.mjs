@@ -21,9 +21,13 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   reply to a message the sender may not read, as to one the board does not hold. It waits for the
  *   forwarder's decision for as long as a forwarder's record is live, and resolves
  *   `{ id, queued: 'no-forwarder' }` where none is or the live one lapses: the request is on the
- *   board, and is delivered once a forwarder runs. `id` is the caller's own id: a post under an id the
- *   board holds with the same sender, recipient, parent and text is that post, answered as the first
- *   was, and posted again with any of them different is refused `id-reused`. Once its request may
+ *   board, and is delivered once a forwarder runs. A waiting post asks whether a forwarder is live
+ *   once a quarter of the forwarder's lease, so a forwarder stopped gracefully, which removes its
+ *   record, costs a post waiting for it up to that long before it answers `queued`. `id` is the
+ *   caller's own id, and the request under it is the first one written: a post under an id the
+ *   board holds, or has a request for, with the same sender, recipient, parent and text is that
+ *   post, answered as the first was, and one with any of them different is refused `id-reused`,
+ *   nothing written. Once its request may
  *   have been written, a post whose decision is not seen because waiting failed is refused
  *   `no-board` with its `id`: the request may be on the board, where the forwarder delivers or
  *   refuses it, so a caller follows it with `facts` rather than posting again.
