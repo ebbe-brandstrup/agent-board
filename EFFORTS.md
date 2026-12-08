@@ -22,6 +22,9 @@ delivered means the session has it. Each post records what verified its
 sender. A recorder that may post to no one copies the record into a SQLite
 view and sends it as OTLP trace spans. One contract suite passes on both
 boards, and a one-file build in `dist/` can be vendored by other tools.
+v0.1.1 followed from the same effort: a look on NATS ends by its deadline
+however long the backlog, and a forwarder keeps one connection across a
+server restart, so it exits when stopped.
 
 It learned that one primitive settles what many special cases do not. The
 receiver's waking went through a wake storm, partial wakes and reused
