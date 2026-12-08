@@ -70,6 +70,20 @@ test("a reader that posts to no one is given the records after a position, throu
   assert.deepEqual([records, typeof position], [[], 'string']);
 });
 
+test("a post under an id the board holds for a post its sender may not read is not seen as that post: it is queued for the forwarder to refuse", async () => {
+  const { root, folder } = await boardHolding();
+  const [builder, critic, outsider] = ['run/builder', 'run/critic', 'run/outsider'].map((id) => MemberId.parse(id));
+  await mkdir(folder.grants, { recursive: true });
+  await writeFile(path.join(folder.grants, 'members.json'), JSON.stringify({ members: { [builder]: { address: [critic] }, [critic]: {}, [outsider]: { address: [critic] } } }));
+  const id = BoardId.fresh();
+  const at = new Date().toISOString();
+  const record = openRecordForWriting(folder.record);
+  await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'private', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
+  record.close();
+  const answer = await openLocalBoard(root, timingOn(virtualClock(START))).post({ from: outsider, to: critic, text: 'mine', id });
+  assert.deepEqual(answer, { id, queued: 'no-forwarder' });
+});
+
 test("a query over a record a stopped forwarder left mid-commit waits while a forwarder's record is live", async () => {
   const { folder } = await boardHolding({ lease: 3_600_000 });
   const clock = virtualClock(START);

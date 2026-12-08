@@ -32,7 +32,8 @@ test('each wait is the retry length, a turn for other work between tries', async
 test('a failure that is not busy ends the wait at once', async () => {
   const clock = virtualClock();
   const other = new Error('other');
-  await assert.rejects(whileBusy(() => { throw other; }, { clock, isBusy }), (error) => error === other);
+  let tries = 0;
+  await assert.rejects(whileBusy(() => { tries += 1; throw tries > 1 ? new Error('tried again') : other; }, { clock, isBusy }), (error) => error === other);
   assert.deepEqual(clock.slept, []);
 });
 
@@ -43,6 +44,7 @@ test('the signal ends the wait with its abort, however busy the file stays', asy
   await assert.rejects(whileBusy(() => {
     tries += 1;
     if (tries === 20) stop.abort();
+    if (tries > 100) throw new Error('went on after the abort');
     throw busy;
   }, { clock, isBusy, signal: stop.signal }), (error) => error.name === 'AbortError');
   assert.equal(tries, 20);

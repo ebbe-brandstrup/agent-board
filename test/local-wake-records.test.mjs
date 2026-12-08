@@ -84,14 +84,16 @@ test("a commit's wait for another of the member's processes ends with the abort 
   const where = { root, file: path.join(root, 'state', 'wakes.sqlite') };
   assert.equal(await commitWakeRecord(where, -1, wokenAt(1)), true);
   const held = writeLockHeld(where.file);
+  let released = false;
+  const letGo = () => { if (!released) { released = true; held.release(); } };
   const stop = new AbortController();
   const clock = virtualClock();
   let sleeps = 0;
-  const watching = { ...clock, sleep: async (ms, options) => { await clock.sleep(ms, options); sleeps += 1; if (sleeps === 50) stop.abort(); } };
+  const watching = { ...clock, sleep: async (ms, options) => { await clock.sleep(ms, options); sleeps += 1; if (sleeps === 50) stop.abort(); if (sleeps === 200) letGo(); } };
   try {
     await assert.rejects(commitWakeRecord(where, 0, wokenAt(2), { clock: watching, signal: stop.signal }), (error) => error.name === 'AbortError');
   } finally {
-    held.release();
+    letGo();
   }
   assert.equal(lastWakeOf((await readWakeRecord(where.file)).record), 1);
 });
