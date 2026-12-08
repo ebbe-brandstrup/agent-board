@@ -27,6 +27,8 @@ import { acknowledgeRequest, ASKS, parseRequest, postRequest, readRequest, reque
 import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
 
 const POLL_MS = 20;
+/** How long a submission tries to reach the board again after a failure: a board in a folder is there or it is not. */
+const NO_RETRY_MS = 0;
 /**
  * How many of a member's unread posts one read of the record takes, so a read holds the record for
  * a time that does not grow with the member's backlog, so the forwarder's write waits for no more than
@@ -97,7 +99,7 @@ async function post(folder, { from, to, text, replyTo, id }, timing) {
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, from);
   const held = () => pollRecord(folder, (record) => shownPost(grants, from, record.post(asked.message)));
-  const settled = await submitPost(requestsOf(folder, from, asked, timing, held), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder) });
+  const settled = await submitPost(requestsOf(folder, from, asked, timing, held), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
   return answerOfPost(asked.message, settled);
 }
 
@@ -117,7 +119,7 @@ async function markRead(folder, id, reader, timing) {
   if (addressed !== undefined) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
   refuseUnlessDefined(grants, reader);
   const held = () => pollRecord(folder, (record) => settledView(record, reader, asked));
-  return submitRead(requestsOf(folder, reader, asked, timing, held), asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder) });
+  return submitRead(requestsOf(folder, reader, asked, timing, held), asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
 }
 
 /**

@@ -70,3 +70,11 @@ test('listening once acknowledges the message it takes, and answers none when th
   assert.equal(acknowledged, true);
   assert.deepEqual(await listenOnce(recordingPort().port, critic, { timeout: 0 }), { none: true });
 });
+
+test('listening once gives the message it takes whatever becomes of its acknowledgement, which the board answers by handing the message again', async () => {
+  const message = { id: 'm1', from: builder, thread: 'm1', text: 'hi' };
+  for (const ack of [async () => { throw new BoardRefusal('no-board', 'the connection closed'); }, () => { throw new Error('flush failed'); }]) {
+    const { port } = recordingPort({ taken: { message, ack } });
+    assert.deepEqual(await listenOnce(port, critic, {}), message);
+  }
+});

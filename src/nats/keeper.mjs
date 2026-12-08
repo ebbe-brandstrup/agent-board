@@ -4,9 +4,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { BoardRefusal } from '../refusal.mjs';
 
-/** The most a keeper's answer may take before a member's command gives up on it. */
-const ANSWER_MS = 5000;
-
 /**
  * Keeps one member's credential for the member's commands, so none of them ever holds it: the
  * credential stays in this process's memory, and the keeper answers on a Unix socket, in a folder
@@ -68,11 +65,13 @@ function answerTo(line, { jwt, user }) {
 
 /**
  * Asks the keeper at `socket` for its credential's JWT, and the nonce signed where one is given.
+ * A keeper that is slow answers late, and the asking waits for it: a keeper that is gone is told by
+ * its socket at once, so no clock tells the two apart.
  *
  * @param {string} socket the keeper's socket, as `BOARD_KEEPER` names it
  * @param {{ nonce?: string }} request
  * @returns {Promise<{ jwt: string, nkey: string, sig?: string }>}
- * @throws {BoardRefusal} `no-credential` where no keeper answers there in time
+ * @throws {BoardRefusal} `no-credential` where no keeper answers there at all
  */
 export async function askKeeper(socket, request = {}) {
   try {
@@ -80,7 +79,6 @@ export async function askKeeper(socket, request = {}) {
       const connection = createConnection(socket);
       let text = '';
       connection.setEncoding('utf8');
-      connection.setTimeout(ANSWER_MS, () => connection.destroy(new Error(`no answer within ${ANSWER_MS} ms`)));
       connection.on('connect', () => connection.write(`${JSON.stringify(request)}\n`));
       connection.on('data', (chunk) => { text += chunk; });
       connection.on('end', () => {

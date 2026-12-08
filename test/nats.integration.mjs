@@ -319,7 +319,7 @@ describe('the NATS board', () => {
     const { config, state } = await jsm.streams.info(STREAM);
     await jsm.streams.update(STREAM, { ...config, max_msgs: state.messages });
     const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'kept']);
-    assert.equal(posted.value.refused, 'no-board', JSON.stringify(posted.value));
+    assert.deepEqual([posted.status, posted.value.queued], [0, 'no-forwarder'], JSON.stringify(posted.value));
     await eventually(t.signal, async () => isRunning(forwarder), (running) => !running);
     const last = (await board.forwarderLines()).at(-1);
     assert.deepEqual([last.refused, /maximum messages/.test(last.why)], ['board-failed', true], JSON.stringify(last));
@@ -363,14 +363,15 @@ describe('the NATS board', () => {
     await eventually(t.signal, async () => ids(), (held) => held.includes(after.value.id));
   });
 
-  test('a post whose connection closes once its request is written answers queued with its id, and is delivered once', async (t) => {
+  test('a post whose connection closes once its request is written reaches the board again, answers with its id, queued where its forwarder is paused, and is delivered once', async (t) => {
     const resume = await board.pauseForwarders();
     const posting = board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'cut short']);
     await sleep(WAITING_MS);
     await board.server.restart();
     const { status, value } = await posting;
     await resume();
-    assert.deepEqual([status, value.refused, typeof value.id], [1, 'no-board', 'string'], JSON.stringify(value));
+    assert.deepEqual([status, value.refused, typeof value.id], [0, undefined, 'string'], JSON.stringify(value));
+    assert.ok(value.queued !== undefined || value.thread !== undefined, JSON.stringify(value));
     await eventually(t.signal, () => board.run(['facts', value.id, '--as', MEMBERS.critic]), (shown) => shown.value.delivered !== undefined);
     const { posts } = (await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value;
     assert.deepEqual(posts.map(({ id }) => id), [value.id]);

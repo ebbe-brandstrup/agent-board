@@ -27,10 +27,14 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   caller's own id, and the request under it is the first one written: a post under an id the
  *   board holds, or has a request for, with the same sender, recipient, parent and text is that
  *   post, answered as the first was, and one with any of them different is refused `id-reused`,
- *   nothing written. Once its request may
- *   have been written, a post whose decision is not seen because waiting failed is refused
- *   `no-board` with its `id`: the request may be on the board, where the forwarder delivers or
- *   refuses it, so a caller follows it with `facts` rather than posting again.
+ *   nothing written. Where the board cannot be reached before the request is written, it is
+ *   refused `no-board`, with no id: nothing was posted. Where the board cannot be reached once the
+ *   request is written, the post tries to reach it again for the connection lease, and resolves
+ *   `{ id, queued: 'unreachable' }` where the request is known to be written and the board stays
+ *   out of reach; where the write itself may or may not have landed, it first looks for the post
+ *   and for the forwarder's refusal of it, writes it again under the same request name, and where
+ *   the board stays out of reach it is refused `unconfirmed` with its `id`, saying to post again
+ *   with `--id <id>`, which is the same post whether or not the first reached the board.
  * - `take(member, { timeout? })` resolves to the member's next message not yet acknowledged, as
  *   `{ message: { id, from, thread, text, verifiedBy }, ack() }`, `verifiedBy` being what the
  *   board verified the sender by (`VERIFIED_BY`), waiting at most `timeout` milliseconds where
@@ -136,7 +140,9 @@ export async function postMessage(port, { from, to, text, replyTo, id }) {
 
 /**
  * Takes a member's next message and acknowledges it at once, for a caller that has nothing to hand
- * it over to besides its own output.
+ * it over to besides its own output. A message taken is given whatever becomes of its
+ * acknowledgement: one that does not arrive has the board hand the message again, a duplicate and
+ * never a loss.
  *
  * @param {BoardPort} port
  * @param {MemberId} member
@@ -146,6 +152,10 @@ export async function postMessage(port, { from, to, text, replyTo, id }) {
 export async function listenOnce(port, member, wait) {
   const taken = await port.take(member, wait);
   if (taken === undefined) return { none: true };
-  await taken.ack();
+  try {
+    await taken.ack();
+  } catch {
+    // the board hands the message again
+  }
   return taken.message;
 }

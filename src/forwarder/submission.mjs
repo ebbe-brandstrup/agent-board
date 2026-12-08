@@ -3,6 +3,8 @@ import { idReused, samePost } from './decisions.mjs';
 import { requestFileName } from './requests.mjs';
 
 const POLL_MS = 20;
+/** How long a submission waits before it tries to reach the board again after a failure. */
+const REACH_RETRY_MS = 500;
 
 /** Why a request waits queued: no forwarder's record is live to decide it. */
 export const NO_FORWARDER = 'no-forwarder';
@@ -31,8 +33,12 @@ export const UNREACHABLE = 'unreachable';
  *   of, which the adapter clears later.
  *
  * Once a request may have been written it is the forwarder's to decide, so from then on nothing but
- * the forwarder's decision answers it: a failure the board reports, while writing or waiting,
- * leaves the request queued. Each door reports its failures as board refusals.
+ * the forwarder's decision answers it. A failure the board reports, while writing or waiting, is
+ * met by reaching the board again for as long as it is given (`reachWithin`), which first asks what
+ * the board holds for the request and, where the write itself is not known to have landed, writes
+ * it again under the same name. Where the board stays out of reach, a request known to be written
+ * is queued, and one that may or may not be written is unconfirmed. Each door reports its failures
+ * as board refusals.
  *
  * @typedef {{ held: () => Promise<T | undefined>, posted?: () => Promise<T | undefined>, refusal: (name: string) => Promise<BoardRefusal | undefined>,
  *   forwarderLive: () => Promise<boolean>, write: (name: string, request: object) => Promise<{ remove: () => Promise<void>, existing?: object }> }} SubmissionDoor
@@ -67,19 +73,22 @@ export function nextStep({ held, refused, forwarderLive }) {
  * @param {SubmissionDoor<import('../records.mjs').Post>} door
  * @param {{ message: import('../ids.mjs').BoardId }} asked
  * @param {import('./requests.mjs').PostRequest} request
- * @param {{ from: import('../member-id.mjs').MemberId, clock: import('../system-clock.mjs').Clock, livenessEvery: number }} context
- *   the sender, the clock the wait paces itself on, and how often it asks whether a forwarder is
- *   live, a slice of the forwarder's lease (`leaseSlice`)
+ * @param {{ from: import('../member-id.mjs').MemberId, clock: import('../system-clock.mjs').Clock, livenessEvery: number, reachWithin: number }} context
+ *   the sender, the clock the wait paces itself on, how often it asks whether a forwarder is
+ *   live, a slice of the forwarder's lease (`leaseSlice`), and how long it tries to reach the board
+ *   again after a failure
  * @returns {Promise<{ held: import('../records.mjs').Post } | { queued: string }>} the post the board holds for it,
- *   or why it waits queued
- * @throws {BoardRefusal} `id-reused`; `no-board` where the board cannot be reached before the
- *   request is written, or, with the post's `id`, where it may be written and waiting failed; the
- *   door's refusal where it wrote nothing; the refusal the forwarder recorded
+ *   or why it waits queued: `unreachable` where its request is written and the board could not be
+ *   reached again to see it decided
+ * @throws {BoardRefusal} `id-reused`; `no-board`, with no id, where the board cannot be reached
+ *   before the request is written; `unconfirmed`, with the post's `id`, where the request may or may
+ *   not be written and the board stayed out of reach; the door's refusal where it wrote nothing; the
+ *   refusal the forwarder recorded
  */
-export async function submitPost(door, asked, request, { from, clock, livenessEvery }) {
+export async function submitPost(door, asked, request, { from, clock, livenessEvery, reachWithin }) {
   const clash = (held) => (samePost(held, { from, request }) ? undefined : idReused(asked.message));
-  const settled = await submitted(door, asked, request, { clock, livenessEvery }, clash);
-  if (settled.failure !== undefined) throw queued(asked.message, settled.failure);
+  const settled = await submitted(door, asked, request, { clock, livenessEvery, reachWithin }, clash);
+  if (settled.unconfirmed !== undefined) throw unconfirmed(asked.message, settled.unconfirmed);
   return settled;
 }
 
@@ -103,20 +112,22 @@ export function answerOfPost(id, settled) {
  * @param {SubmissionDoor<unknown>} door
  * @param {{ message: import('../ids.mjs').BoardId, fact: string, attempt: import('../ids.mjs').BoardId }} asked
  * @param {object} request
- * @param {{ clock: import('../system-clock.mjs').Clock, livenessEvery: number }} context the clock the wait paces itself on, and how often it asks whether a forwarder is live
+ * @param {{ clock: import('../system-clock.mjs').Clock, livenessEvery: number, reachWithin: number }} context the clock the wait
+ *   paces itself on, how often it asks whether a forwarder is live, and how long it tries to reach the board again after a failure
  * @returns {Promise<{ recorded: true } | { recorded: false, queued: string }>} whether the board holds the read, or
  *   why it waits queued
- * @throws {BoardRefusal} the refusal the forwarder recorded
+ * @throws {BoardRefusal} the refusal the forwarder recorded; the board's failure where the read
+ *   may or may not be written and the board stayed out of reach
  */
-export async function submitRead(door, asked, request, { clock, livenessEvery }) {
-  const settled = await submitted(door, asked, request, { clock, livenessEvery }, () => undefined);
-  if (settled.writeFailure !== undefined) throw settled.writeFailure;
+export async function submitRead(door, asked, request, { clock, livenessEvery, reachWithin }) {
+  const settled = await submitted(door, asked, request, { clock, livenessEvery, reachWithin }, () => undefined);
+  if (settled.unconfirmed !== undefined) throw settled.unconfirmed;
   if (settled.held !== undefined) return { recorded: true };
-  return { recorded: false, queued: settled.queued ?? UNREACHABLE };
+  return { recorded: false, queued: settled.queued };
 }
 
 /**
- * @returns {Promise<{ held: unknown } | { queued: string } | { failure: BoardRefusal }>}
+ * @returns {Promise<{ held: unknown } | { queued: string } | { unconfirmed: BoardRefusal }>}
  * @throws {BoardRefusal} the one `clash` finds in what the board already holds, or the forwarder's refusal
  */
 async function submitted(door, asked, request, pace, clash) {
@@ -127,38 +138,46 @@ async function submitted(door, asked, request, pace, clash) {
     return { held: already };
   }
   const name = requestFileName(asked);
-  const decision = await writtenAndDecided(door, name, request, clash, () => decided(door, name, pace, clash));
+  const decision = await writtenAndDecided(door, name, request, clash, pace);
   if (decision.refused !== undefined) throw decision.refused;
   return decision;
 }
 
 /**
- * Writes the request and waits for its decision with `decided`. From the moment the write is
- * attempted the request may be on the board, so a failure the board reports from then on, the
- * write's own included, leaves it queued (`failure`), except a refusal the door marked
- * `wroteNothing`. A fault that is not the board's is thrown as it is.
+ * Writes the request and waits for its decision. From the moment the write is attempted the request
+ * may be on the board, so a failure the board reports from then on, the write's own included, is
+ * met by reaching the board again, for `reachWithin` from the first failure, one try after another:
+ * each first looks at what the board holds for the request, a delivery or the forwarder's recorded
+ * refusal, and then, where the write is not known to have landed, writes it again under the same
+ * name, which the forwarder decides once. A refusal the door marked `wroteNothing` is thrown as it
+ * is, where no failure came before it. A fault that is not the board's is thrown as it is.
  *
- * @returns {Promise<{ held?: unknown, refused?: BoardRefusal, queued?: string, failure?: BoardRefusal, writeFailure?: BoardRefusal }>}
- *   `writeFailure` is a `failure` of the write itself, which a read answers as it is, the request
- *   being as likely not written as written
+ * @returns {Promise<{ held?: unknown, refused?: BoardRefusal, queued?: string, unconfirmed?: BoardRefusal }>}
+ *   `unconfirmed` is the failure of a write the board stayed out of reach of, so that it is not known
+ *   to have landed; a request known to be written, whose decision could not be seen, is `queued`
+ *   as `unreachable`
  */
-async function writtenAndDecided(door, name, request, clash, decided) {
+async function writtenAndDecided(door, name, request, clash, pace) {
   let written;
-  try {
-    written = await door.write(name, request);
-  } catch (failure) {
-    if (!(failure instanceof BoardRefusal) || isUnwritten(failure)) throw failure;
-    return { failure, writeFailure: failure };
-  }
-  const clashing = written.existing === undefined ? undefined : clash(written.existing);
-  if (clashing !== undefined) return { refused: clashing };
-  try {
-    const decision = await decided();
-    if (decision.queued === undefined) await written.remove().catch(() => {});
-    return decision;
-  } catch (failure) {
-    if (!(failure instanceof BoardRefusal) || isUnwritten(failure)) throw failure;
-    return { failure };
+  let failed;
+  for (;;) {
+    try {
+      if (written === undefined && failed !== undefined) {
+        const looked = await lookedAt(door, name, clash);
+        if (looked.held !== undefined || looked.refused !== undefined) return looked;
+      }
+      written ??= await door.write(name, request);
+      const clashing = written.existing === undefined ? undefined : clash(written.existing);
+      if (clashing !== undefined) return { refused: clashing };
+      const decision = await decided(door, name, pace, clash);
+      if (decision.queued === undefined) await written.remove().catch(() => {});
+      return decision;
+    } catch (failure) {
+      if (!(failure instanceof BoardRefusal) || (isUnwritten(failure) && failed === undefined)) throw failure;
+      failed ??= { at: pace.clock.now() };
+      if (pace.clock.now() - failed.at >= pace.reachWithin) return written === undefined ? { unconfirmed: failure } : { queued: UNREACHABLE };
+      await pace.clock.sleep(REACH_RETRY_MS);
+    }
   }
 }
 
@@ -214,7 +233,7 @@ async function lookedAt(door, name, clash) {
   return clashing === undefined ? { held } : { refused: clashing };
 }
 
-function queued(id, failure) {
-  const why = `waiting for the forwarder's decision failed (${failure.message}); the request may be on the board, where the forwarder delivers or refuses it; \`board facts ${id} --as <its sender>\` shows whether it was delivered`;
-  return new BoardRefusal('no-board', why, { id: id.toString() });
+function unconfirmed(id, failure) {
+  const why = `the board could not be reached to confirm whether the post was written (${failure.message}); post it again with \`--id ${id}\`, which settles it as the one post whether or not the first reached the board, or see whether it was delivered with \`board facts ${id} --as <its sender>\``;
+  return new BoardRefusal('unconfirmed', why, { id: id.toString() });
 }

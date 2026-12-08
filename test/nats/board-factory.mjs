@@ -9,6 +9,7 @@ import { MemberId } from '../../src/member-id.mjs';
 import { credentialFrom } from '../../src/nats/credential.mjs';
 import { issue } from '../../src/nats/installation.mjs';
 import { keep } from '../../src/nats/keeper.mjs';
+import { systemTiming } from '../clock.mjs';
 import { commandPath } from '../commands.mjs';
 import { CASE_WAKE_INTERVAL_MS } from '../local/board-factory.mjs';
 import { runBoard, stopAll, stopWithin, valueOf } from '../run-board.mjs';
@@ -79,7 +80,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
       const issued = new Map();
       try {
         for (const id of grants.members.keys()) {
-          const { credential } = await issue({ server: server.url, issuer: server.account }, { member: MemberId.parse(id), grants: grantsFolder, input: server.signingSeed });
+          const { credential } = await issue({ server: server.url, issuer: server.account }, { member: MemberId.parse(id), grants: grantsFolder, input: server.signingSeed }, systemTiming);
           issued.set(id, await keep(await credentialFrom(credential, { account: server.account })));
         }
       } catch (error) {

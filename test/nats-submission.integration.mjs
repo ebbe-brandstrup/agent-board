@@ -12,33 +12,56 @@ import { eventually } from './local/board-factory.mjs';
 import { newNatsBoard } from './nats/board-factory.mjs';
 import { cuttingProxy } from './nats/cutting-proxy.mjs';
 import { systemTiming } from './clock.mjs';
+import { timingOf } from '../src/timing.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 /** Long enough for the server to have stored a request the proxy passed on. */
 const STORED_WITHIN_MS = 300;
 
-test('a post whose connection closes after its request reached the board, before the board said so, answers queued with its id, and is delivered once', async (t) => {
+/** A post made through a proxy in front of the board's server, as a member of the board. */
+async function postingThrough(t, board, proxy, { leases, text }) {
+  const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(MEMBERS.builder);
+  const config = { ...JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), server: proxy.url };
+  const builder = openNatsBoard(config, { BOARD_KEEPER }, timingOf(leases, systemClock));
+  t.after(() => builder.close().catch(() => {}));
+  return builder.port.post({ from: MemberId.parse(MEMBERS.builder), to: MemberId.parse(MEMBERS.critic), text }).then(
+    (posted) => ({ posted }),
+    (refused) => ({ refused }),
+  );
+}
+
+test('a post whose connection closes after its request reached the board, before the board said so, and which cannot reach the board again, is refused unconfirmed with its id, and is delivered once', async (t) => {
   const board = await newNatsBoard();
   t.after(() => board.close());
   await board.grant(GRANTS);
   await board.start();
   const proxy = await cuttingProxy(board.server.url, { prefix: 'req.', afterMs: STORED_WITHIN_MS });
   t.after(() => proxy.close());
-  const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(MEMBERS.builder);
-  const config = { ...JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), server: proxy.url };
-  const builder = openNatsBoard(config, { BOARD_KEEPER }, systemTiming);
-  t.after(() => builder.close().catch(() => {}));
   const resume = await board.pauseForwarders();
-  const answer = await builder.port.post({ from: MemberId.parse(MEMBERS.builder), to: MemberId.parse(MEMBERS.critic), text: 'cut before the answer' }).then(
-    (posted) => ({ posted }),
-    (refused) => ({ refused }),
-  );
+  const answer = await postingThrough(t, board, proxy, { leases: { connection: 1500 }, text: 'cut before the answer' });
   await resume();
-  assert.equal(proxy.cuts(), 1, String(answer.refused ?? JSON.stringify(answer)));
-  assert.deepEqual([answer.refused?.code, typeof answer.refused?.details.id], ['no-board', 'string'], String(answer.refused ?? JSON.stringify(answer)));
+  assert.ok(proxy.cuts() > 1, `every attempt was cut: ${proxy.cuts()}`);
+  assert.deepEqual([answer.refused?.code, typeof answer.refused?.details.id], ['unconfirmed', 'string'], String(answer.refused ?? JSON.stringify(answer)));
   const { id } = answer.refused.details;
+  assert.match(answer.refused.message, new RegExp(`--id ${id}`));
   await eventually(t.signal, () => board.run(['facts', id, '--as', MEMBERS.critic]), (shown) => shown.value.delivered !== undefined);
   const { posts } = (await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value;
   assert.deepEqual(posts.map((one) => one.id), [id]);
+});
+
+test('a post whose connection closes after its request reached the board, before the board said so, and which reaches the board again, is answered as the board decides it, once', async (t) => {
+  const board = await newNatsBoard();
+  t.after(() => board.close());
+  await board.grant(GRANTS);
+  await board.start();
+  const proxy = await cuttingProxy(board.server.url, { prefix: 'req.', afterMs: STORED_WITHIN_MS, limit: 1 });
+  t.after(() => proxy.close());
+  const answer = await postingThrough(t, board, proxy, { text: 'cut once' });
+  assert.equal(proxy.cuts(), 1);
+  assert.equal(answer.refused, undefined, String(answer.refused));
+  assert.deepEqual([answer.posted.queued, answer.posted.thread === undefined], [undefined, false], JSON.stringify(answer));
+  const { posts } = (await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value;
+  assert.deepEqual(posts.map((one) => one.id), [String(answer.posted.id)]);
 });
 
 test('a post whose request the server refuses to take answers not-granted with the board’s own reason, and no id, since nothing was written', async (t) => {

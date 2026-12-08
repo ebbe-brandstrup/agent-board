@@ -37,7 +37,7 @@ const ADAPTERS = {
   local: ({ folder }, { timing }) => ({ port: openLocalBoard(folder, timing), forward: forwardingLocally(folder, timing), where: folder, view: path.join(path.dirname(folder), VIEW), close: async () => {} }),
   nats: (config, { env, timing }) => {
     const { port, close } = openNatsBoard(config, env, timing);
-    const installation = { issue: (request) => issue(config, request), revoke: (request) => revoke(config, request), provision: (request) => provision(config, request) };
+    const installation = { issue: (request) => issue(config, request, timing), revoke: (request) => revoke(config, request, timing), provision: (request) => provision(config, request, timing) };
     return { port, forward: forwardingOnNats(config, timing), keep: (options) => runKeeper(config, options), installation, where: config.server, close };
   },
 };

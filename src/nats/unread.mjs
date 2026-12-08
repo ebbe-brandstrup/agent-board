@@ -18,8 +18,9 @@ import { SUBJECTS } from './subjects.mjs';
  * @param {object} client a member's client
  * @param {import('../member-id.mjs').MemberId} member
  * @param {{ read: () => Promise<{ record: object }> }} wakes the member's wake record
+ * @param {import('../system-clock.mjs').Clock} clock what a look's deadline is read on, and what it waits on
  */
-export function unreadOf(client, member, wakes) {
+export function unreadOf(client, member, wakes, clock) {
   const handedToRun = async (session) => handedTo((await wakes.read()).record, session);
 
   /**
@@ -48,12 +49,23 @@ export function unreadOf(client, member, wakes) {
         const passing = new Set([...(await handedToRun(session)), ...except]);
         const found = await firstNotIn(passing, entries, deadline);
         if (found !== undefined) return found;
-        const left = deadline - Date.now();
+        const left = deadline - clock.now();
         if (left <= 0) return undefined;
-        await Promise.race([wake, new Promise((resolve) => setTimeout(resolve, left).unref?.())]);
+        await changedOrWaited(wake, left);
       }
     } finally {
       await view.stop();
+    }
+  }
+
+  /** Resolves once `changed` has, or `left` milliseconds have passed; with no deadline, once it has. */
+  async function changedOrWaited(changed, left) {
+    if (left === Infinity) return changed;
+    const waiting = new AbortController();
+    try {
+      await Promise.race([changed, clock.sleep(left, { signal: waiting.signal })]);
+    } finally {
+      waiting.abort();
     }
   }
 
@@ -69,7 +81,7 @@ export function unreadOf(client, member, wakes) {
     for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
       const address = addressOrUndefined(key);
       if (address !== undefined && passing.has(address.id.toString())) continue;
-      if (worked && Date.now() >= deadline) return undefined;
+      if (worked && clock.now() >= deadline) return undefined;
       worked = true;
       const found = await unreadMessageOrRemove(key, address, entries);
       if (found !== undefined) return found;

@@ -1,6 +1,5 @@
 import { decode } from '@nats-io/jwt';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { createInbox, credsAuthenticator, headers, nanos, nuid, wsconnect } from '@nats-io/nats-core';
+import { createInbox, credsAuthenticator, headers, nanos, nuid, TimeoutError, wsconnect } from '@nats-io/nats-core';
 import { jetstream, jetstreamManager } from '@nats-io/jetstream';
 import { Kvm } from '@nats-io/kv';
 import { connect } from '@nats-io/transport-node';
@@ -10,8 +9,15 @@ import { askKeeper } from './keeper.mjs';
 import { BUCKETS, bucketOptions, MARKER_TTL } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
-/** How long a request to the server may take before the board is taken to be unreachable. */
+/**
+ * How long a request to the server waits for its answer before it is asked again. This paces the
+ * asking: a request unanswered in time while its connection is open is asked again, never refused.
+ */
 const REQUEST_MS = 5000;
+/** How many of the connection's pings may go unanswered before the connection is taken as gone. */
+const PINGS_OUTSTANDING = 2;
+/** How many pings a connection sends in the length of its lease, so a lapse is noticed within it. */
+const PINGS_PER_LEASE = 3;
 /** How long a consumer made for one listing is kept once no one listens on it, before the server removes it. */
 const LAPSE_MS = 5000;
 /** JetStream's error code for a consumer made under a name another consumer of a different configuration holds. */
@@ -30,16 +36,17 @@ const WRONG_LAST_SEQUENCE = 10071;
  *
  * @param {{ server: string, ca?: string }} config
  * @param {string | undefined} keeper the keeper's socket, from `BOARD_KEEPER`
+ * @param {import('../timing.mjs').Timing} timing the clock the client waits on, and the connection lease
  * @returns {Promise<object>} the client, as `openClient` makes it, with `member` and `permissions`
  *   its credential names
  * @throws {BoardRefusal} `no-credential` with no keeper; `no-board` where the server cannot be reached
  */
-export async function connectBoard(config, keeper) {
+export async function connectBoard(config, keeper, timing) {
   if (keeper === undefined || keeper === '') throw new BoardRefusal('no-credential', 'the NATS board takes a member\'s credential from its keeper; start one with `board keep` and name its socket in BOARD_KEEPER');
   const claims = decode((await askKeeper(keeper)).jwt);
   const member = MemberId.parse(claims.name);
   const authenticator = async (nonce) => askKeeper(keeper, { nonce });
-  const client = await openClient(config, { authenticator, inboxPrefix: SUBJECTS.inboxPrefix(member), views: () => SUBJECTS.views(member) });
+  const client = await openClient(config, { authenticator, inboxPrefix: SUBJECTS.inboxPrefix(member), views: () => SUBJECTS.views(member) }, timing);
   return Object.freeze({ ...client, member, permissions: { pub: claims.nats.pub ?? { allow: [] } } });
 }
 
@@ -49,11 +56,12 @@ export async function connectBoard(config, keeper) {
  *
  * @param {{ server: string, ca?: string }} config
  * @param {string} credential a credentials file's text
+ * @param {import('../timing.mjs').Timing} timing the clock the client waits on, and the connection lease
  * @returns {Promise<object>} the client, as `openClient` makes it
  * @throws {BoardRefusal} `no-board` where the server cannot be reached; `not-granted` where it refuses the credential
  */
-export async function connectWith(config, credential) {
-  return openClient(config, { authenticator: credsAuthenticator(new TextEncoder().encode(credential)), inboxPrefix: '_INBOX' });
+export async function connectWith(config, credential, timing) {
+  return openClient(config, { authenticator: credsAuthenticator(new TextEncoder().encode(credential)), inboxPrefix: '_INBOX' }, timing);
 }
 
 /**
@@ -115,14 +123,15 @@ export function reconnecting(connect, where) {
  * that cannot be reached. `whileOpen(work)` settles as `no-board` once the connection closes,
  * whatever `work` was waiting on, so no wait outlives its connection.
  */
-async function openClient({ server, ca }, { authenticator, inboxPrefix, views = () => [`view_${nuid.next()}`] }) {
-  const nc = await reaching(server, () => transportFor(server)({ servers: server, authenticator, inboxPrefix, timeout: REQUEST_MS, reconnect: false, ...tlsFor(server, ca) }));
+async function openClient({ server, ca }, { authenticator, inboxPrefix, views = () => [`view_${nuid.next()}`] }, { clock, leases }) {
+  const nc = await reaching(server, () => transportFor(server)({ servers: server, authenticator, inboxPrefix, ...connectionLimits(leases.connection), reconnect: false, ...tlsFor(server, ca) }));
   const closed = nc.closed().then((error) => {
     throw new BoardRefusal('no-board', `the connection to the NATS board at ${server} closed${error ? `: ${error.message}` : ''}`);
   });
   closed.catch(() => {});
-  const js = jetstream(nc, { timeout: REQUEST_MS });
-  const jsm = await jetstreamManager(nc, { checkAPI: false, timeout: REQUEST_MS });
+  const asking = reasking(nc);
+  const js = jetstream(asking, { timeout: REQUEST_MS });
+  const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: REQUEST_MS });
   const kvm = new Kvm(js);
   const buckets = {};
   const bucket = async (name) => (buckets[name] ??= await kvm.open(name, { allow_direct: bucketOptions()[name].allow_direct }));
@@ -132,8 +141,8 @@ async function openClient({ server, ca }, { authenticator, inboxPrefix, views = 
     whileOpen: (work) => Promise.race([work, closed]),
     get: (stream, subject) => jsm.direct.getMessage(stream, { last_by_subj: subject }),
     first: (stream, filter, seq = 1) => jsm.direct.getMessage(stream, { next_by_subj: filter, seq }),
-    list: (stream, filter, options) => listing({ nc, jsm, inboxPrefix, views }, stream, filter, options),
-    follow: (stream, filter, onEntry, deadline) => following({ nc, jsm, inboxPrefix, views }, stream, filter, onEntry, deadline),
+    list: (stream, filter, options) => listing({ nc, jsm, inboxPrefix, views, clock }, stream, filter, options),
+    follow: (stream, filter, onEntry, deadline) => following({ nc, jsm, inboxPrefix, views, clock }, stream, filter, onEntry, deadline),
     writeOnce: async (subject, payload, options = {}) => {
       try {
         return await js.publish(subject, payload, options);
@@ -143,12 +152,65 @@ async function openClient({ server, ca }, { authenticator, inboxPrefix, views = 
       }
     },
     batch: (messages) => atomicBatch(nc, messages),
-    pullOne: (stream, consumer, wait) => pullOne(nc, stream, consumer, wait),
+    pullOne: (stream, consumer, wait) => pullOne(asking, stream, consumer, wait),
+    asking: (work) => askedAgain(nc, work),
     bucket,
     removeKey: async (name, key) => (await bucket(name)).purge(key, { ttl: MARKER_TTL }),
     isClosed: () => nc.isClosed(),
     close: () => nc.close(),
   };
+}
+
+/**
+ * What a connection's lease asks of its client: the connect takes the lease, and a server that
+ * answers none of the pings sent over the lease is taken as gone.
+ *
+ * @param {number} lease the connection lease, in milliseconds
+ */
+export function connectionLimits(lease) {
+  return { timeout: lease, pingInterval: Math.ceil(lease / PINGS_PER_LEASE), maxPingOut: PINGS_OUTSTANDING };
+}
+
+/** @returns {boolean} whether `error` says the server left a request unanswered in time */
+export function isUnansweredInTime(error) {
+  return error instanceof TimeoutError || error?.cause instanceof TimeoutError;
+}
+
+/**
+ * Does `work` against the connection `nc`, again whenever the server leaves it unanswered in time
+ * while the connection is open: slowness is never a refusal, so only the connection closing, which
+ * its pings bring about for a server that has gone, ends the asking. `work` is safe to repeat: a
+ * get, a write to a subject that takes one message, a consumer made by name, a key put.
+ *
+ * @template T
+ * @param {{ isClosed: () => boolean }} nc
+ * @param {() => Promise<T>} work
+ * @returns {Promise<T>}
+ * @throws what `work` throws that is not an unanswered request, and any failure once the connection is closed
+ */
+export async function askedAgain(nc, work) {
+  for (;;) {
+    try {
+      return await work();
+    } catch (error) {
+      if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
+    }
+  }
+}
+
+/**
+ * The connection `nc` with its `request` asked again as `askedAgain` says, for the clients of the
+ * library that make their requests through it.
+ */
+export function reasking(nc) {
+  const request = (...args) => askedAgain(nc, () => nc.request(...args));
+  return new Proxy(nc, {
+    get: (target, name) => {
+      if (name === 'request') return request;
+      const value = Reflect.get(target, name, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 }
 
 /**
@@ -175,6 +237,14 @@ function transportFor(server) {
  * @throws {Error} with `code` JetStream's error code where the stream refuses the batch
  */
 async function atomicBatch(nc, messages) {
+  return askedAgain(nc, () => batched(nc, messages));
+}
+
+/**
+ * One try at `atomicBatch`, under an id of its own: a batch asked again whole after a commit that
+ * went unanswered is refused, for its records written once, where the first try landed.
+ */
+async function batched(nc, messages) {
   const id = nuid.next();
   const headed = (index) => {
     const h = headers();
@@ -238,9 +308,9 @@ export function isWrongLastSequence(error) {
  * the server after `LAPSE_MS`.
  *
  * @returns {Promise<{ caughtUp: () => Promise<void>, stop: () => Promise<void> } | undefined>}
- *   undefined where every name stays held until `deadline`
+ *   undefined where every name stays held until `deadline`, never where it is `Infinity`
  */
-async function delivering({ nc, jsm, inboxPrefix, views }, stream, filter, { deliverPolicy, startSeq, onMessage, deadline }) {
+async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter, { deliverPolicy, startSeq, onMessage, deadline }) {
   const inbox = createInbox(inboxPrefix);
   let received = 0;
   const subscription = nc.subscribe(inbox, {
@@ -252,13 +322,13 @@ async function delivering({ nc, jsm, inboxPrefix, views }, stream, filter, { del
   });
   let name;
   try {
-    name = await createdOnAFreeName(jsm, stream, views(), { filter_subject: filter, deliver_subject: inbox, ack_policy: 'none', deliver_policy: deliverPolicy, ...(startSeq === undefined ? {} : { opt_start_seq: startSeq }), inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, deadline);
+    name = await createdOnAFreeName(jsm, stream, views(), { filter_subject: filter, deliver_subject: inbox, ack_policy: 'none', deliver_policy: deliverPolicy, ...(startSeq === undefined ? {} : { opt_start_seq: startSeq }), inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline });
   } finally {
     if (name === undefined) subscription.unsubscribe();
   }
   if (name === undefined) return undefined;
   return {
-    caughtUp: (enough) => caughtUp(jsm, stream, name, () => received, enough),
+    caughtUp: (enough) => caughtUp(jsm, stream, name, () => received, { clock, enough }),
     stop: async () => {
       subscription.unsubscribe();
       await jsm.consumers.delete(stream, name).catch(() => {});
@@ -269,11 +339,12 @@ async function delivering({ nc, jsm, inboxPrefix, views }, stream, filter, { del
 /**
  * Makes the consumer under the first of `names`, from a random one on, that no other consumer
  * holds. While every one is held, by views of the member's other operations or by ones whose maker
- * went away before stopping them, it tries again until `deadline`, trying each name at least once.
+ * went away before stopping them, it tries again, on the clock, until `deadline`, trying each name at
+ * least once. A name held by a view whose maker is gone is free again once the server lapses it.
  *
  * @returns {Promise<string | undefined>} the name, or undefined at the deadline
  */
-async function createdOnAFreeName(jsm, stream, names, config, deadline) {
+async function createdOnAFreeName(jsm, stream, names, config, { clock, deadline }) {
   for (;;) {
     const start = Math.floor(Math.random() * names.length);
     for (let offset = 0; offset < names.length; offset += 1) {
@@ -285,8 +356,8 @@ async function createdOnAFreeName(jsm, stream, names, config, deadline) {
         if (!isHeld(error)) throw error;
       }
     }
-    if (Date.now() >= deadline) return undefined;
-    await sleep(Math.min(VIEW_RETRY_MS, Math.max(0, deadline - Date.now())));
+    if (clock.now() >= deadline) return undefined;
+    await clock.sleep(Math.min(VIEW_RETRY_MS, Math.max(0, deadline - clock.now())));
   }
 }
 
@@ -296,16 +367,17 @@ async function createdOnAFreeName(jsm, stream, names, config, deadline) {
  * answers at the moment they are asked, so a message that lapses before it is delivered is simply
  * no longer pending.
  */
-export async function caughtUp(jsm, stream, name, received, enough = () => false) {
+export async function caughtUp(jsm, stream, name, received, { clock, enough = () => false }) {
   for (;;) {
     if (enough()) return;
     const info = await jsm.consumers.info(stream, name);
     if (info.num_pending === 0 && received() >= info.delivered.consumer_seq) return;
-    await sleep(CATCH_UP_POLL_MS);
+    await clock.sleep(CATCH_UP_POLL_MS);
   }
 }
 
-function isHeld(error) {
+/** @returns {boolean} whether `error` is the server's refusal to make a consumer under a name another of a different configuration holds */
+export function isHeld(error) {
   const code = error?.api_error?.err_code ?? error?.code;
   return code === CONSUMER_EXISTS;
 }
@@ -313,18 +385,19 @@ function isHeld(error) {
 /**
  * Every message on `filter` in `stream`, oldest first; with `lastPerSubject`, only each subject's
  * last, as a bucket's current entries; with `after`, only those after that sequence, and with
- * `most`, the oldest `most` of them.
+ * `most`, the oldest `most` of them. It waits for a view as long as every one of the member's is
+ * held, since a view is held no longer than the operation that made it, or until the server lapses
+ * the one a gone maker left.
  *
  * @returns {Promise<object[]>} the messages, each with `subject`, `seq`, `time`, `headers` and `data`
  */
-async function listing(connection, stream, filter, { lastPerSubject = false, after, most = Infinity } = {}) {
+export async function listing(connection, stream, filter, { lastPerSubject = false, after, most = Infinity } = {}) {
   const messages = [];
   const view = await delivering(connection, stream, filter, {
     ...deliveryFrom({ lastPerSubject, after }),
     onMessage: (message) => messages.push(stored(message)),
-    deadline: Date.now() + REQUEST_MS,
+    deadline: Infinity,
   });
-  if (view === undefined) throw new BoardRefusal('no-board', `every view of this member on ${stream} stayed in use for ${REQUEST_MS} ms`);
   try {
     await view.caughtUp(() => messages.length >= most);
   } finally {

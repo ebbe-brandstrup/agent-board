@@ -3,7 +3,7 @@ import { connect } from '@nats-io/transport-node';
 import { readGrants } from '../local/grants-folder.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { shaped } from '../shape.mjs';
-import { connectWith, reaching } from './board-client.mjs';
+import { connectionLimits, connectWith, reaching, reasking } from './board-client.mjs';
 import { mintCredential, mintUser } from './credential.mjs';
 import { BUCKETS } from './layout.mjs';
 import { installationPermissions } from './permissions.mjs';
@@ -27,14 +27,15 @@ const REVOKING = { signingKey: 'text', operatorKey: 'text', system: 'text' };
  *
  * @param {{ server: string, issuer: string, ca?: string }} config the NATS board's configuration
  * @param {{ member: import('../member-id.mjs').MemberId, grants: string, input: string }} request
+ * @param {import('../timing.mjs').Timing} timing the connection lease the connect takes
  * @returns {Promise<{ member: string, credential: string }>}
  * @throws {BoardRefusal} as `mintCredential` refuses, `bad-grants` as `readGrants` does, and
  *   `no-board` where the server cannot be reached to record the issue
  */
-export async function issue(config, { member, grants, input }) {
+export async function issue(config, { member, grants, input }, timing) {
   const signingSeed = input.trim();
   const { credential, user } = await mintCredential({ account: config.issuer, signingSeed, grants: await readGrants(grants), member });
-  await asInstallation(config, signingSeed, async (client) => (await client.bucket(BUCKETS.issued)).put(SUBJECTS.issued(member, user), ''));
+  await asInstallation(config, signingSeed, async (client) => (await client.bucket(BUCKETS.issued)).put(SUBJECTS.issued(member, user), ''), timing);
   return { member: member.toString(), credential };
 }
 
@@ -48,20 +49,21 @@ export async function issue(config, { member, grants, input }) {
  *
  * @param {{ server: string, issuer: string, ca?: string }} config
  * @param {{ member: import('../member-id.mjs').MemberId, input: string }} request
+ * @param {import('../timing.mjs').Timing} timing the clock "until now" is read on, and the connection lease the connects take
  * @returns {Promise<{ revoked: string, users: string[] }>} the member and the user keys revoked
  * @throws {BoardRefusal} `bad-credential` for keys that are not what they are named as; `no-board`
  *   where the server cannot be reached; `board-failed` where it does not take the revised account
  */
-export async function revoke(config, { member, input }) {
-  const now = new Date();
+export async function revoke(config, { member, input }, timing) {
+  const now = new Date(timing.clock.now());
   const keys = shaped(jsonOf(input), REVOKING, { code: 'bad-credential', what: 'the keys of a revocation' });
-  const users = await asInstallation(config, keys.signingKey.trim(), (client) => usersIssuedTo(client, member));
+  const users = await asInstallation(config, keys.signingKey.trim(), (client) => usersIssuedTo(client, member), timing);
   await asSystem(config, keys.system, async (nc) => {
     const current = (await nc.request(`$SYS.REQ.ACCOUNT.${config.issuer}.CLAIMS.LOOKUP`, '')).string();
     const revised = await signedAccount(revokedClaims(current, users, now), keys.operatorKey.trim());
     const answer = (await nc.request('$SYS.REQ.CLAIMS.UPDATE', revised)).json();
     if (answer.error !== undefined) throw new BoardRefusal('board-failed', `the server did not take the revised account: ${answer.error.description}`);
-  });
+  }, timing);
   return { revoked: member.toString(), users };
 }
 
@@ -72,9 +74,9 @@ async function usersIssuedTo(client, member) {
 }
 
 /** Runs `work` as a user of the installation's own, minted with the signing key for this run alone. */
-async function asInstallation(config, signingSeed, work) {
+async function asInstallation(config, signingSeed, work, timing) {
   const { credential } = await mintUser({ account: config.issuer, signingSeed, name: 'installation', permissions: installationPermissions() });
-  const client = await connectWith(config, credential);
+  const client = await connectWith(config, credential, timing);
   try {
     return await reaching(config.server, () => work(client));
   } finally {
@@ -88,17 +90,19 @@ async function asInstallation(config, signingSeed, work) {
  *
  * @param {{ server: string, ca?: string }} config
  * @param {{ input: string }} request
+ * @param {import('../timing.mjs').Timing} timing the connection lease the connect takes
  * @returns {Promise<{ provisioned: string }>} the server
  */
-export async function provision(config, { input }) {
-  await asSystem(config, input, provisionBoard);
+export async function provision(config, { input }, timing) {
+  await asSystem(config, input, provisionBoard, timing);
   return { provisioned: config.server };
 }
 
-async function asSystem({ server, ca }, credential, work) {
-  const nc = await reaching(server, () => connect({ servers: server, authenticator: credsAuthenticator(new TextEncoder().encode(credential)), timeout: 5000, reconnect: false, ...(ca === undefined ? {} : { tls: { caFile: ca } }) }));
+/** Runs `work` on a connection as the system account's user, its requests asked again where the server leaves one unanswered. */
+async function asSystem({ server, ca }, credential, work, { leases }) {
+  const nc = await reaching(server, () => connect({ servers: server, authenticator: credsAuthenticator(new TextEncoder().encode(credential)), ...connectionLimits(leases.connection), reconnect: false, ...(ca === undefined ? {} : { tls: { caFile: ca } }) }));
   try {
-    return await reaching(server, () => work(nc));
+    return await reaching(server, () => work(reasking(nc)));
   } finally {
     await nc.close();
   }

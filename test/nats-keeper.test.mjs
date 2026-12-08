@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAccount, fromPublic } from '@nats-io/nkeys';
@@ -47,4 +48,26 @@ test('a keeper that cannot make its socket leaves no folder behind', async (t) =
   process.env.TMPDIR = longFolder;
   await assert.rejects(keep(credential));
   assert.deepEqual(await readdir(longFolder), []);
+});
+
+test('a keeper that answers late is answered, not refused, however long it holds the answer', async (t) => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'board-slow-keeper-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const socket = path.join(folder, 'slow.sock');
+  let accepted;
+  const connected = new Promise((resolve) => { accepted = resolve; });
+  const server = createServer({ allowHalfOpen: true }, (connection) => {
+    connection.on('data', () => {});
+    accepted(connection);
+  });
+  await new Promise((resolve) => server.listen(socket, resolve));
+  t.after(() => server.close());
+  const asking = askKeeper(socket);
+  const connection = await connected;
+  let settled = false;
+  asking.finally(() => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(settled, false);
+  connection.end(`${JSON.stringify({ jwt: 'the-jwt', nkey: 'the-nkey' })}\n`);
+  assert.deepEqual(await asking, { jwt: 'the-jwt', nkey: 'the-nkey' });
 });

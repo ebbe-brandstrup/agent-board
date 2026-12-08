@@ -8,10 +8,11 @@ import { once } from 'node:events';
  * has taken the write, and the client never hears that it did.
  *
  * @param {string} serverUrl the server's `nats://host:port`
- * @param {{ prefix: string, afterMs: number }} cut
+ * @param {{ prefix: string, afterMs: number, limit?: number }} cut `limit` is how many clients it cuts,
+ *   every one by default; the clients that come after pass through untouched
  * @returns {Promise<{ url: string, cuts: () => number, close: () => Promise<void> }>}
  */
-export async function cuttingProxy(serverUrl, { prefix, afterMs }) {
+export async function cuttingProxy(serverUrl, { prefix, afterMs, limit = Infinity }) {
   const target = new URL(serverUrl);
   const sockets = new Set();
   let cuts = 0;
@@ -25,7 +26,7 @@ export async function cuttingProxy(serverUrl, { prefix, afterMs }) {
     }
     client.on('data', (chunk) => {
       server.write(chunk);
-      if (cutting || !chunk.toString('latin1').includes(`PUB ${prefix}`)) return;
+      if (cutting || cuts >= limit || !chunk.toString('latin1').includes(`PUB ${prefix}`)) return;
       cutting = true;
       cuts += 1;
       setTimeout(() => {

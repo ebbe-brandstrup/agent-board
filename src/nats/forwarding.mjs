@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { TimeoutError } from '@nats-io/nats-core';
 import { decideRequest } from '../forwarder/decisions.mjs';
 import { forwarderRecord, hasLiveForwarder, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 import { runForwarding } from '../forwarder/run.mjs';
@@ -24,9 +23,10 @@ import { SUBJECTS } from './subjects.mjs';
  * outcome appended; a request is removed once the record holds its outcome. Records are written once
  * at the subjects their identities give them, so a forwarder stopped at any point and started again,
  * or two forwarders running at once, record each decision once. Its record is renewed as its work
- * progresses, after each request it decides (`runForwarding`). A pass or a renewal the server does
- * not answer in time is made again at the next, and a connection that closes, as a server restarted
- * or a network dropped closes it, is made again at the next pass or renewal, so neither stops the
+ * progresses, after each request it decides (`runForwarding`). A request the server does not answer
+ * in time is asked again while the connection is open, so a slow server holds the forwarder, whose
+ * record then lapses, and refuses it nothing; a connection that closes, as a server restarted or a
+ * network dropped closes it, is made again at the next pass or renewal, so it does not stop the
  * forwarder. It removes its record when it stops.
  *
  * @param {{ server: string, issuer: string, ca?: string }} config
@@ -43,7 +43,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
   const { clock, leases } = timing;
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: 'forwarder', permissions: forwarderPermissions() });
   const holder = randomBytes(8).toString('hex');
-  const connection = reconnecting(() => connectWith(config, credential), config.server);
+  const connection = reconnecting(() => connectWith(config, credential, timing), config.server);
   const issued = issuedMembers();
   const putRecord = async () => (await (await connection.open()).bucket(BUCKETS.forwarders)).put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock.now(), leases.forwarder)));
   return runForwarding({
@@ -55,7 +55,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
     open: async () => {},
     pass: (progressed) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, progressed }, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 }, stoppedShort: true }),
     renew: putRecord,
-    outlives: (error) => isUnansweredInTime(error) || isConnectionLost(error),
+    outlives: isConnectionLost,
     release: async () => {
       await connection.whileOpen(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder), undefined).catch(() => {});
     },
@@ -80,16 +80,18 @@ export async function hasForwarder(client, now) {
 }
 
 async function forwarderRecords(client) {
-  const found = [];
-  for await (const message of await client.jsm.direct.getLastMessagesFor(`KV_${BUCKETS.forwarders}`, { multi_last: [`$KV.${BUCKETS.forwarders}.*`] })) {
-    if (message.data.length === 0) continue;
-    try {
-      found.push(parseForwarderRecord(message.string()));
-    } catch (error) {
-      if (!(error instanceof BoardRefusal)) throw error;
+  return client.asking(async () => {
+    const found = [];
+    for await (const message of await client.jsm.direct.getLastMessagesFor(`KV_${BUCKETS.forwarders}`, { multi_last: [`$KV.${BUCKETS.forwarders}.*`] })) {
+      if (message.data.length === 0) continue;
+      try {
+        found.push(parseForwarderRecord(message.string()));
+      } catch (error) {
+        if (!(error instanceof BoardRefusal)) throw error;
+      }
     }
-  }
-  return found;
+    return found;
+  });
 }
 
 /**
@@ -97,27 +99,34 @@ async function forwarderRecords(client) {
  * left out (`requesters`), and of each member the installation issued a credential to, and says
  * what the grants left out. A member issued a credential and since dropped from the tables can still
  * write its slots while that credential lasts, so its requests are refused, as from a member the
- * grants do not define, rather than left to wait. A pass stops where the server does not answer in
- * time, keeping what it decided, and the next pass goes on from there; each record is written once,
- * so a decision cut short is made again whole.
+ * grants do not define, rather than left to wait. A pass the connection's closing cuts short keeps
+ * what it decided, and the next pass goes on from there; each record is written once, so a
+ * decision cut short is made again whole.
  */
 async function forwardOnce(client, { grantsFolder, issued, progressed }, clock) {
-  const pass = { recorded: 0, acknowledged: 0, refused: 0 };
   const grants = await readGrants(grantsFolder);
-  const now = new Date(clock.now()).toISOString();
-  try {
-    for (const owner of membersToDecide(requesters(grants), await issued.since(client))) {
-      for (const request of await requestsOf(client, owner)) {
-        const outcome = await decideAndRemove(client, request, { owner, grants, now });
-        if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
-        await progressed();
-      }
+  return { ...(await decidedUnder(client, { grants, issued, progressed, now: new Date(clock.now()).toISOString() })), faults: grants.faults };
+}
+
+/**
+ * Decides, one request at a time, the requests of each member `grants` and `issued` name, and
+ * calls `progressed` after each is decided and its outcome held, so a pass of many requests reports
+ * its work as it goes and one that stops partway reports only what it finished.
+ *
+ * @param {object} client a forwarder's client
+ * @param {{ grants: object, issued: { since: (client: object) => Promise<object[]> }, progressed: () => Promise<void>, now: string }} pass
+ * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number } }>}
+ */
+export async function decidedUnder(client, { grants, issued, progressed, now }) {
+  const pass = { recorded: 0, acknowledged: 0, refused: 0 };
+  for (const owner of membersToDecide(requesters(grants), await issued.since(client))) {
+    for (const request of await requestsOf(client, owner)) {
+      const outcome = await decideAndRemove(client, request, { owner, grants, now });
+      if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
+      await progressed();
     }
-  } catch (error) {
-    if (!isUnansweredInTime(error)) throw error;
-    return { pass, faults: grants.faults, stoppedShort: true };
   }
-  return { pass, faults: grants.faults };
+  return { pass };
 }
 
 function membersToDecide(fromGrants, fromIssued) {
@@ -165,10 +174,6 @@ async function decideAndRemove(client, request, { owner, grants, now }) {
   if (!(await append(client, record, decision))) return undefined;
   await client.jsm.streams.deleteMessage(REQUESTS, request.seq, false).catch(() => {});
   return decision.outcome;
-}
-
-function isUnansweredInTime(error) {
-  return error instanceof TimeoutError || error?.cause instanceof TimeoutError;
 }
 
 /** The requests in a member's slots, oldest first. */
