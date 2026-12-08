@@ -3,7 +3,7 @@ import path from 'node:path';
 import { MAX_OUTBOX_ENTRIES } from '../forwarder/requests.mjs';
 import { wroteNothing } from '../forwarder/submission.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { makeBoardFolder, temporaryNameFor, writeSynced } from './files.mjs';
+import { makeBoardFolder, placedFromTemporary, temporaryNameFor, writeSynced } from './files.mjs';
 
 export { MAX_OUTBOX_ENTRIES };
 
@@ -61,24 +61,24 @@ export async function readOutbox(outbox, { openFolder = opendir } = {}) {
  */
 export async function writeIntoOutbox({ root, outbox, name, text, member }, { now, openFolder = opendir }) {
   await makeBoardFolder(root, outbox);
-  for (;;) {
-    const temporary = path.join(outbox, temporaryNameFor(name, now()));
-    await writeSynced(temporary, text);
-    const { count } = await countedEntries(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
-    if (count > MAX_OUTBOX_ENTRIES) {
-      await rm(temporary, { force: true });
-      throw wroteNothing(new BoardRefusal(
-        'outbox-full',
-        `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`,
-      ));
-    }
-    try {
+  await placedFromTemporary(
+    async () => {
+      const temporary = path.join(outbox, temporaryNameFor(name, now()));
+      await writeSynced(temporary, text);
+      return temporary;
+    },
+    async (temporary) => {
+      const { count } = await countedEntries(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
+      if (count > MAX_OUTBOX_ENTRIES) {
+        await rm(temporary, { force: true });
+        throw wroteNothing(new BoardRefusal(
+          'outbox-full',
+          `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`,
+        ));
+      }
       await rename(temporary, path.join(outbox, name));
-      return;
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error;
-    }
-  }
+    },
+  );
 }
 
 /** The outbox's entries counted up to `most`, with the names of the requests among them. */

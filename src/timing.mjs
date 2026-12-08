@@ -20,7 +20,7 @@ export const DEFAULT_LEASES = Object.freeze({
 });
 
 /** The shape of a configuration's `leases`: each lease an optional whole number of milliseconds. */
-export const LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, 'milliseconds?'])));
+const LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, 'milliseconds?'])));
 
 const REFUSAL = { code: 'bad-config', what: "the board's leases" };
 
@@ -37,7 +37,18 @@ const REFUSAL = { code: 'bad-config', what: "the board's leases" };
  *   milliseconds above 0
  */
 export function timingOf(settings, clock) {
-  const set = settings === undefined ? {} : shaped(settings, LEASES_SHAPE, REFUSAL);
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...set }) });
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }) });
+}
+
+/**
+ * The one place a set of lease lengths is judged, for a configuration as for `timingOf`.
+ *
+ * @param {Record<string, number> | undefined} settings
+ * @returns {Record<string, number>} the lengths set, as given
+ * @throws {BoardRefusal} `bad-config` for a lease that is unknown or not a whole number of
+ *   milliseconds above 0
+ */
+export function checkedLeases(settings) {
+  return settings === undefined ? {} : shaped(settings, LEASES_SHAPE, REFUSAL);
 }
 

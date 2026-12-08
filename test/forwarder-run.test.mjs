@@ -2,13 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as otherWorkFirst } from 'node:timers/promises';
 import { runForwarding } from '../src/forwarder/run.mjs';
-import { RENEWALS_PER_SPAN } from '../src/forwarder/liveness.mjs';
+import { RENEWALS_PER_LEASE } from '../src/forwarder/liveness.mjs';
 import { leaseUntil, isLive } from '../src/lease.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { virtualClock } from './clock.mjs';
 
 const LEASE_MS = 1000;
-const RENEWAL_MS = LEASE_MS / RENEWALS_PER_SPAN;
+const RENEWAL_MS = LEASE_MS / RENEWALS_PER_LEASE;
 /** The clock and the forwarder lease a run is given. */
 const timingOn = (clock) => timingOf({ forwarder: LEASE_MS }, clock);
 /** A run's options on a clock of its own, with `watch` of 20 ms unless given. */
@@ -107,7 +107,7 @@ test("a forwarder's record lapses at its lease and is renewed four times within 
     return idle;
   };
   await runForwarding(door, { watch: 20, emit: () => {}, signal: stopping.signal, timing });
-  assert.ok(Math.abs(record.renewals - 4 * RENEWALS_PER_SPAN) <= 1, `${record.renewals} renewals in 4 leases`);
+  assert.ok(Math.abs(record.renewals - 4 * RENEWALS_PER_LEASE) <= 1, `${record.renewals} renewals in 4 leases`);
   const renewals = record.renewals;
   clock.advance(10 * LEASE_MS);
   await otherWorkFirst();
@@ -148,6 +148,34 @@ test('a pass that completes renews the record at once where a renewal is due, be
   door.pass = async () => {
     clock.advance(RENEWAL_MS * 2);
     return idle;
+  };
+  await runForwarding(door, { emit: () => {}, timing });
+  assert.equal(record.renewals, 1);
+});
+
+test('passes that always stop short, as on a record that stays held or a server that does not answer, let the record lapse, however many are made', async () => {
+  const clock = virtualClock();
+  const timing = timingOn(clock);
+  const { door, record, live } = leasedDoor(timing);
+  const stopping = new AbortController();
+  let passes = 0;
+  door.pass = async () => {
+    passes += 1;
+    if (passes === 50) stopping.abort();
+    return { ...idle, stoppedShort: true };
+  };
+  await runForwarding(door, { watch: LEASE_MS / 2, emit: () => {}, signal: stopping.signal, timing });
+  assert.deepEqual([record.renewals, live()], [0, false]);
+});
+
+test('a pass that stops short but made progress meanwhile keeps the record live through those steps', async () => {
+  const clock = virtualClock();
+  const timing = timingOn(clock);
+  const { door, record } = leasedDoor(timing);
+  door.pass = async (progressed) => {
+    clock.advance(RENEWAL_MS);
+    await progressed();
+    return { ...idle, stoppedShort: true };
   };
   await runForwarding(door, { emit: () => {}, timing });
   assert.equal(record.renewals, 1);

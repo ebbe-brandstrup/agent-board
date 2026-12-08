@@ -18,27 +18,30 @@ import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
  * Runs the local board's forwarder, the only writer of the board's record.
  *
  * It takes a forwarder record of its own, refusing while another forwarder's is live, keeps it
- * renewed as its passes progress (`runForwarding`), and emits `{ forwarding: <board folder> }`. Each pass looks in the outbox of
- * each member the grants define or a fault in them left out (`requesters`), and no other folder,
- * takes a request only from a regular file the outbox's owner owns (`takeMembersFile`), passes over an outbox that holds more than
- * `MAX_SERVED_OUTBOX_ENTRIES` (`readOutbox`), and decides every request whose outcome the record
- * does not hold in one transaction, recording each post and its delivered fact, read,
- * acknowledgement or refusal (`decideRequest`). A request deferred, or met by a record that is not available, waits in
- * its outbox for a later pass. It looks up the user id of each user the grants name once per run, so
- * a user added to the machine later is found after a restart. Records are keyed by the ids they were
- * given and two forwarders' transactions are serialised by the record, so a forwarder stopped at any
- * point and started again, or two
- * forwarders running at once, decide each request once. A pass that finds the record held by
- * another connection beyond its bound stops there, and the next pass carries on. It removes its
- * record when it stops.
+ * renewed as its passes progress (`runForwarding`), and emits `{ forwarding: <board folder> }`.
+ * Each pass looks in the outbox of each member the grants define or a fault in them left out
+ * (`requesters`), and no other folder, takes a request only from a regular file the outbox's owner
+ * owns (`takeMembersFile`), passes over an outbox that holds more than `MAX_SERVED_OUTBOX_ENTRIES`
+ * (`readOutbox`), and decides every request whose outcome the record does not hold in one
+ * transaction, recording each post and its delivered fact, read, acknowledgement or refusal
+ * (`decideRequest`). A request deferred, or met by a record that is not available, waits in its
+ * outbox for a later pass. It looks up the user id of each user the grants name once per run, so a
+ * user added to the machine later is found after a restart.
+ *
+ * Records are keyed by the ids they were given and two forwarders' transactions are serialised by
+ * the record, so a forwarder stopped at any point and started again, or two forwarders running at
+ * once, decide each request once. A pass that finds the record held by another connection beyond
+ * its bound stops short, which does not renew the record, and the next pass carries on. It removes
+ * its record when it stops.
  *
  * @param {string} root the board folder
  * @param {{ watch?: number, emit: (value: unknown) => void, timing: import('../timing.mjs').Timing,
  *   signal?: AbortSignal, openRecord?: (file: string) => object }} options
  *   `timing` gives the clock and the lengths of the forwarder's lease and of the staleness of a
- *   temporary file; with `watch`, a pass every `watch` milliseconds until `signal` aborts, each pass that did
- *   something emitted as a line; without, one pass. `openRecord` opens the record for writing, and
- *   defaults to the store's own opener; a caller passes another only to observe the store's use.
+ *   temporary file; with `watch`, a pass every `watch` milliseconds until `signal` aborts, each
+ *   pass that did something emitted as a line; without, one pass. `openRecord` opens the record
+ *   for writing, and defaults to the store's own opener; a caller passes another only to observe
+ *   the store's use.
  * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number } } | { stopped: string }>}
  *   without `watch`, what the one pass did; with it, `{ stopped: <board folder> }` once `signal` aborts
  * @throws {BoardRefusal} `forwarder-running` while another forwarder's record is live; and, after the
@@ -99,6 +102,7 @@ async function forwardOnce(folder, run, progressed) {
     await decideRequests(folder, run, judged, pass, progressed);
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
+    return { pass, faults: judged.grants.faults, stoppedShort: true };
   }
   return { pass, faults: judged.grants.faults };
 }

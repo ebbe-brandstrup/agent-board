@@ -53,13 +53,37 @@ export async function clearStaleTemporaries(folders, now, staleAfter) {
  * @param {string} file
  * @param {string} text
  * @param {() => number} now milliseconds since the epoch, which stamps each temporary file
+ * @param {{ beforeRename?: (temporary: string) => Promise<void> }} [options] `beforeRename` runs
+ *   once the temporary is written; a caller passes one only to act as another process would there
  */
-export async function writeAtomically(file, text, now) {
-  for (;;) {
-    const temporary = path.join(path.dirname(file), temporaryNameFor(path.basename(file), now()));
-    await writeSynced(temporary, text);
-    try {
+export async function writeAtomically(file, text, now, { beforeRename = async () => {} } = {}) {
+  await placedFromTemporary(
+    async () => {
+      const temporary = path.join(path.dirname(file), temporaryNameFor(path.basename(file), now()));
+      await writeSynced(temporary, text);
+      return temporary;
+    },
+    async (temporary) => {
+      await beforeRename(temporary);
       await rename(temporary, file);
+    },
+  );
+}
+
+/**
+ * Writes a file in two steps, again where the second finds the first's temporary file gone: a
+ * temporary a command left for longer than the staleness lease is removed as a crashed write's
+ * (`clearStaleTemporaries`), which a write that is merely slow then meets. The write is the same
+ * file under a new temporary name, so doing it twice leaves what doing it once does.
+ *
+ * @param {() => Promise<string>} stage writes a temporary file and resolves to its path
+ * @param {(temporary: string) => Promise<void>} place puts the temporary file in its place
+ */
+export async function placedFromTemporary(stage, place) {
+  for (;;) {
+    const temporary = await stage();
+    try {
+      await place(temporary);
       return;
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;

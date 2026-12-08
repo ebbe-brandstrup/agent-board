@@ -3,7 +3,7 @@ import { isLive as leaseIsLive, leaseUntil } from '../lease.mjs';
 import { shaped } from '../shape.mjs';
 
 /** How many times a kept record is renewed within the length it stays live. */
-export const RENEWALS_PER_SPAN = 4;
+export const RENEWALS_PER_LEASE = 4;
 const RECORD = { holder: 'text', until: 'time' };
 const REFUSAL = { code: 'bad-record', what: "a forwarder's record" };
 

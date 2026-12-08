@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { BoardRefusal } from './refusal.mjs';
-import { kinded, shaped } from './shape.mjs';
-import { LEASES_SHAPE } from './timing.mjs';
+import { kinded } from './shape.mjs';
+import { checkedLeases } from './timing.mjs';
 
 /** The board's settings, which every adapter's configuration takes. */
 const SETTINGS = { wakeInterval: 'milliseconds?', leases: 'object?' };
@@ -71,7 +71,8 @@ const PLATFORMS = {
  * @returns {Readonly<LocalBoard | NatsBoard>}
  * @throws {BoardRefusal} `bad-config` for a `BOARD_CONFIG` naming no file, a file that cannot be
  *   read or is not JSON, an unknown adapter or key, a missing or empty field, or a `folder` that is
- *   not an absolute path, a lease that is unknown or not a whole number of milliseconds above 0, a `wakeInterval` that is not a whole number of milliseconds above 0, a NATS
+ *   not an absolute path, a `wakeInterval` or a lease that is not a whole number of milliseconds above
+ *   0, a lease that is unknown, a NATS
  *   `issuer` that is not an account's public key, a NATS `server` that is not reached encrypted or not
  *   on this machine, or a `ca` with a WebSocket server
  */
@@ -84,7 +85,7 @@ export function readConfig({ env, platform, readFile, homedir }) {
   return Object.freeze({
     ...board,
     wakeInterval: configured.wakeInterval ?? DEFAULT_WAKE_INTERVAL_MS,
-    ...(leases === undefined ? {} : { leases: Object.freeze(shaped(leases, LEASES_SHAPE, REFUSAL)) }),
+    ...(leases === undefined ? {} : { leases: Object.freeze(checkedLeases(leases)) }),
   });
 }
 

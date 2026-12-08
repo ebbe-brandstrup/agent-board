@@ -53,7 +53,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
       await putRecord();
     },
     open: async () => {},
-    pass: (progressed) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, progressed }, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 } }),
+    pass: (progressed) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, progressed }, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 }, stoppedShort: true }),
     renew: putRecord,
     outlives: (error) => isUnansweredInTime(error) || isConnectionLost(error),
     release: async () => {
@@ -115,6 +115,7 @@ async function forwardOnce(client, { grantsFolder, issued, progressed }, clock) 
     }
   } catch (error) {
     if (!isUnansweredInTime(error)) throw error;
+    return { pass, faults: grants.faults, stoppedShort: true };
   }
   return { pass, faults: grants.faults };
 }

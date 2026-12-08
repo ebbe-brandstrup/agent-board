@@ -12,6 +12,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { framed } from '../src/receiver/frame.mjs';
 import { commandPath } from './commands.mjs';
 import { virtualClock } from './clock.mjs';
+import { timingOf } from '../src/timing.mjs';
 
 const board = commandPath('board');
 const scratch = mkdtempSync(path.join(tmpdir(), 'board-command-'));
@@ -148,4 +149,12 @@ test('an error that is not a refusal is printed as one board-failed value with e
   const { status, value } = runBoardWith({ BOARD_CONFIG: config }, 'heartbeat', '--as', 'run/critic');
   assert.deepEqual([status, value?.refused], [1, 'board-failed']);
   assert.match(value.why, /a-file/);
+});
+
+test("a heartbeat without --ttl keeps its member present for the board's presence lease, and with --ttl for that time", async () => {
+  const asked = [];
+  const io = { board: async () => ({ port: { heartbeat: async (as, ttl) => { asked.push([String(as), ttl]); return { until: 'later' }; } }, timing: timingOf({ presence: 4321 }, virtualClock()) }) };
+  await runCommand(['heartbeat', '--as', 'run/critic'], io);
+  await runCommand(['heartbeat', '--as', 'run/critic', '--ttl', '99'], io);
+  assert.deepEqual(asked, [['run/critic', 4321], ['run/critic', 99]]);
 });
