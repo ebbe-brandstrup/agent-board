@@ -110,7 +110,7 @@ test("each new message's span is sent once, in order, and a send that fails is s
   assert.deepEqual(again.outcome, { pass: { recorded: 0, sent: 3 } });
   const spanIds = bodies.flatMap((body) => body.resourceSpans[0].scopeSpans[0].spans.map(({ attributes }) => attributes.find(({ key }) => key === 'board.message.id').value.stringValue));
   assert.deepEqual(spanIds, records.map(({ id }) => id.toString()));
-  assert.equal(openView(failed.file).unsent(10).length, 0);
+  assert.equal((await openView(failed.file)).unsent(10).length, 0);
 });
 
 test('a recorder given a trace receiver after passes without one sends the spans of every message it recorded before', async () => {

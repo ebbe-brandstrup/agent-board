@@ -6,6 +6,7 @@ import { loadSqlite } from '../src/local/sqlite.mjs';
 import { openView } from '../src/recorder/view.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { scratchFolders } from './scratch.mjs';
+import { virtualClock } from './clock.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 const newScratch = scratchFolders('board-view-');
@@ -20,9 +21,9 @@ const delivered = { message: M1, kind: 'delivered', by: 'run/builder', at: '2026
 
 test('rows applied with a position read back, and the position with them', async () => {
   const file = await newViewFile();
-  const view = openView(file);
+  const view = await openView(file);
   assert.equal(view.position(), undefined);
-  view.apply({ messages: [first, reply], facts: [delivered] }, '{"a":2}');
+  await view.apply({ messages: [first, reply], facts: [delivered] }, '{"a":2}');
   view.close();
   const reader = new DatabaseSync(file, { readOnly: true });
   assert.deepEqual(reader.prepare('SELECT id, thread, sender, recipient, reply_to, verified_by, at, text FROM messages ORDER BY at').all().map((row) => ({ ...row })), [
@@ -31,45 +32,45 @@ test('rows applied with a position read back, and the position with them', async
   ]);
   assert.deepEqual(reader.prepare('SELECT message, kind, member, at FROM facts').all().map((row) => ({ ...row })), [{ message: M1, kind: 'delivered', member: 'run/builder', at: delivered.at }]);
   reader.close();
-  assert.equal(openView(file).position(), '{"a":2}');
+  assert.equal((await openView(file)).position(), '{"a":2}');
 });
 
 test('a row applied again changes nothing, and counts as nothing new', async () => {
-  const view = openView(await newViewFile());
-  assert.equal(view.apply({ messages: [first], facts: [delivered] }, '{}'), 2);
-  assert.equal(view.apply({ messages: [{ ...first, text: 'another text' }], facts: [delivered] }, '{}'), 0);
+  const view = await openView(await newViewFile());
+  assert.equal(await view.apply({ messages: [first], facts: [delivered] }, '{}'), 2);
+  assert.equal(await view.apply({ messages: [{ ...first, text: 'another text' }], facts: [delivered] }, '{}'), 0);
   assert.deepEqual(view.newestOfEachSender(), [M1]);
   view.close();
 });
 
 test("each sender's newest message, newest first, and with no message the newest fact's message", async () => {
-  const view = openView(await newViewFile());
+  const view = await openView(await newViewFile());
   assert.deepEqual(view.newestOfEachSender(), []);
-  view.apply({ messages: [], facts: [delivered] }, '{}');
+  await view.apply({ messages: [], facts: [delivered] }, '{}');
   assert.deepEqual(view.newestOfEachSender(), [M1]);
   const M3 = '01JDQ0000000000000000000M3';
   const fromCritic = { ...message(M3, '2026-11-27T10:00:30.000Z'), sender: 'run/critic', recipient: 'run/builder' };
-  view.apply({ messages: [reply, first, fromCritic], facts: [] }, '{}');
+  await view.apply({ messages: [reply, first, fromCritic], facts: [] }, '{}');
   assert.deepEqual(view.newestOfEachSender(), [M2, M3]);
   view.close();
 });
 
 test('a view queues each new message for its span until it is sent', async () => {
-  const view = openView(await newViewFile());
-  view.apply({ messages: [first, reply], facts: [] }, '{}');
-  view.apply({ messages: [first], facts: [] }, '{}');
+  const view = await openView(await newViewFile());
+  await view.apply({ messages: [first, reply], facts: [] }, '{}');
+  await view.apply({ messages: [first], facts: [] }, '{}');
   assert.deepEqual(view.unsent(10).map(({ id }) => id), [M1, M2]);
   assert.deepEqual(view.unsent(1).map(({ id }) => id), [M1]);
-  view.sent([M1]);
+  await view.sent([M1]);
   assert.deepEqual(view.unsent(10), [reply]);
   view.close();
 });
 
 test('a message given again after its span was sent is not queued again', async () => {
-  const view = openView(await newViewFile());
-  view.apply({ messages: [first], facts: [] }, '{}');
-  view.sent([M1]);
-  view.apply({ messages: [first], facts: [] }, '{}');
+  const view = await openView(await newViewFile());
+  await view.apply({ messages: [first], facts: [] }, '{}');
+  await view.sent([M1]);
+  await view.apply({ messages: [first], facts: [] }, '{}');
   assert.deepEqual(view.unsent(10), []);
   view.close();
 });
@@ -79,11 +80,32 @@ test('a file that is not a view is refused as bad-view, and left as it was', asy
   const database = new DatabaseSync(other);
   database.exec('CREATE TABLE notes (text TEXT)');
   database.close();
-  assert.throws(() => openView(other), refusedAs('bad-view'));
+  await assert.rejects(openView(other), refusedAs('bad-view'));
   const reader = new DatabaseSync(other, { readOnly: true });
   assert.deepEqual(reader.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(({ name }) => name), ['notes']);
   reader.close();
   const text = await newViewFile();
   await writeFile(text, 'not a database at all, but long enough to be read as one by sqlite\n'.repeat(20));
-  assert.throws(() => openView(text), refusedAs('bad-view'));
+  await assert.rejects(openView(text), refusedAs('bad-view'));
+});
+
+test('a write to the view waits however long another connection holds it, on the clock, and goes through once it lets go', async () => {
+  const file = await newViewFile();
+  const clock = virtualClock();
+  const view = await openView(file, { clock });
+  const holder = new DatabaseSync(file);
+  holder.exec('BEGIN IMMEDIATE');
+  const release = clock.now() + 60_000;
+  const watching = { ...clock, sleep: async (ms, options) => { await clock.sleep(ms, options); if (clock.now() >= release && holder.isTransaction) holder.exec('ROLLBACK'); } };
+  const waiting = await openView(file, { clock: watching });
+  try {
+    assert.equal(await waiting.apply({ messages: [first], facts: [] }, '{}'), 1);
+  } finally {
+    if (holder.isTransaction) holder.exec('ROLLBACK');
+    holder.close();
+  }
+  assert.ok(clock.now() >= release);
+  assert.deepEqual(view.newestOfEachSender(), [M1]);
+  view.close();
+  waiting.close();
 });

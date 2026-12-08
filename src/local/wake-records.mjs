@@ -1,22 +1,13 @@
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { whileBusy } from '../busy.mjs';
+import { systemClock } from '../system-clock.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { EMPTY_WAKE_RECORD, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
 import { makeBoardFolder } from './files.mjs';
 import { loadSqlite } from './sqlite.mjs';
 
 const { DatabaseSync } = await loadSqlite();
-
-/**
- * How long, on the clock, an operation goes on trying for a file another of the member's processes
- * is writing, trying again every `BUSY_RETRY_MS` and letting other work run in between. A writer
- * holds the file for one statement on one small row, so the bound only has to outlast a writer the
- * machine's load keeps waiting. `node:sqlite`'s own busy wait is not used: it holds the event loop,
- * and on a loaded machine it waits several times its bound.
- */
-const BUSY_BOUND_MS = 30_000;
-const BUSY_RETRY_MS = 5;
 
 /**
  * The write-ahead log lets a writer commit while another of the member's processes is part way
@@ -48,19 +39,23 @@ const NOT_A_DATABASE = 26;
  *
  * Every operation refuses `bad-record` for a file that is not such a database, and for a record whose
  * text the board did not write. One that finds the file held by another of the member's processes
- * for longer than `BUSY_BOUND_MS`, as by a writer stopped part way through its statement, refuses
- * `no-board`, naming the record and what holds it, as an unavailable board record is refused.
+ * waits for it, however long, on the clock and letting other work run between its tries
+ * (`whileBusy`): a writer holds the file for one statement on one small row, and one stopped part
+ * way through its statement holds the member's other receivers until it goes on. `node:sqlite`'s own
+ * busy wait is not used: it holds the event loop. Only the `signal` of a caller ends the wait.
  */
 
 /**
  * @param {string} file the member's wake record file
- * @param {{ busyBound?: number }} [options] how long to wait for another process holding the file
+ * @param {{ clock?: import('../system-clock.mjs').Clock, signal?: AbortSignal }} [options] the clock the
+ *   wait for another process holding the file is made on, the machine's where none is given, and the
+ *   signal that ends it
  * @returns {Promise<{ record: import('../wake-record.mjs').WakeRecord, version: number }>} the record,
  *   and its version, -1 where none was ever committed
  */
-export async function readWakeRecord(file, { busyBound = BUSY_BOUND_MS } = {}) {
+export async function readWakeRecord(file, { clock = systemClock, signal } = {}) {
   if (!existsSync(file)) return { record: EMPTY_WAKE_RECORD, version: -1 };
-  const row = await withDatabase(file, busyBound, (database) => tableRow(database));
+  const row = await withDatabase(file, { clock, signal }, (database) => tableRow(database));
   return row === undefined ? { record: EMPTY_WAKE_RECORD, version: -1 } : { record: parseWakeRecord(row.record), version: Number(row.version) };
 }
 
@@ -70,14 +65,14 @@ export async function readWakeRecord(file, { busyBound = BUSY_BOUND_MS } = {}) {
  * @param {{ root: string, file: string }} where the board folder, and the member's wake record file in it
  * @param {number} version the version the record was changed from, -1 for none
  * @param {import('../wake-record.mjs').WakeRecord} record
- * @param {{ busyBound?: number }} [options] how long to wait for another process holding the file
+ * @param {{ clock?: import('../system-clock.mjs').Clock, signal?: AbortSignal }} [options] as for `readWakeRecord`
  * @returns {Promise<boolean>} true once committed; false, writing nothing, where the record is no
  *   longer at `version`
  */
-export async function commitWakeRecord({ root, file }, version, record, { busyBound = BUSY_BOUND_MS } = {}) {
+export async function commitWakeRecord({ root, file }, version, record, { clock = systemClock, signal } = {}) {
   await makeBoardFolder(root, path.dirname(file));
   const text = serialiseWakeRecord(record);
-  return withDatabase(file, busyBound, (database) => {
+  return withDatabase(file, { clock, signal }, (database) => {
     const { changes } = version === -1
       ? database.prepare('INSERT INTO wake_record (only, version, record) VALUES (1, 0, ?) ON CONFLICT DO NOTHING').run(text)
       : database.prepare('UPDATE wake_record SET version = version + 1, record = ? WHERE only = 1 AND version = ?').run(text, version);
@@ -91,22 +86,12 @@ function tableRow(database) {
 
 /**
  * @returns {Promise<T>} what `work` gives with the database open; tried again while another process
- *   holds the file, up to `busyBound` milliseconds
- * @throws {BoardRefusal} `bad-record` where the file is not a database; `no-board`, as for the
- *   board's own record, where another process holds it past `busyBound`
+ *   holds the file
+ * @throws {BoardRefusal} `bad-record` where the file is not a database
  * @template T
  */
-async function withDatabase(file, busyBound, work) {
-  const giveUpAt = Date.now() + busyBound;
-  for (;;) {
-    try {
-      return onceOpen(file, work);
-    } catch (error) {
-      if (!isBusy(error)) throw error;
-      if (Date.now() >= giveUpAt) throw new BoardRefusal('no-board', `the member's wake record ${file} is held by another of the member's processes, for longer than ${busyBound} ms`);
-    }
-    await sleep(BUSY_RETRY_MS);
-  }
+function withDatabase(file, { clock, signal }, work) {
+  return whileBusy(() => onceOpen(file, work), { clock, signal, isBusy });
 }
 
 /**

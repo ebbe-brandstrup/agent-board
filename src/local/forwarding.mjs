@@ -23,16 +23,18 @@ import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
  * (`requesters`), and no other folder, takes a request only from a regular file the outbox's owner
  * owns (`takeMembersFile`), passes over an outbox that holds more than `MAX_SERVED_OUTBOX_ENTRIES`
  * (`readOutbox`), and decides every request whose outcome the record does not hold in one
- * transaction, recording each post and its delivered fact, read, acknowledgement or refusal
+ * transaction, waiting for the record while another connection holds it, however long, until
+ * `signal` aborts, recording each post and its delivered fact, read, acknowledgement or refusal
  * (`decideRequest`). A request deferred, or met by a record that is not available, waits in its
  * outbox for a later pass. It looks up the user id of each user the grants name once per run, so a
  * user added to the machine later is found after a restart.
  *
  * Records are keyed by the ids they were given and two forwarders' transactions are serialised by
  * the record, so a forwarder stopped at any point and started again, or two forwarders running at
- * once, decide each request once. A pass that finds the record held by another connection beyond
- * its bound stops short, which does not renew the record, and the next pass carries on. It removes
- * its record when it stops.
+ * once, decide each request once. A pass whose reads find the record held by another connection stops
+ * short, which does not renew the record, and the next pass carries on; a decision waits for the
+ * record to be free, which renews nothing either, so a forwarder held that way lets its lease lapse.
+ * It removes its record when it stops.
  *
  * @param {string} root the board folder
  * @param {{ watch?: number, emit: (value: unknown) => void, timing: import('../timing.mjs').Timing,
@@ -61,7 +63,7 @@ export async function runForwarder(root, { watch, emit, timing, signal, openReco
     },
     open: async () => {
       await clearStaleTemporaries([folder.root, folder.forwarders], clock.now(), leases.staleWrite);
-      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, clock);
+      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { clock, signal });
     },
     pass: (progressed) => forwardOnce(folder, run, progressed),
     renew: () => renewForwarderRecord(folder.forwarders, recordNow(), clock.now),
@@ -80,14 +82,14 @@ async function makeForwarderFolders(folder) {
  * holds it. It is opened before the forwarder says it is forwarding, so a forwarder that has said so
  * has nothing left to commit before its first request.
  */
-async function recordOnceAvailable(folder, watch, openRecord, clock) {
+async function recordOnceAvailable(folder, watch, openRecord, { clock, signal }) {
   for (;;) {
     try {
-      return openRecord(folder.record);
+      return openRecord(folder.record, { clock, signal });
     } catch (error) {
       if (!(error instanceof RecordUnavailable)) throw error;
     }
-    await clock.sleep(Math.max(watch, 20));
+    await clock.sleep(Math.max(watch, 20), { signal });
   }
 }
 

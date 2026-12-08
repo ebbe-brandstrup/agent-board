@@ -39,7 +39,8 @@ import { leaseSlice } from './liveness.mjs';
  *   `timing` gives the clock and the length of the forwarder's lease
  * @returns {Promise<{ pass: object } | { stopped: string }>} without `watch`, what the one pass did;
  *   with it, `{ stopped: <where> }` once `signal` aborts
- * @throws the refusal `take()` throws; and a renewal's failure the forwarder does not outlive
+ * @throws the refusal `take()` throws; and a renewal's failure the forwarder does not outlive. The
+ *   abort of `signal` ending a wait inside `open()` or a pass is a stop, not a failure.
  */
 export async function runForwarding(door, { watch, emit, signal, timing }) {
   try {
@@ -64,6 +65,9 @@ async function forwardWhileHeld(door, { watch, emit, signal, timing }) {
       if (didSomething(line)) emit(line);
       if (!(await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: !stoppedShort }))) return { stopped: door.where };
     }
+  } catch (error) {
+    if (signal?.aborted && error?.name === 'AbortError') return { stopped: door.where };
+    throw error;
   } finally {
     await door.release();
   }

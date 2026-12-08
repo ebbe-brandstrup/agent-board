@@ -29,16 +29,18 @@ const SPANS_PER_SEND = 100;
  * @param {number} [input.watch]
  * @param {(line: object) => void} input.emit
  * @param {AbortSignal} [input.signal]
+ * @param {import('../system-clock.mjs').Clock} [input.clock] the clock the view's waits for another
+ *   connection holding it are made on, the machine's where none is given
  * @returns {Promise<{ pass: { recorded: number, sent: number } } | { stopped: string }>}
  * @throws {BoardRefusal} `may-post` where the board takes a post from the member; `bad-view` for a
  *   file that is not a view, or another board's view; and
  *   every refusal of a pass but `no-board` while watching
  */
-export async function recordBoard({ port, member, file, where, send, watch, emit, signal }) {
+export async function recordBoard({ port, member, file, where, send, watch, emit, signal, clock }) {
   if (await port.mayPost(member)) {
     throw new BoardRefusal('may-post', `${member} may post on the board, and a recorder posts nothing; give it a grants entry that only reads`);
   }
-  const view = openView(file);
+  const view = await openView(file, { clock, signal });
   try {
     await refuseUnlessTheBoardsView({ port, member, view, file });
     emit({ recording: where, view: file });
@@ -48,6 +50,9 @@ export async function recordBoard({ port, member, file, where, send, watch, emit
       if (line !== undefined && (line.pass.recorded > 0 || line.pass.sent > 0)) emit(line);
       if (!(await sleptUnlessStopped(watch, signal))) return { stopped: where };
     }
+  } catch (error) {
+    if (signal?.aborted && error?.name === 'AbortError') return { stopped: where };
+    throw error;
   } finally {
     view.close();
   }
@@ -101,7 +106,7 @@ async function recordedFromBoard(port, member, view) {
   for (;;) {
     const { records, position } = await recordsAfter(port, member, view);
     if (records.length === 0) return recorded;
-    recorded += view.apply(rowsOf(records), position);
+    recorded += await view.apply(rowsOf(records), position);
   }
 }
 
@@ -124,7 +129,7 @@ async function sendQueuedSpans(view, send, emit) {
       emit({ spans: { failed: error.message } });
       return sent;
     }
-    view.sent(rows.map(({ id }) => id));
+    await view.sent(rows.map(({ id }) => id));
     sent += rows.length;
   }
   return sent;

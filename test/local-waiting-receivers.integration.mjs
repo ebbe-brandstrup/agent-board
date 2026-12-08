@@ -5,12 +5,12 @@ import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
-import { RECORD_WAIT_MS } from '../src/local/record-reads.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { openLocalBoard } from '../src/local/adapter.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { systemTiming } from './clock.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { SessionId } from '../src/session-id.mjs';
 
@@ -44,7 +44,7 @@ test('receivers waiting on a member with thousands of handed, unread messages do
   const folder = boardFolder(board.folder);
   const critic = MemberId.parse(MEMBERS.critic);
   const ids = await recordPostsTo(folder.record, critic, HANDED_UNREAD);
-  await openLocalBoard(board.folder).commitWake(critic, { session: SessionId.parse(SESSION), ids: ids.map(String), at: Date.now() });
+  await openLocalBoard(board.folder, systemTiming).commitWake(critic, { session: SessionId.parse(SESSION), ids: ids.map(String), at: Date.now() });
 
   const waiters = Array.from({ length: WAITING_RECEIVERS }, () => spawn(process.execPath, ['--input-type=module', '-e', WAITER, board.folder, MEMBERS.critic, SESSION], { stdio: ['ignore', 'ignore', 'inherit'] }));
   waitersFirst = () => Promise.all(waiters.map((waiter) => {
@@ -56,13 +56,10 @@ test('receivers waiting on a member with thousands of handed, unread messages do
 
   const probes = [];
   for (let n = 0; n < PROBES; n += 1) {
-    const started = Date.now();
     const { status, value } = await board.run(['post', '--from', MEMBERS.orchestrator, '--to', MEMBERS.builder, `probe ${n}`]);
-    probes.push({ status, refused: value.refused, ms: Date.now() - started });
+    probes.push({ status, refused: value.refused, delivered: typeof value.thread === 'string', queued: value.queued });
   }
-  const median = probes.map(({ ms }) => ms).sort((a, b) => a - b)[Math.floor(PROBES / 2)];
-  assert.deepEqual(probes.filter(({ status }) => status !== 0), [], JSON.stringify(probes));
-  assert.ok(median < RECORD_WAIT_MS / 2, `median ${median} ms: ${JSON.stringify(probes)}`);
+  assert.deepEqual(probes.filter(({ status, delivered }) => status !== 0 || !delivered), [], JSON.stringify(probes));
 });
 
 /** Records posts from the builder to `member`, each with its delivered fact, in one decision, and returns their ids. */

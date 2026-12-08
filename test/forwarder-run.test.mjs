@@ -220,3 +220,23 @@ test('a run refused its record lets the store go and takes no pass', async () =>
   await assert.rejects(runForwarding(door, optionsOf()), running);
   assert.deepEqual(asked, ['take', 'close']);
 });
+
+test('a pass waiting on the store ends with the abort of the stop signal, and the run stops cleanly, letting its record go', async () => {
+  const { door, asked } = doorOf();
+  const stopping = new AbortController();
+  door.pass = async () => {
+    stopping.abort();
+    throw stopping.signal.reason;
+  };
+  const lines = [];
+  const ended = await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
+  assert.deepEqual([lines, ended], [[{ forwarding: 'the-board' }], { stopped: 'the-board' }]);
+  assert.deepEqual(asked.filter((step) => step !== 'renew'), ['take', 'open', 'release', 'close']);
+});
+
+test('an abort of something other than the stop signal is a failure of the run', async () => {
+  const { door } = doorOf();
+  const abort = new DOMException('not ours', 'AbortError');
+  door.pass = async () => { throw abort; };
+  await assert.rejects(runForwarding(door, optionsOf({ signal: new AbortController().signal })), (error) => error === abort);
+});

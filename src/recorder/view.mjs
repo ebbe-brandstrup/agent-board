@@ -1,4 +1,6 @@
+import { whileBusy } from '../busy.mjs';
 import { loadSqlite } from '../local/sqlite.mjs';
+import { systemClock } from '../system-clock.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 
 const { DatabaseSync } = await loadSqlite();
@@ -25,8 +27,8 @@ const SCHEMA = `
   CREATE TABLE unsent_spans (seq INTEGER PRIMARY KEY, message TEXT NOT NULL UNIQUE);
 `;
 
-/** How long a write waits for a reader's checkpoint or another writer before it is refused. */
-const BUSY_MS = 5000;
+/** SQLite's primary result codes for a file another connection holds. */
+const BUSY_CODES = new Set([5, 6]);
 
 /**
  * The recorder's SQLite view: one row per message and per fact it was given, and where on the board
@@ -41,13 +43,20 @@ const BUSY_MS = 5000;
  * `newestOfEachSender` gives the id of each sender's newest message, newest first, or, in a view
  * holding facts and no message, the message of its newest fact.
  *
+ * Its writes wait for another connection holding the view, however long, on `clock` and letting other
+ * work run between tries (`whileBusy`); `node:sqlite`'s own busy wait, which holds the event loop,
+ * is not used. Only `signal` ends the wait, with its abort.
+ *
  * @param {string} file where the view is, made where there is no file
- * @returns {{ file: string, position: () => string | undefined, apply: Function, newestOfEachSender: () => string[],
- *   unsent: (most: number) => import('./rows.mjs').MessageRow[], sent: (ids: string[]) => void, close: () => void }}
+ * @param {{ clock?: import('../system-clock.mjs').Clock, signal?: AbortSignal }} [options] the clock the
+ *   waits are made on, the machine's where none is given, and the signal that ends them
+ * @returns {Promise<{ file: string, position: () => string | undefined, apply: (rows: object, position: string) => Promise<number>, newestOfEachSender: () => string[],
+ *   unsent: (most: number) => import('./rows.mjs').MessageRow[], sent: (ids: string[]) => Promise<void>, close: () => void }>}
  * @throws {BoardRefusal} `bad-view` for a file that is not a recorder's view, which it leaves as it is
  */
-export function openView(file) {
-  const database = openedAsView(file);
+export async function openView(file, { clock = systemClock, signal } = {}) {
+  const writing = (work) => whileBusy(work, { clock, signal, isBusy: isBusyError });
+  const database = await writing(() => openedAsView(file));
   const statements = {
     position: database.prepare('SELECT position FROM position'),
     setPosition: database.prepare('INSERT INTO position (only, position) VALUES (1, ?) ON CONFLICT (only) DO UPDATE SET position = excluded.position'),
@@ -67,9 +76,9 @@ export function openView(file) {
      *
      * @param {{ messages: import('./rows.mjs').MessageRow[], facts: import('./rows.mjs').FactRow[] }} rows
      * @param {string} position
-     * @returns {number} how many of the rows were new to the view
+     * @returns {Promise<number>} how many of the rows were new to the view
      */
-    apply: ({ messages, facts }, position) => inTransaction(database, () => {
+    apply: ({ messages, facts }, position) => writing(() => inTransaction(database, () => {
       let added = 0;
       for (const row of messages) {
         const { changes } = statements.message.run(row.id, row.thread, row.sender, row.recipient, row.replyTo, row.verifiedBy, row.at, row.text);
@@ -79,16 +88,16 @@ export function openView(file) {
       for (const { message, kind, by, at } of facts) added += statements.fact.run(message, kind, by, at).changes;
       statements.setPosition.run(position);
       return added;
-    }),
+    })),
     newestOfEachSender: () => {
       const ids = statements.newestOfEachSender.all().map(({ id }) => id);
       const fact = statements.newestFact.get()?.message;
       return ids.length > 0 || fact === undefined ? ids : [fact];
     },
     unsent: (most) => statements.unsent.all(most).map(messageRow),
-    sent: (ids) => inTransaction(database, () => {
+    sent: (ids) => writing(() => inTransaction(database, () => {
       for (const id of ids) statements.sent.run(id);
-    }),
+    })),
     close: () => database.close(),
   };
 }
@@ -97,7 +106,7 @@ export function openView(file) {
 function openedAsView(file) {
   let database;
   try {
-    database = new DatabaseSync(file, { timeout: BUSY_MS });
+    database = new DatabaseSync(file, { timeout: 0 });
     const { application_id: id } = database.prepare('PRAGMA application_id').get();
     if (id === VIEW_APPLICATION_ID) return withPragmas(database);
     const tables = database.prepare('SELECT count(*) AS count FROM sqlite_master').get().count;
@@ -107,9 +116,13 @@ function openedAsView(file) {
     return database;
   } catch (error) {
     database?.close();
-    if (error instanceof BoardRefusal) throw error;
+    if (error instanceof BoardRefusal || isBusyError(error)) throw error;
     throw notAView(file, error.message);
   }
+}
+
+function isBusyError(error) {
+  return error?.code === 'ERR_SQLITE_ERROR' && BUSY_CODES.has(error.errcode & 0xff);
 }
 
 function withPragmas(database) {

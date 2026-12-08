@@ -2,13 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { WRITER_BUSY_BOUND_MS, openRecordForReading, openRecordForWriting, RecordUnavailable } from '../src/local/record-store.mjs';
+import { openRecordForReading, openRecordForWriting } from '../src/local/record-store.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { scratchFolders } from './scratch.mjs';
+import { virtualClock } from './clock.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const [P1, P2, P3] = ['01JDQ0000000000000000000P1', '01JDQ0000000000000000000P2', '01JDQ0000000000000000000P3'].map((text) => BoardId.parse(text));
@@ -112,18 +113,33 @@ test('a reader reads the record from a folder and a file it cannot write', async
   }
 });
 
-test('a decision waits a short bound while another connection holds the record, gives up as unavailable, and decides once it is let go', async () => {
+const ONE_MINUTE = 60_000;
+
+/** A virtual clock that calls `after` once each time it has slept. */
+function clockWatching(after) {
+  const clock = virtualClock();
+  return { ...clock, sleep: async (ms, options) => { await clock.sleep(ms, options); after(clock); } };
+}
+
+test('a decision waits for a record another connection holds however long, letting other work run, and is recorded once it is let go', async () => {
   const file = await newRecordFile();
-  const record = openRecordForWriting(file);
   const { DatabaseSync } = await loadSqlite();
   const holder = new DatabaseSync(file);
+  const start = Date.parse('2026-12-08T10:00:00.000Z');
+  const clock = clockWatching((moved) => { if (moved.now() >= start + ONE_MINUTE && holder.isTransaction) holder.exec('COMMIT'); });
+  const record = openRecordForWriting(file, { clock });
   holder.exec('BEGIN EXCLUSIVE');
-  const started = Date.now();
-  await assert.rejects(record.decide(() => recorded(post(P1, 'held', 0), fact('delivered', P1, 0))), (error) => error instanceof RecordUnavailable);
-  assert.ok(Date.now() - started >= WRITER_BUSY_BOUND_MS - 20, `${Date.now() - started} ms`);
-  holder.exec('COMMIT');
-  holder.close();
-  await record.decide(() => recorded(post(P1, 'let go', 0), fact('delivered', P1, 0)));
+  let ticks = 0;
+  const ticking = setInterval(() => (ticks += 1), 1);
+  try {
+    await record.decide(() => recorded(post(P1, 'let go', 0), fact('delivered', P1, 0)));
+  } finally {
+    clearInterval(ticking);
+    if (holder.isTransaction) holder.exec('ROLLBACK');
+    holder.close();
+  }
+  assert.ok(ticks > 0, 'nothing else ran while the decision waited');
+  assert.ok(clock.now() >= start + ONE_MINUTE);
   assert.equal(record.view(P1).post.text, 'let go');
   record.close();
 });
@@ -140,25 +156,23 @@ test("a pass's decisions are recorded together: where one of them fails, none of
   record.close();
 });
 
-test('a decision waiting for a record another connection holds lets other work run, and gives up as unavailable within its bound on the clock', async () => {
+test('a decision waiting for a record another connection holds ends, recording nothing, once its forwarder is asked to stop', async () => {
   const file = await newRecordFile();
-  const record = openRecordForWriting(file);
+  const stop = new AbortController();
+  let sleeps = 0;
+  const clock = clockWatching(() => { sleeps += 1; if (sleeps === 100) stop.abort(); });
+  const record = openRecordForWriting(file, { clock, signal: stop.signal });
   const { DatabaseSync } = await loadSqlite();
   const holder = new DatabaseSync(file);
   holder.exec('BEGIN EXCLUSIVE');
-  let ticks = 0;
-  const ticking = setInterval(() => (ticks += 1), 1);
-  const started = Date.now();
   try {
-    await assert.rejects(record.decide(() => recorded(post(P1, 'held', 0), fact('delivered', P1, 0))), (error) => error instanceof RecordUnavailable);
+    await assert.rejects(record.decide(() => recorded(post(P1, 'never', 0), fact('delivered', P1, 0))), (error) => error.name === 'AbortError');
   } finally {
-    clearInterval(ticking);
     holder.exec('ROLLBACK');
     holder.close();
   }
-  const waited = Date.now() - started;
-  assert.ok(ticks > 0, 'nothing else ran while the decision waited');
-  assert.ok(waited >= WRITER_BUSY_BOUND_MS && waited < WRITER_BUSY_BOUND_MS + 250, `${waited} ms`);
+  assert.equal(record.view(P1).post, undefined);
+  assert.equal(record.postsFrom(builder).length, 0);
   record.close();
 });
 

@@ -4,14 +4,15 @@ import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { commitWakeRecord, readWakeRecord } from '../src/local/wake-records.mjs';
 import { SessionId } from '../src/session-id.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
 import { EMPTY_WAKE_RECORD, lastWakeOf, serialiseWakeRecord, withWake } from '../src/wake-record.mjs';
 import { scratchFolders } from './scratch.mjs';
+import { virtualClock } from './clock.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 
 const newFolder = scratchFolders('wake-records-');
+const ONE_MINUTE = 60_000;
 const session = SessionId.parse('the-session');
 const wokenAt = (at) => withWake(EMPTY_WAKE_RECORD, { session, ids: [], at }, new Set());
 
@@ -60,17 +61,39 @@ test("a commit waits for another of the member's processes that holds the record
   assert.equal(lastWakeOf((await readWakeRecord(where.file)).record), 2);
 });
 
-test("a commit held longer than its bound by another of the member's processes is refused as no-board, naming the record and what holds it", async () => {
+test("a commit waits however long another of the member's processes holds the record, on the clock, and goes through once it lets go", async () => {
   const root = await newFolder();
   const where = { root, file: path.join(root, 'state', 'wakes.sqlite') };
   assert.equal(await commitWakeRecord(where, -1, wokenAt(1)), true);
   const held = writeLockHeld(where.file);
+  const clock = virtualClock();
+  const release = clock.now() + ONE_MINUTE;
+  let released = false;
+  const watching = { ...clock, sleep: async (ms, options) => { await clock.sleep(ms, options); if (!released && clock.now() >= release) { released = true; held.release(); } } };
   try {
-    await assert.rejects(commitWakeRecord(where, 0, wokenAt(2), { busyBound: 200 }), (error) => error instanceof BoardRefusal && error.code === 'no-board'
-      && error.message.includes(where.file) && error.message.includes("another of the member's processes"));
+    assert.equal(await commitWakeRecord(where, 0, wokenAt(2), { clock: watching }), true);
+  } finally {
+    if (!released) held.release();
+  }
+  assert.ok(clock.now() >= release);
+  assert.equal(lastWakeOf((await readWakeRecord(where.file)).record), 2);
+});
+
+test("a commit's wait for another of the member's processes ends with the abort of its signal, committing nothing", async () => {
+  const root = await newFolder();
+  const where = { root, file: path.join(root, 'state', 'wakes.sqlite') };
+  assert.equal(await commitWakeRecord(where, -1, wokenAt(1)), true);
+  const held = writeLockHeld(where.file);
+  const stop = new AbortController();
+  const clock = virtualClock();
+  let sleeps = 0;
+  const watching = { ...clock, sleep: async (ms, options) => { await clock.sleep(ms, options); sleeps += 1; if (sleeps === 50) stop.abort(); } };
+  try {
+    await assert.rejects(commitWakeRecord(where, 0, wokenAt(2), { clock: watching, signal: stop.signal }), (error) => error.name === 'AbortError');
   } finally {
     held.release();
   }
+  assert.equal(lastWakeOf((await readWakeRecord(where.file)).record), 1);
 });
 
 test('a record whose folder was removed and made again is read and written at its path, not through the file it replaced', async () => {

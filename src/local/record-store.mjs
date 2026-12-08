@@ -1,23 +1,12 @@
 import { existsSync } from 'node:fs';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { whileBusy } from '../busy.mjs';
+import { systemClock } from '../system-clock.mjs';
 import { facts, parseRecord, serialiseRecord } from '../records.mjs';
 import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { loadSqlite } from './sqlite.mjs';
 
 const { DatabaseSync } = await loadSqlite();
-
-/**
- * How long, on the clock, the forwarder goes on trying for a record another connection holds before
- * giving up for this pass. It tries again every `WRITER_RETRY_MS` and lets other work run in
- * between, so a forwarder waiting for the record still renews its liveness record. `node:sqlite`'s
- * own busy wait is not used by the writer: it holds the event loop for as long as it waits, and it
- * counts the sleeps it asks for rather than the time that passes, so on a loaded machine it waits
- * several times its bound.
- */
-export const WRITER_BUSY_BOUND_MS = 100;
-
-const WRITER_RETRY_MS = 5;
 
 /**
  * SQLite's extended result codes for a record another connection holds, and for a record holding a
@@ -88,7 +77,7 @@ const OUTCOMES = {
 };
 
 /**
- * A record that cannot be read or written now: another connection holds it beyond the wait bound,
+ * A record that cannot be read or written now: another connection holds it,
  * or it holds a decision a stopped forwarder left unfinished, which the next writer rolls back.
  */
 export class RecordUnavailable extends Error {
@@ -108,12 +97,19 @@ export class RecordUnavailable extends Error {
  *
  * Opens the record for the forwarder, making it and its tables where there are none.
  *
+ * The writer waits for the record while another connection holds it, with no limit, on `clock`
+ * and letting other work run between its tries (`whileBusy`), so a forwarder waiting for the
+ * record still answers its stop signal. `node:sqlite`'s own busy wait, which holds the event loop
+ * and counts the sleeps it asks for rather than the time that passes, is not used.
+ *
  * @param {string} file
+ * @param {{ clock?: import('../system-clock.mjs').Clock, signal?: AbortSignal }} [options] the clock the
+ *   writer waits on, the machine's where none is given, and the signal that ends its wait
  * @returns {RecordStore & RecordWriter}
- * @throws {RecordUnavailable} where another connection holds the record now
+ * @throws {RecordUnavailable} where another connection holds the record when it is opened
  */
-export function openRecordForWriting(file) {
-  const database = open(file, { busyBound: 0 });
+export function openRecordForWriting(file, { clock = systemClock, signal } = {}) {
+  const database = open(file);
   try {
     orUnavailable(() => {
       database.exec(WRITER_PRAGMAS);
@@ -123,14 +119,14 @@ export function openRecordForWriting(file) {
     database.close();
     throw error;
   }
-  return { ...readerOf(database), ...writerOf(database) };
+  return { ...readerOf(database), ...writerOf(database, { clock, signal }) };
 }
 
 /**
  * Opens the record for reading only, with no write to its folder or its file. A reader does not
  * wait for a writer: where another connection holds the record, the open or any read of it throws
  * `RecordUnavailable` at once, and the caller tries again on its own clock. `node:sqlite`'s busy wait
- * is not used, for the reason `WRITER_BUSY_BOUND_MS` gives.
+ * is not used, for the reason `openRecordForWriting` gives.
  *
  * @param {string} file
  * @returns {RecordStore | undefined} undefined where the forwarder has not yet made the record
@@ -138,7 +134,7 @@ export function openRecordForWriting(file) {
  */
 export function openRecordForReading(file) {
   if (!existsSync(file)) return undefined;
-  const database = open(file, { readOnly: true, busyBound: 0 });
+  const database = open(file, { readOnly: true });
   let made;
   try {
     made = orUnavailable(() => database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'refusals'").get());
@@ -176,14 +172,15 @@ export function openRecordForReading(file) {
  * @typedef {object} RecordWriter
  * @property {(chooses: ((record: RecordStore) => import('./forwarder.mjs').Decision)[]) => Promise<import('./forwarder.mjs').Decision[]>} decideAll
  *   chooses each decision in turn from the record as the earlier ones left it, and records them all
- *   in one transaction, with one sync, all of them or none; rejects with `RecordUnavailable` where
- *   another connection holds the record for longer than `WRITER_BUSY_BOUND_MS`, recording nothing
+ *   in one transaction, with one sync, all of them or none; waits while another connection holds the
+ *   record, however long, and rejects with the abort of the writer's signal, recording nothing, where
+ *   that ends the wait
  * @property {(choose: (record: RecordStore) => import('./forwarder.mjs').Decision) => Promise<import('./forwarder.mjs').Decision>} decide
  *   `decideAll` of one decision
  */
 
-function open(file, { readOnly = false, busyBound }) {
-  return orUnavailable(() => new DatabaseSync(file, { readOnly, timeout: busyBound }));
+function open(file, { readOnly = false } = {}) {
+  return orUnavailable(() => new DatabaseSync(file, { readOnly, timeout: 0 }));
 }
 
 function readerOf(database) {
@@ -229,23 +226,23 @@ function readerOf(database) {
   };
 }
 
-function writerOf(database) {
+function writerOf(database, { clock, signal }) {
   const statements = {
     insert: Object.fromEntries(Object.entries(INSERTS).map(([kind, { sql }]) => [kind, database.prepare(sql)])),
     refuse: database.prepare('INSERT OR IGNORE INTO refusals (owner, request, code, why) VALUES (?, ?, ?, ?)'),
     acknowledge: database.prepare('UPDATE posts SET acknowledged = 1 WHERE id = ?'),
   };
   const reader = readerOf(database);
+  const onceAvailable = (work) => whileBusy(work, { clock, signal, isBusy: (error) => UNAVAILABLE_CODES.has(error?.errcode) });
   const decideAll = async (chooses) => {
-    const deadline = Date.now() + WRITER_BUSY_BOUND_MS;
-    await onceAvailable(() => database.exec('BEGIN IMMEDIATE'), deadline);
+    await onceAvailable(() => database.exec('BEGIN IMMEDIATE'));
     try {
       const decisions = orUnavailable(() => chooses.map((choose) => {
         const decision = choose(reader);
         OUTCOMES[decision.outcome](statements, decision);
         return decision;
       }));
-      await onceAvailable(() => database.exec('COMMIT'), deadline);
+      await onceAvailable(() => database.exec('COMMIT'));
       return decisions;
     } finally {
       if (database.isTransaction) database.exec('ROLLBACK');
@@ -255,23 +252,6 @@ function writerOf(database) {
     decideAll,
     decide: async (choose) => (await decideAll([choose]))[0],
   };
-}
-
-/**
- * Does `work` once the record is available for it, trying again while another connection holds the
- * record, until `deadline`. A commit that finds a reader still reading stays pending and is tried
- * again, so it waits for that reader to finish.
- */
-async function onceAvailable(work, deadline) {
-  for (;;) {
-    try {
-      return work();
-    } catch (error) {
-      if (!UNAVAILABLE_CODES.has(error?.errcode)) throw error;
-      if (Date.now() >= deadline) throw new RecordUnavailable(error);
-    }
-    await sleep(WRITER_RETRY_MS);
-  }
 }
 
 function inTransaction(database, work) {

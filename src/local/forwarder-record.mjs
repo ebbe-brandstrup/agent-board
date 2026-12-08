@@ -17,6 +17,15 @@ export async function readForwarderRecords(folder) {
 }
 
 /**
+ * @param {string} folder the board's forwarders folder
+ * @param {number} now milliseconds since the epoch
+ * @returns {Promise<boolean>} whether any forwarder's record there is live
+ */
+export async function isForwarderLive(folder, now) {
+  return hasLiveForwarder(await readForwarderRecords(folder), now);
+}
+
+/**
  * Starts a forwarder's hold on the board: refuses while another forwarder's record is live, removes
  * the expired records it finds, and writes the forwarder's own. Two forwarders that start at once
  * both run, which the board's given identities make harmless.
