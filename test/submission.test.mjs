@@ -264,7 +264,7 @@ test('a read the board already holds is recorded, writing nothing', async () => 
 });
 
 test('a read whose wait for its outcome fails once its request is written answers queued as unreachable', async () => {
-  const clock = virtualClock();
+  const clock = boundedClock();
   const { door } = doorAnswering({ clock, held: async () => { throw closed(); } });
   assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, reading(clock)), { recorded: false, queued: 'unreachable' });
 });

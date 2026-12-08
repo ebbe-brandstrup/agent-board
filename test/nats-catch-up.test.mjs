@@ -21,7 +21,10 @@ test('a view is not caught up while a message the server delivered has not arriv
   let received = 2;
   const jsm = consumerAnswering([info(0, 3)]);
   const asking = jsm.consumers.info;
+  let asked = 0;
   jsm.consumers.info = async (...args) => {
+    asked += 1;
+    if (asked > 100) assert.fail('asked again without end');
     if (clock.slept.length === 25) received = 3;
     return asking(...args);
   };

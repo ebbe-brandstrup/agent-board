@@ -4,7 +4,7 @@ import { TimeoutError } from '@nats-io/nats-core';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { take } from '../src/nats/adapter.mjs';
-import { askedAgain, connectionLimits, listing, reasking } from '../src/nats/board-client.mjs';
+import { askedAgain, atomicBatch, connectionLimits, listing, reasking } from '../src/nats/board-client.mjs';
 import { unreadOf } from '../src/nats/unread.mjs';
 import { newPost, serialiseRecord } from '../src/records.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -107,7 +107,7 @@ test('a listing whose views are all held waits for one, however long, and lists 
 
 /** The member's own client for a listener, whose consumer is `existing` and whose pulls answer from `pulls`. */
 function listenerClient({ existing = false, pulls = [], clock }) {
-  const calls = { added: [], updated: [], published: [], flushed: 0 };
+  const calls = { added: [], updated: [], published: [], flushed: 0, pulled: 0 };
   const client = {
     member: critic,
     jsm: {
@@ -121,6 +121,8 @@ function listenerClient({ existing = false, pulls = [], clock }) {
     },
     pullOne: async () => {
       if (pulls.length === 0) {
+        if (calls.pulled > MOST_ASKS) assert.fail('pulled again without end');
+        calls.pulled += 1;
         clock.advance(1000);
         return undefined;
       }
@@ -185,4 +187,22 @@ test('a look for an unread message with nothing to find ends at its deadline on 
   const started = clock.now();
   assert.equal(await unread.next('session', started + 4000, []), undefined);
   assert.deepEqual(clock.slept, [4000]);
+});
+
+test('an atomic batch whose commit the server leaves unanswered is sent again whole, under a batch id of its own', async () => {
+  const published = [];
+  let commits = 0;
+  const nc = {
+    isClosed: () => false,
+    publish: (subject, payload, { headers }) => published.push(headers.get('Nats-Batch-Id')),
+    request: async (subject, payload, { headers }) => {
+      commits += 1;
+      published.push(headers.get('Nats-Batch-Id'));
+      if (commits === 1) throw new TimeoutError();
+      return { json: () => ({}) };
+    },
+  };
+  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }]);
+  assert.equal(published.length, 4);
+  assert.deepEqual([published[0] === published[1], published[2] === published[3], published[0] === published[2]], [true, true, false]);
 });

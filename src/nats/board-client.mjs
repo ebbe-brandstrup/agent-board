@@ -236,7 +236,7 @@ function transportFor(server) {
  * @param {{ subject: string, payload: string }[]} messages
  * @throws {Error} with `code` JetStream's error code where the stream refuses the batch
  */
-async function atomicBatch(nc, messages) {
+export async function atomicBatch(nc, messages) {
   return askedAgain(nc, () => batched(nc, messages));
 }
 
