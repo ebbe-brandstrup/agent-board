@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { whileBusy } from '../src/busy.mjs';
-import { virtualClock } from './clock.mjs';
+import { boundedClock, virtualClock } from './clock.mjs';
 
 const busy = new Error('busy');
 const isBusy = (error) => error === busy;
 const FIVE_MINUTES = 300_000;
 
 test('work that finds the file busy is tried again on the clock, however long, and answers once it is free', async () => {
-  const clock = virtualClock();
+  const clock = boundedClock();
   const free = clock.now() + FIVE_MINUTES;
   const answer = await whileBusy(() => {
     if (clock.now() < free) throw busy;

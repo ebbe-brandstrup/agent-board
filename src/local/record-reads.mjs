@@ -1,4 +1,5 @@
 import { whileBusy } from '../busy.mjs';
+import { leaseSlice } from '../forwarder/liveness.mjs';
 import { isForwarderLive } from './forwarder-record.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { openRecordForReading, RecordUnavailable } from './record-store.mjs';
@@ -31,30 +32,37 @@ export async function pollRecord(folder, query) {
 }
 
 /**
- * The answer of a query over the record, waiting for the record for as long as another connection
- * holds it, however long, on the board's clock, letting other work run between tries.
+ * The answer of a query over the record, waiting for the record as `whileBusy` says while another
+ * connection holds it. A query has no stop signal of its own: the command's process ends it.
  *
  * A record a forwarder stopped part way through a commit refuses every reader until a forwarder
  * rolls the commit back. That is waited out only while a forwarder's record is live, which the lease
  * says and no clock: with none live nothing is going to roll it back, so the query refuses `no-board`,
  * or answers `orElse()` where its caller treats a record it cannot read as nothing yet, as a receiver's
- * look does.
+ * look does. Whether one is live is asked once in a slice of the forwarder's lease (`leaseSlice`), not
+ * at each try, the answer being a read of the forwarders' folder.
  *
  * @param {{ record: string, forwarders: string }} folder
  * @param {(record: object) => T} query
- * @param {{ timing: Pick<import('../timing.mjs').Timing, 'clock'>, orElse?: () => T }} options
+ * @param {{ timing: import('../timing.mjs').Timing, orElse?: () => T }} options
  * @returns {Promise<T>} the query's answer
  * @throws {BoardRefusal} `no-board` where the record is left mid-commit and no forwarder is live,
  *   unless `orElse` is given
  * @template T
  */
-export async function answerFromRecord(folder, query, { timing: { clock }, orElse }) {
+export async function answerFromRecord(folder, query, { timing: { clock, leases }, orElse }) {
+  const every = leaseSlice(leases.forwarder);
+  let askedAt;
   try {
     return await whileBusy(() => readRecord(folder, query), {
       clock,
       isBusy: (error) => error instanceof RecordUnavailable,
       onBusy: async (error) => {
-        if (isLeftMidCommit(error) && !(await isForwarderLive(folder.forwarders, clock.now()))) throw new LeftUnfinished(error);
+        if (!isLeftMidCommit(error)) return;
+        const now = clock.now();
+        if (askedAt !== undefined && now - askedAt < every) return;
+        askedAt = now;
+        if (!(await isForwarderLive(folder.forwarders, now))) throw new LeftUnfinished(error);
       },
     });
   } catch (error) {

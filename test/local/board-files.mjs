@@ -44,7 +44,7 @@ export function boardFiles(root, signal) {
     refusalOf: (owner, asked) => eventually(signal, () => refusalNow(owner, asked), (refusal) => refusal !== undefined),
     refusalNow,
     recordRefusal: (owner, asked, refusal) => onceAvailable(signal, async () => {
-      const record = openRecordForWriting(folder.record);
+      const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
       try {
         await record.decide(() => ({ outcome: 'refused', owner, name: requestFileName(asked), refusal }));
       } finally {

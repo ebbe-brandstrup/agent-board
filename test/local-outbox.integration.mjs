@@ -105,7 +105,7 @@ describe('one pass decides the requests of every member in one transaction', () 
 
   /** The record the forwarder opens, with each of its calls to decide noted as the call and how many decisions it was given. */
   const recordNotingDecisions = (calls) => (file) => {
-    const record = openRecordForWriting(file);
+    const record = openRecordForWriting(file, { clock: systemTiming.clock });
     return {
       ...record,
       decideAll: (chooses) => (calls.push({ decideAll: chooses.length }), record.decideAll(chooses)),

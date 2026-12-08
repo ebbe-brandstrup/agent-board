@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { openLocalBoard } from '../src/local/adapter.mjs';
 import { answerFromRecord } from '../src/local/record-reads.mjs';
@@ -13,7 +13,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { ASKS, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { scratchFolders } from './scratch.mjs';
-import { systemTiming, virtualClock } from './clock.mjs';
+import { boundedClock, systemTiming, virtualClock } from './clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 
 const newScratch = scratchFolders('board-held-');
@@ -23,7 +23,7 @@ const START = Date.parse('2026-12-08T10:00:00.000Z');
 const timingOn = (clock) => timingOf(undefined, clock);
 /** A virtual clock that calls `after` each time it has slept. */
 function clockWatching(after) {
-  const clock = virtualClock(START);
+  const clock = boundedClock(2 * ONE_MINUTE, START);
   return { ...clock, sleep: async (ms, options) => { await clock.sleep(ms, options); after(clock); } };
 }
 
@@ -35,7 +35,7 @@ async function boardHolding({ lease } = {}) {
   const root = path.join(await newScratch(), 'board');
   await mkdir(root);
   const folder = boardFolder(root);
-  openRecordForWriting(folder.record).close();
+  openRecordForWriting(folder.record, { clock: systemTiming.clock }).close();
   if (lease !== undefined) {
     await mkdir(folder.forwarders, { recursive: true });
     await writeFile(path.join(folder.forwarders, 'forwarder.json'), serialiseForwarderRecord(forwarderRecord('forwarder', START, lease)));
@@ -66,7 +66,7 @@ test("a reader that posts to no one is given the records after a position, throu
   const { root, folder } = await boardHolding();
   await mkdir(folder.grants, { recursive: true });
   await writeFile(path.join(folder.grants, 'recorder.json'), JSON.stringify({ members: { 'run/recorder': { read: ['run/builder'] } } }));
-  const { records, position } = await openLocalBoard(root, timingOn(virtualClock(START))).records(MemberId.parse('run/recorder'));
+  const { records, position } = await openLocalBoard(root, timingOn(boundedClock(2 * ONE_MINUTE, START))).records(MemberId.parse('run/recorder'));
   assert.deepEqual([records, typeof position], [[], 'string']);
 });
 
@@ -77,16 +77,16 @@ test("a post under an id the board holds for a post its sender may not read is n
   await writeFile(path.join(folder.grants, 'members.json'), JSON.stringify({ members: { [builder]: { address: [critic] }, [critic]: {}, [outsider]: { address: [critic] } } }));
   const id = BoardId.fresh();
   const at = new Date().toISOString();
-  const record = openRecordForWriting(folder.record);
+  const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'private', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
   record.close();
-  const answer = await openLocalBoard(root, timingOn(virtualClock(START))).post({ from: outsider, to: critic, text: 'mine', id });
+  const answer = await openLocalBoard(root, timingOn(boundedClock(2 * ONE_MINUTE, START))).post({ from: outsider, to: critic, text: 'mine', id });
   assert.deepEqual(answer, { id, queued: 'no-forwarder' });
 });
 
 test("a query over a record a stopped forwarder left mid-commit waits while a forwarder's record is live", async () => {
   const { folder } = await boardHolding({ lease: 3_600_000 });
-  const clock = virtualClock(START);
+  const clock = boundedClock(2 * ONE_MINUTE, START);
   const answer = await answerFromRecord(folder, () => {
     if (clock.now() < START + ONE_MINUTE) throw leftUnfinished();
     return 'answered';
@@ -94,23 +94,34 @@ test("a query over a record a stopped forwarder left mid-commit waits while a fo
   assert.equal(answer, 'answered');
 });
 
+test("a query over a record left mid-commit asks whether a forwarder is live once in a slice of the lease, not at each try", async () => {
+  const { folder } = await boardHolding({ lease: 60_000 });
+  const clock = boundedClock(2 * ONE_MINUTE, START);
+  const goneAfterOneSecond = { ...clock, sleep: async (ms, options) => {
+    if (clock.now() >= START + 1_000) await rm(folder.forwarders, { recursive: true, force: true });
+    return clock.sleep(ms, options);
+  } };
+  await assert.rejects(answerFromRecord(folder, () => { throw leftUnfinished(); }, { timing: timingOf({ forwarder: 60_000 }, goneAfterOneSecond) }), (error) => error.code === 'no-board');
+  assert.ok(clock.now() >= START + 15_000, `noticed after ${clock.now() - START} ms, before a slice of the lease`);
+});
+
 test("a query over a record left mid-commit refuses no-board, naming that a forwarder must run, once no forwarder's record is live, as its lease says and not a clock", async () => {
   const { folder } = await boardHolding({ lease: 60_000 });
-  const clock = virtualClock(START);
+  const clock = boundedClock(2 * ONE_MINUTE, START);
   await assert.rejects(answerFromRecord(folder, () => { throw leftUnfinished(); }, { timing: timingOn(clock) }), (error) => error.code === 'no-board' && /a running forwarder finishes what a stopped one left/.test(error.message));
-  assert.ok(clock.now() >= START + 60_000 && clock.now() < START + 60_100, `${clock.now() - START} ms`);
+  assert.ok(clock.now() >= START + 60_000 && clock.now() < START + 60_000 + 15_000, `${clock.now() - START} ms`);
 });
 
 test('a query over a record left mid-commit with no forwarder at all refuses at once', async () => {
   const { folder } = await boardHolding();
-  const clock = virtualClock(START);
+  const clock = boundedClock(2 * ONE_MINUTE, START);
   await assert.rejects(answerFromRecord(folder, () => { throw leftUnfinished(); }, { timing: timingOn(clock) }), (error) => error.code === 'no-board');
   assert.deepEqual(clock.slept, []);
 });
 
 test("a receiver's look at a record left mid-commit with no forwarder live is nothing yet, not a refusal", async () => {
   const { folder } = await boardHolding();
-  const clock = virtualClock(START);
+  const clock = boundedClock(2 * ONE_MINUTE, START);
   assert.equal(await answerFromRecord(folder, () => { throw leftUnfinished(); }, { timing: timingOn(clock), orElse: () => 'nothing yet' }), 'nothing yet');
 });
 
@@ -121,7 +132,7 @@ test("a taken message's acknowledgement is a request in its recipient's outbox, 
   const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
   const id = BoardId.fresh();
   const at = new Date().toISOString();
-  const record = openRecordForWriting(folder.record);
+  const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'take me', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
   record.close();
   const board = openLocalBoard(root, systemTiming);

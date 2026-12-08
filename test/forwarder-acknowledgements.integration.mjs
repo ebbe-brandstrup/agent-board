@@ -114,7 +114,7 @@ async function boardWithBacklog(count) {
   const folder = boardFolder(path.join(await newScratch(), 'board'));
   await mkdir(folder.root);
   await writeInBoard(folder.root, path.join(folder.grants, 'members.json'), JSON.stringify(GRANTS), systemTiming.clock.now);
-  const record = openRecordForWriting(folder.record);
+  const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   const ids = Array.from({ length: count }, () => BoardId.fresh());
   const at = new Date().toISOString();
   for (const id of ids) {

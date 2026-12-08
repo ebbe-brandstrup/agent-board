@@ -1,6 +1,5 @@
 import { existsSync } from 'node:fs';
 import { whileBusy } from '../busy.mjs';
-import { systemClock } from '../system-clock.mjs';
 import { facts, parseRecord, serialiseRecord } from '../records.mjs';
 import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
@@ -12,7 +11,12 @@ const { DatabaseSync } = await loadSqlite();
  * SQLite's extended result codes for a record another connection holds, and for a record holding a
  * decision a stopped writer left unfinished, which only a writer can roll back.
  */
-const UNAVAILABLE_CODES = new Set([5, 6, 261, 262, 517, 776]);
+const HELD_CODES = [5, 6, 261, 262, 517];
+const HOT_JOURNAL_CODE = 776;
+const UNAVAILABLE_CODES = new Set([...HELD_CODES, HOT_JOURNAL_CODE]);
+
+/** What a writer waits for: a hot journal is rolled back by the writer's own first statement, so it is no wait. */
+const WRITER_WAITS_FOR = new Set(HELD_CODES);
 
 /**
  * The rollback journal lets a reader open the record with no write access to its folder, which a
@@ -97,18 +101,16 @@ export class RecordUnavailable extends Error {
  *
  * Opens the record for the forwarder, making it and its tables where there are none.
  *
- * The writer waits for the record while another connection holds it, with no limit, on `clock`
- * and letting other work run between its tries (`whileBusy`), so a forwarder waiting for the
- * record still answers its stop signal. `node:sqlite`'s own busy wait, which holds the event loop
- * and counts the sleeps it asks for rather than the time that passes, is not used.
+ * The writer waits for the record while another connection holds it, as `whileBusy` says, so a
+ * forwarder waiting for the record still answers its stop signal.
  *
  * @param {string} file
- * @param {{ clock?: import('../system-clock.mjs').Clock, signal?: AbortSignal }} [options] the clock the
- *   writer waits on, the machine's where none is given, and the signal that ends its wait
+ * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock the
+ *   writer waits on, and the signal that ends its wait
  * @returns {RecordStore & RecordWriter}
  * @throws {RecordUnavailable} where another connection holds the record when it is opened
  */
-export function openRecordForWriting(file, { clock = systemClock, signal } = {}) {
+export function openRecordForWriting(file, { clock, signal }) {
   const database = open(file);
   try {
     orUnavailable(() => {
@@ -125,8 +127,7 @@ export function openRecordForWriting(file, { clock = systemClock, signal } = {})
 /**
  * Opens the record for reading only, with no write to its folder or its file. A reader does not
  * wait for a writer: where another connection holds the record, the open or any read of it throws
- * `RecordUnavailable` at once, and the caller tries again on its own clock. `node:sqlite`'s busy wait
- * is not used, for the reason `openRecordForWriting` gives.
+ * `RecordUnavailable` at once, and the caller tries again on its own clock (`whileBusy`).
  *
  * @param {string} file
  * @returns {RecordStore | undefined} undefined where the forwarder has not yet made the record
@@ -167,6 +168,8 @@ export function openRecordForReading(file) {
  * @property {(source: { records: 'posts' | 'facts', of: 'sender' | 'recipient', member: object }, seq: number, limit: number) => { seq: number, record: object }[]} recordsAfter
  *   at most `limit` records of one source recorded after its place `seq`, 0 for its start, each with
  *   its place, in the order recorded: the posts the member sent or received, or the facts about them
+ * @property {() => void} available throws `RecordUnavailable` where another connection holds the
+ *   record now, and reads nothing else: the cheapest look at whether a pass can read it
  * @property {() => void} close
  *
  * @typedef {object} RecordWriter
@@ -192,6 +195,7 @@ function readerOf(database) {
     postsFrom: database.prepare('SELECT record FROM posts WHERE sender = ? ORDER BY seq'),
     unacknowledgedTo: database.prepare('SELECT record FROM posts WHERE recipient = ? AND acknowledged = 0 ORDER BY seq'),
     unreadAfter: database.prepare('SELECT seq, id FROM posts WHERE recipient = ? AND read = 0 AND seq > ? ORDER BY seq LIMIT ?'),
+    available: database.prepare('SELECT 1 FROM refusals LIMIT 1'),
     sources: Object.fromEntries(Object.entries(SOURCES).map(([source, sql]) => [source, database.prepare(sql)])),
   };
   const iterate = function* iterate(statement, key) {
@@ -206,6 +210,9 @@ function readerOf(database) {
   const post = (id) => read(statements.post, id.toString())[0];
   const factsOf = (id) => facts(read(statements.facts, id.toString()), id);
   return {
+    available: () => {
+      orUnavailable(() => statements.available.get());
+    },
     post,
     facts: factsOf,
     view: (id) => ({ post: post(id), facts: factsOf(id) }),
@@ -233,7 +240,7 @@ function writerOf(database, { clock, signal }) {
     acknowledge: database.prepare('UPDATE posts SET acknowledged = 1 WHERE id = ?'),
   };
   const reader = readerOf(database);
-  const onceAvailable = (work) => whileBusy(work, { clock, signal, isBusy: (error) => UNAVAILABLE_CODES.has(error?.errcode) });
+  const onceAvailable = (work) => whileBusy(work, { clock, signal, isBusy: (error) => WRITER_WAITS_FOR.has(error?.errcode) });
   const decideAll = async (chooses) => {
     await onceAvailable(() => database.exec('BEGIN IMMEDIATE'));
     try {

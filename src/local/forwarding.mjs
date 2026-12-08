@@ -31,10 +31,12 @@ import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
  *
  * Records are keyed by the ids they were given and two forwarders' transactions are serialised by
  * the record, so a forwarder stopped at any point and started again, or two forwarders running at
- * once, decide each request once. A pass whose reads find the record held by another connection stops
- * short, which does not renew the record, and the next pass carries on; a decision waits for the
- * record to be free, which renews nothing either, so a forwarder held that way lets its lease lapse.
- * It removes its record when it stops.
+ * once, decide each request once. The forwarder's record is renewed by work completed, never by work
+ * begun: after a member's requests have been read from the outbox and the record, not before. A
+ * pass whose reads find the record held by another connection stops short having renewed nothing,
+ * and the next pass carries on; a decision waits for the record to be free, which renews nothing
+ * either. A forwarder held that way lets its lease lapse, so posts waiting for it answer `queued`
+ * and are delivered once it goes on. It removes its record when it stops.
  *
  * @param {string} root the board folder
  * @param {{ watch?: number, emit: (value: unknown) => void, timing: import('../timing.mjs').Timing,
@@ -117,10 +119,11 @@ async function forwardOnce(folder, run, progressed) {
 async function decideRequests(folder, run, judged, pass, progressed) {
   const now = new Date(run.clock.now()).toISOString();
   const entries = [];
+  run.record.available();
   for (const owner of requesters(judged.grants)) {
     await otherWorkFirst();
-    await progressed();
     entries.push(...(await takenRequests(folder, run, { ...judged, owner, now })));
+    await progressed();
   }
   if (entries.length === 0) return;
   const decisions = await run.record.decideAll(entries.map((entry) => (held) => decideRequest({ record: held, grants: judged.grants, userIds: judged.userIds, entry, now })));

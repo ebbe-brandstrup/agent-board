@@ -67,7 +67,7 @@ async function recordPostsTo(file, member, count) {
   const from = MemberId.parse(MEMBERS.builder);
   const at = new Date().toISOString();
   const ids = Array.from({ length: count }, () => BoardId.fresh());
-  const record = openRecordForWriting(file);
+  const record = openRecordForWriting(file, { clock: systemTiming.clock });
   try {
     await record.decideAll(ids.map((id) => () => ({
       outcome: 'recorded',

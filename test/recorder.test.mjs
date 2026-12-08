@@ -1,3 +1,4 @@
+import { virtualClock } from './clock.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -45,7 +46,7 @@ function boardHolding(records, { mayPost = false, shows = () => true, failRead }
 const recording = async (port, options = {}) => {
   const file = path.join(await newScratch(), 'board.sqlite');
   const lines = [];
-  const outcome = await recordBoard({ port, member: recorder, file, where: '/the/board', emit: (line) => lines.push(line), ...options, file: options.file ?? file });
+  const outcome = await recordBoard({ port, member: recorder, file, where: '/the/board', emit: (line) => lines.push(line), clock: virtualClock(), ...options, file: options.file ?? file });
   return { file, lines, outcome };
 };
 
@@ -110,7 +111,7 @@ test("each new message's span is sent once, in order, and a send that fails is s
   assert.deepEqual(again.outcome, { pass: { recorded: 0, sent: 3 } });
   const spanIds = bodies.flatMap((body) => body.resourceSpans[0].scopeSpans[0].spans.map(({ attributes }) => attributes.find(({ key }) => key === 'board.message.id').value.stringValue));
   assert.deepEqual(spanIds, records.map(({ id }) => id.toString()));
-  assert.equal((await openView(failed.file)).unsent(10).length, 0);
+  assert.equal((await openView(failed.file, { clock: virtualClock() })).unsent(10).length, 0);
 });
 
 test('a recorder given a trace receiver after passes without one sends the spans of every message it recorded before', async () => {
@@ -132,7 +133,7 @@ test('a watching recorder says each pass that recorded something, goes on past a
   const stop = new AbortController();
   const lines = [];
   const file = path.join(await newScratch(), 'board.sqlite');
-  const watching = recordBoard({ port, member: recorder, file, where: '/the/board', watch: 10, emit: (line) => {
+  const watching = recordBoard({ port, member: recorder, file, where: '/the/board', watch: 10, clock: virtualClock(), emit: (line) => {
     lines.push(line);
     if (line.pass !== undefined) stop.abort();
   }, signal: stop.signal });

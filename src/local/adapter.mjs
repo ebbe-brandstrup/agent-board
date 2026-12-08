@@ -62,9 +62,9 @@ const UNREAD_PAGE = 500;
  *   record, `take`, `facts`, `show` and `posts`, waits for it while another connection holds it, however
  *   long; where it holds a decision a stopped forwarder left unfinished it waits only while a
  *   forwarder's record is live, and otherwise refuses `no-board`, since only a running forwarder
- *   finishes it (a receiver's look, `nextUnread` and `unreadCount`, finds nothing yet instead). A post, a read or an acknowledgement is
- *   refused `outbox-full`, writing nothing, where the member's outbox holds `MAX_OUTBOX_ENTRIES`
- *   entries or more.
+ *   finishes it (a receiver's look, `nextUnread` and `unreadCount`, finds nothing yet instead). A
+ *   post, a read or an acknowledgement is refused `outbox-full`, writing nothing, where the member's
+ *   outbox holds `MAX_OUTBOX_ENTRIES` entries or more.
  */
 export function openLocalBoard(root, timing) {
   const folder = boardFolder(root);

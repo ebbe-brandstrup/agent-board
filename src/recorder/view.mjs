@@ -1,6 +1,5 @@
 import { whileBusy } from '../busy.mjs';
 import { loadSqlite } from '../local/sqlite.mjs';
-import { systemClock } from '../system-clock.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 
 const { DatabaseSync } = await loadSqlite();
@@ -43,18 +42,16 @@ const BUSY_CODES = new Set([5, 6]);
  * `newestOfEachSender` gives the id of each sender's newest message, newest first, or, in a view
  * holding facts and no message, the message of its newest fact.
  *
- * Its writes wait for another connection holding the view, however long, on `clock` and letting other
- * work run between tries (`whileBusy`); `node:sqlite`'s own busy wait, which holds the event loop,
- * is not used. Only `signal` ends the wait, with its abort.
+ * Its writes wait for another connection holding the view as `whileBusy` says.
  *
  * @param {string} file where the view is, made where there is no file
- * @param {{ clock?: import('../system-clock.mjs').Clock, signal?: AbortSignal }} [options] the clock the
- *   waits are made on, the machine's where none is given, and the signal that ends them
+ * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock the
+ *   waits are made on, and the signal that ends them
  * @returns {Promise<{ file: string, position: () => string | undefined, apply: (rows: object, position: string) => Promise<number>, newestOfEachSender: () => string[],
  *   unsent: (most: number) => import('./rows.mjs').MessageRow[], sent: (ids: string[]) => Promise<void>, close: () => void }>}
  * @throws {BoardRefusal} `bad-view` for a file that is not a recorder's view, which it leaves as it is
  */
-export async function openView(file, { clock = systemClock, signal } = {}) {
+export async function openView(file, { clock, signal }) {
   const writing = (work) => whileBusy(work, { clock, signal, isBusy: isBusyError });
   const database = await writing(() => openedAsView(file));
   const statements = {

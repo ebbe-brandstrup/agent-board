@@ -1,7 +1,6 @@
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { whileBusy } from '../busy.mjs';
-import { systemClock } from '../system-clock.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { EMPTY_WAKE_RECORD, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
 import { makeBoardFolder } from './files.mjs';
@@ -39,21 +38,18 @@ const NOT_A_DATABASE = 26;
  *
  * Every operation refuses `bad-record` for a file that is not such a database, and for a record whose
  * text the board did not write. One that finds the file held by another of the member's processes
- * waits for it, however long, on the clock and letting other work run between its tries
- * (`whileBusy`): a writer holds the file for one statement on one small row, and one stopped part
- * way through its statement holds the member's other receivers until it goes on. `node:sqlite`'s own
- * busy wait is not used: it holds the event loop. Only the `signal` of a caller ends the wait.
+ * waits for it as `whileBusy` says: a writer holds the file for one statement on one small row, and
+ * one stopped part way through its statement holds the member's other receivers until it goes on.
  */
 
 /**
  * @param {string} file the member's wake record file
- * @param {{ clock?: import('../system-clock.mjs').Clock, signal?: AbortSignal }} [options] the clock the
- *   wait for another process holding the file is made on, the machine's where none is given, and the
- *   signal that ends it
+ * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock the
+ *   wait for another process holding the file is made on, and the signal that ends it
  * @returns {Promise<{ record: import('../wake-record.mjs').WakeRecord, version: number }>} the record,
  *   and its version, -1 where none was ever committed
  */
-export async function readWakeRecord(file, { clock = systemClock, signal } = {}) {
+export async function readWakeRecord(file, { clock, signal }) {
   if (!existsSync(file)) return { record: EMPTY_WAKE_RECORD, version: -1 };
   const row = await withDatabase(file, { clock, signal }, (database) => tableRow(database));
   return row === undefined ? { record: EMPTY_WAKE_RECORD, version: -1 } : { record: parseWakeRecord(row.record), version: Number(row.version) };
@@ -65,11 +61,11 @@ export async function readWakeRecord(file, { clock = systemClock, signal } = {})
  * @param {{ root: string, file: string }} where the board folder, and the member's wake record file in it
  * @param {number} version the version the record was changed from, -1 for none
  * @param {import('../wake-record.mjs').WakeRecord} record
- * @param {{ clock?: import('../system-clock.mjs').Clock, signal?: AbortSignal }} [options] as for `readWakeRecord`
+ * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options as for `readWakeRecord`
  * @returns {Promise<boolean>} true once committed; false, writing nothing, where the record is no
  *   longer at `version`
  */
-export async function commitWakeRecord({ root, file }, version, record, { clock = systemClock, signal } = {}) {
+export async function commitWakeRecord({ root, file }, version, record, { clock, signal }) {
   await makeBoardFolder(root, path.dirname(file));
   const text = serialiseWakeRecord(record);
   return withDatabase(file, { clock, signal }, (database) => {

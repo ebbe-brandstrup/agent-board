@@ -29,8 +29,8 @@ const SPANS_PER_SEND = 100;
  * @param {number} [input.watch]
  * @param {(line: object) => void} input.emit
  * @param {AbortSignal} [input.signal]
- * @param {import('../system-clock.mjs').Clock} [input.clock] the clock the view's waits for another
- *   connection holding it are made on, the machine's where none is given
+ * @param {import('../system-clock.mjs').Clock} input.clock the clock the view's waits for another
+ *   connection holding it are made on
  * @returns {Promise<{ pass: { recorded: number, sent: number } } | { stopped: string }>}
  * @throws {BoardRefusal} `may-post` where the board takes a post from the member; `bad-view` for a
  *   file that is not a view, or another board's view; and

@@ -23,7 +23,7 @@ const malformed = (request) => ({ ...request, text: 'not a request' });
 
 /** Records a refusal of each request, as a forwarder that decided them earlier would have. */
 function decidedEarlier(file, requests) {
-  openRecordForWriting(file).close();
+  openRecordForWriting(file, { clock: systemTiming.clock }).close();
   const database = new DatabaseSync(file);
   try {
     database.exec('BEGIN IMMEDIATE');
@@ -37,7 +37,7 @@ function decidedEarlier(file, requests) {
 
 /** The record the forwarder opens, counting each lookup made in it and each decision given to it. */
 const countingRecord = (counts) => (file) => {
-  const record = openRecordForWriting(file);
+  const record = openRecordForWriting(file, { clock: systemTiming.clock });
   const counted = (lookup) => (...args) => ((counts.lookups += 1), lookup(...args));
   return {
     ...Object.fromEntries(Object.entries(record).map(([name, operation]) => [name, counted(operation)])),

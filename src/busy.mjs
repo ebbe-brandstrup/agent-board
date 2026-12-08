@@ -6,8 +6,8 @@ export const BUSY_RETRY_MS = 5;
  * because the file is busy, as `isBusy` says, it waits `BUSY_RETRY_MS` on the clock and tries again.
  * There is no deadline: only `signal` ends the wait, with the abort it carries. The wait lets other
  * work run between the tries, which `node:sqlite`'s own busy wait does not (it holds the event loop
- * and counts the sleeps it asks for rather than the time that passes), so a file's connection is
- * opened with its own busy wait at 0 and waits here.
+ * and counts the sleeps it asks for rather than the time that passes), so every connection to a
+ * file is opened with its own busy wait at 0 and waits here, on the clock it is given.
  *
  * @param {() => T | Promise<T>} work
  * @param {object} options

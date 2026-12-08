@@ -11,7 +11,6 @@ import { loadSqlite } from '../src/local/sqlite.mjs';
 import { postRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { DEFAULT_LEASES } from '../src/timing.mjs';
 
 const builder = MemberId.parse(MEMBERS.builder);
 const critic = MemberId.parse(MEMBERS.critic);
@@ -19,6 +18,7 @@ const STORE = new URL('../src/local/record-store.mjs', import.meta.url).href;
 const RECORDS = new URL('../src/records.mjs', import.meta.url).href;
 const IDS = new URL('../src/ids.mjs', import.meta.url).href;
 const MEMBER_IDS = new URL('../src/member-id.mjs', import.meta.url).href;
+const SYSTEM_CLOCK = new URL('../src/system-clock.mjs', import.meta.url).href;
 
 /**
  * Starts a decision in a process of its own that records more than the connection's page cache
@@ -31,12 +31,13 @@ function killedMidDecision(file) {
     const { newPost } = await import(${JSON.stringify(RECORDS)});
     const { BoardId } = await import(${JSON.stringify(IDS)});
     const { MemberId } = await import(${JSON.stringify(MEMBER_IDS)});
+    const { systemClock } = await import(${JSON.stringify(SYSTEM_CLOCK)});
     const [from, to, at] = [MemberId.parse('run/builder'), MemberId.parse('run/critic'), new Date().toISOString()];
     function* records() {
       for (let index = 0; index < 8; index += 1) yield newPost({ id: BoardId.fresh(), from, to, text: 'x'.repeat(1024 * 1024), verifiedBy: 'grants-alone', at, threadOf: () => undefined });
       process.kill(process.pid, 'SIGKILL');
     }
-    await openRecordForWriting(${JSON.stringify(file)}).decide(() => ({ outcome: 'recorded', records: records() }));
+    await openRecordForWriting(${JSON.stringify(file)}, { clock: systemClock }).decide(() => ({ outcome: 'recorded', records: records() }));
   `;
   return spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
 }
@@ -64,11 +65,12 @@ function decidedInOwnProcess(file, id) {
     const { newFact, newPost } = await import(${JSON.stringify(RECORDS)});
     const { BoardId } = await import(${JSON.stringify(IDS)});
     const { MemberId } = await import(${JSON.stringify(MEMBER_IDS)});
+    const { systemClock } = await import(${JSON.stringify(SYSTEM_CLOCK)});
     const [id, from, to, at] = [BoardId.parse(${JSON.stringify(id.toString())}), MemberId.parse('run/builder'), MemberId.parse('run/critic'), new Date().toISOString()];
     const decision = () => ({ outcome: 'recorded', records: [newPost({ id, from, to, text: 'at once', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: from, at })] });
     for (;;) {
       try {
-        const record = openRecordForWriting(${JSON.stringify(file)});
+        const record = openRecordForWriting(${JSON.stringify(file)}, { clock: systemClock });
         await record.decide(decision);
         record.close();
         break;
@@ -172,24 +174,30 @@ describe("the local board's record, which only forwarders write", () => {
     for (const pid of board.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);
   });
 
-  test('a forwarder that finds the record held by another connection keeps running, keeps its record live, and decides once the record is let go', async () => {
-    await board.start();
+  test('a forwarder that finds the record held by another connection keeps running and lets its lease lapse, so a post is answered queued, and everything is delivered once the record is let go', async () => {
+    const held = await newLocalBoard({ leases: { forwarder: 500 } });
+    const heldFiles = boardFiles(held.folder, signal);
     const { DatabaseSync } = await loadSqlite();
-    const holder = new DatabaseSync(files.folder.record);
-    holder.exec('BEGIN EXCLUSIVE');
-    let held = true;
+    let holder;
     try {
+      await held.grant(GRANTS);
+      await held.start();
+      holder = new DatabaseSync(heldFiles.folder.record);
+      holder.exec('BEGIN EXCLUSIVE');
       const id = BoardId.fresh();
-      await queuePost(id, 'held back');
-      await sleep(DEFAULT_LEASES.forwarder + 1000);
-      assert.equal(hasLiveForwarder(await readForwarderRecords(files.folder.forwarders), Date.now()), true);
-      for (const pid of board.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);
+      await heldFiles.writeToOutbox(builder, { message: id }, serialiseRequest(postRequest({ to: critic, text: 'held back' })));
+      await eventually(signal, async () => hasLiveForwarder(await readForwarderRecords(heldFiles.folder.forwarders), Date.now()), (live) => !live);
+      for (const pid of held.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);
+      const posted = await held.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'made while it is held']);
+      assert.deepEqual([posted.status, posted.value.queued, typeof posted.value.id], [0, 'no-forwarder', 'string']);
       holder.exec('COMMIT');
-      held = false;
-      assert.equal(typeof (await eventually(signal, async () => (await board.run(['facts', id.toString(), '--as', MEMBERS.critic])).value, (facts) => facts.delivered !== undefined)).delivered, 'string');
+      for (const delivered of [id.toString(), posted.value.id]) {
+        assert.equal(typeof (await eventually(signal, async () => (await held.run(['facts', delivered, '--as', MEMBERS.critic])).value, (facts) => facts.delivered !== undefined)).delivered, 'string');
+      }
     } finally {
-      if (held) holder.exec('ROLLBACK');
-      holder.close();
+      if (holder?.isTransaction) holder.exec('ROLLBACK');
+      holder?.close();
+      await held.close();
     }
   });
 });

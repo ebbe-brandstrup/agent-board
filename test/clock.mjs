@@ -8,10 +8,12 @@ import { systemClock } from '../src/system-clock.mjs';
  * passes in a moment. `advance(ms)` moves the time on from outside.
  *
  * @param {number} [start] the time it starts at, milliseconds since the epoch
+ * @param {{ until?: number }} [options] `until`: the time past which a sleep throws, so a wait that
+ *   never ends fails the case by assertion where it would otherwise loop for ever
  * @returns {import('../src/system-clock.mjs').Clock & { advance: (ms: number) => void, slept: number[] }}
  *   `slept` holds the length of each sleep, in order
  */
-export function virtualClock(start = Date.parse('2026-12-08T10:00:00.000Z')) {
+export function virtualClock(start = Date.parse('2026-12-08T10:00:00.000Z'), { until = Infinity } = {}) {
   let time = start;
   const slept = [];
   return {
@@ -20,12 +22,24 @@ export function virtualClock(start = Date.parse('2026-12-08T10:00:00.000Z')) {
     advance: (ms) => { time += ms; },
     sleep: async (ms, { signal } = {}) => {
       signal?.throwIfAborted();
+      if (time + ms > until) throw new Error(`the clock was slept past ${new Date(until).toISOString()}: a wait that never ends`);
       slept.push(ms);
       await otherWorkFirst();
       signal?.throwIfAborted();
       time += ms;
     },
   };
+}
+
+/**
+ * A virtual clock that fails the case by assertion once slept `limit` past its start, for a case
+ * that waits for something the code under test should have brought about within that time.
+ *
+ * @param {number} [limit] milliseconds, ten virtual minutes by default
+ * @param {number} [start]
+ */
+export function boundedClock(limit = 600_000, start = Date.parse('2026-12-08T10:00:00.000Z')) {
+  return virtualClock(start, { until: start + limit });
 }
 
 /** The machine's own clock with every lease at its default, for cases that run real processes' code in this one. */
