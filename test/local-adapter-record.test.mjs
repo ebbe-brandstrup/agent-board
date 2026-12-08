@@ -12,6 +12,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { ASKS, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { scratchFolders } from './scratch.mjs';
+import { systemTiming } from './clock.mjs';
 
 const newScratch = scratchFolders('board-held-');
 
@@ -32,7 +33,7 @@ test('a command that finds the record held waits on the clock, letting other wor
   }, 5);
   const started = Date.now();
   try {
-    await assert.rejects(openLocalBoard(root).facts(BoardId.fresh()), (error) => error.code === 'no-board');
+    await assert.rejects(openLocalBoard(root, systemTiming).facts(BoardId.fresh()), (error) => error.code === 'no-board');
   } finally {
     clearInterval(ticking);
     holder.exec('ROLLBACK');
@@ -53,7 +54,7 @@ test("a taken message's acknowledgement is a request in its recipient's outbox, 
   const record = openRecordForWriting(folder.record);
   await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'take me', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
   record.close();
-  const board = openLocalBoard(root);
+  const board = openLocalBoard(root, systemTiming);
   const taken = await board.take(critic, { timeout: 0 });
   assert.equal(taken.message.id.toString(), id.toString());
   await taken.ack();

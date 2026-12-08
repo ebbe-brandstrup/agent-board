@@ -23,41 +23,44 @@ import { SUBJECTS } from './subjects.mjs';
  * one at a time: each is decided against what the record holds about it, read just before, and its
  * outcome appended; a request is removed once the record holds its outcome. Records are written once
  * at the subjects their identities give them, so a forwarder stopped at any point and started again,
- * or two forwarders running at once, record each decision once. A pass or a renewal the server does
+ * or two forwarders running at once, record each decision once. Its record is renewed as its work
+ * progresses, after each request it decides (`runForwarding`). A pass or a renewal the server does
  * not answer in time is made again at the next, and a connection that closes, as a server restarted
  * or a network dropped closes it, is made again at the next pass or renewal, so neither stops the
  * forwarder. It removes its record when it stops.
  *
  * @param {{ server: string, issuer: string, ca?: string }} config
  * @param {{ grants: string, input: string, watch?: number, emit: (value: unknown) => void,
- *   signal?: AbortSignal, clock?: () => number }} options with `watch`, a pass every `watch`
+ *   signal?: AbortSignal, timing: import('../timing.mjs').Timing }} options `timing` gives the clock and
+ *   the length of the forwarder's lease; with `watch`, a pass every `watch`
  *   milliseconds until `signal` aborts, each pass that did something emitted as a line; without, one pass
  * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number } } | { stopped: string }>}
  * @throws {BoardRefusal} `forwarder-running` while another forwarder's record is live;
  *   `bad-credential` for a signing key that is not an account's; `no-board` for a server that
  *   cannot be reached
  */
-export async function runNatsForwarder(config, { grants, input, watch, emit, signal, clock = Date.now }) {
+export async function runNatsForwarder(config, { grants, input, watch, emit, signal, timing }) {
+  const { clock, leases } = timing;
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: 'forwarder', permissions: forwarderPermissions() });
   const holder = randomBytes(8).toString('hex');
   const connection = reconnecting(() => connectWith(config, credential), config.server);
   const issued = issuedMembers();
-  const putRecord = async () => (await (await connection.open()).bucket(BUCKETS.forwarders)).put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock(), watch)));
+  const putRecord = async () => (await (await connection.open()).bucket(BUCKETS.forwarders)).put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock.now(), leases.forwarder)));
   return runForwarding({
     where: config.server,
     take: async () => {
-      if (await hasForwarder(await connection.open(), clock())) throw new BoardRefusal('forwarder-running', 'a forwarder already runs for this board; its record in the forwarders bucket is live');
+      if (await hasForwarder(await connection.open(), clock.now())) throw new BoardRefusal('forwarder-running', 'a forwarder already runs for this board; its record in the forwarders bucket is live');
       await putRecord();
     },
     open: async () => {},
-    pass: () => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued }, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 } }),
+    pass: (progressed) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, progressed }, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 } }),
     renew: putRecord,
     outlives: (error) => isUnansweredInTime(error) || isConnectionLost(error),
     release: async () => {
       await connection.whileOpen(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder), undefined).catch(() => {});
     },
     close: () => connection.close(),
-  }, { watch, emit, signal });
+  }, { watch, emit, signal, timing });
 }
 
 /** Whether `error` says the server could not be reached or the connection went, as a refusal or as the client's own error. */
@@ -98,15 +101,16 @@ async function forwarderRecords(client) {
  * time, keeping what it decided, and the next pass goes on from there; each record is written once,
  * so a decision cut short is made again whole.
  */
-async function forwardOnce(client, { grantsFolder, issued }, clock) {
+async function forwardOnce(client, { grantsFolder, issued, progressed }, clock) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
   const grants = await readGrants(grantsFolder);
-  const now = new Date(clock()).toISOString();
+  const now = new Date(clock.now()).toISOString();
   try {
     for (const owner of membersToDecide(requesters(grants), await issued.since(client))) {
       for (const request of await requestsOf(client, owner)) {
         const outcome = await decideAndRemove(client, request, { owner, grants, now });
         if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
+        await progressed();
       }
     }
   } catch (error) {

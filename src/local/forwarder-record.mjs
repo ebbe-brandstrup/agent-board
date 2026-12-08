@@ -4,7 +4,7 @@ import { forwarderRecord, hasLiveForwarder, parseForwarderRecord, serialiseForwa
 
 import { jsonNamesIn, removeIfPresent, textIfPresent, writeInBoard } from './files.mjs';
 
-export { forwarderRecord, hasLiveForwarder, isLive, LIVENESS_FLOOR_MS, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
+export { forwarderRecord, hasLiveForwarder, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 
 /**
  * @param {string} folder the board's forwarders folder
@@ -30,20 +30,19 @@ export async function takeForwarderRecord(folder, record, now) {
   const found = await readForwarderRecords(folder);
   if (hasLiveForwarder(found, now)) throw new BoardRefusal('forwarder-running', `a forwarder already runs for this board; its record in ${folder} is live`);
   for (const { holder } of found) await removeIfPresent(fileOf(folder, holder));
-  await writeInBoard(path.dirname(folder), fileOf(folder, record.holder), serialiseForwarderRecord(record));
+  await writeInBoard(path.dirname(folder), fileOf(folder, record.holder), serialiseForwarderRecord(record), () => now);
 }
 
 /**
- * Renews a running forwarder's own record, from the time at which it writes it. Each forwarder writes
- * only its own record, so a renewal that comes late leaves every other forwarder's as it was.
+ * Writes a running forwarder's own record again, which renews it. Each forwarder writes only its
+ * own record, so a renewal that comes late leaves every other forwarder's as it was.
  *
  * @param {string} folder the board's forwarders folder
- * @param {string} holder the forwarder's token
- * @param {number | undefined} watch the forwarder's interval between passes
- * @param {() => number} clock milliseconds since the epoch
+ * @param {ForwarderRecord} record the forwarder's, made for the time it is written
+ * @param {() => number} now milliseconds since the epoch, for the write's temporary file
  */
-export async function renewForwarderRecord(folder, holder, watch, clock) {
-  await writeInBoard(path.dirname(folder), fileOf(folder, holder), serialiseForwarderRecord(forwarderRecord(holder, clock(), watch)));
+export async function renewForwarderRecord(folder, record, now) {
+  await writeInBoard(path.dirname(folder), fileOf(folder, record.holder), serialiseForwarderRecord(record), now);
 }
 
 /** Removes a stopping forwarder's own record. */

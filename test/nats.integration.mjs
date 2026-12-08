@@ -36,6 +36,7 @@ import { latencyProxy } from './nats/latency-proxy.mjs';
 import { RECORDER, RECORDER_GRANTS, recordWatching, viewTables } from './contract/recorder.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { systemTiming } from './clock.mjs';
 
 /** Long enough for a command to have reached the server and begun its wait. */
 const WAITING_MS = 1500;
@@ -68,7 +69,7 @@ describe('the NATS board', () => {
 
   const portOf = async (member) => {
     const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
-    return openNatsBoard(JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), { BOARD_KEEPER });
+    return openNatsBoard(JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), { BOARD_KEEPER }, systemTiming);
   };
 
   test('a message taken and not acknowledged holds back the later ones, and is the one taken next', async (t) => {
@@ -245,7 +246,7 @@ describe('the NATS board', () => {
     const proxy = await latencyProxy(board.server.url, { delayMs });
     t.after(() => proxy.close());
     const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
-    const opened = openNatsBoard({ ...JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), server: proxy.url }, { BOARD_KEEPER });
+    const opened = openNatsBoard({ ...JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), server: proxy.url }, { BOARD_KEEPER }, systemTiming);
     t.after(() => opened.close());
     await opened.port.lastWake(MemberId.parse(member));
     return opened.port;

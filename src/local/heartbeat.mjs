@@ -1,3 +1,4 @@
+import { isLive, leaseUntil } from '../lease.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { shaped } from '../shape.mjs';
 
@@ -14,7 +15,7 @@ const REFUSAL = { code: 'bad-record', what: 'a heartbeat' };
  * @returns {Heartbeat}
  */
 export function heartbeatFor(now, ttl) {
-  return Object.freeze({ until: new Date(now + ttl).toISOString() });
+  return Object.freeze({ until: leaseUntil(now, ttl) });
 }
 
 /** @param {Heartbeat} heartbeat @returns {string} the text of a member's heartbeat file */
@@ -43,5 +44,5 @@ export function parseHeartbeat(text) {
  * @returns {boolean} whether the heartbeat has not lapsed
  */
 export function isPresent(heartbeat, now) {
-  return heartbeat !== undefined && Date.parse(heartbeat.until) > now;
+  return heartbeat !== undefined && isLive(heartbeat.until, now);
 }

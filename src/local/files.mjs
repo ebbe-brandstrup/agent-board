@@ -4,8 +4,6 @@ import { chmod, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promi
 import path from 'node:path';
 import { modeOf } from './board-folder.mjs';
 
-/** How old a temporary file must be before the owner of its folder takes it for a crashed write's. */
-export const STALE_TEMPORARY_MS = 60_000;
 const TEMPORARY = /^\..+\.(?<time>\d+)-[0-9a-f]+\.tmp$/;
 
 /**
@@ -21,39 +19,52 @@ export function temporaryNameFor(name, now) {
 /**
  * @param {string} name a file's name
  * @param {number} now milliseconds since the epoch
- * @returns {boolean} whether it is a temporary file `temporaryNameFor` named more than
- *   `STALE_TEMPORARY_MS` before `now`, which no write still in progress holds
+ * @param {number} staleAfter milliseconds a temporary file lives before it is taken for a crashed
+ *   write's: the board's `staleWrite` lease
+ * @returns {boolean} whether it is a temporary file `temporaryNameFor` named more than `staleAfter`
+ *   before `now`, which no write still in progress holds
  */
-export function isStaleTemporary(name, now) {
+export function isStaleTemporary(name, now, staleAfter) {
   const time = TEMPORARY.exec(name)?.groups.time;
-  return time !== undefined && now - Number(time) > STALE_TEMPORARY_MS;
+  return time !== undefined && now - Number(time) > staleAfter;
 }
 
 /**
- * Removes the stale temporary files in each folder, as the folder's owner does when it starts.
+ * Removes the stale temporary files in each folder, as the folder's owner does when it starts. A
+ * write that is slower than the lease finds its temporary gone, and writes again (`writeAtomically`).
  *
  * @param {string[]} folders
  * @param {number} now milliseconds since the epoch
+ * @param {number} staleAfter milliseconds a temporary file lives: the board's `staleWrite` lease
  */
-export async function clearStaleTemporaries(folders, now) {
+export async function clearStaleTemporaries(folders, now, staleAfter) {
   for (const folder of folders) {
     const names = await ifPresent(() => readdir(folder), []);
-    for (const name of names.filter((each) => isStaleTemporary(each, now))) await removeIfPresent(path.join(folder, name));
+    for (const name of names.filter((each) => isStaleTemporary(each, now, staleAfter))) await removeIfPresent(path.join(folder, name));
   }
 }
 
 /**
  * Writes a file that others read, so a reader sees either no file or the whole text: the text goes
  * to a temporary file in the same folder, is synced, and is renamed into place. The folder must
- * exist.
+ * exist. A write that took longer than the staleness lease finds its temporary removed as a crashed
+ * write's; it writes again under a new one, which leaves the file the same.
  *
  * @param {string} file
  * @param {string} text
+ * @param {() => number} now milliseconds since the epoch, which stamps each temporary file
  */
-export async function writeAtomically(file, text) {
-  const temporary = path.join(path.dirname(file), temporaryNameFor(path.basename(file), Date.now()));
-  await writeSynced(temporary, text);
-  await rename(temporary, file);
+export async function writeAtomically(file, text, now) {
+  for (;;) {
+    const temporary = path.join(path.dirname(file), temporaryNameFor(path.basename(file), now()));
+    await writeSynced(temporary, text);
+    try {
+      await rename(temporary, file);
+      return;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
 }
 
 /** Creates a file that must not exist yet and returns once its text is synced to disk. */
@@ -165,10 +176,10 @@ export async function makeBoardFolder(root, folder) {
   for (let depth = 0; depth <= parts.length; depth += 1) await makeOneFolder(path.join(root, ...parts.slice(0, depth)), modeOf(parts.slice(0, depth)));
 }
 
-/** Writes a file atomically inside a board folder, making its folders with their modes first. */
-export async function writeInBoard(root, file, text) {
+/** Writes a file atomically inside a board folder, making its folders with their modes first; `now` is as `writeAtomically` takes it. */
+export async function writeInBoard(root, file, text, now) {
   await makeBoardFolder(root, path.dirname(file));
-  await writeAtomically(file, text);
+  await writeAtomically(file, text, now);
 }
 
 async function makeOneFolder(folder, mode) {

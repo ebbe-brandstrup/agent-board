@@ -3,11 +3,8 @@ import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { handOverCommand } from './harness-rows.mjs';
 
-/** How long the member stays present after each heartbeat its receiver keeps. */
-export const HEARTBEAT_TTL_MS = 30_000;
-
-/** How often, at the least, a waiting receiver renews its heartbeat: well within its time to live. */
-export const HEARTBEAT_EVERY_MS = HEARTBEAT_TTL_MS / 3;
+/** How many times a waiting receiver renews its heartbeat within the presence lease it writes. */
+export const HEARTBEATS_PER_LEASE = 3;
 
 /**
  * The longest a receiver waits on the board at once. Between waits it learns whether a newer
@@ -68,6 +65,7 @@ export const WAIT_SLICE_MS = 500;
  * @param {boolean} [input.newRun] whether this receiver starts a new run of its session
  * @param {number} [input.timeout] milliseconds after which the receiver ends, where that comes
  *   before its row's `longestWait`
+ * @param {number} input.presence the board's presence lease: the milliseconds each heartbeat keeps the member present
  * @param {number} input.interval the board's wake interval: the fewest milliseconds between two wakes
  * @param {BoardId} input.receiver this receiver's own id
  * @param {object} input.effects what the receiver learns from, and does in, its process:
@@ -81,7 +79,7 @@ export const WAIT_SLICE_MS = 500;
  * @throws {BoardRefusal} `bad-record`, before arming, for a session that is not a `SessionId`; any
  *   refusal of the port, a failure to commit a wake included, which makes no hand-over
  */
-export async function receive({ port, member, harness, session, newRun = false, timeout = Infinity, interval, receiver, effects }) {
+export async function receive({ port, member, harness, session, newRun = false, timeout = Infinity, interval, presence, receiver, effects }) {
   requireSessionId(session);
   const outcome = { handedOver: [], failed: [] };
   const endedFirst = endedInItsProcess(effects);
@@ -97,7 +95,7 @@ export async function receive({ port, member, harness, session, newRun = false, 
     const ended = await whyItMustEnd({ port, member, receiver, effects });
     if (ended !== undefined) return { ...outcome, ended };
     if (effects.now() >= deadline) return { ...outcome, ...(await atDeadline({ port, member, harness, session, lastWake, effects })) };
-    if (effects.now() >= heartbeatDue) heartbeatDue = await keepHeartbeat(port, member, effects.now());
+    if (effects.now() >= heartbeatDue) heartbeatDue = await keepHeartbeat(port, member, effects.now(), presence);
     const wait = Math.min(WAIT_SLICE_MS, deadline - effects.now(), heartbeatDue - effects.now());
     if (effects.now() < wakeFrom) {
       await effects.sleep(Math.min(wait, wakeFrom - effects.now()));
@@ -241,7 +239,7 @@ async function isReadAsFarAsKnown(port, member, id) {
 }
 
 /** @returns {Promise<number>} when the next heartbeat is due */
-async function keepHeartbeat(port, member, now) {
-  await port.heartbeat(member, HEARTBEAT_TTL_MS);
-  return now + HEARTBEAT_EVERY_MS;
+async function keepHeartbeat(port, member, now, presence) {
+  await port.heartbeat(member, presence);
+  return now + presence / HEARTBEATS_PER_LEASE;
 }

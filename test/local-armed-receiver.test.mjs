@@ -8,6 +8,7 @@ import { openLocalBoard } from '../src/local/adapter.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { systemTiming } from './clock.mjs';
 
 const critic = MemberId.parse('run/critic');
 const builder = MemberId.parse('run/builder');
@@ -15,7 +16,7 @@ const builder = MemberId.parse('run/builder');
 async function withBoard(run) {
   const root = path.join(await mkdtemp(path.join(tmpdir(), 'board-armed-')), 'board');
   try {
-    await run(openLocalBoard(root), root);
+    await run(openLocalBoard(root, systemTiming), root);
   } finally {
     await rm(path.dirname(root), { recursive: true, force: true });
   }

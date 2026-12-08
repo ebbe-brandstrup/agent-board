@@ -11,6 +11,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { framed } from '../src/receiver/frame.mjs';
 import { commandPath } from './commands.mjs';
+import { virtualClock } from './clock.mjs';
 
 const board = commandPath('board');
 const scratch = mkdtempSync(path.join(tmpdir(), 'board-command-'));
@@ -98,9 +99,9 @@ test('a board configuration naming no file is refused as bad-config, exit 1', ()
 });
 
 test("every board's forwarder takes its grants where its adapter keeps them: a local one refuses --grants, a NATS one needs it", async () => {
-  const local = openBoard({ adapter: 'local', folder: path.join(scratch, 'unused') }, { env: {} });
+  const local = openBoard({ adapter: 'local', folder: path.join(scratch, 'unused') }, { env: {}, clock: virtualClock() });
   await assert.rejects(local.forward({ grants: scratch, emit: () => {} }), refusedAs('bad-invocation'));
-  const nats = openBoard({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }, { env: {} });
+  const nats = openBoard({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }, { env: {}, clock: virtualClock() });
   await assert.rejects(nats.forward({ readInput: async () => '', emit: () => {} }), refusedAs('bad-invocation'));
 });
 

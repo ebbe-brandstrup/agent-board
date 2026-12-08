@@ -11,12 +11,13 @@ import { makeBoardFolder } from '../src/local/files.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SessionId } from '../src/session-id.mjs';
+import { systemTiming } from './clock.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 const critic = MemberId.parse(MEMBERS.critic);
 const [session, otherSession] = [SessionId.parse('session-one'), SessionId.parse('session-two')];
 
-wakeRecordContract(newLocalBoard, async (board) => ({ port: openLocalBoard(board.folder), close: async () => {} }));
+wakeRecordContract(newLocalBoard, async (board) => ({ port: openLocalBoard(board.folder, systemTiming), close: async () => {} }));
 
 describe("the local board's unread posts to a member", () => {
   let board;
@@ -25,7 +26,7 @@ describe("the local board's unread posts to a member", () => {
     board = await newLocalBoard();
     await board.grant(GRANTS);
     await board.start();
-    port = openLocalBoard(board.folder);
+    port = openLocalBoard(board.folder, systemTiming);
   });
   afterEach(() => board.close());
   const post = async (text) => (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value;

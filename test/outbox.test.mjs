@@ -4,7 +4,9 @@ import { mkdir, opendir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { MAX_OUTBOX_ENTRIES, MAX_SERVED_OUTBOX_ENTRIES, readOutbox, writeIntoOutbox } from '../src/local/outbox.mjs';
+import { clearStaleTemporaries } from '../src/local/files.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { virtualClock } from './clock.mjs';
 import { scratchFolders } from './scratch.mjs';
 
 const member = MemberId.parse('run/builder');
@@ -47,7 +49,7 @@ test("an outbox past the members' bound is read whole, as far as the forwarder's
 });
 
 /** Writes a request of the builder's into `outbox`, answering `'placed'` or the code it was refused with. */
-const written = (root, outbox, name, openFolder) => writeIntoOutbox({ root, outbox, name, text: `{"name":"${name}"}`, member }, { openFolder }).then(() => 'placed', (error) => error.code);
+const written = (root, outbox, name, openFolder) => writeIntoOutbox({ root, outbox, name, text: `{"name":"${name}"}`, member }, { now: virtualClock().now, openFolder }).then(() => 'placed', (error) => error.code);
 
 test('a request is written into an outbox holding fewer entries than the bound, and refused outbox-full, leaving nothing, once it holds that many', async () => {
   const { root, outbox } = await boardsOutbox();
@@ -55,7 +57,7 @@ test('a request is written into an outbox holding fewer entries than the bound, 
   assert.equal(await written(root, outbox, 'last.json'), 'placed');
   assert.equal(await readFile(path.join(outbox, 'last.json'), 'utf8'), '{"name":"last.json"}');
   const before = (await readdir(outbox)).sort();
-  await assert.rejects(writeIntoOutbox({ root, outbox, name: 'past.json', text: '{}', member }), (error) => error.code === 'outbox-full' && error.message.includes('run/builder'));
+  await assert.rejects(writeIntoOutbox({ root, outbox, name: 'past.json', text: '{}', member }, { now: virtualClock().now }), (error) => error.code === 'outbox-full' && error.message.includes('run/builder'));
   assert.deepEqual((await readdir(outbox)).sort(), before);
 });
 
@@ -101,4 +103,24 @@ test("an outbox past the forwarder's bound is read no further than one entry pas
   };
   assert.deepEqual(await readOutbox(outbox, { openFolder }), { names: [], overfull: true });
   assert.ok(reads <= MAX_SERVED_OUTBOX_ENTRIES + 1, `${reads} entries read`);
+});
+
+test("a request whose temporary file is swept as stale before it is renamed is written again, under a new one, and lands once", async () => {
+  const { root, outbox } = await boardsOutbox();
+  const clock = virtualClock();
+  const STALE_AFTER_MS = 1000;
+  let swept = false;
+  const openFolder = async (folder) => {
+    if (!swept) {
+      swept = true;
+      clock.advance(STALE_AFTER_MS + 1);
+      await clearStaleTemporaries([outbox], clock.now(), STALE_AFTER_MS);
+      assert.deepEqual(await readdir(outbox), [], 'the temporary is gone before the rename');
+    }
+    return opendir(folder);
+  };
+  await writeIntoOutbox({ root, outbox, name: 'slow.json', text: '{"name":"slow.json"}', member }, { now: clock.now, openFolder });
+  assert.equal(swept, true);
+  assert.deepEqual(await readdir(outbox), ['slow.json']);
+  assert.equal(await readFile(path.join(outbox, 'slow.json'), 'utf8'), '{"name":"slow.json"}');
 });

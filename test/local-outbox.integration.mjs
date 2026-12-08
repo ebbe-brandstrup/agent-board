@@ -13,6 +13,7 @@ import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { postRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { systemTiming } from './clock.mjs';
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
 
@@ -115,7 +116,7 @@ describe('one pass decides the requests of every member in one transaction', () 
     const between = [[builder, critic], [builder, critic], [critic, builder]];
     for (const [from, to] of between) await files.writeToOutbox(from, { message: BoardId.fresh() }, serialiseRequest(postRequest({ to, text: 'together' })));
     const calls = [];
-    const line = await runForwarder(board.folder, { emit: () => {}, openRecord: recordNotingDecisions(calls) });
+    const line = await runForwarder(board.folder, { emit: () => {}, timing: systemTiming, openRecord: recordNotingDecisions(calls) });
     assert.deepEqual(line, { pass: { recorded: between.length, acknowledged: 0, refused: 0 } });
     assert.deepEqual(calls, [{ decideAll: between.length }]);
   });

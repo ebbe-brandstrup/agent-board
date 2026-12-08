@@ -24,7 +24,9 @@ const WAITER = `
 import { openLocalBoard } from ${JSON.stringify(new URL('../src/local/adapter.mjs', import.meta.url).href)};
 import { MemberId } from ${JSON.stringify(new URL('../src/member-id.mjs', import.meta.url).href)};
 import { SessionId } from ${JSON.stringify(new URL('../src/session-id.mjs', import.meta.url).href)};
-const port = openLocalBoard(process.argv[1]);
+import { systemClock } from ${JSON.stringify(new URL('../src/system-clock.mjs', import.meta.url).href)};
+import { timingOf } from ${JSON.stringify(new URL('../src/timing.mjs', import.meta.url).href)};
+const port = openLocalBoard(process.argv[1], timingOf(undefined, systemClock));
 const [member, session] = [MemberId.parse(process.argv[2]), SessionId.parse(process.argv[3])];
 for (;;) await port.nextUnread(member, { session, timeout: 500 });
 `;

@@ -4,7 +4,7 @@ import { BoardId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { wakeRoom, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
-import { HEARTBEAT_TTL_MS } from '../src/receiver/receiver.mjs';
+import { HEARTBEATS_PER_LEASE } from '../src/receiver/receiver.mjs';
 import { boardHolding, critic, frameFor, laterSession, messageSaying, receiveWith, session } from './receiver/memory-board.mjs';
 import { SessionId } from '../src/session-id.mjs';
 
@@ -176,14 +176,15 @@ test('a receiver whose session has ended, or that is asked to stop, while it wai
   }
 });
 
-test('a receiver with nothing unread keeps its heartbeat while it waits, until its timeout', async () => {
+test("a receiver with nothing unread keeps its heartbeat while it waits, for the board's presence lease and renewed a third of it apart, until its timeout", async () => {
   const board = boardHolding([]);
-  const outcome = await receiveWith(board, { harness: HARNESS_ROWS.codex, timeout: 3 * HEARTBEAT_TTL_MS, effects: { run: async () => ({ status: 0 }) } });
+  const presence = 9000;
+  const outcome = await receiveWith(board, { harness: HARNESS_ROWS.codex, presence, timeout: 3 * presence, effects: { run: async () => ({ status: 0 }) } });
   assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'timeout' });
   const beats = board.calls.filter(([name]) => name === 'heartbeat').map(([, , ttl, at]) => ({ ttl, at }));
-  assert.ok(beats.every(({ ttl }) => ttl === HEARTBEAT_TTL_MS));
+  assert.ok(beats.every(({ ttl }) => ttl === presence), JSON.stringify(beats));
   const gaps = beats.slice(1).map(({ at }, index) => at - beats[index].at);
-  assert.ok(beats.length >= 3 && gaps.every((gap) => gap < HEARTBEAT_TTL_MS), JSON.stringify(beats));
+  assert.ok(beats.length >= 3 * HEARTBEATS_PER_LEASE && gaps.every((gap) => gap === presence / HEARTBEATS_PER_LEASE), JSON.stringify(beats));
 });
 
 test('a receiver given no session is refused before anything is armed', async () => {

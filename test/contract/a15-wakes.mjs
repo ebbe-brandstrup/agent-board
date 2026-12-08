@@ -2,7 +2,7 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { RENEWAL_NOTE } from '../../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../../src/receiver/harness-rows.mjs';
-import { HEARTBEAT_TTL_MS } from '../../src/receiver/receiver.mjs';
+import { DEFAULT_LEASES } from '../../src/timing.mjs';
 import { eventually } from '../local/board-factory.mjs';
 import { MEMBERS } from './members.mjs';
 import { CASE_MS, sessionsForEachTest } from './sessions.mjs';
@@ -66,7 +66,7 @@ export function a15Wakes(newBoard) {
       assert.deepEqual(ended.map(({ stderr }) => waitingIn(stderr)), ['14', '10', '6', '2', undefined]);
     });
 
-    test('a member whose receiver no longer runs stops being present, and a post requiring a listener is refused', { timeout: HEARTBEAT_TTL_MS + CASE_MS }, async () => {
+    test('a member whose receiver no longer runs stops being present, and a post requiring a listener is refused', { timeout: DEFAULT_LEASES.presence + CASE_MS }, async () => {
       const receiver = sessions().receiver(critic, 'codex', ['--session', 's', '--timeout', '1000']);
       await eventually(signal(), () => board().run(['present', critic]), ({ value }) => value.present === true);
       assert.equal((await receiver.ended).value.ended, 'timeout');

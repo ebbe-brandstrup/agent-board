@@ -3,6 +3,7 @@ import path from 'node:path';
 import { writeInBoard } from '../../src/local/files.mjs';
 import { acknowledgeRequest, ASKS, postRequest, requestFileName, serialiseRequest } from '../../src/forwarder/requests.mjs';
 import { BoardId } from '../../src/ids.mjs';
+import { systemTiming } from '../clock.mjs';
 
 /** Fresh message ids in the order their names sort, which is the order the board decides them in. */
 export const idsInOrder = (count) => Array.from({ length: count }, () => BoardId.fresh()).sort((a, b) => a.toString().localeCompare(b.toString()));
@@ -20,7 +21,7 @@ export const waitingAcknowledgement = () => ({ asked: { message: BoardId.fresh()
 export async function placeInOutbox(folder, member, requests) {
   const outbox = folder.outbox(member);
   const staging = path.join(path.dirname(outbox), '.staging');
-  await writeInBoard(folder.root, path.join(staging, requestFileName(requests[0].asked)), requests[0].text);
+  await writeInBoard(folder.root, path.join(staging, requestFileName(requests[0].asked)), requests[0].text, systemTiming.clock.now);
   for (let start = 1; start < requests.length; start += 500) {
     await Promise.all(requests.slice(start, start + 500).map(({ asked, text }) => writeFile(path.join(staging, requestFileName(asked)), text)));
   }

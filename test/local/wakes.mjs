@@ -10,7 +10,8 @@ import { boardFolder } from '../../src/local/board-folder.mjs';
 import { MAX_OUTBOX_ENTRIES } from '../../src/local/outbox.mjs';
 import { readRequest, serialiseRequest } from '../../src/forwarder/requests.mjs';
 import { MemberId } from '../../src/member-id.mjs';
-import { HEARTBEAT_EVERY_MS, HEARTBEAT_TTL_MS } from '../../src/receiver/receiver.mjs';
+import { HEARTBEATS_PER_LEASE } from '../../src/receiver/receiver.mjs';
+import { DEFAULT_LEASES } from '../../src/timing.mjs';
 
 const { builder, critic } = MEMBERS;
 const WAKE_CASE_MS = 3 * CASE_MS;
@@ -115,12 +116,12 @@ function wakeWatch(board, signal) {
     },
     /**
      * Waits until the member's receiver has waited a whole heartbeat interval from now: a waiting
-     * receiver renews the member's heartbeat every `HEARTBEAT_EVERY_MS`, and a receiver that
+     * receiver renews the member's heartbeat every presence lease over `HEARTBEATS_PER_LEASE`, and a receiver that
      * handed a message back would wake the session many times within it.
      */
     aReceiverWaitsAWholeInterval: () => {
       const from = Date.now();
-      return eventually(signal(), heartbeatUntil, (until) => until - from >= HEARTBEAT_TTL_MS + HEARTBEAT_EVERY_MS - 1000);
+      return eventually(signal(), heartbeatUntil, (until) => until - from >= DEFAULT_LEASES.presence * (1 + 1 / HEARTBEATS_PER_LEASE) - 1000);
     },
     wakesBy: (events, id) => events.filter(({ event, prompt }) => event === 'prompt' && prompt.includes(`Message ${id} `)),
   };

@@ -8,6 +8,7 @@ import { ASKS, requestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { longestMemberId } from '../src/member-id.mjs';
 import { scratchFolders } from './scratch.mjs';
+import { systemTiming } from './clock.mjs';
 
 const newDeep = scratchFolders('deep-');
 
@@ -54,6 +55,6 @@ test("the longest member id's deepest file, a request's temporary file, is made 
   assert.equal(root.length, boardLength);
   const folder = boardFolder(root);
   const file = path.join(folder.outbox(longestMemberId()), request);
-  await writeInBoard(root, file, '{}');
+  await writeInBoard(root, file, '{}', systemTiming.clock.now);
   await access(file);
 });

@@ -15,6 +15,7 @@ import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
+import { systemTiming } from './clock.mjs';
 
 const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
 const session = SessionId.parse('s');
@@ -23,7 +24,7 @@ const FINDS_WITHIN_MS = 60000;
 
 wakeRecordContract(newNatsBoard, async (board, member) => {
   const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
-  return openNatsBoard(JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), { BOARD_KEEPER });
+  return openNatsBoard(JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), { BOARD_KEEPER }, systemTiming);
 });
 
 describe("the NATS board's wake record and looks, beyond what every board does", () => {
@@ -37,7 +38,7 @@ describe("the NATS board's wake record and looks, beyond what every board does",
 
   const portOf = async (t, member) => {
     const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
-    const opened = openNatsBoard(JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), { BOARD_KEEPER });
+    const opened = openNatsBoard(JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), { BOARD_KEEPER }, systemTiming);
     t.after(opened.close);
     return opened.port;
   };

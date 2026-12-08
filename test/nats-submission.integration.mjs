@@ -11,6 +11,7 @@ import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually } from './local/board-factory.mjs';
 import { newNatsBoard } from './nats/board-factory.mjs';
 import { cuttingProxy } from './nats/cutting-proxy.mjs';
+import { systemTiming } from './clock.mjs';
 
 /** Long enough for the server to have stored a request the proxy passed on. */
 const STORED_WITHIN_MS = 300;
@@ -24,7 +25,7 @@ test('a post whose connection closes after its request reached the board, before
   t.after(() => proxy.close());
   const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(MEMBERS.builder);
   const config = { ...JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), server: proxy.url };
-  const builder = openNatsBoard(config, { BOARD_KEEPER });
+  const builder = openNatsBoard(config, { BOARD_KEEPER }, systemTiming);
   t.after(() => builder.close().catch(() => {}));
   const resume = await board.pauseForwarders();
   const answer = await builder.port.post({ from: MemberId.parse(MEMBERS.builder), to: MemberId.parse(MEMBERS.critic), text: 'cut before the answer' }).then(
@@ -52,7 +53,7 @@ test('a post whose request the server refuses to take answers not-granted with t
   const keeper = await keep(await credentialFrom(credential, { account: board.server.account }));
   t.after(() => keeper.close());
   const { BOARD_CONFIG } = board.envOf(MEMBERS.builder);
-  const opened = openNatsBoard(JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), { BOARD_KEEPER: keeper.socket });
+  const opened = openNatsBoard(JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), { BOARD_KEEPER: keeper.socket }, systemTiming);
   t.after(() => opened.close());
   const refused = await opened.port.post({ from: builder, to: MemberId.parse(MEMBERS.critic), text: 'never taken' }).catch((error) => error);
   assert.deepEqual([refused.code, refused.details?.id], ['not-granted', undefined], String(refused));

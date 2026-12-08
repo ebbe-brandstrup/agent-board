@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { text } from 'node:stream/consumers';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
 import { sessionEnded } from './receiver/session-parent.mjs';
@@ -34,7 +33,7 @@ export function processIo() {
     stopSignal,
     receiverEffects: () => {
       const stopped = stopSignal();
-      return { now: Date.now, sleep: (ms) => sleep(ms), sessionEnded, stopped: () => stopped.aborted, run: runToItsEnd };
+      return { now: systemClock.now, sleep: systemClock.sleep, sessionEnded, stopped: () => stopped.aborted, run: runToItsEnd };
     },
   };
 }

@@ -2,9 +2,6 @@ import { listenOnce, postMessage } from './adapter.mjs';
 import { formOf } from './forms.mjs';
 import { BoardRefusal } from './refusal.mjs';
 
-/** How long a heartbeat keeps its member present when `--ttl` is not given. */
-export const DEFAULT_TTL_MS = 30_000;
-
 /**
  * The `board` command's subcommands as rows: the form each takes, what it does, and how it answers
  * the values read from that form. Each `run` takes those values and the command's `io`, and returns
@@ -34,8 +31,11 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   heartbeat: subcommand(
     '--as <id> [--ttl <ms>]',
-    'Marks <id> present for the time to live.',
-    async ({ as, ttl = DEFAULT_TTL_MS }, io) => ({ present: true, ...(await (await io.port()).heartbeat(as, ttl)) }),
+    'Marks <id> present for the time to live, the board\'s presence lease where --ttl is not given.',
+    async ({ as, ttl }, io) => {
+      const { port, timing } = await io.board();
+      return { present: true, ...(await port.heartbeat(as, ttl ?? timing.leases.presence)) };
+    },
   ),
   facts: subcommand(
     '<msg> --as <id>',

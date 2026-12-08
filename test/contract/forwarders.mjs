@@ -1,14 +1,14 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { LIVENESS_FLOOR_MS } from '../../src/forwarder/liveness.mjs';
+import { DEFAULT_LEASES } from '../../src/timing.mjs';
 import { DECISION_BOUND_MS } from '../../src/forwarder/submission.mjs';
 import { GRANTS, MEMBERS } from './members.mjs';
 import { eventually } from '../local/board-factory.mjs';
 
 const { builder, critic } = MEMBERS;
 /** Long enough for a forwarder's record to lapse once its forwarder no longer renews it. */
-const LAPSE_MS = LIVENESS_FLOOR_MS + 500;
+const LAPSE_MS = DEFAULT_LEASES.forwarder + 500;
 
 /** A13, the writer's part: each board has one writer, and a post reaches the board once whatever its writers do. */
 export function forwarders(newBoard) {

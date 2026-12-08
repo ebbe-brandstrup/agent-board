@@ -6,6 +6,7 @@ import { submitPost, submitRead, wroteNothing } from '../forwarder/submission.mj
 import { BoardId, requireBoardId } from '../ids.mjs';
 import { requireMemberId } from '../member-id.mjs';
 import { handedMessage, parseRecord } from '../records.mjs';
+import { isLive as isLease, leaseUntil } from '../lease.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { asRefusal, BUCKETS, connectBoard, isLive, reconnecting } from './board-client.mjs';
@@ -50,9 +51,10 @@ const json = (value) => JSON.stringify(value);
  *
  * @param {{ server: string, ca?: string }} config
  * @param {Record<string, string | undefined>} env the environment, for `BOARD_KEEPER`
+ * @param {import('../timing.mjs').Timing} timing the clock the port reads
  * @returns {{ port: import('../adapter.mjs').BoardPort, close: () => Promise<void> }}
  */
-export function openNatsBoard(config, env) {
+export function openNatsBoard(config, env, timing) {
   const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER).then(withReceiversParts), config.server);
   const run = (operation, settled) => async (...args) => {
     try {
@@ -67,12 +69,12 @@ export function openNatsBoard(config, env) {
   /** A submission, whose door settles each step itself, so it knows whether its request may be written. */
   const submitting = (operation) => run(operation, (_, work) => work);
   const port = asPort({
-    post: submitting(post),
+    post: submitting((client, message) => post(client, message, timing.clock)),
     take: as(take),
-    markRead: submitting(markRead),
-    heartbeat: as(heartbeat),
+    markRead: submitting((client, id, reader) => markRead(client, id, reader, timing.clock)),
+    heartbeat: as((client, member, ttl) => heartbeat(client, member, ttl, timing.clock)),
     facts: as(facts),
-    present: as(present),
+    present: as((client, member) => present(client, member, timing.clock)),
     posts: as(posts),
     show: as(show),
     nextUnread: as(nextUnread),
@@ -103,13 +105,13 @@ function requireCaller(client, member) {
   }
 }
 
-async function post(client, { from, to, text, replyTo }) {
+async function post(client, { from, to, text, replyTo }, clock) {
   requireCaller(client, from);
   const request = postRequest({ to, text, replyTo });
   const asked = { message: BoardId.fresh() };
   const address = { to: request.to, id: asked.message, from };
   refuseUnlessAddressable(client, address);
-  const stored = await submitPost(requestsOf(client, () => client.get(STREAM, SUBJECTS.post(address))), asked, request);
+  const stored = await submitPost(requestsOf(client, clock, () => client.get(STREAM, SUBJECTS.post(address))), asked, request);
   return { id: asked.message.toString(), thread: parseRecord(stored.string()).thread.toString() };
 }
 
@@ -133,7 +135,7 @@ function refuseUnlessAddressable(client, address) {
  * `no-board` once the connection closes, and reports every failure of the server's as a board
  * refusal, as the submission reads them.
  */
-function requestsOf(client, held) {
+function requestsOf(client, clock, held) {
   const whileOpen = (step) => async (...args) => {
     try {
       return await client.whileOpen(step(...args));
@@ -149,7 +151,7 @@ function requestsOf(client, held) {
       const { code, why } = refused.json();
       return new BoardRefusal(code, why);
     }),
-    forwarderLive: whileOpen(() => hasForwarder(client, Date.now())),
+    forwarderLive: whileOpen(() => hasForwarder(client, clock.now())),
     write: whileOpen(async (name, request) => {
       await send(client, name, serialiseRequest(request));
       return { remove: async () => {} };
@@ -208,13 +210,13 @@ async function messageFor(client, id) {
   return found;
 }
 
-async function markRead(client, id, reader) {
+async function markRead(client, id, reader, clock) {
   requireCaller(client, reader);
   const message = BoardId.parse(String(id));
   const found = await client.whileOpen(messageFor(client, message));
   refuseUnlessRecipient(found, reader, message);
   const asked = { message, fact: ASKS.read, attempt: BoardId.fresh() };
-  return submitRead(requestsOf(client, () => client.get(STREAM, SUBJECTS.fact('read', found))), asked, readRequest());
+  return submitRead(requestsOf(client, clock, () => client.get(STREAM, SUBJECTS.fact('read', found))), asked, readRequest());
 }
 
 async function facts(client, reader, id) {
@@ -270,16 +272,16 @@ function taken(client, pulled) {
   };
 }
 
-async function heartbeat(client, member, ttl) {
+async function heartbeat(client, member, ttl, clock) {
   requireCaller(client, member);
-  const until = new Date(Date.now() + ttl).toISOString();
+  const until = leaseUntil(clock.now(), ttl);
   await (await client.bucket(BUCKETS.presence)).put(SUBJECTS.memberKey(member), json({ until }));
   return { until };
 }
 
-async function present(client, member) {
+async function present(client, member, clock) {
   const entry = await (await client.bucket(BUCKETS.presence)).get(SUBJECTS.memberKey(requireMemberId(member)));
-  return entry?.operation === 'PUT' && Date.parse(entry.json().until) > Date.now();
+  return entry?.operation === 'PUT' && isLease(entry.json().until, clock.now());
 }
 
 async function armReceiver(client, member, receiver) {

@@ -2,8 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { framedIds, RENEWAL_NOTE, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
-import { HEARTBEAT_TTL_MS } from '../src/receiver/receiver.mjs';
-import { boardHolding, frameFor, INTERVAL, messageSaying, receiveWith, session } from './receiver/memory-board.mjs';
+import { boardHolding, frameFor, INTERVAL, messageSaying, PRESENCE_MS, receiveWith, session } from './receiver/memory-board.mjs';
 
 const renewed = (stream, status) => ({ handedOver: [], failed: [], ended: 'renewed', exit: { stream, status, text: RENEWAL_NOTE } });
 
@@ -82,12 +81,12 @@ test('a backlog larger than a wake holds reaches the session in as many wakes as
 test('a receiver does not wake its session before the interval since its last wake has passed, whichever receiver made it, and keeps its heartbeat meanwhile', async () => {
   const message = messageSaying('arrived just after a wake');
   const board = boardHolding([message], { wokenAt: 0 });
-  const interval = 3 * HEARTBEAT_TTL_MS;
+  const interval = 3 * PRESENCE_MS;
   const outcome = await receiveWith(board, { harness: HARNESS_ROWS.claude, interval });
   assert.deepEqual(outcome.handedOver, [message.id.toString()]);
   assert.deepEqual(board.wakes, [interval]);
   const beats = board.calls.filter(([name]) => name === 'heartbeat').map(([, , , at]) => at);
-  assert.ok(beats.length >= 3 && beats.slice(1).every((at, index) => at - beats[index] < HEARTBEAT_TTL_MS), JSON.stringify(beats));
+  assert.ok(beats.length >= 3 && beats.slice(1).every((at, index) => at - beats[index] < PRESENCE_MS), JSON.stringify(beats));
 });
 
 test('a receiver whose wake follows a last wake another receiver has since made commits nothing, and wakes its session an interval after that one', async () => {

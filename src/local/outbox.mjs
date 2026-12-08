@@ -47,26 +47,38 @@ export async function readOutbox(outbox, { openFolder = opendir } = {}) {
  * at once can leave the outbox a few entries past the bound, which `MAX_SERVED_OUTBOX_ENTRIES`
  * leaves room for.
  *
+ * A request whose temporary was removed meanwhile, as a stale one by another command of the member
+ * that found it older than the staleness lease, is written again under a new temporary: the
+ * request's name is its identity, so the second write is the same request.
+ *
  * @param {{ root: string, outbox: string, name: string, text: string, member: import('../member-id.mjs').MemberId }} request
  *   the board folder, the member's outbox, the request's file name and text, and its member, for the
  *   refusal's text
- * @param {{ openFolder?: typeof opendir }} [options] `openFolder` opens the outbox for the count, and
- *   defaults to `opendir`; a caller passes another only to observe or to order the counts
+ * @param {{ now: () => number, openFolder?: typeof opendir }} options `now` is milliseconds since the
+ *   epoch, which stamps each temporary; `openFolder` opens the outbox for the count, and defaults to
+ *   `opendir`; a caller passes another only to observe or to order the counts
  * @throws {BoardRefusal} `outbox-full`, leaving nothing written, where the count is past the bound
  */
-export async function writeIntoOutbox({ root, outbox, name, text, member }, { openFolder = opendir } = {}) {
+export async function writeIntoOutbox({ root, outbox, name, text, member }, { now, openFolder = opendir }) {
   await makeBoardFolder(root, outbox);
-  const temporary = path.join(outbox, temporaryNameFor(name, Date.now()));
-  await writeSynced(temporary, text);
-  const { count } = await countedEntries(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
-  if (count > MAX_OUTBOX_ENTRIES) {
-    await rm(temporary, { force: true });
-    throw wroteNothing(new BoardRefusal(
-      'outbox-full',
-      `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`,
-    ));
+  for (;;) {
+    const temporary = path.join(outbox, temporaryNameFor(name, now()));
+    await writeSynced(temporary, text);
+    const { count } = await countedEntries(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
+    if (count > MAX_OUTBOX_ENTRIES) {
+      await rm(temporary, { force: true });
+      throw wroteNothing(new BoardRefusal(
+        'outbox-full',
+        `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`,
+      ));
+    }
+    try {
+      await rename(temporary, path.join(outbox, name));
+      return;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
   }
-  await rename(temporary, path.join(outbox, name));
 }
 
 /** The outbox's entries counted up to `most`, with the names of the requests among them. */

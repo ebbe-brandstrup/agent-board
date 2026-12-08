@@ -10,6 +10,7 @@ import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { requestFileName } from '../src/forwarder/requests.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { systemTiming } from './clock.mjs';
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
 const { DatabaseSync } = await loadSqlite();
@@ -61,7 +62,7 @@ describe("one member's outbox, full of any kind of request, costs a pass a bound
   const onePassWithOthersPost = async () => {
     await files.writeToOutbox(critic, postTo(builder, 'from another member').asked, postTo(builder, 'from another member').text);
     const counts = { lookups: 0, decisions: 0 };
-    await runForwarder(board.folder, { emit: () => {}, openRecord: countingRecord(counts) });
+    await runForwarder(board.folder, { emit: () => {}, timing: systemTiming, openRecord: countingRecord(counts) });
     const othersPostRecorded = (await files.recordedPosts()).some(({ from }) => from.equals(critic));
     return { ...counts, othersPostRecorded };
   };

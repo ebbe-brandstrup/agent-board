@@ -9,6 +9,7 @@ import { writeInBoard } from '../../src/local/files.mjs';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
 import { commandPath } from '../commands.mjs';
 import { runBoard, stopAll, stopWithin, valueOf } from '../run-board.mjs';
+import { systemTiming } from '../clock.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 
@@ -64,7 +65,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {
     runText: (args, input) => runBoard(args, env, input),
     as: () => ({ run }),
     grant: (table, name = 'contract') => writeGrants(folder, name, table),
-    writeGrantsText: (name, text) => writeInBoard(folder, path.join(folder, 'grants', `${name}.json`), text),
+    writeGrantsText: (name, text) => writeInBoard(folder, path.join(folder, 'grants', `${name}.json`), text, systemTiming.clock.now),
     removeGrantsTable: (name) => rm(path.join(folder, 'grants', `${name}.json`)),
     start: async () => {
       forwarders.push(await startForwarder(env, home, folder));
@@ -150,7 +151,7 @@ async function linesOf(output) {
 }
 
 async function writeGrants(folder, name, table) {
-  await writeInBoard(folder, path.join(folder, 'grants', `${name}.json`), JSON.stringify(table));
+  await writeInBoard(folder, path.join(folder, 'grants', `${name}.json`), JSON.stringify(table), systemTiming.clock.now);
 }
 
 /** Runs `board forward --watch` with its output in a file, so nothing waits on a pipe, and returns once it reports its folder; a forwarder that begins otherwise is killed. */

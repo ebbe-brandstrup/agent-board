@@ -6,6 +6,8 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { RECEIVE } from '../src/receiver/commands.mjs';
 import { framed } from '../src/receiver/frame.mjs';
+import { virtualClock } from './clock.mjs';
+import { timingOf } from '../src/timing.mjs';
 
 const critic = MemberId.parse('run/critic');
 const messageSaying = (text) => {
@@ -51,7 +53,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     lastWake: async () => wakes.at(-1) ?? wokenAt,
   };
   const io = {
-    board: async () => ({ port, wakeInterval }),
+    board: async () => ({ port, wakeInterval, timing: timingOf(undefined, virtualClock()) }),
     port: async () => port,
     readStdin: async () => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...event }),
     receiverEffects: () => ({ now: () => time, sleep: async (ms) => { time += ms; await setImmediate(); }, sessionEnded: () => false, stopped: () => false }),

@@ -6,11 +6,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
-import { hasLiveForwarder, isLive, LIVENESS_FLOOR_MS, readForwarderRecords } from '../src/local/forwarder-record.mjs';
+import { hasLiveForwarder, isLive, readForwarderRecords } from '../src/local/forwarder-record.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { postRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { DEFAULT_LEASES } from '../src/timing.mjs';
 
 const builder = MemberId.parse(MEMBERS.builder);
 const critic = MemberId.parse(MEMBERS.critic);
@@ -180,7 +181,7 @@ describe("the local board's record, which only forwarders write", () => {
     try {
       const id = BoardId.fresh();
       await queuePost(id, 'held back');
-      await sleep(LIVENESS_FLOOR_MS + 1000);
+      await sleep(DEFAULT_LEASES.forwarder + 1000);
       assert.equal(hasLiveForwarder(await readForwarderRecords(files.folder.forwarders), Date.now()), true);
       for (const pid of board.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);
       holder.exec('COMMIT');

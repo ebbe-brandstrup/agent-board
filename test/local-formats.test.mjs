@@ -7,6 +7,7 @@ import { BoardRefusal } from '../src/refusal.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 const NOW = Date.parse('2026-11-27T10:00:00.000Z');
+const STALE_AFTER_MS = 60_000;
 
 test('a heartbeat keeps its member present until its time to live lapses', () => {
   const beat = parseHeartbeat(serialiseHeartbeat(heartbeatFor(NOW, 1000)));
@@ -22,13 +23,13 @@ for (const text of ['', '{"until":7}', '{"until":"soon"}', '{"until":"2026-11-27
   });
 }
 
-test("a forwarder's record is live until its expiry, which outlives a few missed passes", () => {
-  const record = parseForwarderRecord(serialiseForwarderRecord(forwarderRecord('holder-1', NOW, 1000)));
+test("a forwarder's record is live until its expiry, the length it was written with", () => {
+  const record = parseForwarderRecord(serialiseForwarderRecord(forwarderRecord('holder-1', NOW, 3000)));
   assert.deepEqual(record, { holder: 'holder-1', until: '2026-11-27T10:00:03.000Z' });
   assert.equal(isLive(record, NOW + 2999), true);
   assert.equal(isLive(record, NOW + 3000), false);
   assert.equal(isLive(undefined, NOW), false);
-  assert.equal(parseForwarderRecord(serialiseForwarderRecord(forwarderRecord('h', NOW, 20))).until, '2026-11-27T10:00:02.000Z');
+  assert.equal(parseForwarderRecord(serialiseForwarderRecord(forwarderRecord('h', NOW, 2000))).until, '2026-11-27T10:00:02.000Z');
 });
 
 test("a forwarder's record names no process, and one that does is refused as bad-record", () => {
@@ -40,8 +41,8 @@ test("a forwarder's record names no process, and one that does is refused as bad
 test('a temporary file older than the stale age is stale, and a recent one or any other file is not', () => {
   const name = temporaryNameFor('copy.json', NOW);
   assert.ok(name.startsWith('.copy.json.') && name.endsWith('.tmp'), name);
-  assert.equal(isStaleTemporary(name, NOW + 59_000), false);
-  assert.equal(isStaleTemporary(name, NOW + 61_000), true);
-  assert.equal(isStaleTemporary('copy.json', NOW + 61_000), false);
-  assert.equal(isStaleTemporary('.copy.json.notatime.tmp', NOW + 61_000), false);
+  assert.equal(isStaleTemporary(name, NOW + 59_000, STALE_AFTER_MS), false);
+  assert.equal(isStaleTemporary(name, NOW + 61_000, STALE_AFTER_MS), true);
+  assert.equal(isStaleTemporary('copy.json', NOW + 61_000, STALE_AFTER_MS), false);
+  assert.equal(isStaleTemporary('.copy.json.notatime.tmp', NOW + 61_000, STALE_AFTER_MS), false);
 });

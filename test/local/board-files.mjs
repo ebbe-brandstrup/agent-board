@@ -8,6 +8,7 @@ import { requestFileName } from '../../src/forwarder/requests.mjs';
 import { MemberId } from '../../src/member-id.mjs';
 import { MEMBERS } from '../contract/members.mjs';
 import { eventually } from './board-factory.mjs';
+import { systemTiming } from '../clock.mjs';
 
 /**
  * What a local integration case reads and writes in a board's folder directly, beside the `board`
@@ -36,7 +37,7 @@ export function boardFiles(root, signal) {
   const refusalNow = (owner, asked) => fromRecord((record) => record.refusal(owner, requestFileName(asked)), undefined);
   return {
     folder,
-    writeToOutbox: (owner, asked, text) => writeInBoard(folder.root, path.join(folder.outbox(owner), requestFileName(asked)), text),
+    writeToOutbox: (owner, asked, text) => writeInBoard(folder.root, path.join(folder.outbox(owner), requestFileName(asked)), text, systemTiming.clock.now),
     outboxFiles: (owner) => jsonIn(folder.outbox(owner)),
     unacknowledgedTo: async (member) => fromRecord((record) => [...record.unacknowledgedTo(member)].map(({ id }) => id.toString()), []),
     recordedPosts: () => fromRecord((record) => Object.values(MEMBERS).flatMap((member) => record.postsFrom(MemberId.parse(member))), []),

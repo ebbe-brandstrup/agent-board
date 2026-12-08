@@ -9,18 +9,18 @@ import { runKeeper } from './nats/keeping.mjs';
 import { timingOf } from './timing.mjs';
 
 /** The local forwarder reads the grants in its board's folder, so it takes none named. */
-function forwardingLocally(folder) {
+function forwardingLocally(folder, timing) {
   return async ({ grants, ...options }) => {
     if (grants !== undefined) throw new BoardRefusal('bad-invocation', "the local board's forwarder reads the grants in its board's folder; --grants is for a NATS board's");
-    return runForwarder(folder, options);
+    return runForwarder(folder, { ...options, timing });
   };
 }
 
 /** The NATS forwarder reads the grants tables in the folder `--grants` names, and the account's signing key on standard input. */
-function forwardingOnNats(config) {
+function forwardingOnNats(config, timing) {
   return async ({ grants, readInput, ...options }) => {
     if (grants === undefined) throw new BoardRefusal('bad-invocation', "a NATS board's forwarder names the folder of its grants tables with --grants");
-    return runNatsForwarder(config, { ...options, grants, input: await readInput() });
+    return runNatsForwarder(config, { ...options, grants, input: await readInput(), timing });
   };
 }
 
@@ -34,11 +34,11 @@ const VIEW = 'board.sqlite';
  * beside it, and how to let it go once a command is done with it.
  */
 const ADAPTERS = {
-  local: ({ folder }) => ({ port: openLocalBoard(folder), forward: forwardingLocally(folder), where: folder, view: path.join(path.dirname(folder), VIEW), close: async () => {} }),
-  nats: (config, { env }) => {
-    const { port, close } = openNatsBoard(config, env);
+  local: ({ folder }, { timing }) => ({ port: openLocalBoard(folder, timing), forward: forwardingLocally(folder, timing), where: folder, view: path.join(path.dirname(folder), VIEW), close: async () => {} }),
+  nats: (config, { env, timing }) => {
+    const { port, close } = openNatsBoard(config, env, timing);
     const installation = { issue: (request) => issue(config, request), revoke: (request) => revoke(config, request), provision: (request) => provision(config, request) };
-    return { port, forward: forwardingOnNats(config), keep: (options) => runKeeper(config, options), installation, where: config.server, close };
+    return { port, forward: forwardingOnNats(config, timing), keep: (options) => runKeeper(config, options), installation, where: config.server, close };
   },
 };
 
@@ -51,5 +51,6 @@ const ADAPTERS = {
  *   the configured board, with its wake interval and its timing: the clock and the length of each lease
  */
 export function openBoard(config, { env, clock }) {
-  return { ...ADAPTERS[config.adapter](config, { env }), wakeInterval: config.wakeInterval, timing: timingOf(config.leases, clock) };
+  const timing = timingOf(config.leases, clock);
+  return { ...ADAPTERS[config.adapter](config, { env, timing }), wakeInterval: config.wakeInterval, timing };
 }

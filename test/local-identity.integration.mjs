@@ -16,6 +16,8 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { commandPath } from './commands.mjs';
+import { systemTiming } from './clock.mjs';
+import { DEFAULT_LEASES } from '../src/timing.mjs';
 
 const RECEIVE = commandPath('board-receive');
 
@@ -136,7 +138,7 @@ describe('the local board, whose records carry the identities they were given', 
   });
 
   test('a forwarder record past its expiry counts as no forwarder, and a forwarder starting then removes it', async () => {
-    await writeInBoard(files.folder.root, path.join(files.folder.forwarders, 'gone.json'), serialiseForwarderRecord(forwarderRecord('gone', Date.now() - 10_000)));
+    await writeInBoard(files.folder.root, path.join(files.folder.forwarders, 'gone.json'), serialiseForwarderRecord(forwarderRecord('gone', systemTiming.clock.now() - 10_000, DEFAULT_LEASES.forwarder)), systemTiming.clock.now);
     assert.equal((await post('anyone?')).value.refused, 'no-board');
     assert.deepEqual(await files.outboxFiles(builder), []);
     await board.start();

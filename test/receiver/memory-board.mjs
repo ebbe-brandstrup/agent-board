@@ -14,6 +14,9 @@ export const [session, laterSession] = [SessionId.parse('the-session'), SessionI
 /** The interval the cases' receivers keep between wakes unless a case gives its own. */
 export const INTERVAL = 1000;
 
+/** The presence lease the cases' receivers keep their heartbeat on, unless a case gives its own. */
+export const PRESENCE_MS = 30_000;
+
 export const messageSaying = (text) => {
   const id = BoardId.fresh();
   return { id, from: builder, thread: id, text, verifiedBy: 'credential' };
@@ -143,6 +146,7 @@ export const receiveWith = (board, input) => receive({
   member: critic,
   session,
   interval: INTERVAL,
+  presence: PRESENCE_MS,
   receiver: BoardId.fresh(),
   ...input,
   effects: { ...stillRunning, now: board.now, sleep: board.sleep, ...input.effects },

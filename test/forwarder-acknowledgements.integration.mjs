@@ -17,6 +17,7 @@ import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { scratchFolders } from './scratch.mjs';
+import { systemTiming } from './clock.mjs';
 
 const newScratch = scratchFolders('board-backlog-');
 
@@ -42,7 +43,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     test(`made while another connection holds the record ${how}, is recorded once the record is let go, by the same forwarder`, async () => {
       await board.start();
       const id = await post('held');
-      const taken = await openLocalBoard(board.folder).take(critic, { timeout: 2000 });
+      const taken = await openLocalBoard(board.folder, systemTiming).take(critic, { timeout: 2000 });
       assert.equal(taken.message.id.toString(), id);
       const holder = new DatabaseSync(files.folder.record);
       holder.exec(hold);
@@ -69,7 +70,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
     await board.start();
     const id = await post('for a critic the machine lacks');
-    const port = openLocalBoard(board.folder);
+    const port = openLocalBoard(board.folder, systemTiming);
     const handedOver = [];
     for (let round = 0; round < 3; round += 1) {
       const taken = await port.take(critic, { timeout: 500 });
@@ -88,7 +89,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
     await board.start();
     const id = await post('for a critic the machine lacks');
-    const taken = await openLocalBoard(board.folder).take(critic, { timeout: 2000 });
+    const taken = await openLocalBoard(board.folder, systemTiming).take(critic, { timeout: 2000 });
     await taken.ack();
     await sleep(500);
     assert.deepEqual(await files.unacknowledgedTo(critic), [id], 'the acknowledgement waits');
@@ -112,7 +113,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
 async function boardWithBacklog(count) {
   const folder = boardFolder(path.join(await newScratch(), 'board'));
   await mkdir(folder.root);
-  await writeInBoard(folder.root, path.join(folder.grants, 'members.json'), JSON.stringify(GRANTS));
+  await writeInBoard(folder.root, path.join(folder.grants, 'members.json'), JSON.stringify(GRANTS), systemTiming.clock.now);
   const record = openRecordForWriting(folder.record);
   const ids = Array.from({ length: count }, () => BoardId.fresh());
   const at = new Date().toISOString();
@@ -139,7 +140,7 @@ test("an idle forwarder's pass reads no post's text, neither of the backlog wait
   await acknowledge(ids[0]);
   const lines = [];
   const stopping = new AbortController();
-  const running = runForwarder(folder.root, { watch: 20, emit: (line) => lines.push(line), signal: stopping.signal });
+  const running = runForwarder(folder.root, { watch: 20, emit: (line) => lines.push(line), signal: stopping.signal, timing: systemTiming });
   const acknowledgedSoFar = () => lines.reduce((sum, { pass }) => sum + (pass?.acknowledged ?? 0), 0);
   try {
     assert.equal(await eventually(signal, async () => acknowledgedSoFar(), (count) => count === 1), 1);

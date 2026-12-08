@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
-import { setImmediate as otherWorkFirst, setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate as otherWorkFirst } from 'node:timers/promises';
 import { boardFolder } from './board-folder.mjs';
 import { clearStaleTemporaries, makeBoardFolder, takeMembersFile, unlessUnreadable } from './files.mjs';
 import { forwarderRecord, releaseForwarderRecord, renewForwarderRecord, takeForwarderRecord } from './forwarder-record.mjs';
@@ -18,7 +18,7 @@ import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
  * Runs the local board's forwarder, the only writer of the board's record.
  *
  * It takes a forwarder record of its own, refusing while another forwarder's is live, keeps it
- * renewed while it runs, and emits `{ forwarding: <board folder> }`. Each pass looks in the outbox of
+ * renewed as its passes progress (`runForwarding`), and emits `{ forwarding: <board folder> }`. Each pass looks in the outbox of
  * each member the grants define or a fault in them left out (`requesters`), and no other folder,
  * takes a request only from a regular file the outbox's owner owns (`takeMembersFile`), passes over an outbox that holds more than
  * `MAX_SERVED_OUTBOX_ENTRIES` (`readOutbox`), and decides every request whose outcome the record
@@ -33,9 +33,10 @@ import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
  * record when it stops.
  *
  * @param {string} root the board folder
- * @param {{ watch?: number, emit: (value: unknown) => void, clock?: () => number, signal?: AbortSignal,
- *   openRecord?: (file: string) => object }} options
- *   with `watch`, a pass every `watch` milliseconds until `signal` aborts, each pass that did
+ * @param {{ watch?: number, emit: (value: unknown) => void, timing: import('../timing.mjs').Timing,
+ *   signal?: AbortSignal, openRecord?: (file: string) => object }} options
+ *   `timing` gives the clock and the lengths of the forwarder's lease and of the staleness of a
+ *   temporary file; with `watch`, a pass every `watch` milliseconds until `signal` aborts, each pass that did
  *   something emitted as a line; without, one pass. `openRecord` opens the record for writing, and
  *   defaults to the store's own opener; a caller passes another only to observe the store's use.
  * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number } } | { stopped: string }>}
@@ -43,26 +44,28 @@ import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
  * @throws {BoardRefusal} `forwarder-running` while another forwarder's record is live; and, after the
  *   pass in progress, the error of a renewal of its record that failed
  */
-export async function runForwarder(root, { watch, emit, clock = Date.now, signal, openRecord = openRecordForWriting }) {
+export async function runForwarder(root, { watch, emit, timing, signal, openRecord = openRecordForWriting }) {
   const folder = boardFolder(root);
   const holder = randomBytes(8).toString('hex');
+  const { clock, leases } = timing;
   const run = { record: undefined, userIds: userIdCache(), clock };
+  const recordNow = () => forwarderRecord(holder, clock.now(), leases.forwarder);
   return runForwarding({
     where: root,
     take: async () => {
       await makeForwarderFolders(folder);
-      await takeForwarderRecord(folder.forwarders, forwarderRecord(holder, clock(), watch), clock());
+      await takeForwarderRecord(folder.forwarders, recordNow(), clock.now());
     },
     open: async () => {
-      await clearStaleTemporaries([folder.root, folder.forwarders], clock());
-      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord);
+      await clearStaleTemporaries([folder.root, folder.forwarders], clock.now(), leases.staleWrite);
+      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, clock);
     },
-    pass: () => forwardOnce(folder, run),
-    renew: () => renewForwarderRecord(folder.forwarders, holder, watch, clock),
+    pass: (progressed) => forwardOnce(folder, run, progressed),
+    renew: () => renewForwarderRecord(folder.forwarders, recordNow(), clock.now),
     outlives: () => false,
     release: () => releaseForwarderRecord(folder.forwarders, holder),
     close: async () => run.record?.close(),
-  }, { watch, emit, signal });
+  }, { watch, emit, signal, timing });
 }
 
 async function makeForwarderFolders(folder) {
@@ -74,14 +77,14 @@ async function makeForwarderFolders(folder) {
  * holds it. It is opened before the forwarder says it is forwarding, so a forwarder that has said so
  * has nothing left to commit before its first request.
  */
-async function recordOnceAvailable(folder, watch, openRecord) {
+async function recordOnceAvailable(folder, watch, openRecord, clock) {
   for (;;) {
     try {
       return openRecord(folder.record);
     } catch (error) {
       if (!(error instanceof RecordUnavailable)) throw error;
     }
-    await sleep(Math.max(watch, 20));
+    await clock.sleep(Math.max(watch, 20));
   }
 }
 
@@ -89,11 +92,11 @@ async function recordOnceAvailable(folder, watch, openRecord) {
  * One pass: decides the undecided requests, stopping where the record is not available now, and
  * says what the grants it decided by left out.
  */
-async function forwardOnce(folder, run) {
+async function forwardOnce(folder, run, progressed) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
   const judged = await grantsAndUsers(folder, run.userIds);
   try {
-    await decideRequests(folder, run, judged, pass);
+    await decideRequests(folder, run, judged, pass, progressed);
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
   }
@@ -105,11 +108,12 @@ async function forwardOnce(folder, run) {
  * out (`requesters`), letting
  * other work run between one member and the next, and decides them all in one transaction.
  */
-async function decideRequests(folder, run, judged, pass) {
-  const now = new Date(run.clock()).toISOString();
+async function decideRequests(folder, run, judged, pass, progressed) {
+  const now = new Date(run.clock.now()).toISOString();
   const entries = [];
   for (const owner of requesters(judged.grants)) {
     await otherWorkFirst();
+    await progressed();
     entries.push(...(await takenRequests(folder, run, { ...judged, owner, now })));
   }
   if (entries.length === 0) return;
