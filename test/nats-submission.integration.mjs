@@ -35,13 +35,13 @@ test('a post whose connection closes after its request reached the board, before
   t.after(() => board.close());
   await board.grant(GRANTS);
   await board.start();
-  const proxy = await cuttingProxy(board.server.url, { prefix: 'req.', afterMs: STORED_WITHIN_MS });
+  const proxy = await cuttingProxy(board.server.url, { prefix: 'req.', afterMs: STORED_WITHIN_MS, refuseAfter: 1 });
   t.after(() => proxy.close());
   const resume = await board.pauseForwarders();
   const answer = await postingThrough(t, board, proxy, { leases: { connection: 1500 }, text: 'cut before the answer' });
   await resume();
-  assert.ok(proxy.cuts() > 1, `every attempt was cut: ${proxy.cuts()}`);
-  assert.deepEqual([answer.refused?.code, typeof answer.refused?.details.id], ['unconfirmed', 'string'], String(answer.refused ?? JSON.stringify(answer)));
+  assert.equal(proxy.cuts(), 1);
+  assert.deepEqual([answer.refused?.code, typeof answer.refused?.details?.id], ['unconfirmed', 'string'], String(answer.refused ?? JSON.stringify(answer)));
   const { id } = answer.refused.details;
   assert.match(answer.refused.message, new RegExp(`--id ${id}`));
   await eventually(t.signal, () => board.run(['facts', id, '--as', MEMBERS.critic]), (shown) => shown.value.delivered !== undefined);

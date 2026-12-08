@@ -68,6 +68,7 @@ export function permissionsFor(grants, member) {
     `${API}.CONSUMER.CREATE.${STREAM}.${listener}.${SUBJECTS.postsTo(member)}`,
     `${API}.CONSUMER.MSG.NEXT.${STREAM}.${listener}`,
     `$JS.ACK.${STREAM}.${listener}.>`,
+    `${API}.DIRECT.GET.${REQUESTS}.${SUBJECTS.requestsOf(member)}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownKeys(BUCKETS.unread)}`,

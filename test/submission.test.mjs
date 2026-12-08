@@ -298,3 +298,31 @@ test('a post whose request is already on the board under its id, with other cont
   door.write = async (name, written) => ({ remove: async () => {}, existing: sentBy(builder, written) });
   assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { queued: 'no-forwarder' });
 });
+
+test('a post whose board is cut off once, reached again and waited on for an hour, and cut off again, has a window of its own to reach the board in, and is delivered', async () => {
+  const clock = boundedClock(2 * HOUR);
+  const release = clock.now() + HOUR;
+  let blips = 0;
+  const { door, renew } = doorAnswering({ clock, held: async () => {
+    renew();
+    const first = blips === 0;
+    const second = blips === 1 && clock.now() >= release - 1000;
+    if (first || second) {
+      blips += 1;
+      throw closed();
+    }
+    return clock.now() >= release ? sentBy(builder) : undefined;
+  } });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { held: sentBy(builder) });
+  assert.equal(blips, 2);
+});
+
+test('a post whose connect fails before it writes anything is refused no-board with no id, where the door says it wrote nothing', async () => {
+  const clock = boundedClock();
+  const { door, writes } = doorAnswering({ clock });
+  door.write = async () => { throw wroteNothing(closed()); };
+  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => {
+    assert.deepEqual([error.code, error.details.id, writes.length, clock.slept.length], ['no-board', undefined, 0, 0]);
+    return true;
+  });
+});

@@ -80,18 +80,16 @@ export async function hasForwarder(client, now) {
 }
 
 async function forwarderRecords(client) {
-  return client.asking(async () => {
-    const found = [];
-    for await (const message of await client.jsm.direct.getLastMessagesFor(`KV_${BUCKETS.forwarders}`, { multi_last: [`$KV.${BUCKETS.forwarders}.*`] })) {
-      if (message.data.length === 0) continue;
-      try {
-        found.push(parseForwarderRecord(message.string()));
-      } catch (error) {
-        if (!(error instanceof BoardRefusal)) throw error;
-      }
+  const found = [];
+  for (const message of await client.lastMessages(`KV_${BUCKETS.forwarders}`, `$KV.${BUCKETS.forwarders}.*`)) {
+    if (message.data.length === 0) continue;
+    try {
+      found.push(parseForwarderRecord(message.string()));
+    } catch (error) {
+      if (!(error instanceof BoardRefusal)) throw error;
     }
-    return found;
-  });
+  }
+  return found;
 }
 
 /**

@@ -6,7 +6,7 @@ import { connect } from '@nats-io/transport-node';
 import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { askKeeper } from './keeper.mjs';
-import { BUCKETS, bucketOptions, MARKER_TTL } from './layout.mjs';
+import { BUCKETS, bucketOptions, MARKER_TTL, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 /**
@@ -46,7 +46,7 @@ export async function connectBoard(config, keeper, timing) {
   const claims = decode((await askKeeper(keeper)).jwt);
   const member = MemberId.parse(claims.name);
   const authenticator = async (nonce) => askKeeper(keeper, { nonce });
-  const client = await openClient(config, { authenticator, inboxPrefix: SUBJECTS.inboxPrefix(member), views: () => SUBJECTS.views(member) }, timing);
+  const client = await openClient(config, { authenticator, inboxPrefix: SUBJECTS.inboxPrefix(member), views: () => SUBJECTS.views(member) }, timing, transportFor(config.server));
   return Object.freeze({ ...client, member, permissions: { pub: claims.nats.pub ?? { allow: [] } } });
 }
 
@@ -57,11 +57,12 @@ export async function connectBoard(config, keeper, timing) {
  * @param {{ server: string, ca?: string }} config
  * @param {string} credential a credentials file's text
  * @param {import('../timing.mjs').Timing} timing the clock the client waits on, and the connection lease
+ * @param {(options: object) => Promise<object>} [transport] what makes the connection, the library's own unless a case gives one
  * @returns {Promise<object>} the client, as `openClient` makes it
  * @throws {BoardRefusal} `no-board` where the server cannot be reached; `not-granted` where it refuses the credential
  */
-export async function connectWith(config, credential, timing) {
-  return openClient(config, { authenticator: credsAuthenticator(new TextEncoder().encode(credential)), inboxPrefix: '_INBOX' }, timing);
+export async function connectWith(config, credential, timing, transport = transportFor(config.server)) {
+  return openClient(config, { authenticator: credsAuthenticator(new TextEncoder().encode(credential)), inboxPrefix: '_INBOX' }, timing, transport);
 }
 
 /**
@@ -123,8 +124,21 @@ export function reconnecting(connect, where) {
  * that cannot be reached. `whileOpen(work)` settles as `no-board` once the connection closes,
  * whatever `work` was waiting on, so no wait outlives its connection.
  */
-async function openClient({ server, ca }, { authenticator, inboxPrefix, views = () => [`view_${nuid.next()}`] }, { clock, leases }) {
-  const nc = await reaching(server, () => transportFor(server)({ servers: server, authenticator, inboxPrefix, ...connectionLimits(leases.connection), reconnect: false, ...tlsFor(server, ca) }));
+async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, { clock, leases }, transport) {
+  const nc = await reaching(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(leases.connection), reconnect: false, ...tlsFor(server, ca) }));
+  return clientOver(nc, { server, inboxPrefix, views }, clock);
+}
+
+/**
+ * The client over a connection already made. Every request the libraries make goes through the
+ * one door `reasking` makes of the connection, and so does the lookup of a bucket's last messages
+ * (`lastMessages`), which the libraries make another way.
+ *
+ * @param {object} nc
+ * @param {{ server: string, inboxPrefix: string, views?: () => string[] }} where
+ * @param {import('../system-clock.mjs').Clock} clock
+ */
+export async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid.next()}`] }, clock) {
   const closed = nc.closed().then((error) => {
     throw new BoardRefusal('no-board', `the connection to the NATS board at ${server} closed${error ? `: ${error.message}` : ''}`);
   });
@@ -151,9 +165,9 @@ async function openClient({ server, ca }, { authenticator, inboxPrefix, views = 
         throw error;
       }
     },
-    batch: (messages) => atomicBatch(nc, messages),
+    lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(jsm, stream, filter)),
+    batch: (messages) => atomicBatch(nc, messages, (subject) => jsm.direct.getMessage(STREAM, { last_by_subj: subject })),
     pullOne: (stream, consumer, wait) => pullOne(asking, stream, consumer, wait),
-    asking: (work) => askedAgain(nc, work),
     bucket,
     removeKey: async (name, key) => (await bucket(name)).purge(key, { ttl: MARKER_TTL }),
     isClosed: () => nc.isClosed(),
@@ -177,10 +191,12 @@ export function isUnansweredInTime(error) {
 }
 
 /**
- * Does `work` against the connection `nc`, again whenever the server leaves it unanswered in time
- * while the connection is open: slowness is never a refusal, so only the connection closing, which
- * its pings bring about for a server that has gone, ends the asking. `work` is safe to repeat: a
- * get, a write to a subject that takes one message, a consumer made by name, a key put.
+ * The one loop that asks again. Does `work` against the connection `nc`, again whenever the server
+ * leaves it unanswered in time while the connection is open: slowness is never a refusal, so only
+ * the connection closing, which its pings bring about for a server that has gone, ends the asking.
+ * What is asked again is a read, or a write the board makes idempotent by its identity (a subject
+ * that takes one message, a consumer made by name, a key put); a write that is conditional on the
+ * stream's state is never asked again here, since its first ask may have landed (`isConditional`).
  *
  * @template T
  * @param {{ isClosed: () => boolean }} nc
@@ -199,11 +215,23 @@ export async function askedAgain(nc, work) {
 }
 
 /**
- * The connection `nc` with its `request` asked again as `askedAgain` says, for the clients of the
- * library that make their requests through it.
+ * @returns {boolean} whether a request's headers make its write conditional on the stream's state
+ *   (`Nats-Expected-...`), so that asking again after a late answer would be refused for what the
+ *   first ask did; its caller reads what the board holds to find whether it landed
+ */
+export function isConditional(options) {
+  const names = options?.headers?.keys?.() ?? [];
+  return names.some((name) => /^Nats-Expected-/i.test(name));
+}
+
+/**
+ * The connection `nc` as the libraries are given it: its `request` asked again as `askedAgain`
+ * says, except a conditional write, and everything else the connection's own. The libraries make
+ * every request of a stream, consumer or bucket through `request`, so this is the one door they
+ * enter by; a call the libraries make another way is made through `askedAgain` by the client.
  */
 export function reasking(nc) {
-  const request = (...args) => askedAgain(nc, () => nc.request(...args));
+  const request = (subject, data, options) => (isConditional(options) ? nc.request(subject, data, options) : askedAgain(nc, () => nc.request(subject, data, options)));
   return new Proxy(nc, {
     get: (target, name) => {
       if (name === 'request') return request;
@@ -211,6 +239,13 @@ export function reasking(nc) {
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
+}
+
+/** The last message on each subject `filter` matches in `stream`, which the library asks of many replies. */
+async function lastMessages(jsm, stream, filter) {
+  const found = [];
+  for await (const message of await jsm.direct.getLastMessagesFor(stream, { multi_last: [filter] })) found.push(message);
+  return found;
 }
 
 /**
@@ -234,15 +269,26 @@ function transportFor(server) {
  *
  * @param {object} nc
  * @param {{ subject: string, payload: string }[]} messages
+ * @param {(subject: string) => Promise<{ string: () => string } | null>} readLast the message last stored at a subject
  * @throws {Error} with `code` JetStream's error code where the stream refuses the batch
  */
-export async function atomicBatch(nc, messages) {
-  return askedAgain(nc, () => batched(nc, messages));
+export async function atomicBatch(nc, messages, readLast) {
+  const last = messages.at(-1);
+  for (;;) {
+    try {
+      return await batched(nc, messages);
+    } catch (error) {
+      if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
+    }
+    const held = await readLast(last.subject);
+    if (held !== null && held.string() === last.payload) return;
+  }
 }
 
 /**
- * One try at `atomicBatch`, under an id of its own: a batch asked again whole after a commit that
- * went unanswered is refused, for its records written once, where the first try landed.
+ * One try at `atomicBatch`, under an id of its own. The commit's answer may be lost with the batch
+ * committed, so `atomicBatch` reads the last message before sending the batch again; a batch sent
+ * again whole after one that landed is refused for its records written once.
  */
 async function batched(nc, messages) {
   const id = nuid.next();

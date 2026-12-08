@@ -8,11 +8,12 @@ import { once } from 'node:events';
  * has taken the write, and the client never hears that it did.
  *
  * @param {string} serverUrl the server's `nats://host:port`
- * @param {{ prefix: string, afterMs: number, limit?: number }} cut `limit` is how many clients it cuts,
- *   every one by default; the clients that come after pass through untouched
+ * @param {{ prefix: string, afterMs: number, limit?: number, refuseAfter?: number }} cut `limit` is how many clients it cuts,
+ *   every one by default; the clients that come after pass through untouched, unless `refuseAfter`
+ *   cuts have been made, after which the proxy listens no more and a connect is refused, as by a server out of reach
  * @returns {Promise<{ url: string, cuts: () => number, close: () => Promise<void> }>}
  */
-export async function cuttingProxy(serverUrl, { prefix, afterMs, limit = Infinity }) {
+export async function cuttingProxy(serverUrl, { prefix, afterMs, limit = Infinity, refuseAfter = Infinity }) {
   const target = new URL(serverUrl);
   const sockets = new Set();
   let cuts = 0;
@@ -29,6 +30,7 @@ export async function cuttingProxy(serverUrl, { prefix, afterMs, limit = Infinit
       if (cutting || cuts >= limit || !chunk.toString('latin1').includes(`PUB ${prefix}`)) return;
       cutting = true;
       cuts += 1;
+      if (cuts >= refuseAfter) proxy.close();
       setTimeout(() => {
         client.destroy();
         server.destroy();
@@ -47,7 +49,7 @@ export async function cuttingProxy(serverUrl, { prefix, afterMs, limit = Infinit
     cuts: () => cuts,
     close: async () => {
       for (const socket of sockets) socket.destroy();
-      await new Promise((resolve) => proxy.close(resolve));
+      await new Promise((resolve) => (proxy.listening ? proxy.close(resolve) : resolve()));
     },
   };
 }

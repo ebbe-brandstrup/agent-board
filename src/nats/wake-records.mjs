@@ -1,5 +1,5 @@
 import { EMPTY_WAKE_RECORD, handedIds, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
-import { isLive, isWrongLastSequence } from './board-client.mjs';
+import { isLive, isUnansweredInTime, isWrongLastSequence } from './board-client.mjs';
 import { BUCKETS } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
@@ -47,6 +47,10 @@ export function wakeRecordsOf(client, member, readAmong) {
    * Writes the record where the key's last entry is still `revision`, 0 meaning none. A first record
    * is written this way too, rather than with the bucket's own create, which reads the key back
    * where another write came first, with a request the member's credential does not grant.
+   *
+   * A write is conditional on the revision it names, so it is not asked again where its answer is
+   * late: the server may have taken it, and asking again would be refused as another writer's win.
+   * The answer is found by reading what the key holds: the text written is the commit's.
    */
   async function committed(revision, text) {
     const bucket = await client.bucket(BUCKETS.wakes);
@@ -55,8 +59,15 @@ export function wakeRecordsOf(client, member, readAmong) {
       return true;
     } catch (error) {
       if (isWrongLastSequence(error)) return false;
-      throw error;
+      if (!isUnansweredInTime(error)) throw error;
+      return heldAfter(revision, text);
     }
+  }
+
+  /** Whether the key holds `text` as a revision past `revision`: the write whose answer was lost was taken. */
+  async function heldAfter(revision, text) {
+    const { record, revision: now } = await read();
+    return now > revision && serialiseWakeRecord(record) === text;
   }
 
   return { read, change };

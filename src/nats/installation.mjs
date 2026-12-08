@@ -50,20 +50,23 @@ export async function issue(config, { member, grants, input }, timing) {
  * @param {{ server: string, issuer: string, ca?: string }} config
  * @param {{ member: import('../member-id.mjs').MemberId, input: string }} request
  * @param {import('../timing.mjs').Timing} timing the clock "until now" is read on, and the connection lease the connects take
+ * @param {{ transport?: (options: object) => Promise<object>, usersOf?: (keys: { signingKey: string }) => Promise<string[]> }} [made]
+ *   `transport` makes the system connection and `usersOf` reads the user keys issued to the member,
+ *   as the library and the installation's record do unless a case gives its own
  * @returns {Promise<{ revoked: string, users: string[] }>} the member and the user keys revoked
  * @throws {BoardRefusal} `bad-credential` for keys that are not what they are named as; `no-board`
  *   where the server cannot be reached; `board-failed` where it does not take the revised account
  */
-export async function revoke(config, { member, input }, timing) {
+export async function revoke(config, { member, input }, timing, { transport = connect, usersOf = (keys) => asInstallation(config, keys.signingKey.trim(), (client) => usersIssuedTo(client, member), timing) } = {}) {
   const now = new Date(timing.clock.now());
   const keys = shaped(jsonOf(input), REVOKING, { code: 'bad-credential', what: 'the keys of a revocation' });
-  const users = await asInstallation(config, keys.signingKey.trim(), (client) => usersIssuedTo(client, member), timing);
+  const users = await usersOf(keys);
   await asSystem(config, keys.system, async (nc) => {
     const current = (await nc.request(`$SYS.REQ.ACCOUNT.${config.issuer}.CLAIMS.LOOKUP`, '')).string();
     const revised = await signedAccount(revokedClaims(current, users, now), keys.operatorKey.trim());
     const answer = (await nc.request('$SYS.REQ.CLAIMS.UPDATE', revised)).json();
     if (answer.error !== undefined) throw new BoardRefusal('board-failed', `the server did not take the revised account: ${answer.error.description}`);
-  }, timing);
+  }, timing, transport);
   return { revoked: member.toString(), users };
 }
 
@@ -99,8 +102,8 @@ export async function provision(config, { input }, timing) {
 }
 
 /** Runs `work` on a connection as the system account's user, its requests asked again where the server leaves one unanswered. */
-async function asSystem({ server, ca }, credential, work, { leases }) {
-  const nc = await reaching(server, () => connect({ servers: server, authenticator: credsAuthenticator(new TextEncoder().encode(credential)), ...connectionLimits(leases.connection), reconnect: false, ...(ca === undefined ? {} : { tls: { caFile: ca } }) }));
+export async function asSystem({ server, ca }, credential, work, { leases }, transport = connect) {
+  const nc = await reaching(server, () => transport({ servers: server, authenticator: credsAuthenticator(new TextEncoder().encode(credential)), ...connectionLimits(leases.connection), reconnect: false, ...(ca === undefined ? {} : { tls: { caFile: ca } }) }));
   try {
     return await reaching(server, () => work(reasking(nc)));
   } finally {

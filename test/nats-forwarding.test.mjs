@@ -69,18 +69,13 @@ test('a pass with no request to decide reports no progress', async () => {
 function clientAskedForRecords(unanswered, records) {
   let asked = 0;
   return {
-    asking: (work) => askedAgain({ isClosed: () => false }, work),
     asked: () => asked,
-    jsm: {
-      direct: {
-        getLastMessagesFor: async () => {
-          asked += 1;
-          if (asked > 20) assert.fail('asked again without end');
-          if (asked <= unanswered) throw new TimeoutError();
-          return (async function* answers() { for (const record of records) yield { data: Buffer.from(record), string: () => record }; })();
-        },
-      },
-    },
+    lastMessages: () => askedAgain({ isClosed: () => false }, async () => {
+      asked += 1;
+      if (asked > 20) assert.fail('asked again without end');
+      if (asked <= unanswered) throw new TimeoutError();
+      return records.map((record) => ({ data: Buffer.from(record), string: () => record }));
+    }),
   };
 }
 

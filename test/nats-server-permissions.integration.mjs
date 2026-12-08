@@ -148,3 +148,13 @@ test("a member's credential answers every get about an id it may not read exactl
   };
   assert.deepEqual(await answersAbout(unreadable), await answersAbout(BoardId.fresh()));
 });
+
+test("a member's credential reads the last request in each of its own slots, and none in another member's", async (t) => {
+  const builders = await jetstreamManager(await asMember(t, builder), { checkAPI: false });
+  const js = (await jetstreamManager(admin)).jetstream();
+  const [ownSlot, othersSlot] = [SUBJECTS.request(builder, 3), SUBJECTS.request(critic, 3)];
+  await js.publish(ownSlot, 'mine');
+  await js.publish(othersSlot, 'theirs');
+  assert.equal((await builders.direct.getMessage(REQUESTS, { last_by_subj: ownSlot })).string(), 'mine');
+  await assert.rejects(builders.direct.getMessage(REQUESTS, { last_by_subj: othersSlot }), othersSlot);
+});

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { TimeoutError } from '@nats-io/nats-core';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { take } from '../src/nats/adapter.mjs';
+import { requestsOf, take } from '../src/nats/adapter.mjs';
+import { submitPost } from '../src/forwarder/submission.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
 import { askedAgain, atomicBatch, connectionLimits, listing, reasking } from '../src/nats/board-client.mjs';
 import { unreadOf } from '../src/nats/unread.mjs';
 import { newPost, serialiseRecord } from '../src/records.mjs';
@@ -21,19 +23,19 @@ const MOST_ASKS = 50;
  * closed once `closesAfter` requests have been asked, never by default.
  */
 function connectionAnswering({ unanswered, answer = 'answered', closesAfter = Infinity }) {
-  let asked = 0;
-  const nc = {
-    isClosed: () => asked >= closesAfter,
-    request: async () => {
-      asked += 1;
-      if (asked > MOST_ASKS) assert.fail('asked again without end');
-      if (asked <= unanswered) throw new TimeoutError();
+  return new (class Connection {
+    /** Private, as the library's connection keeps its own: a method called on anything but the connection itself cannot reach it. */
+    #count = 0;
+    isClosed() { return this.#count >= closesAfter; }
+    async request() {
+      this.#count += 1;
+      if (this.#count > MOST_ASKS) assert.fail('asked again without end');
+      if (this.#count <= unanswered) throw new TimeoutError();
       return answer;
-    },
-    flush: async () => 'flushed',
-    asked: () => asked,
-  };
-  return nc;
+    }
+    async flush() { return `flushed after ${this.#count}`; }
+    asked() { return this.#count; }
+  })();
 }
 
 test('work a server leaves unanswered in time while its connection is open is asked again until it is answered', async () => {
@@ -60,7 +62,7 @@ test('a request made through a connection asked again is answered after it times
   const through = reasking(nc);
   assert.equal(await through.request('subject', 'data'), 'answered');
   assert.equal(nc.asked(), 3);
-  assert.equal(await through.flush(), 'flushed');
+  assert.equal(await through.flush(), 'flushed after 3');
   assert.equal(through.isClosed(), false);
 });
 
@@ -107,7 +109,7 @@ test('a listing whose views are all held waits for one, however long, and lists 
 
 /** The member's own client for a listener, whose consumer is `existing` and whose pulls answer from `pulls`. */
 function listenerClient({ existing = false, pulls = [], clock }) {
-  const calls = { added: [], updated: [], published: [], flushed: 0, pulled: 0 };
+  const calls = { added: [], updated: [], published: [], flushed: 0, pulled: 0, waits: [] };
   const client = {
     member: critic,
     jsm: {
@@ -119,7 +121,8 @@ function listenerClient({ existing = false, pulls = [], clock }) {
         update: async (stream, name, changes) => { calls.updated.push([name, changes]); },
       },
     },
-    pullOne: async () => {
+    pullOne: async (stream, consumer, wait) => {
+      calls.waits.push(wait);
       if (pulls.length === 0) {
         if (calls.pulled > MOST_ASKS) assert.fail('pulled again without end');
         calls.pulled += 1;
@@ -170,10 +173,9 @@ test('a message taken is acknowledged by publishing the acknowledgement and flus
 
 test('a wait for a message that stays empty ends at its timeout on the clock', async () => {
   const clock = boundedClock();
-  const { client } = listenerClient({ clock });
-  const started = clock.now();
+  const { client, calls } = listenerClient({ clock });
   assert.equal(await take(client, critic, { timeout: 2500 }, timingOf(undefined, clock)), undefined);
-  assert.equal(clock.now() - started, 3000);
+  assert.deepEqual(calls.waits, [2500, 1500, 500]);
 });
 
 /** What `unreadOf` asks of a client whose follow has nothing to report. */
@@ -202,7 +204,34 @@ test('an atomic batch whose commit the server leaves unanswered is sent again wh
       return { json: () => ({}) };
     },
   };
-  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }]);
+  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }], async () => null);
   assert.equal(published.length, 4);
   assert.deepEqual([published[0] === published[1], published[2] === published[3], published[0] === published[2]], [true, true, false]);
+});
+
+test('an atomic batch whose commit the server left unanswered, and whose last message the board holds, is not sent again', async () => {
+  let sent = 0;
+  const nc = {
+    isClosed: () => false,
+    publish: () => { sent += 1; },
+    request: async () => {
+      sent += 1;
+      if (sent > 4) assert.fail('the batch was sent again');
+      throw new TimeoutError();
+    },
+  };
+  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }], async (subject) => ({ string: () => (subject === 'b' ? '2' : 'other') }));
+  assert.equal(sent, 2);
+});
+
+test('a post whose connection cannot be opened for its write, nothing having been written, is refused no-board with no id and no wait', async () => {
+  const clock = boundedClock();
+  let opened = 0;
+  const connection = { open: async () => { opened += 1; if (opened > 1) throw new BoardRefusal('no-board', 'no board at the server'); return { whileOpen: (work) => work }; } };
+  const door = requestsOf(connection, clock, { held: async () => undefined, posted: async () => undefined });
+  await assert.rejects(
+    submitPost(door, { message: BoardId.fresh() }, { to: 'run/critic', text: 'hi' }, { from: builder, clock, livenessEvery: 1000, reachWithin: 60_000 }),
+    (error) => error.code === 'no-board' && error.details.id === undefined,
+  );
+  assert.deepEqual([opened, clock.slept.length], [2, 0]);
 });

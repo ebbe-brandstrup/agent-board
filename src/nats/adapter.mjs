@@ -1,7 +1,7 @@
 import { headers } from '@nats-io/nats-core';
 import { asPort } from '../adapter.mjs';
 import { noMessage, refuseUnlessRecipient } from '../forwarder/decisions.mjs';
-import { ASKS, postRequest, readRequest, serialiseRequest } from '../forwarder/requests.mjs';
+import { ASKS, parseRequest, postRequest, readRequest, serialiseRequest } from '../forwarder/requests.mjs';
 import { leaseSlice } from '../forwarder/liveness.mjs';
 import { answerOfPost, submitPost, submitRead, wroteNothing } from '../forwarder/submission.mjs';
 import { BoardId, requireBoardId } from '../ids.mjs';
@@ -13,7 +13,7 @@ import { requireSessionId } from '../session-id.mjs';
 import { asRefusal, BUCKETS, connectBoard, isHeld, isLive, reconnecting } from './board-client.mjs';
 import { hasForwarder } from './forwarding.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
-import { REQUEST_NAME_HEADER, SLOTS, STREAM } from './layout.mjs';
+import { REQUEST_NAME_HEADER, REQUESTS, SLOTS, STREAM } from './layout.mjs';
 import { postFilters, readableFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { unreadOf } from './unread.mjs';
@@ -142,14 +142,14 @@ function refuseUnlessAddressable(client, address) {
  * removes it once the board holds its outcome; `held` gets what settles it. Each step is made on the
  * connection as it is then, made again where it closed, settles `no-board` once that connection
  * closes, and reports every failure of the server's as a board refusal, as the submission reads
- * them.
+ * them. A write whose connection cannot be opened has written nothing, so it is marked `wroteNothing`.
  *
  * @param {{ open: () => Promise<object> }} connection
  * @param {import('../system-clock.mjs').Clock} clock
  * @param {{ held: (client: object) => Promise<unknown>, posted?: (client: object) => Promise<unknown> }} looks
  *   what the board holds for the request, and for a post its id wherever the sender may read it
  */
-function requestsOf(connection, clock, { held, posted }) {
+export function requestsOf(connection, clock, { held, posted }) {
   const step = (work) => async (...args) => {
     try {
       const client = await connection.open();
@@ -168,11 +168,41 @@ function requestsOf(connection, clock, { held, posted }) {
       return new BoardRefusal(code, why);
     }),
     forwarderLive: step((client) => hasForwarder(client, clock.now())),
-    write: step(async (client, name, request) => {
-      await send(client, name, serialiseRequest(request));
-      return { remove: async () => {} };
-    }),
+    write: async (name, request) => {
+      let client;
+      try {
+        client = await connection.open();
+      } catch (error) {
+        throw wroteNothing(asRefusal(error));
+      }
+      try {
+        const existing = await client.whileOpen(queuedUnder(client, name));
+        if (existing === undefined) await client.whileOpen(send(client, name, serialiseRequest(request)));
+        return { remove: async () => {}, existing };
+      } catch (error) {
+        throw asRefusal(error);
+      }
+    },
   };
+}
+
+/**
+ * What the request already queued under `name` in the member's own slots asks for, as a post of the
+ * member's, as the local board's outbox gives it back; undefined where none is queued under the
+ * name, or the one queued asks for no post. The member's credential reads its own slots and no one's
+ * else.
+ */
+async function queuedUnder(client, name) {
+  const slots = await Promise.all(Array.from({ length: SLOTS }, (_, slot) => client.get(REQUESTS, SUBJECTS.request(client.member, slot))));
+  const queued = slots.find((message) => message !== null && message.header.get(REQUEST_NAME_HEADER) === name);
+  if (queued === undefined) return undefined;
+  try {
+    const { to, text, replyTo } = parseRequest(queued.string());
+    return { from: client.member, to, text, replyTo };
+  } catch (error) {
+    if (error instanceof BoardRefusal) return undefined;
+    throw error;
+  }
 }
 
 /**

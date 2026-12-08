@@ -146,7 +146,9 @@ async function submitted(door, asked, request, pace, clash) {
 /**
  * Writes the request and waits for its decision. From the moment the write is attempted the request
  * may be on the board, so a failure the board reports from then on, the write's own included, is
- * met by reaching the board again, for `reachWithin` from the first failure, one try after another:
+ * met by reaching the board again, for `reachWithin` from a failure, one try after another, the
+ * window starting afresh at the first failure after the write, or after any step once it is written,
+ * has reached the board; a look that finds nothing before a write that keeps failing does not:
  * each first looks at what the board holds for the request, a delivery or the forwarder's recorded
  * refusal, and then, where the write is not known to have landed, writes it again under the same
  * name, which the forwarder decides once. A refusal the door marked `wroteNothing` is thrown as it
@@ -157,12 +159,14 @@ async function submitted(door, asked, request, pace, clash) {
  *   to have landed; a request known to be written, whose decision could not be seen, is `queued`
  *   as `unreachable`
  */
-async function writtenAndDecided(door, name, request, clash, pace) {
+async function writtenAndDecided(board, name, request, clash, pace) {
   let written;
   let failed;
+  let everFailed = false;
+  const door = reachingDoor(board, (step) => { if (step === 'write' || written !== undefined) failed = undefined; });
   for (;;) {
     try {
-      if (written === undefined && failed !== undefined) {
+      if (written === undefined && everFailed) {
         const looked = await lookedAt(door, name, clash);
         if (looked.held !== undefined || looked.refused !== undefined) return looked;
       }
@@ -173,12 +177,23 @@ async function writtenAndDecided(door, name, request, clash, pace) {
       if (decision.queued === undefined) await written.remove().catch(() => {});
       return decision;
     } catch (failure) {
-      if (!(failure instanceof BoardRefusal) || (isUnwritten(failure) && failed === undefined)) throw failure;
+      if (!(failure instanceof BoardRefusal) || (isUnwritten(failure) && !everFailed)) throw failure;
+      everFailed = true;
       failed ??= { at: pace.clock.now() };
       if (pace.clock.now() - failed.at >= pace.reachWithin) return written === undefined ? { unconfirmed: failure } : { queued: UNREACHABLE };
       await pace.clock.sleep(REACH_RETRY_MS);
     }
   }
+}
+
+/** The door, calling `reached(step)` after each of its steps the board answers. */
+function reachingDoor(door, reached) {
+  const steps = Object.entries(door).map(([step, work]) => [step, async (...args) => {
+    const answer = await work(...args);
+    reached(step);
+    return answer;
+  }]);
+  return Object.fromEntries(steps);
 }
 
 const UNWRITTEN = new WeakSet();
