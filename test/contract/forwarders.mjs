@@ -2,7 +2,6 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DEFAULT_LEASES } from '../../src/timing.mjs';
-import { DECISION_BOUND_MS } from '../../src/forwarder/submission.mjs';
 import { GRANTS, MEMBERS } from './members.mjs';
 import { eventually } from '../local/board-factory.mjs';
 
@@ -29,24 +28,25 @@ export function forwarders(newBoard) {
       }
     };
 
-    test('a post with no forwarder running is refused as no-board at once, with no id, and nothing reaches the board', async () => {
-      const started = Date.now();
+    test('a post with no forwarder running answers queued with its id, exit 0, and is delivered once a forwarder runs', async ({ signal }) => {
       const { status, value } = await post('anyone?');
-      assert.deepEqual([status, value.refused, value.id], [1, 'no-board', undefined]);
-      assert.ok(Date.now() - started < DECISION_BOUND_MS, `${Date.now() - started} ms`);
+      assert.deepEqual([status, value.queued, typeof value.id, value.thread], [0, 'no-forwarder', 'string', undefined]);
       await board.start();
-      assert.deepEqual(await listenAll(), []);
+      await eventually(signal, () => board.run(['facts', value.id, '--as', critic]), ({ value: facts }) => typeof facts.delivered === 'string');
+      assert.deepEqual((await listenAll()).map(({ id, text }) => [id, text]), [[value.id, 'anyone?']]);
     });
 
-    test('a post the forwarder does not take within its bound is refused as no-board with its id, and is delivered once the forwarder takes it', async ({ signal }) => {
+    test('a post under its own id is delivered once, however often it is posted, and a different post under that id is refused id-reused', async () => {
       await board.start();
-      const resume = await board.pauseForwarders();
-      const { status, value } = await post('queued');
-      await resume();
-      assert.deepEqual([status, value.refused, typeof value.id], [1, 'no-board', 'string']);
-      assert.match(value.why, /may be on the board/);
-      await eventually(signal, () => board.run(['facts', value.id, '--as', critic]), ({ value: facts }) => typeof facts.delivered === 'string');
-      assert.deepEqual((await listenAll()).map(({ id, text }) => [id, text]), [[value.id, 'queued']]);
+      const id = '01ARYZ6S41TSV4RRFFQ69G5FAV';
+      const own = (text) => board.run(['post', '--from', builder, '--to', critic, '--id', id, text]);
+      const first = await own('once');
+      assert.deepEqual([first.status, first.value.id, typeof first.value.thread], [0, id, 'string']);
+      const again = await own('once');
+      assert.deepEqual([again.status, again.value], [0, first.value]);
+      const other = await own('something else');
+      assert.deepEqual([other.status, other.value.refused, other.value.id], [1, 'id-reused', undefined]);
+      assert.deepEqual((await listenAll()).map((message) => [message.id, message.text]), [[id, 'once']]);
     });
 
     test('two forwarders running at once hand each post over once, and the board shows each delivered', async () => {
@@ -76,6 +76,25 @@ export function forwarders(newBoard) {
       assert.ok(ids.every((id) => typeof id === 'string'), JSON.stringify(posted.map(({ value }) => value)));
       const heard = (await listenAll()).map(({ id }) => id);
       assert.deepEqual([...heard].sort(), [...ids].sort());
+    });
+  });
+
+  describe('A13 a post waits for a forwarder whose record is live, however slow it is', () => {
+    let board;
+    beforeEach(async () => {
+      board = await newBoard({ leases: { forwarder: 3_600_000 } });
+      await board.grant(GRANTS);
+    });
+    afterEach(() => board.close());
+
+    test('a post made while the forwarder is stopped is delivered once it goes on, not answered queued', async ({ signal }) => {
+      await board.start();
+      const resume = await board.pauseForwarders();
+      const posting = board.run(['post', '--from', builder, '--to', critic, 'waits']);
+      await resume();
+      const { status, value } = await posting;
+      assert.deepEqual([status, value.queued, typeof value.thread], [0, undefined, 'string']);
+      await eventually(signal, () => board.run(['facts', value.id, '--as', critic]), ({ value: facts }) => typeof facts.delivered === 'string');
     });
   });
 }

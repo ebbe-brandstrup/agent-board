@@ -1,9 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { DECISION_BOUND_MS } from '../forwarder/submission.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { openRecordForReading, RecordUnavailable } from './record-store.mjs';
 
 const POLL_MS = 20;
+/** How long a command waits for the record while it is not available before refusing `no-board`. */
+export const RECORD_WAIT_MS = 5000;
 
 /** What a board whose forwarder has not yet made its record holds: nothing. */
 const EMPTY_RECORD = Object.freeze({
@@ -33,12 +34,12 @@ export async function pollRecord(folder, query) {
 }
 
 /**
- * @returns {Promise<T>} the query's answer, waiting up to `DECISION_BOUND_MS` while the record is not available
+ * @returns {Promise<T>} the query's answer, waiting up to `RECORD_WAIT_MS` while the record is not available
  * @throws {BoardRefusal} `no-board` where it stays unavailable that long
  * @template T
  */
 export async function answerFromRecord(folder, query) {
-  const deadline = Date.now() + DECISION_BOUND_MS;
+  const deadline = Date.now() + RECORD_WAIT_MS;
   for (;;) {
     try {
       return await readRecord(folder, query);

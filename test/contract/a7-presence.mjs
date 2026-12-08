@@ -6,9 +6,9 @@ import { MEMBERS, freshBoardForEachTest } from './members.mjs';
 const { builder, critic } = MEMBERS;
 const TTL = 3000;
 
-/** A7: a sender needing a live listener is refused when none is present. */
+/** A7: a member is present while its heartbeat lasts. */
 export function a7Presence(newBoard) {
-  describe('A7 a sender needing a live listener is refused when none is present', () => {
+  describe('A7 a member is present while its heartbeat lasts', () => {
     const board = freshBoardForEachTest({ beforeEach, afterEach }, newBoard);
 
     test('a heartbeat makes its member present until its time to live lapses', async () => {
@@ -22,23 +22,13 @@ export function a7Presence(newBoard) {
       assert.deepEqual(await board().run(['present', critic]), { status: 0, value: { present: false } });
     });
 
-    test('once presence lapses, a post requiring a listener is refused as no-listener and a plain post is delivered and waits', async () => {
+    test('once presence lapses, a post to the member is delivered and waits for it', async () => {
       await board().run(['heartbeat', '--as', critic, '--ttl', '1']);
       await sleep(50);
-      const required = await board().run(['post', '--from', builder, '--to', critic, '--require-listener', 'anyone there?']);
-      assert.equal(required.status, 1);
-      assert.equal(required.value.refused, 'no-listener');
       const plain = await board().run(['post', '--from', builder, '--to', critic, 'for later']);
       assert.equal(plain.status, 0);
       const heard = await board().run(['listen', '--as', critic, '--timeout', '2000']);
       assert.deepEqual([heard.value.id, heard.value.text], [plain.value.id, 'for later']);
-    });
-
-    test('a post requiring a listener is delivered while its recipient is present', async () => {
-      await board().run(['heartbeat', '--as', critic, '--ttl', '60000']);
-      const required = await board().run(['post', '--from', builder, '--to', critic, '--require-listener', 'are you there?']);
-      assert.equal(required.status, 0);
-      assert.equal(typeof required.value.id, 'string');
     });
   });
 }

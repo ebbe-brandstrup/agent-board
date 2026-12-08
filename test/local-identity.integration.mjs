@@ -139,22 +139,23 @@ describe('the local board, whose records carry the identities they were given', 
 
   test('a forwarder record past its expiry counts as no forwarder, and a forwarder starting then removes it', async () => {
     await writeInBoard(files.folder.root, path.join(files.folder.forwarders, 'gone.json'), serialiseForwarderRecord(forwarderRecord('gone', systemTiming.clock.now() - 10_000, DEFAULT_LEASES.forwarder)), systemTiming.clock.now);
-    assert.equal((await post('anyone?')).value.refused, 'no-board');
-    assert.deepEqual(await files.outboxFiles(builder), []);
+    const waiting = await post('anyone?');
+    assert.deepEqual([waiting.status, waiting.value.queued], [0, 'no-forwarder']);
+    assert.equal((await files.outboxFiles(builder)).length, 1);
     await board.start();
     assert.equal((await post('after a takeover')).status, 0);
     assert.ok(!(await readdir(files.folder.forwarders)).includes('gone.json'));
   });
 
-  test('a forwarder stopped with SIGTERM says so, removes its record, and a post is then refused no-board at once', async () => {
+  test('a forwarder stopped with SIGTERM says so, removes its record, and a post is then answered queued at once', async () => {
     await board.start();
     const lines = board.forwarderLinesReader();
     await board.stop();
     assert.deepEqual((await lines()).at(-1), { stopped: board.folder });
     assert.deepEqual(await readForwarderRecords(files.folder.forwarders), []);
     const { value } = await post('anyone?');
-    assert.deepEqual([value.refused, value.id], ['no-board', undefined], 'refused before anything was queued');
-    assert.deepEqual(await files.outboxFiles(builder), []);
+    assert.deepEqual([value.queued, typeof value.id], ['no-forwarder', 'string']);
+    assert.equal((await files.outboxFiles(builder)).length, 1, 'its request waits for a forwarder');
   });
 
   test("each folder's owner clears stale temporaries from crashed writes when it starts, and leaves a recent one", async () => {

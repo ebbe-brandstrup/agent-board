@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
-import { DECISION_BOUND_MS } from '../src/forwarder/submission.mjs';
+import { RECORD_WAIT_MS } from '../src/local/record-reads.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { openLocalBoard } from '../src/local/adapter.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
@@ -62,7 +62,7 @@ test('receivers waiting on a member with thousands of handed, unread messages do
   }
   const median = probes.map(({ ms }) => ms).sort((a, b) => a - b)[Math.floor(PROBES / 2)];
   assert.deepEqual(probes.filter(({ status }) => status !== 0), [], JSON.stringify(probes));
-  assert.ok(median < DECISION_BOUND_MS / 2, `median ${median} ms: ${JSON.stringify(probes)}`);
+  assert.ok(median < RECORD_WAIT_MS / 2, `median ${median} ms: ${JSON.stringify(probes)}`);
 });
 
 /** Records posts from the builder to `member`, each with its delivered fact, in one decision, and returns their ids. */

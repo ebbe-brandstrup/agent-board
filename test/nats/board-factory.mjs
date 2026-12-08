@@ -37,15 +37,18 @@ const BOARD = commandPath('board');
  *   `holdDelivery()` stop their processes and resolve to a function that resumes them;
  *   `forwarderLines()` reads the lines the first forwarder printed.
  *
+ * `leases` sets the board's lengths of time (`leases` in the configuration), such as `{ forwarder: 300 }`;
+ * absent, the board's defaults.
+ *
  * @returns {Promise<object>}
  */
-export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {}) {
+export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leases } = {}) {
   const server = await startNatsServer();
   const home = await mkdtemp(path.join(tmpdir(), 'board-nats-contract-'));
   const config = path.join(home, 'config.json');
   const grantsFolder = path.join(home, 'grants');
   await mkdir(grantsFolder);
-  await writeFile(config, JSON.stringify({ adapter: 'nats', server: server.url, issuer: server.account, wakeInterval }));
+  await writeFile(config, JSON.stringify({ adapter: 'nats', server: server.url, issuer: server.account, wakeInterval, leases }));
   const tables = new Map();
   let keepers = new Map();
   let forwarders = [];

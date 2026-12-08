@@ -6,24 +6,24 @@ import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
-const post = formOf('--from <id> --to <id> [--reply-to <msg>] [--require-listener] <text>');
+const post = formOf('--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>');
 const read = formOf('<msg> --as <id>');
 const listen = formOf('--as <id> [--timeout <ms>]');
 const M1 = '01ARYZ6S41TSV4RRFFQ69G5FAV';
 
 test('a form reads its options and positionals, member ids as values and names in camel case', () => {
-  const values = argumentsFor(post, ['--from', 'run/builder', '--to', 'run/critic', '--reply-to', M1, '--require-listener', 'hello']);
+  const values = argumentsFor(post, ['--from', 'run/builder', '--to', 'run/critic', '--id', M1, '--reply-to', M1, 'hello']);
   assert.ok(values.from.equals(MemberId.parse('run/builder')));
   assert.ok(values.to.equals(MemberId.parse('run/critic')));
   assert.ok(values.replyTo.equals(BoardId.parse(M1)));
-  assert.equal(values.requireListener, true);
+  assert.ok(values.id.equals(BoardId.parse(M1)));
   assert.equal(values.text, 'hello');
 });
 
-test('an optional option left out is absent and a flag left out is false', () => {
+test('an optional option left out is absent', () => {
   const values = argumentsFor(post, ['--from', 'a', '--to', 'b', 'hi']);
   assert.equal(values.replyTo, undefined);
-  assert.equal(values.requireListener, false);
+  assert.equal(values.id, undefined);
 });
 
 test('a lone - is a positional', () => {

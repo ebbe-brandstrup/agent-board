@@ -57,9 +57,7 @@ describe("the local board's unread posts to a member", () => {
   test('a read the member has asked for while no forwarder runs is answered queued, leaves the message unread until it is recorded, and is recorded once one runs', async () => {
     const posted = await post('read while the board is down');
     await board.stop();
-    const started = Date.now();
-    assert.deepEqual(await board.run(['read', posted.id, '--as', MEMBERS.critic]), { status: 0, value: { read: posted.id, queued: true } });
-    assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
+    assert.deepEqual(await board.run(['read', posted.id, '--as', MEMBERS.critic]), { status: 0, value: { read: posted.id, queued: 'no-forwarder' } });
     assert.equal(await nextId(), posted.id);
     await board.start();
     const facts = await eventually(AbortSignal.timeout(20_000), async () => (await board.run(['facts', posted.id, '--as', MEMBERS.critic])).value, ({ read }) => read !== undefined);
@@ -67,13 +65,19 @@ describe("the local board's unread posts to a member", () => {
     assert.equal(await nextId(), undefined);
   });
 
-  test('a read the forwarder has not decided within its bound is answered queued', async () => {
-    const posted = await post('read while the board is slow');
-    const release = await board.holdDelivery();
+  test('a read waits for a forwarder that is held while its record is live, and is recorded once it is let go', async (t) => {
+    const waiting = await newLocalBoard({ leases: { forwarder: 3_600_000 } });
     try {
-      assert.deepEqual(await board.run(['read', posted.id, '--as', MEMBERS.critic]), { status: 0, value: { read: posted.id, queued: true } });
-    } finally {
+      await waiting.grant(GRANTS);
+      await waiting.start();
+      const posted = (await waiting.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'read while the board is slow'])).value;
+      const release = await waiting.holdDelivery();
+      const reading = waiting.run(['read', posted.id, '--as', MEMBERS.critic]);
+      await eventually(t.signal, () => readdir(boardFolder(waiting.folder).outbox(critic)), (names) => names.length === 1);
       await release();
+      assert.deepEqual(await reading, { status: 0, value: { read: posted.id } });
+    } finally {
+      await waiting.close();
     }
   });
 

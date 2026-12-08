@@ -112,8 +112,8 @@ for (const [name, entry, code] of [
   });
 }
 
-test('a post under an id another member already recorded is refused as bad-record', () => {
-  assert.equal(refusedWith(decide(withLoggedPost(), postEntry(critic, P1, postText(builder, 'mine')))), 'bad-record');
+test('a post under an id another member already recorded is refused as id-reused', () => {
+  assert.equal(refusedWith(decide(withLoggedPost(), postEntry(critic, P1, postText(builder, 'mine')))), 'id-reused');
 });
 
 test("a reply carries its parent's thread, through a chain of replies", () => {

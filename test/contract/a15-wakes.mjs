@@ -66,13 +66,11 @@ export function a15Wakes(newBoard) {
       assert.deepEqual(ended.map(({ stderr }) => waitingIn(stderr)), ['14', '10', '6', '2', undefined]);
     });
 
-    test('a member whose receiver no longer runs stops being present, and a post requiring a listener is refused', { timeout: DEFAULT_LEASES.presence + CASE_MS }, async () => {
+    test('a member whose receiver no longer runs stops being present', { timeout: DEFAULT_LEASES.presence + CASE_MS }, async () => {
       const receiver = sessions().receiver(critic, 'codex', ['--session', 's', '--timeout', '1000']);
       await eventually(signal(), () => board().run(['present', critic]), ({ value }) => value.present === true);
       assert.equal((await receiver.ended).value.ended, 'timeout');
       await eventually(signal(), () => board().run(['present', critic]), ({ value }) => value.present === false);
-      const required = await board().run(['post', '--from', builder, '--to', critic, '--require-listener', 'anyone there?']);
-      assert.deepEqual([required.status, required.value.refused], [1, 'no-listener']);
     });
   });
 

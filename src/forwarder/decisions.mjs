@@ -207,10 +207,28 @@ export function kindAsking(asks) {
 function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
   if (!mayPost(grants, owner, request.to)) throw new BoardRefusal('not-granted', `${owner} may not post to ${request.to}`);
   const recorded = record.post(id);
-  if (recorded !== undefined && !recorded.from.equals(owner)) throw new BoardRefusal('bad-record', `the id ${id} is already the id of a post from ${recorded.from}`);
+  if (recorded !== undefined && !samePost(recorded, { from: owner, request })) throw idReused(id);
   const threadOf = (parent) => parentShownTo(grants, owner, record.post(parent))?.thread;
   const post = newPost({ id, from: owner, to: request.to, text: request.text, verifiedBy, replyTo: request.replyTo, at: now, threadOf });
   return { outcome: 'recorded', records: [post, newFact({ fact: 'delivered', about: id, by: owner, at: now }), ...answeredBy(record, post)] };
+}
+
+/**
+ * Whether a post the board holds is the post a sender's request asks for: the same sender,
+ * recipient, parent and text. A post given again under its id is the same post; only the same.
+ *
+ * @param {import('../records.mjs').Post} post
+ * @param {{ from: MemberId, request: import('./requests.mjs').PostRequest }} asked
+ * @returns {boolean}
+ */
+export function samePost(post, { from, request }) {
+  const sameParent = post.replyTo === undefined ? request.replyTo === undefined : request.replyTo !== undefined && post.replyTo.equals(request.replyTo);
+  return post.from.equals(from) && post.to.equals(request.to) && post.text === request.text && sameParent;
+}
+
+/** The refusal of a post under an id the board holds for a different post, which names nothing of that post. */
+export function idReused(id) {
+  return new BoardRefusal('id-reused', `the board holds a different post under the id ${id}; post again under another id, or under this id with the same sender, recipient, parent and text`);
 }
 
 /** A reply's parent as its sender is shown it, so one it may not read is refused as one the board does not hold. */

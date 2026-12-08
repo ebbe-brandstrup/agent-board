@@ -1,16 +1,23 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { BoardRefusal } from '../refusal.mjs';
+import { idReused, samePost } from './decisions.mjs';
 import { requestFileName } from './requests.mjs';
 
-/** How long a member's command waits for the forwarder to decide its request before answering that it is queued. */
-export const DECISION_BOUND_MS = 5000;
 const POLL_MS = 20;
+
+/** Why a request waits queued: no forwarder's record is live to decide it. */
+export const NO_FORWARDER = 'no-forwarder';
+/** Why a read waits queued where the wait for its outcome failed once its request was written. */
+export const UNREACHABLE = 'unreachable';
 
 /**
  * How a member's request reaches the board's forwarder and is answered, the same on every board.
  * An adapter gives the store it keeps requests and records in, as a door:
  *
- * - `held()`: what the board holds that settles the request (the post, or the read), or undefined.
+ * - `held()`: what the board holds that settles the request, or undefined. For a post, the post the
+ *   board holds under its id at the address the request gives it.
+ * - `posted()`, of a post's door where `held()` looks only at that address: the post the board holds
+ *   under its id wherever it is, at least among the posts its sender may read, looked for before the
+ *   request is written, since the caller's own id may already be in use for another post.
  * - `refusal(name)`: the refusal the forwarder recorded for the request `name`, or undefined.
  * - `forwarderLive()`: whether a forwarder's record is live.
  * - `write(name, request)`: puts the request where the forwarder takes it, and resolves to a
@@ -19,62 +26,105 @@ const POLL_MS = 20;
  *   leave the request written.
  *   A decided request that `remove()` fails to take back is one the board already holds the outcome
  *   of, which the adapter clears later.
- * - `noForwarder`: why a post is refused where no forwarder runs, naming how this board starts one.
  *
  * Once a request may have been written it is the forwarder's to decide, so from then on nothing but
  * the forwarder's decision answers it: a failure the board reports, while writing or waiting,
- * answers the request queued, as the bound does. Each door reports its failures as board refusals.
+ * leaves the request queued. Each door reports its failures as board refusals.
  *
- * @typedef {{ held: () => Promise<T | undefined>, refusal: (name: string) => Promise<BoardRefusal | undefined>,
- *   forwarderLive: () => Promise<boolean>, write: (name: string, request: object) => Promise<{ remove: () => Promise<void> }>,
- *   noForwarder: string }} SubmissionDoor
+ * @typedef {{ held: () => Promise<T | undefined>, posted?: () => Promise<T | undefined>, refusal: (name: string) => Promise<BoardRefusal | undefined>,
+ *   forwarderLive: () => Promise<boolean>, write: (name: string, request: object) => Promise<{ remove: () => Promise<void> }> }} SubmissionDoor
  * @template T
  */
 
 /**
- * Submits a post: settled at once, writing nothing, where the board already holds it; refused
- * `no-board` at once, writing nothing, where no forwarder runs; otherwise written, and answered by
- * what the forwarder decides within `DECISION_BOUND_MS`.
+ * What one look at a request's state means for the waiting command. The state is what the board
+ * holds for the request (`held`), the refusal the forwarder recorded for it (`refused`), and whether
+ * a forwarder's record is live (`forwarderLive`), which is read only where the first two are not
+ * there. A decision is taken as it is found, so a request decided just as its forwarder goes is
+ * delivered; with neither and no live forwarder it is queued, for a forwarder that runs later to decide;
+ * otherwise the command waits, however long. Nothing here reads a clock.
  *
- * @param {SubmissionDoor<T>} door
- * @param {{ message: import('../ids.mjs').BoardId }} asked
- * @param {object} request
- * @returns {Promise<T>} what the board holds for it
- * @throws {BoardRefusal} `no-board` with no forwarder, or where the board cannot be reached before
- *   the request is written; the door's refusal where it wrote nothing; `no-board` with the post's `id`
- *   where it may be written and is still queued at the bound, or writing or waiting failed; the
- *   refusal the forwarder recorded
  * @template T
+ * @param {{ held?: T, refused?: BoardRefusal, forwarderLive: boolean }} state
+ * @returns {{ step: 'delivered', held: T } | { step: 'refused', refused: BoardRefusal } | { step: 'queued', why: string } | { step: 'wait' }}
  */
-export async function submitPost(door, asked, request) {
-  const settled = await door.held();
-  if (settled !== undefined) return settled;
-  if (!(await door.forwarderLive())) throw new BoardRefusal('no-board', door.noForwarder);
-  const name = requestFileName(asked);
-  const decision = await writtenAndDecided(door, name, request, () => decisionWithinBound(door, name));
-  if (decision.refused !== undefined) throw decision.refused;
-  if (decision.held === undefined) throw queued(asked.message, decision.failure);
-  return decision.held;
+export function nextStep({ held, refused, forwarderLive }) {
+  if (held !== undefined) return { step: 'delivered', held };
+  if (refused !== undefined) return { step: 'refused', refused };
+  return forwarderLive ? { step: 'wait' } : { step: 'queued', why: NO_FORWARDER };
 }
 
 /**
- * Submits a read: recorded at once, writing nothing, where the board holds it; otherwise written
- * whether or not a forwarder runs, and recorded where one decides it within `DECISION_BOUND_MS`.
- * The caller has refused a reader who is not the message's recipient.
+ * Submits a post: settled at once, writing nothing, where the board already holds a post under its
+ * id with the same sender, recipient, parent and text, and refused `id-reused`, writing nothing,
+ * where it holds a different one. Otherwise written, and answered by what the forwarder decides. It
+ * waits as long as a forwarder's record is live (`nextStep`); where none is, or the live one lapses,
+ * the request stays on the board for a forwarder that runs later, and the post answers queued.
+ *
+ * @param {SubmissionDoor<import('../records.mjs').Post>} door
+ * @param {{ message: import('../ids.mjs').BoardId }} asked
+ * @param {import('./requests.mjs').PostRequest} request
+ * @param {{ from: import('../member-id.mjs').MemberId, clock: import('../system-clock.mjs').Clock }} context
+ *   the sender, and the clock the wait paces itself on
+ * @returns {Promise<{ held: import('../records.mjs').Post } | { queued: string }>} the post the board holds for it,
+ *   or why it waits queued
+ * @throws {BoardRefusal} `id-reused`; `no-board` where the board cannot be reached before the
+ *   request is written, or, with the post's `id`, where it may be written and waiting failed; the
+ *   door's refusal where it wrote nothing; the refusal the forwarder recorded
+ */
+export async function submitPost(door, asked, request, { from, clock }) {
+  const clash = (held) => (samePost(held, { from, request }) ? undefined : idReused(asked.message));
+  const settled = await submitted(door, asked, request, clock, clash);
+  if (settled.failure !== undefined) throw queued(asked.message, settled.failure);
+  return settled;
+}
+
+/**
+ * What a post prints: its id and thread once the board holds it, otherwise its id and why it waits queued.
+ *
+ * @param {unknown} id the post's id, as the adapter gives it
+ * @param {{ held: import('../records.mjs').Post } | { queued: string }} settled what `submitPost` answered
+ * @returns {{ id: unknown, thread: unknown } | { id: unknown, queued: string }}
+ */
+export function answerOfPost(id, settled) {
+  return settled.held === undefined ? { id, queued: settled.queued } : { id, thread: settled.held.thread };
+}
+
+/**
+ * Submits a read: recorded at once, writing nothing, where the board holds it; otherwise written,
+ * whether or not a forwarder runs, and recorded where a forwarder decides it while one's record is
+ * live, and answered queued, with why, otherwise. The caller has refused a reader who is not the
+ * message's recipient.
  *
  * @param {SubmissionDoor<unknown>} door
  * @param {{ message: import('../ids.mjs').BoardId, fact: string, attempt: import('../ids.mjs').BoardId }} asked
  * @param {object} request
- * @returns {Promise<{ recorded: boolean }>} whether the board holds the read, or it waits queued,
- *   as it does where the wait for its outcome failed once it may have been written
+ * @param {{ clock: import('../system-clock.mjs').Clock }} context the clock the wait paces itself on
+ * @returns {Promise<{ recorded: true } | { recorded: false, queued: string }>} whether the board holds the read, or
+ *   why it waits queued
  * @throws {BoardRefusal} the refusal the forwarder recorded
  */
-export async function submitRead(door, asked, request) {
-  if ((await door.held()) !== undefined) return { recorded: true };
+export async function submitRead(door, asked, request, { clock }) {
+  const settled = await submitted(door, asked, request, clock, () => undefined);
+  if (settled.held !== undefined) return { recorded: true };
+  return { recorded: false, queued: settled.queued ?? UNREACHABLE };
+}
+
+/**
+ * @returns {Promise<{ held: unknown } | { queued: string } | { failure: BoardRefusal }>}
+ * @throws {BoardRefusal} the one `clash` finds in what the board already holds, or the forwarder's refusal
+ */
+async function submitted(door, asked, request, clock, clash) {
+  const already = await (door.posted ?? door.held)();
+  if (already !== undefined) {
+    const refusal = clash(already);
+    if (refusal !== undefined) throw refusal;
+    return { held: already };
+  }
   const name = requestFileName(asked);
-  const decision = await writtenAndDecided(door, name, request, () => decisionOfAnyForwarder(door, name));
+  const decision = await writtenAndDecided(door, name, request, () => decided(door, name, clock, clash));
   if (decision.refused !== undefined) throw decision.refused;
-  return { recorded: decision.held !== undefined };
+  return decision;
 }
 
 /**
@@ -83,13 +133,13 @@ export async function submitRead(door, asked, request) {
  * write's own included, leaves it queued (`failure`), except a refusal the door marked
  * `wroteNothing`. A fault that is not the board's is thrown as it is.
  *
- * @returns {Promise<{ held?: unknown, refused?: BoardRefusal, failure?: BoardRefusal }>}
+ * @returns {Promise<{ held?: unknown, refused?: BoardRefusal, queued?: string, failure?: BoardRefusal }>}
  */
 async function writtenAndDecided(door, name, request, decided) {
   try {
     const written = await door.write(name, request);
     const decision = await decided();
-    if (decision.held !== undefined || decision.refused !== undefined) await written.remove().catch(() => {});
+    if (decision.queued === undefined) await written.remove().catch(() => {});
     return decision;
   } catch (failure) {
     if (!(failure instanceof BoardRefusal) || isUnwritten(failure)) throw failure;
@@ -116,25 +166,32 @@ function isUnwritten(failure) {
   return UNWRITTEN.has(failure);
 }
 
-/** A read waits for a forwarder's decision only where one runs; otherwise it stays queued for one. */
-async function decisionOfAnyForwarder(door, name) {
-  return (await door.forwarderLive()) ? decisionWithinBound(door, name) : {};
-}
-
-async function decisionWithinBound(door, name) {
-  const deadline = Date.now() + DECISION_BOUND_MS;
+/**
+ * Looks for the request's outcome at each poll, on the clock, until `nextStep` says to stop.
+ *
+ * @returns {Promise<{ held: unknown } | { refused: BoardRefusal } | { queued: string }>}
+ */
+async function decided(door, name, clock, clash) {
   for (;;) {
-    const held = await door.held();
-    if (held !== undefined) return { held };
-    const refused = await door.refusal(name);
-    if (refused !== undefined) return { refused };
-    if (Date.now() >= deadline) return {};
-    await sleep(POLL_MS);
+    const looked = await lookedAt(door, name, clash);
+    const settled = looked.held !== undefined || looked.refused !== undefined;
+    const step = nextStep({ ...looked, forwarderLive: settled || (await door.forwarderLive()) });
+    if (step.step === 'delivered') return { held: step.held };
+    if (step.step === 'refused') return { refused: step.refused };
+    if (step.step === 'queued') return { queued: step.why };
+    await clock.sleep(POLL_MS);
   }
 }
 
+/** What the board holds for the request now, or the refusal recorded for it, a post held under its id by another being one. */
+async function lookedAt(door, name, clash) {
+  const held = await door.held();
+  if (held === undefined) return { refused: await door.refusal(name) };
+  const clashing = clash(held);
+  return clashing === undefined ? { held } : { refused: clashing };
+}
+
 function queued(id, failure) {
-  const untaken = failure === undefined ? `the forwarder did not decide the request within ${DECISION_BOUND_MS} ms` : `waiting for the forwarder's decision failed (${failure.message})`;
-  const why = `${untaken}; the request may be on the board, where the forwarder delivers or refuses it; \`board facts ${id} --as <its sender>\` shows whether it was delivered`;
+  const why = `waiting for the forwarder's decision failed (${failure.message}); the request may be on the board, where the forwarder delivers or refuses it; \`board facts ${id} --as <its sender>\` shows whether it was delivered`;
   return new BoardRefusal('no-board', why, { id: id.toString() });
 }

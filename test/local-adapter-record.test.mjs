@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { openLocalBoard } from '../src/local/adapter.mjs';
-import { DECISION_BOUND_MS } from '../src/forwarder/submission.mjs';
+import { RECORD_WAIT_MS } from '../src/local/record-reads.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
@@ -41,7 +41,7 @@ test('a command that finds the record held waits on the clock, letting other wor
   }
   const waited = Date.now() - started;
   assert.ok(longestStall < LONGEST_STALL_MS, `other work went ${longestStall} ms without running`);
-  assert.ok(waited >= DECISION_BOUND_MS && waited < DECISION_BOUND_MS + LONGEST_STALL_MS, `${waited} ms`);
+  assert.ok(waited >= RECORD_WAIT_MS && waited < RECORD_WAIT_MS + LONGEST_STALL_MS, `${waited} ms`);
 });
 
 test("a taken message's acknowledgement is a request in its recipient's outbox, and the message is not taken again while it waits", async () => {

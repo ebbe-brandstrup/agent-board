@@ -2,7 +2,7 @@ import { headers } from '@nats-io/nats-core';
 import { asPort } from '../adapter.mjs';
 import { noMessage, refuseUnlessRecipient } from '../forwarder/decisions.mjs';
 import { ASKS, postRequest, readRequest, serialiseRequest } from '../forwarder/requests.mjs';
-import { submitPost, submitRead, wroteNothing } from '../forwarder/submission.mjs';
+import { answerOfPost, submitPost, submitRead, wroteNothing } from '../forwarder/submission.mjs';
 import { BoardId, requireBoardId } from '../ids.mjs';
 import { requireMemberId } from '../member-id.mjs';
 import { handedMessage, parseRecord } from '../records.mjs';
@@ -105,14 +105,18 @@ function requireCaller(client, member) {
   }
 }
 
-async function post(client, { from, to, text, replyTo }, clock) {
+async function post(client, { from, to, text, replyTo, id }, clock) {
   requireCaller(client, from);
   const request = postRequest({ to, text, replyTo });
-  const asked = { message: BoardId.fresh() };
+  const asked = { message: id ?? BoardId.fresh() };
   const address = { to: request.to, id: asked.message, from };
   refuseUnlessAddressable(client, address);
-  const stored = await submitPost(requestsOf(client, clock, () => client.get(STREAM, SUBJECTS.post(address))), asked, request);
-  return { id: asked.message.toString(), thread: parseRecord(stored.string()).thread.toString() };
+  const door = requestsOf(client, clock, async () => {
+    const stored = await client.get(STREAM, SUBJECTS.post(address));
+    return stored === null ? undefined : parseRecord(stored.string());
+  }, () => readableMessage(client, asked.message));
+  const settled = await submitPost(door, asked, request, { from, clock });
+  return answerOfPost(asked.message.toString(), settled);
 }
 
 /**
@@ -135,7 +139,7 @@ function refuseUnlessAddressable(client, address) {
  * `no-board` once the connection closes, and reports every failure of the server's as a board
  * refusal, as the submission reads them.
  */
-function requestsOf(client, clock, held) {
+function requestsOf(client, clock, held, posted) {
   const whileOpen = (step) => async (...args) => {
     try {
       return await client.whileOpen(step(...args));
@@ -145,6 +149,7 @@ function requestsOf(client, clock, held) {
   };
   return {
     held: whileOpen(async () => (await held()) ?? undefined),
+    ...(posted === undefined ? {} : { posted: whileOpen(async () => (await posted()) ?? undefined) }),
     refusal: whileOpen(async (name) => {
       const refused = await client.get(STREAM, SUBJECTS.refused(client.member, name));
       if (refused === null) return undefined;
@@ -156,7 +161,6 @@ function requestsOf(client, clock, held) {
       await send(client, name, serialiseRequest(request));
       return { remove: async () => {} };
     }),
-    noForwarder: 'no forwarder is running for this NATS board, so nothing was posted; the installation starts one with `board forward`',
   };
 }
 
@@ -216,7 +220,7 @@ async function markRead(client, id, reader, clock) {
   const found = await client.whileOpen(messageFor(client, message));
   refuseUnlessRecipient(found, reader, message);
   const asked = { message, fact: ASKS.read, attempt: BoardId.fresh() };
-  return submitRead(requestsOf(client, clock, () => client.get(STREAM, SUBJECTS.fact('read', found))), asked, readRequest());
+  return submitRead(requestsOf(client, clock, () => client.get(STREAM, SUBJECTS.fact('read', found))), asked, readRequest(), { clock });
 }
 
 async function facts(client, reader, id) {

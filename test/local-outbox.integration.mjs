@@ -76,15 +76,16 @@ describe("a member's outbox holds at most a bounded number of requests, and a pa
   test("posts made at once by a member whose outbox is nearly full are each queued or refused outbox-full, and every post queued is delivered once the forwarder goes on", async () => {
     await board.start();
     const release = await board.holdDelivery();
-    let answers;
+    let posting;
     try {
       await placeInOutbox(files.folder, builder, Array.from({ length: MAX_OUTBOX_ENTRIES - 1 }, () => postTo(critic, 'queued earlier')));
-      answers = await Promise.all(Array.from({ length: 4 }, (_, index) => board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, `at once ${index}`])));
-      assert.ok((await readdir(files.folder.outbox(builder))).length <= MAX_OUTBOX_ENTRIES);
+      posting = Promise.all(Array.from({ length: 4 }, (_, index) => board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, `at once ${index}`])));
+      await eventually(signal, () => readdir(files.folder.outbox(builder)), (names) => names.length === MAX_OUTBOX_ENTRIES);
     } finally {
       await release();
     }
-    const queued = answers.filter(({ value }) => value.refused === 'no-board' && value.id !== undefined).length;
+    const answers = await posting;
+    const queued = answers.filter(({ value }) => value.id !== undefined).length;
     assert.ok(answers.every(({ value }) => value.id !== undefined || value.refused === 'outbox-full'), JSON.stringify(answers.map(({ value }) => value)));
     assert.equal((await allRecorded(MAX_OUTBOX_ENTRIES - 1 + queued)).length, MAX_OUTBOX_ENTRIES - 1 + queued);
   });

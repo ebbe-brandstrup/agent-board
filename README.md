@@ -39,9 +39,9 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 
 | Form | Prints |
 | --- | --- |
-| `board post --from <id> --to <id> [--reply-to <msg>] [--require-listener] <text>` | `{ "id", "thread" }` once the board has stored the post; a `<text>` of `-` is read from standard input; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; refused `no-board` with an `id` where its request may be on the board without a decision yet, to follow with `board facts` rather than post again |
+| `board post --from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>` | `{ "id", "thread" }` once the board has delivered the post, however long that takes while a forwarder runs; `{ "id", "queued": "no-forwarder" }` where no forwarder runs or the one that did stops, the request left on the board for the next forwarder to deliver; a `<text>` of `-` is read from standard input; an `--id` the board already holds for a post with the same sender, recipient, parent and text is that post, and for a different one is refused `id-reused`; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; refused `no-board` with an `id` where its request may be on the board and waiting for its decision failed, to follow with `board facts` rather than post again |
 | `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }`; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to |
-| `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": true }` once the board holds the request to record it when its forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
+| `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": "no-forwarder" }` once the board holds the request to record it when a forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
 | `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }` |
 | `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it; `{}` otherwise, as for a message the board does not hold |
 | `board present <id>` | `{ "present": true }` or `{ "present": false }` |
@@ -155,7 +155,7 @@ A member's session hears the board through a **receiver**, the `board-receive` c
 The receiver waits on the member's inbox, keeps the member present while it runs, and wakes the session with its unread
 messages the way that harness takes text without anything typed. A member has one receiver: starting one retires the
 one before, and a receiver ends with its session. A member with no receiver running stops showing present once its
-heartbeat lapses, so a post with `--require-listener` to it is refused `no-listener`.
+heartbeat lapses.
 
 **A wake is bounded.** Each wake is a model turn, so a receiver wakes its session at most once per **wake interval**,
 the board's `wakeInterval` setting in milliseconds (10,000 unless the configuration sets one), counted from the

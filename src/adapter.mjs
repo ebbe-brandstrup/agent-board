@@ -1,4 +1,3 @@
-import { BoardRefusal } from './refusal.mjs';
 import { requireWithinLimit } from './text-limit.mjs';
 
 /**
@@ -17,12 +16,17 @@ import { requireWithinLimit } from './text-limit.mjs';
  * least once until it is read, and read once. Whether a run is handed a message again
  * never depends on its read being recorded.
  *
- * - `post({ from, to, text, replyTo? })` resolves to `{ id, thread }` once the board has stored
+ * - `post({ from, to, text, replyTo?, id? })` resolves to `{ id, thread }` once the board has stored
  *   the post and its delivered fact; refuses a post the grants do not allow, and `unknown-parent` a
- *   reply to a message the sender may not read, as to one the board does not hold. Once its request
- *   may have been written, a post whose decision is not seen, by the bound or because waiting
- *   failed, is refused `no-board` with its `id`: the request may be on the board, where the
- *   forwarder delivers or refuses it, so a caller follows it with `facts` rather than posting again.
+ *   reply to a message the sender may not read, as to one the board does not hold. It waits for the
+ *   forwarder's decision for as long as a forwarder's record is live, and resolves
+ *   `{ id, queued: 'no-forwarder' }` where none is or the live one lapses: the request is on the
+ *   board, and is delivered once a forwarder runs. `id` is the caller's own id: a post under an id the
+ *   board holds with the same sender, recipient, parent and text is that post, answered as the first
+ *   was, and posted again with any of them different is refused `id-reused`. Once its request may
+ *   have been written, a post whose decision is not seen because waiting failed is refused
+ *   `no-board` with its `id`: the request may be on the board, where the forwarder delivers or
+ *   refuses it, so a caller follows it with `facts` rather than posting again.
  * - `take(member, { timeout? })` resolves to the member's next message not yet acknowledged, as
  *   `{ message: { id, from, thread, text, verifiedBy }, ack() }`, `verifiedBy` being what the
  *   board verified the sender by (`VERIFIED_BY`), waiting at most `timeout` milliseconds where
@@ -51,8 +55,9 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   member commits its wakes; what a run was handed goes once the board holds the message's read or
  *   a new run of the session starts.
  * - `markRead(id, reader)` resolves to `{ recorded: true }` once the board holds a read of the
- *   message, or to `{ recorded: false }` once the board has the reader's request for it and will
- *   record it later, as when it cannot record anything now; refuses `unknown-message` for a message
+ *   message, or to `{ recorded: false, queued }` once the board has the reader's request for it and
+ *   will record it later, `queued` saying why it waits (`no-forwarder`, or `unreachable` where
+ *   waiting for the outcome failed); refuses `unknown-message` for a message
  *   the board does not hold or the reader may not read, the one answer for both, and `not-granted`
  *   for a reader that may read it and is not its recipient, whether or not it can record anything
  *   now. A second read changes nothing.
@@ -114,15 +119,15 @@ export function asPort(implementation) {
  * Posts a message through any port, refusing before the port is reached what no adapter takes.
  *
  * @param {BoardPort} port
- * @param {{ from: MemberId, to: MemberId, text: string, replyTo?: string, requireListener?: boolean }} message
- * @returns {Promise<{ id: string, thread: string }>}
- * @throws {BoardRefusal} `too-large` for a text over the limit; `no-listener` when a listener is
- *   required and the recipient is not present; any refusal of the port's `post`
+ * @param {{ from: MemberId, to: MemberId, text: string, replyTo?: string, id?: BoardId }} message `id` is the
+ *   caller's own id for the post, which makes posting again after an uncertain answer safe
+ * @returns {Promise<{ id: string, thread: string } | { id: string, queued: string }>} the post's id and thread
+ *   once the board holds it, or its id and why it waits queued
+ * @throws {BoardRefusal} `too-large` for a text over the limit; any refusal of the port's `post`
  */
-export async function postMessage(port, { from, to, text, replyTo, requireListener }) {
+export async function postMessage(port, { from, to, text, replyTo, id }) {
   requireWithinLimit(text);
-  if (requireListener && !(await port.present(to))) throw new BoardRefusal('no-listener', `${to} is not present to listen`);
-  return port.post({ from, to, text, replyTo });
+  return port.post({ from, to, text, replyTo, id });
 }
 
 /**

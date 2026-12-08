@@ -36,7 +36,7 @@ test('board --help prints one JSON value listing every subcommand with its argum
   assert.equal(status, 0);
   const forms = Object.fromEntries(Object.entries(value.subcommands).map(([name, { arguments: args }]) => [name, args]));
   assert.deepEqual(forms, {
-    post: '--from <id> --to <id> [--reply-to <msg>] [--require-listener] <text>',
+    post: '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>',
     listen: '--as <id> [--timeout <ms>]',
     read: '<msg> --as <id>',
     heartbeat: '--as <id> [--ttl <ms>]',
@@ -53,6 +53,13 @@ test('board --help prints one JSON value listing every subcommand with its argum
   assert.deepEqual(Object.keys(forms), ['post', 'listen', 'read', 'heartbeat', 'facts', 'present', 'posts', 'show', 'forward', 'keep', 'issue', 'revoke', 'provision']);
   for (const [name, { does }] of Object.entries(value.subcommands)) assert.ok(does.length > 0, name);
   assert.match(value.subcommands.post.does, /`-`.*standard input/);
+});
+
+test('a post requiring a listener is a bad invocation: exit 2, the flag is no longer one the command takes', () => {
+  const { status, value } = runBoard('post', '--from', 'run/builder', '--to', 'run/critic', '--require-listener', 'hello');
+  assert.equal(status, 2);
+  assert.equal(value.refused, 'bad-invocation');
+  assert.match(value.why, /require-listener/);
 });
 
 for (const name of ['shout', 'constructor']) {

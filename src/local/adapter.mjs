@@ -23,7 +23,7 @@ import { readOutbox, writeIntoOutbox } from './outbox.mjs';
 import { answerFromRecord, pollRecord } from './record-reads.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { acknowledgeRequest, ASKS, postRequest, readRequest, requestFileName, serialiseRequest } from '../forwarder/requests.mjs';
-import { submitPost, submitRead } from '../forwarder/submission.mjs';
+import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
 
 const POLL_MS = 20;
 /**
@@ -37,7 +37,7 @@ const UNREAD_PAGE = 500;
  * The local board's port. Every answer is read from the board's record by key, which only the
  * forwarder writes. A member's post and read go to its outbox as requests, and resolve once the
  * record holds their outcome: the post's delivered fact or the read, or the refusal of this attempt;
- * a read also resolves, as queued, where the record cannot hold it yet.
+ * a read also resolves, as queued, where no forwarder is live to hold it.
  * Listening hands over the posts to the member in the order the record holds them, passing over
  * those whose acknowledgement the record holds or the member's outbox has asked for, and
  * acknowledging asks for it in the member's outbox, without waiting for the forwarder. Each command run
@@ -52,17 +52,17 @@ const UNREAD_PAGE = 500;
  * @param {string} root the board folder
  * @param {import('../timing.mjs').Timing} timing the clock the port reads, and the length of the
  *   staleness of a temporary file
- * @returns {import('../adapter.mjs').BoardPort} whose `post` refuses `no-board` at once, writing
- *   nothing, where the record does not already hold its outcome and no forwarder's record is live,
- *   and refuses `no-board` with the `id` to follow with `facts` where the forwarder has not decided
- *   within `DECISION_BOUND_MS`, leaving the request queued for it. `markRead` instead writes its
- *   request whether or not a forwarder is live, and resolves `{ recorded: false }` at once where none
- *   is, or where the forwarder has not decided within the bound, leaving the request queued. A
- *   command that needs an answer from the record, `take`, `facts` and `posts`, and finds it unavailable for
- *   longer than `DECISION_BOUND_MS`, as it is while it holds a decision a stopped forwarder left
- *   unfinished, refuses `no-board`, since only a running forwarder finishes it. A post, a read or
- *   an acknowledgement is refused `outbox-full`, writing nothing, where the member's outbox holds
- *   `MAX_OUTBOX_ENTRIES` entries or more.
+ * @returns {import('../adapter.mjs').BoardPort} whose `post` and `markRead` write their request and wait for
+ *   the forwarder's decision for as long as a forwarder's record is live (`submission.mjs`): `post`
+ *   resolves `{ id, thread }` once the record holds it, or `{ id, queued: 'no-forwarder' }` where no
+ *   forwarder is live or the live one lapses, leaving the request for the next to decide, and refuses
+ *   `id-reused` for an id the record holds for a different post; `markRead` resolves `{ recorded: true }`,
+ *   or `{ recorded: false, queued }` with the same reasons. A command that needs an answer from the
+ *   record, `take`, `facts` and `posts`, and finds it unavailable for longer than
+ *   `RECORD_WAIT_MS`, as it is while it holds a decision a stopped forwarder left unfinished, refuses
+ *   `no-board`, since only a running forwarder finishes it. A post, a read or an acknowledgement is
+ *   refused `outbox-full`, writing nothing, where the member's outbox holds `MAX_OUTBOX_ENTRIES`
+ *   entries or more.
  */
 export function openLocalBoard(root, timing) {
   const folder = boardFolder(root);
@@ -89,12 +89,13 @@ export function openLocalBoard(root, timing) {
   });
 }
 
-async function post(folder, { from, to, text, replyTo }, timing) {
-  const asked = { message: BoardId.fresh() };
+async function post(folder, { from, to, text, replyTo, id }, timing) {
+  const asked = { message: id ?? BoardId.fresh() };
   await tidyOutbox(folder, from, timing);
   refuseUnlessDefined(await readGrants(folder.grants), from);
-  const view = await submitPost(requestsOf(folder, from, asked, timing), asked, postRequest({ to, text, replyTo }));
-  return { id: asked.message, thread: view.post.thread };
+  const held = () => pollRecord(folder, (record) => record.post(asked.message));
+  const settled = await submitPost(requestsOf(folder, from, asked, timing, held), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock });
+  return answerOfPost(asked.message, settled);
 }
 
 /**
@@ -112,16 +113,17 @@ async function markRead(folder, id, reader, timing) {
   const addressed = await pollRecord(folder, (record) => ({ post: record.addressed(id) }));
   if (addressed !== undefined) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
   refuseUnlessDefined(grants, reader);
-  return submitRead(requestsOf(folder, reader, asked, timing), asked, readRequest());
+  const held = () => pollRecord(folder, (record) => settledView(record, reader, asked));
+  return submitRead(requestsOf(folder, reader, asked, timing, held), asked, readRequest(), { clock: timing.clock });
 }
 
 /**
  * The member's outbox and the record, as the door `submission.mjs` submits a request through: a
  * request is a file in the outbox, removed once the record holds its outcome.
  */
-function requestsOf(folder, member, asked, timing) {
+function requestsOf(folder, member, asked, timing, held) {
   return {
-    held: () => pollRecord(folder, (record) => settledView(record, member, asked)),
+    held,
     refusal: (name) => pollRecord(folder, (record) => record.refusal(member, name)),
     forwarderLive: () => forwarderLive(folder, timing),
     write: async (name, request) => {
@@ -129,7 +131,6 @@ function requestsOf(folder, member, asked, timing) {
       await writeIntoOutbox({ root: folder.root, outbox: folder.outbox(member), name, text: serialiseRequest(request), member }, { now: timing.clock.now });
       return { remove: () => removeIfPresent(file) };
     },
-    noForwarder: `no forwarder is running for ${folder.root}, so nothing was posted; start one with \`board forward --watch <ms>\``,
   };
 }
 

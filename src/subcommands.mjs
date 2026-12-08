@@ -9,10 +9,10 @@ import { BoardRefusal } from './refusal.mjs';
  */
 export const SUBCOMMANDS = Object.freeze({
   post: subcommand(
-    '--from <id> --to <id> [--reply-to <msg>] [--require-listener] <text>',
-    'Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has stored it.',
-    async ({ from, to, replyTo, requireListener, text }, io) => {
-      const message = { from, to, replyTo, requireListener, text: text === '-' ? await io.readStdin() : text };
+    '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>',
+    'Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`.',
+    async ({ from, to, id, replyTo, text }, io) => {
+      const message = { from, to, id, replyTo, text: text === '-' ? await io.readStdin() : text };
       return postMessage(await io.port(), message);
     },
   ),
@@ -23,10 +23,10 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   read: subcommand(
     '<msg> --as <id>',
-    'Records that the message <msg> is in the session of its recipient <id>; `queued` where the board has the request and records it once its forwarder takes it.',
+    'Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`) where the board has the request and records it once a forwarder takes it.',
     async ({ msg, as }, io) => {
-      const { recorded } = await (await io.port()).markRead(msg, as);
-      return recorded ? { read: msg } : { read: msg, queued: true };
+      const { recorded, queued } = await (await io.port()).markRead(msg, as);
+      return recorded ? { read: msg } : { read: msg, queued };
     },
   ),
   heartbeat: subcommand(

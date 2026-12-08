@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { asPort, listenOnce, postMessage, PORT_OPERATIONS } from '../src/adapter.mjs';
+import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 
-function recordingPort({ present = true, taken } = {}) {
+function recordingPort({ taken } = {}) {
   const calls = [];
   const port = asPort({
     post: async (message) => {
@@ -18,7 +19,7 @@ function recordingPort({ present = true, taken } = {}) {
     markRead: async () => {},
     heartbeat: async () => ({}),
     facts: async () => ({}),
-    present: async () => present,
+    present: async () => true,
     posts: async () => [],
     nextUnread: async () => undefined,
     startRun: async () => {},
@@ -43,7 +44,7 @@ test('a port is the operations alone, and an implementation missing one is refus
 test('a post goes through to the port and answers with its id and thread', async () => {
   const { port, calls } = recordingPort();
   assert.deepEqual(await postMessage(port, { from: builder, to: critic, text: 'hi' }), { id: 'm1', thread: 'm1' });
-  assert.deepEqual(calls, [['post', { from: builder, to: critic, text: 'hi', replyTo: undefined }]]);
+  assert.deepEqual(calls, [['post', { from: builder, to: critic, text: 'hi', replyTo: undefined, id: undefined }]]);
 });
 
 test('a post over the size limit is refused as too-large before the port is reached', async () => {
@@ -52,13 +53,13 @@ test('a post over the size limit is refused as too-large before the port is reac
   assert.deepEqual(calls, []);
 });
 
-test('a post requiring a listener is refused as no-listener when the recipient is not present, and is not posted', async () => {
-  const { port, calls } = recordingPort({ present: false });
-  await assert.rejects(postMessage(port, { from: builder, to: critic, text: 'hi', requireListener: true }), refusedAs('no-listener'));
-  assert.deepEqual(calls, []);
-  const plain = recordingPort({ present: false });
-  await postMessage(plain.port, { from: builder, to: critic, text: 'hi' });
-  assert.equal(plain.calls.length, 1);
+test('a post under its caller\'s own id goes through to the port with that id, and answers what the port does, queued included', async () => {
+  const { port, calls } = recordingPort();
+  const id = BoardId.parse('01ARYZ6S41TSV4RRFFQ69G5FAV');
+  await postMessage(port, { from: builder, to: critic, text: 'hi', id });
+  assert.deepEqual(calls, [['post', { from: builder, to: critic, text: 'hi', replyTo: undefined, id }]]);
+  const waiting = asPort({ ...Object.fromEntries(PORT_OPERATIONS.map((name) => [name, async () => undefined])), post: async () => ({ id: 'm1', queued: 'no-forwarder' }) });
+  assert.deepEqual(await postMessage(waiting, { from: builder, to: critic, text: 'hi' }), { id: 'm1', queued: 'no-forwarder' });
 });
 
 test('listening once acknowledges the message it takes, and answers none when the wait ends empty', async () => {

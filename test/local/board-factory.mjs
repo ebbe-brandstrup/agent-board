@@ -46,13 +46,16 @@ const ONE_USER = 'the local board refuses a caller posting as another member onl
  * - `start()` starts a forwarder (another one where one runs), `stop()` stops every one, and
  *   `killForwarders()` kills every one, leaving their records to lapse.
  *
+ * `leases` sets the board's lengths of time (`leases` in the configuration), such as `{ forwarder: 300 }`;
+ * absent, the board's defaults.
+ *
  * @returns {Promise<object>}
  */
-export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS } = {}) {
+export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leases } = {}) {
   const home = await mkdtemp(path.join(tmpdir(), 'board-contract-'));
   const folder = path.join(home, 'board');
   const config = path.join(home, 'config.json');
-  await writeFile(config, JSON.stringify({ adapter: 'local', folder, wakeInterval }));
+  await writeFile(config, JSON.stringify({ adapter: 'local', folder, wakeInterval, leases }));
   const env = { ...process.env, BOARD_CONFIG: config };
   let forwarders = [];
   const holders = new Set();
