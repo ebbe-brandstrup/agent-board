@@ -53,3 +53,25 @@ function isUserOfOneMember(grants, user) {
 export function isMembersFolder(input) {
   return membersFolderRefusal({ ...input, what: 'the folder' }) === undefined;
 }
+
+/**
+ * The rule for making a member's folders, which only the member's own user may do: the one rule of
+ * `membersFolderRefusal`, asked of the user making them and again of a folder that is there
+ * already, so that a folder another user made is refused rather than written into. Where the
+ * member's entry names no user, any user may make them and any owner's is taken.
+ *
+ * @param {object} input
+ * @param {import('../grants.mjs').Grants} input.grants
+ * @param {Map<string, number>} input.userIds as `membersFolderRefusal` takes it
+ * @param {MemberId} input.member
+ * @param {number} input.maker the user id of the process making the folders
+ * @param {{ uid: number, what: string } | undefined} input.existing the owner of the member's
+ *   outbox or state folder already there, and how a refusal names it
+ * @returns {BoardRefusal | undefined} undefined where the maker may make them, and any folder
+ *   there is is the member's
+ */
+export function makingRefusal({ grants, userIds, member, maker, existing }) {
+  const refusal = membersFolderRefusal({ grants, userIds, member, uid: maker, what: 'the folder this command would make' });
+  if (refusal !== undefined || existing === undefined) return refusal;
+  return membersFolderRefusal({ grants, userIds, member, uid: existing.uid, what: existing.what });
+}

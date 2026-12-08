@@ -1,6 +1,6 @@
 import { rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { writeInBoard } from '../../src/local/files.mjs';
+import { writeInBoard } from '../../src/local/board-folders.mjs';
 import { acknowledgeRequest, ASKS, postRequest, requestFileName, serialiseRequest } from '../../src/forwarder/requests.mjs';
 import { BoardId } from '../../src/ids.mjs';
 import { systemTiming } from '../clock.mjs';

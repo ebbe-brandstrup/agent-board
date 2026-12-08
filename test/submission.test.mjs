@@ -125,6 +125,15 @@ test('a post whose wait for its outcome fails once its request is written, the b
   assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) >= REACH_WITHIN);
 });
 
+test('a post whose look at the board answers while the check for a live forwarder keeps failing, once its request is written, answers queued as unreachable after `reachWithin`, not never', async () => {
+  const clock = boundedClock();
+  const { door, writes } = doorAnswering({ clock });
+  door.forwarderLive = async () => { throw closed(); };
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { queued: 'unreachable' });
+  assert.equal(writes.length, 1);
+  assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) >= REACH_WITHIN);
+});
+
 test('a post whose wait for its outcome fails once its request is written, and which reaches the board again, is delivered as it is decided', async () => {
   const clock = boundedClock();
   let looks = 0;

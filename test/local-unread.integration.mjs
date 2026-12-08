@@ -7,7 +7,7 @@ import path from 'node:path';
 import { wakeRecordContract } from './contract/wake-records.mjs';
 import { openLocalBoard } from '../src/local/adapter.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
-import { makeBoardFolder } from '../src/local/files.mjs';
+import { makeBoardFolder } from '../src/local/board-folders.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SessionId } from '../src/session-id.mjs';
@@ -73,7 +73,7 @@ describe("the local board's unread posts to a member", () => {
       const posted = (await waiting.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'read while the board is slow'])).value;
       const release = await waiting.holdDelivery();
       const reading = waiting.run(['read', posted.id, '--as', MEMBERS.critic]);
-      await eventually(t.signal, () => readdir(boardFolder(waiting.folder).outbox(critic)), (names) => names.length === 1);
+      await eventually(t.signal, () => readdir(boardFolder(waiting.folder).outbox(critic)).catch((error) => (error.code === 'ENOENT' ? [] : Promise.reject(error))), (names) => names.length === 1);
       await release();
       assert.deepEqual(await reading, { status: 0, value: { read: posted.id } });
     } finally {

@@ -1,8 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { chmod, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { modeOf } from './board-folder.mjs';
 
 const TEMPORARY = /^\..+\.(?<time>\d+)-[0-9a-f]+\.tmp$/;
 
@@ -185,33 +184,4 @@ async function ifPresent(read, absent) {
     if (error?.code === 'ENOENT') return absent;
     throw error;
   }
-}
-
-/**
- * Makes a folder inside a board folder, and every folder above it, each with the mode `modeOf`
- * gives it. A folder that exists already is left as it is.
- *
- * @param {string} root the board folder
- * @param {string} folder the folder to make, inside `root` or `root` itself
- */
-export async function makeBoardFolder(root, folder) {
-  await mkdir(path.dirname(root), { recursive: true });
-  const parts = path.relative(root, folder).split(path.sep).filter(Boolean);
-  for (let depth = 0; depth <= parts.length; depth += 1) await makeOneFolder(path.join(root, ...parts.slice(0, depth)), modeOf(parts.slice(0, depth)));
-}
-
-/** Writes a file atomically inside a board folder, making its folders with their modes first; `now` is as `writeAtomically` takes it. */
-export async function writeInBoard(root, file, text, now) {
-  await makeBoardFolder(root, path.dirname(file));
-  await writeAtomically(file, text, now);
-}
-
-async function makeOneFolder(folder, mode) {
-  try {
-    await mkdir(folder);
-  } catch (error) {
-    if (error?.code === 'EEXIST') return;
-    throw error;
-  }
-  await chmod(folder, mode);
 }

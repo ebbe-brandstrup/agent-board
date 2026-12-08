@@ -6,7 +6,7 @@ import { CASE_MS, sessionsForEachTest } from './contract/sessions.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
 import { wakeOncePerMessage, wakeOncePerRun } from './local/wakes.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
-import { makeBoardFolder } from '../src/local/files.mjs';
+import { makeBoardFolder } from '../src/local/board-folders.mjs';
 import { MemberId } from '../src/member-id.mjs';
 
 const { builder, critic } = MEMBERS;

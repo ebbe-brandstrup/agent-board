@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { boardFolder } from '../../src/local/board-folder.mjs';
-import { writeInBoard } from '../../src/local/files.mjs';
+import { writeInBoard } from '../../src/local/board-folders.mjs';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
 import { commandPath } from '../commands.mjs';
 import { runBoard, stopAll, stopWithin, valueOf } from '../run-board.mjs';

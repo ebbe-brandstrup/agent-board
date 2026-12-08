@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { access, mkdir } from 'node:fs/promises';
+import { userInfo } from 'node:os';
 import path from 'node:path';
 import { boardFolder, modeOf } from '../src/local/board-folder.mjs';
-import { temporaryNameFor, writeInBoard } from '../src/local/files.mjs';
+import { temporaryNameFor } from '../src/local/files.mjs';
+import { makeBoardFolder, writeInBoard } from '../src/local/board-folders.mjs';
 import { ASKS, requestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
-import { longestMemberId } from '../src/member-id.mjs';
+import { longestMemberId, MemberId } from '../src/member-id.mjs';
 import { scratchFolders } from './scratch.mjs';
 import { systemTiming } from './clock.mjs';
 
@@ -57,4 +59,37 @@ test("the longest member id's deepest file, a request's temporary file, is made 
   const file = path.join(folder.outbox(longestMemberId()), request);
   await writeInBoard(root, file, '{}', systemTiming.clock.now);
   await access(file);
+});
+
+const newBoard = scratchFolders('board-folders-');
+const exists = (file) => access(file).then(() => true, () => false);
+const member = MemberId.parse('run/builder');
+
+async function boardGranting(user) {
+  const root = await newBoard();
+  await writeInBoard(root, path.join(root, 'grants', 't.json'), JSON.stringify({ members: { 'run/builder': user === undefined ? {} : { user } } }), systemTiming.clock.now);
+  return { root, folder: boardFolder(root) };
+}
+
+test("a member's outbox and state are made where the entry names the user running, or no user", async () => {
+  for (const user of [userInfo().username, undefined]) {
+    const { root, folder } = await boardGranting(user);
+    await makeBoardFolder(root, folder.outbox(member));
+    await makeBoardFolder(root, folder.state(member));
+    assert.deepEqual([await exists(folder.outbox(member)), await exists(folder.state(member))], [true, true], String(user));
+  }
+});
+
+test("no folder of a member is made, not its own folder either, where the entry names a user this machine does not have", async () => {
+  const { root, folder } = await boardGranting('no-such-user-here-x9');
+  for (const made of [folder.outbox(member), folder.state(member), path.dirname(folder.heartbeat(member))]) {
+    await assert.rejects(makeBoardFolder(root, made), { code: 'bad-grants' });
+  }
+  assert.equal(await exists(path.dirname(folder.outbox(member))), false);
+});
+
+test("the folders that are no member's, the forwarders' and the members' shared folders among them, are made whoever the grants name", async () => {
+  const { root, folder } = await boardGranting('no-such-user-here-x9');
+  for (const made of [folder.forwarders, path.dirname(folder.outbox(member))]) await makeBoardFolder(root, made);
+  assert.deepEqual([await exists(folder.forwarders), await exists(path.dirname(folder.outbox(member)))], [true, true]);
 });

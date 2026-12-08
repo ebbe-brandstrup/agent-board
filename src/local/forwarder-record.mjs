@@ -2,7 +2,8 @@ import path from 'node:path';
 import { BoardRefusal } from '../refusal.mjs';
 import { forwarderRecord, hasLiveForwarder, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 
-import { jsonNamesIn, removeIfPresent, textIfPresent, writeInBoard } from './files.mjs';
+import { jsonNamesIn, removeIfPresent, textIfPresent } from './files.mjs';
+import { writeInBoard } from './board-folders.mjs';
 
 export { forwarderRecord, hasLiveForwarder, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 

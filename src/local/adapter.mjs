@@ -3,20 +3,20 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { asPort } from '../adapter.mjs';
-import { mayRead, refuseUnlessDefined, userOf } from '../grants.mjs';
+import { mayRead, refuseUnlessDefined } from '../grants.mjs';
 import { BoardId, requireBoardId } from '../ids.mjs';
 import { handedMessage } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { parseArmedReceiver, serialiseArmedReceiver } from './armed-receiver.mjs';
 import { boardFolder } from './board-folder.mjs';
-import { clearStaleTemporaries, removeIfPresent, textIfPresent, unlessUnreadable, writeInBoard } from './files.mjs';
+import { clearStaleTemporaries, removeIfPresent, textIfPresent, unlessUnreadable } from './files.mjs';
+import { trustOf, writeInBoard } from './board-folders.mjs';
 import { membersFolderRefusal } from './folder-owner.mjs';
 import { isDecided, isSettled, isShownTo, messageShownTo, refuseUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
 import { isForwarderLive } from './forwarder-record.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { heartbeatFor, isPresent, parseHeartbeat, serialiseHeartbeat } from './heartbeat.mjs';
-import { userIdsOf } from './os-users.mjs';
 import { EMPTY_WAKE_RECORD, handedIds, handedTo, lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
 import { commitWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { readOutbox, writeIntoOutbox } from './outbox.mjs';
@@ -341,10 +341,8 @@ async function membersStateText(folder, member, file) {
 
 /** @returns {Promise<BoardRefusal | undefined>} why the member's state folder is not the member's, or undefined where it is */
 async function stateFolderRefusal(folder, member) {
-  const grants = await readGrants(folder.grants);
-  const user = userOf(grants, member);
   const uid = (await stat(folder.state(member))).uid;
-  return membersFolderRefusal({ grants, userIds: userIdsOf(user === undefined ? [] : [user]), member, uid, what: 'the state folder' });
+  return membersFolderRefusal({ ...(await trustOf(folder.root, member)), member, uid, what: 'the state folder' });
 }
 
 async function posts(folder, reader, from, timing) {

@@ -1,7 +1,7 @@
-import { readdir } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../../src/local/board-folder.mjs';
-import { writeInBoard } from '../../src/local/files.mjs';
+import { writeInBoard } from '../../src/local/board-folders.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { openRecordForReading, openRecordForWriting, RecordUnavailable } from '../../src/local/record-store.mjs';
 import { requestFileName } from '../../src/forwarder/requests.mjs';
@@ -38,6 +38,11 @@ export function boardFiles(root, signal) {
   return {
     folder,
     writeToOutbox: (owner, asked, text) => writeInBoard(folder.root, path.join(folder.outbox(owner), requestFileName(asked)), text, systemTiming.clock.now),
+    /** Puts a request in the owner's outbox as a file this user makes, which the board's own writes refuse where the owner's grants name another user. */
+    placeInOutbox: async (owner, asked, text) => {
+      await mkdir(folder.outbox(owner), { recursive: true });
+      await writeFile(path.join(folder.outbox(owner), requestFileName(asked)), text);
+    },
     outboxFiles: (owner) => jsonIn(folder.outbox(owner)),
     unacknowledgedTo: async (member) => fromRecord((record) => [...record.unacknowledgedTo(member)].map(({ id }) => id.toString()), []),
     recordedPosts: () => fromRecord((record) => Object.values(MEMBERS).flatMap((member) => record.postsFrom(MemberId.parse(member))), []),

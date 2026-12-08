@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
-import { writeInBoard } from '../src/local/files.mjs';
+import { writeInBoard } from '../src/local/board-folders.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { RecordUnavailable } from '../src/local/record-store.mjs';

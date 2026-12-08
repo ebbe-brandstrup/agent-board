@@ -3,7 +3,8 @@ import path from 'node:path';
 import { MAX_OUTBOX_ENTRIES } from '../forwarder/requests.mjs';
 import { wroteNothing } from '../forwarder/submission.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { makeBoardFolder, placedFromTemporary, temporaryNameFor, writeSynced } from './files.mjs';
+import { placedFromTemporary, temporaryNameFor, writeSynced } from './files.mjs';
+import { makeBoardFolder } from './board-folders.mjs';
 
 export { MAX_OUTBOX_ENTRIES };
 
@@ -63,10 +64,14 @@ export async function readOutbox(outbox, { openFolder = opendir } = {}) {
  *   `opendir`; a caller passes another only to observe or to order the counts
  * @returns {Promise<string | undefined>} undefined where the request was written; where the outbox
  *   already held a request under that name, left as it was, that request's text
- * @throws {BoardRefusal} `outbox-full`, leaving nothing written, where the count is past the bound
+ * @throws {BoardRefusal} `outbox-full`, leaving nothing written, where the count is past the bound; and
+ *   `not-granted` or `bad-grants`, leaving nothing made, where the outbox is not one this user may make
+ *   (`makeBoardFolder`)
  */
 export async function writeIntoOutbox({ root, outbox, name, text, member }, { now, openFolder = opendir }) {
-  await makeBoardFolder(root, outbox);
+  await makeBoardFolder(root, outbox).catch((refusal) => {
+    throw refusal instanceof BoardRefusal ? wroteNothing(refusal) : refusal;
+  });
   let existing;
   await placedFromTemporary(
     async () => {

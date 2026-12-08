@@ -146,10 +146,12 @@ async function submitted(door, asked, request, pace, clash) {
 /**
  * Writes the request and waits for its decision. From the moment the write is attempted the request
  * may be on the board, so a failure the board reports from then on, the write's own included, is
- * met by reaching the board again, for `reachWithin` from a failure, one try after another, the
- * window starting afresh at the first failure after the write, or after any step once it is written,
- * has reached the board; a look that finds nothing before a write that keeps failing does not:
- * each first looks at what the board holds for the request, a delivery or the forwarder's recorded
+ * met by reaching the board again, for `reachWithin` from a failure, one try after another. The
+ * window starts afresh at the first failure after the write has landed, or after a whole poll
+ * round has reached the board, its look and its check for a live forwarder alike; a round in which
+ * any step fails does not, and neither does a look that finds nothing before a write that keeps
+ * failing, so a board that answers the look and never the check ends the wait as `unreachable`.
+ * Each first looks at what the board holds for the request, a delivery or the forwarder's recorded
  * refusal, and then, where the write is not known to have landed, writes it again under the same
  * name, which the forwarder decides once. A refusal the door marked `wroteNothing` is thrown as it
  * is, where no failure came before it. A fault that is not the board's is thrown as it is.
@@ -159,21 +161,24 @@ async function submitted(door, asked, request, pace, clash) {
  *   to have landed; a request known to be written, whose decision could not be seen, is `queued`
  *   as `unreachable`
  */
-async function writtenAndDecided(board, name, request, clash, pace) {
+async function writtenAndDecided(door, name, request, clash, pace) {
   let written;
   let failed;
   let everFailed = false;
-  const door = reachingDoor(board, (step) => { if (step === 'write' || written !== undefined) failed = undefined; });
+  const reached = () => { failed = undefined; };
   for (;;) {
     try {
       if (written === undefined && everFailed) {
         const looked = await lookedAt(door, name, clash);
         if (looked.held !== undefined || looked.refused !== undefined) return looked;
       }
-      written ??= await door.write(name, request);
+      if (written === undefined) {
+        written = await door.write(name, request);
+        reached();
+      }
       const clashing = written.existing === undefined ? undefined : clash(written.existing);
       if (clashing !== undefined) return { refused: clashing };
-      const decision = await decided(door, name, pace, clash);
+      const decision = await decided(door, name, pace, clash, reached);
       if (decision.queued === undefined) await written.remove().catch(() => {});
       return decision;
     } catch (failure) {
@@ -184,16 +189,6 @@ async function writtenAndDecided(board, name, request, clash, pace) {
       await pace.clock.sleep(REACH_RETRY_MS);
     }
   }
-}
-
-/** The door, calling `reached(step)` after each of its steps the board answers. */
-function reachingDoor(door, reached) {
-  const steps = Object.entries(door).map(([step, work]) => [step, async (...args) => {
-    const answer = await work(...args);
-    reached(step);
-    return answer;
-  }]);
-  return Object.fromEntries(steps);
 }
 
 const UNWRITTEN = new WeakSet();
@@ -218,11 +213,12 @@ function isUnwritten(failure) {
 /**
  * Looks for the request's outcome at each poll, on the clock, until `nextStep` says to stop, and
  * asks whether a forwarder is live once each `livenessEvery`, so a forwarder that stops cleanly,
- * removing its record, is noticed by a waiting post at most that much later.
+ * removing its record, is noticed by a waiting post at most that much later. `reached()` is called
+ * after each round whose steps all reached the board.
  *
  * @returns {Promise<{ held: unknown } | { refused: BoardRefusal } | { queued: string }>}
  */
-async function decided(door, name, { clock, livenessEvery }, clash) {
+async function decided(door, name, { clock, livenessEvery }, clash, reached) {
   let live;
   let askedAt = -Infinity;
   for (;;) {
@@ -232,6 +228,7 @@ async function decided(door, name, { clock, livenessEvery }, clash) {
       live = await door.forwarderLive();
       askedAt = clock.now();
     }
+    reached();
     const step = nextStep({ ...looked, forwarderLive: settled || live });
     if (step.step === 'delivered') return { held: step.held };
     if (step.step === 'refused') return { refused: step.refused };

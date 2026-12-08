@@ -2,7 +2,7 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -10,8 +10,10 @@ import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { forwarderRecord, readForwarderRecords, serialiseForwarderRecord } from '../src/local/forwarder-record.mjs';
-import { temporaryNameFor, writeInBoard } from '../src/local/files.mjs';
-import { postRequest, readRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
+import { temporaryNameFor } from '../src/local/files.mjs';
+import { writeInBoard } from '../src/local/board-folders.mjs';
+import { ASKS, acknowledgeRequest, postRequest, readRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
+import { heartbeatFor, serialiseHeartbeat } from '../src/local/heartbeat.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -174,6 +176,13 @@ describe('the local board, whose records carry the identities they were given', 
   });
 
   describe('where a member\'s grants name the operating-system user it runs as', () => {
+    /** Places files in folders this user makes, which a member whose entry names another user does not own: the state a command refuses to make. */
+    const placedInFoldersNotTheMembers = async (placed) => {
+      for (const [folder, name, text] of placed) {
+        await mkdir(folder, { recursive: true });
+        await writeFile(path.join(folder, name), text);
+      }
+    };
     const withBuilderUser = (user) => ({ members: { ...GRANTS.members, [MEMBERS.builder]: { ...GRANTS.members[MEMBERS.builder], user } } });
 
     test("a post from an outbox its user owns is delivered", async () => {
@@ -195,7 +204,10 @@ describe('the local board, whose records carry the identities they were given', 
       await board.start();
       const { value } = await post('for the critic');
       assert.equal((await listen(2000)).value.id, value.id);
-      assert.equal((await board.run(['heartbeat', '--as', MEMBERS.critic])).status, 0);
+      await placedInFoldersNotTheMembers([
+        [files.folder.outbox(critic), requestFileName({ message: BoardId.parse(value.id), fact: ASKS.acknowledge, attempt: BoardId.fresh() }), serialiseRequest(acknowledgeRequest())],
+        [files.folder.state(critic), 'heartbeat.json', serialiseHeartbeat(heartbeatFor(Date.now(), 60_000))],
+      ]);
       assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false } });
       await sleep(500);
       assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
@@ -210,6 +222,25 @@ describe('the local board, whose records carry the identities they were given', 
       const { status, value } = await runReceiver(board.envOf(MEMBERS.critic), ['--as', MEMBERS.critic, '--harness', 'codex', '--session', 's', '--timeout', '2000']);
       assert.deepEqual([status, value.refused], [1, 'not-granted']);
     });
+
+    const exists = (folder) => access(folder).then(() => true, () => false);
+
+    for (const [command, run] of [
+      ['post', () => board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'not mine'])],
+      ['heartbeat', () => board.run(['heartbeat', '--as', MEMBERS.builder])],
+      ['receive', () => runReceiver(board.envOf(MEMBERS.builder), ['--as', MEMBERS.builder, '--harness', 'codex', '--session', 's', '--timeout', '500'])],
+    ]) {
+      test(`${command} as another member, run by a user that member's entry does not name, is refused before any folder of that member is made, and the member then ${command}s`, async () => {
+        await board.grant(withBuilderUser('root'));
+        await board.start();
+        const { status, value } = await run();
+        assert.deepEqual([status, value.refused], [1, 'not-granted']);
+        assert.match(value.why, /"root"/);
+        assert.equal(await exists(path.dirname(files.folder.outbox(builder))), false, 'the member has no folder');
+        await board.grant(withBuilderUser(userInfo().username));
+        assert.notEqual((await run()).value.refused, 'not-granted');
+      });
+    }
 
     test('a user this machine does not have is refused as bad-grants', async () => {
       await board.grant(withBuilderUser('no-such-user-here-x9'));

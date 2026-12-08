@@ -3,7 +3,7 @@ import path from 'node:path';
 import { whileBusy } from '../busy.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { EMPTY_WAKE_RECORD, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
-import { makeBoardFolder } from './files.mjs';
+import { makeBoardFolder } from './board-folders.mjs';
 import { loadSqlite } from './sqlite.mjs';
 
 const { DatabaseSync } = await loadSqlite();

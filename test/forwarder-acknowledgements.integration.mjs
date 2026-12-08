@@ -7,7 +7,7 @@ import { openLocalBoard } from '../src/local/adapter.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
-import { writeInBoard } from '../src/local/files.mjs';
+import { writeInBoard } from '../src/local/board-folders.mjs';
 import { acknowledgeRequest, ASKS, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
@@ -76,7 +76,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
       const taken = await port.take(critic, { timeout: 500 });
       if (taken !== undefined) {
         handedOver.push(taken.message.id.toString());
-        await taken.ack();
+        await files.placeInOutbox(critic, acknowledging(taken.message.id), serialiseRequest(acknowledgeRequest()));
       }
       await sleep(300);
     }
@@ -90,7 +90,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     await board.start();
     const id = await post('for a critic the machine lacks');
     const taken = await openLocalBoard(board.folder, systemTiming).take(critic, { timeout: 2000 });
-    await taken.ack();
+    await files.placeInOutbox(critic, acknowledging(taken.message.id), serialiseRequest(acknowledgeRequest()));
     await sleep(500);
     assert.deepEqual(await files.unacknowledgedTo(critic), [id], 'the acknowledgement waits');
     await board.grant(GRANTS);
@@ -100,7 +100,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
   test("a misconfigured member's waiting acknowledgements are left unread, while another member's posts are delivered", async () => {
     await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
     const waiting = { message: BoardId.fresh(), fact: ASKS.acknowledge, attempt: BoardId.fresh() };
-    await files.writeToOutbox(critic, waiting, serialiseRequest(acknowledgeRequest()));
+    await files.placeInOutbox(critic, waiting, serialiseRequest(acknowledgeRequest()));
     await chmod(path.join(files.folder.outbox(critic), requestFileName(waiting)), 0o000);
     await board.start();
     assert.equal(typeof (await board.run(['facts', await post('past the waiting requests'), '--as', MEMBERS.critic])).value.delivered, 'string');
@@ -108,6 +108,8 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     assert.equal(typeof (await board.run(['facts', await post('and still forwarding'), '--as', MEMBERS.critic])).value.delivered, 'string');
   });
 });
+
+const acknowledging = (message) => ({ message, fact: ASKS.acknowledge, attempt: BoardId.fresh() });
 
 /** A board whose record holds a backlog of posts to the critic, none acknowledged in the record. */
 async function boardWithBacklog(count) {
