@@ -1,9 +1,10 @@
 import path from 'node:path';
 import { BoardRefusal } from './refusal.mjs';
-import { kinded } from './shape.mjs';
+import { kinded, shaped } from './shape.mjs';
+import { LEASES_SHAPE } from './timing.mjs';
 
 /** The board's settings, which every adapter's configuration takes. */
-const SETTINGS = { wakeInterval: 'milliseconds?' };
+const SETTINGS = { wakeInterval: 'milliseconds?', leases: 'object?' };
 
 /** The fields each adapter's configuration takes besides `adapter`. */
 const ADAPTERS = {
@@ -40,8 +41,8 @@ const PLATFORMS = {
 };
 
 /**
- * @typedef {{ adapter: 'local', folder: string, wakeInterval: number }} LocalBoard
- * @typedef {{ adapter: 'nats', server: string, issuer: string, ca?: string, wakeInterval: number }} NatsBoard
+ * @typedef {{ adapter: 'local', folder: string, wakeInterval: number, leases?: object }} LocalBoard
+ * @typedef {{ adapter: 'nats', server: string, issuer: string, ca?: string, wakeInterval: number, leases?: object }} NatsBoard
  */
 
 /**
@@ -58,7 +59,8 @@ const PLATFORMS = {
  * of the account its members' credentials are issued for, and, for `tls://` or `nats://`, where its
  * server's certificate authority is not one the system trusts, that authority's file as `ca`.
  * Either board's `wakeInterval` is the shortest time, in milliseconds, between two wakes of a
- * member's session, `DEFAULT_WAKE_INTERVAL_MS` where it sets none.
+ * member's session, `DEFAULT_WAKE_INTERVAL_MS` where it sets none. Either board's optional `leases`
+ * sets the length in milliseconds of any of the leases `timingOf` names; it is returned as set.
  *
  * @param {object} input
  * @param {Record<string, string | undefined>} input.env the process environment
@@ -69,7 +71,7 @@ const PLATFORMS = {
  * @returns {Readonly<LocalBoard | NatsBoard>}
  * @throws {BoardRefusal} `bad-config` for a `BOARD_CONFIG` naming no file, a file that cannot be
  *   read or is not JSON, an unknown adapter or key, a missing or empty field, or a `folder` that is
- *   not an absolute path, a `wakeInterval` that is not a whole number of milliseconds above 0, a NATS
+ *   not an absolute path, a lease that is unknown or not a whole number of milliseconds above 0, a `wakeInterval` that is not a whole number of milliseconds above 0, a NATS
  *   `issuer` that is not an account's public key, a NATS `server` that is not reached encrypted or not
  *   on this machine, or a `ca` with a WebSocket server
  */
@@ -78,7 +80,12 @@ export function readConfig({ env, platform, readFile, homedir }) {
   const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
   const configured = kinded(loadFile(readFile, location), { key: 'adapter', kinds: ADAPTERS, absent: 'local' }, REFUSAL);
   const board = configured.adapter === 'local' ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
-  return Object.freeze({ ...board, wakeInterval: configured.wakeInterval ?? DEFAULT_WAKE_INTERVAL_MS });
+  const { leases } = configured;
+  return Object.freeze({
+    ...board,
+    wakeInterval: configured.wakeInterval ?? DEFAULT_WAKE_INTERVAL_MS,
+    ...(leases === undefined ? {} : { leases: Object.freeze(shaped(leases, LEASES_SHAPE, REFUSAL)) }),
+  });
 }
 
 function userFolders(env, platform, homedir) {

@@ -170,3 +170,21 @@ test('on Windows a folder field must be a Windows absolute path', () => {
     assert.throws(() => readConfig(windows({ env, readFile: relative.readFile })), refusedAs('bad-config'), folder);
   }
 });
+
+test("a board's leases are taken as set, on either adapter, and a configuration without them has none", () => {
+  const leases = { forwarder: 300, presence: 5000 };
+  assert.deepEqual(readConfig(withFile({ adapter: 'local', folder: '/srv/board', leases })).leases, leases);
+  assert.deepEqual(readConfig(withFile({ adapter: 'nats', server: 'tls://board.example', issuer: ISSUER, leases })).leases, leases);
+  assert.equal(Object.hasOwn(readConfig(withFile({ folder: '/srv/board' })), 'leases'), false);
+});
+
+for (const [name, leases] of Object.entries({
+  'a lease it does not have': { patience: 5 },
+  'a lease of 0': { forwarder: 0 },
+  'a lease that is text': { presence: '30s' },
+  'leases that are a list': [],
+})) {
+  test(`${name} is refused as bad-config`, () => {
+    assert.throws(() => readConfig(withFile({ adapter: 'local', folder: '/srv/board', leases })), refusedAs('bad-config'));
+  });
+}

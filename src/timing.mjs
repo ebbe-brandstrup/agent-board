@@ -1,0 +1,43 @@
+import { shaped } from './shape.mjs';
+
+/**
+ * Each lease the board keeps, in milliseconds, and what it tells apart. A lease's length is a
+ * setting; a short one costs repeated work, never a lost message.
+ */
+export const DEFAULT_LEASES = Object.freeze({
+  /** A forwarder's record: a forwarder that is making progress from one that is not. */
+  forwarder: 10_000,
+  /** A member's heartbeat: a member whose receiver runs from one whose receiver does not. */
+  presence: 30_000,
+  /** A message handed to a NATS listener: a listener that took it from one that did not. */
+  redelivery: 30_000,
+  /** A NATS connection: a server that is there from one that is not. */
+  connection: 60_000,
+  /** A temporary file: a write in progress from one a crashed command left. */
+  staleWrite: 60_000,
+  /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
+  send: 10_000,
+});
+
+/** The shape of a configuration's `leases`: each lease an optional whole number of milliseconds. */
+export const LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, 'milliseconds?'])));
+
+const REFUSAL = { code: 'bad-config', what: "the board's leases" };
+
+/**
+ * @typedef {Readonly<{ clock: import('./system-clock.mjs').Clock, leases: Readonly<Record<keyof typeof DEFAULT_LEASES, number>> }>} Timing
+ *   the clock everything reads, and the length of each lease
+ */
+
+/**
+ * @param {Record<string, number> | undefined} settings the lengths a configuration sets, `leases`
+ * @param {import('./system-clock.mjs').Clock} clock
+ * @returns {Timing} each lease at its setting, or its default where none is set
+ * @throws {BoardRefusal} `bad-config` for a lease that is unknown or not a whole number of
+ *   milliseconds above 0
+ */
+export function timingOf(settings, clock) {
+  const set = settings === undefined ? {} : shaped(settings, LEASES_SHAPE, REFUSAL);
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...set }) });
+}
+

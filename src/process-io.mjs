@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
 import { sessionEnded } from './receiver/session-parent.mjs';
+import { systemClock } from './system-clock.mjs';
 
 /**
  * What a command run as its own process reaches: the board its configuration names, its standard
@@ -17,7 +18,7 @@ import { sessionEnded } from './receiver/session-parent.mjs';
  */
 export function processIo() {
   let opened;
-  const board = async () => (opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: process.env }));
+  const board = async () => (opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: process.env, clock: systemClock }));
   const stopSignal = () => {
     const stop = new AbortController();
     for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => stop.abort());

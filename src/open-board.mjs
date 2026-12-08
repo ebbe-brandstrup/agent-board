@@ -6,6 +6,7 @@ import { openNatsBoard } from './nats/adapter.mjs';
 import { runNatsForwarder } from './nats/forwarding.mjs';
 import { issue, provision, revoke } from './nats/installation.mjs';
 import { runKeeper } from './nats/keeping.mjs';
+import { timingOf } from './timing.mjs';
 
 /** The local forwarder reads the grants in its board's folder, so it takes none named. */
 function forwardingLocally(folder) {
@@ -42,12 +43,13 @@ const ADAPTERS = {
 };
 
 /**
- * @param {{ adapter: string }} config as `readConfig` returns it
- * @param {{ env: Record<string, string | undefined> }} context the process's environment
+ * @param {{ adapter: string, leases?: object }} config as `readConfig` returns it
+ * @param {{ env: Record<string, string | undefined>, clock: import('./system-clock.mjs').Clock }} context the process's
+ *   environment, and the clock everything the board does reads the time and waits on
  * @returns {{ port: import('./adapter.mjs').BoardPort, forward?: Function, keep?: Function, installation?: object, where: string, view?: string,
- *   close: () => Promise<void>, wakeInterval: number }}
- *   the configured board, with its wake interval
+ *   close: () => Promise<void>, wakeInterval: number, timing: import('./timing.mjs').Timing }}
+ *   the configured board, with its wake interval and its timing: the clock and the length of each lease
  */
-export function openBoard(config, context) {
-  return { ...ADAPTERS[config.adapter](config, context), wakeInterval: config.wakeInterval };
+export function openBoard(config, { env, clock }) {
+  return { ...ADAPTERS[config.adapter](config, { env }), wakeInterval: config.wakeInterval, timing: timingOf(config.leases, clock) };
 }
