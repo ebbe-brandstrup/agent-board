@@ -106,6 +106,8 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     assert.equal(typeof (await board.run(['facts', await post('past the waiting requests'), '--as', MEMBERS.critic])).value.delivered, 'string');
     await sleep(300);
     assert.equal(typeof (await board.run(['facts', await post('and still forwarding'), '--as', MEMBERS.critic])).value.delivered, 'string');
+    assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
+    assert.equal((await files.outboxFiles(critic)).length, 1, 'the waiting acknowledgement is neither decided nor removed');
   });
 });
 
