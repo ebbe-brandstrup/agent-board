@@ -6,16 +6,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { eventually } from '../local/board-factory.mjs';
 import { GRANTS } from './members.mjs';
 import { commandPath } from '../commands.mjs';
+import { WATCHDOG_MS } from '../watchdog.mjs';
 
 const RECEIVE = commandPath('board-receive');
 const READ = commandPath('board-read');
 const HARNESS = fileURLToPath(new URL('../harness/', import.meta.url));
 
 /**
- * The most a receiver contract case takes. Each case waits on its test's signal alone, so a case
- * that regresses fails by this timeout, in seconds, rather than by the runner's.
+ * The most a receiver contract case takes: the suite's one watchdog. Each case waits on its test's
+ * signal alone, so a case that never reaches its outcome fails by this timeout, naming what it
+ * waited for.
  */
-export const CASE_MS = 30_000;
+export const CASE_MS = WATCHDOG_MS;
 
 /** How long `nextHandedOver` waits before it takes the member to have nothing unread. */
 export const NOTHING_UNREAD_AFTER_MS = 3000;

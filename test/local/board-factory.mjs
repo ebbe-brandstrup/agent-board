@@ -1,5 +1,3 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,13 +5,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { boardFolder } from '../../src/local/board-folder.mjs';
 import { writeInBoard } from '../../src/local/board-folders.mjs';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
-import { commandPath } from '../commands.mjs';
-import { runBoard, stopAll, stopWithin, valueOf } from '../run-board.mjs';
+import { afterAPass } from '../pass-marker.mjs';
+import { runBoard, startSupervised, stopAll, valueOf } from '../run-board.mjs';
 import { systemTiming } from '../clock.mjs';
 
 const { DatabaseSync } = await loadSqlite();
-
-const BOARD = commandPath('board');
 
 /** The wake interval of a case's board where the case gives none: short, so cases with several wakes stay quick. */
 export const CASE_WAKE_INTERVAL_MS = 250;
@@ -70,6 +66,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     grant: (table, name = 'contract') => writeGrants(folder, name, table),
     writeGrantsText: (name, text) => writeInBoard(folder, path.join(folder, 'grants', `${name}.json`), text, systemTiming.clock.now),
     removeGrantsTable: (name) => rm(path.join(folder, 'grants', `${name}.json`)),
+    afterAPass: (marker) => afterAPass(board, marker),
     start: async () => {
       forwarders.push(await startForwarder(env, home, folder));
     },
@@ -161,21 +158,15 @@ async function writeGrants(folder, name, table) {
 async function startForwarder(env, home, folder) {
   const output = path.join(home, `forwarder-${Date.now()}-${Math.random()}.out`);
   const file = await open(output, 'w');
-  const child = spawn(process.execPath, [BOARD, 'forward', '--watch', '20'], { env, stdio: ['ignore', file.fd, file.fd] });
+  const started = await startSupervised('board', ['forward', '--watch', '20'], { env, stdio: ['ignore', file.fd, file.fd] });
   await file.close();
-  const exited = once(child, 'exit');
   try {
-    await firstLine(output, child, { forwarding: folder });
+    await firstLine(output, started.supervisor, { forwarding: folder });
   } catch (error) {
-    child.kill('SIGKILL');
-    await exited;
+    await started.stop();
     throw error;
   }
-  return {
-    output,
-    pid: child.pid,
-    stop: () => stopWithin(child, exited, `the forwarder ${child.pid}`),
-  };
+  return { output, pid: started.pid, stop: started.stop };
 }
 
 /**
@@ -203,16 +194,24 @@ async function firstLine(output, child, expected) {
  * @param {AbortSignal} signal the test's signal
  * @param {() => Promise<T>} probe
  * @param {(value: T) => boolean} holds
+ * @param {string} [what] what the wait is for, as the failure names it; the source of `holds` where absent
  * @returns {Promise<T>} the first probed value that holds
- * @throws {TypeError} where `signal` is not an `AbortSignal`; the signal's reason once it aborts
+ * @throws {TypeError} where `signal` is not an `AbortSignal`
+ * @throws {Error} naming `what` and the last value probed, once `signal` aborts
  * @template T
  */
-export async function eventually(signal, probe, holds) {
+export async function eventually(signal, probe, holds, what = holds.toString()) {
   if (!(signal instanceof AbortSignal)) throw new TypeError("eventually takes the test's signal first, so the test's end stops it");
-  for (;;) {
-    signal.throwIfAborted();
-    const value = await probe();
-    if (holds(value)) return value;
-    await sleep(20, undefined, { signal });
+  let last;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      last = await probe();
+      if (holds(last)) return last;
+      await sleep(20, undefined, { signal });
+    }
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    throw new Error(`the case ended before this held: ${what}; the last value probed was ${JSON.stringify(last)}`, { cause: error });
   }
 }

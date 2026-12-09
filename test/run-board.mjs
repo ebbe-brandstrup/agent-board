@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { commandPath } from './commands.mjs';
+import { WATCHDOG_MS } from './watchdog.mjs';
 
 /**
  * Runs `board` with `args` in `env`, with `stdin` on its standard input.
@@ -40,8 +42,37 @@ async function collect(stream) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/**
+ * Starts the package's command `name` with `args` under `forwarder-supervisor.mjs`, which ends it
+ * when this process closes the lifeline: at `stop()`, and as well when the test's file ends or is
+ * killed from outside, so a forwarder, even one a case stopped with SIGSTOP, does not outlive them.
+ *
+ * @param {string} name
+ * @param {string[]} args
+ * @param {{ env: object, stdio: [unknown, number, number] }} options standard input, then the output descriptors
+ * @returns {Promise<{ pid: number, supervisor: import('node:child_process').ChildProcess, exited: Promise<unknown>, stop: () => Promise<void> }>}
+ *   `pid` is the command's own, so a case can stop and resume that process alone
+ */
+export async function startSupervised(name, args, { env, stdio }) {
+  const supervisor = spawn(process.execPath, [SUPERVISOR, commandPath(name), ...args], { env, stdio: [...stdio, 'pipe'] });
+  const exited = once(supervisor, 'exit');
+  const [reported] = await Promise.race([once(supervisor.stdio[3], 'data'), exited.then(() => [Buffer.from('')])]);
+  const pid = Number.parseInt(reported.toString(), 10);
+  if (!Number.isInteger(pid)) throw new Error(`the supervisor of ${name} exited before it reported the process it runs`);
+  const stop = async () => {
+    try {
+      await stopWithin(supervisor, exited, `${name} ${pid}`);
+    } finally {
+      supervisor.stdio[3].destroy();
+    }
+  };
+  return { pid, supervisor, exited, stop };
+}
+
+const SUPERVISOR = fileURLToPath(new URL('./forwarder-supervisor.mjs', import.meta.url));
+
 /** How long a process a test asks to stop has to exit before the test says it did not. */
-const STOP_MS = 30_000;
+const STOP_MS = WATCHDOG_MS;
 
 /**
  * Asks a long-running process a test started, such as a forwarder or a watching recorder, to stop:

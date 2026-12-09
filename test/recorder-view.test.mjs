@@ -5,6 +5,7 @@ import path from 'node:path';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { openView } from '../src/recorder/view.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { viewTablesIfBuilt } from './contract/recorder.mjs';
 import { scratchFolders } from './scratch.mjs';
 import { boundedClock, virtualClock } from './clock.mjs';
 
@@ -110,4 +111,16 @@ test('a write to the view waits however long another connection holds it, on the
   assert.deepEqual(view.newestOfEachSender(), [M1]);
   view.close();
   waiting.close();
+});
+
+test('a view whose file is made before its tables is read as not yet built, a built one by its tables, and a file that is no database is not taken for one not yet built', async () => {
+  const file = await newViewFile();
+  assert.equal(viewTablesIfBuilt(file), undefined, 'no file yet');
+  new DatabaseSync(file).close();
+  assert.equal(viewTablesIfBuilt(file), undefined, 'a file with no tables yet');
+  (await openView(file, { clock: idle })).close();
+  assert.deepEqual(viewTablesIfBuilt(file), { messages: [], facts: [] });
+  const notADatabase = await newViewFile();
+  await writeFile(notADatabase, 'not a database, though long enough to have a header to read');
+  assert.throws(() => viewTablesIfBuilt(notADatabase), { errcode: 26 });
 });

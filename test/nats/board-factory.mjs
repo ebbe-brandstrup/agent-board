@@ -1,5 +1,3 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,12 +8,10 @@ import { credentialFrom } from '../../src/nats/credential.mjs';
 import { issue } from '../../src/nats/installation.mjs';
 import { keep } from '../../src/nats/keeper.mjs';
 import { systemTiming } from '../clock.mjs';
-import { commandPath } from '../commands.mjs';
+import { afterAPass } from '../pass-marker.mjs';
 import { CASE_WAKE_INTERVAL_MS } from '../local/board-factory.mjs';
-import { runBoard, stopAll, stopWithin, valueOf } from '../run-board.mjs';
+import { runBoard, startSupervised, stopAll, valueOf } from '../run-board.mjs';
 import { startNatsServer } from './server.mjs';
-
-const BOARD = commandPath('board');
 
 /**
  * A board factory for the contract cases: a NATS board on a server of its own (`startNatsServer`),
@@ -94,6 +90,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     },
     writeGrantsText: (name, text) => writeFile(path.join(grantsFolder, `${name}.json`), text),
     removeGrantsTable: (name) => rm(path.join(grantsFolder, `${name}.json`)),
+    afterAPass: (marker) => afterAPass(board, marker),
     start: async () => {
       forwarders.push(await startForwarder({ ...process.env, BOARD_CONFIG: config }, home, { grantsFolder, signingSeed: server.signingSeed, url: server.url }));
     },
@@ -138,22 +135,16 @@ newNatsBoard.verifiesSenders = Object.freeze({ withUser: 'credential', withoutUs
 export async function startForwarder(env, home, { grantsFolder, signingSeed, url }) {
   const output = path.join(home, `forwarder-${Date.now()}-${Math.random()}.out`);
   const file = await open(output, 'w');
-  const child = spawn(process.execPath, [BOARD, 'forward', '--watch', '20', '--grants', grantsFolder], { env, stdio: ['pipe', file.fd, file.fd] });
+  const started = await startSupervised('board', ['forward', '--watch', '20', '--grants', grantsFolder], { env, stdio: ['pipe', file.fd, file.fd] });
   await file.close();
-  child.stdin.end(signingSeed);
-  const exited = once(child, 'exit');
+  started.supervisor.stdin.end(signingSeed);
   try {
-    await firstLine(output, child, { forwarding: url });
+    await firstLine(output, started.supervisor, { forwarding: url });
   } catch (error) {
-    child.kill('SIGKILL');
-    await exited;
+    await started.stop();
     throw error;
   }
-  return {
-    output,
-    pid: child.pid,
-    stop: () => stopWithin(child, exited, `the forwarder ${child.pid}`),
-  };
+  return { output, pid: started.pid, stop: started.stop };
 }
 
 async function firstLine(output, child, expected) {

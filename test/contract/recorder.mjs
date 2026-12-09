@@ -47,6 +47,23 @@ export function viewTables(file) {
   }
 }
 
+/** The view's file is made before its tables, so a view being built has a file and no table yet. */
+const NO_SUCH_TABLE = 1;
+const CANNOT_OPEN = 14;
+
+/**
+ * @returns {{ messages: object[], facts: object[] } | undefined} the view's tables, or undefined while
+ *   the recorder has not yet built them: the file is absent, or made and not yet given its tables
+ */
+export function viewTablesIfBuilt(file) {
+  try {
+    return viewTables(file);
+  } catch (error) {
+    if (error?.errcode === CANNOT_OPEN || (error?.errcode === NO_SUCH_TABLE && /no such table/.test(error.message))) return undefined;
+    throw error;
+  }
+}
+
 /** @returns {string[]} the ids of a thread's messages, as the view gives them by the thread's id, oldest first */
 export function threadFromView(file, thread) {
   const database = new DatabaseSync(file, { readOnly: true });
