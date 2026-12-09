@@ -1,10 +1,10 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { GRANTS, MEMBERS, freshBoardForEachTest } from './members.mjs';
-import { RECORDER, RECORDER_GRANTS, recordOnce, recordWatching, removeView, viewTables } from './recorder.mjs';
+import { RECORDER, RECORDER_GRANTS, recordOnce, recordWatching, removeView, viewTables, viewTablesIfBuilt } from './recorder.mjs';
 import { eventually } from '../local/board-factory.mjs';
+import { CASE_MS } from './sessions.mjs';
 import { scratchFolders } from '../scratch.mjs';
 
 const { builder, critic, orchestrator } = MEMBERS;
@@ -58,13 +58,13 @@ export function a10Recorder(newBoard) {
       assert.deepEqual(viewTables(view).messages.map(({ id }) => id).sort(), [before.value.id, kept.value.id, during.value.id].sort());
     });
 
-    test("a watching recorder goes on through a grants table the board refuses, and records that table's member again once it is put right", { timeout: 60_000 }, async (t) => {
+    test("a watching recorder goes on through a grants table the board refuses, and records that table's member again once it is put right", { timeout: CASE_MS }, async (t) => {
       await board().grant({ members: { [LEAD]: { address: [builder] } } }, 'lead');
       await board().grant({ members: { [RECORDER]: { read: [...Object.values(MEMBERS), LEAD] } } }, 'recorder');
       const view = await viewFile();
       const stop = recordWatching(board(), view);
       t.after(stop);
-      const recorded = (ids) => eventually(t.signal, async () => (await stat(view).then(() => viewTables(view), () => ({ messages: [] }))).messages.map(({ id }) => id), (held) => ids.every((id) => held.includes(id)));
+      const recorded = (ids) => eventually(t.signal, async () => (viewTablesIfBuilt(view)?.messages ?? []).map(({ id }) => id), (held) => ids.every((id) => held.includes(id)), `the view holds ${ids.join(', ')}`);
       const fromLead = await board().run(['post', '--from', LEAD, '--to', builder, 'before the slip']);
       await recorded([fromLead.value.id]);
       await board().writeGrantsText('lead', JSON.stringify({ members: { [LEAD]: { address: [builder], write: [builder] } } }));

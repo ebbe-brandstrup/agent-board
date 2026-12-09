@@ -5,7 +5,6 @@ import { once } from 'node:events';
 import { access, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
@@ -23,6 +22,10 @@ import { DEFAULT_LEASES } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const RECEIVE = commandPath('board-receive');
+
+/** Instants a fixture takes from, so none of them is read from a clock: one long past, whatever the board's time, and one far ahead of it. */
+const LONG_AGO_MS = 1_000;
+const FAR_AHEAD_MS = 4_102_444_800_000;
 
 /** Runs `board-receive` with nothing on standard input, as a receiver started by hand runs. */
 async function runReceiver(env, args) {
@@ -128,7 +131,7 @@ describe('the local board, whose records carry the identities they were given', 
     await files.recordRefusal(critic, earlier, new BoardRefusal('bad-grants', 'an earlier attempt'));
     const release = await board.holdDelivery();
     const reading = board.run(['read', value.id, '--as', MEMBERS.critic]);
-    await sleep(700);
+    await eventually(signal, async () => (await files.outboxFiles(critic)).length, (count) => count === 2, "the new read request is in the critic's outbox beside the earlier one");
     await release();
     assert.deepEqual(await reading, { status: 0, value: { read: value.id } });
   });
@@ -141,7 +144,7 @@ describe('the local board, whose records carry the identities they were given', 
   });
 
   test('a forwarder record past its expiry counts as no forwarder, and a forwarder starting then removes it', async () => {
-    await writeInBoard(files.folder.root, path.join(files.folder.forwarders, 'gone.json'), serialiseForwarderRecord(forwarderRecord('gone', systemTiming.clock.now() - 10_000, DEFAULT_LEASES.forwarder)), systemTiming.clock.now);
+    await writeInBoard(files.folder.root, path.join(files.folder.forwarders, 'gone.json'), serialiseForwarderRecord(forwarderRecord('gone', LONG_AGO_MS, DEFAULT_LEASES.forwarder)), systemTiming.clock.now);
     const waiting = await post('anyone?');
     assert.deepEqual([waiting.status, waiting.value.queued], [0, 'no-forwarder']);
     assert.equal((await files.outboxFiles(builder)).length, 1);
@@ -162,8 +165,8 @@ describe('the local board, whose records carry the identities they were given', 
   });
 
   test("each folder's owner clears stale temporaries from crashed writes when it starts, and leaves a recent one", async () => {
-    const old = temporaryNameFor('copy.json', Date.now() - 120_000);
-    const recent = temporaryNameFor('copy.json', Date.now());
+    const old = temporaryNameFor('copy.json', LONG_AGO_MS);
+    const recent = temporaryNameFor('copy.json', FAR_AHEAD_MS);
     for (const folder of [files.folder.root, files.folder.outbox(builder)]) {
       await mkdir(folder, { recursive: true });
       for (const name of [old, recent]) await writeFile(path.join(folder, name), '');
@@ -206,10 +209,10 @@ describe('the local board, whose records carry the identities they were given', 
       const { value } = await post('for the critic');
       await placedInFoldersNotTheMembers([
         [files.folder.outbox(critic), requestFileName({ message: BoardId.parse(value.id), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) }), serialiseRequest(acknowledgeRequest())],
-        [files.folder.state(critic), 'heartbeat.json', serialiseHeartbeat(heartbeatFor(Date.now(), 60_000))],
+        [files.folder.state(critic), 'heartbeat.json', serialiseHeartbeat(heartbeatFor(FAR_AHEAD_MS, 60_000))],
       ]);
       assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false } });
-      await sleep(500);
+      await board.afterAPass({ from: MEMBERS.builder, to: MEMBERS.orchestrator });
       assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
       assert.deepEqual(await files.unacknowledgedTo(critic), [value.id]);
       assert.equal((await listen(300)).value.refused, 'not-granted');
@@ -255,7 +258,7 @@ describe('the local board, whose records carry the identities they were given', 
         await board.start();
         await eventually(signal, async () => (await board.run(['facts', decided.message.toString(), '--as', MEMBERS.critic])).value.delivered, Boolean);
         await board.grant(withBuilderUser('root'));
-        const stale = temporaryNameFor('left.json', Date.now() - 120_000);
+        const stale = temporaryNameFor('left.json', LONG_AGO_MS);
         await placedInFoldersNotTheMembers([[files.folder.outbox(builder), stale, ''], [files.folder.state(builder), stale, '']]);
         const before = [await readdir(files.folder.outbox(builder)), await readdir(files.folder.state(builder))];
         assert.ok(before[0].includes(requestFileName(decided)) && before.every((names) => names.includes(stale)));

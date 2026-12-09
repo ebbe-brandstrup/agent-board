@@ -2,7 +2,6 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { openLocalBoard } from '../src/local/adapter.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
@@ -50,7 +49,6 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
       holder.exec(hold);
       try {
         await taken.ack();
-        await sleep(3000);
       } finally {
         holder.exec('ROLLBACK');
         holder.close();
@@ -72,7 +70,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     await board.start();
     const id = await post('for a critic the machine lacks');
     await files.placeInOutbox(critic, acknowledging(BoardId.parse(id)), serialiseRequest(acknowledgeRequest()));
-    await sleep(500);
+    await board.afterAPass(MARKER);
     await assert.rejects(openLocalBoard(board.folder, systemTiming).take(critic, { timeout: 500 }), { code: 'bad-grants' });
     assert.deepEqual(await files.unacknowledgedTo(critic), [id]);
     assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
@@ -84,10 +82,12 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     await board.start();
     const id = await post('for a critic the machine lacks');
     await files.placeInOutbox(critic, acknowledging(BoardId.parse(id)), serialiseRequest(acknowledgeRequest()));
-    await sleep(500);
+    await board.afterAPass(MARKER);
     assert.deepEqual(await files.unacknowledgedTo(critic), [id], 'the acknowledgement waits');
     await board.grant(GRANTS);
-    assert.deepEqual(await recordedAcknowledged(id), []);
+    await board.afterAPass(MARKER);
+    await board.afterAPass(MARKER);
+    assert.deepEqual(await files.unacknowledgedTo(critic), [], 'a pass begun after the grants named no user for the critic recorded it');
   });
 
   test("a misconfigured member's waiting acknowledgements are left unread, while another member's posts are delivered", async () => {
@@ -97,12 +97,15 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     await chmod(path.join(files.folder.outbox(critic), requestFileName(waiting)), 0o000);
     await board.start();
     assert.equal(typeof (await board.run(['facts', await post('past the waiting requests'), '--as', MEMBERS.critic])).value.delivered, 'string');
-    await sleep(300);
+    await board.afterAPass(MARKER);
     assert.equal(typeof (await board.run(['facts', await post('and still forwarding'), '--as', MEMBERS.critic])).value.delivered, 'string');
     assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
     assert.equal((await files.outboxFiles(critic)).length, 1, 'the waiting acknowledgement is neither decided nor removed');
   });
 });
+
+/** A post between members the grants let, neither the critic whose acknowledgements the cases watch. */
+const MARKER = { from: MEMBERS.builder, to: MEMBERS.orchestrator };
 
 const acknowledging = (message) => ({ message, fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) });
 
@@ -113,7 +116,7 @@ async function boardWithBacklog(count) {
   await writeInBoard(folder.root, path.join(folder.grants, 'members.json'), JSON.stringify(GRANTS), systemTiming.clock.now);
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
-  const at = new Date().toISOString();
+  const at = new Date(systemClock.now()).toISOString();
   for (const id of ids) {
     await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
   }
@@ -141,7 +144,6 @@ test("an idle forwarder's pass reads no post's text, neither of the backlog wait
   const acknowledgedSoFar = () => lines.reduce((sum, { pass }) => sum + (pass?.acknowledged ?? 0), 0);
   try {
     assert.equal(await eventually(signal, async () => acknowledgedSoFar(), (count) => count === 1), 1);
-    await sleep(300);
     await acknowledge(ids[1]);
     assert.equal(await eventually(signal, async () => acknowledgedSoFar(), (count) => count === 2), 2);
   } finally {

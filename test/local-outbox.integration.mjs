@@ -2,7 +2,6 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
@@ -37,7 +36,7 @@ describe("a member's outbox holds at most a bounded number of requests, and a pa
 
   test('a full outbox queued while the forwarder runs is recorded in the order it was queued, a reply in its parent\'s thread', async () => {
     await board.start();
-    await sleep(300);
+    await board.afterAPass({ from: MEMBERS.critic, to: MEMBERS.builder });
     const ids = idsInOrder(MAX_OUTBOX_ENTRIES);
     await placeInOutbox(files.folder, builder, fullOutboxOfPosts(ids));
     assert.deepEqual(await allRecorded(ids.length), ids.map(String));

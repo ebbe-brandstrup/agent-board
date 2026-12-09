@@ -2,7 +2,6 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
@@ -15,6 +14,8 @@ import { systemClock } from '../src/system-clock.mjs';
 
 const builder = MemberId.parse(MEMBERS.builder);
 const critic = MemberId.parse(MEMBERS.critic);
+/** A forwarder lease short enough to lapse while a case's forwarder is stopped. */
+const SHORT_FORWARDER_LEASE_MS = 1000;
 const STORE = new URL('../src/local/record-store.mjs', import.meta.url).href;
 const RECORDS = new URL('../src/records.mjs', import.meta.url).href;
 const IDS = new URL('../src/ids.mjs', import.meta.url).href;
@@ -108,8 +109,15 @@ describe("the local board's record, which only forwarders write", () => {
     }
   };
   /** The number of live forwarder records, once it is `count`. */
-  const liveRecords = (count) => eventually(signal, async () => (await readForwarderRecords(files.folder.forwarders)).filter((record) => isLive(record, Date.now())).length, (live) => live === count);
-  const recordExpired = () => eventually(signal, async () => hasLiveForwarder(await readForwarderRecords(files.folder.forwarders), Date.now()), (live) => !live);
+  const liveRecords = (count) => eventually(signal, async () => (await readForwarderRecords(files.folder.forwarders)).filter((record) => isLive(record, systemClock.now())).length, (live) => live === count);
+  const recordExpired = () => eventually(signal, async () => hasLiveForwarder(await readForwarderRecords(files.folder.forwarders), systemClock.now()), (live) => !live);
+  /** Replaces the case's board with one whose forwarders' leases lapse soon once they are stopped; the cases using it accept a post answered `queued`. */
+  const replaceBoardWithShortLeases = async () => {
+    await board.close();
+    board = await newLocalBoard({ leases: { forwarder: SHORT_FORWARDER_LEASE_MS } });
+    files = boardFiles(board.folder, signal);
+    await board.grant(GRANTS);
+  };
   const queuePost = (id, text) => files.writeToOutbox(builder, { message: id }, serialiseRequest(postRequest({ to: critic, text })));
 
   test('a decision a killed forwarder left in the record makes every command refuse no-board, until a forwarder started then rolls it back and the commands answer', async () => {
@@ -141,6 +149,7 @@ describe("the local board's record, which only forwarders write", () => {
 
   for (const stopped of ['the first', 'the second']) {
     test(`two forwarders running at once, ${stopped} of them then killed, still hand a post over once its record has lapsed`, async () => {
+      await replaceBoardWithShortLeases();
       await board.start();
       const resumeFirst = await board.pauseForwarders();
       await recordExpired();
@@ -156,6 +165,7 @@ describe("the local board's record, which only forwarders write", () => {
   }
 
   test('two forwarders running at once on one board hand each post over once, and the board shows each delivered', async () => {
+    await replaceBoardWithShortLeases();
     await board.start();
     const resumeFirst = await board.pauseForwarders();
     await recordExpired();
@@ -176,7 +186,7 @@ describe("the local board's record, which only forwarders write", () => {
   });
 
   test('a forwarder that finds the record held by another connection keeps running and lets its lease lapse, so a post is answered queued, and everything is delivered once the record is let go', async () => {
-    const held = await newLocalBoard({ leases: { forwarder: 500 } });
+    const held = await newLocalBoard({ leases: { forwarder: SHORT_FORWARDER_LEASE_MS } });
     const heldFiles = boardFiles(held.folder, signal);
     const { DatabaseSync } = await loadSqlite();
     let holder;
@@ -187,7 +197,7 @@ describe("the local board's record, which only forwarders write", () => {
       holder.exec('BEGIN EXCLUSIVE');
       const id = BoardId.fresh(systemClock);
       await heldFiles.writeToOutbox(builder, { message: id }, serialiseRequest(postRequest({ to: critic, text: 'held back' })));
-      await eventually(signal, async () => hasLiveForwarder(await readForwarderRecords(heldFiles.folder.forwarders), Date.now()), (live) => !live);
+      await eventually(signal, async () => hasLiveForwarder(await readForwarderRecords(heldFiles.folder.forwarders), systemClock.now()), (live) => !live);
       for (const pid of held.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);
       const posted = await held.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'made while it is held']);
       assert.deepEqual([posted.status, posted.value.queued, typeof posted.value.id], [0, 'no-forwarder', 'string']);

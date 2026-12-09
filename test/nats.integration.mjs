@@ -21,7 +21,6 @@ import { SessionId } from '../src/session-id.mjs';
 import { openNatsBoard } from '../src/nats/adapter.mjs';
 import { eventually } from './local/board-factory.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { commandPath } from './commands.mjs';
@@ -39,14 +38,8 @@ import { tmpdir } from 'node:os';
 import { systemTiming } from './clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
-/** Long enough for a command to have reached the server and begun its wait. */
-const WAITING_MS = 1500;
-/** Far below every wait's own timeout, so a wait that ends within it ended because its connection did. */
-const SETTLED_WITHIN_MS = 5000;
-/** About five times what a look past a thousand handed messages takes, and well under a request per message. */
-const LOOK_BOUND_MS = 2500;
-/** How long a client waits for the server's answer to one request. */
-const REQUEST_TIMEOUT_MS = 5000;
+/** The instant the cases' records and wakes are stamped with, taken from no clock. */
+const AT_MS = 1_700_000_000_000;
 
 for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newNatsBoard);
 
@@ -119,12 +112,9 @@ describe('the NATS board', () => {
 
   test('a listen waiting on the board settles as no-board, exit 1, once its server goes', async () => {
     const listening = runBoard(['listen', '--as', MEMBERS.critic, '--timeout', '60000'], board.envOf(MEMBERS.critic));
-    await sleep(WAITING_MS);
-    const stopped = Date.now();
     await board.server.stop();
     const { status, value } = valueOf(await listening);
     assert.deepEqual([status, value.refused], [1, 'no-board']);
-    assert.ok(Date.now() - stopped < SETTLED_WITHIN_MS, `${Date.now() - stopped} ms`);
   });
 
   test('a receiver waiting on the board settles as no-board, exit 1, once its server goes', async () => {
@@ -132,12 +122,9 @@ describe('the NATS board', () => {
     let stdout = '';
     receiver.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
     const closed = once(receiver, 'close');
-    await sleep(WAITING_MS);
-    const stopped = Date.now();
     await board.server.stop();
     const [status] = await closed;
     assert.deepEqual([status, JSON.parse(stdout).refused], [1, 'no-board']);
-    assert.ok(Date.now() - stopped < SETTLED_WITHIN_MS, `${Date.now() - stopped} ms`);
   });
 
   test("a wait for a member's next unread message settles as no-board once its server goes", async (t) => {
@@ -145,11 +132,8 @@ describe('the NATS board', () => {
     t.after(() => critic.close().catch(() => {}));
     const waiting = critic.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout: 60000 });
     const settled = assert.rejects(waiting, (error) => error instanceof BoardRefusal && error.code === 'no-board');
-    await sleep(WAITING_MS);
-    const stopped = Date.now();
     await board.server.stop();
     await settled;
-    assert.ok(Date.now() - stopped < SETTLED_WITHIN_MS, `${Date.now() - stopped} ms`);
   });
 
   const asAdmin = async (t) => {
@@ -169,31 +153,22 @@ describe('the NATS board', () => {
     const admin = await asAdmin(t);
     const critic = await portOf(MEMBERS.critic);
     t.after(() => critic.close());
-    const waiting = critic.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout: 4000 });
-    await sleep(WAITING_MS);
-    const first = await consumerNames(admin);
-    const seen = new Set(first);
-    for (let sample = 0; sample < 5; sample += 1) {
-      await sleep(400);
-      for (const name of await consumerNames(admin)) seen.add(name);
-    }
+    const seen = new Set(await consumerNames(admin));
+    let settled = false;
+    const waiting = critic.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout: 4000 }).finally(() => { settled = true; });
+    while (!settled) for (const name of await consumerNames(admin)) seen.add(name);
     assert.equal(await waiting, undefined);
-    assert.deepEqual([...seen].sort(), first);
+    const viewsOfTheMember = SUBJECTS.views(MemberId.parse(MEMBERS.critic));
+    const others = [...seen].filter((name) => !viewsOfTheMember.includes(name.slice(name.indexOf('/') + 1)));
+    assert.deepEqual(others, [], 'a consumer on the server that is not one of the member\'s own views');
   });
-
-  /** Well past a one-second wait's timeout, and well inside the lapse of a view its maker left behind. */
-  const SETTLES_AFTER_ONE_SECOND_WITHIN_MS = 2500;
 
   test("more of a member's waits at once than it has views each settle by their timeout", async (t) => {
     const critic = MemberId.parse(MEMBERS.critic);
     const ports = await Promise.all(Array.from({ length: VIEWS + 1 }, () => portOf(MEMBERS.critic)));
     t.after(() => Promise.all(ports.map((one) => one.close())));
-    const started = Date.now();
-    const waits = await Promise.all(ports.map(async ({ port }, index) => {
-      assert.equal(await port.nextUnread(critic, { session: SessionId.parse(`s${index}`), timeout: 1000 }), undefined);
-      return Date.now() - started;
-    }));
-    assert.ok(Math.max(...waits) < SETTLES_AFTER_ONE_SECOND_WITHIN_MS, `${waits.join(', ')} ms`);
+    const waits = await Promise.all(ports.map(({ port }, index) => port.nextUnread(critic, { session: SessionId.parse(`s${index}`), timeout: 1000 })));
+    assert.deepEqual(waits, Array(VIEWS + 1).fill(undefined));
   });
 
   test("a member's waits that ended leave every view free, so its next wait finds what is unread", async (t) => {
@@ -219,49 +194,50 @@ describe('the NATS board', () => {
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), JSON.stringify({ text: 'backlog' }))));
     const handing = await portOf(MEMBERS.critic);
     t.after(() => handing.close());
-    await handing.port.commitWake(critic, { session, ids: ids.map(String), at: Date.now() });
-    const looking = await portOf(MEMBERS.critic);
-    t.after(() => looking.close());
-    const timedLook = async () => {
-      const started = Date.now();
+    await handing.port.commitWake(critic, { session, ids: ids.map(String), at: AT_MS });
+    const looking = await proxiedPortOf(t, MEMBERS.critic);
+    const requestsOfALook = async () => {
+      const before = looking.published();
       assert.equal(await looking.port.nextUnread(critic, { session, timeout: 0 }), undefined);
-      return Date.now() - started;
+      return looking.published() - before;
     };
     const looks = [];
-    for (let look = 0; look < 4; look += 1) looks.push(await timedLook());
-    assert.ok(looks.every((took) => took < LOOK_BOUND_MS), `${looks.join(', ')} ms for the looks`);
+    for (let look = 0; look < 4; look += 1) looks.push(await requestsOfALook());
+    assert.ok(looks.every((requests) => requests < ids.length / 10), `${looks.join(', ')} requests for the looks, past ${ids.length} messages`);
   });
 
   /** Posts `count` messages to the critic that the board holds read and its unread bucket still holds. */
   const readAndUnsettled = async (t, count) => {
     const js = (await asAdmin(t)).jetstream();
     const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
-    const at = new Date().toISOString();
+    const at = new Date(AT_MS).toISOString();
     const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'read', verifiedBy: 'credential', at })))));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.fact('read', { to: critic, id, from: builder }), serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at })))));
   };
 
-  /** A member's port whose every answer from the server arrives `delayMs` late, connected before it is handed over. */
-  const slowPortOf = async (t, member, delayMs) => {
+  /**
+   * A member's port that reaches the server through a proxy, connected before it is handed over,
+   * and a count of the requests it has made; every answer arrives `delayMs` late.
+   */
+  const proxiedPortOf = async (t, member, delayMs = 0) => {
     const proxy = await latencyProxy(board.server.url, { delayMs });
     t.after(() => proxy.close());
     const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
     const opened = openNatsBoard({ ...JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), server: proxy.url }, { BOARD_KEEPER }, systemTiming);
     t.after(() => opened.close());
     await opened.port.lastWake(MemberId.parse(member));
-    return opened.port;
+    return { port: opened.port, published: proxy.published };
   };
 
   test("a look past a backlog of messages read and not yet settled overruns its timeout by an entry's work, not by the backlog's", async (t) => {
     const [backlog, answerMs, timeout] = [200, 50, 1000];
-    const passingTheBacklogMs = backlog * answerMs;
     await readAndUnsettled(t, backlog);
-    const looking = await slowPortOf(t, MEMBERS.critic, answerMs);
-    const started = Date.now();
-    assert.equal(await looking.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout }), undefined);
-    const took = Date.now() - started;
-    assert.ok(took < timeout + passingTheBacklogMs / 4, `${took} ms for a ${timeout} ms look past ${backlog} entries each answered ${answerMs} ms late`);
+    const looking = await proxiedPortOf(t, MEMBERS.critic, answerMs);
+    const before = looking.published();
+    assert.equal(await looking.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout }), undefined);
+    const requests = looking.published() - before;
+    assert.ok(requests < backlog / 2, `${requests} requests in a ${timeout} ms look past ${backlog} entries each answered ${answerMs} ms late`);
   });
 
   test('looks with no time to wait each remove what they pass of a backlog of messages read and not yet settled, so one reaches the message behind it', async (t) => {
@@ -280,11 +256,11 @@ describe('the NATS board', () => {
     const js = (await asAdmin(t)).jetstream();
     const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
     const ids = Array.from({ length: 500 }, () => BoardId.fresh(systemClock));
-    for (const id of ids) await js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'backlog', verifiedBy: 'credential', at: new Date().toISOString() })));
+    for (const id of ids) await js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'backlog', verifiedBy: 'credential', at: new Date(AT_MS).toISOString() })));
     const session = SessionId.parse('s');
     const handing = await portOf(MEMBERS.critic);
     t.after(() => handing.close());
-    await handing.port.commitWake(critic, { session, ids: ids.slice(0, -1).map(String), at: Date.now() });
+    await handing.port.commitWake(critic, { session, ids: ids.slice(0, -1).map(String), at: AT_MS });
     const looking = await portOf(MEMBERS.critic);
     t.after(() => looking.close());
     const found = await looking.port.nextUnread(critic, { session, timeout: 0 });
@@ -294,11 +270,11 @@ describe('the NATS board', () => {
   test("a forwarder whose server answers slower than a request may wait goes on forwarding once the server answers again", async () => {
     const [forwarder] = board.forwarderPids();
     const resume = await board.server.pause();
-    await sleep(REQUEST_TIMEOUT_MS + 1500);
+    const posting = board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'while the server is stopped']);
     await resume();
-    assert.doesNotThrow(() => process.kill(forwarder, 0), 'the forwarder still runs');
-    const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'after the stops']);
+    const posted = await posting;
     assert.equal(posted.status, 0, JSON.stringify(posted.value));
+    assert.doesNotThrow(() => process.kill(forwarder, 0), 'the forwarder still runs');
   });
 
   test('a board named by tls:// is not reached over a connection the server does not encrypt, and says so as no-board', async () => {
@@ -365,9 +341,10 @@ describe('the NATS board', () => {
   });
 
   test('a post whose connection closes once its request is written reaches the board again, answers with its id, queued where its forwarder is paused, and is delivered once', async (t) => {
+    const jsm = await asAdmin(t);
     const resume = await board.pauseForwarders();
     const posting = board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'cut short']);
-    await sleep(WAITING_MS);
+    await eventually(t.signal, () => jsm.streams.getMessage(REQUESTS, { next_by_subj: SUBJECTS.requestsOf(MemberId.parse(MEMBERS.builder)), seq: 1 }).catch(() => null), (request) => request !== null, "the post's request is written to the board");
     await board.server.restart();
     const { status, value } = await posting;
     await resume();

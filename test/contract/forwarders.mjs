@@ -1,13 +1,21 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { setTimeout as sleep } from 'node:timers/promises';
-import { DEFAULT_LEASES } from '../../src/timing.mjs';
 import { GRANTS, MEMBERS } from './members.mjs';
 import { eventually } from '../local/board-factory.mjs';
 
 const { builder, critic } = MEMBERS;
-/** Long enough for a forwarder's record to lapse once its forwarder no longer renews it. */
-const LAPSE_MS = DEFAULT_LEASES.forwarder + 500;
+/** A forwarder lease short enough to lapse while a case's forwarder is stopped; a case with it accepts a post answered `queued` as well. */
+const SHORT_FORWARDER_LEASE_MS = 1000;
+
+/** Everything the critic is handed, once every message for it is delivered: the end is the first listen that finds none. */
+async function listenToTheEnd(board) {
+  const heard = [];
+  for (;;) {
+    const { value } = await board.run(['listen', '--as', critic, '--timeout', '1500']);
+    if (value.none) return heard;
+    heard.push(value);
+  }
+}
 
 /** A13, the writer's part: each board has one writer, and a post reaches the board once whatever its writers do. */
 export function forwarders(newBoard) {
@@ -19,14 +27,7 @@ export function forwarders(newBoard) {
     });
     afterEach(() => board.close());
     const post = (text) => board.run(['post', '--from', builder, '--to', critic, text]);
-    const listenAll = async () => {
-      const heard = [];
-      for (;;) {
-        const { value } = await board.run(['listen', '--as', critic, '--timeout', '1500']);
-        if (value.none) return heard;
-        heard.push(value);
-      }
-    };
+    const listenAll = () => listenToTheEnd(board);
 
     test('a post with no forwarder running answers queued with its id, exit 0, and is delivered once a forwarder runs', async ({ signal }) => {
       const { status, value } = await post('anyone?');
@@ -60,34 +61,43 @@ export function forwarders(newBoard) {
       await eventually(signal, () => board.run(['facts', id, '--as', critic]), ({ value: facts }) => typeof facts.delivered === 'string');
       assert.deepEqual((await listenAll()).map((message) => [message.id, message.text]), [[id, 'the first text']]);
     });
+  });
 
-    test('two forwarders running at once hand each post over once, and the board shows each delivered', async () => {
+  describe('A13 a forwarder whose lease lapses is replaced by another, and every post is delivered once', () => {
+    let board;
+    beforeEach(async () => {
+      board = await newBoard({ leases: { forwarder: SHORT_FORWARDER_LEASE_MS } });
+      await board.grant(GRANTS);
+    });
+    afterEach(() => board.close());
+    const post = (text) => board.run(['post', '--from', builder, '--to', critic, text]);
+    const startsOnceTheFirstLapses = (signal) => eventually(signal, () => board.start().then(() => true, () => false), Boolean, "a second forwarder starts, once the first one's lease has lapsed");
+    const eachDelivered = (signal, ids) => Promise.all(ids.map((id) => eventually(signal, () => board.run(['facts', id, '--as', critic]), ({ value }) => typeof value.delivered === 'string', `post ${id} is delivered`)));
+    const idsOf = (posted) => {
+      assert.ok(posted.every(({ status, value }) => status === 0 && typeof value.id === 'string'), JSON.stringify(posted.map(({ value }) => value)));
+      return posted.map(({ value }) => value.id);
+    };
+
+    test('two forwarders running at once hand each post over once, and the board shows each delivered', async ({ signal }) => {
       await board.start();
       const resumeFirst = await board.pauseForwarders();
-      await sleep(LAPSE_MS);
-      await board.start();
+      await startsOnceTheFirstLapses(signal);
       await resumeFirst();
-      const posted = await Promise.all(Array.from({ length: 8 }, (_, index) => post(`post ${index}`)));
-      assert.deepEqual(posted.map(({ status }) => status), Array(8).fill(0), JSON.stringify(posted.map(({ value }) => value)));
-      const heard = (await listenAll()).map(({ id }) => id);
-      assert.deepEqual([...heard].sort(), posted.map(({ value }) => value.id).sort());
-      for (const id of heard) assert.equal(typeof (await board.run(['facts', id, '--as', critic])).value.delivered, 'string', id);
+      const ids = idsOf(await Promise.all(Array.from({ length: 8 }, (_, index) => post(`post ${index}`))));
+      await eachDelivered(signal, ids);
+      assert.deepEqual((await listenToTheEnd(board)).map(({ id }) => id).sort(), [...ids].sort());
     });
 
-    test('a forwarder killed while posts wait for it, and another started, hands every one of them over', async () => {
+    test('a forwarder killed while posts wait for it, and another started, hands every one of them over', async ({ signal }) => {
       await board.start();
       const resume = await board.pauseForwarders();
       const posting = Promise.all(Array.from({ length: 6 }, (_, index) => post(`in flight ${index}`)));
-      await sleep(200);
       await resume();
       await board.killForwarders();
-      const posted = await posting;
-      await sleep(LAPSE_MS);
-      await board.start();
-      const ids = posted.map(({ value }) => value.id);
-      assert.ok(ids.every((id) => typeof id === 'string'), JSON.stringify(posted.map(({ value }) => value)));
-      const heard = (await listenAll()).map(({ id }) => id);
-      assert.deepEqual([...heard].sort(), [...ids].sort());
+      const ids = idsOf(await posting);
+      await startsOnceTheFirstLapses(signal);
+      await eachDelivered(signal, ids);
+      assert.deepEqual((await listenToTheEnd(board)).map(({ id }) => id).sort(), [...ids].sort());
     });
   });
 

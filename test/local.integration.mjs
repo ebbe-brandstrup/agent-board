@@ -1,7 +1,6 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { stat } from 'node:fs/promises';
-import { setTimeout as sleep } from 'node:timers/promises';
 import path from 'node:path';
 import { a1Sender } from './contract/a1-sender.mjs';
 import { a2Reads } from './contract/a2-reads.mjs';
@@ -122,7 +121,6 @@ describe('the local board', () => {
 
   test('a watching forwarder prints a line only for a pass that did something', async () => {
     await board.start();
-    await sleep(300);
     assert.deepEqual(await board.forwarderLines(), [{ forwarding: board.folder }]);
     await post('work');
     const lines = await eventually(signal, () => board.forwarderLines(), (all) => all.length > 1);

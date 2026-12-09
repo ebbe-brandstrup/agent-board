@@ -22,6 +22,8 @@ const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBER
 const session = SessionId.parse('s');
 /** Far longer than a look past a few hundred entries takes, so a look given it ends by finding, not by its deadline. */
 const FINDS_WITHIN_MS = 60000;
+/** The instant the cases' records are stamped with, taken from no clock. */
+const AT_MS = 1_700_000_000_000;
 
 wakeRecordContract(newNatsBoard, async (board, member) => {
   const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
@@ -53,14 +55,14 @@ describe("the NATS board's wake record and looks, beyond what every board does",
   test("a member may not commit another member's wake, nor read its wake record", async (t) => {
     const port = await portOf(t, MEMBERS.builder);
     const refused = (error) => error instanceof BoardRefusal && error.code === 'not-granted';
-    await assert.rejects(port.commitWake(critic, { session, ids: [], at: Date.now() }), refused);
+    await assert.rejects(port.commitWake(critic, { session, ids: [], at: AT_MS }), refused);
     await assert.rejects(port.lastWake(critic), refused);
     assert.equal(await (await portOf(t, MEMBERS.critic)).lastWake(critic), undefined);
   });
 
   test('a look that finds a message to hand over has removed every read message it passed over', async (t) => {
     const { nc, js } = await asAdmin(t);
-    const at = new Date().toISOString();
+    const at = new Date(AT_MS).toISOString();
     const ids = Array.from({ length: 200 }, () => BoardId.fresh(systemClock));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'read', verifiedBy: 'credential', at })))));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.fact('read', { to: critic, id, from: builder }), serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at })))));

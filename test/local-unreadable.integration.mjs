@@ -2,7 +2,6 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod } from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
@@ -42,7 +41,6 @@ describe("a member's file that the forwarder or another member cannot read", () 
     return typeof (await board.run(['facts', value.id, '--as', to])).value.delivered === 'string';
   };
   const stillForwarding = async () => {
-    await sleep(300);
     assert.ok(await delivered(MEMBERS.critic, MEMBERS.builder), 'another member is still forwarded for');
     assert.ok(await delivered(MEMBERS.builder, MEMBERS.critic), 'the member itself is still forwarded for');
   };
@@ -86,7 +84,6 @@ describe("a member's file that the forwarder or another member cannot read", () 
       await files.writeToOutbox(critic, { message: BoardId.fresh(systemClock) }, serialiseRequest(postRequest({ to: builder, text: 'behind a locked folder' })));
       await lock(folderOf(critic));
       await board.start();
-      await sleep(300);
       assert.ok(await delivered(MEMBERS.builder, MEMBERS.critic), 'another member is still forwarded for');
     });
   }

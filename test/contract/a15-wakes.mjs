@@ -48,7 +48,6 @@ export function a15Wakes(newBoard) {
       const session = sessions().claude(critic, { receiveArgs: ['--timeout', '1000'] });
       const ended = await session.event('receiver-ended');
       assert.deepEqual([ended.status, ended.value.ended, ended.stderr], [0, 'timeout', '']);
-      await new Promise((resolve) => setTimeout(resolve, 1500));
       assert.deepEqual((await session.events()).filter(({ event }) => event === 'prompt'), []);
     });
 

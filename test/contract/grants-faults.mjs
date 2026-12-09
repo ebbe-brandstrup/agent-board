@@ -2,6 +2,7 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { eventually } from '../local/board-factory.mjs';
 import { GRANTS, MEMBERS } from './members.mjs';
+import { CASE_MS } from './sessions.mjs';
 
 const { builder, critic, orchestrator } = MEMBERS;
 const lead = 'run/lead';
@@ -24,7 +25,7 @@ export function grantsFaults(newBoard) {
     });
     afterEach(() => board.close());
 
-    test("with the lead's table refused, every other member posts and reads as before, the lead is refused naming its table, the builder's grant to the lead grants nothing, and the forwarder says both", { timeout: 60_000 }, async (t) => {
+    test("with the lead's table refused, every other member posts and reads as before, the lead is refused naming its table, the builder's grant to the lead grants nothing, and the forwarder says both", { timeout: CASE_MS }, async (t) => {
       assert.equal((await board.run(['post', '--from', lead, '--to', builder, 'before the slip'])).status, 0);
       await board.writeGrantsText('lead', LEAD_REFUSED);
       const said = await eventually(t.signal, () => board.forwarderLines(), (lines) => lines.some((line) => line.grants !== undefined));
@@ -48,7 +49,7 @@ export function grantsFaults(newBoard) {
       assert.deepEqual([toLead.status, toLead.value.refused], [1, 'not-granted']);
     });
 
-    test('a member whose grants table is removed is refused as one the grants do not define, while its earlier credential lasts', { timeout: 60_000 }, async (t) => {
+    test('a member whose grants table is removed is refused as one the grants do not define, while its earlier credential lasts', { timeout: CASE_MS }, async (t) => {
       assert.equal((await board.run(['post', '--from', lead, '--to', builder, 'before the removal'])).status, 0);
       await board.removeGrantsTable('lead');
       await eventually(t.signal, () => board.forwarderLines(), (lines) => lines.some((line) => line.grants?.faults.some(({ why }) => why.includes(`name ${lead}`))));
