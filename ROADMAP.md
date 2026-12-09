@@ -9,7 +9,7 @@ What this project builds next, soonest first. A shipped entry is removed rather 
 ### The forwarder starts on demand
 
 A local board needs nothing installed or supervised. Any board command that finds no forwarder running starts one, a
-lock keeps it to one per board, and it ends after an idle spell, so a post is never refused `no-board` on a local board.
+lock keeps it to one per board, and it ends after an idle spell, so a post on a local board is never answered `queued: "no-forwarder"`.
 A NATS board's forwarder holds the account's signing key, which members must never see, so the installation keeps
 running it under a supervisor of its own. The README shows how.
 

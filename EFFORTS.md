@@ -24,7 +24,10 @@ view and sends it as OTLP trace spans. One contract suite passes on both
 boards, and a one-file build in `dist/` can be vendored by other tools.
 v0.1.1 followed from the same effort: a look on NATS ends by its deadline
 however long the backlog, and a forwarder keeps one connection across a
-server restart, so it exits when stopped.
+server restart, so it exits when stopped. v0.2.0 followed: once `post` prints an
+id the message is delivered however long that takes, since no wait of the
+board's refuses or drops work for being slow, and where no forwarder runs the
+post says so, `queued`, and waits on the board.
 
 It learned that one primitive settles what many special cases do not. The
 receiver's waking went through a wake storm, partial wakes and reused
@@ -32,7 +35,8 @@ versions before it became one wake record per member, committed whole. The
 recorder's refusals for a member it stopped reading behaved differently on
 the two boards until the position simply kept that member's place. Both
 were fixed by changing the shape rather than adding a case. Timing-bound
-integration cases fail when other work saturates the machine and pass when
-run alone, which a full gate cannot tell from a defect without a rerun.
+integration cases failed when other work saturated the machine; a test that
+waits for an outcome under one watchdog, never for a length of time, is slow
+on a loaded machine instead of failing.
 
 [design](specs/done/2026-11-26-165817-first-release-design.md) · [plan](specs/done/2026-11-26-165817-first-release-plan.md) · [journal](.journals/2026-11-26-165817-first-release.md)

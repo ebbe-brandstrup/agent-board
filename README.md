@@ -22,7 +22,19 @@ Windows), and a local board's file may name another folder, by absolute path:
 
 A board written by a build before v0.1.0 is not read by this one: start a new board folder or stream. On either board
 the configuration may also set `wakeInterval`, the fewest milliseconds between two wakes of a member's session (see
-[Messages reaching a session](#messages-reaching-a-session)). The commands need Node.js 24 or later.
+[Messages reaching a session](#messages-reaching-a-session)), and `leases`, the length in milliseconds of any of the
+leases the board keeps. Each lease tells one state from another by time: `forwarder`, a forwarder making progress from
+one that is not (10 s); `presence`, a member whose receiver runs from one whose receiver does not (30 s); `redelivery`,
+on NATS, a listener that took a message from one that did not (30 s); `connection`, a NATS server that is there from one
+that is not (60 s); `staleWrite`, a write in progress from one a crashed command left (60 s); and `send`, a trace
+receiver that takes a batch from one that does not (10 s). A lease shorter than it should be costs repeated work, never
+a lost message, and nothing the board holds is refused or dropped for being slow:
+
+```json
+{ "adapter": "local", "leases": { "forwarder": 20000 } }
+```
+
+The commands need Node.js 24 or later.
 
 ## The command-line contract
 
@@ -55,12 +67,18 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 | `board-recorder --as <id> [--view <name>] [--watch <ms>]` | `{ "recording": "<board folder or server>", "view": "<file>" }` first; without `--watch`, `{ "pass": { "recorded", "sent" } }` once it has read everything the board gives `--as` into the view; with it, such a line for each pass that recorded or sent something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; refused `may-post` for a member the board lets post, and `bad-view` for a file that is not a view, or another board's view |
 
 On either board, the forwarder is what moves posts from each member's requests onto the board, so `board forward
---watch <ms>` runs while members post. On the local board it alone writes the board's record, one SQLite database in the board folder that
+--watch <ms>` runs while members post. **Once `post` prints an id, the message is delivered however long that
+takes:** `post` waits for the forwarder's decision with no time limit while a forwarder runs, and a post made while
+none runs, or one that stops while it waits, is answered `{ "id", "queued": "no-forwarder" }` with exit 0, its request
+left on the board for the next forwarder to deliver. That answer is how a caller learns that no forwarder ran when it
+posted. A post refused `unconfirmed` is the one outcome left open: it may or may not have reached the board, and
+posting again with `--id <id>` settles it, since the same id with the same content is one post. On the local board it alone writes the board's record, one SQLite database in the board folder that
 every member's commands read. Who may post to and read whom is set by grants tables, JSON files in the board
 folder's `grants` folder; with no table, no member may post. Where members run as distinct operating-system users, a
 member's entry names its user (`"user"`), and the board then trusts that member's folders, its outbox and its
-heartbeat, only where its user owns them. A member whose entry names no user, or a user another member's entry also
-names, is taken on the grants alone: any process of that user may post as it, and its messages say so.
+heartbeat, only where its user owns them. A member's folders are made only by its own user, and every command acting as a member is refused
+`not-granted` when an operating-system user runs it that the grants do not name for that member, before it touches
+anything of the member's. A member whose entry names no user, or a user another member's entry also names, is taken on the grants alone: any process of that user may post as it, and its messages say so.
 
 The forwarder records with each post what it verified the sender by, `verifiedBy` in what `board show`, `board posts`
 and `board listen` print: `os-user` where the member's entry names the user that owns its outbox and no other

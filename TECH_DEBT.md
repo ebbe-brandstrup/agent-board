@@ -33,7 +33,7 @@ the server wakes, and a forwarder on one consumer of every slot.
 
 A queued post's id is its outbox file's name, which other members can read, and the board records one post per id. A
 member that copies that name into its own outbox before the forwarder decides the first can have the original refused
-as `bad-record`. The window is one forwarder pass, it needs a member acting against another, and it delays a post
+as `id-reused`. The window is one forwarder pass, it needs a member acting against another, and it delays a post
 rather than impersonating its sender. Revisit when a local installation hosts members that cannot be trusted not to
 interfere with each other: a post's identity would then be scoped to its sender, or outboxes made unreadable to other
 members.
@@ -43,8 +43,9 @@ members.
 
 Members read the record directly, and with the rollback journal the record uses, the forwarder cannot commit while any
 reader holds a read open. The board's own commands finish their reads at once, so this needs a member that opens the
-record itself and keeps a read open; while it does, every post waits and is refused `no-board` at its bound, and
-nothing is lost once it lets go. Where members share one operating-system user they can already stop the forwarder
+record itself and keeps a read open; while it does, the forwarder waits without a time limit for the record and its
+lease lapses, so every post is answered `queued: "no-forwarder"` and delivered once the member lets go, and nothing is
+lost. Where members share one operating-system user they can already stop the forwarder
 outright; between distinct users a held read is the one obstruction a member has. The local board therefore does not promise availability against a deliberately obstructive member; it promises
 that no member can speak as another or corrupt the record. Revisit when a local installation hosts members, as
 distinct users, that must not be able to obstruct each other: the record would move to write-ahead logging, whose
@@ -92,9 +93,8 @@ session's receiver has been retired for longer than any run lasts.
 
 The local wake record is a SQLite file, and its commit is one statement holding the file's write lock. A process of
 the member stopped, as by a debugger or a terminal's suspend, in the middle of that statement holds every other commit
-of the member until it resumes; they wait 30 seconds on their own clock, then are refused `no-board`, naming the wake
-record and saying another of the member's processes holds it, which a harness shows as a failed hook. Reads never
-wait, and a process stopped anywhere else holds nothing. Revisit if a member is seen stopped this way, or if a file
+of the member until it resumes; they wait for it without a time limit, which a harness shows as a hook that does not
+return. Reads never wait, and a process stopped anywhere else holds nothing. Revisit if a member is seen stopped this way, or if a file
 system offers a compare-and-swap that needs no lock.
 
 ## A hand-over that fails is not retried in the same run
@@ -141,7 +141,8 @@ gives its hooks an id of the process, or if a message is seen handed twice to on
 A heartbeat writes the time it lasts until, and `present` compares it with the reader's clock; the bucket's own
 time-to-live counts seconds, and presence counts milliseconds. Members whose clocks disagree see each other present
 for longer or shorter by that difference. A forwarder's liveness record is judged the same way, so a member whose
-clock runs ahead of the forwarder's can take a running forwarder for none and be refused `no-board`. Revisit when
+clock runs ahead of the forwarder's can take a running forwarder for none and have its post answered `queued:
+"no-forwarder"` though the forwarder delivers it. Revisit when
 members run on machines whose clocks are not kept in step, or when the server's per-message time-to-live counts
 milliseconds.
 
@@ -151,7 +152,7 @@ The receiver renews itself just before its row's longest wait, which holds only 
 longest Claude Code holds and the receiver is given no `--timeout`. The document check refuses either in the hooks this
 package's documents give, but a person who writes their own settings, or merges ours with theirs, can give a smaller
 `timeout`. Claude Code then ends the receiver before it renews, and the idle session is deaf until it is next typed
-to. The member stops showing present once its heartbeat lapses, so `--require-listener` tells a sender, but nothing
+to. The member stops showing present once its heartbeat lapses, which `board present` tells a sender, but nothing
 tells the person. Revisit if Claude Code tells a hook its `timeout`, so the receiver can renew within it, or if a
 session is seen deaf this way.
 
@@ -160,7 +161,7 @@ session is seen deaf this way.
 A claude receiver wakes its session by exiting, with a wake of messages or the note that renews it, and only the turn
 that wake starts arms the next receiver. Claude Code may hold a wake back, keeping its text for the next turn and
 starting none, as it does after a quick run of hook wakes. No receiver is then armed until the person next types: the
-member stops showing present, `--require-listener` is refused, and posts wait unread, none lost. The owner accepts
+member stops showing present, and posts wait unread, none lost. The owner accepts
 this, since a receiver has no way to arm its successor except through the session's turn; the wake interval spaces
 the board's own wakes, without depending on how many Claude Code allows. Revisit if Claude Code gives a hook a way to arm again without a turn, or if a held
 wake is seen in use.
@@ -230,3 +231,39 @@ follow. Each poll in that wait is bounded and a closed connection ends it, but t
 server that kept reporting pending entries without delivering them would hold a look past its deadline. It has not
 been seen. Revisit if a look is seen to overrun with a live connection; bounding it needs a rule for what counts as
 progress, and touches the receiver's unread path.
+
+## A trace receiver always slower than the send lease never gets past its first batch
+
+The recorder gives up one send of spans to the trace receiver after the `send` lease, 10 seconds unless the
+configuration sets another, and sends the same batch again at the next pass. A receiver that always takes longer than
+the lease is sent the same spans for ever and receives none that are new. Nothing the board holds is lost: the view
+keeps every span until a send succeeds, and the board is the record. The owner accepts this, since the receiver is
+outside the board's guarantee, and the lease is a setting a person with a slow receiver can raise. Revisit if a
+receiver is seen stuck this way: sends would then run on a loop of their own beside the passes, with no lease on a
+send, or the batch would halve after each lapse.
+
+## A test's supervisor killed with SIGKILL leaves its command running
+
+Every process a test starts runs under a supervisor that kills it when the test's file ends or is killed, however it
+is killed, with one exception: a supervisor killed with SIGKILL cannot run its handler, and macOS has no signal that
+tells a process its parent has died, so its command goes on running. `nats-server` is not a node process and has no
+exit on a closed input, so the command cannot hold the lifeline itself. Nothing in the tests or the runner kills a
+supervisor with SIGKILL, and an interrupt from a terminal reaches the whole process group. Revisit if a runner is seen
+to kill with SIGKILL, or on a system that gives a process a parent-death signal, where the supervisor would ask for it.
+
+## That the record's reads and writes never use node:sqlite's own busy wait is not pinned by a test
+
+The board waits for a held record on its clock, and every connection to a SQLite file opens with the library's own
+busy wait set to nothing, so a wait never runs on a clock the tests cannot move. A connection opened without that
+setting would wait on the library's clock instead, and no case fails for it: a case that holds the record meets the
+board's own wait first. Revisit if a connection is opened anywhere without the setting, or when a case can tell the
+library's wait from the board's.
+
+## A lease or watchdog setting given to a library as a `timeout` option is not caught by the clock rules
+
+The lint rules that close the sources of time in the code and the tests refuse a read of `timeout`, a timer, a clock
+and the other ways to learn or wait out a time, but not an object property `timeout` handed to a library, which is how
+a request's wait or a connection's limit is given to the NATS client. A lease or a watchdog length passed that way
+makes the library wait on its own clock, which the virtual clock cannot move, and nothing refuses it. The NATS requests
+do it, as they are meant to. Revisit if a wait on the library's clock is seen where the board's
+should be: the rule would then name each library call that takes a `timeout` and allow the few that are meant to.
