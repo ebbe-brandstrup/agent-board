@@ -1,9 +1,9 @@
-import { test } from 'node:test';
+import { NO_CASE, settles, test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
+import { startSupervised } from './run-board.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { openLocalBoard } from '../src/local/adapter.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
@@ -18,8 +18,9 @@ const HANDED_UNREAD = 30000;
 const WAITING_RECEIVERS = 3;
 const PROBES = 10;
 const SESSION = 'scan';
-/** The instant the cases' records are stamped with, taken from no clock. */
+/** The instant the cases' records are stamped with, taken from no clock, in milliseconds and as text. */
 const AT_MS = 1_700_000_000_000;
+const AT = '2023-11-14T22:13:20.000Z';
 
 /** A process that waits on the member's unread messages for its session over and over, as a waiting receiver does. */
 const WAITER = `
@@ -51,15 +52,16 @@ test('receivers waiting on a member with thousands of handed, unread messages do
   const ids = await recordPostsTo(folder.record, critic, HANDED_UNREAD);
   await openLocalBoard(board.folder, systemTiming).commitWake(critic, { session: SessionId.parse(SESSION), ids: ids.map(String), at: AT_MS });
 
-  const waiters = Array.from({ length: WAITING_RECEIVERS }, () => spawn(process.execPath, ['--input-type=module', '-e', WAITER, board.folder, MEMBERS.critic, SESSION], { stdio: ['ignore', 'pipe', 'inherit'] }));
-  waitersFirst = () => Promise.all(waiters.map((waiter) => {
-    const exited = once(waiter, 'exit');
-    waiter.kill('SIGKILL');
-    return waiter.exitCode === null && waiter.signalCode === null ? exited : undefined;
-  }));
-  await Promise.all(waiters.map(async (waiter) => {
-    waiter.stdout.resume();
-    await once(waiter.stdout, 'data');
+  const starting = Array.from({ length: WAITING_RECEIVERS }, () => startSupervised(process.execPath, ['--input-type=module', '-e', WAITER, board.folder, MEMBERS.critic, SESSION], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] }));
+  waitersFirst = async () => {
+    const waiters = (await Promise.allSettled(starting)).filter(({ status }) => status === 'fulfilled').map(({ value }) => value);
+    for (const waiter of waiters) waiter.kill('SIGKILL');
+    await Promise.all(waiters.map((waiter) => settles(NO_CASE, waiter.exited, `the waiting receiver ${waiter.pid} exits on SIGKILL`)));
+  };
+  await Promise.all(starting.map(async (started) => {
+    const { supervisor } = await started;
+    supervisor.stdout.resume();
+    await settles(t.signal, once(supervisor.stdout, 'data'), 'a waiting receiver has waited once');
   }));
 
   const probes = [];
@@ -73,7 +75,7 @@ test('receivers waiting on a member with thousands of handed, unread messages do
 /** Records posts from the builder to `member`, each with its delivered fact, in one decision, and returns their ids. */
 async function recordPostsTo(file, member, count) {
   const from = MemberId.parse(MEMBERS.builder);
-  const at = new Date(AT_MS).toISOString();
+  const at = AT;
   const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
   const record = openRecordForWriting(file, { clock: systemTiming.clock });
   try {

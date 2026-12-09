@@ -1,13 +1,13 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
-import { eventually } from '../local/board-factory.mjs';
 import { GRANTS, MEMBERS } from './members.mjs';
 import { MemberId } from '../../src/member-id.mjs';
 import { SessionId } from '../../src/session-id.mjs';
+import { msOfTime } from '../../src/time-forms.mjs';
 
 const critic = MemberId.parse(MEMBERS.critic);
 const [session, otherSession] = [SessionId.parse('session-one'), SessionId.parse('session-two')];
-const [first, second] = [Date.parse('2026-12-01T10:00:00.000Z'), Date.parse('2026-12-01T10:00:07.250Z')];
+const [first, second] = [msOfTime('2026-12-01T10:00:00.000Z'), msOfTime('2026-12-01T10:00:07.250Z')];
 
 /**
  * A member's unread messages and wake record, through the port, as every board keeps them.

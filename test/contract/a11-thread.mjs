@@ -1,7 +1,6 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { eventually } from '../local/board-factory.mjs';
 import { MEMBERS, freshBoardForEachTest } from './members.mjs';
 import { RECORDER_GRANTS, recordOnce, recordWatching, threadFromView, traceReceiver } from './recorder.mjs';
 import { scratchFolders } from '../scratch.mjs';
@@ -26,7 +25,7 @@ export function a11Thread(newBoard) {
 
     test('a thread of three posted while the recorder watches returns in order by its thread id from the view', async (t) => {
       const view = path.join(await newScratch(), 'board.sqlite');
-      const stop = recordWatching(board(), view);
+      const stop = await recordWatching(board(), view);
       t.after(stop);
       const { thread, ids } = await threadOfThree(board());
       const found = await eventually(t.signal, async () => {

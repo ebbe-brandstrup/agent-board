@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { grantsFromTables } from '../../src/grants.mjs';
 import { MemberId } from '../../src/member-id.mjs';
 import { credentialFrom } from '../../src/nats/credential.mjs';
@@ -9,7 +9,9 @@ import { issue } from '../../src/nats/installation.mjs';
 import { keep } from '../../src/nats/keeper.mjs';
 import { systemTiming } from '../clock.mjs';
 import { afterAPass } from '../pass-marker.mjs';
-import { CASE_WAKE_INTERVAL_MS } from '../local/board-factory.mjs';
+import { beganWith, CASE_WAKE_INTERVAL_MS } from '../local/board-factory.mjs';
+import { commandPath } from '../commands.mjs';
+import { NO_CASE } from '../watchdog.mjs';
 import { runBoard, startSupervised, stopAll, valueOf } from '../run-board.mjs';
 import { startNatsServer } from './server.mjs';
 
@@ -56,9 +58,9 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
   const named = (args) => args[args.findIndex((arg) => arg === '--from' || arg === '--as') + 1];
   const pauseForwarders = async () => {
     const paused = [...forwarders];
-    for (const forwarder of paused) process.kill(forwarder.pid, 'SIGSTOP');
+    for (const forwarder of paused) forwarder.kill('SIGSTOP');
     return async () => {
-      for (const forwarder of paused) process.kill(forwarder.pid, 'SIGCONT');
+      for (const forwarder of paused) forwarder.kill('SIGCONT');
     };
   };
   const board = {
@@ -103,7 +105,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     },
     killForwarders: async () => {
       for (const forwarder of forwarders) {
-        process.kill(forwarder.pid, 'SIGKILL');
+        forwarder.kill('SIGKILL');
         await forwarder.stop();
       }
       forwarders = [];
@@ -132,30 +134,17 @@ newNatsBoard.verifiesSenders = Object.freeze({ withUser: 'credential', withoutUs
  * Runs `board forward --watch 20 --grants <folder>` with the signing key on its standard input and its
  * output in a file, and returns once it says it is forwarding; a forwarder that begins otherwise is killed.
  */
-export async function startForwarder(env, home, { grantsFolder, signingSeed, url }) {
-  const output = path.join(home, `forwarder-${Date.now()}-${Math.random()}.out`);
+export async function startForwarder(env, home, { grantsFolder, signingSeed, url }, signal = NO_CASE) {
+  const output = path.join(home, `forwarder-${randomUUID()}.out`);
   const file = await open(output, 'w');
-  const started = await startSupervised('board', ['forward', '--watch', '20', '--grants', grantsFolder], { env, stdio: ['pipe', file.fd, file.fd] });
+  const started = await startSupervised(process.execPath, [commandPath('board'), 'forward', '--watch', '20', '--grants', grantsFolder], { env, stdio: ['pipe', file.fd, file.fd] });
   await file.close();
   started.supervisor.stdin.end(signingSeed);
   try {
-    await firstLine(output, started.supervisor, { forwarding: url });
+    await beganWith(output, started, { forwarding: url }, signal);
   } catch (error) {
     await started.stop();
     throw error;
   }
-  return { output, pid: started.pid, stop: started.stop };
-}
-
-async function firstLine(output, child, expected) {
-  while (child.exitCode === null && child.signalCode === null) {
-    const text = await readFile(output, 'utf8');
-    if (text.includes('\n')) {
-      const [line] = text.split('\n');
-      if (line !== JSON.stringify(expected)) throw new Error(`the forwarder began with ${line}, not ${JSON.stringify(expected)}`);
-      return;
-    }
-    await sleep(10);
-  }
-  throw new Error(`the forwarder exited before it started: ${await readFile(output, 'utf8')}`);
+  return { output, pid: started.pid, kill: started.kill, stop: started.stop };
 }

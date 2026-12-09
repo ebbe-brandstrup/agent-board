@@ -1,4 +1,4 @@
-import { after, test } from 'node:test';
+import { after, test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { openBoard } from '../src/open-board.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';

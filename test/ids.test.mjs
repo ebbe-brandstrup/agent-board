@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { ulid, BoardId, requireBoardId, parseRecordId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';

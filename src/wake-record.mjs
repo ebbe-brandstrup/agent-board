@@ -2,6 +2,7 @@ import { BoardId } from './ids.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { SessionId } from './session-id.mjs';
 import { shaped } from './shape.mjs';
+import { msOfTime, timeText } from './time-forms.mjs';
 
 const RECORD = { last: 'time?', runs: 'object' };
 const REFUSAL = { code: 'bad-record', what: "a member's wake record" };
@@ -85,7 +86,7 @@ export function withRunStarted(record, session, read) {
 
 /** @param {WakeRecord} record @returns {string} the record's text */
 export function serialiseWakeRecord(record) {
-  return JSON.stringify({ ...(record.last === undefined ? {} : { last: new Date(record.last).toISOString() }), runs: record.runs });
+  return JSON.stringify({ ...(record.last === undefined ? {} : { last: timeText(record.last) }), runs: record.runs });
 }
 
 /**
@@ -102,7 +103,7 @@ export function parseWakeRecord(text) {
   }
   const { last, runs } = shaped(plain, RECORD, REFUSAL);
   const parsedRuns = Object.entries(runs).map(([session, ids]) => [asRecorded(() => SessionId.parse(session)).toString(), messageIds(ids)]);
-  return frozenRecord(last === undefined ? undefined : Date.parse(last), Object.fromEntries(parsedRuns));
+  return frozenRecord(last === undefined ? undefined : msOfTime(last), Object.fromEntries(parsedRuns));
 }
 
 function messageIds(ids) {

@@ -1,16 +1,16 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { eventually, newLocalBoard } from './local/board-factory.mjs';
+import { newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
-import { hasLiveForwarder, isLive, readForwarderRecords } from '../src/local/forwarder-record.mjs';
+import { liveForwarderRecords } from './local/forwarder-liveness.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { postRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { runProcess } from './run-board.mjs';
 
 const builder = MemberId.parse(MEMBERS.builder);
 const critic = MemberId.parse(MEMBERS.critic);
@@ -21,6 +21,8 @@ const RECORDS = new URL('../src/records.mjs', import.meta.url).href;
 const IDS = new URL('../src/ids.mjs', import.meta.url).href;
 const MEMBER_IDS = new URL('../src/member-id.mjs', import.meta.url).href;
 const SYSTEM_CLOCK = new URL('../src/system-clock.mjs', import.meta.url).href;
+/** The instant the posts a case records in a process of its own are stamped with, taken from no clock. */
+const AT = '2026-12-08T10:00:00.000Z';
 
 /**
  * Starts a decision in a process of its own that records more than the connection's page cache
@@ -34,7 +36,7 @@ function killedMidDecision(file) {
     const { BoardId } = await import(${JSON.stringify(IDS)});
     const { MemberId } = await import(${JSON.stringify(MEMBER_IDS)});
     const { systemClock } = await import(${JSON.stringify(SYSTEM_CLOCK)});
-    const [from, to, at] = [MemberId.parse('run/builder'), MemberId.parse('run/critic'), new Date().toISOString()];
+    const [from, to, at] = [MemberId.parse('run/builder'), MemberId.parse('run/critic'), ${JSON.stringify(AT)}];
     function* records() {
       for (let index = 0; index < 8; index += 1) yield newPost({ id: BoardId.fresh(systemClock), from, to, text: 'x'.repeat(1024 * 1024), verifiedBy: 'grants-alone', at, threadOf: () => undefined });
       process.kill(process.pid, 'SIGKILL');
@@ -68,7 +70,7 @@ function decidedInOwnProcess(file, id) {
     const { BoardId } = await import(${JSON.stringify(IDS)});
     const { MemberId } = await import(${JSON.stringify(MEMBER_IDS)});
     const { systemClock } = await import(${JSON.stringify(SYSTEM_CLOCK)});
-    const [id, from, to, at] = [BoardId.parse(${JSON.stringify(id.toString())}), MemberId.parse('run/builder'), MemberId.parse('run/critic'), new Date().toISOString()];
+    const [id, from, to, at] = [BoardId.parse(${JSON.stringify(id.toString())}), MemberId.parse('run/builder'), MemberId.parse('run/critic'), ${JSON.stringify(AT)}];
     const decision = () => ({ outcome: 'recorded', records: [newPost({ id, from, to, text: 'at once', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: from, at })] });
     for (;;) {
       try {
@@ -81,10 +83,7 @@ function decidedInOwnProcess(file, id) {
       }
     }
   `;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'ignore', 'pipe'] });
-  let stderr = '';
-  child.stderr.on('data', (chunk) => { stderr += chunk; });
-  return once(child, 'exit').then(([code]) => ({ code, stderr }));
+  return runProcess(process.execPath, ['--input-type=module', '-e', script], { env: process.env }).then(({ status, stderr }) => ({ code: status, stderr }));
 }
 
 describe("the local board's record, which only forwarders write", () => {
@@ -109,8 +108,8 @@ describe("the local board's record, which only forwarders write", () => {
     }
   };
   /** The number of live forwarder records, once it is `count`. */
-  const liveRecords = (count) => eventually(signal, async () => (await readForwarderRecords(files.folder.forwarders)).filter((record) => isLive(record, systemClock.now())).length, (live) => live === count);
-  const recordExpired = () => eventually(signal, async () => hasLiveForwarder(await readForwarderRecords(files.folder.forwarders), systemClock.now()), (live) => !live);
+  const liveRecords = (count) => eventually(signal, async () => (await liveForwarderRecords(files.folder.forwarders)).length, (live) => live === count, `${count} forwarder records are live`);
+  const recordExpired = () => eventually(signal, () => liveForwarderRecords(files.folder.forwarders), (live) => live.length === 0, 'no forwarder record is live');
   /** Replaces the case's board with one whose forwarders' leases lapse soon once they are stopped; the cases using it accept a post answered `queued`. */
   const replaceBoardWithShortLeases = async () => {
     await board.close();
@@ -197,7 +196,7 @@ describe("the local board's record, which only forwarders write", () => {
       holder.exec('BEGIN EXCLUSIVE');
       const id = BoardId.fresh(systemClock);
       await heldFiles.writeToOutbox(builder, { message: id }, serialiseRequest(postRequest({ to: critic, text: 'held back' })));
-      await eventually(signal, async () => hasLiveForwarder(await readForwarderRecords(heldFiles.folder.forwarders), systemClock.now()), (live) => !live);
+      await eventually(signal, () => liveForwarderRecords(heldFiles.folder.forwarders), (live) => live.length === 0, 'no forwarder record is live');
       for (const pid of held.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);
       const posted = await held.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'made while it is held']);
       assert.deepEqual([posted.status, posted.value.queued, typeof posted.value.id], [0, 'no-forwarder', 'string']);

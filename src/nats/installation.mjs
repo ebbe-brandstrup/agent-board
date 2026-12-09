@@ -10,6 +10,7 @@ import { installationPermissions } from './permissions.mjs';
 import { provisionBoard } from './provision.mjs';
 import { revokedClaims, signedAccount } from './revocation.mjs';
 import { SUBJECTS } from './subjects.mjs';
+import { dateAt } from '../time-forms.mjs';
 
 const REVOKING = { signingKey: 'text', operatorKey: 'text', system: 'text' };
 
@@ -58,7 +59,7 @@ export async function issue(config, { member, grants, input }, timing) {
  *   where the server cannot be reached; `board-failed` where it does not take the revised account
  */
 export async function revoke(config, { member, input }, timing, { transport = connect, usersOf = (keys) => asInstallation(config, keys.signingKey.trim(), (client) => usersIssuedTo(client, member), timing) } = {}) {
-  const now = new Date(timing.clock.now());
+  const now = dateAt(timing.clock.now());
   const keys = shaped(jsonOf(input), REVOKING, { code: 'bad-credential', what: 'the keys of a revocation' });
   const users = await usersOf(keys);
   await asSystem(config, keys.system, async (nc) => {

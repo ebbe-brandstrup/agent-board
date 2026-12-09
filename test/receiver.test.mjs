@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -186,6 +186,13 @@ test("a receiver with nothing unread keeps its heartbeat while it waits, for the
   assert.ok(beats.every(({ ttl }) => ttl === presence), JSON.stringify(beats));
   const gaps = beats.slice(1).map(({ at }, index) => at - beats[index].at);
   assert.ok(beats.length >= 3 * HEARTBEATS_PER_LEASE && gaps.every((gap) => gap === presence / HEARTBEATS_PER_LEASE), JSON.stringify(beats));
+});
+
+test('a receiver with nothing unread waits out its whole timeout, and no longer, before it ends', async () => {
+  const board = boardHolding([]);
+  const started = board.now();
+  const outcome = await receiveWith(board, { harness: HARNESS_ROWS.codex, timeout: 45_000, effects: { run: async () => ({ status: 0 }) } });
+  assert.deepEqual([outcome.ended, board.now() - started], ['timeout', 45_000]);
 });
 
 test('a receiver given no session is refused before anything is armed', async () => {

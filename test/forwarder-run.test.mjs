@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { setImmediate as otherWorkFirst } from 'node:timers/promises';
 import { runForwarding } from '../src/forwarder/run.mjs';

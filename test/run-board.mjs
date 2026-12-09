@@ -1,9 +1,8 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { commandPath } from './commands.mjs';
-import { WATCHDOG_MS } from './watchdog.mjs';
+import { NO_CASE, settles } from './watchdog.mjs';
 
 /**
  * Runs `board` with `args` in `env`, with `stdin` on its standard input.
@@ -20,11 +19,27 @@ export async function runBoard(args, env, input) {
  * @returns {Promise<{ status: number, stdout: string, stderr: string }>}
  */
 export async function runCommand(name, args, env, { stdin } = {}) {
-  const child = spawn(process.execPath, [commandPath(name), ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  return runProcess(process.execPath, [commandPath(name), ...args], { env, stdin });
+}
+
+/**
+ * Runs `command` with `args` in `env`, with `stdin` on its standard input, to its end. A process a
+ * case runs this way ends by itself, so the case waits for it; one a case runs past the call that
+ * started it is started by `startSupervised` instead.
+ *
+ * @returns {Promise<{ status: number | null, signal: string | null, stdout: string, stderr: string }>}
+ * @throws {Error} where it has not ended within the watchdog; it is then killed
+ */
+export async function runProcess(command, args, { env, stdin }) {
+  const child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const [stdout, stderr] = [collect(child.stdout), collect(child.stderr)];
   child.stdin.end(stdin ?? '');
-  const [status] = await once(child, 'close');
-  return { status, stdout: await stdout, stderr: await stderr };
+  try {
+    const [status, signal] = await settles(NO_CASE, once(child, 'close'), `${command} ${args.join(' ')} ends`);
+    return { status, signal, stdout: await stdout, stderr: await stderr };
+  } finally {
+    child.kill('SIGKILL');
+  }
 }
 
 /** @returns {{ status: number, value: unknown }} the run's exit status and the one JSON value it printed */
@@ -43,59 +58,72 @@ async function collect(stream) {
 }
 
 /**
- * Starts the package's command `name` with `args` under `forwarder-supervisor.mjs`, which ends it
- * when this process closes the lifeline: at `stop()`, and as well when the test's file ends or is
- * killed from outside, so a forwarder, even one a case stopped with SIGSTOP, does not outlive them.
+ * Starts `command` with `args` under `supervisor.mjs`, which ends it when this process closes the
+ * lifeline: at `stop()`, and as well when the test's file ends, crashes or is killed from outside,
+ * so the command, even one a case stopped with SIGSTOP, does not outlive them. Every process a test
+ * runs past the call that started it is started here.
  *
- * @param {string} name
+ * @param {string} command a program on the path, or a path to one
  * @param {string[]} args
- * @param {{ env: object, stdio: [unknown, number, number] }} options standard input, then the output descriptors
- * @returns {Promise<{ pid: number, supervisor: import('node:child_process').ChildProcess, exited: Promise<unknown>, stop: () => Promise<void> }>}
- *   `pid` is the command's own, so a case can stop and resume that process alone
+ * @param {{ env: object, stdio: [unknown, unknown, unknown] }} options the command's environment, and
+ *   its standard input and outputs as `spawn` takes them
+ * @returns {Promise<{ pid: number, supervisor: import('node:child_process').ChildProcess, exited: Promise<unknown>,
+ *   kill: (signal: string) => boolean, stop: () => Promise<void> }>} `pid` is the command's own, and
+ *   `kill` signals the command alone, while its supervisor runs and so while the id is still the
+ *   command's, so a case can stop, resume or end it; `supervisor` carries the
+ *   command's standard streams and ends as the command did, with its exit status or by its signal,
+ *   which `exited` resolves with
+ * @throws {Error} where the command could not be started
  */
-export async function startSupervised(name, args, { env, stdio }) {
-  const supervisor = spawn(process.execPath, [SUPERVISOR, commandPath(name), ...args], { env, stdio: [...stdio, 'pipe'] });
+export async function startSupervised(command, args, { env, stdio }) {
+  const supervisor = spawn(process.execPath, [SUPERVISOR, command, ...args], { env, stdio: [...stdio, 'pipe'] });
   const exited = once(supervisor, 'exit');
-  const [reported] = await Promise.race([once(supervisor.stdio[3], 'data'), exited.then(() => [Buffer.from('')])]);
-  const pid = Number.parseInt(reported.toString(), 10);
-  if (!Number.isInteger(pid)) throw new Error(`the supervisor of ${name} exited before it reported the process it runs`);
+  const ended = () => supervisor.exitCode !== null || supervisor.signalCode !== null;
+  const reported = once(supervisor.stdio[3], 'data').then(String);
+  const pid = Number.parseInt(await settles(NO_CASE, Promise.race([reported, exited.then(() => '')]), `the supervisor of ${command} reports the process it runs`), 10);
+  if (!Number.isInteger(pid)) throw new Error(`the supervisor of ${command} exited before it reported the process it runs`);
+  const kill = (signal) => !ended() && signalled(pid, signal);
   const stop = async () => {
     try {
-      await stopWithin(supervisor, exited, `${name} ${pid}`);
+      await stopped({ kill, ended, exited }, `${command} ${pid}`);
     } finally {
       supervisor.stdio[3].destroy();
     }
   };
-  return { pid, supervisor, exited, stop };
+  return { pid, supervisor, exited, kill, stop };
 }
 
-const SUPERVISOR = fileURLToPath(new URL('./forwarder-supervisor.mjs', import.meta.url));
+const SUPERVISOR = fileURLToPath(new URL('./supervisor.mjs', import.meta.url));
 
-/** How long a process a test asks to stop has to exit before the test says it did not. */
-const STOP_MS = WATCHDOG_MS;
+/** Sends `signal` to process `pid`, where it still runs, as `ChildProcess#kill` does. @returns {boolean} whether it was sent */
+function signalled(pid, signal) {
+  try {
+    return process.kill(pid, signal);
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+}
 
 /**
- * Asks a long-running process a test started, such as a forwarder or a watching recorder, to stop:
- * SIGCONT, so a paused one hears it, then SIGTERM. Resolves once it has exited.
+ * Asks a supervised command to stop: SIGCONT, so a paused one hears it, then SIGTERM. Resolves once
+ * it has exited.
  *
- * @param {import('node:child_process').ChildProcess} child
- * @param {Promise<unknown>} exited the child's `exit`, listened for since it was started
- * @param {string} what the process, as a failure names it
- * @throws {Error} where it has not exited `STOP_MS` after SIGTERM; it is then killed first, so the
- *   test fails saying so, and its file ends, rather than the teardown waiting on it for ever
+ * @throws {Error} where it has not exited within the watchdog; it is then killed first, so the test
+ *   fails saying so, and its file ends, rather than the teardown waiting on it for ever
  */
-export async function stopWithin(child, exited, what) {
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill('SIGCONT');
-    child.kill('SIGTERM');
+async function stopped({ kill, ended, exited }, what) {
+  if (!ended()) {
+    kill('SIGCONT');
+    kill('SIGTERM');
   }
-  const waiting = new AbortController();
-  const inTime = await Promise.race([exited.then(() => true), sleep(STOP_MS, false, { signal: waiting.signal }).catch(() => true)]);
-  waiting.abort();
-  if (inTime) return;
-  child.kill('SIGKILL');
-  await exited;
-  throw new Error(`${what} did not exit within ${STOP_MS} ms of SIGTERM, so it was killed`);
+  try {
+    await settles(NO_CASE, exited, `${what} exits on SIGTERM`);
+  } catch (error) {
+    kill('SIGKILL');
+    await exited;
+    throw error;
+  }
 }
 
 /**

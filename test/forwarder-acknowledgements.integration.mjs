@@ -1,4 +1,4 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,7 +13,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { eventually, newLocalBoard } from './local/board-factory.mjs';
+import { newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { scratchFolders } from './scratch.mjs';
 import { systemTiming } from './clock.mjs';
@@ -23,6 +23,8 @@ const newScratch = scratchFolders('board-backlog-');
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
 const { DatabaseSync } = await loadSqlite();
+/** The instant the backlog's posts are stamped with, taken from no clock. */
+const AT = '2026-12-08T10:00:00.000Z';
 
 describe("a member's acknowledgement, a request in its outbox like any other", () => {
   let board;
@@ -116,7 +118,7 @@ async function boardWithBacklog(count) {
   await writeInBoard(folder.root, path.join(folder.grants, 'members.json'), JSON.stringify(GRANTS), systemTiming.clock.now);
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
-  const at = new Date(systemClock.now()).toISOString();
+  const at = AT;
   for (const id of ids) {
     await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
   }

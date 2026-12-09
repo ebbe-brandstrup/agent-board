@@ -1,4 +1,4 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
 import { MEMBERS, freshBoardForEachTest } from './members.mjs';
 

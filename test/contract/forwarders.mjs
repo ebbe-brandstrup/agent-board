@@ -1,7 +1,6 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
 import { GRANTS, MEMBERS } from './members.mjs';
-import { eventually } from '../local/board-factory.mjs';
 
 const { builder, critic } = MEMBERS;
 /** A forwarder lease short enough to lapse while a case's forwarder is stopped; a case with it accepts a post answered `queued` as well. */

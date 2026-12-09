@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { whileBusy } from '../src/busy.mjs';
 import { boundedClock, virtualClock } from './clock.mjs';

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { framedIds, RENEWAL_NOTE, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';

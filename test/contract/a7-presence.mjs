@@ -1,7 +1,7 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
-import { eventually } from '../local/board-factory.mjs';
 import { MEMBERS, freshBoardForEachTest } from './members.mjs';
+import { msOfTime } from '../../src/time-forms.mjs';
 
 const { builder, critic } = MEMBERS;
 /** A time to live that outlasts any case, and one that has lapsed by the time it is asked of. */
@@ -18,7 +18,7 @@ export function a7Presence(newBoard) {
       const beat = await board().run(['heartbeat', '--as', critic, '--ttl', String(LONG_TTL_MS)]);
       assert.equal(beat.status, 0);
       assert.equal(beat.value.present, true);
-      assert.ok(!Number.isNaN(Date.parse(beat.value.until)), beat.value.until);
+      assert.ok(!Number.isNaN(msOfTime(beat.value.until)), beat.value.until);
       assert.deepEqual((await board().run(['present', critic])).value, { present: true });
       await board().run(['heartbeat', '--as', critic, '--ttl', String(LAPSED_TTL_MS)]);
       await eventually(signal, () => presentOf(board), (present) => present === false, 'the member is no longer present');

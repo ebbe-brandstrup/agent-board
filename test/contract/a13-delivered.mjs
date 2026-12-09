@@ -1,9 +1,10 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardId } from '../../src/ids.mjs';
 import { MEMBERS, freshBoardForEachTest } from './members.mjs';
 import { answerWithoutId } from './show.mjs';
 import { systemClock } from '../../src/system-clock.mjs';
+import { msOfTime } from '../../src/time-forms.mjs';
 
 const { orchestrator, builder, critic, outsider } = MEMBERS;
 
@@ -21,7 +22,7 @@ export function a13Delivered(newBoard) {
       assert.equal(value.thread, value.id);
       const facts = await factsOf(value.id, critic);
       assert.deepEqual(Object.keys(facts), ['delivered']);
-      assert.ok(!Number.isNaN(Date.parse(facts.delivered)));
+      assert.ok(!Number.isNaN(msOfTime(facts.delivered)));
     });
 
     test('a post made while the board holds its delivery back returns its id and thread once delivered', async () => {

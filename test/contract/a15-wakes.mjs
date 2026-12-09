@@ -1,11 +1,9 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
 import { RENEWAL_NOTE } from '../../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../../src/receiver/harness-rows.mjs';
-import { DEFAULT_LEASES } from '../../src/timing.mjs';
-import { eventually } from '../local/board-factory.mjs';
 import { MEMBERS } from './members.mjs';
-import { CASE_MS, sessionsForEachTest } from './sessions.mjs';
+import { sessionsForEachTest } from './sessions.mjs';
 
 const { builder, critic } = MEMBERS;
 const framedIn = (text) => [...text.matchAll(/^Message (\w+) on thread /gm)].map(([, id]) => id);
@@ -33,7 +31,7 @@ export function a15Wakes(newBoard) {
     const post = async (text) => (await board().run(['post', '--from', builder, '--to', critic, text])).value;
     const readOf = (id) => eventually(signal(), async () => (await board().run(['facts', id, '--as', critic])).value, ({ read }) => read !== undefined);
 
-    test("a receiver at its row's longest wait renews itself with a note that needs no action, and the receiver that note arms hands over a message posted afterwards", { timeout: CASE_MS }, async () => {
+    test("a receiver at its row's longest wait renews itself with a note that needs no action, and the receiver that note arms hands over a message posted afterwards", async () => {
       const session = sessions().claude(critic, { clockAhead: { after: LONGEST_WAIT_REACHED_AFTER_MS, by: HARNESS_ROWS.claude.longestWait } });
       const renewal = await session.event('receiver-ended');
       assert.deepEqual([renewal.status, renewal.value.ended, renewal.value.handedOver, renewal.stderr], [2, 'renewed', [], RENEWAL_NOTE]);
@@ -44,14 +42,15 @@ export function a15Wakes(newBoard) {
       await readOf(posted.id);
     });
 
-    test("a timeout before the row's longest wait ends the receiver quietly, so the session is not woken", { timeout: CASE_MS }, async () => {
+    test("a timeout before the row's longest wait ends the receiver quietly, so the session is not woken", async () => {
       const session = sessions().claude(critic, { receiveArgs: ['--timeout', '1000'] });
       const ended = await session.event('receiver-ended');
       assert.deepEqual([ended.status, ended.value.ended, ended.stderr], [0, 'timeout', '']);
+      assert.equal((await session.event('receiver-handled')).woke, false);
       assert.deepEqual((await session.events()).filter(({ event }) => event === 'prompt'), []);
     });
 
-    test(`a backlog of ${BACKLOG} messages reaches the session ${PER_WAKE} to a wake, each wake within the row's bound and saying how many more wait`, { timeout: 2 * CASE_MS }, async () => {
+    test(`a backlog of ${BACKLOG} messages reaches the session ${PER_WAKE} to a wake, each wake within the row's bound and saying how many more wait`, async () => {
       const posted = [];
       for (let n = 0; n < BACKLOG; n += 1) posted.push(await post(BACKLOG_TEXT));
       const session = sessions().claude(critic);
@@ -65,7 +64,7 @@ export function a15Wakes(newBoard) {
       assert.deepEqual(ended.map(({ stderr }) => waitingIn(stderr)), ['14', '10', '6', '2', undefined]);
     });
 
-    test('a member whose receiver no longer runs stops being present', { timeout: DEFAULT_LEASES.presence + CASE_MS }, async () => {
+    test('a member whose receiver no longer runs stops being present', async () => {
       const receiver = sessions().receiver(critic, 'codex', ['--session', 's', '--timeout', '1000']);
       await eventually(signal(), () => board().run(['present', critic]), ({ value }) => value.present === true);
       assert.equal((await receiver.ended).value.ended, 'timeout');
@@ -77,28 +76,28 @@ export function a15Wakes(newBoard) {
     const { board, sessions, signal } = sessionsForEachTest({ beforeEach, afterEach }, () => newBoard({ wakeInterval: FLOOD_INTERVAL_MS }));
     const post = async (text) => (await board().run(['post', '--from', builder, '--to', critic, text])).value;
 
-    test('messages posted just after a wake reach the session together in the next one, an interval later', { timeout: CASE_MS }, async () => {
+    test('messages posted just after a wake reach the session together in the next one, an interval later', async () => {
       const receiver = sessions().receiver(critic, 'codex', ['--session', 'flooded']);
       const first = await post('the first');
       await eventually(signal(), sessions().codexCalls, (calls) => calls.length === 1);
       const flood = await Promise.all(Array.from({ length: 10 }, (_, n) => post(`flood ${n}`)));
       const calls = await eventually(signal(), sessions().codexCalls, (list) => list.length === 2);
-      receiver.kill('SIGTERM');
+      await receiver.kill('SIGTERM');
       await receiver.ended;
       assert.deepEqual(calls.map(({ argv }) => framedIn(argv.at(-1)).sort()), [[first.id], flood.map(({ id }) => id).sort()]);
       assert.equal((await sessions().codexCalls()).length, 2);
     });
 
-    test("a receiver started just after another woke the session waits out the interval since that wake before it wakes it again", { timeout: CASE_MS }, async () => {
+    test("a receiver started just after another woke the session waits out the interval since that wake before it wakes it again", async () => {
       const earlier = sessions().receiver(critic, 'codex', ['--session', 'handed-on']);
       await post('to the earlier receiver');
       await eventually(signal(), sessions().codexCalls, (calls) => calls.length === 1);
-      earlier.kill('SIGTERM');
+      await earlier.kill('SIGTERM');
       await earlier.ended;
       const later = sessions().receiver(critic, 'codex', ['--session', 'handed-on']);
       await post('to the later receiver');
       const calls = await eventually(signal(), sessions().codexCalls, (list) => list.length === 2);
-      later.kill('SIGTERM');
+      await later.kill('SIGTERM');
       await later.ended;
       assert.ok(calls[1].at - calls[0].at >= FLOOD_INTERVAL_MS - COMMAND_START_SPREAD_MS, `${calls[1].at - calls[0].at} ms between the wakes`);
     });

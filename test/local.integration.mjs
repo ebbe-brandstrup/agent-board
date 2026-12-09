@@ -1,4 +1,4 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -15,7 +15,7 @@ import { grantsFaults } from './contract/grants-faults.mjs';
 import { a10Recorder } from './contract/a10-recorder.mjs';
 import { a11Thread } from './contract/a11-thread.mjs';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { eventually, newLocalBoard } from './local/board-factory.mjs';
+import { newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';

@@ -1,7 +1,7 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { eventually, newLocalBoard } from './local/board-factory.mjs';
+import { newLocalBoard } from './local/board-factory.mjs';
 import { readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { wakeRecordContract } from './contract/wake-records.mjs';

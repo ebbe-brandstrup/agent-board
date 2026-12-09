@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { grantsFrom, grantsFromTables, mayPost, mayPostAny, mayRead, mayShow, refuseUnlessDefined, requesters, userOf } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';

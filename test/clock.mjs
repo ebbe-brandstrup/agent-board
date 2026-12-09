@@ -1,6 +1,9 @@
-import { setImmediate as otherWorkFirst } from 'node:timers/promises';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { msOfTime, timeText } from '../src/time-forms.mjs';
+
+/** Lets the work already queued on the event loop run; it waits no length of time. */
+const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * A clock a case moves itself. `sleep(ms)` lets the work already queued run, then moves the time on
@@ -13,7 +16,7 @@ import { systemClock } from '../src/system-clock.mjs';
  * @returns {import('../src/system-clock.mjs').Clock & { advance: (ms: number) => void, slept: number[] }}
  *   `slept` holds the length of each sleep, in order
  */
-export function virtualClock(start = Date.parse('2026-12-08T10:00:00.000Z'), { until = Infinity } = {}) {
+export function virtualClock(start = msOfTime('2026-12-08T10:00:00.000Z'), { until = Infinity } = {}) {
   let time = start;
   const slept = [];
   return {
@@ -22,7 +25,7 @@ export function virtualClock(start = Date.parse('2026-12-08T10:00:00.000Z'), { u
     advance: (ms) => { time += ms; },
     sleep: async (ms, { signal } = {}) => {
       signal?.throwIfAborted();
-      if (time + ms > until) throw new Error(`the clock was slept past ${new Date(until).toISOString()}: a wait that never ends`);
+      if (time + ms > until) throw new Error(`the clock was slept past ${timeText(until)}: a wait that never ends`);
       slept.push(ms);
       await otherWorkFirst();
       signal?.throwIfAborted();
@@ -38,7 +41,7 @@ export function virtualClock(start = Date.parse('2026-12-08T10:00:00.000Z'), { u
  * @param {number} [limit] milliseconds, ten virtual minutes by default
  * @param {number} [start]
  */
-export function boundedClock(limit = 600_000, start = Date.parse('2026-12-08T10:00:00.000Z')) {
+export function boundedClock(limit = 600_000, start = msOfTime('2026-12-08T10:00:00.000Z')) {
   return virtualClock(start, { until: start + limit });
 }
 

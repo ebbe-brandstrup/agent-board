@@ -1,5 +1,5 @@
 import { virtualClock } from './clock.mjs';
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { BoardId } from '../src/ids.mjs';

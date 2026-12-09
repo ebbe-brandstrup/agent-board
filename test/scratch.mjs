@@ -1,7 +1,7 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { after } from 'node:test';
+import { after } from './watchdog.mjs';
 
 /**
  * Makes temporary folders for one test file, each named from `prefix` under the system's temporary

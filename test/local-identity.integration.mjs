@@ -1,12 +1,10 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { access, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { eventually, newLocalBoard } from './local/board-factory.mjs';
+import { newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { forwarderRecord, readForwarderRecords, serialiseForwarderRecord } from '../src/local/forwarder-record.mjs';
 import { temporaryNameFor } from '../src/local/files.mjs';
@@ -16,12 +14,11 @@ import { heartbeatFor, serialiseHeartbeat } from '../src/local/heartbeat.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { commandPath } from './commands.mjs';
+import { runCommand } from './run-board.mjs';
 import { systemTiming } from './clock.mjs';
 import { DEFAULT_LEASES } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
-const RECEIVE = commandPath('board-receive');
 
 /** Instants a fixture takes from, so none of them is read from a clock: one long past, whatever the board's time, and one far ahead of it. */
 const LONG_AGO_MS = 1_000;
@@ -29,10 +26,7 @@ const FAR_AHEAD_MS = 4_102_444_800_000;
 
 /** Runs `board-receive` with nothing on standard input, as a receiver started by hand runs. */
 async function runReceiver(env, args) {
-  const child = spawn(process.execPath, [RECEIVE, ...args], { env, stdio: ['ignore', 'pipe', 'ignore'] });
-  let stdout = '';
-  child.stdout.on('data', (chunk) => { stdout += chunk; });
-  const [status] = await once(child, 'close');
+  const { status, stdout } = await runCommand('board-receive', args, env);
   return { status, value: JSON.parse(stdout) };
 }
 
@@ -131,7 +125,7 @@ describe('the local board, whose records carry the identities they were given', 
     await files.recordRefusal(critic, earlier, new BoardRefusal('bad-grants', 'an earlier attempt'));
     const release = await board.holdDelivery();
     const reading = board.run(['read', value.id, '--as', MEMBERS.critic]);
-    await eventually(signal, async () => (await files.outboxFiles(critic)).length, (count) => count === 2, "the new read request is in the critic's outbox beside the earlier one");
+    await eventually(signal, () => files.outboxFiles(critic), (names) => names.some((name) => name !== requestFileName(earlier)), "the new attempt's read request is in the critic's outbox");
     await release();
     assert.deepEqual(await reading, { status: 0, value: { read: value.id } });
   });

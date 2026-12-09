@@ -1,13 +1,13 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { commandPath } from './commands.mjs';
-import { runBoard, valueOf } from './run-board.mjs';
+import { runBoard, startSupervised, valueOf } from './run-board.mjs';
+import { eventually, NO_CASE, settles } from './watchdog.mjs';
 import { startNatsServer } from './nats/server.mjs';
 import { startForwarder } from './nats/board-factory.mjs';
 
@@ -38,19 +38,21 @@ async function installation(t, options) {
 
 /** Runs `board keep` with `credential` on its standard input, and resolves once it names its socket; `stop` ends it as a session's end would, so it removes its folder. */
 async function keeper(env, credential) {
-  const child = spawn(process.execPath, [commandPath('board'), 'keep'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-  child.stdin.end(credential);
+  const started = await startSupervised(process.execPath, [commandPath('board'), 'keep'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const { supervisor } = started;
+  supervisor.stdin.end(credential);
   let output = '';
-  child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => { output += chunk; });
-  const closed = once(child, 'close');
-  while (!output.includes('\n') && child.exitCode === null) await Promise.race([once(child.stdout, 'data'), closed]);
+  supervisor.stdout.setEncoding('utf8');
+  supervisor.stdout.on('data', (chunk) => { output += chunk; });
+  const closed = once(supervisor, 'close');
+  const ended = () => supervisor.exitCode !== null || supervisor.signalCode !== null;
+  await eventually(NO_CASE, () => output, (written) => written.includes('\n') || ended(), 'the keeper names its socket, or exits');
   const first = JSON.parse(output.split('\n')[0]);
   return {
     first,
     stop: async () => {
-      child.kill('SIGTERM');
-      const [status] = await closed;
+      started.kill('SIGTERM');
+      const [status] = await settles(NO_CASE, closed, `the keeper ${started.pid} exits on SIGTERM`);
       return { status, last: JSON.parse(output.trimEnd().split('\n').at(-1)) };
     },
   };

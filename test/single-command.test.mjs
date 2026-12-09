@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { Answer, runSingleCommand } from '../src/command.mjs';
 import { subcommand } from '../src/subcommands.mjs';

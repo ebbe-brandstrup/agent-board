@@ -1,15 +1,14 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { encodeAccount, encodeOperator, encodeUser, fmtCreds } from '@nats-io/jwt';
 import { connect } from '@nats-io/transport-node';
 import { credsAuthenticator } from '@nats-io/nats-core';
 import { createAccount, createOperator, createUser } from '@nats-io/nkeys';
 import { MAX_CONTROL_LINE_BYTES, MAX_PAYLOAD_BYTES } from '../../src/nats/layout.mjs';
 import { provisionBoard } from '../../src/nats/provision.mjs';
+import { startSupervised } from '../run-board.mjs';
+import { eventually, NO_CASE, settles } from '../watchdog.mjs';
 
 const UNLIMITED = { conn: -1, subs: -1, data: -1, payload: -1, imports: -1, exports: -1, wildcards: true, leaf: -1, mem_storage: -1, disk_storage: -1, streams: -1, consumer: -1 };
 const seedOf = (key) => new TextDecoder().decode(key.getSeed());
@@ -45,7 +44,7 @@ export async function startNatsServer({ provisioned = true } = {}) {
     `resolver: { type: full, dir: ${JSON.stringify(path.join(folder, 'accounts'))} }`,
     `resolver_preload: { ${system.getPublicKey()}: ${JSON.stringify(systemJwt)}, ${account.getPublicKey()}: ${JSON.stringify(accountJwt)} }`,
   ].join('\n'));
-  let { server, exited } = await launched(folder);
+  let server = await launched(folder);
   const url = server.url;
   const running = {
     url,
@@ -55,21 +54,21 @@ export async function startNatsServer({ provisioned = true } = {}) {
     system: await credentialOf('system', system, system),
     admin: await credentialOf('admin', account, signer),
     get pid() {
-      return server.process.pid;
+      return server.started.pid;
     },
     pause: async () => {
-      server.process.kill('SIGSTOP');
-      return async () => { server.process.kill('SIGCONT'); };
+      server.started.kill('SIGSTOP');
+      return async () => { server.started.kill('SIGCONT'); };
     },
     restart: async () => {
-      await killed(server.process, exited);
+      await killed(server.started);
       const port = new URL(url).port;
       const conf = path.join(folder, 'server.conf');
       await writeFile(conf, (await readFile(conf, 'utf8')).replace(/^listen: .*$/m, `listen: 127.0.0.1:${port}`));
-      ({ server, exited } = await launched(folder));
+      server = await launched(folder);
     },
     stop: async () => {
-      await killed(server.process, exited);
+      await killed(server.started);
       await rm(folder, { recursive: true, force: true });
     },
   };
@@ -84,20 +83,17 @@ export async function startNatsServer({ provisioned = true } = {}) {
 }
 
 async function launched(folder) {
-  const child = spawn('nats-server', ['-c', path.join(folder, 'server.conf'), '--ports_file_dir', folder], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const started = await startSupervised('nats-server', ['-c', path.join(folder, 'server.conf'), '--ports_file_dir', folder], { env: process.env, stdio: ['ignore', 'ignore', 'pipe'] });
   let log = '';
-  child.stderr.on('data', (chunk) => { log = (log + chunk).slice(-4000); });
-  const exited = once(child, 'exit');
-  const ports = await portsOf(folder, child, () => log);
-  return { server: { process: child, url: ports.nats[0] }, exited };
+  started.supervisor.stderr.on('data', (chunk) => { log = (log + chunk).slice(-4000); });
+  const ports = await portsOf(folder, started, () => log);
+  return { started, url: ports.nats[0] };
 }
 
-async function killed(child, exited) {
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill('SIGCONT');
-    child.kill('SIGKILL');
-    await exited;
-  }
+/** Kills the server, even a paused one, and resolves once it has exited. */
+async function killed(started) {
+  started.kill('SIGKILL');
+  await settles(NO_CASE, started.exited, `nats-server ${started.pid} exits on SIGKILL`);
 }
 
 /** A credential of a user of `account` with no limits on what it may do, signed by `signer`. */
@@ -116,15 +112,19 @@ async function provisionedAs(url, credential) {
   }
 }
 
-async function portsOf(folder, server, log) {
-  const file = path.join(folder, `nats-server_${server.pid}.ports`);
-  for (;;) {
-    if (server.exitCode !== null) throw new Error(`nats-server exited before it listened: ${log()}`);
-    const text = await readFile(file, 'utf8').catch(() => undefined);
-    if (text !== undefined) {
-      const ports = JSON.parse(text);
-      if (ports.nats?.length > 0) return ports;
-    }
-    await sleep(20);
+async function portsOf(folder, started, log) {
+  const file = path.join(folder, `nats-server_${started.pid}.ports`);
+  const ended = () => started.supervisor.exitCode !== null || started.supervisor.signalCode !== null;
+  const ports = await eventually(NO_CASE, () => portsIn(file), (written) => written.nats?.length > 0 || ended(), 'nats-server writes the ports it listens on, or exits');
+  if (!(ports.nats?.length > 0)) throw new Error(`nats-server exited before it listened: ${log()}`);
+  return ports;
+}
+
+/** @returns {Promise<{ nats?: string[] }>} the ports the server wrote it listens on; none while it has written no whole file */
+async function portsIn(file) {
+  try {
+    return JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return {};
   }
 }

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { nextStep, submitPost, submitRead, wroteNothing } from '../src/forwarder/submission.mjs';
 import { ASKS } from '../src/forwarder/requests.mjs';

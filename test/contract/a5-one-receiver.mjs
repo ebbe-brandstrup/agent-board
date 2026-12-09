@@ -1,8 +1,7 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
-import { eventually } from '../local/board-factory.mjs';
 import { MEMBERS } from './members.mjs';
-import { CASE_MS, isRunning, sessionsForEachTest } from './sessions.mjs';
+import { isRunning, sessionsForEachTest } from './sessions.mjs';
 
 const { builder, critic, orchestrator } = MEMBERS;
 
@@ -15,7 +14,7 @@ export function a5OneReceiver(newBoard) {
     const retiredByANewer = (ended) => ended.status === 0 && ended.value.ended === 'newer-receiver' && ended.value.handedOver.length === 0;
     const gone = (pid) => eventually(signal(), async () => isRunning(pid), (running) => !running);
 
-    test('three arms in a row leave one live receiver, the newest, which alone hands the next message over', { timeout: CASE_MS }, async () => {
+    test('three arms in a row leave one live receiver, the newest, which alone hands the next message over', async () => {
       const first = sessions().claude(critic);
       await eventually(signal(), presentNow, (present) => present);
       const second = sessions().claude(critic);
@@ -28,7 +27,7 @@ export function a5OneReceiver(newBoard) {
       for (const earlier of [first, second]) assert.equal((await earlier.events()).filter(({ event }) => event === 'receiver-ended').length, 1);
     });
 
-    test('of two receivers armed at once, one retires and the other alone hands the message over', { timeout: CASE_MS }, async () => {
+    test('of two receivers armed at once, one retires and the other alone hands the message over', async () => {
       const pair = [sessions().claude(critic), sessions().claude(critic)];
       const retired = await eventually(signal(), () => Promise.all(pair.map((session) => session.events())), (both) => both.some((events) => events.some(({ event }) => event === 'receiver-ended')));
       const loser = retired.findIndex((events) => events.some(({ event }) => event === 'receiver-ended'));
@@ -38,7 +37,7 @@ export function a5OneReceiver(newBoard) {
       assert.deepEqual([winner.status, winner.value.handedOver], [2, [posted.id]]);
     });
 
-    test('a receiver stopped after it armed, resuming once a newer one is armed, hands nothing over, and the newer one hands over what waits', { timeout: CASE_MS }, async () => {
+    test('a receiver stopped after it armed, resuming once a newer one is armed, hands nothing over, and the newer one hands over what waits', async () => {
       const stale = sessions().claude(critic);
       const { pid } = await stale.event('receiver-started');
       await eventually(signal(), presentNow, (present) => present);
@@ -56,7 +55,7 @@ export function a5OneReceiver(newBoard) {
       }
     });
 
-    test('a receiver stopped before it armed, resuming after its session died, does not arm, so the live session keeps its receiver', { timeout: CASE_MS }, async () => {
+    test('a receiver stopped before it armed, resuming after its session died, does not arm, so the live session keeps its receiver', async () => {
       const dead = sessions().claude(critic, { stoppedBeforeStart: true });
       const { pid } = await dead.event('receiver-started');
       await dead.crash();
@@ -69,7 +68,7 @@ export function a5OneReceiver(newBoard) {
       assert.deepEqual([handedOver.status, handedOver.value.handedOver], [2, [posted.id]]);
     });
 
-    test("a session's end retires its own receiver, which hands nothing over and leaves the message unread", { timeout: CASE_MS }, async () => {
+    test("a session's end retires its own receiver, which hands nothing over and leaves the message unread", async () => {
       const session = sessions().claude(critic);
       const { pid } = await session.event('receiver-started');
       await eventually(signal(), presentNow, (present) => present);
@@ -79,7 +78,7 @@ export function a5OneReceiver(newBoard) {
       assert.deepEqual(await sessions().nextHandedOver(critic), [posted.id]);
     });
 
-    test('a receiver whose session dies while it waits ends by itself, handing nothing over', { timeout: CASE_MS }, async () => {
+    test('a receiver whose session dies while it waits ends by itself, handing nothing over', async () => {
       const session = sessions().claude(critic);
       const { pid } = await session.event('receiver-started');
       await eventually(signal(), presentNow, (present) => present);
@@ -89,19 +88,19 @@ export function a5OneReceiver(newBoard) {
       assert.deepEqual(await sessions().nextHandedOver(critic), [posted.id]);
     });
 
-    test('a message a displaced receiver is still handing over is handed over again by the newer one, and is read once', { timeout: CASE_MS }, async () => {
+    test('a message a displaced receiver is still handing over is handed over again by the newer one, and is read once', async () => {
       const displaced = sessions().receiver(critic, 'codex', ['--session', 'old'], { STAND_IN_CODEX_HANG: '1' });
       const posted = await post('at least once');
       await eventually(signal(), sessions().codexCalls, (calls) => calls.length === 1);
       const newer = sessions().claude(critic);
       assert.deepEqual((await newer.event('receiver-ended', 0)).value.handedOver, [posted.id]);
-      displaced.kill('SIGKILL');
+      await displaced.kill('SIGKILL');
       const facts = await eventually(signal(), async () => (await board().run(['facts', posted.id, '--as', critic])).value, ({ read }) => read !== undefined);
       assert.deepEqual(Object.keys(facts), ['delivered', 'read']);
       assert.deepEqual(await sessions().nextHandedOver(critic), []);
     });
 
-    test('a receiver armed for a member with no inbox yet waits, and exits 0 at its timeout', { timeout: CASE_MS }, async () => {
+    test('a receiver armed for a member with no inbox yet waits, and exits 0 at its timeout', async () => {
       const receiver = sessions().receiver(orchestrator, 'codex', ['--session', 'starting', '--timeout', '1500']);
       assert.deepEqual(await receiver.ended, { status: 0, value: { read: [], queued: [], refused: [], handedOver: [], failed: [], ended: 'timeout' }, stderr: '' });
     });

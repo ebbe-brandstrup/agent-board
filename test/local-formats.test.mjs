@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { heartbeatFor, isPresent, parseHeartbeat, serialiseHeartbeat } from '../src/local/heartbeat.mjs';
 import { forwarderRecord, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../src/local/forwarder-record.mjs';

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, handOverCommand, harnessRow, promptOf, sessionOf, startsRun } from '../src/receiver/harness-rows.mjs';

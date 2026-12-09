@@ -8,6 +8,7 @@ import { BoardRefusal } from '../refusal.mjs';
 import { askKeeper } from './keeper.mjs';
 import { BUCKETS, bucketOptions, MARKER_TTL, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
+import { dateAt } from '../time-forms.mjs';
 
 /**
  * How long a request to the server waits for its answer before it is asked again. This paces the
@@ -481,7 +482,7 @@ function stored(message) {
   return Object.freeze({
     subject: message.subject,
     seq: Number(tokens[at]),
-    time: new Date(Number(BigInt(tokens[at + 2]) / 1_000_000n)),
+    time: dateAt(Number(BigInt(tokens[at + 2]) / 1_000_000n)),
     headers: message.headers,
     data: message.data,
     string: () => message.string(),

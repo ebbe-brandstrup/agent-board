@@ -1,9 +1,9 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { MEMBERS } from '../contract/members.mjs';
-import { CASE_MS, sessionsForEachTest } from '../contract/sessions.mjs';
-import { eventually, newLocalBoard } from './board-factory.mjs';
+import { sessionsForEachTest } from '../contract/sessions.mjs';
+import { newLocalBoard } from './board-factory.mjs';
 import { boardFiles } from './board-files.mjs';
 import { BoardId } from '../../src/ids.mjs';
 import { boardFolder } from '../../src/local/board-folder.mjs';
@@ -13,9 +13,9 @@ import { MemberId } from '../../src/member-id.mjs';
 import { HEARTBEATS_PER_LEASE } from '../../src/receiver/receiver.mjs';
 import { DEFAULT_LEASES } from '../../src/timing.mjs';
 import { systemClock } from '../../src/system-clock.mjs';
+import { msOfTime } from '../../src/time-forms.mjs';
 
 const { builder, critic } = MEMBERS;
-const WAKE_CASE_MS = 3 * CASE_MS;
 
 /** Texts whose frames a harness's rewrite changes: line ends to rewrite and tags to drop. */
 const textNumbered = (n) => `message ${n}\nits <status>green</status> second line\nand a third`;
@@ -57,7 +57,7 @@ export function wakeOncePerMessage(names) {
     for (const name of names) {
       const condition = CONDITIONS[name];
       for (const count of [1, 2, 3]) {
-        test(`${count} unread, with ${name}`, { timeout: WAKE_CASE_MS }, async () => {
+        test(`${count} unread, with ${name}`, async () => {
           const posted = await postNumbered(count);
           await condition.board?.({ board: board(), signal: signal() });
           const session = sessions().claude(critic, { rewrite: condition.rewrite });
@@ -84,7 +84,7 @@ export function wakeOncePerRun(name) {
   describe('a session taken up again under its id in a new process is a new run of it, handed once more each message it never read', () => {
     const { board, sessions, signal } = sessionsForEachTest({ beforeEach, afterEach }, newLocalBoard);
     const { postNumbered, aReceiverWaitsAWholeInterval, wakesBy } = wakeWatch(board, signal);
-    test(`2 unread, with ${name}`, { timeout: WAKE_CASE_MS }, async () => {
+    test(`2 unread, with ${name}`, async () => {
       const posted = await postNumbered(2);
       await CONDITIONS[name].board({ board: board(), signal: signal() });
       const first = sessions().claude(critic, { id: 'taken-up-again' });
@@ -107,7 +107,7 @@ export function wakeOncePerRun(name) {
 function wakeWatch(board, signal) {
   const heartbeatUntil = async () => {
     const text = await readFile(boardFolder(board().folder).heartbeat(MemberId.parse(critic)), 'utf8').catch(() => undefined);
-    return text === undefined ? 0 : Date.parse(JSON.parse(text).until);
+    return text === undefined ? undefined : msOfTime(JSON.parse(text).until);
   };
   return {
     postNumbered: async (count) => {
@@ -116,13 +116,16 @@ function wakeWatch(board, signal) {
       return posted;
     },
     /**
-     * Waits until the member's receiver has waited a whole heartbeat interval from now: a waiting
-     * receiver renews the member's heartbeat every presence lease over `HEARTBEATS_PER_LEASE`, and a receiver that
-     * handed a message back would wake the session many times within it.
+     * Waits until the member's receiver has waited a whole heartbeat interval since the call, as the
+     * board's own times show it: a waiting receiver renews the member's heartbeat once an interval, a
+     * presence lease over `HEARTBEATS_PER_LEASE`, each renewal lasting from the time it was written, so a
+     * heartbeat lasting two intervals beyond the one there at the call was written at least an interval
+     * after the call. A receiver that handed a message back would wake the session many times within it.
      */
-    aReceiverWaitsAWholeInterval: () => {
-      const from = Date.now();
-      return eventually(signal(), heartbeatUntil, (until) => until - from >= DEFAULT_LEASES.presence * (1 + 1 / HEARTBEATS_PER_LEASE) - 1000);
+    aReceiverWaitsAWholeInterval: async () => {
+      const interval = DEFAULT_LEASES.presence / HEARTBEATS_PER_LEASE;
+      const atTheCall = await eventually(signal(), heartbeatUntil, (until) => until !== undefined, "the member's heartbeat is written");
+      await eventually(signal(), heartbeatUntil, (until) => until >= atTheCall + 2 * interval, "the member's heartbeat is renewed a whole interval after the call");
     },
     wakesBy: (events, id) => events.filter(({ event, prompt }) => event === 'prompt' && prompt.includes(`Message ${id} `)),
   };
@@ -130,8 +133,8 @@ function wakeWatch(board, signal) {
 
 /** Gives a session a prompt typed by hand, then compacts its conversation, as a live session may. */
 async function typedAndCompacted(session) {
-  session.type();
+  await session.type();
   await session.event('typed');
-  session.compact();
+  await session.compact();
   await session.event('compacted');
 }

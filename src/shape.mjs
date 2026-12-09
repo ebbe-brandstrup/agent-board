@@ -1,4 +1,5 @@
 import { BoardRefusal } from './refusal.mjs';
+import { msOfTime, timeText } from './time-forms.mjs';
 
 /** The field types a shape names, each with what it accepts and how a refusal describes it. */
 const TYPES = {
@@ -81,7 +82,7 @@ function refuserFor({ code, what }) {
 }
 
 function isTime(value) {
-  return typeof value === 'string' && TIME.test(value) && new Date(value).toISOString() === value;
+  return typeof value === 'string' && TIME.test(value) && timeText(msOfTime(value)) === value;
 }
 
 function isJsonObject(value) {

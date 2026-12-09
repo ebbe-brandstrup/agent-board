@@ -1,23 +1,15 @@
-import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { eventually } from '../local/board-factory.mjs';
+import { eventually, NO_CASE, settles } from '../watchdog.mjs';
+import { startSupervised } from '../run-board.mjs';
 import { GRANTS } from './members.mjs';
 import { commandPath } from '../commands.mjs';
-import { WATCHDOG_MS } from '../watchdog.mjs';
 
 const RECEIVE = commandPath('board-receive');
 const READ = commandPath('board-read');
 const HARNESS = fileURLToPath(new URL('../harness/', import.meta.url));
-
-/**
- * The most a receiver contract case takes: the suite's one watchdog. Each case waits on its test's
- * signal alone, so a case that never reaches its outcome fails by this timeout, naming what it
- * waited for.
- */
-export const CASE_MS = WATCHDOG_MS;
 
 /** How long `nextHandedOver` waits before it takes the member to have nothing unread. */
 export const NOTHING_UNREAD_AFTER_MS = 3000;
@@ -45,9 +37,9 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
  *   session is a new one unless `id` names the session it takes up, and starts with `source`
  *   (`startup` by default). Its `type()` gives it a prompt typed by hand, holding no message, and its
  *   `compact()` compacts its conversation in the same process.
- * - `receiver(member, harness, extra?, env?, input?)` runs `board-receive` as a child of the case's
- *   own process, with `input` on its standard input, resolving `ended` to its
- *   `{ status, value, stderr }`.
+ * - `receiver(member, harness, extra?, env?, input?)` runs `board-receive` as a process the case
+ *   started, with `input` on its standard input, resolving `ended` to its `{ status, value, stderr }`;
+ *   its `kill(signal)` signals it.
  * - `codexCalls()` resolves to each call of the stand-in `codex`, `{ argv, pid, at }`.
  * - `nextHandedOver(member)` arms a codex receiver for the member in a session of its own, waits for its first hand-over,
  *   stops it and resolves to the ids it handed over, oldest first, from the member's oldest unread
@@ -69,35 +61,35 @@ export async function sessionsOn(board, signal) {
     sessions += 1;
     const events = path.join(scratch, `session-${sessions}.jsonl`);
     sessionEvents.push(events);
-    const child = spawn(process.execPath, [path.join(HARNESS, script), events, receiveCommand(member, harness, receiveArgs, nodeArgs)], { env: { ...envOf(member), ...extraEnv }, stdio: 'ignore' });
+    const child = startSupervised(process.execPath, [path.join(HARNESS, script), events, receiveCommand(member, harness, receiveArgs, nodeArgs)], { env: { ...envOf(member), ...extraEnv }, stdio: ['ignore', 'ignore', 'ignore'] });
     started.push(child);
     const named = (list, name) => list.filter(({ event }) => event === name);
+    const signalled = async (name) => (await child).kill(name);
+    const endedBy = async (name) => {
+      await signalled(name);
+      await settles(signal, (await child).exited, `the stand-in ${harness} session exits on ${name}`);
+    };
     const session = {
-      pid: child.pid,
       events: () => linesIn(events),
-      event: (name, nth = 0) => eventually(signal, session.events, (list) => named(list, name).length > nth).then((list) => named(list, name)[nth]),
-      end: async () => {
-        child.kill('SIGTERM');
-        await exited(child);
-      },
-      crash: async () => {
-        child.kill('SIGKILL');
-        await exited(child);
-      },
-      type: () => child.kill('SIGUSR1'),
-      compact: () => child.kill('SIGUSR2'),
+      event: (name, nth = 0) => eventually(signal, session.events, (list) => named(list, name).length > nth, `the session's ${name} event number ${nth + 1}`).then((list) => named(list, name)[nth]),
+      end: () => endedBy('SIGTERM'),
+      crash: () => endedBy('SIGKILL'),
+      type: () => signalled('SIGUSR1'),
+      compact: () => signalled('SIGUSR2'),
     };
     return session;
   };
   const receiver = (member, harness, extra = [], extraEnv = {}, input = '') => {
-    const child = spawn(process.execPath, [RECEIVE, '--as', member, '--harness', harness, ...extra], { env: { ...envOf(member), ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = startSupervised(process.execPath, [RECEIVE, '--as', member, '--harness', harness, ...extra], { env: { ...envOf(member), ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'] });
     started.push(child);
-    child.stdin.end(input);
-    const output = { stdout: '', stderr: '' };
-    child.stdout.on('data', (chunk) => { output.stdout += chunk; });
-    child.stderr.on('data', (chunk) => { output.stderr += chunk; });
-    const ended = new Promise((resolve) => child.once('close', (status) => resolve({ status, value: output.stdout === '' ? undefined : JSON.parse(output.stdout), stderr: output.stderr })));
-    return { pid: child.pid, ended, kill: (name) => child.kill(name) };
+    const ended = child.then(({ supervisor }) => {
+      supervisor.stdin.end(input);
+      const output = { stdout: '', stderr: '' };
+      supervisor.stdout.on('data', (chunk) => { output.stdout += chunk; });
+      supervisor.stderr.on('data', (chunk) => { output.stderr += chunk; });
+      return new Promise((resolve) => supervisor.once('close', (status) => resolve({ status, value: output.stdout === '' ? undefined : JSON.parse(output.stdout), stderr: output.stderr })));
+    });
+    return { ended, kill: async (name) => (await child).kill(name) };
   };
   const codexCalls = () => linesIn(codexLog);
   return {
@@ -117,14 +109,15 @@ export async function sessionsOn(board, signal) {
       lookers += 1;
       const next = receiver(member, 'codex', ['--session', `next-${lookers}`, '--timeout', String(NOTHING_UNREAD_AFTER_MS)]);
       await Promise.race([eventually(signal, codexCalls, (calls) => calls.length > callsBefore), next.ended]);
-      next.kill('SIGTERM');
+      await next.kill('SIGTERM');
       return (await next.ended).value.handedOver;
     },
     close: async () => {
       const receivers = (await Promise.all(sessionEvents.map(linesIn))).flat().filter(({ event }) => event === 'receiver-started');
       for (const { pid } of [...receivers, ...(await linesIn(codexLog))]) killIfRunning(pid);
-      for (const child of started) child.kill('SIGKILL');
-      await Promise.all(started.map(exited));
+      const running = (await Promise.allSettled(started)).filter(({ status }) => status === 'fulfilled').map(({ value }) => value);
+      for (const child of running) child.kill('SIGKILL');
+      await Promise.all(running.map((child) => settles(NO_CASE, child.exited, `process ${child.pid}, which the case started, exits on SIGKILL`)));
       await rm(scratch, { recursive: true, force: true });
     },
   };
@@ -167,9 +160,4 @@ export function isRunning(pid) {
 
 function killIfRunning(pid) {
   if (isRunning(pid)) process.kill(pid, 'SIGKILL');
-}
-
-function exited(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  return new Promise((resolve) => child.once('exit', resolve));
 }

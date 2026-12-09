@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { longestMemberId, MAX_MEMBER_ID_LENGTH, MAX_SEGMENT_LENGTH, MemberId, requireMemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';

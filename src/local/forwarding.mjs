@@ -10,6 +10,7 @@ import { decideRequest, isDecided, namesToDecide, whatToTake } from './forwarder
 import { readGrants } from './grants-folder.mjs';
 import { requesters } from '../grants.mjs';
 import { userIdCache } from './os-users.mjs';
+import { timeText } from '../time-forms.mjs';
 import { readOutbox } from './outbox.mjs';
 import { openRecordForWriting, RecordUnavailable } from './record-store.mjs';
 import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
@@ -123,7 +124,7 @@ async function forwardOnce(folder, run, progressed) {
  * other work run between one member and the next, and decides them all in one transaction.
  */
 async function decideRequests(folder, run, judged, pass, progressed) {
-  const now = new Date(run.clock.now()).toISOString();
+  const now = timeText(run.clock.now());
   const entries = [];
   run.record.available();
   for (const owner of requesters(judged.grants)) {

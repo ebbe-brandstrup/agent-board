@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { userInfo } from 'node:os';
 import { userIdCache, userIdsOf } from '../src/local/os-users.mjs';

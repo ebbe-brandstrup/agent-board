@@ -1,8 +1,8 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { rmdir } from 'node:fs/promises';
 import { MEMBERS } from './contract/members.mjs';
-import { CASE_MS, sessionsForEachTest } from './contract/sessions.mjs';
+import { sessionsForEachTest } from './contract/sessions.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
 import { wakeOncePerMessage, wakeOncePerRun } from './local/wakes.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
@@ -17,7 +17,7 @@ wakeOncePerRun('no forwarder running');
 describe('a receiver whose wake the local board cannot commit', () => {
   const { board, sessions } = sessionsForEachTest({ beforeEach, afterEach }, newLocalBoard);
 
-  test('hands nothing over and fails as a hook does, leaving the message for a receiver that can commit it', { timeout: CASE_MS }, async () => {
+  test('hands nothing over and fails as a hook does, leaving the message for a receiver that can commit it', async () => {
     const posted = (await board().run(['post', '--from', builder, '--to', critic, 'unrecorded'])).value;
     const own = await ownFoldersOf(boardFolder(board().folder), MemberId.parse(critic));
     const wakeRecord = own.wakes;

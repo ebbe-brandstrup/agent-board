@@ -1,10 +1,8 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { eventually } from '../local/board-factory.mjs';
 import { MEMBERS } from './members.mjs';
-import { CASE_MS, readCommand, sessionsForEachTest } from './sessions.mjs';
+import { readCommand, sessionsForEachTest } from './sessions.mjs';
+import { runProcess } from '../run-board.mjs';
 
 const { builder, critic } = MEMBERS;
 
@@ -16,18 +14,18 @@ export function a4Read(newBoard) {
     const factsOf = async (id) => (await board().run(['facts', id, '--as', critic])).value;
     const readOf = (id) => eventually(signal(), () => factsOf(id), ({ read }) => read !== undefined).then(({ read }) => read);
 
-    test("a receiver killed during its hand-over leaves the message unread, and the member's next session is handed it", { timeout: CASE_MS }, async () => {
+    test("a receiver killed during its hand-over leaves the message unread, and the member's next session is handed it", async () => {
       const killed = sessions().receiver(critic, 'codex', ['--session', 's'], { STAND_IN_CODEX_HANG: '1' });
       const posted = await post('hand me over');
       const [handOverUnderWay] = await eventually(signal(), sessions().codexCalls, (calls) => calls.length === 1);
-      killed.kill('SIGKILL');
+      await killed.kill('SIGKILL');
       process.kill(handOverUnderWay.pid, 'SIGKILL');
       await killed.ended;
       assert.deepEqual(Object.keys(await factsOf(posted.id)), ['delivered']);
       assert.deepEqual(await sessions().nextHandedOver(critic), [posted.id]);
     });
 
-    test('read is written once, by the prompt that carries the message, and a read message is handed over no more', { timeout: CASE_MS }, async () => {
+    test('read is written once, by the prompt that carries the message, and a read message is handed over no more', async () => {
       const posted = await post('read me once');
       assert.deepEqual(await sessions().nextHandedOver(critic), [posted.id]);
       const [{ argv }] = await sessions().codexCalls();
@@ -39,20 +37,21 @@ export function a4Read(newBoard) {
       assert.deepEqual(await sessions().nextHandedOver(critic), []);
     });
 
-    test('a hand-over to a session that has ended writes no read, and a new session is handed the message its ended session never read, and reads it', { timeout: CASE_MS }, async () => {
+    test('a hand-over to a session that has ended writes no read, and a new session is handed the message its ended session never read, and reads it', async () => {
       const gone = sessions().claude(critic, { ended: true });
       const posted = await post('nobody is there');
       const ended = await gone.event('receiver-ended');
       assert.deepEqual([ended.status, ended.value.handedOver], [2, [posted.id]]);
       assert.deepEqual(Object.keys(await factsOf(posted.id)), ['delivered']);
-      assert.deepEqual((await gone.events()).map(({ event }) => event), ['receiver-started', 'receiver-ended']);
+      assert.equal((await gone.event('receiver-handled')).woke, false);
+      assert.deepEqual((await gone.events()).map(({ event }) => event), ['receiver-started', 'receiver-ended', 'receiver-handled']);
 
       const next = sessions().claude(critic);
       assert.deepEqual((await next.event('receiver-ended')).value.handedOver, [posted.id]);
       assert.equal(typeof (await readOf(posted.id)), 'string');
     });
 
-    test('a session taken up again under its id in a new process, after its hand-over was lost with the old one, is handed the message once and reads it', { timeout: CASE_MS }, async () => {
+    test('a session taken up again under its id in a new process, after its hand-over was lost with the old one, is handed the message once and reads it', async () => {
       const gone = sessions().claude(critic, { ended: true, id: 'resumed-session' });
       const posted = await post('lost with its process');
       assert.deepEqual((await gone.event('receiver-ended')).value.handedOver, [posted.id]);
@@ -63,7 +62,7 @@ export function a4Read(newBoard) {
       assert.equal(typeof (await readOf(posted.id)), 'string');
     });
 
-    test('the receiver a prompt arms writes read for what the prompt carries, and hands over the next message', { timeout: CASE_MS }, async () => {
+    test('the receiver a prompt arms writes read for what the prompt carries, and hands over the next message', async () => {
       const first = await post('one');
       const session = sessions().claude(critic);
       assert.deepEqual((await session.event('receiver-ended', 0)).value.handedOver, [first.id]);
@@ -72,7 +71,7 @@ export function a4Read(newBoard) {
       assert.deepEqual([secondEnded.value.read, secondEnded.value.handedOver], [[first.id], [second.id]]);
     });
 
-    test('a prompt that holds no message marks nothing read', { timeout: CASE_MS }, async () => {
+    test('a prompt that holds no message marks nothing read', async () => {
       const posted = await post('unseen');
       assert.deepEqual(await runReadHook(board().envOf(critic), `what is next after ${posted.id} on thread ${posted.thread} from ${builder}?`), { read: [], queued: [], refused: [] });
       assert.deepEqual(Object.keys(await factsOf(posted.id)), ['delivered']);
@@ -82,11 +81,7 @@ export function a4Read(newBoard) {
 
 /** Runs the codex read door as Codex runs its UserPromptSubmit hook, with the event on standard input. */
 async function runReadHook(env, prompt) {
-  const child = spawn('/bin/sh', ['-c', readCommand(critic, 'codex')], { env, stdio: ['pipe', 'pipe', 'inherit'] });
-  let stdout = '';
-  child.stdout.on('data', (chunk) => { stdout += chunk; });
-  child.stdin.end(JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt }));
-  const [status] = await once(child, 'close');
-  assert.equal(status, 0, stdout);
+  const { status, stdout, stderr } = await runProcess('/bin/sh', ['-c', readCommand(critic, 'codex')], { env, stdin: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt }) });
+  assert.equal(status, 0, stdout + stderr);
   return JSON.parse(stdout);
 }

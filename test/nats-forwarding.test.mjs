@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { grantsFrom } from '../src/grants.mjs';

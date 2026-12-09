@@ -1,10 +1,9 @@
 import { rm } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
 import { commandPath } from '../commands.mjs';
-import { runCommand, stopWithin } from '../run-board.mjs';
+import { runCommand, startSupervised } from '../run-board.mjs';
 import { MEMBERS } from './members.mjs';
 
 const { DatabaseSync } = await loadSqlite();
@@ -27,13 +26,12 @@ export async function recordOnce(board, { member = RECORDER, view, env = {} }) {
 }
 
 /**
- * Starts `board-recorder --watch` as the recorder's member against `board`, and returns a function
- * that stops it as `stopWithin` does.
+ * Starts `board-recorder --watch` as the recorder's member against `board`, and resolves to a
+ * function that stops it, as a supervised command's `stop` does.
  */
-export function recordWatching(board, view) {
-  const child = spawn(process.execPath, [commandPath('board-recorder'), '--as', RECORDER, '--view', view, '--watch', '50'], { env: board.envOf(RECORDER), stdio: 'ignore' });
-  const exited = once(child, 'exit');
-  return () => stopWithin(child, exited, `the watching recorder ${child.pid}`);
+export async function recordWatching(board, view) {
+  const started = await startSupervised(process.execPath, [commandPath('board-recorder'), '--as', RECORDER, '--view', view, '--watch', '50'], { env: board.envOf(RECORDER), stdio: ['ignore', 'ignore', 'ignore'] });
+  return started.stop;
 }
 
 /** @returns {{ messages: object[], facts: object[] }} the view's tables whole, each row as a plain object, in a fixed order */

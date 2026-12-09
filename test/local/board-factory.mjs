@@ -1,12 +1,14 @@
 import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { boardFolder } from '../../src/local/board-folder.mjs';
 import { writeInBoard } from '../../src/local/board-folders.mjs';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
 import { afterAPass } from '../pass-marker.mjs';
 import { runBoard, startSupervised, stopAll, valueOf } from '../run-board.mjs';
+import { commandPath } from '../commands.mjs';
+import { eventually } from '../watchdog.mjs';
 import { systemTiming } from '../clock.mjs';
 
 const { DatabaseSync } = await loadSqlite();
@@ -68,7 +70,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     removeGrantsTable: (name) => rm(path.join(folder, 'grants', `${name}.json`)),
     afterAPass: (marker) => afterAPass(board, marker),
     start: async () => {
-      forwarders.push(await startForwarder(env, home, folder));
+      forwarders.push(await startForwarder(env, home, folder, closing.signal));
     },
     forwarderPids: () => forwarders.map(({ pid }) => pid),
     forwarderLines: () => linesOf(forwarders[0].output),
@@ -86,16 +88,16 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     },
     killForwarders: async () => {
       for (const forwarder of forwarders) {
-        process.kill(forwarder.pid, 'SIGKILL');
+        forwarder.kill('SIGKILL');
         await forwarder.stop();
       }
       forwarders = [];
     },
     pauseForwarders: async () => {
       const paused = [...forwarders];
-      for (const forwarder of paused) process.kill(forwarder.pid, 'SIGSTOP');
+      for (const forwarder of paused) forwarder.kill('SIGSTOP');
       return async () => {
-        for (const forwarder of paused) process.kill(forwarder.pid, 'SIGCONT');
+        for (const forwarder of paused) forwarder.kill('SIGCONT');
       };
     },
     stop: async () => {
@@ -122,21 +124,26 @@ newLocalBoard.capabilities = Object.freeze({ refusesImpersonation: ONE_USER, que
 /** What this board verifies a sender by, where its grants entry names an operating-system user and where it does not. */
 newLocalBoard.verifiesSenders = Object.freeze({ withUser: 'os-user', withoutUser: 'grants-alone' });
 
-/** A connection holding the record for writing, once no other connection does, or until `signal` aborts. */
+/** A connection holding the record for writing, once no other connection does, or until `signal` aborts or the watchdog lapses. */
 async function recordHeldForWriting(file, signal) {
   const holder = new DatabaseSync(file);
-  for (;;) {
-    try {
-      holder.exec('BEGIN IMMEDIATE');
-      return holder;
-    } catch (error) {
-      if (error?.errstr !== 'database is locked') throw error;
-    }
-    if (signal.aborted) {
-      holder.close();
-      signal.throwIfAborted();
-    }
-    await sleep(20);
+  try {
+    await eventually(signal, () => heldNow(holder), Boolean, 'the record is held for writing, once no other connection holds it');
+    return holder;
+  } catch (error) {
+    holder.close();
+    throw error;
+  }
+}
+
+/** @returns {boolean} whether `holder` now holds the record for writing; false while another connection does */
+function heldNow(holder) {
+  try {
+    holder.exec('BEGIN IMMEDIATE');
+    return true;
+  } catch (error) {
+    if (error?.errstr !== 'database is locked') throw error;
+    return false;
   }
 }
 
@@ -155,63 +162,25 @@ async function writeGrants(folder, name, table) {
 }
 
 /** Runs `board forward --watch` with its output in a file, so nothing waits on a pipe, and returns once it reports its folder; a forwarder that begins otherwise is killed. */
-async function startForwarder(env, home, folder) {
-  const output = path.join(home, `forwarder-${Date.now()}-${Math.random()}.out`);
+async function startForwarder(env, home, folder, signal) {
+  const output = path.join(home, `forwarder-${randomUUID()}.out`);
   const file = await open(output, 'w');
-  const started = await startSupervised('board', ['forward', '--watch', '20'], { env, stdio: ['ignore', file.fd, file.fd] });
+  const started = await startSupervised(process.execPath, [commandPath('board'), 'forward', '--watch', '20'], { env, stdio: ['ignore', file.fd, file.fd] });
   await file.close();
   try {
-    await firstLine(output, started.supervisor, { forwarding: folder });
+    await beganWith(output, started, { forwarding: folder }, signal);
   } catch (error) {
     await started.stop();
     throw error;
   }
-  return { output, pid: started.pid, stop: started.stop };
+  return { output, pid: started.pid, kill: started.kill, stop: started.stop };
 }
 
-/**
- * Waits for the forwarder's first whole line, or for it to exit. The product promises no time for a
- * start, so a forwarder that never says anything is left to the test runner's timeout.
- */
-async function firstLine(output, child, expected) {
-  while (child.exitCode === null && child.signalCode === null) {
-    const text = await readFile(output, 'utf8');
-    if (text.includes('\n')) {
-      const [line] = text.split('\n');
-      if (line !== JSON.stringify(expected)) throw new Error(`the forwarder began with ${line}, not ${JSON.stringify(expected)}`);
-      return;
-    }
-    await sleep(10);
-  }
-  throw new Error(`the forwarder exited before it started: ${await readFile(output, 'utf8')}`);
-}
-
-/**
- * Probes until a value holds, or until `signal` aborts. It has no limit of its own, since what it
- * waits for has no bound the product promises; the test's signal, which the runner aborts when the
- * test times out, ends the wait, so a value that never holds fails that test by name.
- *
- * @param {AbortSignal} signal the test's signal
- * @param {() => Promise<T>} probe
- * @param {(value: T) => boolean} holds
- * @param {string} [what] what the wait is for, as the failure names it; the source of `holds` where absent
- * @returns {Promise<T>} the first probed value that holds
- * @throws {TypeError} where `signal` is not an `AbortSignal`
- * @throws {Error} naming `what` and the last value probed, once `signal` aborts
- * @template T
- */
-export async function eventually(signal, probe, holds, what = holds.toString()) {
-  if (!(signal instanceof AbortSignal)) throw new TypeError("eventually takes the test's signal first, so the test's end stops it");
-  let last;
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      last = await probe();
-      if (holds(last)) return last;
-      await sleep(20, undefined, { signal });
-    }
-  } catch (error) {
-    if (!signal.aborted) throw error;
-    throw new Error(`the case ended before this held: ${what}; the last value probed was ${JSON.stringify(last)}`, { cause: error });
-  }
+/** Waits for the forwarder's first whole line, or for it to exit, and throws unless that line is `expected`. */
+export async function beganWith(output, started, expected, signal) {
+  const ended = () => started.supervisor.exitCode !== null || started.supervisor.signalCode !== null;
+  const text = await eventually(signal, () => readFile(output, 'utf8'), (written) => written.includes('\n') || ended(), 'the forwarder says what it forwards, or exits');
+  if (!text.includes('\n')) throw new Error(`the forwarder exited before it started: ${text}`);
+  const [line] = text.split('\n');
+  if (line !== JSON.stringify(expected)) throw new Error(`the forwarder began with ${line}, not ${JSON.stringify(expected)}`);
 }

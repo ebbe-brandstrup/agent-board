@@ -1,4 +1,4 @@
-import { test, before, after } from 'node:test';
+import { test, before, after } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { headers } from '@nats-io/nats-core';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';

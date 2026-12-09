@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, eventually } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { grantsFrom } from '../src/grants.mjs';
@@ -8,7 +8,6 @@ import { credentialFrom, mintUser } from '../src/nats/credential.mjs';
 import { keep } from '../src/nats/keeper.mjs';
 import { permissionsFor } from '../src/nats/permissions.mjs';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { eventually } from './local/board-factory.mjs';
 import { newNatsBoard } from './nats/board-factory.mjs';
 import { cuttingProxy } from './nats/cutting-proxy.mjs';
 import { systemTiming } from './clock.mjs';

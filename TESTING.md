@@ -19,6 +19,11 @@ the path, and each starts its own server, with JetStream in a temporary folder, 
 stops it. A case whose claim one board cannot make, such as a member refused when it posts as another where the
 local suite's members all run as one user, is skipped with its reason on that board.
 
+No case carries a time limit of its own. A test waits for an outcome, never for a length of time, and every wait
+ends at one watchdog, five minutes by default, failing with what it waited for; every case ends at four times
+that, however its file is run. A loaded machine raises the watchdog with `BOARD_TEST_WATCHDOG_MS`. Every process
+a test starts and leaves running ends with the test's file, even when that file is killed from outside.
+
 Setting `BOARD_COMMANDS_FROM=dist` runs any suite against the one-file build instead of `bin/`, copied into a
 temporary folder with nothing beside it, which is how `full-gate` shows the vendored files keep the same contract
 with nothing installed.

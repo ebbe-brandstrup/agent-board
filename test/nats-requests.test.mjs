@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { TimeoutError } from '@nats-io/nats-core';
 import { BoardId } from '../src/ids.mjs';

@@ -1,4 +1,4 @@
-import { describe, test, beforeEach, afterEach } from 'node:test';
+import { describe, test, beforeEach, afterEach, eventually, settles } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -19,9 +19,7 @@ import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { openNatsBoard } from '../src/nats/adapter.mjs';
-import { eventually } from './local/board-factory.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { commandPath } from './commands.mjs';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
@@ -30,13 +28,14 @@ import { BoardId } from '../src/ids.mjs';
 import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
 import { SUBJECTS, VIEWS } from '../src/nats/subjects.mjs';
 import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
-import { runBoard, valueOf } from './run-board.mjs';
+import { runBoard, startSupervised, valueOf } from './run-board.mjs';
 import { latencyProxy } from './nats/latency-proxy.mjs';
 import { RECORDER, RECORDER_GRANTS, recordWatching, viewTables } from './contract/recorder.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { systemTiming } from './clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { timeText } from '../src/time-forms.mjs';
 
 /** The instant the cases' records and wakes are stamped with, taken from no clock. */
 const AT_MS = 1_700_000_000_000;
@@ -117,13 +116,13 @@ describe('the NATS board', () => {
     assert.deepEqual([status, value.refused], [1, 'no-board']);
   });
 
-  test('a receiver waiting on the board settles as no-board, exit 1, once its server goes', async () => {
-    const receiver = spawn(process.execPath, [commandPath('board-receive'), '--as', MEMBERS.critic, '--harness', 'pi', '--session', 's', '--timeout', '60000'], { env: board.envOf(MEMBERS.critic), stdio: ['ignore', 'pipe', 'pipe'] });
+  test('a receiver waiting on the board settles as no-board, exit 1, once its server goes', async (t) => {
+    const { supervisor: receiver } = await startSupervised(process.execPath, [commandPath('board-receive'), '--as', MEMBERS.critic, '--harness', 'pi', '--session', 's', '--timeout', '60000'], { env: board.envOf(MEMBERS.critic), stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     receiver.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
     const closed = once(receiver, 'close');
     await board.server.stop();
-    const [status] = await closed;
+    const [status] = await settles(t.signal, closed, 'the receiver ends once its server goes');
     assert.deepEqual([status, JSON.parse(stdout).refused], [1, 'no-board']);
   });
 
@@ -210,7 +209,7 @@ describe('the NATS board', () => {
   const readAndUnsettled = async (t, count) => {
     const js = (await asAdmin(t)).jetstream();
     const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
-    const at = new Date(AT_MS).toISOString();
+    const at = timeText(AT_MS);
     const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'read', verifiedBy: 'credential', at })))));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.fact('read', { to: critic, id, from: builder }), serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at })))));
@@ -256,7 +255,7 @@ describe('the NATS board', () => {
     const js = (await asAdmin(t)).jetstream();
     const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
     const ids = Array.from({ length: 500 }, () => BoardId.fresh(systemClock));
-    for (const id of ids) await js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'backlog', verifiedBy: 'credential', at: new Date(AT_MS).toISOString() })));
+    for (const id of ids) await js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'backlog', verifiedBy: 'credential', at: timeText(AT_MS) })));
     const session = SessionId.parse('s');
     const handing = await portOf(MEMBERS.critic);
     t.after(() => handing.close());
@@ -323,7 +322,7 @@ describe('the NATS board', () => {
     const folder = await mkdtemp(path.join(tmpdir(), 'board-recorder-'));
     t.after(() => rm(folder, { recursive: true, force: true }));
     const view = path.join(folder, 'board.sqlite');
-    const stop = recordWatching(board, view);
+    const stop = await recordWatching(board, view);
     t.after(stop);
     const before = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'before the restart']);
     const ids = () => {

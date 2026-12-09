@@ -4,7 +4,9 @@
  * with `asyncRewake`. It runs the receive command as its SessionStart hook, with that event on
  * standard input. When a receiver exits 2 it shows the receiver's standard error to the model in a
  * prompt of the shape Claude Code gives it, and runs the receive command again as that prompt's
- * UserPromptSubmit hook, with the prompt in the event. On SIGUSR1 it takes a prompt typed by hand,
+ * UserPromptSubmit hook, with the prompt in the event. Once it has done what a receiver's end has
+ * it do, it records `receiver-handled`, saying whether it woke the session, so a case can tell a
+ * session not woken from one not woken yet. On SIGUSR1 it takes a prompt typed by hand,
  * holding no message, and runs the receive command for it the same way. On SIGTERM it sends SIGTERM
  * to the receiver it ran last, as Claude Code does when its session ends, and exits once that
  * receiver has.
@@ -48,10 +50,11 @@ function arm(input, prefix = '') {
   latest = receiver;
   receiver.ended.then((ended) => {
     record({ event: 'receiver-ended', ...ended });
-    if (ended.status !== 2 || sessionEnded || stopping) return;
-    const prompt = wakePrompt(ended.stderr);
-    record({ event: 'prompt', prompt });
-    arm(promptEvent(prompt));
+    const woke = ended.status === 2 && !sessionEnded && !stopping;
+    const prompt = woke ? wakePrompt(ended.stderr) : undefined;
+    if (woke) record({ event: 'prompt', prompt });
+    record({ event: 'receiver-handled', woke });
+    if (woke) arm(promptEvent(prompt));
   });
 }
 

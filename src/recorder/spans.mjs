@@ -1,4 +1,5 @@
 import { BoardId } from '../ids.mjs';
+import { msOfTime } from '../time-forms.mjs';
 
 /** OpenTelemetry's kind of a span that sends a message on to another party. */
 const SPAN_KIND_PRODUCER = 4;
@@ -24,7 +25,7 @@ export function spansOf(messages) {
 }
 
 function spanOf({ id, thread, sender, recipient, replyTo, verifiedBy, at, text }) {
-  const time = (BigInt(Date.parse(at)) * NANOS_PER_MILLISECOND).toString();
+  const time = (BigInt(msOfTime(at)) * NANOS_PER_MILLISECOND).toString();
   return {
     traceId: BoardId.parse(thread).hex(),
     spanId: spanIdOf(id),

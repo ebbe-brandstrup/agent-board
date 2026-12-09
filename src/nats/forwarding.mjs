@@ -10,6 +10,7 @@ import { mintUser } from './credential.mjs';
 import { BUCKETS, REQUEST_NAME_HEADER, REQUESTS, SLOTS } from './layout.mjs';
 import { forwarderPermissions } from './permissions.mjs';
 import { append, recordFor } from './record.mjs';
+import { timeText } from '../time-forms.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 /**
@@ -103,7 +104,7 @@ async function forwarderRecords(client) {
  */
 async function forwardOnce(client, { grantsFolder, issued, progressed }, clock) {
   const grants = await readGrants(grantsFolder);
-  return { ...(await decidedUnder(client, { grants, issued, progressed, now: new Date(clock.now()).toISOString() })), faults: grants.faults };
+  return { ...(await decidedUnder(client, { grants, issued, progressed, now: timeText(clock.now()) })), faults: grants.faults };
 }
 
 /**

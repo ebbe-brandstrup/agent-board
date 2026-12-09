@@ -2,12 +2,11 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../../src/local/board-folder.mjs';
 import { ownFoldersOf, writeInOwnFolder } from '../../src/local/board-folders.mjs';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { openRecordForReading, openRecordForWriting, RecordUnavailable } from '../../src/local/record-store.mjs';
 import { requestFileName } from '../../src/forwarder/requests.mjs';
 import { MemberId } from '../../src/member-id.mjs';
 import { MEMBERS } from '../contract/members.mjs';
-import { eventually } from './board-factory.mjs';
+import { eventually } from '../watchdog.mjs';
 import { systemTiming } from '../clock.mjs';
 
 /**
@@ -62,15 +61,18 @@ export function boardFiles(root, signal) {
   };
 }
 
-/** What `work` gives once another connection no longer holds the record, or until `signal` aborts. */
+/** What `work` gives once another connection no longer holds the record, as `eventually` waits for it. */
 async function onceAvailable(signal, work) {
-  for (;;) {
-    signal.throwIfAborted();
-    try {
-      return await work();
-    } catch (error) {
-      if (!(error instanceof RecordUnavailable)) throw error;
-    }
-    await sleep(20, undefined, { signal });
+  const { value } = await eventually(signal, () => attempted(work), ({ available }) => available, 'the record is available, with no other connection holding it');
+  return value;
+}
+
+/** @returns {Promise<{ available: true, value: unknown } | { available: false }>} what `work` gave, or that another connection held the record */
+async function attempted(work) {
+  try {
+    return { available: true, value: await work() };
+  } catch (error) {
+    if (!(error instanceof RecordUnavailable)) throw error;
+    return { available: false };
   }
 }
