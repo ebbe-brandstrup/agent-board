@@ -13,7 +13,7 @@ import { ASKS, requestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { longestMemberId, MemberId } from '../src/member-id.mjs';
 import { scratchFolders } from './scratch.mjs';
-import { systemTiming } from './clock.mjs';
+import { systemTiming, virtualClock } from './clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const newDeep = scratchFolders('deep-');
@@ -54,7 +54,7 @@ async function folderOfLength(length) {
 
 test("the longest member id's deepest file, a request's temporary file, is made under a board folder that takes more than half of a path", async () => {
   const request = requestFileName({ message: BoardId.fresh(systemClock), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) });
-  const underBoard = path.join('members', ...longestMemberId().toPath(), '.outbox', temporaryNameFor(request, Date.now()));
+  const underBoard = path.join('members', ...longestMemberId().toPath(), '.outbox', temporaryNameFor(request, virtualClock().now()));
   const boardLength = PATH_MAX - 1 - underBoard.length - 1;
   assert.ok(boardLength > PATH_MAX / 2, `${boardLength} bytes are left for the board folder`);
   const root = await folderOfLength(boardLength);

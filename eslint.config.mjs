@@ -33,7 +33,7 @@ const IN_SOURCE = sourcesOfTime(ON_THE_CLOCK);
 const IN_TESTS = sourcesOfTime(IN_A_TEST);
 
 /**
- * In a test, the clock the test hands the code under test (`systemClock`, `systemTiming.clock`) is
+ * In a test beside the unit cases, the clock the test hands the code under test (`systemClock`, `systemTiming.clock`) is
  * read or waited on by neither its methods nor an alias of them; passing a method to a call, as the
  * board's writes take `now`, is how the code under test is given it. A test that passes the method
  * to a function of its own and calls it there is past this rule; a review is the guard there.
@@ -42,6 +42,18 @@ const CLOCK_METHODS_IN_TESTS = [
   { selector: 'MemberExpression[property.name=/^(now|sleep)$/]:not(CallExpression > MemberExpression.arguments)', message: IN_A_TEST },
   { selector: 'MemberExpression[computed=true][property.value=/^(now|sleep)$/]', message: IN_A_TEST },
   { selector: 'ObjectPattern > Property[key.name=/^(now|sleep)$/]', message: IN_A_TEST },
+];
+
+/**
+ * A unit case runs on a clock it moves itself (`test/clock.mjs`) and reads that clock freely. The
+ * machine's clock reaches a unit case only to be handed to the code under test, as a fresh id or a
+ * record's write takes it; the case calls neither `systemClock`'s methods nor those of
+ * `systemTiming.clock`. A case that calls them through an alias is past this rule; a review is the
+ * guard there.
+ */
+const MACHINE_CLOCK_IN_UNIT_TESTS = [
+  { selector: "CallExpression > MemberExpression.callee[object.name='systemClock'][property.name=/^(now|sleep)$/]", message: IN_A_TEST },
+  { selector: "CallExpression > MemberExpression.callee[object.object.name='systemTiming'][object.property.name='clock'][property.name=/^(now|sleep)$/]", message: IN_A_TEST },
 ];
 
 /** A process a test starts runs to its end through `runProcess`, or past the call under `startSupervised`, which ends it with its test. */
@@ -121,6 +133,22 @@ export default [
       'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES, STARTED_PROCESSES] }],
       'no-restricted-syntax': ['error', ...IN_TESTS_SYNTAX, ...CLOCK_METHODS_IN_TESTS],
     },
+  },
+  {
+    files: ['test/**/*.test.mjs'],
+    rules: {
+      ...IN_TESTS,
+      'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES, STARTED_PROCESSES] }],
+      'no-restricted-syntax': ['error', ...IN_TESTS_SYNTAX, ...MACHINE_CLOCK_IN_UNIT_TESTS],
+    },
+  },
+  {
+    /*
+     * The watchdog's own cases start a run of `node --test` that the supervisor does not hold: that
+     * run shows whether the limits hold, so it ends by a bound of its own rather than by those limits.
+     */
+    files: ['test/watchdog.test.mjs'],
+    rules: { 'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES] }] },
   },
   {
     files: ['test/local/forwarder-liveness.mjs'],

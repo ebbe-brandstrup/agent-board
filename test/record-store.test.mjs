@@ -10,8 +10,9 @@ import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { scratchFolders } from './scratch.mjs';
-import { boundedClock, systemTiming, virtualClock } from './clock.mjs';
+import { boundedClock, systemTiming, virtualClock, workBeside } from './clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { msOfTime } from '../src/time-forms.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const [P1, P2, P3] = ['01JDQ0000000000000000000P1', '01JDQ0000000000000000000P2', '01JDQ0000000000000000000P3'].map((text) => BoardId.parse(text));
@@ -127,20 +128,20 @@ test('a decision waits for a record another connection holds however long, letti
   const file = await newRecordFile();
   const { DatabaseSync } = await loadSqlite();
   const holder = new DatabaseSync(file);
-  const start = Date.parse('2026-12-08T10:00:00.000Z');
+  const start = msOfTime('2026-12-08T10:00:00.000Z');
   const clock = clockWatching((moved) => { if (moved.now() >= start + ONE_MINUTE && holder.isTransaction) holder.exec('COMMIT'); });
   const record = openRecordForWriting(file, { clock });
   holder.exec('BEGIN EXCLUSIVE');
-  let ticks = 0;
-  const ticking = setInterval(() => (ticks += 1), 1);
+  const otherWork = workBeside();
+  let turns;
   try {
     await record.decide(() => recorded(post(P1, 'let go', 0), fact('delivered', P1, 0)));
   } finally {
-    clearInterval(ticking);
+    turns = otherWork.stop();
     if (holder.isTransaction) holder.exec('ROLLBACK');
     holder.close();
   }
-  assert.ok(ticks > 0, 'nothing else ran while the decision waited');
+  assert.ok(turns > 0, 'nothing else ran while the decision waited');
   assert.ok(clock.now() >= start + ONE_MINUTE);
   assert.equal(record.view(P1).post.text, 'let go');
   record.close();
@@ -234,7 +235,7 @@ function killedMidDecision(file) {
     const { BoardId } = await import(${JSON.stringify(href('../src/ids.mjs'))});
     const { MemberId } = await import(${JSON.stringify(href('../src/member-id.mjs'))});
     const { systemClock } = await import(${JSON.stringify(href('../src/system-clock.mjs'))});
-    const [from, to, at] = [MemberId.parse('run/builder'), MemberId.parse('run/critic'), new Date().toISOString()];
+    const [from, to, at] = [MemberId.parse('run/builder'), MemberId.parse('run/critic'), '2026-12-08T10:00:00.000Z'];
     function* records() {
       for (let index = 0; index < 8; index += 1) yield newPost({ id: BoardId.fresh(systemClock), from, to, text: 'x'.repeat(1024 * 1024), verifiedBy: 'grants-alone', at, threadOf: () => undefined });
       process.kill(process.pid, 'SIGKILL');

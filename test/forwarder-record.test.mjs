@@ -8,8 +8,9 @@ import {
 import { leaseUntil } from '../src/lease.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { scratchFolders } from './scratch.mjs';
+import { msOfTime } from '../src/time-forms.mjs';
 
-const NOW = Date.parse('2026-11-27T10:00:00.000Z');
+const NOW = msOfTime('2026-11-27T10:00:00.000Z');
 const LEASE_MS = 2000;
 const newScratch = scratchFolders('board-forwarders-');
 const newFolder = async () => path.join(await newScratch(), 'forwarders');

@@ -50,24 +50,34 @@ test('a keeper that cannot make its socket leaves no folder behind', async (t) =
   assert.deepEqual(await readdir(longFolder), []);
 });
 
-test('a keeper that answers late is answered, not refused, however long it holds the answer', async (t) => {
-  const folder = await mkdtemp(path.join(tmpdir(), 'board-slow-keeper-'));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  const socket = path.join(folder, 'slow.sock');
-  let accepted;
-  const connected = new Promise((resolve) => { accepted = resolve; });
+/** A keeper at `socket` that holds each connection open and gives it to the case once the asker's whole request line has reached it. */
+async function keeperHoldingItsAnswer(socket) {
+  let asked;
+  const request = new Promise((resolve) => { asked = resolve; });
   const server = createServer({ allowHalfOpen: true }, (connection) => {
-    connection.on('data', () => {});
-    accepted(connection);
+    let text = '';
+    connection.setEncoding('utf8');
+    connection.on('data', (chunk) => {
+      text += chunk;
+      if (text.endsWith('\n')) asked({ connection, line: text });
+    });
   });
   await new Promise((resolve) => server.listen(socket, resolve));
-  t.after(() => server.close());
-  const asking = askKeeper(socket);
-  const connection = await connected;
+  return { request, close: () => server.close() };
+}
+
+test("a keeper that holds its answer past the asker's request, and writes it in parts, is answered once it ends, not refused while it holds it", async (t) => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'board-slow-keeper-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const keeper = await keeperHoldingItsAnswer(path.join(folder, 'slow.sock'));
+  t.after(keeper.close);
   let settled = false;
-  asking.finally(() => { settled = true; });
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  assert.equal(settled, false);
-  connection.end(`${JSON.stringify({ jwt: 'the-jwt', nkey: 'the-nkey' })}\n`);
+  const asking = askKeeper(path.join(folder, 'slow.sock'), { nonce: 'the-nonce' });
+  asking.then(() => { settled = true; }, () => { settled = true; });
+  const { connection, line } = await keeper.request;
+  assert.deepEqual([JSON.parse(line), settled], [{ nonce: 'the-nonce' }, false]);
+  const answer = `${JSON.stringify({ jwt: 'the-jwt', nkey: 'the-nkey' })}\n`;
+  connection.write(answer.slice(0, 10));
+  connection.end(answer.slice(10));
   assert.deepEqual(await asking, { jwt: 'the-jwt', nkey: 'the-nkey' });
 });

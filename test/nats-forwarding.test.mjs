@@ -12,6 +12,7 @@ import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { TimeoutError } from '@nats-io/nats-core';
 import { systemClock } from '../src/system-clock.mjs';
+import { msOfTime } from '../src/time-forms.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const grants = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'] } } });
@@ -81,7 +82,7 @@ function clientAskedForRecords(unanswered, records) {
 }
 
 test('whether the board has a forwarder is asked again where the server leaves the question unanswered in time', async () => {
-  const now = Date.parse(NOW);
+  const now = msOfTime(NOW);
   const live = serialiseForwarderRecord(forwarderRecord('holder', now, 10_000));
   const client = clientAskedForRecords(2, [live]);
   assert.equal(await hasForwarder(client, now), true);

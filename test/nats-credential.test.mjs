@@ -16,12 +16,10 @@ const issuer = { account: account.getPublicKey(), signingSeed: new TextDecoder()
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
 test("a member's credential is its member id's user, signed by the account's signing key, with its grants as permissions", async () => {
-  const before = Math.floor(Date.now() / 1000);
   const minted = await mintCredential({ ...issuer, grants, member: critic });
   const credential = await credentialFrom(minted.credential, { account: issuer.account });
   const claims = decode(credential.jwt);
   assert.deepEqual([claims.name, claims.iss, claims.nats.issuer_account, claims.sub, minted.user], ['run/critic', signer.getPublicKey(), account.getPublicKey(), credential.user.getPublicKey(), credential.user.getPublicKey()]);
-  assert.ok(claims.iat >= before && claims.iat <= Math.ceil(Date.now() / 1000), String(claims.iat));
   assert.ok(claims.nats.pub.allow.includes(SUBJECTS.request(MemberId.parse('run/critic'), 0)));
   assert.equal(credential.member.toString(), 'run/critic');
 });

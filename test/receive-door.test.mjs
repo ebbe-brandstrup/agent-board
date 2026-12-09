@@ -1,13 +1,13 @@
 import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
-import { setImmediate } from 'node:timers/promises';
 import { runSingleCommand } from '../src/command.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { RECEIVE } from '../src/receiver/commands.mjs';
 import { framed } from '../src/receiver/frame.mjs';
-import { virtualClock } from './clock.mjs';
+import { otherWorkFirst, virtualClock } from './clock.mjs';
 import { timingOf } from '../src/timing.mjs';
+import { timeText } from '../src/time-forms.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const critic = MemberId.parse('run/critic');
@@ -29,10 +29,10 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
   let time = 0;
   const port = {
     markRead: async () => { throw new Error('disk on fire'); },
-    facts: async () => ({ delivered: new Date(time).toISOString() }),
+    facts: async () => ({ delivered: timeText(time) }),
     armReceiver: async (member, receiver) => { armed.push(receiver); },
     armedReceiver: async () => armed.at(-1),
-    heartbeat: async () => ({ until: new Date(time).toISOString() }),
+    heartbeat: async () => ({ until: timeText(time) }),
     startRun: async (member, session) => {
       for (const key of [...recorded]) if (key.startsWith(`${session}/`)) recorded.delete(key);
     },
@@ -46,7 +46,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
       const next = unread.find(({ id }) => !recorded.has(`${session}/${id}`) && !except.map(String).includes(id.toString()));
       if (next === undefined) {
         time += timeout;
-        await setImmediate();
+        await otherWorkFirst();
       }
       return next;
     },
@@ -57,7 +57,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     board: async () => ({ port, wakeInterval, timing: timingOf(undefined, virtualClock()) }),
     port: async () => port,
     readStdin: async () => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...event }),
-    receiverEffects: () => ({ now: () => time, sleep: async (ms) => { time += ms; await setImmediate(); }, sessionEnded: () => false, stopped: () => false }),
+    receiverEffects: () => ({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, sessionEnded: () => false, stopped: () => false }),
   };
   return { io, armed, wakes };
 }

@@ -37,8 +37,9 @@ test('a positional may come before the options', () => {
 });
 
 test('milliseconds are read as a whole number', () => {
-  assert.equal(argumentsFor(listen, ['--as', 'a', '--timeout', '250']).timeout, 250);
-  assert.equal(argumentsFor(listen, ['--as', 'a', '--timeout', '0']).timeout, 0);
+  const { timeout: some } = argumentsFor(listen, ['--as', 'a', '--timeout', '250']);
+  const { timeout: none } = argumentsFor(listen, ['--as', 'a', '--timeout', '0']);
+  assert.deepEqual([some, none], [250, 0]);
 });
 
 for (const [name, args] of [

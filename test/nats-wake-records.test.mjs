@@ -4,6 +4,7 @@ import { TimeoutError } from '@nats-io/nats-core';
 import { MemberId } from '../src/member-id.mjs';
 import { wakeRecordsOf } from '../src/nats/wake-records.mjs';
 import { serialiseWakeRecord } from '../src/wake-record.mjs';
+import { msOfTime } from '../src/time-forms.mjs';
 
 const critic = MemberId.parse('run/critic');
 const wrongLastSequence = () => Object.assign(new Error('wrong last sequence'), { code: 10071 });
@@ -41,9 +42,9 @@ const wakeOf = (last) => ({ last, runs: {} });
 test('a wake commit whose answer came too late, the server having taken it, is committed, not refused as a write another came before', async () => {
   const { client, puts, held } = bucketAnswering({ late: 1 });
   const wakes = wakeRecordsOf(client, critic, async () => new Set());
-  assert.equal(await wakes.change(() => wakeOf(Date.parse('2026-12-08T10:00:00Z'))), true);
+  assert.equal(await wakes.change(() => wakeOf(msOfTime('2026-12-08T10:00:00Z'))), true);
   assert.deepEqual(puts, [0]);
-  assert.equal(held().text, serialiseWakeRecord(wakeOf(Date.parse('2026-12-08T10:00:00Z'))));
+  assert.equal(held().text, serialiseWakeRecord(wakeOf(msOfTime('2026-12-08T10:00:00Z'))));
 });
 
 test('a wake commit whose answer came too late, the server not having taken it, is made again from the record as it stands', async () => {
@@ -55,6 +56,6 @@ test('a wake commit whose answer came too late, the server not having taken it, 
     return { put: async (...args) => { if (!dropped) { dropped = true; throw new TimeoutError(); } return bucket.put(...args); } };
   };
   const wakes = wakeRecordsOf(client, critic, async () => new Set());
-  assert.equal(await wakes.change(() => wakeOf(Date.parse('2026-12-08T10:00:00Z'))), true);
+  assert.equal(await wakes.change(() => wakeOf(msOfTime('2026-12-08T10:00:00Z'))), true);
   assert.deepEqual(puts, [0]);
 });

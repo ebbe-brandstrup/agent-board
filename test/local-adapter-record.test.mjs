@@ -13,14 +13,15 @@ import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { ASKS, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { scratchFolders } from './scratch.mjs';
-import { boundedClock, systemTiming, virtualClock } from './clock.mjs';
+import { boundedClock, systemTiming, virtualClock, workBeside } from './clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { msOfTime, timeText } from '../src/time-forms.mjs';
 
 const newScratch = scratchFolders('board-held-');
 
 const ONE_MINUTE = 60_000;
-const START = Date.parse('2026-12-08T10:00:00.000Z');
+const START = msOfTime('2026-12-08T10:00:00.000Z');
 const timingOn = (clock) => timingOf(undefined, clock);
 /** A virtual clock that calls `after` each time it has slept. */
 function clockWatching(after) {
@@ -50,16 +51,16 @@ test('a command that finds the record held waits for it however long the clock r
   const holder = new DatabaseSync(folder.record);
   holder.exec('BEGIN EXCLUSIVE');
   const clock = clockWatching((moved) => { if (moved.now() >= START + ONE_MINUTE && holder.isTransaction) holder.exec('ROLLBACK'); });
-  let ticks = 0;
-  const ticking = setInterval(() => (ticks += 1), 1);
+  const otherWork = workBeside();
+  let turns;
   try {
     assert.deepEqual(await openLocalBoard(root, timingOn(clock)).facts(MemberId.parse('run/critic'), BoardId.fresh(systemClock)), {});
   } finally {
-    clearInterval(ticking);
+    turns = otherWork.stop();
     if (holder.isTransaction) holder.exec('ROLLBACK');
     holder.close();
   }
-  assert.ok(ticks > 0, 'nothing else ran while the command waited');
+  assert.ok(turns > 0, 'nothing else ran while the command waited');
   assert.ok(clock.now() >= START + ONE_MINUTE);
 });
 
@@ -77,7 +78,7 @@ test("a post under an id the board holds for a post its sender may not read is n
   await mkdir(folder.grants, { recursive: true });
   await writeFile(path.join(folder.grants, 'members.json'), JSON.stringify({ members: { [builder]: { address: [critic] }, [critic]: {}, [outsider]: { address: [critic] } } }));
   const id = BoardId.fresh(systemClock);
-  const at = new Date().toISOString();
+  const at = timeText(START);
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'private', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
   record.close();
@@ -132,7 +133,7 @@ test("a taken message's acknowledgement is a request in its recipient's outbox, 
   const folder = boardFolder(root);
   const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
   const id = BoardId.fresh(systemClock);
-  const at = new Date().toISOString();
+  const at = timeText(START);
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'take me', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
   record.close();

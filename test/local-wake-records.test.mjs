@@ -56,15 +56,6 @@ function writeLockHeld(file) {
   return { release: () => { holder.exec('ROLLBACK'); holder.close(); } };
 }
 
-test("a commit waits for another of the member's processes that holds the record for a moment, and then goes through", async () => {
-  const own = await newOwnFolders();
-  assert.equal(await commitWakeRecord(own, -1, wokenAt(1), { clock: idle }), true);
-  const held = writeLockHeld(own.wakes);
-  setTimeout(held.release, 300);
-  assert.equal(await commitWakeRecord(own, 0, wokenAt(2), { clock: idle }), true);
-  assert.equal(lastWakeOf((await readWakeRecord(own, { clock: idle })).record), 2);
-});
-
 test("a commit waits however long another of the member's processes holds the record, on the clock, and goes through once it lets go", async () => {
   const own = await newOwnFolders();
   assert.equal(await commitWakeRecord(own, -1, wokenAt(1), { clock: idle }), true);

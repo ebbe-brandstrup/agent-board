@@ -4,9 +4,10 @@ import { heartbeatFor, isPresent, parseHeartbeat, serialiseHeartbeat } from '../
 import { forwarderRecord, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../src/local/forwarder-record.mjs';
 import { isStaleTemporary, temporaryNameFor } from '../src/local/files.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { msOfTime } from '../src/time-forms.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
-const NOW = Date.parse('2026-11-27T10:00:00.000Z');
+const NOW = msOfTime('2026-11-27T10:00:00.000Z');
 const STALE_AFTER_MS = 60_000;
 
 test('a heartbeat keeps its member present until its time to live lapses', () => {
