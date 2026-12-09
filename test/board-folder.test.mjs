@@ -5,7 +5,10 @@ import { userInfo } from 'node:os';
 import path from 'node:path';
 import { boardFolder, modeOf } from '../src/local/board-folder.mjs';
 import { temporaryNameFor } from '../src/local/files.mjs';
-import { makeBoardFolder, writeInBoard } from '../src/local/board-folders.mjs';
+import { makeBoardFolder, makeOwnFolder, ownFoldersOf, writeInBoard, writeInOwnFolder } from '../src/local/board-folders.mjs';
+import { writeIntoOutbox } from '../src/local/outbox.mjs';
+import { commitWakeRecord, readWakeRecord } from '../src/local/wake-records.mjs';
+import { EMPTY_WAKE_RECORD } from '../src/wake-record.mjs';
 import { ASKS, requestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { longestMemberId, MemberId } from '../src/member-id.mjs';
@@ -55,9 +58,9 @@ test("the longest member id's deepest file, a request's temporary file, is made 
   assert.ok(boardLength > PATH_MAX / 2, `${boardLength} bytes are left for the board folder`);
   const root = await folderOfLength(boardLength);
   assert.equal(root.length, boardLength);
-  const folder = boardFolder(root);
-  const file = path.join(folder.outbox(longestMemberId()), request);
-  await writeInBoard(root, file, '{}', systemTiming.clock.now);
+  const own = await ownFoldersOf(boardFolder(root), longestMemberId());
+  const file = path.join(own.outbox, request);
+  await writeInOwnFolder(own, file, '{}', systemTiming.clock.now);
   await access(file);
 });
 
@@ -71,20 +74,44 @@ async function boardGranting(user) {
   return { root, folder: boardFolder(root) };
 }
 
-test("a member's outbox and state are made where the entry names the user running, or no user", async () => {
+test("a member's own folders are had, and its outbox and state made, where the entry names the user running, or no user", async () => {
   for (const user of [userInfo().username, undefined]) {
-    const { root, folder } = await boardGranting(user);
-    await makeBoardFolder(root, folder.outbox(member));
-    await makeBoardFolder(root, folder.state(member));
+    const { folder } = await boardGranting(user);
+    const own = await ownFoldersOf(folder, member);
+    await makeOwnFolder(own, own.outbox);
+    await makeOwnFolder(own, own.state);
     assert.deepEqual([await exists(folder.outbox(member)), await exists(folder.state(member))], [true, true], String(user));
   }
 });
 
-test("no folder of a member is made, not its own folder either, where the entry names a user this machine does not have", async () => {
-  const { root, folder } = await boardGranting('no-such-user-here-x9');
-  for (const made of [folder.outbox(member), folder.state(member), path.dirname(folder.heartbeat(member))]) {
-    await assert.rejects(makeBoardFolder(root, made), { code: 'bad-grants' });
+test("a member's own folders are refused, nothing of the member's made, where the entry names another user, or one this machine does not have", async () => {
+  for (const [user, code] of [['root', 'not-granted'], ['no-such-user-here-x9', 'bad-grants']]) {
+    const { folder } = await boardGranting(user);
+    await assert.rejects(ownFoldersOf(folder, member), { code }, user);
+    assert.equal(await exists(path.dirname(folder.outbox(member))), false, user);
   }
+});
+
+test("a member's own folders are never made as a board folder, whoever the grants name", async () => {
+  const { root, folder } = await boardGranting(undefined);
+  for (const made of [folder.outbox(member), folder.state(member), path.join(folder.outbox(member), 'inside')]) {
+    await assert.rejects(makeBoardFolder(root, made), TypeError, made);
+    await assert.rejects(writeInBoard(root, path.join(made, 'file.json'), '{}', systemTiming.clock.now), TypeError, made);
+  }
+  assert.equal(await exists(path.dirname(folder.outbox(member))), false);
+});
+
+test("a member's folders are touched only through the own folders ownFoldersOf gives, not through an object of the same paths, nor for another member", async () => {
+  const { folder } = await boardGranting(undefined);
+  const own = await ownFoldersOf(folder, member);
+  const copied = { ...own };
+  await assert.rejects(makeOwnFolder(copied, own.outbox), TypeError);
+  await assert.rejects(writeInOwnFolder(copied, own.heartbeat, '{}', systemTiming.clock.now), TypeError);
+  await assert.rejects(writeIntoOutbox(copied, { name: 'a.json', text: '{}' }, { now: systemTiming.clock.now }), TypeError);
+  await assert.rejects(commitWakeRecord(copied, -1, EMPTY_WAKE_RECORD, { clock: systemTiming.clock }), TypeError);
+  await assert.rejects(readWakeRecord(copied, { clock: systemTiming.clock }), TypeError);
+  await assert.rejects(makeOwnFolder(own, folder.outbox(MemberId.parse('run/critic'))), TypeError);
+  await assert.rejects(makeOwnFolder(own, path.dirname(own.outbox)), TypeError);
   assert.equal(await exists(path.dirname(folder.outbox(member))), false);
 });
 

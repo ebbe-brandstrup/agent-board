@@ -1,9 +1,8 @@
 import { existsSync, statSync } from 'node:fs';
-import path from 'node:path';
 import { whileBusy } from '../busy.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { EMPTY_WAKE_RECORD, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
-import { makeBoardFolder } from './board-folders.mjs';
+import { makeOwnFolder, requireOwnFolders } from './board-folders.mjs';
 import { loadSqlite } from './sqlite.mjs';
 
 const { DatabaseSync } = await loadSqlite();
@@ -43,13 +42,17 @@ const NOT_A_DATABASE = 26;
  */
 
 /**
- * @param {string} file the member's wake record file
+ * Reads the member's wake record. Opening the file writes SQLite's shared-memory file beside it, so
+ * it is read only through the member's own folders.
+ *
+ * @param {import('./board-folders.mjs').OwnFolders} own the member's own folders, as `ownFoldersOf` gives them
  * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock the
  *   wait for another process holding the file is made on, and the signal that ends it
  * @returns {Promise<{ record: import('../wake-record.mjs').WakeRecord, version: number }>} the record,
  *   and its version, -1 where none was ever committed
  */
-export async function readWakeRecord(file, { clock, signal }) {
+export async function readWakeRecord(own, { clock, signal }) {
+  const file = requireOwnFolders(own).wakes;
   if (!existsSync(file)) return { record: EMPTY_WAKE_RECORD, version: -1 };
   const row = await withDatabase(file, { clock, signal }, (database) => tableRow(database));
   return row === undefined ? { record: EMPTY_WAKE_RECORD, version: -1 } : { record: parseWakeRecord(row.record), version: Number(row.version) };
@@ -58,15 +61,16 @@ export async function readWakeRecord(file, { clock, signal }) {
 /**
  * Commits `record` as the version after `version`.
  *
- * @param {{ root: string, file: string }} where the board folder, and the member's wake record file in it
+ * @param {import('./board-folders.mjs').OwnFolders} own the member's own folders, as `ownFoldersOf` gives them
  * @param {number} version the version the record was changed from, -1 for none
  * @param {import('../wake-record.mjs').WakeRecord} record
  * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options as for `readWakeRecord`
  * @returns {Promise<boolean>} true once committed; false, writing nothing, where the record is no
  *   longer at `version`
  */
-export async function commitWakeRecord({ root, file }, version, record, { clock, signal }) {
-  await makeBoardFolder(root, path.dirname(file));
+export async function commitWakeRecord(own, version, record, { clock, signal }) {
+  await makeOwnFolder(own, own.state);
+  const file = own.wakes;
   const text = serialiseWakeRecord(record);
   return withDatabase(file, { clock, signal }, (database) => {
     const { changes } = version === -1

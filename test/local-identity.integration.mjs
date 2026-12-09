@@ -203,7 +203,6 @@ describe('the local board, whose records carry the identities they were given', 
       await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'root' } } });
       await board.start();
       const { value } = await post('for the critic');
-      assert.equal((await listen(2000)).value.id, value.id);
       await placedInFoldersNotTheMembers([
         [files.folder.outbox(critic), requestFileName({ message: BoardId.parse(value.id), fact: ASKS.acknowledge, attempt: BoardId.fresh() }), serialiseRequest(acknowledgeRequest())],
         [files.folder.state(critic), 'heartbeat.json', serialiseHeartbeat(heartbeatFor(Date.now(), 60_000))],
@@ -212,7 +211,7 @@ describe('the local board, whose records carry the identities they were given', 
       await sleep(500);
       assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
       assert.deepEqual(await files.unacknowledgedTo(critic), [value.id]);
-      assert.deepEqual((await listen(300)).value, { none: true });
+      assert.equal((await listen(300)).value.refused, 'not-granted');
       assert.equal((await files.outboxFiles(critic)).length, 1);
     });
 
@@ -239,6 +238,29 @@ describe('the local board, whose records carry the identities they were given', 
         assert.equal(await exists(path.dirname(files.folder.outbox(builder))), false, 'the member has no folder');
         await board.grant(withBuilderUser(userInfo().username));
         assert.notEqual((await run()).value.refused, 'not-granted');
+      });
+    }
+
+    for (const [command, args] of [
+      ['post', ['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'not mine']],
+      ['heartbeat', ['heartbeat', '--as', MEMBERS.builder]],
+      ['listen', ['listen', '--as', MEMBERS.builder, '--timeout', '300']],
+      ['read', ['read', BoardId.fresh().toString(), '--as', MEMBERS.builder]],
+      ['posts', ['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder]],
+    ]) {
+      test(`${command} as another member, run by a user that member's entry does not name, is refused before it touches the member's folders, leaving its decided requests and stale temporaries`, async () => {
+        const decided = { message: BoardId.fresh() };
+        await files.writeToOutbox(builder, decided, serialiseRequest(postRequest({ to: critic, text: 'decided' })));
+        await board.start();
+        await eventually(signal, async () => (await board.run(['facts', decided.message.toString(), '--as', MEMBERS.critic])).value.delivered, Boolean);
+        await board.grant(withBuilderUser('root'));
+        const stale = temporaryNameFor('left.json', Date.now() - 120_000);
+        await placedInFoldersNotTheMembers([[files.folder.outbox(builder), stale, ''], [files.folder.state(builder), stale, '']]);
+        const before = [await readdir(files.folder.outbox(builder)), await readdir(files.folder.state(builder))];
+        assert.ok(before[0].includes(requestFileName(decided)) && before.every((names) => names.includes(stale)));
+        const { status, value } = await board.run(args);
+        assert.deepEqual([status, value.refused], [1, 'not-granted']);
+        assert.deepEqual([await readdir(files.folder.outbox(builder)), await readdir(files.folder.state(builder))], before);
       });
     }
 

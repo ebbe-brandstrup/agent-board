@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
-import { writeInBoard } from '../src/local/board-folders.mjs';
+import { ownFoldersOf, writeInBoard } from '../src/local/board-folders.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { RecordUnavailable } from '../src/local/record-store.mjs';
@@ -52,7 +52,7 @@ test("a pass whose reads of the record are met by a record another connection ho
   const builder = MemberId.parse('run/builder');
   await writeInBoard(root, path.join(folder.grants, 'members.json'), JSON.stringify({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {} } }), () => 0);
   const asked = { message: BoardId.fresh() };
-  await writeIntoOutbox({ root, outbox: folder.outbox(builder), name: requestFileName(asked), text: serialiseRequest(postRequest({ to: MemberId.parse('run/critic'), text: 'held back' })), member: builder }, { now: () => 0 });
+  await writeIntoOutbox(await ownFoldersOf(folder, builder), { name: requestFileName(asked), text: serialiseRequest(postRequest({ to: MemberId.parse('run/critic'), text: 'held back' })) }, { now: () => 0 });
   const { clock, untils } = tickingClock(folder.forwarders, 300);
   const timing = timingOf({ forwarder: LEASE_MS }, clock);
   const held = () => { throw new RecordUnavailable(new Error('held by another connection')); };

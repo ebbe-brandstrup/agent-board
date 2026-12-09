@@ -1,6 +1,6 @@
 import { rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { writeInBoard } from '../../src/local/board-folders.mjs';
+import { ownFoldersOf, writeInOwnFolder } from '../../src/local/board-folders.mjs';
 import { acknowledgeRequest, ASKS, postRequest, requestFileName, serialiseRequest } from '../../src/forwarder/requests.mjs';
 import { BoardId } from '../../src/ids.mjs';
 import { systemTiming } from '../clock.mjs';
@@ -21,7 +21,7 @@ export const waitingAcknowledgement = () => ({ asked: { message: BoardId.fresh()
 export async function placeInOutbox(folder, member, requests) {
   const outbox = folder.outbox(member);
   const staging = path.join(path.dirname(outbox), '.staging');
-  await writeInBoard(folder.root, path.join(staging, requestFileName(requests[0].asked)), requests[0].text, systemTiming.clock.now);
+  await writeInOwnFolder(await ownFoldersOf(folder, member), path.join(staging, requestFileName(requests[0].asked)), requests[0].text, systemTiming.clock.now);
   for (let start = 1; start < requests.length; start += 500) {
     await Promise.all(requests.slice(start, start + 500).map(({ asked, text }) => writeFile(path.join(staging, requestFileName(asked)), text)));
   }

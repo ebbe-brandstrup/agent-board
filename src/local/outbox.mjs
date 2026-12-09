@@ -4,7 +4,7 @@ import { MAX_OUTBOX_ENTRIES } from '../forwarder/requests.mjs';
 import { wroteNothing } from '../forwarder/submission.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { placedFromTemporary, temporaryNameFor, writeSynced } from './files.mjs';
-import { makeBoardFolder } from './board-folders.mjs';
+import { makeOwnFolder } from './board-folders.mjs';
 
 export { MAX_OUTBOX_ENTRIES };
 
@@ -56,22 +56,19 @@ export async function readOutbox(outbox, { openFolder = opendir } = {}) {
  * that found it older than the staleness lease, is written again under a new temporary: the
  * request's name is its identity, so the second write is the same request.
  *
- * @param {{ root: string, outbox: string, name: string, text: string, member: import('../member-id.mjs').MemberId }} request
- *   the board folder, the member's outbox, the request's file name and text, and its member, for the
- *   refusal's text
+ * @param {import('./board-folders.mjs').OwnFolders} own the member's own folders, as `ownFoldersOf`
+ *   gives them to a process the board's rule allows to write them
+ * @param {{ name: string, text: string }} request the request's file name and text
  * @param {{ now: () => number, openFolder?: typeof opendir }} options `now` is milliseconds since the
  *   epoch, which stamps each temporary; `openFolder` opens the outbox for the count, and defaults to
  *   `opendir`; a caller passes another only to observe or to order the counts
  * @returns {Promise<string | undefined>} undefined where the request was written; where the outbox
  *   already held a request under that name, left as it was, that request's text
- * @throws {BoardRefusal} `outbox-full`, leaving nothing written, where the count is past the bound; and
- *   `not-granted` or `bad-grants`, leaving nothing made, where the outbox is not one this user may make
- *   (`makeBoardFolder`)
+ * @throws {BoardRefusal} `outbox-full`, leaving nothing written, where the count is past the bound
  */
-export async function writeIntoOutbox({ root, outbox, name, text, member }, { now, openFolder = opendir }) {
-  await makeBoardFolder(root, outbox).catch((refusal) => {
-    throw refusal instanceof BoardRefusal ? wroteNothing(refusal) : refusal;
-  });
+export async function writeIntoOutbox(own, { name, text }, { now, openFolder = opendir }) {
+  const { outbox, member } = own;
+  await makeOwnFolder(own, outbox);
   let existing;
   await placedFromTemporary(
     async () => {

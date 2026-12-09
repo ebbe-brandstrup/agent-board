@@ -6,7 +6,7 @@ import { CASE_MS, sessionsForEachTest } from './contract/sessions.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
 import { wakeOncePerMessage, wakeOncePerRun } from './local/wakes.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
-import { makeBoardFolder } from '../src/local/board-folders.mjs';
+import { makeOwnFolder, ownFoldersOf } from '../src/local/board-folders.mjs';
 import { MemberId } from '../src/member-id.mjs';
 
 const { builder, critic } = MEMBERS;
@@ -19,8 +19,9 @@ describe('a receiver whose wake the local board cannot commit', () => {
 
   test('hands nothing over and fails as a hook does, leaving the message for a receiver that can commit it', { timeout: CASE_MS }, async () => {
     const posted = (await board().run(['post', '--from', builder, '--to', critic, 'unrecorded'])).value;
-    const wakeRecord = boardFolder(board().folder).wakes(MemberId.parse(critic));
-    await makeBoardFolder(board().folder, wakeRecord);
+    const own = await ownFoldersOf(boardFolder(board().folder), MemberId.parse(critic));
+    const wakeRecord = own.wakes;
+    await makeOwnFolder(own, wakeRecord);
     const { status, value } = await sessions().receiver(critic, 'codex', ['--session', 'thread', '--timeout', '2000']).ended;
     assert.deepEqual([status, value.refused], [1, 'board-failed']);
     assert.deepEqual(await sessions().codexCalls(), []);

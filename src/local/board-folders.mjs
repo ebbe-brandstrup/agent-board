@@ -9,38 +9,106 @@ import { readGrants } from './grants-folder.mjs';
 import { writeAtomically } from './files.mjs';
 import { userIdsOf } from './os-users.mjs';
 
+/** Held only by this module, so `ownFoldersOf` is the only way to hold a member's own folders. */
+const ALLOWED = Symbol('OwnFolders construction');
+
 /**
- * Makes a folder inside a board folder, and every folder above it, each with the mode `modeOf`
- * gives it. A folder that exists already is left as it is.
- *
- * This is the one place a member's folders are made, so the rule for them holds for every command
- * that makes one: a folder inside a member's own (its outbox and state) is made only by the user
- * the member's grants entry names, and is refused, before anything is made, for any other user
- * and where the member's folder there already is another user's. Where the entry names no user,
- * any user's process makes them.
- *
- * @param {string} root the board folder
- * @param {string} folder the folder to make, inside `root` or `root` itself
- * @throws {import('../refusal.mjs').BoardRefusal} `not-granted` where the user running is not the
- *   member's, or its folder is another's; `bad-grants` where the user named is not on the machine
+ * A member's own folders, its outbox and its state, and the files the board keeps in its state, as
+ * a process holds them once the board's rule for them allowed its user (`ownFoldersOf`). Every
+ * operation that makes, writes, renames or removes anything in a member's folders takes one of
+ * these rather than a path, so none of them runs for a user the rule refuses.
  */
-export async function makeBoardFolder(root, folder) {
-  const parts = path.relative(root, folder).split(path.sep).filter(Boolean);
-  await refuseUnlessMembersUser(root, parts);
-  await mkdir(path.dirname(root), { recursive: true });
-  for (let depth = 0; depth <= parts.length; depth += 1) await makeOneFolder(path.join(root, ...parts.slice(0, depth)), modeOf(parts.slice(0, depth)));
+export class OwnFolders {
+  constructor(token, folder, member) {
+    if (token !== ALLOWED) throw new TypeError("a member's own folders are had only from ownFoldersOf");
+    this.root = folder.root;
+    this.member = member;
+    this.outbox = folder.outbox(member);
+    this.state = folder.state(member);
+    this.heartbeat = folder.heartbeat(member);
+    this.receiver = folder.receiver(member);
+    this.wakes = folder.wakes(member);
+    Object.freeze(this);
+  }
 }
 
-/** Writes a file atomically inside a board folder, making its folders with their modes first; `now` is as `writeAtomically` takes it. */
-export async function writeInBoard(root, file, text, now) {
-  await makeBoardFolder(root, path.dirname(file));
+/**
+ * The member's own folders, for a process the board's rule allows to touch them: asked once, before
+ * anything in them is made, written or removed. The rule is `makingRefusal`: where the member's
+ * grants entry names an operating-system user, only a process of that user is allowed, and only
+ * while the member's outbox and state folder, where either is there, are that user's. Where the
+ * entry names no user, every process is allowed.
+ *
+ * @param {ReturnType<typeof import('./board-folder.mjs').boardFolder>} folder the board's folder
+ * @param {MemberId} member
+ * @returns {Promise<OwnFolders>}
+ * @throws {import('../refusal.mjs').BoardRefusal} `not-granted` where the user running is not the
+ *   member's, or its outbox or state folder is another's; `bad-grants` where the user named is not
+ *   on the machine
+ */
+export async function ownFoldersOf(folder, member) {
+  const trust = await trustOf(folder.root, member);
+  const maker = userInfo().uid;
+  for (const [owned, what] of [[folder.outbox(member), 'the outbox'], [folder.state(member), 'the state folder']]) {
+    const uid = await ownerOf(owned);
+    const refusal = makingRefusal({ ...trust, member, maker, existing: uid === undefined ? undefined : { uid, what } });
+    if (refusal !== undefined) throw refusal;
+  }
+  return new OwnFolders(ALLOWED, folder, member);
+}
+
+/**
+ * @param {unknown} own
+ * @returns {OwnFolders} `own`, where `ownFoldersOf` gave it
+ * @throws {TypeError} for anything else, such as a path or an object of paths
+ */
+export function requireOwnFolders(own) {
+  if (!(own instanceof OwnFolders)) throw new TypeError("a member's own folders are had only from ownFoldersOf");
+  return own;
+}
+
+/**
+ * Makes a folder inside the member's own folders, and every folder above it, each with the mode
+ * `modeOf` gives it. A folder that exists already is left as it is.
+ *
+ * @param {OwnFolders} own
+ * @param {string} folder a folder inside the member's own folders, its outbox or state among them
+ * @throws {TypeError} where `own` is not from `ownFoldersOf`, or `folder` is not inside the
+ *   member's own folders
+ */
+export async function makeOwnFolder(own, folder) {
+  requireOwnFolders(own);
+  const parts = partsInside(own.root, folder);
+  if (!own.member.equals(memberWhoseFolderIs(parts))) throw new TypeError(`${folder} is not inside the folders of ${own.member}`);
+  await makeFolders(own.root, parts);
+}
+
+/** Writes a file atomically inside the member's own folders, making its folders first (`makeOwnFolder`); `now` is as `writeAtomically` takes it. */
+export async function writeInOwnFolder(own, file, text, now) {
+  await makeOwnFolder(own, path.dirname(file));
   await writeAtomically(file, text, now);
 }
 
-/** The member a folder inside its own belongs to, given the folder's parts inside the board folder; undefined for any other folder. */
-function memberWhoseFolderIs(parts) {
-  const inside = parts.findIndex((part) => part.startsWith('.'));
-  return parts[0] === 'members' && inside > 1 ? MemberId.parse(parts.slice(1, inside).join('/')) : undefined;
+/**
+ * Makes a folder inside a board folder that is no member's own, and every folder above it, each
+ * with the mode `modeOf` gives it: the board folder, the forwarder's folders, and the shared
+ * folders holding the members' folders. A folder that exists already is left as it is.
+ *
+ * @param {string} root the board folder
+ * @param {string} folder the folder to make, inside `root` or `root` itself
+ * @throws {TypeError} for a folder inside a member's own folders, which only `makeOwnFolder` makes
+ */
+export async function makeBoardFolder(root, folder) {
+  const parts = partsInside(root, folder);
+  const member = memberWhoseFolderIs(parts);
+  if (member !== undefined) throw new TypeError(`${folder} is inside the folders of ${member}, which are made only from ownFoldersOf`);
+  await makeFolders(root, parts);
+}
+
+/** Writes a file atomically inside a board folder that is no member's own, making its folders with their modes first; `now` is as `writeAtomically` takes it. */
+export async function writeInBoard(root, file, text, now) {
+  await makeBoardFolder(root, path.dirname(file));
+  await writeAtomically(file, text, now);
 }
 
 /**
@@ -58,14 +126,19 @@ export async function trustOf(root, member) {
   return { grants, userIds: userIdsOf(user === undefined ? [] : [user]) };
 }
 
-async function refuseUnlessMembersUser(root, parts) {
-  const member = memberWhoseFolderIs(parts);
-  if (member === undefined) return;
-  const owned = path.join(root, ...parts.slice(0, parts.findIndex((part) => part.startsWith('.')) + 1));
-  const uid = await ownerOf(owned);
-  const existing = uid === undefined ? undefined : { uid, what: path.basename(owned) === '.outbox' ? 'the outbox' : 'the state folder' };
-  const refusal = makingRefusal({ ...(await trustOf(root, member)), member, maker: userInfo().uid, existing });
-  if (refusal !== undefined) throw refusal;
+function partsInside(root, folder) {
+  return path.relative(root, folder).split(path.sep).filter(Boolean);
+}
+
+/** The member a folder inside its own belongs to, given the folder's parts inside the board folder; undefined for any other folder. */
+function memberWhoseFolderIs(parts) {
+  const inside = parts.findIndex((part) => part.startsWith('.'));
+  return parts[0] === 'members' && inside > 1 ? MemberId.parse(parts.slice(1, inside).join('/')) : undefined;
+}
+
+async function makeFolders(root, parts) {
+  await mkdir(path.dirname(root), { recursive: true });
+  for (let depth = 0; depth <= parts.length; depth += 1) await makeOneFolder(path.join(root, ...parts.slice(0, depth)), modeOf(parts.slice(0, depth)));
 }
 
 async function ownerOf(folder) {

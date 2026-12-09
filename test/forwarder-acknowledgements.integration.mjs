@@ -66,21 +66,14 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     assert.deepEqual(await recordedAcknowledged(id), []);
   });
 
-  test('made by a member whose named user the machine does not have, waits unrefused in its outbox, and the message is not handed over again', async () => {
+  test('made by a member whose named user the machine does not have, waits unrefused in its outbox, and that member is handed nothing, its take refused bad-grants', async () => {
     await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
     await board.start();
     const id = await post('for a critic the machine lacks');
-    const port = openLocalBoard(board.folder, systemTiming);
-    const handedOver = [];
-    for (let round = 0; round < 3; round += 1) {
-      const taken = await port.take(critic, { timeout: 500 });
-      if (taken !== undefined) {
-        handedOver.push(taken.message.id.toString());
-        await files.placeInOutbox(critic, acknowledging(taken.message.id), serialiseRequest(acknowledgeRequest()));
-      }
-      await sleep(300);
-    }
-    assert.deepEqual(handedOver, [id]);
+    await files.placeInOutbox(critic, acknowledging(BoardId.parse(id)), serialiseRequest(acknowledgeRequest()));
+    await sleep(500);
+    await assert.rejects(openLocalBoard(board.folder, systemTiming).take(critic, { timeout: 500 }), { code: 'bad-grants' });
+    assert.deepEqual(await files.unacknowledgedTo(critic), [id]);
     assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
     assert.equal((await files.outboxFiles(critic)).length, 1);
   });
@@ -89,8 +82,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
     await board.start();
     const id = await post('for a critic the machine lacks');
-    const taken = await openLocalBoard(board.folder, systemTiming).take(critic, { timeout: 2000 });
-    await files.placeInOutbox(critic, acknowledging(taken.message.id), serialiseRequest(acknowledgeRequest()));
+    await files.placeInOutbox(critic, acknowledging(BoardId.parse(id)), serialiseRequest(acknowledgeRequest()));
     await sleep(500);
     assert.deepEqual(await files.unacknowledgedTo(critic), [id], 'the acknowledgement waits');
     await board.grant(GRANTS);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, opendir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
+import { ownFoldersOf } from '../src/local/board-folders.mjs';
 import { MAX_OUTBOX_ENTRIES, MAX_SERVED_OUTBOX_ENTRIES, readOutbox, writeIntoOutbox } from '../src/local/outbox.mjs';
 import { clearStaleTemporaries } from '../src/local/files.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -15,10 +16,14 @@ const requestName = (index) => `${String(index).padStart(4, '0')}.json`;
 
 /** A member's outbox in a fresh board folder, made and empty. */
 async function boardsOutbox() {
-  const root = path.join(await newOutbox(), 'board');
-  const outbox = boardFolder(root).outbox(member);
-  await mkdir(outbox, { recursive: true });
-  return { root, outbox };
+  const own = await membersOwnFolders();
+  await mkdir(own.outbox, { recursive: true });
+  return { own, outbox: own.outbox };
+}
+
+/** The member's own folders in a fresh board folder whose grants name no user, made by nothing yet. */
+async function membersOwnFolders() {
+  return ownFoldersOf(boardFolder(path.join(await newOutbox(), 'board')), member);
 }
 
 /** An outbox holding `requests` request files and `others` entries that are not requests. */
@@ -49,31 +54,30 @@ test("an outbox past the members' bound is read whole, as far as the forwarder's
 });
 
 /** Writes a request of the builder's into `outbox`, answering `'placed'` or the code it was refused with. */
-const written = (root, outbox, name, openFolder) => writeIntoOutbox({ root, outbox, name, text: `{"name":"${name}"}`, member }, { now: virtualClock().now, openFolder }).then(() => 'placed', (error) => error.code);
+const written = (own, name, openFolder) => writeIntoOutbox(own, { name, text: `{"name":"${name}"}` }, { now: virtualClock().now, openFolder }).then(() => 'placed', (error) => error.code);
 
 test('a request is written into an outbox holding fewer entries than the bound, and refused outbox-full, leaving nothing, once it holds that many', async () => {
-  const { root, outbox } = await boardsOutbox();
+  const { own, outbox } = await boardsOutbox();
   for (let index = 0; index < MAX_OUTBOX_ENTRIES - 1; index += 1) await writeFile(path.join(outbox, requestName(index)), '{}');
-  assert.equal(await written(root, outbox, 'last.json'), 'placed');
+  assert.equal(await written(own, 'last.json'), 'placed');
   assert.equal(await readFile(path.join(outbox, 'last.json'), 'utf8'), '{"name":"last.json"}');
   const before = (await readdir(outbox)).sort();
-  await assert.rejects(writeIntoOutbox({ root, outbox, name: 'past.json', text: '{}', member }, { now: virtualClock().now }), (error) => error.code === 'outbox-full' && error.message.includes('run/builder'));
+  await assert.rejects(writeIntoOutbox(own, { name: 'past.json', text: '{}' }, { now: virtualClock().now }), (error) => error.code === 'outbox-full' && error.message.includes('run/builder'));
   assert.deepEqual((await readdir(outbox)).sort(), before);
 });
 
 test("a member's outbox and its folders are made for its first request", async () => {
-  const root = path.join(await newOutbox(), 'board');
-  const outbox = boardFolder(root).outbox(member);
-  assert.equal(await written(root, outbox, 'first.json'), 'placed');
-  assert.deepEqual(await readdir(outbox), ['first.json']);
+  const own = await membersOwnFolders();
+  assert.equal(await written(own, 'first.json'), 'placed');
+  assert.deepEqual(await readdir(own.outbox), ['first.json']);
 });
 
 test('requests written at once never make an outbox hold more than the bound, even when each counts the outbox before any of them is placed', async () => {
-  const { root, outbox } = await boardsOutbox();
+  const { own, outbox } = await boardsOutbox();
   for (let index = 0; index < MAX_OUTBOX_ENTRIES - 4; index += 1) await writeFile(path.join(outbox, requestName(index)), '{}');
   const writers = 16;
   const openFolder = countsReleasedTogether(writers);
-  const answers = await Promise.all(Array.from({ length: writers }, (_, index) => written(root, outbox, `at-once-${index}.json`, openFolder)));
+  const answers = await Promise.all(Array.from({ length: writers }, (_, index) => written(own, `at-once-${index}.json`, openFolder)));
   const entries = await readdir(outbox);
   assert.ok(entries.length <= MAX_OUTBOX_ENTRIES, `${entries.length} entries`);
   assert.deepEqual(entries.filter((name) => name.startsWith('.')), [], 'no temporary is left');
@@ -106,7 +110,7 @@ test("an outbox past the forwarder's bound is read no further than one entry pas
 });
 
 test("a request whose temporary file is swept as stale before it is renamed is written again, under a new one, and lands once", async () => {
-  const { root, outbox } = await boardsOutbox();
+  const { own, outbox } = await boardsOutbox();
   const clock = virtualClock();
   const STALE_AFTER_MS = 1000;
   let swept = false;
@@ -119,16 +123,16 @@ test("a request whose temporary file is swept as stale before it is renamed is w
     }
     return opendir(folder);
   };
-  await writeIntoOutbox({ root, outbox, name: 'slow.json', text: '{"name":"slow.json"}', member }, { now: clock.now, openFolder });
+  await writeIntoOutbox(own, { name: 'slow.json', text: '{"name":"slow.json"}' }, { now: clock.now, openFolder });
   assert.equal(swept, true);
   assert.deepEqual(await readdir(outbox), ['slow.json']);
   assert.equal(await readFile(path.join(outbox, 'slow.json'), 'utf8'), '{"name":"slow.json"}');
 });
 
 test('a request written under a name the outbox already holds leaves the request there as it is, and answers its text', async () => {
-  const { root, outbox } = await boardsOutbox();
+  const { own, outbox } = await boardsOutbox();
   const clock = virtualClock();
-  const write = (text) => writeIntoOutbox({ root, outbox, name: 'same.json', text, member }, { now: clock.now });
+  const write = (text) => writeIntoOutbox(own, { name: 'same.json', text }, { now: clock.now });
   assert.equal(await write('first'), undefined);
   assert.equal(await write('second'), 'first');
   assert.equal(await readFile(path.join(outbox, 'same.json'), 'utf8'), 'first');

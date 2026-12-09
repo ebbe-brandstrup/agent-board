@@ -7,7 +7,7 @@ import path from 'node:path';
 import { wakeRecordContract } from './contract/wake-records.mjs';
 import { openLocalBoard } from '../src/local/adapter.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
-import { makeBoardFolder } from '../src/local/board-folders.mjs';
+import { makeOwnFolder, ownFoldersOf } from '../src/local/board-folders.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SessionId } from '../src/session-id.mjs';
@@ -39,8 +39,9 @@ describe("the local board's unread posts to a member", () => {
     database.close();
     await assert.rejects(port.lastWake(critic), (error) => error.code === 'bad-record');
     const builder = MemberId.parse(MEMBERS.builder);
-    await makeBoardFolder(board.folder, boardFolder(board.folder).state(builder));
-    await writeFile(boardFolder(board.folder).wakes(builder), 'not a database, though long enough to have a header to read');
+    const own = await ownFoldersOf(boardFolder(board.folder), builder);
+    await makeOwnFolder(own, own.state);
+    await writeFile(own.wakes, 'not a database, though long enough to have a header to read');
     await assert.rejects(port.lastWake(builder), (error) => error.code === 'bad-record');
   });
 

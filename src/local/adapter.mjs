@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -11,13 +10,13 @@ import { requireSessionId } from '../session-id.mjs';
 import { parseArmedReceiver, serialiseArmedReceiver } from './armed-receiver.mjs';
 import { boardFolder } from './board-folder.mjs';
 import { clearStaleTemporaries, removeIfPresent, textIfPresent, unlessUnreadable } from './files.mjs';
-import { trustOf, writeInBoard } from './board-folders.mjs';
+import { ownFoldersOf, trustOf, writeInOwnFolder } from './board-folders.mjs';
 import { membersFolderRefusal } from './folder-owner.mjs';
 import { isDecided, isSettled, isShownTo, messageShownTo, refuseUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
 import { isForwarderLive } from './forwarder-record.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { heartbeatFor, isPresent, parseHeartbeat, serialiseHeartbeat } from './heartbeat.mjs';
-import { EMPTY_WAKE_RECORD, handedIds, handedTo, lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
+import { handedIds, handedTo, lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
 import { commitWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { readOutbox, writeIntoOutbox } from './outbox.mjs';
 import { answerFromRecord, pollRecord } from './record-reads.mjs';
@@ -46,6 +45,12 @@ const UNREAD_PAGE = 500;
  * acknowledging asks for it in the member's outbox, without waiting for the forwarder. Each command run
  * as a member, `post`, `take`, `markRead`, `heartbeat` and `posts`, first removes the requests in
  * that member's outbox whose outcome the record holds.
+ *
+ * Every operation that makes, writes or removes anything in a member's folders, or opens its wake
+ * record, `post`, `take`, `markRead`, `heartbeat`, `posts`, `armReceiver`, `startRun`, `commitWake`,
+ * `nextUnread`, `unreadCount` and `lastWake`, first asks the board's rule for them (`ownFoldersOf`)
+ * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
+ * does not allow.
  *
  * The unread posts to a member are those whose read the record does not hold, less, for each
  * session, the ones the member's wake record says were handed to its current run. The wake record
@@ -87,7 +92,7 @@ export function openLocalBoard(root, timing) {
     armReceiver: (member, receiver) => armReceiver(folder, member, receiver, timing.clock.now),
     armedReceiver: (member) => armedReceiver(folder, member),
     unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session), timing),
-    lastWake: async (member) => lastWakeOf((await wakeRecordOf(folder, member, timing)).record),
+    lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member), { clock: timing.clock })).record),
     records: (reader, { after } = {}) => readRecords(folder, reader, after, timing),
     mayPost: (member) => grantedToPost(folder, member),
   });
@@ -95,11 +100,12 @@ export function openLocalBoard(root, timing) {
 
 async function post(folder, { from, to, text, replyTo, id }, timing) {
   const asked = { message: id ?? BoardId.fresh() };
-  await tidyOutbox(folder, from, timing);
+  const own = await ownFoldersOf(folder, from);
+  await tidyOutbox(folder, own, timing);
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, from);
   const held = () => pollRecord(folder, (record) => shownPost(grants, from, record.post(asked.message)));
-  const settled = await submitPost(requestsOf(folder, from, asked, timing, held), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  const settled = await submitPost(requestsOf(folder, own, asked, timing, held), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
   return answerOfPost(asked.message, settled);
 }
 
@@ -112,29 +118,29 @@ async function post(folder, { from, to, text, replyTo, id }, timing) {
  * @throws {BoardRefusal} `unknown-message` and `not-granted` as the forwarder refuses them
  */
 async function markRead(folder, id, reader, timing) {
-  await tidyOutbox(folder, reader, timing);
+  const own = await ownFoldersOf(folder, reader);
+  await tidyOutbox(folder, own, timing);
   const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh() };
   const grants = await readGrants(folder.grants);
   const addressed = await pollRecord(folder, (record) => ({ post: record.addressed(id) }));
   if (addressed !== undefined) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
   refuseUnlessDefined(grants, reader);
   const held = () => pollRecord(folder, (record) => settledView(record, reader, asked));
-  return submitRead(requestsOf(folder, reader, asked, timing, held), asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  return submitRead(requestsOf(folder, own, asked, timing, held), asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
 }
 
 /**
  * The member's outbox and the record, as the door `submission.mjs` submits a request through: a
  * request is a file in the outbox, removed once the record holds its outcome.
  */
-function requestsOf(folder, member, asked, timing, held) {
+function requestsOf(folder, own, asked, timing, held) {
   return {
     held,
-    refusal: (name) => pollRecord(folder, (record) => record.refusal(member, name)),
+    refusal: (name) => pollRecord(folder, (record) => record.refusal(own.member, name)),
     forwarderLive: () => forwarderLive(folder, timing),
     write: async (name, request) => {
-      const file = path.join(folder.outbox(member), name);
-      const first = await writeIntoOutbox({ root: folder.root, outbox: folder.outbox(member), name, text: serialiseRequest(request), member }, { now: timing.clock.now });
-      return { remove: () => removeIfPresent(file), existing: first === undefined ? undefined : postAsked(member, first) };
+      const first = await writeIntoOutbox(own, { name, text: serialiseRequest(request) }, { now: timing.clock.now });
+      return { remove: () => removeIfPresent(path.join(own.outbox, name)), existing: first === undefined ? undefined : postAsked(own.member, first) };
     },
   };
 }
@@ -161,12 +167,12 @@ function settledView(record, member, asked) {
 }
 
 /** Clears the member's stale temporary files, and removes its outbox requests whose outcome the record holds. */
-async function tidyOutbox(folder, member, { clock, leases }) {
-  await clearStaleTemporaries([folder.outbox(member), folder.state(member)], clock.now(), leases.staleWrite);
-  const { names } = await readOutbox(folder.outbox(member));
+async function tidyOutbox(folder, own, { clock, leases }) {
+  await clearStaleTemporaries([own.outbox, own.state], clock.now(), leases.staleWrite);
+  const { names } = await readOutbox(own.outbox);
   if (names.length === 0) return;
-  const decided = await pollRecord(folder, (record) => names.filter((name) => isDecided(record, { owner: member, name })));
-  for (const name of decided ?? []) await removeIfPresent(path.join(folder.outbox(member), name));
+  const decided = await pollRecord(folder, (record) => names.filter((name) => isDecided(record, { owner: own.member, name })));
+  for (const name of decided ?? []) await removeIfPresent(path.join(own.outbox, name));
 }
 
 async function forwarderLive(folder, { clock }) {
@@ -174,11 +180,12 @@ async function forwarderLive(folder, { clock }) {
 }
 
 async function take(folder, member, timeout, timing) {
-  await tidyOutbox(folder, member, timing);
+  const own = await ownFoldersOf(folder, member);
+  await tidyOutbox(folder, own, timing);
   const deadline = timeout === undefined ? Infinity : Date.now() + timeout;
   for (;;) {
-    const next = await answerFromRecord(folder, (record) => firstUnacknowledged(folder, record, member), { timing });
-    if (next !== undefined) return taken(folder, member, next, timing);
+    const next = await answerFromRecord(folder, (record) => firstUnacknowledged(own, record), { timing });
+    if (next !== undefined) return taken(folder, own, next, timing);
     if (Date.now() >= deadline) return undefined;
     await sleep(Math.min(POLL_MS, deadline - Date.now()));
   }
@@ -189,16 +196,16 @@ async function take(folder, member, timeout, timing) {
  * for. The outbox is listed before the record is read: a request is tidied away only once the record
  * holds its outcome, so a request missing from the listing is one the record then answers.
  */
-async function firstUnacknowledged(folder, record, member) {
-  const asked = await askedBy(folder, member, ASKS.acknowledge);
-  for (const candidate of record.unacknowledgedTo(member)) if (!asked.has(candidate.id.toString())) return candidate;
+async function firstUnacknowledged(own, record) {
+  const asked = await askedBy(own.outbox, ASKS.acknowledge);
+  for (const candidate of record.unacknowledgedTo(own.member)) if (!asked.has(candidate.id.toString())) return candidate;
   return undefined;
 }
 
 /** The ids of the messages for which the member's outbox asks for the fact `fact`. */
-async function askedBy(folder, member, fact) {
+async function askedBy(outbox, fact) {
   const asked = new Set();
-  for (const name of (await readOutbox(folder.outbox(member))).names) {
+  for (const name of (await readOutbox(outbox)).names) {
     const request = requestOrUndefined(name);
     if (request?.fact === fact) asked.add(request.message.toString());
   }
@@ -214,9 +221,10 @@ async function askedBy(folder, member, fact) {
  * once its wake is committed is what keeps it from a run that has read it.
  */
 async function nextUnread(folder, member, session, timeout, except, timing) {
+  const own = await ownFoldersOf(folder, member);
   const deadline = timeout === undefined ? Infinity : Date.now() + timeout;
   for (;;) {
-    const [next] = await waitingFor(folder, member, session, except, timing);
+    const [next] = await waitingFor(folder, own, session, except, timing);
     const post = next === undefined ? undefined : await answerFromRecord(folder, (record) => record.post(BoardId.parse(next)), { timing, orElse: () => undefined });
     if (post !== undefined) return handedMessage(post);
     if (Date.now() >= deadline) return undefined;
@@ -225,13 +233,13 @@ async function nextUnread(folder, member, session, timeout, except, timing) {
 }
 
 async function unreadCount(folder, member, session, timing) {
-  return (await waitingFor(folder, member, session, new Set(), timing)).length;
+  return (await waitingFor(folder, await ownFoldersOf(folder, member), session, new Set(), timing)).length;
 }
 
 /** The ids of the unread posts to the member, oldest first, that the run of `session` was not handed and `except` does not name. */
-async function waitingFor(folder, member, session, except, timing) {
-  const unread = await unreadIdsTo(folder, member, timing);
-  const handed = handedTo((await wakeRecordOf(folder, member, timing)).record, session);
+async function waitingFor(folder, own, session, except, timing) {
+  const unread = await unreadIdsTo(folder, own.member, timing);
+  const handed = handedTo((await readWakeRecord(own, { clock: timing.clock })).record, session);
   return unread.filter((id) => !handed.has(id) && !except.has(id));
 }
 
@@ -246,13 +254,6 @@ async function unreadIdsTo(folder, member, timing) {
   }
 }
 
-/** The member's wake record, taken only from a state folder that is the member's. */
-async function wakeRecordOf(folder, member, { clock }) {
-  const file = folder.wakes(member);
-  if (!existsSync(file) || (await stateFolderRefusal(folder, member)) !== undefined) return { record: EMPTY_WAKE_RECORD, version: -1 };
-  return readWakeRecord(file, { clock });
-}
-
 /**
  * Changes the member's wake record and commits it whole, reading it again and changing it again
  * where another of the member's receivers committed first.
@@ -262,13 +263,14 @@ async function wakeRecordOf(folder, member, { clock }) {
  * @returns {Promise<boolean>} whether the change was committed
  */
 async function changeWakeRecord(folder, member, change, timing) {
+  const own = await ownFoldersOf(folder, member);
   for (;;) {
-    const { record, version } = await wakeRecordOf(folder, member, timing);
+    const { record, version } = await readWakeRecord(own, { clock: timing.clock });
     const held = handedIds(record);
     const read = await pollRecord(folder, (board) => held.filter((id) => board.facts(BoardId.parse(id)).read !== undefined));
     const changed = change(record, new Set(read ?? []));
     if (changed === undefined) return false;
-    if (await commitWakeRecord({ root: folder.root, file: folder.wakes(member) }, version, changed, { clock: timing.clock })) return true;
+    if (await commitWakeRecord(own, version, changed, { clock: timing.clock })) return true;
   }
 }
 
@@ -282,19 +284,20 @@ async function show(folder, reader, id, timing) {
   return messageShownTo(await readGrants(folder.grants), reader, post, id);
 }
 
-function taken(folder, member, post, timing) {
+function taken(folder, own, post, timing) {
   const { id } = post;
   const ack = async () => {
     const asked = { message: id, fact: ASKS.acknowledge, attempt: BoardId.fresh() };
-    await requestsOf(folder, member, asked, timing).write(requestFileName(asked), acknowledgeRequest());
+    await requestsOf(folder, own, asked, timing).write(requestFileName(asked), acknowledgeRequest());
   };
   return { message: handedMessage(post), ack };
 }
 
 async function heartbeat(folder, member, ttl, timing) {
-  await tidyOutbox(folder, member, timing);
+  const own = await ownFoldersOf(folder, member);
+  await tidyOutbox(folder, own, timing);
   const beat = heartbeatFor(timing.clock.now(), ttl);
-  await writeInBoard(folder.root, folder.heartbeat(member), serialiseHeartbeat(beat), timing.clock.now);
+  await writeInOwnFolder(own, own.heartbeat, serialiseHeartbeat(beat), timing.clock.now);
   return { until: beat.until };
 }
 
@@ -312,7 +315,8 @@ async function present(folder, member, { clock }) {
  * order receivers armed at once and every reader after sees the one renamed last.
  */
 async function armReceiver(folder, member, receiver, now) {
-  await writeInBoard(folder.root, folder.receiver(member), serialiseArmedReceiver(requireBoardId(receiver)), now);
+  const own = await ownFoldersOf(folder, member);
+  await writeInOwnFolder(own, own.receiver, serialiseArmedReceiver(requireBoardId(receiver)), now);
 }
 
 /**
@@ -346,7 +350,7 @@ async function stateFolderRefusal(folder, member) {
 }
 
 async function posts(folder, reader, from, timing) {
-  await tidyOutbox(folder, reader, timing);
+  await tidyOutbox(folder, await ownFoldersOf(folder, reader), timing);
   if (!mayRead(await readGrants(folder.grants), reader, from)) throw new BoardRefusal('not-granted', `${reader} may not read the posts of ${from}`);
   return answerFromRecord(folder, (record) => record.postsFrom(from), { timing });
 }
