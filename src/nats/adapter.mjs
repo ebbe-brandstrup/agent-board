@@ -10,7 +10,7 @@ import { handedMessage, parseRecord } from '../records.mjs';
 import { isLive as isLease, leaseUntil } from '../lease.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
-import { asRefusal, BUCKETS, connectBoard, isHeld, isLive, reconnecting } from './board-client.mjs';
+import { asRefusal, BUCKETS, connectBoard, isLive, reconnecting } from './board-client.mjs';
 import { hasForwarder } from './forwarding.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { REQUEST_NAME_HEADER, REQUESTS, SLOTS, STREAM } from './layout.mjs';
@@ -142,7 +142,8 @@ function refuseUnlessAddressable(client, address) {
  * removes it once the board holds its outcome; `held` gets what settles it. Each step is made on the
  * connection as it is then, made again where it closed, settles `no-board` once that connection
  * closes, and reports every failure of the server's as a board refusal, as the submission reads
- * them. A write whose connection cannot be opened has written nothing, so it is marked `wroteNothing`.
+ * them. A write whose connection cannot be opened has written nothing, so it is marked `wroteNothing`,
+ * as `asRefusal` marks a request the server refused for the credential's permissions.
  *
  * @param {{ open: () => Promise<object> }} connection
  * @param {import('../system-clock.mjs').Clock} clock
@@ -208,25 +209,15 @@ async function queuedUnder(client, name) {
 /**
  * Sends a request to the first of the member's slots that holds none.
  *
- * @throws {BoardRefusal} marked `wroteNothing`: `outbox-full` where every slot holds a request, and
- *   `not-granted` where the server refuses the member's credential a write to its own slot
+ * @throws {BoardRefusal} `outbox-full`, marked `wroteNothing`, where every slot holds a request
  */
 async function send(client, name, text) {
   const start = Math.floor(Math.random() * SLOTS);
   for (let offset = 0; offset < SLOTS; offset += 1) {
-    const sent = await writtenToSlot(client, SUBJECTS.request(client.member, (start + offset) % SLOTS), text, name);
+    const sent = await client.writeOnce(SUBJECTS.request(client.member, (start + offset) % SLOTS), text, { headers: headed(name) });
     if (sent !== undefined) return;
   }
   throw wroteNothing(new BoardRefusal('outbox-full', `${client.member} has ${SLOTS} requests waiting for the forwarder, the most it may; wait for the forwarder to take them`));
-}
-
-async function writtenToSlot(client, subject, text, name) {
-  try {
-    return await client.writeOnce(subject, text, { headers: headed(name) });
-  } catch (error) {
-    if (asRefusal(error).code !== 'not-granted') throw error;
-    throw wroteNothing(new BoardRefusal('not-granted', `the board does not take requests from ${client.member}'s credential; the installation issues it again with \`board issue\``));
-  }
 }
 
 function headed(name) {
@@ -310,25 +301,24 @@ export async function take(client, member, { timeout } = {}, { clock, leases }) 
 
 /**
  * Makes the member's durable listener, which hands a taken message again once `redelivery`
- * milliseconds have passed without its acknowledgement. Where the listener exists already with
- * another length, as one made under another setting, the server refuses to make it again, so its
- * length is updated.
+ * milliseconds have passed without its acknowledgement, or, where it exists already under another
+ * length, as one made under another setting, gives it this one.
+ *
+ * Both are one request, which states the listener's whole configuration and asks the server to make
+ * it or update it, on the subject that makes the member's listener and nothing else. The library's
+ * `update` would first ask for the consumer's information, a request the member's permissions do not
+ * admit for its listener and need not: the board states every field of the listener, so it has
+ * nothing to read back.
  */
 async function listenerAfter(client, listener, member, redelivery) {
-  const ackWait = redelivery * 1_000_000;
-  try {
-    await client.jsm.consumers.add(STREAM, {
-      durable_name: listener,
-      filter_subject: SUBJECTS.postsTo(member),
-      ack_policy: 'explicit',
-      ack_wait: ackWait,
-      max_ack_pending: 1,
-      deliver_policy: 'all',
-    });
-  } catch (error) {
-    if (!isHeld(error)) throw error;
-    await client.jsm.consumers.update(STREAM, listener, { ack_wait: ackWait });
-  }
+  await client.jsm.consumers.addOrUpdate(STREAM, {
+    durable_name: listener,
+    filter_subject: SUBJECTS.postsTo(member),
+    ack_policy: 'explicit',
+    ack_wait: redelivery * 1_000_000,
+    max_ack_pending: 1,
+    deliver_policy: 'all',
+  });
 }
 
 /**

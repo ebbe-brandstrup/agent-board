@@ -237,6 +237,18 @@ test('a post whose write the door refused having written nothing answers that re
   await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => error === full);
 });
 
+test('a post whose look at the board, once its request is written, is refused as a request that did nothing is not refused for it: the request is on the board, so the post reaches the board again and is delivered', async () => {
+  const clock = boundedClock();
+  let looks = 0;
+  const { door, writes } = doorAnswering({ clock, held: async () => {
+    looks += 1;
+    if (looks === 1) throw wroteNothing(new BoardRefusal('not-granted', 'the server refused the look'));
+    return sentBy(builder);
+  } });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { held: sentBy(builder) });
+  assert.equal(writes.length, 1);
+});
+
 test('a fault in the code while waiting for a written request is not taken for a queued post', async () => {
   const fault = new TypeError('not a function');
   const clock = virtualClock();

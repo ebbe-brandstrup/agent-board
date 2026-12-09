@@ -7,6 +7,8 @@ import { requestsOf, take } from '../src/nats/adapter.mjs';
 import { submitPost } from '../src/forwarder/submission.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { askedAgain, atomicBatch, connectionLimits, listing, reasking } from '../src/nats/board-client.mjs';
+import { REQUESTS } from '../src/nats/layout.mjs';
+import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { unreadOf } from '../src/nats/unread.mjs';
 import { newPost, serialiseRecord } from '../src/records.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -108,18 +110,14 @@ test('a listing whose views are all held waits for one, however long, and lists 
   assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) > 100_000, 'far past the old five seconds');
 });
 
-/** The member's own client for a listener, whose consumer is `existing` and whose pulls answer from `pulls`. */
-function listenerClient({ existing = false, pulls = [], clock }) {
-  const calls = { added: [], updated: [], published: [], flushed: 0, pulled: 0, waits: [] };
+/** The member's own client for a listener, whose pulls answer from `pulls`. */
+function listenerClient({ pulls = [], clock }) {
+  const calls = { made: [], published: [], flushed: 0, pulled: 0, waits: [] };
   const client = {
     member: critic,
     jsm: {
       consumers: {
-        add: async (stream, config) => {
-          calls.added.push(config);
-          if (existing) throw consumerHeld();
-        },
-        update: async (stream, name, changes) => { calls.updated.push([name, changes]); },
+        addOrUpdate: async (stream, config) => { calls.made.push(config); },
       },
     },
     pullOne: async (stream, consumer, wait) => {
@@ -142,22 +140,18 @@ const pulledPost = () => ({
   string: () => serialiseRecord(newPost({ id: BoardId.fresh(systemClock), from: builder, to: critic, text: 'hello', verifiedBy: 'credential', at: '2026-12-08T10:00:00.000Z', threadOf: () => undefined })),
 });
 
-test('a listener is made redelivering after the redelivery lease, in nanoseconds, and a listener that exists under another length has it updated', async () => {
+test('a listener is made or updated redelivering after the redelivery lease, in nanoseconds', async () => {
   const clock = boundedClock();
-  const timing = timingOf({ redelivery: 9000 }, clock);
-  const fresh = listenerClient({ clock, pulls: [pulledPost()] });
-  await take(fresh.client, critic, {}, timing);
-  assert.deepEqual([fresh.calls.added.map((config) => config.ack_wait), fresh.calls.updated], [[9_000_000_000], []]);
-  const existing = listenerClient({ clock, existing: true, pulls: [pulledPost()] });
-  await take(existing.client, critic, {}, timing);
-  assert.deepEqual(existing.calls.updated.map(([, changes]) => changes), [{ ack_wait: 9_000_000_000 }]);
+  const { client, calls } = listenerClient({ clock, pulls: [pulledPost()] });
+  await take(client, critic, {}, timingOf({ redelivery: 9000 }, clock));
+  assert.deepEqual(calls.made.map((config) => config.ack_wait), [9_000_000_000]);
 });
 
-test('a failure to make the listener that is not its existing under another length is thrown', async () => {
+test('a failure to make the listener is thrown', async () => {
   const clock = boundedClock();
   const { client } = listenerClient({ clock });
   const fault = new Error('stream not found');
-  client.jsm.consumers.add = async () => { throw fault; };
+  client.jsm.consumers.addOrUpdate = async () => { throw fault; };
   await assert.rejects(take(client, critic, {}, timingOf(undefined, clock)), fault);
 });
 
@@ -223,6 +217,18 @@ test('an atomic batch whose commit the server left unanswered, and whose last me
   };
   await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }], async (subject) => ({ string: () => (subject === 'b' ? '2' : 'other') }));
   assert.equal(sent, 2);
+});
+
+test("a post whose write the server refuses for the member's permissions, nothing having been written, is refused not-granted with no wait, saying to issue the credential again", async () => {
+  const clock = boundedClock();
+  const violation = new Error(`Permissions Violation for Publish to "$JS.API.DIRECT.GET.${REQUESTS}.${SUBJECTS.request(builder, 0)}"`);
+  const client = { member: builder, whileOpen: (work) => work, get: async () => { throw violation; }, writeOnce: async () => assert.fail('wrote after the server refused a request of the write') };
+  const door = requestsOf({ open: async () => client }, clock, { held: async () => undefined, posted: async () => undefined });
+  await assert.rejects(
+    submitPost(door, { message: BoardId.fresh(systemClock) }, { to: 'run/critic', text: 'hi' }, { from: builder, clock, livenessEvery: 1000, reachWithin: 60_000 }),
+    (error) => error.code === 'not-granted' && /board issue/.test(error.message) && error.details.id === undefined,
+  );
+  assert.equal(clock.slept.length, 0);
 });
 
 test('a post whose connection cannot be opened for its write, nothing having been written, is refused no-board with no id and no wait', async () => {

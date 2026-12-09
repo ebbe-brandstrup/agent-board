@@ -154,7 +154,9 @@ async function submitted(door, asked, request, pace, clash) {
  * Each first looks at what the board holds for the request, a delivery or the forwarder's recorded
  * refusal, and then, where the write is not known to have landed, writes it again under the same
  * name, which the forwarder decides once. A refusal the door marked `wroteNothing` is thrown as it
- * is, where no failure came before it. A fault that is not the board's is thrown as it is.
+ * is where it is the first write's and no failure came before it; once the request is written, the
+ * same mark on a failure of the wait says only that the look did nothing, so it is met as any
+ * other failure. A fault that is not the board's is thrown as it is.
  *
  * @returns {Promise<{ held?: unknown, refused?: BoardRefusal, queued?: string, unconfirmed?: BoardRefusal }>}
  *   `unconfirmed` is the failure of a write the board stayed out of reach of, so that it is not known
@@ -182,7 +184,8 @@ async function writtenAndDecided(door, name, request, clash, pace) {
       if (decision.queued === undefined) await written.remove().catch(() => {});
       return decision;
     } catch (failure) {
-      if (!(failure instanceof BoardRefusal) || (isUnwritten(failure) && !everFailed)) throw failure;
+      const wroteNothingYet = written === undefined && !everFailed && isUnwritten(failure);
+      if (!(failure instanceof BoardRefusal) || wroteNothingYet) throw failure;
       everFailed = true;
       failed ??= { at: pace.clock.now() };
       if (pace.clock.now() - failed.at >= pace.reachWithin) return written === undefined ? { unconfirmed: failure } : { queued: UNREACHABLE };
@@ -194,9 +197,9 @@ async function writtenAndDecided(door, name, request, clash, pace) {
 const UNWRITTEN = new WeakSet();
 
 /**
- * Marks a door's refusal of a write as one made before anything reached the board, such as a full
- * outbox, or a write the server refused to take, so a submission answers it as it is rather than
- * as a request that may be queued.
+ * Marks a refusal as one of a request that did nothing on the board, such as a full outbox, or a
+ * request the server refused to take, so a submission answers a write refused so as it is rather
+ * than as a request that may be queued.
  *
  * @param {BoardRefusal} refusal
  * @returns {BoardRefusal} the same refusal

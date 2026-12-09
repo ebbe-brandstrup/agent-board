@@ -3,6 +3,7 @@ import { createInbox, credsAuthenticator, headers, nanos, nuid, TimeoutError, ws
 import { jetstream, jetstreamManager } from '@nats-io/jetstream';
 import { Kvm } from '@nats-io/kv';
 import { connect } from '@nats-io/transport-node';
+import { wroteNothing } from '../forwarder/submission.mjs';
 import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { askKeeper } from './keeper.mjs';
@@ -506,13 +507,24 @@ export async function reaching(server, work) {
   }
 }
 
-/** @returns {Error} the refusal a failure of a request to the board is */
+/**
+ * The refusal a failure of a request to the board is, classified here once for every caller.
+ *
+ * The server's refusal of a credential, or of one request for the credential's permissions, is
+ * `not-granted`, and is marked `wroteNothing`: the server refuses such a request before acting on it,
+ * so it did nothing, and asking again under the same credential is refused the same way. Every
+ * request the board makes as a member is one `permissionsFor` admits, so a member's credential the
+ * server refuses one of was issued under other grants or by a board that asked less of it, and is
+ * issued again.
+ *
+ * @returns {Error}
+ */
 export function asRefusal(error, server = 'the NATS board') {
   if (error instanceof BoardRefusal) return error;
   const text = `${error?.message ?? error} ${error?.cause?.message ?? ''}`;
   if (/does not support 'tls'/i.test(text)) return new BoardRefusal('no-board', `the NATS board at ${server} cannot be reached encrypted: ${error.message}`);
-  if (/permissions? violation/i.test(text)) return new BoardRefusal('not-granted', `the board's server refused it: ${error.message}`);
-  if (/authorization violation|authentication/i.test(text)) return new BoardRefusal('not-granted', `the board's server refused the credential: ${error.message}`);
+  if (/permissions? violation/i.test(text)) return wroteNothing(new BoardRefusal('not-granted', `the board's server refused a request its credential does not permit, so nothing was done (${error.message}); a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with \`board issue\``));
+  if (/authorization violation|authentication/i.test(text)) return wroteNothing(new BoardRefusal('not-granted', `the board's server refused the credential: ${error.message}`));
   if (/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|timeout|timed out|closed|CONNECTION_REFUSED|no responders/i.test(text)) {
     return new BoardRefusal('no-board', `the NATS board at ${server} cannot be reached: ${error.message}`);
   }
