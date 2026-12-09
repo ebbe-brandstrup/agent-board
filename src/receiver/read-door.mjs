@@ -44,7 +44,9 @@ export async function readFromPrompt({ port, member, harness, input }) {
 /**
  * The read step of a receiver its session's event arms: writes read as `readFromPrompt` does.
  * Reading and arming are independent, so a read step that fails does not stop the receiver from
- * arming: its error is reported instead of thrown.
+ * arming: its error is reported instead of thrown. It has no time limit of its own: each read waits
+ * for its outcome as `markRead` does, without a limit while a live forwarder has not decided it, so
+ * the receiver arms only once every read is answered (TECH_DEBT).
  *
  * @param {object} input as `readFromPrompt` takes it
  * @returns {Promise<{ read: string[], queued: string[], refused: { id: string, refused: string }[],

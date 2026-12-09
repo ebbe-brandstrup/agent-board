@@ -97,6 +97,16 @@ of the member until it resumes; they wait for it without a time limit, which a h
 return. Reads never wait, and a process stopped anywhere else holds nothing. Revisit if a member is seen stopped this way, or if a file
 system offers a compare-and-swap that needs no lock.
 
+## A receiver arms only once the reads its event asked for are answered
+
+A receiver armed by its session's events first marks read each message framed in the event's prompt, then arms. Each
+read waits for its outcome as `board read` does, with no time limit while a live forwarder has not decided it, which
+is intended: a read the board has the request for is recorded however long that takes. Until every read is answered
+the receiver is not armed, and a harness that ends its hook first, as Claude Code does at the hook's `timeout`, ends
+the receiver unarmed, so the session hears nothing until its next event arms another. No message is lost, since a
+message is settled only by its read. Revisit if a session is seen deaf this way: the read step would then answer as
+soon as each read's request is on the board, leaving its outcome to the forwarder.
+
 ## A hand-over that fails is not retried in the same run
 
 A receiver commits its wake before making it, which is what keeps a run of a session from being handed one message
@@ -231,6 +241,12 @@ follow. Each poll in that wait is bounded and a closed connection ends it, but t
 server that kept reporting pending entries without delivering them would hold a look past its deadline. It has not
 been seen. Revisit if a look is seen to overrun with a live connection; bounding it needs a rule for what counts as
 progress, and touches the receiver's unread path.
+
+A listing, as `board posts`, a recorder's read of the records and the reads of a member's armed receiver and wake
+record make it, likewise waits without limit for a free view name while every one of the member's is held. A name is
+held no longer than the operation that made it, or until the server lapses one whose maker went away, so the wait
+ends unless the member keeps every view busy at once. Revisit if a listing is seen to wait with its member's other
+operations finished.
 
 ## A trace receiver always slower than the send lease never gets past its first batch
 

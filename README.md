@@ -20,7 +20,9 @@ Windows), and a local board's file may name another folder, by absolute path:
 { "adapter": "local", "folder": "/srv/board" }
 ```
 
-A board written by a build before v0.1.0 is not read by this one: start a new board folder or stream. On either board
+A board written by a build before v0.1.0 is not read by this one: start a new board folder or stream. A NATS member's
+credential issued by a build before v0.2.0 lacks the read of its own request slots that a post and a read make, so
+both are refused `not-granted`, saying so: issue each member's credential again with `board issue`. On either board
 the configuration may also set `wakeInterval`, the fewest milliseconds between two wakes of a member's session (see
 [Messages reaching a session](#messages-reaching-a-session)), and `leases`, the length in milliseconds of any of the
 leases the board keeps. Each lease tells one state from another by time: `forwarder`, a forwarder making progress from
@@ -76,9 +78,15 @@ posting again with `--id <id>` settles it, since the same id with the same conte
 every member's commands read. Who may post to and read whom is set by grants tables, JSON files in the board
 folder's `grants` folder; with no table, no member may post. Where members run as distinct operating-system users, a
 member's entry names its user (`"user"`), and the board then trusts that member's folders, its outbox and its
-heartbeat, only where its user owns them. A member's folders are made only by its own user, and every command acting as a member is refused
-`not-granted` when an operating-system user runs it that the grants do not name for that member, before it touches
-anything of the member's. A member whose entry names no user, or a user another member's entry also names, is taken on the grants alone: any process of that user may post as it, and its messages say so.
+heartbeat, only where its user owns them. A member's folders are made only by its own user, and every command that
+writes in a member's folders or opens its wake record, `board post`, `listen`, `read`, `heartbeat` and `posts`,
+`board-receive` and `board-read`, is refused `not-granted` when an operating-system user runs it that the grants do
+not name for that member, before it touches anything of the member's. `board facts`, `show` and `present`, and
+`board-recorder`, only read, and are not refused so: the record and each member's heartbeat and armed receiver are
+files every user who can reach the board folder may read, so on the local board the grants decide what a member's
+commands show it, not what a user of the machine can read. On a NATS board the server decides, by the credential: a
+command reaches the board only as the member whose credential its keeper holds, and only for what that credential's
+permissions admit. A member whose entry names no user, or a user another member's entry also names, is taken on the grants alone: any process of that user may post as it, and its messages say so.
 
 The forwarder records with each post what it verified the sender by, `verifiedBy` in what `board show`, `board posts`
 and `board listen` print: `os-user` where the member's entry names the user that owns its outbox and no other
