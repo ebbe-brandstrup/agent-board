@@ -6,7 +6,7 @@ import { MemberId } from '../member-id.mjs';
 import { modeOf } from './board-folder.mjs';
 import { makingRefusal } from './folder-owner.mjs';
 import { readGrants } from './grants-folder.mjs';
-import { writeAtomically } from './files.mjs';
+import { clearStaleTemporaries, removeIfPresent, writeAtomically } from './files.mjs';
 import { userIdsOf } from './os-users.mjs';
 
 /** Held only by this module, so `ownFoldersOf` is the only way to hold a member's own folders. */
@@ -77,16 +77,46 @@ export function requireOwnFolders(own) {
  *   member's own folders
  */
 export async function makeOwnFolder(own, folder) {
+  await makeFolders(own.root, requireInside(own, folder));
+}
+
+/** The parts of `folder` inside the board folder, where `own` is from `ownFoldersOf` and `folder` is inside its member's folders; a TypeError otherwise. */
+function requireInside(own, folder) {
   requireOwnFolders(own);
   const parts = partsInside(own.root, folder);
   if (!own.member.equals(memberWhoseFolderIs(parts))) throw new TypeError(`${folder} is not inside the folders of ${own.member}`);
-  await makeFolders(own.root, parts);
+  return parts;
 }
 
 /** Writes a file atomically inside the member's own folders, making its folders first (`makeOwnFolder`); `now` is as `writeAtomically` takes it. */
 export async function writeInOwnFolder(own, file, text, now) {
   await makeOwnFolder(own, path.dirname(file));
   await writeAtomically(file, text, now);
+}
+
+/**
+ * Removes a file inside the member's own folders, where there is one.
+ *
+ * @param {OwnFolders} own
+ * @param {string} file a file inside the member's own folders
+ * @throws {TypeError} as `makeOwnFolder` does, for `own` or for the folder holding `file`
+ */
+export async function removeInOwnFolder(own, file) {
+  requireInside(own, path.dirname(file));
+  await removeIfPresent(file);
+}
+
+/**
+ * Removes the stale temporary files in the member's outbox and state folder, as `clearStaleTemporaries` does.
+ *
+ * @param {OwnFolders} own
+ * @param {number} now milliseconds since the epoch
+ * @param {number} staleAfter milliseconds a temporary file lives: the board's `staleWrite` lease
+ * @throws {TypeError} where `own` is not from `ownFoldersOf`
+ */
+export async function clearStaleInOwnFolders(own, now, staleAfter) {
+  requireOwnFolders(own);
+  await clearStaleTemporaries([own.outbox, own.state], now, staleAfter);
 }
 
 /**

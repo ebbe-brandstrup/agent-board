@@ -5,7 +5,7 @@ import { userInfo } from 'node:os';
 import path from 'node:path';
 import { boardFolder, modeOf } from '../src/local/board-folder.mjs';
 import { temporaryNameFor } from '../src/local/files.mjs';
-import { makeBoardFolder, makeOwnFolder, ownFoldersOf, writeInBoard, writeInOwnFolder } from '../src/local/board-folders.mjs';
+import { clearStaleInOwnFolders, makeBoardFolder, makeOwnFolder, ownFoldersOf, removeInOwnFolder, writeInBoard, writeInOwnFolder } from '../src/local/board-folders.mjs';
 import { writeIntoOutbox } from '../src/local/outbox.mjs';
 import { commitWakeRecord, readWakeRecord } from '../src/local/wake-records.mjs';
 import { EMPTY_WAKE_RECORD } from '../src/wake-record.mjs';
@@ -113,6 +113,24 @@ test("a member's folders are touched only through the own folders ownFoldersOf g
   await assert.rejects(makeOwnFolder(own, folder.outbox(MemberId.parse('run/critic'))), TypeError);
   await assert.rejects(makeOwnFolder(own, path.dirname(own.outbox)), TypeError);
   assert.equal(await exists(path.dirname(folder.outbox(member))), false);
+});
+
+test("a file in a member's folders is removed, and its stale temporaries cleared, only through the own folders ownFoldersOf gives, and only inside that member's folders", async () => {
+  const { folder } = await boardGranting(undefined);
+  const own = await ownFoldersOf(folder, member);
+  const other = await ownFoldersOf(folder, MemberId.parse('run/critic'));
+  const kept = path.join(own.outbox, 'kept.json');
+  const stale = path.join(own.outbox, temporaryNameFor('old.json', 0));
+  const othersFile = path.join(other.outbox, 'theirs.json');
+  for (const file of [kept, stale, othersFile]) await writeInOwnFolder(file.startsWith(other.outbox) ? other : own, file, '{}', systemTiming.clock.now);
+  const copied = { ...own };
+  await assert.rejects(removeInOwnFolder(copied, kept), TypeError);
+  await assert.rejects(clearStaleInOwnFolders(copied, Number.MAX_SAFE_INTEGER, 1), TypeError);
+  await assert.rejects(removeInOwnFolder(own, othersFile), TypeError);
+  assert.deepEqual([await exists(kept), await exists(stale), await exists(othersFile)], [true, true, true]);
+  await clearStaleInOwnFolders(own, Number.MAX_SAFE_INTEGER, 1);
+  await removeInOwnFolder(own, kept);
+  assert.deepEqual([await exists(kept), await exists(stale), await exists(othersFile)], [false, false, true]);
 });
 
 test("the folders that are no member's, the forwarders' and the members' shared folders among them, are made whoever the grants name", async () => {

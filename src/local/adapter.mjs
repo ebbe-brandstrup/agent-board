@@ -9,8 +9,8 @@ import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { parseArmedReceiver, serialiseArmedReceiver } from './armed-receiver.mjs';
 import { boardFolder } from './board-folder.mjs';
-import { clearStaleTemporaries, removeIfPresent, textIfPresent, unlessUnreadable } from './files.mjs';
-import { ownFoldersOf, trustOf, writeInOwnFolder } from './board-folders.mjs';
+import { textIfPresent, unlessUnreadable } from './files.mjs';
+import { clearStaleInOwnFolders, ownFoldersOf, removeInOwnFolder, trustOf, writeInOwnFolder } from './board-folders.mjs';
 import { membersFolderRefusal } from './folder-owner.mjs';
 import { isDecided, isSettled, isShownTo, messageShownTo, refuseUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
 import { isForwarderLive } from './forwarder-record.mjs';
@@ -140,7 +140,7 @@ function requestsOf(folder, own, asked, timing, held) {
     forwarderLive: () => forwarderLive(folder, timing),
     write: async (name, request) => {
       const first = await writeIntoOutbox(own, { name, text: serialiseRequest(request) }, { now: timing.clock.now });
-      return { remove: () => removeIfPresent(path.join(own.outbox, name)), existing: first === undefined ? undefined : postAsked(own.member, first) };
+      return { remove: () => removeInOwnFolder(own, path.join(own.outbox, name)), existing: first === undefined ? undefined : postAsked(own.member, first) };
     },
   };
 }
@@ -168,11 +168,11 @@ function settledView(record, member, asked) {
 
 /** Clears the member's stale temporary files, and removes its outbox requests whose outcome the record holds. */
 async function tidyOutbox(folder, own, { clock, leases }) {
-  await clearStaleTemporaries([own.outbox, own.state], clock.now(), leases.staleWrite);
+  await clearStaleInOwnFolders(own, clock.now(), leases.staleWrite);
   const { names } = await readOutbox(own.outbox);
   if (names.length === 0) return;
   const decided = await pollRecord(folder, (record) => names.filter((name) => isDecided(record, { owner: own.member, name })));
-  for (const name of decided ?? []) await removeIfPresent(path.join(own.outbox, name));
+  for (const name of decided ?? []) await removeInOwnFolder(own, path.join(own.outbox, name));
 }
 
 async function forwarderLive(folder, { clock }) {
