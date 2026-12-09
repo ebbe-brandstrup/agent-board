@@ -16084,7 +16084,7 @@ function asRefusal2(error, server = "the NATS board") {
   const text2 = `${error?.message ?? error} ${error?.cause?.message ?? ""}`;
   if (/does not support 'tls'/i.test(text2)) return new BoardRefusal("no-board", `the NATS board at ${server} cannot be reached encrypted: ${error.message}`);
   if (/permissions? violation/i.test(text2)) return wroteNothing(new BoardRefusal("not-granted", "the board's server refused a request its credential does not permit, so nothing was done; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
-  if (/authorization violation|authentication/i.test(text2)) return wroteNothing(new BoardRefusal("not-granted", `the board's server refused the credential: ${error.message}`));
+  if (/authorization violation|authentication/i.test(text2)) return new BoardRefusal("not-granted", `the board's server refused the credential: ${error.message}`);
   if (/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|timeout|timed out|closed|CONNECTION_REFUSED|no responders/i.test(text2)) {
     return new BoardRefusal("no-board", `the NATS board at ${server} cannot be reached: ${error.message}`);
   }

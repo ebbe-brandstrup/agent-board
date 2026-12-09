@@ -231,6 +231,19 @@ test("a post whose write the server refuses for the member's permissions, nothin
   assert.equal(clock.slept.length, 0);
 });
 
+test('a post whose connection the server closes for its credential while the write is under way, the write perhaps landed, is not answered as writing nothing: it is found out by reading, as any unknown outcome', async () => {
+  const clock = boundedClock();
+  let writes = 0;
+  const client = { member: builder, whileOpen: (work) => work, get: async () => null, writeOnce: async () => { writes += 1; throw new Error('Authorization Violation'); } };
+  const door = requestsOf({ open: async () => client }, clock, { held: async () => undefined, posted: async () => undefined });
+  const message = BoardId.fresh(systemClock);
+  await assert.rejects(
+    submitPost(door, { message }, { to: 'run/critic', text: 'hi' }, { from: builder, clock, livenessEvery: 1000, reachWithin: 60_000 }),
+    (error) => error.code === 'unconfirmed' && error.details.id === String(message),
+  );
+  assert.ok(writes > 1, 'the write was asked again');
+});
+
 test('a post whose connection cannot be opened for its write, nothing having been written, is refused no-board with no id and no wait', async () => {
   const clock = boundedClock();
   let opened = 0;

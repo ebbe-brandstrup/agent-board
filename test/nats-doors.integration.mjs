@@ -91,6 +91,8 @@ test("revoking a member refuses every credential issued to it until then, and on
   for (const kept of [first, second]) {
     const refused = await run(['present', critic], '', { BOARD_KEEPER: kept.first.keeper });
     assert.deepEqual([refused.status, refused.value.refused], [1, 'not-granted']);
+    const post = await run(['post', '--from', builder, '--to', critic, 'after revoking'], '', { BOARD_KEEPER: kept.first.keeper });
+    assert.deepEqual([post.status, post.value.refused, post.value.id], [1, 'not-granted', undefined]);
   }
   const after = await keeper(env, JSON.stringify(await issue()));
   t.after(after.stop);
