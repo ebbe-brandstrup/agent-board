@@ -12,6 +12,7 @@ import { readRequest, serialiseRequest } from '../../src/forwarder/requests.mjs'
 import { MemberId } from '../../src/member-id.mjs';
 import { HEARTBEATS_PER_LEASE } from '../../src/receiver/receiver.mjs';
 import { DEFAULT_LEASES } from '../../src/timing.mjs';
+import { systemClock } from '../../src/system-clock.mjs';
 
 const { builder, critic } = MEMBERS;
 const WAKE_CASE_MS = 3 * CASE_MS;
@@ -31,7 +32,7 @@ export const CONDITIONS = Object.freeze({
       await board.stop();
       const files = boardFiles(board.folder, signal);
       for (let entry = 0; entry < MAX_OUTBOX_ENTRIES; entry += 1) {
-        await files.writeToOutbox(MemberId.parse(critic), { message: BoardId.fresh(), fact: 'read', attempt: BoardId.fresh() }, serialiseRequest(readRequest()));
+        await files.writeToOutbox(MemberId.parse(critic), { message: BoardId.fresh(systemClock), fact: 'read', attempt: BoardId.fresh(systemClock) }, serialiseRequest(readRequest()));
       }
     },
   },

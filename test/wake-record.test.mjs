@@ -4,9 +4,10 @@ import { BoardId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { EMPTY_WAKE_RECORD, handedIds, handedTo, lastWakeOf, parseWakeRecord, serialiseWakeRecord, withRunStarted, withWake } from '../src/wake-record.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const [session, other] = [SessionId.parse('the-session'), SessionId.parse('another')];
-const [a, b, c] = [BoardId.fresh(), BoardId.fresh(), BoardId.fresh()].map(String);
+const [a, b, c] = [BoardId.fresh(systemClock), BoardId.fresh(systemClock), BoardId.fresh(systemClock)].map(String);
 const at = Date.parse('2026-12-01T10:00:07.250Z');
 const none = new Set();
 const refusedAsBadRecord = (error) => error instanceof BoardRefusal && error.code === 'bad-record';

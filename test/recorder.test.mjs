@@ -9,12 +9,13 @@ import { BoardRefusal } from '../src/refusal.mjs';
 import { recordBoard } from '../src/recorder/recording.mjs';
 import { openView } from '../src/recorder/view.mjs';
 import { scratchFolders } from './scratch.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic, recorder] = ['run/builder', 'run/critic', 'run/recorder'].map((id) => MemberId.parse(id));
 const newScratch = scratchFolders('board-recorder-');
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 const at = (second) => `2026-11-27T10:00:0${second}.000Z`;
-const postAt = (second, replyTo) => newPost({ id: BoardId.fresh(), from: builder, to: critic, text: `at ${second}`, verifiedBy: 'grants-alone', at: at(second), replyTo, threadOf: () => replyTo });
+const postAt = (second, replyTo) => newPost({ id: BoardId.fresh(systemClock), from: builder, to: critic, text: `at ${second}`, verifiedBy: 'grants-alone', at: at(second), replyTo, threadOf: () => replyTo });
 
 /**
  * A board in memory giving `records` two at a time from a position that counts them, as a board
@@ -77,7 +78,7 @@ test('a recorder started again goes on from where its view got to, and reads not
 });
 
 test("a view whose newest message is from a sender the board no longer shows the recorder is kept, where it shows another sender's newest", async () => {
-  const fromCritic = newPost({ id: BoardId.fresh(), from: critic, to: builder, text: 'from the critic', verifiedBy: 'grants-alone', at: at(1), threadOf: () => undefined });
+  const fromCritic = newPost({ id: BoardId.fresh(systemClock), from: critic, to: builder, text: 'from the critic', verifiedBy: 'grants-alone', at: at(1), threadOf: () => undefined });
   const fromBuilder = postAt(2);
   const { port } = boardHolding([fromCritic, fromBuilder]);
   const { file } = await recording(port);

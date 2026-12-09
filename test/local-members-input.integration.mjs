@@ -9,6 +9,7 @@ import { boardFiles } from './local/board-files.mjs';
 import { postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
 const stranger = MemberId.parse('run/stranger');
@@ -35,7 +36,7 @@ describe('what one member writes costs the others nothing', () => {
   const outboxFile = (member, asked) => path.join(files.folder.outbox(member), requestFileName(asked));
 
   test('the forwarder looks only in the folders of members the grants define', async () => {
-    const asked = { message: BoardId.fresh() };
+    const asked = { message: BoardId.fresh(systemClock) };
     await files.writeToOutbox(stranger, asked, postText('from nobody granted'));
     await board.start();
     assert.ok(await delivered(MEMBERS.builder, MEMBERS.critic, 'after the pass'));
@@ -46,7 +47,7 @@ describe('what one member writes costs the others nothing', () => {
   test('a request in a symbolic link is passed over and its target is not read', async () => {
     const elsewhere = path.join(path.dirname(board.folder), 'elsewhere.json');
     await writeFile(elsewhere, postText('through a link'));
-    const asked = { message: BoardId.fresh() };
+    const asked = { message: BoardId.fresh(systemClock) };
     await mkdir(files.folder.outbox(builder), { recursive: true });
     await symlink(elsewhere, outboxFile(builder, asked));
     await board.start();
@@ -55,7 +56,7 @@ describe('what one member writes costs the others nothing', () => {
   });
 
   test('a request hard-linked to a file another user owns is refused as bad-record, without quoting it', async (context) => {
-    const asked = { message: BoardId.fresh() };
+    const asked = { message: BoardId.fresh(systemClock) };
     await mkdir(files.folder.outbox(builder), { recursive: true });
     const linked = await link(OTHERS_FILE, outboxFile(builder, asked)).then(() => true, () => false);
     if (!linked || (await stat(OTHERS_FILE)).uid === process.getuid()) return context.skip(`${OTHERS_FILE} cannot be hard-linked here, or this user owns it`);
@@ -67,7 +68,7 @@ describe('what one member writes costs the others nothing', () => {
   });
 
   test('a refusal names what was wrong with a request and never what its file held', async () => {
-    const asked = { message: BoardId.fresh() };
+    const asked = { message: BoardId.fresh(systemClock) };
     await files.writeToOutbox(builder, asked, 'sk-live-0123456789 a secret the member pasted');
     await board.start();
     const refusal = await files.refusalOf(builder, asked);

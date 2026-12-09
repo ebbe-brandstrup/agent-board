@@ -15,6 +15,7 @@ import { ASKS, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { scratchFolders } from './scratch.mjs';
 import { boundedClock, systemTiming, virtualClock } from './clock.mjs';
 import { timingOf } from '../src/timing.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const newScratch = scratchFolders('board-held-');
 
@@ -52,7 +53,7 @@ test('a command that finds the record held waits for it however long the clock r
   let ticks = 0;
   const ticking = setInterval(() => (ticks += 1), 1);
   try {
-    assert.deepEqual(await openLocalBoard(root, timingOn(clock)).facts(MemberId.parse('run/critic'), BoardId.fresh()), {});
+    assert.deepEqual(await openLocalBoard(root, timingOn(clock)).facts(MemberId.parse('run/critic'), BoardId.fresh(systemClock)), {});
   } finally {
     clearInterval(ticking);
     if (holder.isTransaction) holder.exec('ROLLBACK');
@@ -75,7 +76,7 @@ test("a post under an id the board holds for a post its sender may not read is n
   const [builder, critic, outsider] = ['run/builder', 'run/critic', 'run/outsider'].map((id) => MemberId.parse(id));
   await mkdir(folder.grants, { recursive: true });
   await writeFile(path.join(folder.grants, 'members.json'), JSON.stringify({ members: { [builder]: { address: [critic] }, [critic]: {}, [outsider]: { address: [critic] } } }));
-  const id = BoardId.fresh();
+  const id = BoardId.fresh(systemClock);
   const at = new Date().toISOString();
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'private', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
@@ -130,7 +131,7 @@ test("a taken message's acknowledgement is a request in its recipient's outbox, 
   await mkdir(root);
   const folder = boardFolder(root);
   const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
-  const id = BoardId.fresh();
+  const id = BoardId.fresh(systemClock);
   const at = new Date().toISOString();
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'take me', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));

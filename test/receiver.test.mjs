@@ -7,6 +7,7 @@ import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { HEARTBEATS_PER_LEASE } from '../src/receiver/receiver.mjs';
 import { boardHolding, critic, frameFor, laterSession, messageSaying, receiveWith, session } from './receiver/memory-board.mjs';
 import { SessionId } from '../src/session-id.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
@@ -149,14 +150,14 @@ test("a message larger than its row carries is handed over bounded, within the r
 });
 
 test('a receiver that a newer one displaces while it waits hands nothing over', async () => {
-  const board = boardHolding([messageSaying('for the newer one')], { duringWait: ({ arm }) => arm(BoardId.fresh()) });
+  const board = boardHolding([messageSaying('for the newer one')], { duringWait: ({ arm }) => arm(BoardId.fresh(systemClock)) });
   assert.deepEqual(await receiveWith(board, { harness: HARNESS_ROWS.claude }), { handedOver: [], failed: [], ended: 'newer-receiver' });
 });
 
 test('a receiver that a newer one displaces while it gathers a wake commits nothing and hands nothing over, so the newer one of the same run hands every message', async () => {
   const [first, second] = [messageSaying('gathered'), messageSaying('left for the newer one')];
   const looks = (calls) => calls.filter(([name]) => name === 'nextUnread').length;
-  const board = boardHolding([first, second], { duringWait: ({ arm, calls }) => { if (looks(calls) === 2) arm(BoardId.fresh()); } });
+  const board = boardHolding([first, second], { duringWait: ({ arm, calls }) => { if (looks(calls) === 2) arm(BoardId.fresh(systemClock)); } });
   assert.deepEqual(await receiveWith(board, { harness: HARNESS_ROWS.claude }), { handedOver: [], failed: [], ended: 'newer-receiver' });
   assert.deepEqual([board.handedTo(session), board.wakes], [[], []]);
   assert.deepEqual((await receiveWith(board, { harness: HARNESS_ROWS.claude })).handedOver, [first.id.toString(), second.id.toString()]);

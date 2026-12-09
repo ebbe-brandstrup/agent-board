@@ -18,6 +18,7 @@ import { eventually, newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { scratchFolders } from './scratch.mjs';
 import { systemTiming } from './clock.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const newScratch = scratchFolders('board-backlog-');
 
@@ -91,7 +92,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
 
   test("a misconfigured member's waiting acknowledgements are left unread, while another member's posts are delivered", async () => {
     await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
-    const waiting = { message: BoardId.fresh(), fact: ASKS.acknowledge, attempt: BoardId.fresh() };
+    const waiting = { message: BoardId.fresh(systemClock), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) };
     await files.placeInOutbox(critic, waiting, serialiseRequest(acknowledgeRequest()));
     await chmod(path.join(files.folder.outbox(critic), requestFileName(waiting)), 0o000);
     await board.start();
@@ -103,7 +104,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
   });
 });
 
-const acknowledging = (message) => ({ message, fact: ASKS.acknowledge, attempt: BoardId.fresh() });
+const acknowledging = (message) => ({ message, fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) });
 
 /** A board whose record holds a backlog of posts to the critic, none acknowledged in the record. */
 async function boardWithBacklog(count) {
@@ -111,7 +112,7 @@ async function boardWithBacklog(count) {
   await mkdir(folder.root);
   await writeInBoard(folder.root, path.join(folder.grants, 'members.json'), JSON.stringify(GRANTS), systemTiming.clock.now);
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
-  const ids = Array.from({ length: count }, () => BoardId.fresh());
+  const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
   const at = new Date().toISOString();
   for (const id of ids) {
     await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
@@ -132,7 +133,7 @@ test("an idle forwarder's pass reads no post's text, neither of the backlog wait
   const { folder, ids } = await boardWithBacklog(50);
   unreadablePostTexts(folder.record);
   const files = boardFiles(folder.root, signal);
-  const acknowledge = (id) => files.writeToOutbox(critic, { message: id, fact: 'acknowledged', attempt: BoardId.fresh() }, serialiseRequest(acknowledgeRequest()));
+  const acknowledge = (id) => files.writeToOutbox(critic, { message: id, fact: 'acknowledged', attempt: BoardId.fresh(systemClock) }, serialiseRequest(acknowledgeRequest()));
   await acknowledge(ids[0]);
   const lines = [];
   const stopping = new AbortController();

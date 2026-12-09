@@ -6,11 +6,12 @@ import { BoardRefusal } from '../src/refusal.mjs';
 import { framed } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { readForReceiver, readFromPrompt } from '../src/receiver/read-door.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const critic = MemberId.parse('run/critic');
 const builder = MemberId.parse('run/builder');
 const messageSaying = (text) => {
-  const id = BoardId.fresh();
+  const id = BoardId.fresh(systemClock);
   return { id, from: builder, thread: id, text, verifiedBy: 'credential' };
 };
 

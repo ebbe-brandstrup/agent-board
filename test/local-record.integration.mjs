@@ -11,6 +11,7 @@ import { loadSqlite } from '../src/local/sqlite.mjs';
 import { postRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const builder = MemberId.parse(MEMBERS.builder);
 const critic = MemberId.parse(MEMBERS.critic);
@@ -34,7 +35,7 @@ function killedMidDecision(file) {
     const { systemClock } = await import(${JSON.stringify(SYSTEM_CLOCK)});
     const [from, to, at] = [MemberId.parse('run/builder'), MemberId.parse('run/critic'), new Date().toISOString()];
     function* records() {
-      for (let index = 0; index < 8; index += 1) yield newPost({ id: BoardId.fresh(), from, to, text: 'x'.repeat(1024 * 1024), verifiedBy: 'grants-alone', at, threadOf: () => undefined });
+      for (let index = 0; index < 8; index += 1) yield newPost({ id: BoardId.fresh(systemClock), from, to, text: 'x'.repeat(1024 * 1024), verifiedBy: 'grants-alone', at, threadOf: () => undefined });
       process.kill(process.pid, 'SIGKILL');
     }
     await openRecordForWriting(${JSON.stringify(file)}, { clock: systemClock }).decide(() => ({ outcome: 'recorded', records: records() }));
@@ -131,7 +132,7 @@ describe("the local board's record, which only forwarders write", () => {
 
   for (let trial = 1; trial <= 5; trial += 1) {
     test(`two writers making a fresh record at once both decide, and each decision is kept (trial ${trial})`, async () => {
-      const ids = [BoardId.fresh(), BoardId.fresh()];
+      const ids = [BoardId.fresh(systemClock), BoardId.fresh(systemClock)];
       const outcomes = await Promise.all(ids.map((id) => decidedInOwnProcess(files.folder.record, id)));
       assert.deepEqual(outcomes.map(({ code, stderr }) => [code, stderr]), [[0, ''], [0, '']]);
       assert.deepEqual((await files.recordedPosts()).map(({ id }) => id.toString()).sort(), ids.map(String).sort());
@@ -161,7 +162,7 @@ describe("the local board's record, which only forwarders write", () => {
     await board.start();
     const release = await board.holdDelivery();
     await resumeFirst();
-    const ids = Array.from({ length: 12 }, () => BoardId.fresh()).sort((a, b) => a.toString().localeCompare(b.toString()));
+    const ids = Array.from({ length: 12 }, () => BoardId.fresh(systemClock)).sort((a, b) => a.toString().localeCompare(b.toString()));
     for (const id of ids) await queuePost(id, `post ${id}`);
     await release();
     assert.equal(await liveRecords(2), 2);
@@ -184,7 +185,7 @@ describe("the local board's record, which only forwarders write", () => {
       await held.start();
       holder = new DatabaseSync(heldFiles.folder.record);
       holder.exec('BEGIN EXCLUSIVE');
-      const id = BoardId.fresh();
+      const id = BoardId.fresh(systemClock);
       await heldFiles.writeToOutbox(builder, { message: id }, serialiseRequest(postRequest({ to: critic, text: 'held back' })));
       await eventually(signal, async () => hasLiveForwarder(await readForwarderRecords(heldFiles.folder.forwarders), Date.now()), (live) => !live);
       for (const pid of held.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);

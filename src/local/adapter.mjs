@@ -1,6 +1,5 @@
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { asPort } from '../adapter.mjs';
 import { mayRead, refuseUnlessDefined } from '../grants.mjs';
 import { BoardId, requireBoardId } from '../ids.mjs';
@@ -99,7 +98,7 @@ export function openLocalBoard(root, timing) {
 }
 
 async function post(folder, { from, to, text, replyTo, id }, timing) {
-  const asked = { message: id ?? BoardId.fresh() };
+  const asked = { message: id ?? BoardId.fresh(timing.clock) };
   const own = await ownFoldersOf(folder, from);
   await tidyOutbox(folder, own, timing);
   const grants = await readGrants(folder.grants);
@@ -120,7 +119,7 @@ async function post(folder, { from, to, text, replyTo, id }, timing) {
 async function markRead(folder, id, reader, timing) {
   const own = await ownFoldersOf(folder, reader);
   await tidyOutbox(folder, own, timing);
-  const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh() };
+  const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
   const grants = await readGrants(folder.grants);
   const addressed = await pollRecord(folder, (record) => ({ post: record.addressed(id) }));
   if (addressed !== undefined) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
@@ -182,12 +181,13 @@ async function forwarderLive(folder, { clock }) {
 async function take(folder, member, timeout, timing) {
   const own = await ownFoldersOf(folder, member);
   await tidyOutbox(folder, own, timing);
-  const deadline = timeout === undefined ? Infinity : Date.now() + timeout;
+  const { clock } = timing;
+  const deadline = timeout === undefined ? Infinity : clock.now() + timeout;
   for (;;) {
     const next = await answerFromRecord(folder, (record) => firstUnacknowledged(own, record), { timing });
     if (next !== undefined) return taken(folder, own, next, timing);
-    if (Date.now() >= deadline) return undefined;
-    await sleep(Math.min(POLL_MS, deadline - Date.now()));
+    if (clock.now() >= deadline) return undefined;
+    await clock.sleep(Math.min(POLL_MS, deadline - clock.now()));
   }
 }
 
@@ -222,13 +222,14 @@ async function askedBy(outbox, fact) {
  */
 async function nextUnread(folder, member, session, timeout, except, timing) {
   const own = await ownFoldersOf(folder, member);
-  const deadline = timeout === undefined ? Infinity : Date.now() + timeout;
+  const { clock } = timing;
+  const deadline = timeout === undefined ? Infinity : clock.now() + timeout;
   for (;;) {
     const [next] = await waitingFor(folder, own, session, except, timing);
     const post = next === undefined ? undefined : await answerFromRecord(folder, (record) => record.post(BoardId.parse(next)), { timing, orElse: () => undefined });
     if (post !== undefined) return handedMessage(post);
-    if (Date.now() >= deadline) return undefined;
-    await sleep(Math.min(POLL_MS, deadline - Date.now()));
+    if (clock.now() >= deadline) return undefined;
+    await clock.sleep(Math.min(POLL_MS, deadline - clock.now()));
   }
 }
 
@@ -287,7 +288,7 @@ async function show(folder, reader, id, timing) {
 function taken(folder, own, post, timing) {
   const { id } = post;
   const ack = async () => {
-    const asked = { message: id, fact: ASKS.acknowledge, attempt: BoardId.fresh() };
+    const asked = { message: id, fact: ASKS.acknowledge, attempt: BoardId.fresh(timing.clock) };
     await requestsOf(folder, own, asked, timing).write(requestFileName(asked), acknowledgeRequest());
   };
   return { message: handedMessage(post), ack };

@@ -14,6 +14,7 @@ import { postRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { systemTiming } from './clock.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
 
@@ -115,7 +116,7 @@ describe('one pass decides the requests of every member in one transaction', () 
 
   test("a pass over several members' requests commits their decisions together", async () => {
     const between = [[builder, critic], [builder, critic], [critic, builder]];
-    for (const [from, to] of between) await files.writeToOutbox(from, { message: BoardId.fresh() }, serialiseRequest(postRequest({ to, text: 'together' })));
+    for (const [from, to] of between) await files.writeToOutbox(from, { message: BoardId.fresh(systemClock) }, serialiseRequest(postRequest({ to, text: 'together' })));
     const calls = [];
     const line = await runForwarder(board.folder, { emit: () => {}, timing: systemTiming, openRecord: recordNotingDecisions(calls) });
     assert.deepEqual(line, { pass: { recorded: between.length, acknowledged: 0, refused: 0 } });

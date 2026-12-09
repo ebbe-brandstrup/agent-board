@@ -37,6 +37,7 @@ import { RECORDER, RECORDER_GRANTS, recordWatching, viewTables } from './contrac
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { systemTiming } from './clock.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 /** Long enough for a command to have reached the server and begun its wait. */
 const WAITING_MS = 1500;
@@ -214,7 +215,7 @@ describe('the NATS board', () => {
     const js = admin.jetstream();
     const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
     const session = SessionId.parse('s');
-    const ids = Array.from({ length: 1000 }, () => BoardId.fresh());
+    const ids = Array.from({ length: 1000 }, () => BoardId.fresh(systemClock));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), JSON.stringify({ text: 'backlog' }))));
     const handing = await portOf(MEMBERS.critic);
     t.after(() => handing.close());
@@ -236,7 +237,7 @@ describe('the NATS board', () => {
     const js = (await asAdmin(t)).jetstream();
     const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
     const at = new Date().toISOString();
-    const ids = Array.from({ length: count }, () => BoardId.fresh());
+    const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'read', verifiedBy: 'credential', at })))));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.fact('read', { to: critic, id, from: builder }), serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at })))));
   };
@@ -278,7 +279,7 @@ describe('the NATS board', () => {
   test("a connection's first look, with no time to wait, finds the newest of a backlog of unread messages when the run was handed the rest", async (t) => {
     const js = (await asAdmin(t)).jetstream();
     const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
-    const ids = Array.from({ length: 500 }, () => BoardId.fresh());
+    const ids = Array.from({ length: 500 }, () => BoardId.fresh(systemClock));
     for (const id of ids) await js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'backlog', verifiedBy: 'credential', at: new Date().toISOString() })));
     const session = SessionId.parse('s');
     const handing = await portOf(MEMBERS.critic);

@@ -12,6 +12,7 @@ import { newPost, serialiseRecord } from '../src/records.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { EMPTY_WAKE_RECORD } from '../src/wake-record.mjs';
 import { boundedClock } from './clock.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const critic = MemberId.parse('run/critic');
 const builder = MemberId.parse('run/builder');
@@ -138,7 +139,7 @@ function listenerClient({ existing = false, pulls = [], clock }) {
 
 const pulledPost = () => ({
   reply: '$JS.ACK.board.listener.1.1.1.1.0',
-  string: () => serialiseRecord(newPost({ id: BoardId.fresh(), from: builder, to: critic, text: 'hello', verifiedBy: 'credential', at: '2026-12-08T10:00:00.000Z', threadOf: () => undefined })),
+  string: () => serialiseRecord(newPost({ id: BoardId.fresh(systemClock), from: builder, to: critic, text: 'hello', verifiedBy: 'credential', at: '2026-12-08T10:00:00.000Z', threadOf: () => undefined })),
 });
 
 test('a listener is made redelivering after the redelivery lease, in nanoseconds, and a listener that exists under another length has it updated', async () => {
@@ -230,7 +231,7 @@ test('a post whose connection cannot be opened for its write, nothing having bee
   const connection = { open: async () => { opened += 1; if (opened > 1) throw new BoardRefusal('no-board', 'no board at the server'); return { whileOpen: (work) => work }; } };
   const door = requestsOf(connection, clock, { held: async () => undefined, posted: async () => undefined });
   await assert.rejects(
-    submitPost(door, { message: BoardId.fresh() }, { to: 'run/critic', text: 'hi' }, { from: builder, clock, livenessEvery: 1000, reachWithin: 60_000 }),
+    submitPost(door, { message: BoardId.fresh(systemClock) }, { to: 'run/critic', text: 'hi' }, { from: builder, clock, livenessEvery: 1000, reachWithin: 60_000 }),
     (error) => error.code === 'no-board' && error.details.id === undefined,
   );
   assert.deepEqual([opened, clock.slept.length], [2, 0]);

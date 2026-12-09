@@ -13,6 +13,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { virtualClock } from './clock.mjs';
 import { scratchFolders } from './scratch.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const newScratch = scratchFolders('board-forwarding-');
 const LEASE_MS = 1000;
@@ -51,7 +52,7 @@ test("a pass whose reads of the record are met by a record another connection ho
   const folder = boardFolder(root);
   const builder = MemberId.parse('run/builder');
   await writeInBoard(root, path.join(folder.grants, 'members.json'), JSON.stringify({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {} } }), () => 0);
-  const asked = { message: BoardId.fresh() };
+  const asked = { message: BoardId.fresh(systemClock) };
   await writeIntoOutbox(await ownFoldersOf(folder, builder), { name: requestFileName(asked), text: serialiseRequest(postRequest({ to: MemberId.parse('run/critic'), text: 'held back' })) }, { now: () => 0 });
   const { clock, untils } = tickingClock(folder.forwarders, 300);
   const timing = timingOf({ forwarder: LEASE_MS }, clock);

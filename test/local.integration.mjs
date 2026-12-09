@@ -24,6 +24,7 @@ import { RECORDER, RECORDER_GRANTS, recordOnce, viewTables } from './contract/re
 import { openLocalBoard } from '../src/local/adapter.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { systemTiming } from './clock.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newLocalBoard);
 
@@ -129,7 +130,7 @@ describe('the local board', () => {
   });
 
   test("the forwarder takes the sender from the outbox's location: a request claiming another sender is refused and nothing is recorded", async () => {
-    const asked = { message: BoardId.fresh() };
+    const asked = { message: BoardId.fresh(systemClock) };
     await files.writeToOutbox(builder, asked, JSON.stringify({ kind: 'post', from: MEMBERS.critic, to: MEMBERS.builder, text: 'as the critic' }));
     await board.start();
     assert.equal((await files.refusalOf(builder, asked))?.code, 'bad-record');
@@ -157,7 +158,7 @@ describe('the local board', () => {
   });
 
   test('the forwarder refuses a request over the size limit before recording it', async () => {
-    const asked = { message: BoardId.fresh() };
+    const asked = { message: BoardId.fresh(systemClock) };
     await files.writeToOutbox(builder, asked, JSON.stringify({ kind: 'post', to: MEMBERS.critic, text: 'a'.repeat(1024 * 1024 + 1) }));
     await board.start();
     assert.equal((await files.refusalOf(builder, asked))?.code, 'too-large');

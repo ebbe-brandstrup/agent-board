@@ -6,6 +6,7 @@ import { framed } from '../../src/receiver/frame.mjs';
 import { receive } from '../../src/receiver/receiver.mjs';
 import { SessionId } from '../../src/session-id.mjs';
 import { EMPTY_WAKE_RECORD, handedTo, lastWakeOf, withRunStarted, withWake } from '../../src/wake-record.mjs';
+import { systemClock } from '../../src/system-clock.mjs';
 
 export const critic = MemberId.parse('run/critic');
 export const builder = MemberId.parse('run/builder');
@@ -18,7 +19,7 @@ export const INTERVAL = 1000;
 export const PRESENCE_MS = 30_000;
 
 export const messageSaying = (text) => {
-  const id = BoardId.fresh();
+  const id = BoardId.fresh(systemClock);
   return { id, from: builder, thread: id, text, verifiedBy: 'credential' };
 };
 
@@ -147,7 +148,7 @@ export const receiveWith = (board, input) => receive({
   session,
   interval: INTERVAL,
   presence: PRESENCE_MS,
-  receiver: BoardId.fresh(),
+  receiver: BoardId.fresh(systemClock),
   ...input,
   effects: { ...stillRunning, now: board.now, sleep: board.sleep, ...input.effects },
 });

@@ -11,6 +11,7 @@ import { REQUESTS, SLOTS, STREAM } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { startNatsServer } from './nats/server.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic, outsider] = [MEMBERS.builder, MEMBERS.critic, MEMBERS.outsider].map((id) => MemberId.parse(id));
 const grants = grantsFrom(GRANTS);
@@ -55,8 +56,8 @@ async function storedOn(stream, subject) {
 
 test("A1: a member's credential writes no request in another member's slots, and no record of the board", async (t) => {
   const critics = await asMember(t, critic);
-  const forged = { to: builder, id: BoardId.fresh(), from: critic };
-  const asBuilder = { to: critic, id: BoardId.fresh(), from: builder };
+  const forged = { to: builder, id: BoardId.fresh(systemClock), from: critic };
+  const asBuilder = { to: critic, id: BoardId.fresh(systemClock), from: builder };
   const subjects = [
     [REQUESTS, SUBJECTS.request(builder, 0)],
     [STREAM, SUBJECTS.post(asBuilder)],
@@ -69,7 +70,7 @@ test("A1: a member's credential writes no request in another member's slots, and
 });
 
 test("A2: a member's credential reads no record of a message it is neither party to nor granted, by a get or a listing", async (t) => {
-  const address = { to: critic, id: BoardId.fresh(), from: builder };
+  const address = { to: critic, id: BoardId.fresh(systemClock), from: builder };
   await (await jetstreamManager(admin)).jetstream().publish(SUBJECTS.post(address), JSON.stringify({ text: 'between the builder and the critic' }));
   const outsiders = await jetstreamManager(await asMember(t, outsider), { checkAPI: false });
   await assert.rejects(outsiders.direct.getMessage(STREAM, { last_by_subj: SUBJECTS.post(address) }));
@@ -88,7 +89,7 @@ test("a member's credential makes no consumer under another member's listener or
 test("a member's credential gets nothing by subject from another member's refusals, unread entries or wake record", async (t) => {
   const builders = await jetstreamManager(await asMember(t, builder), { checkAPI: false });
   const js = (await jetstreamManager(admin)).jetstream();
-  const address = { to: critic, id: BoardId.fresh(), from: builder };
+  const address = { to: critic, id: BoardId.fresh(systemClock), from: builder };
   const theirs = [
     [STREAM, SUBJECTS.refused(critic, 'a-request')],
     ['KV_unread', `$KV.unread.run.critic.=.${address.id}.run.builder`],
@@ -119,7 +120,7 @@ test("a member's credential writes no other member's presence or armed receiver,
 test("a member's credential writes and removes nothing under another member's unread entries or wake record", async (t) => {
   const builders = await asMember(t, builder);
   const js = (await jetstreamManager(admin)).jetstream();
-  const id = BoardId.fresh();
+  const id = BoardId.fresh(systemClock);
   const theirs = [
     ['KV_unread', `$KV.unread.run.critic.=.${id}.run.builder`],
     ['KV_wakes', `$KV.wakes.${SUBJECTS.memberKey(critic)}`],
@@ -135,7 +136,7 @@ test("a member's credential writes and removes nothing under another member's un
 
 test("a member's credential answers every get about an id it may not read exactly as about an id the board does not hold", async (t) => {
   const js = (await jetstreamManager(admin)).jetstream();
-  const unreadable = BoardId.fresh();
+  const unreadable = BoardId.fresh(systemClock);
   const address = { to: builder, id: unreadable, from: critic };
   for (const subject of [SUBJECTS.post(address), SUBJECTS.fact('delivered', address), SUBJECTS.id(unreadable), `board.known.${unreadable}`]) await js.publish(subject, '{}');
   const outsiders = await jetstreamManager(await asMember(t, outsider), { checkAPI: false });
@@ -146,7 +147,7 @@ test("a member's credential answers every get about an id it may not read exactl
       (error) => `refused: ${String(error.message).replaceAll(String(id), '<id>')}`,
     )));
   };
-  assert.deepEqual(await answersAbout(unreadable), await answersAbout(BoardId.fresh()));
+  assert.deepEqual(await answersAbout(unreadable), await answersAbout(BoardId.fresh(systemClock)));
 });
 
 test("a member's credential reads the last request in each of its own slots, and none in another member's", async (t) => {

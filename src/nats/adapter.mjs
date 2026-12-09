@@ -109,7 +109,7 @@ function requireCaller(client, member) {
 async function post(client, connection, { from, to, text, replyTo, id }, timing) {
   requireCaller(client, from);
   const request = postRequest({ to, text, replyTo });
-  const asked = { message: id ?? BoardId.fresh() };
+  const asked = { message: id ?? BoardId.fresh(timing.clock) };
   const address = { to: request.to, id: asked.message, from };
   refuseUnlessAddressable(client, address);
   const door = requestsOf(connection, timing.clock, {
@@ -260,7 +260,7 @@ async function markRead(client, connection, id, reader, timing) {
   const message = BoardId.parse(String(id));
   const found = await client.whileOpen(messageFor(client, message));
   refuseUnlessRecipient(found, reader, message);
-  const asked = { message, fact: ASKS.read, attempt: BoardId.fresh() };
+  const asked = { message, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
   const door = requestsOf(connection, timing.clock, { held: (now) => now.get(STREAM, SUBJECTS.fact('read', found)) });
   return submitRead(door, asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: timing.leases.connection });
 }

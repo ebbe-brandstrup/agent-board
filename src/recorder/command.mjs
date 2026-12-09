@@ -19,7 +19,7 @@ export const RECORD = subcommand(
     const file = view ?? board.view;
     if (file === undefined) throw new BoardRefusal('bad-invocation', 'a NATS board has no folder to keep the view beside, so name its file with --view');
     const target = otlpTarget(io.env ?? {});
-    const send = target === undefined ? undefined : otlpSender(target);
+    const send = target === undefined ? undefined : otlpSender(target, { clock: board.timing.clock, lease: board.timing.leases.send });
     return recordBoard({ port: board.port, member: as, file: path.resolve(file), where: board.where, send, watch, emit: io.emit, signal: io.stopSignal?.(), clock: board.timing.clock });
   },
 );

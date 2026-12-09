@@ -7,12 +7,15 @@ import { isLive, leaseUntil } from '../src/lease.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { boundedClock, virtualClock } from './clock.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const closed = () => new BoardRefusal('no-board', 'the connection to the board closed');
 const HOUR = 3_600_000;
 const TEN_MINUTES = 600_000;
 const FORWARDER_LEASE = 10_000;
 const REACH_WITHIN = 60_000;
+/** How far each look of a slow forwarder moves the clock: a forwarder that takes an hour is looked at a few hundred times, not a hundred thousand. */
+const SLOW_FORWARDER_STEP = FORWARDER_LEASE / 2;
 const builder = MemberId.parse('run/builder');
 const critic = MemberId.parse('run/critic');
 const request = Object.freeze({ kind: 'post', to: critic, text: 'hello', replyTo: undefined });
@@ -52,17 +55,18 @@ test('the next step is delivered once the board holds the post, refused once the
 
 test('a post waits however long a live forwarder takes, an hour past the old five seconds included, and answers delivered once the board holds it', async () => {
   const clock = virtualClock();
-  const release = clock.now() + HOUR + 1;
-  const { door, renew } = doorAnswering({ clock, held: async () => { renew(); return clock.now() >= release ? sentBy(builder) : undefined; } });
-  const settled = await submitPost(door, { message: BoardId.fresh() }, request, posting(clock));
+  const start = clock.now();
+  const release = start + HOUR + 1;
+  const { door, renew } = doorAnswering({ clock, held: async () => { renew(); clock.advance(SLOW_FORWARDER_STEP); return clock.now() >= release ? sentBy(builder) : undefined; } });
+  const settled = await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock));
   assert.deepEqual(settled, { held: sentBy(builder) });
-  assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) > HOUR);
+  assert.ok(clock.now() - start > HOUR);
 });
 
 test('a post with no live forwarder writes its request and answers queued at once, without waiting', async () => {
   const clock = virtualClock();
   const { door, writes } = doorAnswering({ live: false, clock });
-  const asked = { message: BoardId.fresh() };
+  const asked = { message: BoardId.fresh(systemClock) };
   assert.deepEqual(await submitPost(door, asked, request, posting(clock)), { queued: 'no-forwarder' });
   assert.equal(writes.length, 1);
   assert.deepEqual(clock.slept, []);
@@ -71,7 +75,7 @@ test('a post with no live forwarder writes its request and answers queued at onc
 test('a post whose forwarder lapses while it waits answers queued, the request left for the next forwarder', async () => {
   const clock = virtualClock();
   const { door, writes } = doorAnswering({ clock });
-  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { queued: 'no-forwarder' });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { queued: 'no-forwarder' });
   assert.equal(writes.length, 1);
   assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) >= FORWARDER_LEASE);
 });
@@ -80,7 +84,7 @@ test('a post the board already holds settles as that post, writing nothing, whet
   const clock = virtualClock();
   const { door, writes } = doorAnswering({ live: false, clock });
   door.held = async () => sentBy(builder);
-  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { held: sentBy(builder) });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { held: sentBy(builder) });
   assert.equal(writes.length, 0);
 });
 
@@ -88,13 +92,13 @@ for (const [what, held] of [
   ['another sender', sentBy(critic)],
   ['another recipient', sentBy(builder, { ...request, to: builder })],
   ['another text', sentBy(builder, { ...request, text: 'goodbye' })],
-  ['another parent', sentBy(builder, { ...request, replyTo: BoardId.fresh() })],
+  ['another parent', sentBy(builder, { ...request, replyTo: BoardId.fresh(systemClock) })],
 ]) {
   test(`a post under an id the board holds for ${what} is refused id-reused, writing nothing`, async () => {
     const clock = virtualClock();
     const { door, writes } = doorAnswering({ clock });
     door.held = async () => held;
-    await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => {
+    await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => {
       assert.deepEqual([error.code, error.details.id, writes.length], ['id-reused', undefined, 0]);
       return true;
     });
@@ -105,7 +109,7 @@ test('a post looks for its id wherever the board holds it before writing, where 
   const clock = virtualClock();
   const { door, writes } = doorAnswering({ clock });
   door.posted = async () => sentBy(critic);
-  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => {
+  await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => {
     assert.deepEqual([error.code, writes.length], ['id-reused', 0]);
     return true;
   });
@@ -114,13 +118,13 @@ test('a post looks for its id wherever the board holds it before writing, where 
 test('a post whose id another post took while it waited is refused id-reused, not answered delivered', async () => {
   const clock = virtualClock();
   const { door } = doorAnswering({ clock, held: async () => sentBy(builder, { ...request, text: 'goodbye' }) });
-  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => error.code === 'id-reused');
+  await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => error.code === 'id-reused');
 });
 
 test('a post whose wait for its outcome fails once its request is written, the board staying out of reach for the whole of `reachWithin`, answers queued as unreachable, never writing it twice', async () => {
   const clock = boundedClock();
   const { door, writes } = doorAnswering({ clock, held: async () => { throw closed(); } });
-  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { queued: 'unreachable' });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { queued: 'unreachable' });
   assert.equal(writes.length, 1);
   assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) >= REACH_WITHIN);
 });
@@ -129,7 +133,7 @@ test('a post whose look at the board answers while the check for a live forwarde
   const clock = boundedClock();
   const { door, writes } = doorAnswering({ clock });
   door.forwarderLive = async () => { throw closed(); };
-  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { queued: 'unreachable' });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { queued: 'unreachable' });
   assert.equal(writes.length, 1);
   assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) >= REACH_WITHIN);
 });
@@ -142,7 +146,7 @@ test('a post whose wait for its outcome fails once its request is written, and w
     if (looks === 2) throw closed();
     return looks > 5 ? sentBy(builder) : undefined;
   } });
-  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { held: sentBy(builder) });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { held: sentBy(builder) });
   assert.equal(writes.length, 1);
 });
 
@@ -150,21 +154,21 @@ test('a post the forwarder refuses answers that refusal, not queued', async () =
   const refused = new BoardRefusal('not-granted', 'run/builder may not post to run/lead');
   const clock = virtualClock();
   const { door } = doorAnswering({ refusal: async () => refused, clock });
-  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => error === refused);
+  await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => error === refused);
 });
 
 test('a post whose board cannot be reached before its request is written answers that failure, with no id', async () => {
   const clock = virtualClock();
   const { door, writes } = doorAnswering({ clock });
   door.held = async () => { throw closed(); };
-  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => {
+  await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => {
     assert.deepEqual([error.code, error.details.id, writes.length], ['no-board', undefined, 0]);
     return true;
   });
 });
 
 test('a post whose write fails as the board reports, the board staying out of reach for the whole of `reachWithin`, is refused unconfirmed with its id and the way to settle it', async () => {
-  const asked = { message: BoardId.fresh() };
+  const asked = { message: BoardId.fresh(systemClock) };
   const clock = boundedClock();
   const { door, writes } = doorAnswering({ clock });
   door.write = async () => { throw closed(); };
@@ -184,7 +188,7 @@ test('a post whose write failed, and whose board is reached again holding the po
   door.write = async () => { attempts += 1; throw closed(); };
   let looks = 0;
   door.held = async () => (++looks > 1 ? sentBy(builder) : undefined);
-  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { held: sentBy(builder) });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { held: sentBy(builder) });
   assert.deepEqual([attempts, writes.length], [1, 0]);
 });
 
@@ -195,7 +199,7 @@ test('a post whose write failed, and whose board is reached again holding the fo
   door.write = async () => { throw closed(); };
   let looks = 0;
   door.refusal = async () => (++looks > 2 ? refused : undefined);
-  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => error === refused);
+  await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => error === refused);
 });
 
 test('a post whose write failed, and whose board is reached again holding nothing, is written again under the same name and decided once', async () => {
@@ -210,7 +214,7 @@ test('a post whose write failed, and whose board is reached again holding nothin
     if (attempts < 3) throw closed();
     return write(name, written);
   };
-  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { held: sentBy(builder) });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { held: sentBy(builder) });
   assert.deepEqual([attempts, writes.length, new Set(names).size], [3, 1, 1]);
 });
 
@@ -222,7 +226,7 @@ test('a post whose write failed is not answered as a write that wrote nothing wh
     attempts += 1;
     throw attempts === 1 ? closed() : wroteNothing(new BoardRefusal('outbox-full', 'every slot is taken'));
   };
-  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => error.code === 'unconfirmed');
+  await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => error.code === 'unconfirmed');
 });
 
 test('a post whose write the door refused having written nothing answers that refusal, with no id', async () => {
@@ -230,24 +234,25 @@ test('a post whose write the door refused having written nothing answers that re
   const { door } = doorAnswering({ clock });
   const full = wroteNothing(new BoardRefusal('outbox-full', 'the outbox is full, so nothing was written'));
   door.write = async () => { throw full; };
-  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => error === full);
+  await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => error === full);
 });
 
 test('a fault in the code while waiting for a written request is not taken for a queued post', async () => {
   const fault = new TypeError('not a function');
   const clock = virtualClock();
   const { door } = doorAnswering({ clock, held: async () => { throw fault; } });
-  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => error === fault);
+  await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => error === fault);
 });
 
-const readAsked = () => ({ message: BoardId.fresh(), fact: ASKS.read, attempt: BoardId.fresh() });
+const readAsked = () => ({ message: BoardId.fresh(systemClock), fact: ASKS.read, attempt: BoardId.fresh(systemClock) });
 
 test('a read waits however long a live forwarder takes, ten minutes included, and is recorded once the board holds it', async () => {
   const clock = virtualClock();
-  const release = clock.now() + TEN_MINUTES + 1;
-  const { door, renew } = doorAnswering({ clock, held: async () => { renew(); return clock.now() >= release ? { read: true } : undefined; } });
+  const start = clock.now();
+  const release = start + TEN_MINUTES + 1;
+  const { door, renew } = doorAnswering({ clock, held: async () => { renew(); clock.advance(SLOW_FORWARDER_STEP); return clock.now() >= release ? { read: true } : undefined; } });
   assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, reading(clock)), { recorded: true });
-  assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) > TEN_MINUTES);
+  assert.ok(clock.now() - start > TEN_MINUTES);
 });
 
 test('a read with no live forwarder writes its request and answers queued at once', async () => {
@@ -285,7 +290,7 @@ test('a waiting post asks whether a forwarder is live once a quarter of the leas
   let asked = 0;
   const forwarderLive = door.forwarderLive;
   door.forwarderLive = async () => { asked += 1; return forwarderLive(); };
-  await submitPost(door, { message: BoardId.fresh() }, request, posting(clock));
+  await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock));
   assert.ok(asked >= 40 && asked <= 42, `${asked} looks`);
 });
 
@@ -303,9 +308,9 @@ test('a post whose request is already on the board under its id, with other cont
     writes.push(name);
     return { remove: async () => {}, existing: { ...sentBy(builder), text: `${written.text} before` } };
   };
-  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => error.code === 'id-reused');
+  await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => error.code === 'id-reused');
   door.write = async (name, written) => ({ remove: async () => {}, existing: sentBy(builder, written) });
-  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { queued: 'no-forwarder' });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { queued: 'no-forwarder' });
 });
 
 test('a post whose board is cut off once, reached again and waited on for an hour, and cut off again, has a window of its own to reach the board in, and is delivered', async () => {
@@ -314,15 +319,16 @@ test('a post whose board is cut off once, reached again and waited on for an hou
   let blips = 0;
   const { door, renew } = doorAnswering({ clock, held: async () => {
     renew();
+    clock.advance(SLOW_FORWARDER_STEP);
     const first = blips === 0;
-    const second = blips === 1 && clock.now() >= release - 1000;
+    const second = blips === 1 && clock.now() >= release - SLOW_FORWARDER_STEP;
     if (first || second) {
       blips += 1;
       throw closed();
     }
     return clock.now() >= release ? sentBy(builder) : undefined;
   } });
-  assert.deepEqual(await submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), { held: sentBy(builder) });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { held: sentBy(builder) });
   assert.equal(blips, 2);
 });
 
@@ -330,7 +336,7 @@ test('a post whose connect fails before it writes anything is refused no-board w
   const clock = boundedClock();
   const { door, writes } = doorAnswering({ clock });
   door.write = async () => { throw wroteNothing(closed()); };
-  await assert.rejects(submitPost(door, { message: BoardId.fresh() }, request, posting(clock)), (error) => {
+  await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => {
     assert.deepEqual([error.code, error.details.id, writes.length, clock.slept.length], ['no-board', undefined, 0, 0]);
     return true;
   });

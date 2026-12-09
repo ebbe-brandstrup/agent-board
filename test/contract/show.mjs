@@ -2,6 +2,7 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { BoardId } from '../../src/ids.mjs';
 import { MEMBERS, freshBoardForEachTest } from './members.mjs';
+import { systemClock } from '../../src/system-clock.mjs';
 
 const { orchestrator, builder, critic, outsider } = MEMBERS;
 
@@ -24,7 +25,7 @@ export function showMessage(newBoard) {
 
     test('a member neither party to the message nor granted its sender’s traffic is answered exactly as for an id the board does not hold', async () => {
       const { value: posted } = await board().run(['post', '--from', critic, '--to', builder, 'between us']);
-      const absent = BoardId.fresh().toString();
+      const absent = BoardId.fresh(systemClock).toString();
       for (const reader of [outsider, orchestrator.replace('orchestrator', 'nobody')]) {
         const unreadable = await board().run(['show', posted.id, '--as', reader]);
         const missing = await board().run(['show', absent, '--as', reader]);
@@ -36,7 +37,7 @@ export function showMessage(newBoard) {
     });
 
     test('a message the board does not hold is refused as unknown-message', async () => {
-      const { status, value } = await board().run(['show', BoardId.fresh().toString(), '--as', critic]);
+      const { status, value } = await board().run(['show', BoardId.fresh(systemClock).toString(), '--as', critic]);
       assert.deepEqual([status, value.refused], [1, 'unknown-message']);
     });
   });

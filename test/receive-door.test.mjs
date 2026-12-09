@@ -8,10 +8,11 @@ import { RECEIVE } from '../src/receiver/commands.mjs';
 import { framed } from '../src/receiver/frame.mjs';
 import { virtualClock } from './clock.mjs';
 import { timingOf } from '../src/timing.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const critic = MemberId.parse('run/critic');
 const messageSaying = (text) => {
-  const id = BoardId.fresh();
+  const id = BoardId.fresh(systemClock);
   return { id, from: MemberId.parse('run/builder'), thread: id, text, verifiedBy: 'credential' };
 };
 

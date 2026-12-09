@@ -11,6 +11,7 @@ import { REQUEST_NAME_HEADER } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { TimeoutError } from '@nats-io/nats-core';
+import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const grants = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'] } } });
@@ -20,7 +21,7 @@ const NOW = '2026-12-08T10:00:00.000Z';
 /** A request in a slot, as the stream gives it: its name in a header, its text, and its place `seq`. */
 const requested = (seq, text) => ({
   seq,
-  header: { get: (name) => (name === REQUEST_NAME_HEADER ? requestFileName({ message: BoardId.fresh() }) : undefined) },
+  header: { get: (name) => (name === REQUEST_NAME_HEADER ? requestFileName({ message: BoardId.fresh(systemClock) }) : undefined) },
   string: () => serialiseRequest(postRequest({ to: critic, text })),
 });
 

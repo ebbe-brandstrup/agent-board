@@ -9,6 +9,7 @@ import { boardFolder } from '../src/local/board-folder.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { systemTiming } from './clock.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const critic = MemberId.parse('run/critic');
 const builder = MemberId.parse('run/builder');
@@ -27,7 +28,7 @@ test('a member with no receiver armed has none', () => withBoard(async (port) =>
 }));
 
 test('the receiver armed last is the armed one, for its member alone', () => withBoard(async (port) => {
-  const [first, second] = [BoardId.fresh(), BoardId.fresh()];
+  const [first, second] = [BoardId.fresh(systemClock), BoardId.fresh(systemClock)];
   await port.armReceiver(critic, first);
   assert.ok((await port.armedReceiver(critic)).equals(first));
   await port.armReceiver(critic, second);
@@ -36,7 +37,7 @@ test('the receiver armed last is the armed one, for its member alone', () => wit
 }));
 
 test('of receivers armed at once, exactly one is the armed one, and it stays so', () => withBoard(async (port) => {
-  const receivers = Array.from({ length: 16 }, () => BoardId.fresh());
+  const receivers = Array.from({ length: 16 }, () => BoardId.fresh(systemClock));
   await Promise.all(receivers.map((receiver) => port.armReceiver(critic, receiver)));
   const armed = await port.armedReceiver(critic);
   assert.equal(receivers.filter((receiver) => receiver.equals(armed)).length, 1);

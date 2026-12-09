@@ -58,9 +58,12 @@ export class BoardId {
     return new BoardId(CONSTRUCTION, text);
   }
 
-  /** @returns {BoardId} an id for the current time and fresh random bytes */
-  static fresh() {
-    return new BoardId(CONSTRUCTION, ulid(Date.now(), randomBytes(RANDOM_BYTES)));
+  /**
+   * @param {import('./system-clock.mjs').Clock} clock the clock whose time the id is stamped with
+   * @returns {BoardId} an id for the clock's time and fresh random bytes
+   */
+  static fresh(clock) {
+    return new BoardId(CONSTRUCTION, ulid(clock.now(), randomBytes(RANDOM_BYTES)));
   }
 
   /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` or `fresh` */

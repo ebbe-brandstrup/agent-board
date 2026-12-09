@@ -11,6 +11,7 @@ import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { scratchFolders } from './scratch.mjs';
 import { boundedClock, systemTiming, virtualClock } from './clock.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const [P1, P2, P3] = ['01JDQ0000000000000000000P1', '01JDQ0000000000000000000P2', '01JDQ0000000000000000000P3'].map((text) => BoardId.parse(text));
@@ -235,7 +236,7 @@ function killedMidDecision(file) {
     const { systemClock } = await import(${JSON.stringify(href('../src/system-clock.mjs'))});
     const [from, to, at] = [MemberId.parse('run/builder'), MemberId.parse('run/critic'), new Date().toISOString()];
     function* records() {
-      for (let index = 0; index < 8; index += 1) yield newPost({ id: BoardId.fresh(), from, to, text: 'x'.repeat(1024 * 1024), verifiedBy: 'grants-alone', at, threadOf: () => undefined });
+      for (let index = 0; index < 8; index += 1) yield newPost({ id: BoardId.fresh(systemClock), from, to, text: 'x'.repeat(1024 * 1024), verifiedBy: 'grants-alone', at, threadOf: () => undefined });
       process.kill(process.pid, 'SIGKILL');
     }
     await openRecordForWriting(${JSON.stringify(file)}, { clock: systemClock }).decide(() => ({ outcome: 'recorded', records: records() }));

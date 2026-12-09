@@ -27,7 +27,7 @@ export const RECEIVE = subcommand(
     const newRun = startsRun(harness, { input, sessionStart });
     const { port, wakeInterval, timing } = await io.board();
     const reads = harness.armedByEvents ? await readForReceiver({ port, member: as, harness, input }) : NOTHING_READ;
-    const outcome = await receive({ port, member: as, harness, session, newRun, timeout, interval: wakeInterval, presence: timing.leases.presence, receiver: BoardId.fresh(), effects: io.receiverEffects() });
+    const outcome = await receive({ port, member: as, harness, session, newRun, timeout, interval: wakeInterval, presence: timing.leases.presence, receiver: BoardId.fresh(timing.clock), effects: io.receiverEffects() });
     return answerFor({ ...reads, ...outcome });
   },
 );

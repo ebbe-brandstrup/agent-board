@@ -48,7 +48,7 @@ export async function recordBoard({ port, member, file, where, send, watch, emit
       const line = await passUnlessUnreachable({ port, member, view, send, emit, watching: watch !== undefined });
       if (watch === undefined) return line;
       if (line !== undefined && (line.pass.recorded > 0 || line.pass.sent > 0)) emit(line);
-      if (!(await sleptUnlessStopped(watch, signal))) return { stopped: where };
+      if (!(await sleptUnlessStopped(watch, signal, clock))) return { stopped: where };
     }
   } catch (error) {
     if (signal?.aborted && error?.name === 'AbortError') return { stopped: where };

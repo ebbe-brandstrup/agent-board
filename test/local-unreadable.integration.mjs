@@ -9,6 +9,7 @@ import { boardFiles } from './local/board-files.mjs';
 import { acknowledgeRequest, ASKS, MAX_REQUEST_BYTES, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
 
@@ -55,7 +56,7 @@ describe("a member's file that the forwarder or another member cannot read", () 
   };
   for (const [how, make] of Object.entries(unreadable)) {
     test(`a post request ${how} is refused to its member as bad-record, and the forwarder goes on for every member`, async () => {
-      const asked = { message: BoardId.fresh() };
+      const asked = { message: BoardId.fresh(systemClock) };
       await make(asked);
       await board.start();
       assert.equal((await files.refusalOf(builder, asked)).code, 'bad-record');
@@ -64,7 +65,7 @@ describe("a member's file that the forwarder or another member cannot read", () 
   }
 
   test('an acknowledgement request waits unrefused in its outbox, and the forwarder goes on for every member', async () => {
-    const asked = { message: BoardId.fresh(), fact: ASKS.acknowledge, attempt: BoardId.fresh() };
+    const asked = { message: BoardId.fresh(systemClock), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) };
     await files.writeToOutbox(critic, asked, serialiseRequest(acknowledgeRequest()));
     await lock(path.join(files.folder.outbox(critic), requestFileName(asked)));
     await board.start();
@@ -82,7 +83,7 @@ describe("a member's file that the forwarder or another member cannot read", () 
 
   for (const [what, folderOf] of [['outbox', (member) => files.folder.outbox(member)], ['folder', (member) => path.dirname(files.folder.outbox(member))]]) {
     test(`a member's ${what} that cannot be listed is passed over, and the forwarder goes on for every other member`, async () => {
-      await files.writeToOutbox(critic, { message: BoardId.fresh() }, serialiseRequest(postRequest({ to: builder, text: 'behind a locked folder' })));
+      await files.writeToOutbox(critic, { message: BoardId.fresh(systemClock) }, serialiseRequest(postRequest({ to: builder, text: 'behind a locked folder' })));
       await lock(folderOf(critic));
       await board.start();
       await sleep(300);

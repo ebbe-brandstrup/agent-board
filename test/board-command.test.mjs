@@ -13,6 +13,7 @@ import { framed } from '../src/receiver/frame.mjs';
 import { commandPath } from './commands.mjs';
 import { virtualClock } from './clock.mjs';
 import { timingOf } from '../src/timing.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const board = commandPath('board');
 const scratch = mkdtempSync(path.join(tmpdir(), 'board-command-'));
@@ -132,7 +133,7 @@ test('a NATS board reached with no keeper is refused as no-credential, exit 1, w
 test('board-read on a NATS board with no keeper refuses, exit 1, with the reason on standard error', () => {
   const config = path.join(scratch, 'nats-read.json');
   writeFileSync(config, JSON.stringify({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }));
-  const id = BoardId.fresh();
+  const id = BoardId.fresh(systemClock);
   const frame = framed({ id, from: MemberId.parse('run/builder'), thread: id, text: 'handed over', verifiedBy: 'credential' }, { reader: MemberId.parse('run/critic') });
   const { status, stderr } = spawnSync(process.execPath, [commandPath('board-read'), '--as', 'run/critic', '--harness', 'pi'], { input: frame, encoding: 'utf8', env: { ...process.env, BOARD_CONFIG: config, BOARD_KEEPER: '' } });
   assert.equal(status, 1);

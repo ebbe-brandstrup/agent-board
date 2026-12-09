@@ -20,6 +20,7 @@ import { BoardRefusal } from '../src/refusal.mjs';
 import { commandPath } from './commands.mjs';
 import { systemTiming } from './clock.mjs';
 import { DEFAULT_LEASES } from '../src/timing.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const RECEIVE = commandPath('board-receive');
 
@@ -77,7 +78,7 @@ describe('the local board, whose records carry the identities they were given', 
     const { value } = await post('read me');
     assert.equal((await board.run(['read', value.id, '--as', MEMBERS.critic])).status, 0);
     const read = (await board.run(['facts', value.id, '--as', MEMBERS.critic])).value.read;
-    await files.writeToOutbox(critic, { message: BoardId.parse(value.id), fact: 'read', attempt: BoardId.fresh() }, serialiseRequest(readRequest()));
+    await files.writeToOutbox(critic, { message: BoardId.parse(value.id), fact: 'read', attempt: BoardId.fresh(systemClock) }, serialiseRequest(readRequest()));
     const release = await board.holdDelivery();
     try {
       assert.deepEqual(await board.run(['read', value.id, '--as', MEMBERS.critic]), { status: 0, value: { read: value.id } });
@@ -90,8 +91,8 @@ describe('the local board, whose records carry the identities they were given', 
 
   for (const [command, args] of [['heartbeat', []], ['posts', ['--from', MEMBERS.builder]]]) {
     test(`a member's next command, ${command} among them, removes its settled and refused requests from its outbox`, async () => {
-      const delivered = { message: BoardId.fresh() };
-      const refused = { message: BoardId.fresh() };
+      const delivered = { message: BoardId.fresh(systemClock) };
+      const refused = { message: BoardId.fresh(systemClock) };
       await files.writeToOutbox(builder, delivered, serialiseRequest(postRequest({ to: critic, text: 'left behind' })));
       await files.writeToOutbox(builder, refused, JSON.stringify({ kind: 'post', to: MEMBERS.outsider, text: 'not granted' }));
       await board.start();
@@ -122,7 +123,7 @@ describe('the local board, whose records carry the identities they were given', 
   test('a refusal answers only the attempt it was written for, so a later attempt at the same read is decided afresh', async () => {
     await board.start();
     const { value } = await post('read me');
-    const earlier = { message: BoardId.parse(value.id), fact: 'read', attempt: BoardId.fresh() };
+    const earlier = { message: BoardId.parse(value.id), fact: 'read', attempt: BoardId.fresh(systemClock) };
     await files.writeToOutbox(critic, earlier, serialiseRequest(readRequest()));
     await files.recordRefusal(critic, earlier, new BoardRefusal('bad-grants', 'an earlier attempt'));
     const release = await board.holdDelivery();
@@ -204,7 +205,7 @@ describe('the local board, whose records carry the identities they were given', 
       await board.start();
       const { value } = await post('for the critic');
       await placedInFoldersNotTheMembers([
-        [files.folder.outbox(critic), requestFileName({ message: BoardId.parse(value.id), fact: ASKS.acknowledge, attempt: BoardId.fresh() }), serialiseRequest(acknowledgeRequest())],
+        [files.folder.outbox(critic), requestFileName({ message: BoardId.parse(value.id), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) }), serialiseRequest(acknowledgeRequest())],
         [files.folder.state(critic), 'heartbeat.json', serialiseHeartbeat(heartbeatFor(Date.now(), 60_000))],
       ]);
       assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false } });
@@ -245,11 +246,11 @@ describe('the local board, whose records carry the identities they were given', 
       ['post', ['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'not mine']],
       ['heartbeat', ['heartbeat', '--as', MEMBERS.builder]],
       ['listen', ['listen', '--as', MEMBERS.builder, '--timeout', '300']],
-      ['read', ['read', BoardId.fresh().toString(), '--as', MEMBERS.builder]],
+      ['read', ['read', BoardId.fresh(systemClock).toString(), '--as', MEMBERS.builder]],
       ['posts', ['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder]],
     ]) {
       test(`${command} as another member, run by a user that member's entry does not name, is refused before it touches the member's folders, leaving its decided requests and stale temporaries`, async () => {
-        const decided = { message: BoardId.fresh() };
+        const decided = { message: BoardId.fresh(systemClock) };
         await files.writeToOutbox(builder, decided, serialiseRequest(postRequest({ to: critic, text: 'decided' })));
         await board.start();
         await eventually(signal, async () => (await board.run(['facts', decided.message.toString(), '--as', MEMBERS.critic])).value.delivered, Boolean);

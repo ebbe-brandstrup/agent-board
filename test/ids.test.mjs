@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ulid, BoardId, requireBoardId, parseRecordId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const zeros = new Uint8Array(10);
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
@@ -50,7 +51,7 @@ test("a board id's first character is 0 to 7, the largest a 48-bit time writes",
 });
 
 test('a thousand fresh board ids are distinct', () => {
-  const ids = Array.from({ length: 1000 }, () => BoardId.fresh().toString());
+  const ids = Array.from({ length: 1000 }, () => BoardId.fresh(systemClock).toString());
   assert.equal(new Set(ids).size, 1000);
   assert.ok(ids.every((text) => BoardId.parse(text).toString() === text));
 });

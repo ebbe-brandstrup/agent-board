@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { BoardId } from '../../src/ids.mjs';
 import { MEMBERS, freshBoardForEachTest } from './members.mjs';
 import { answerWithoutId } from './show.mjs';
+import { systemClock } from '../../src/system-clock.mjs';
 
 const { orchestrator, builder, critic, outsider } = MEMBERS;
 
@@ -50,7 +51,7 @@ export function a13Delivered(newBoard) {
 
     test('a reply to a message its sender may not read is refused exactly as one to a message the board does not hold, and answers nothing', async () => {
       const parent = await post('--from', orchestrator, '--to', critic, 'between us');
-      const absent = BoardId.fresh().toString();
+      const absent = BoardId.fresh(systemClock).toString();
       const toUnreadable = await board().run(['post', '--from', builder, '--to', critic, '--reply-to', parent.id, 'me too']);
       const toAbsent = await board().run(['post', '--from', builder, '--to', critic, '--reply-to', absent, 'me too']);
       assert.deepEqual([toUnreadable.status, toUnreadable.value.refused], [1, 'unknown-parent']);
@@ -72,7 +73,7 @@ export function a13Delivered(newBoard) {
 
     /** A read by a member that may not read the message answers exactly as a read of an id the board does not hold. */
     const readByOneWhoMayNotReadItIsAnsweredAsAnAbsentId = async (id) => {
-      const absent = BoardId.fresh().toString();
+      const absent = BoardId.fresh(systemClock).toString();
       const unreadable = await board().run(['read', id, '--as', outsider]);
       const missing = await board().run(['read', absent, '--as', outsider]);
       assert.deepEqual([unreadable.status, unreadable.value.refused], [1, 'unknown-message']);
@@ -80,7 +81,7 @@ export function a13Delivered(newBoard) {
     };
 
     test('a read of a message the board does not hold is refused as unknown-message', async () => {
-      const { status, value } = await board().run(['read', BoardId.fresh().toString(), '--as', critic]);
+      const { status, value } = await board().run(['read', BoardId.fresh(systemClock).toString(), '--as', critic]);
       assert.deepEqual([status, value.refused], [1, 'unknown-message']);
     });
 
@@ -90,20 +91,20 @@ export function a13Delivered(newBoard) {
       const { id } = await post('--from', builder, '--to', critic, 'read me later');
       await board().stop();
       const sender = await board().run(['read', id, '--as', builder]);
-      const unknown = await board().run(['read', BoardId.fresh().toString(), '--as', critic]);
+      const unknown = await board().run(['read', BoardId.fresh(systemClock).toString(), '--as', critic]);
       assert.deepEqual([sender.status, sender.value.refused, unknown.status, unknown.value.refused], [1, 'not-granted', 1, 'unknown-message']);
       await readByOneWhoMayNotReadItIsAnsweredAsAnAbsentId(id);
       assert.deepEqual(await board().run(['read', id, '--as', critic]), { status: 0, value: { read: id, queued: 'no-forwarder' } });
     });
 
     test('a message the board does not hold has no facts', async () => {
-      assert.deepEqual(await board().run(['facts', BoardId.fresh().toString(), '--as', critic]), { status: 0, value: {} });
+      assert.deepEqual(await board().run(['facts', BoardId.fresh(systemClock).toString(), '--as', critic]), { status: 0, value: {} });
     });
 
     test('the facts of a message its reader may not read are answered exactly as those of a message the board does not hold', async () => {
       const { id } = await post('--from', orchestrator, '--to', critic, 'between us');
       await board().run(['read', id, '--as', critic]);
-      const absent = BoardId.fresh().toString();
+      const absent = BoardId.fresh(systemClock).toString();
       for (const reader of [builder, outsider]) {
         const unreadable = await board().run(['facts', id, '--as', reader]);
         assert.deepEqual(answerWithoutId(unreadable, id), answerWithoutId(await board().run(['facts', absent, '--as', reader]), absent), reader);

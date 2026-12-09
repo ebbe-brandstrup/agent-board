@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
-import { setImmediate as otherWorkFirst } from 'node:timers/promises';
 import { boardFolder } from './board-folder.mjs';
 import { clearStaleTemporaries, takeMembersFile, unlessUnreadable } from './files.mjs';
 import { makeBoardFolder } from './board-folders.mjs';
@@ -14,6 +13,12 @@ import { userIdCache } from './os-users.mjs';
 import { readOutbox } from './outbox.mjs';
 import { openRecordForWriting, RecordUnavailable } from './record-store.mjs';
 import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
+
+/**
+ * Lets the work already queued on the event loop run before the next member's outbox is read. It
+ * waits no length of time and reads none, so it is not a use of the clock.
+ */
+const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * Runs the local board's forwarder, the only writer of the board's record.

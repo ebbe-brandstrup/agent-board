@@ -16,6 +16,7 @@ import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemTiming } from './clock.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
 const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
 const session = SessionId.parse('s');
@@ -60,7 +61,7 @@ describe("the NATS board's wake record and looks, beyond what every board does",
   test('a look that finds a message to hand over has removed every read message it passed over', async (t) => {
     const { nc, js } = await asAdmin(t);
     const at = new Date().toISOString();
-    const ids = Array.from({ length: 200 }, () => BoardId.fresh());
+    const ids = Array.from({ length: 200 }, () => BoardId.fresh(systemClock));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'read', verifiedBy: 'credential', at })))));
     await Promise.all(ids.map((id) => js.publish(SUBJECTS.fact('read', { to: critic, id, from: builder }), serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at })))));
     const ready = await post('ready');

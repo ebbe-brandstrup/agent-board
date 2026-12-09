@@ -16,11 +16,14 @@ const REQUESTS = {
 };
 const REFUSAL = { code: 'bad-record', what: 'an outbox request' };
 
+/** A board id of the longest form, for measuring what one takes. */
+const ANY_ID = '0'.repeat(26);
+
 /**
  * The most bytes a request's file holds: a post request to the longest member id, with a parent,
  * and a text at the limit with each byte of it escaped in the longest form JSON gives one, `\u00XX`.
  */
-export const MAX_REQUEST_BYTES = Buffer.byteLength(serialiseRequest(postRequest({ to: longestMemberId(), text: '', replyTo: BoardId.fresh() }))) + 6 * MAX_TEXT_BYTES;
+export const MAX_REQUEST_BYTES = Buffer.byteLength(serialiseRequest(postRequest({ to: longestMemberId(), text: '', replyTo: BoardId.parse(ANY_ID) }))) + 6 * MAX_TEXT_BYTES;
 
 /**
  * The most requests a member's own commands leave waiting for the forwarder at once, on either

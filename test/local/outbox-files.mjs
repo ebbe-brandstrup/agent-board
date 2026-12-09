@@ -4,15 +4,16 @@ import { ownFoldersOf, writeInOwnFolder } from '../../src/local/board-folders.mj
 import { acknowledgeRequest, ASKS, postRequest, requestFileName, serialiseRequest } from '../../src/forwarder/requests.mjs';
 import { BoardId } from '../../src/ids.mjs';
 import { systemTiming } from '../clock.mjs';
+import { systemClock } from '../../src/system-clock.mjs';
 
 /** Fresh message ids in the order their names sort, which is the order the board decides them in. */
-export const idsInOrder = (count) => Array.from({ length: count }, () => BoardId.fresh()).sort((a, b) => a.toString().localeCompare(b.toString()));
+export const idsInOrder = (count) => Array.from({ length: count }, () => BoardId.fresh(systemClock)).sort((a, b) => a.toString().localeCompare(b.toString()));
 
 /** A post request to `to`, as a member's command writes it. */
-export const postTo = (to, text, replyTo) => ({ asked: { message: BoardId.fresh() }, text: serialiseRequest(postRequest({ to, text, replyTo })) });
+export const postTo = (to, text, replyTo) => ({ asked: { message: BoardId.fresh(systemClock) }, text: serialiseRequest(postRequest({ to, text, replyTo })) });
 
 /** An acknowledgement of a message the board does not hold, which only waits. */
-export const waitingAcknowledgement = () => ({ asked: { message: BoardId.fresh(), fact: ASKS.acknowledge, attempt: BoardId.fresh() }, text: serialiseRequest(acknowledgeRequest()) });
+export const waitingAcknowledgement = () => ({ asked: { message: BoardId.fresh(systemClock), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) }, text: serialiseRequest(acknowledgeRequest()) });
 
 /**
  * Puts every request in a member's outbox at once, by hand, as a pass between two others finds

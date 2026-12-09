@@ -66,7 +66,7 @@ test('receivers waiting on a member with thousands of handed, unread messages do
 async function recordPostsTo(file, member, count) {
   const from = MemberId.parse(MEMBERS.builder);
   const at = new Date().toISOString();
-  const ids = Array.from({ length: count }, () => BoardId.fresh());
+  const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
   const record = openRecordForWriting(file, { clock: systemTiming.clock });
   try {
     await record.decideAll(ids.map((id) => () => ({
