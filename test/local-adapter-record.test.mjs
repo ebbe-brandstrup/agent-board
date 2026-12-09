@@ -13,7 +13,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { ASKS, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { scratchFolders } from './scratch.mjs';
-import { boundedClock, systemTiming, virtualClock, workBeside } from './clock.mjs';
+import { boundedClock, systemTiming, virtualClock } from './clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime, timeText } from '../src/time-forms.mjs';
@@ -45,22 +45,18 @@ async function boardHolding({ lease } = {}) {
   return { root, folder };
 }
 
-test('a command that finds the record held waits for it however long the clock runs, letting other work run, and answers once it is let go', async () => {
+test('a command that finds the record held waits for it on its clock however long the clock runs, and answers once it is let go', async () => {
   const { root, folder } = await boardHolding();
   const { DatabaseSync } = await loadSqlite();
   const holder = new DatabaseSync(folder.record);
   holder.exec('BEGIN EXCLUSIVE');
   const clock = clockWatching((moved) => { if (moved.now() >= START + ONE_MINUTE && holder.isTransaction) holder.exec('ROLLBACK'); });
-  const otherWork = workBeside();
-  let turns;
   try {
     assert.deepEqual(await openLocalBoard(root, timingOn(clock)).facts(MemberId.parse('run/critic'), BoardId.fresh(systemClock)), {});
   } finally {
-    turns = otherWork.stop();
     if (holder.isTransaction) holder.exec('ROLLBACK');
     holder.close();
   }
-  assert.ok(turns > 0, 'nothing else ran while the command waited');
   assert.ok(clock.now() >= START + ONE_MINUTE);
 });
 

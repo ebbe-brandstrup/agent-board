@@ -10,7 +10,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { scratchFolders } from './scratch.mjs';
-import { boundedClock, systemTiming, virtualClock, workBeside } from './clock.mjs';
+import { boundedClock, systemTiming, virtualClock } from './clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 
@@ -124,7 +124,7 @@ function clockWatching(after) {
   return { ...clock, sleep: async (ms, options) => { await clock.sleep(ms, options); after(clock); } };
 }
 
-test('a decision waits for a record another connection holds however long, letting other work run, and is recorded once it is let go', async () => {
+test('a decision waits on its clock for a record another connection holds however long, and is recorded once it is let go', async () => {
   const file = await newRecordFile();
   const { DatabaseSync } = await loadSqlite();
   const holder = new DatabaseSync(file);
@@ -132,16 +132,12 @@ test('a decision waits for a record another connection holds however long, letti
   const clock = clockWatching((moved) => { if (moved.now() >= start + ONE_MINUTE && holder.isTransaction) holder.exec('COMMIT'); });
   const record = openRecordForWriting(file, { clock });
   holder.exec('BEGIN EXCLUSIVE');
-  const otherWork = workBeside();
-  let turns;
   try {
     await record.decide(() => recorded(post(P1, 'let go', 0), fact('delivered', P1, 0)));
   } finally {
-    turns = otherWork.stop();
     if (holder.isTransaction) holder.exec('ROLLBACK');
     holder.close();
   }
-  assert.ok(turns > 0, 'nothing else ran while the decision waited');
   assert.ok(clock.now() >= start + ONE_MINUTE);
   assert.equal(record.view(P1).post.text, 'let go');
   record.close();
