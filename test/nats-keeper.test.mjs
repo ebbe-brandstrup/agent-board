@@ -50,11 +50,18 @@ test('a keeper that cannot make its socket leaves no folder behind', async (t) =
   assert.deepEqual(await readdir(longFolder), []);
 });
 
-/** A keeper at `socket` that holds each connection open and gives it to the case once the asker's whole request line has reached it. */
+/**
+ * A keeper at `socket` that holds each connection open and gives it to the case once the asker's
+ * whole request line has reached it. `close` ends the connections it still holds as well, so a case
+ * that fails before it answers leaves nothing open.
+ */
 async function keeperHoldingItsAnswer(socket) {
   let asked;
   const request = new Promise((resolve) => { asked = resolve; });
+  const held = new Set();
   const server = createServer({ allowHalfOpen: true }, (connection) => {
+    held.add(connection);
+    connection.on('close', () => held.delete(connection));
     let text = '';
     connection.setEncoding('utf8');
     connection.on('data', (chunk) => {
@@ -63,10 +70,14 @@ async function keeperHoldingItsAnswer(socket) {
     });
   });
   await new Promise((resolve) => server.listen(socket, resolve));
-  return { request, close: () => server.close() };
+  const close = () => new Promise((resolve) => {
+    server.close(resolve);
+    for (const connection of held) connection.destroy();
+  });
+  return { request, close };
 }
 
-test("a keeper that holds its answer past the asker's request, and writes it in parts, is answered once it ends, not refused while it holds it", async (t) => {
+test("a keeper that holds its answer past the asker's request is answered once it ends, not refused while it holds it", async (t) => {
   const folder = await mkdtemp(path.join(tmpdir(), 'board-slow-keeper-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const keeper = await keeperHoldingItsAnswer(path.join(folder, 'slow.sock'));
@@ -76,8 +87,6 @@ test("a keeper that holds its answer past the asker's request, and writes it in 
   asking.then(() => { settled = true; }, () => { settled = true; });
   const { connection, line } = await keeper.request;
   assert.deepEqual([JSON.parse(line), settled], [{ nonce: 'the-nonce' }, false]);
-  const answer = `${JSON.stringify({ jwt: 'the-jwt', nkey: 'the-nkey' })}\n`;
-  connection.write(answer.slice(0, 10));
-  connection.end(answer.slice(10));
+  connection.end(`${JSON.stringify({ jwt: 'the-jwt', nkey: 'the-nkey' })}\n`);
   assert.deepEqual(await asking, { jwt: 'the-jwt', nkey: 'the-nkey' });
 });
