@@ -102,8 +102,7 @@ system offers a compare-and-swap that needs no lock.
 A receiver armed by its session's events first marks read each message framed in the event's prompt, then arms. Each
 read waits for its outcome as `board read` does, with no time limit while a live forwarder has not decided it, which
 is intended: a read the board has the request for is recorded however long that takes. Until every read is answered
-the receiver is not armed, and a harness that ends its hook first, as Claude Code does at the hook's `timeout`, ends
-the receiver unarmed, so the session hears nothing until its next event arms another. No message is lost, since a
+the receiver is not armed, and a harness that ends its hook first, at the hook's timeout, ends the receiver unarmed, so the session hears nothing until its next event arms another. No message is lost, since a
 message is settled only by its read. Revisit if a session is seen deaf this way: the read step would then answer as
 soon as each read's request is on the board, leaving its outcome to the forwarder.
 

@@ -4004,7 +4004,8 @@ async function writtenAndDecided(door, name, request, clash, pace) {
       });
       return decision;
     } catch (failure) {
-      if (!(failure instanceof BoardRefusal) || isUnwritten(failure) && !everFailed) throw failure;
+      const wroteNothingYet = written === void 0 && !everFailed && isUnwritten(failure);
+      if (!(failure instanceof BoardRefusal) || wroteNothingYet) throw failure;
       everFailed = true;
       failed ??= { at: pace.clock.now() };
       if (pace.clock.now() - failed.at >= pace.reachWithin) return written === void 0 ? { unconfirmed: failure } : { queued: UNREACHABLE };
@@ -16087,8 +16088,8 @@ function asRefusal2(error, server = "the NATS board") {
   if (error instanceof BoardRefusal) return error;
   const text2 = `${error?.message ?? error} ${error?.cause?.message ?? ""}`;
   if (/does not support 'tls'/i.test(text2)) return new BoardRefusal("no-board", `the NATS board at ${server} cannot be reached encrypted: ${error.message}`);
-  if (/permissions? violation/i.test(text2)) return new BoardRefusal("not-granted", `the board's server refused it: ${error.message}`);
-  if (/authorization violation|authentication/i.test(text2)) return new BoardRefusal("not-granted", `the board's server refused the credential: ${error.message}`);
+  if (/permissions? violation/i.test(text2)) return wroteNothing(new BoardRefusal("not-granted", "the board's server refused a request its credential does not permit, so nothing was done; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
+  if (/authorization violation|authentication/i.test(text2)) return wroteNothing(new BoardRefusal("not-granted", `the board's server refused the credential: ${error.message}`));
   if (/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|timeout|timed out|closed|CONNECTION_REFUSED|no responders/i.test(text2)) {
     return new BoardRefusal("no-board", `the NATS board at ${server} cannot be reached: ${error.message}`);
   }
@@ -16668,18 +16669,10 @@ async function queuedUnder(client, name) {
 async function send(client, name, text2) {
   const start = Math.floor(Math.random() * SLOTS);
   for (let offset = 0; offset < SLOTS; offset += 1) {
-    const sent = await writtenToSlot(client, SUBJECTS.request(client.member, (start + offset) % SLOTS), text2, name);
+    const sent = await client.writeOnce(SUBJECTS.request(client.member, (start + offset) % SLOTS), text2, { headers: headed(name) });
     if (sent !== void 0) return;
   }
   throw wroteNothing(new BoardRefusal("outbox-full", `${client.member} has ${SLOTS} requests waiting for the forwarder, the most it may; wait for the forwarder to take them`));
-}
-async function writtenToSlot(client, subject, text2, name) {
-  try {
-    return await client.writeOnce(subject, text2, { headers: headed(name) });
-  } catch (error) {
-    if (asRefusal2(error).code !== "not-granted") throw error;
-    throw wroteNothing(new BoardRefusal("not-granted", `the board does not take requests from ${client.member}'s credential; the installation issues it again with \`board issue\``));
-  }
 }
 function headed(name) {
   const named = headers();
@@ -16741,20 +16734,14 @@ async function take2(client, member, { timeout: timeout2 } = {}, { clock, leases
   }
 }
 async function listenerAfter(client, listener, member, redelivery) {
-  const ackWait = redelivery * 1e6;
-  try {
-    await client.jsm.consumers.add(STREAM, {
-      durable_name: listener,
-      filter_subject: SUBJECTS.postsTo(member),
-      ack_policy: "explicit",
-      ack_wait: ackWait,
-      max_ack_pending: 1,
-      deliver_policy: "all"
-    });
-  } catch (error) {
-    if (!isHeld(error)) throw error;
-    await client.jsm.consumers.update(STREAM, listener, { ack_wait: ackWait });
-  }
+  await client.jsm.consumers.addOrUpdate(STREAM, {
+    durable_name: listener,
+    filter_subject: SUBJECTS.postsTo(member),
+    ack_policy: "explicit",
+    ack_wait: redelivery * 1e6,
+    max_ack_pending: 1,
+    deliver_policy: "all"
+  });
 }
 function taken2(client, pulled) {
   return {
