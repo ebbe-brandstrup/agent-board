@@ -23,22 +23,25 @@ export async function runCommand(name, args, env, { stdin } = {}) {
 }
 
 /**
- * Runs `command` with `args` in `env`, with `stdin` on its standard input, to its end. A process a
- * case runs this way ends by itself, so the case waits for it; one a case runs past the call that
- * started it is started by `startSupervised` instead.
+ * Runs `command` with `args` in `env`, with `stdin` on its standard input, to its end, under the
+ * supervisor as `startSupervised` starts a command, so a run the test's file leaves behind, killed
+ * mid-case, ends with it.
  *
  * @returns {Promise<{ status: number | null, signal: string | null, stdout: string, stderr: string }>}
  * @throws {Error} where it has not ended within the watchdog; it is then killed
  */
 export async function runProcess(command, args, { env, stdin }) {
-  const child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
-  const [stdout, stderr] = [collect(child.stdout), collect(child.stderr)];
-  child.stdin.end(stdin ?? '');
+  const started = await startSupervised(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const { supervisor } = started;
+  const [stdout, stderr] = [collect(supervisor.stdout), collect(supervisor.stderr)];
+  const closed = once(supervisor, 'close');
+  supervisor.stdin.end(stdin ?? '');
   try {
-    const [status, signal] = await settles(NO_CASE, once(child, 'close'), `${command} ${args.join(' ')} ends`);
+    const [status, signal] = await settles(NO_CASE, closed, `${command} ${args.join(' ')} ends`);
     return { status, signal, stdout: await stdout, stderr: await stderr };
   } finally {
-    child.kill('SIGKILL');
+    started.kill('SIGKILL');
+    supervisor.stdio[3].destroy();
   }
 }
 
@@ -61,7 +64,7 @@ async function collect(stream) {
  * Starts `command` with `args` under `supervisor.mjs`, which ends it when this process closes the
  * lifeline: at `stop()`, and as well when the test's file ends, crashes or is killed from outside,
  * so the command, even one a case stopped with SIGSTOP, does not outlive them. Every process a test
- * runs past the call that started it is started here.
+ * runs past the call that started it is started here, and `runProcess` runs every other one through it.
  *
  * @param {string} command a program on the path, or a path to one
  * @param {string[]} args

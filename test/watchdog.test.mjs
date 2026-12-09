@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, test } from './watchdog.mjs';
 
 const WATCHDOG = new URL('./watchdog.mjs', import.meta.url).href;
+const FIXTURE_RUN_MS = 60_000;
 
 /**
  * A file of cases, as `node --test` runs one, that waits on an outcome which never comes and hangs
@@ -33,12 +34,13 @@ test('a hang outside any wait', async () => {
 /**
  * The file's run by `node --test` with no flag beside the reporter, as one file is run by hand, with
  * the watchdog lowered to `ms`. The runner marks the processes it starts as its own; the run is made
- * without that mark, so it runs as a runner of its own.
+ * without that mark, so it runs as a runner of its own. The run is killed after `FIXTURE_RUN_MS`, a
+ * bound of its own: the limits under test cannot be what ends a run that shows they do not hold.
  */
 async function runAlone(file, ms) {
   const { NODE_TEST_CONTEXT: _runnersMark, ...env } = process.env;
   try {
-    const { stdout } = await promisify(execFile)(process.execPath, ['--test', '--test-reporter=tap', file], { env: { ...env, BOARD_TEST_WATCHDOG_MS: String(ms) } });
+    const { stdout } = await promisify(execFile)(process.execPath, ['--test', '--test-reporter=tap', file], { env: { ...env, BOARD_TEST_WATCHDOG_MS: String(ms) }, timeout: FIXTURE_RUN_MS });
     return { code: 0, stdout };
   } catch (error) {
     return { code: error.code, stdout: error.stdout };
