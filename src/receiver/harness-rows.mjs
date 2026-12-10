@@ -1,5 +1,7 @@
 import { BoardRefusal } from '../refusal.mjs';
 import { SessionId } from '../session-id.mjs';
+import { jsonObjectOrUndefined } from './json-object.mjs';
+import { transcriptWindow } from './transcript.mjs';
 import { MAX_TEXT_BYTES } from '../text-limit.mjs';
 
 /** The longest `timeout`, in seconds, Claude Code holds a hook for: its timer overflows past it and ends the hook at once. */
@@ -11,7 +13,7 @@ const TEXT = '{text}';
 /**
  * How each harness takes a message into its session without anything typed, one row per harness. A
  * new harness is a new row: its hand-over is one of the two ways below, and its prompt-side event is
- * read one of the two ways below.
+ * read one of the ways below.
  *
  * `handOver` is how the receiver makes the hand-over:
  * - `{ by: 'exit', stream, status }`: the receiver exits with `status`, the framed text on `stream`.
@@ -169,30 +171,44 @@ export function startsRun(harness, given) {
   return RUN_SOURCES[harness.run.from](harness.run, given);
 }
 
+/** How each way a row names reads the prompt-side text from its event's input, with the effects it may need. */
+const PROMPT_SOURCES = {
+  text: async (prompt, input) => input,
+  json: async ({ field }, input) => {
+    if (input === '') return '';
+    const event = jsonObjectOrUndefined(input);
+    const text = event?.[field] ?? '';
+    if (event === undefined || typeof text !== 'string') throw new BoardRefusal('bad-invocation', `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
+    return text;
+  },
+  transcript: async (prompt, input, { readFile }) => {
+    const { transcriptPath, initialNumSteps } = jsonObjectOrUndefined(input) ?? {};
+    if (typeof transcriptPath !== 'string') throw new BoardRefusal('bad-invocation', "the event's input is a JSON object with the transcriptPath of the conversation's transcript and the initialNumSteps of the model call");
+    return transcriptWindow({ initialNumSteps }, await transcriptText(readFile, transcriptPath));
+  },
+};
+
 /**
  * @param {object} harness
  * @param {string} input what the event gave on standard input
- * @returns {string} the prompt's text, empty for an event that carries none
- * @throws {BoardRefusal} `bad-invocation` for input that is not what the row's event gives
+ * @param {{ readFile?: (path: string) => Promise<string> }} [effects] the door's file read, which a
+ *   row that reads its text from a transcript the event names uses and no other row does
+ * @returns {Promise<string>} the prompt's text, empty for an event that carries none
+ * @throws {BoardRefusal} `bad-invocation` for input that is not what the row's event gives, and for
+ *   a transcript that cannot be read or holds a line that is not a step
  */
-export function promptOf(harness, input) {
-  const { by, field } = harness.prompt;
-  if (by === 'text' || input === '') return input;
-  const event = jsonObjectOrUndefined(input);
-  const text = event?.[field] ?? '';
-  if (event === undefined || typeof text !== 'string') throw new BoardRefusal('bad-invocation', `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
-  return text;
+export async function promptOf(harness, input, effects = {}) {
+  return PROMPT_SOURCES[harness.prompt.by](harness.prompt, input, effects);
+}
+
+async function transcriptText(readFile, path) {
+  try {
+    return await readFile(path);
+  } catch (error) {
+    throw new BoardRefusal('bad-invocation', `the transcript the event names, ${JSON.stringify(path)}, cannot be read: ${error.message}`);
+  }
 }
 
 function row({ handOver, prompt, session, run, armedByEvents, maxBytes, longestWait }) {
   return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, longestWait });
-}
-
-function jsonObjectOrUndefined(text) {
-  try {
-    const value = JSON.parse(text);
-    return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : undefined;
-  } catch {
-    return undefined;
-  }
 }

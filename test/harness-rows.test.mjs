@@ -62,21 +62,21 @@ test('--session-start given to a receiver whose row does not take it is refused 
   assert.throws(() => startsRun(HARNESS_ROWS.codex, { input: '', sessionStart: 'startup' }), (error) => refusedAs('bad-invocation')(error) && /one run/.test(error.message));
 });
 
-test("claude's and codex's prompt-side events carry the prompt in their JSON input, and pi's input event is the text itself", () => {
+test("claude's and codex's prompt-side events carry the prompt in their JSON input, and pi's input event is the text itself", async () => {
   const event = JSON.stringify({ session_id: 's', hook_event_name: 'UserPromptSubmit', prompt: 'the text' });
-  assert.equal(promptOf(HARNESS_ROWS.claude, event), 'the text');
-  assert.equal(promptOf(HARNESS_ROWS.codex, event), 'the text');
-  assert.equal(promptOf(HARNESS_ROWS.pi, 'the text'), 'the text');
+  assert.equal(await promptOf(HARNESS_ROWS.claude, event), 'the text');
+  assert.equal(await promptOf(HARNESS_ROWS.codex, event), 'the text');
+  assert.equal(await promptOf(HARNESS_ROWS.pi, 'the text'), 'the text');
 });
 
-test('a prompt-side event whose input is not what its row reads is refused as a bad invocation', () => {
-  for (const input of ['not json', '[]', '{"prompt":3}']) assert.throws(() => promptOf(HARNESS_ROWS.claude, input), refusedAs('bad-invocation'), input);
+test('a prompt-side event whose input is not what its row reads is refused as a bad invocation', async () => {
+  for (const input of ['not json', '[]', '{"prompt":3}']) await assert.rejects(promptOf(HARNESS_ROWS.claude, input), refusedAs('bad-invocation'), input);
 });
 
-test('an event that carries no prompt, such as a session starting, has none', () => {
-  assert.equal(promptOf(HARNESS_ROWS.claude, JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup' })), '');
-  assert.equal(promptOf(HARNESS_ROWS.pi, ''), '');
-  assert.equal(promptOf(HARNESS_ROWS.claude, ''), '', 'a receiver started by hand, with nothing on its input');
+test('an event that carries no prompt, such as a session starting, has none', async () => {
+  assert.equal(await promptOf(HARNESS_ROWS.claude, JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup' })), '');
+  assert.equal(await promptOf(HARNESS_ROWS.pi, ''), '');
+  assert.equal(await promptOf(HARNESS_ROWS.claude, ''), '', 'a receiver started by hand, with nothing on its input');
 });
 
 test("claude's and pi's receivers are armed by the session's events and read the event first; codex's runs on its own", () => {

@@ -2725,6 +2725,7 @@ function badInvocation(why) {
 // src/process-io.mjs
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { readFile as readFile4 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 
@@ -2838,10 +2839,10 @@ var PLATFORMS = {
     state: ["XDG_STATE_HOME", [".local", "state"]]
   }
 };
-function readConfig({ env, platform, readFile: readFile4, homedir: homedir2 }) {
+function readConfig({ env, platform, readFile: readFile5, homedir: homedir2 }) {
   const folders = userFolders(env, PLATFORMS[platform === "win32" ? "win32" : "other"], homedir2);
   const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
-  const configured = kinded(loadFile(readFile4, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL2);
+  const configured = kinded(loadFile(readFile5, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL2);
   const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
   const { leases } = configured;
   return Object.freeze({
@@ -2861,10 +2862,10 @@ function userFolders(env, platform, homedir2) {
     defaultFolder: platform.paths.join(folder(platform.state), "board")
   };
 }
-function loadFile(readFile4, { path: location, mayBeAbsent }) {
+function loadFile(readFile5, { path: location, mayBeAbsent }) {
   let text2;
   try {
-    text2 = String(readFile4(location, "utf8"));
+    text2 = String(readFile5(location, "utf8"));
   } catch (error) {
     if (error?.code === "ENOENT" && mayBeAbsent) return {};
     throw new BoardRefusal("bad-config", `the board configuration ${location} cannot be read: ${error?.message ?? error}`);
@@ -16967,6 +16968,7 @@ function processIo() {
       await opened?.close().catch(() => {
       });
     },
+    readFile: (path12) => readFile4(path12, "utf8"),
     readStdin: async () => process.stdin.isTTY ? "" : text(process.stdin),
     emit,
     env: process.env,
@@ -16999,6 +17001,41 @@ async function runToItsEnd([command, ...args]) {
     child.once("exit", (code, signal) => resolve2(code ?? signal));
   });
   return { status };
+}
+
+// src/receiver/json-object.mjs
+function jsonObjectOrUndefined(text2) {
+  try {
+    const value = JSON.parse(text2);
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+
+// src/receiver/transcript.mjs
+var MODEL_RESPONSE = "PLANNER_RESPONSE";
+function transcriptWindow({ initialNumSteps }, transcript) {
+  requireStepCount(initialNumSteps);
+  const steps = stepsOf(transcript);
+  const previousResponse = steps.findLastIndex(({ index, type }) => type === MODEL_RESPONSE && index < initialNumSteps);
+  return steps.slice(previousResponse + 1).map(({ content }) => content).join("\n");
+}
+function requireStepCount(count) {
+  if (!Number.isSafeInteger(count) || count < 0) throw new BoardRefusal("bad-invocation", `the event's initialNumSteps is a whole number of steps, and this one is ${JSON.stringify(count)}`);
+}
+function stepsOf(transcript) {
+  if (transcript === "") return [];
+  const lines = transcript.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines.map(stepOf);
+}
+function stepOf(line) {
+  const { step_index: index, type, content = "" } = jsonObjectOrUndefined(line) ?? {};
+  if (!Number.isSafeInteger(index) || index < 0 || typeof type !== "string" || typeof content !== "string") {
+    throw new BoardRefusal("bad-invocation", `a line of the transcript is a JSON object with a step_index, a type and, where it has one, a content text: ${JSON.stringify(line.slice(0, 80))}`);
+  }
+  return { index, type, content };
 }
 
 // src/receiver/harness-rows.mjs
@@ -17072,24 +17109,33 @@ var RUN_SOURCES = {
 function startsRun(harness, given) {
   return RUN_SOURCES[harness.run.from](harness.run, given);
 }
-function promptOf(harness, input) {
-  const { by, field } = harness.prompt;
-  if (by === "text" || input === "") return input;
-  const event = jsonObjectOrUndefined(input);
-  const text2 = event?.[field] ?? "";
-  if (event === void 0 || typeof text2 !== "string") throw new BoardRefusal("bad-invocation", `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
-  return text2;
+var PROMPT_SOURCES = {
+  text: async (prompt, input) => input,
+  json: async ({ field }, input) => {
+    if (input === "") return "";
+    const event = jsonObjectOrUndefined(input);
+    const text2 = event?.[field] ?? "";
+    if (event === void 0 || typeof text2 !== "string") throw new BoardRefusal("bad-invocation", `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
+    return text2;
+  },
+  transcript: async (prompt, input, { readFile: readFile5 }) => {
+    const { transcriptPath, initialNumSteps } = jsonObjectOrUndefined(input) ?? {};
+    if (typeof transcriptPath !== "string") throw new BoardRefusal("bad-invocation", "the event's input is a JSON object with the transcriptPath of the conversation's transcript and the initialNumSteps of the model call");
+    return transcriptWindow({ initialNumSteps }, await transcriptText(readFile5, transcriptPath));
+  }
+};
+async function promptOf(harness, input, effects = {}) {
+  return PROMPT_SOURCES[harness.prompt.by](harness.prompt, input, effects);
+}
+async function transcriptText(readFile5, path12) {
+  try {
+    return await readFile5(path12);
+  } catch (error) {
+    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path12)}, cannot be read: ${error.message}`);
+  }
 }
 function row({ handOver, prompt, session, run, armedByEvents, maxBytes, longestWait }) {
   return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, longestWait });
-}
-function jsonObjectOrUndefined(text2) {
-  try {
-    const value = JSON.parse(text2);
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
-  } catch {
-    return void 0;
-  }
 }
 
 // src/receiver/frame.mjs
@@ -17154,9 +17200,9 @@ function startWithin(text2, bytes) {
 
 // src/receiver/read-door.mjs
 var REFUSALS_OF_A_MESSAGE = /* @__PURE__ */ new Set(["unknown-message", "not-granted"]);
-async function readFromPrompt({ port, member, harness, input }) {
+async function readFromPrompt({ port, member, harness, input, readFile: readFile5 }) {
   const outcome2 = { read: [], queued: [], refused: [] };
-  for (const id of framedIds(promptOf(harness, input))) {
+  for (const id of framedIds(await promptOf(harness, input, { readFile: readFile5 }))) {
     try {
       const { recorded } = await port.markRead(id, member);
       outcome2[recorded ? "read" : "queued"].push(id.toString());
@@ -17313,7 +17359,7 @@ var READ = subcommand(
   "Reads the harness's prompt-side event on standard input and marks read, as <id>, each message framed in the prompt's text.",
   async ({ as, harness: name }, io2) => {
     const harness = harnessRow(name);
-    return readFromPrompt({ port: await io2.port(), member: as, harness, input: await io2.readStdin() });
+    return readFromPrompt({ port: await io2.port(), member: as, harness, input: await io2.readStdin(), readFile: io2.readFile });
   }
 );
 var NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [] });

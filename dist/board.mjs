@@ -2730,6 +2730,7 @@ function badInvocation(why) {
 // src/process-io.mjs
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { readFile as readFile4 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 
@@ -2843,10 +2844,10 @@ var PLATFORMS = {
     state: ["XDG_STATE_HOME", [".local", "state"]]
   }
 };
-function readConfig({ env, platform, readFile: readFile4, homedir: homedir2 }) {
+function readConfig({ env, platform, readFile: readFile5, homedir: homedir2 }) {
   const folders = userFolders(env, PLATFORMS[platform === "win32" ? "win32" : "other"], homedir2);
   const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
-  const configured = kinded(loadFile(readFile4, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL2);
+  const configured = kinded(loadFile(readFile5, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL2);
   const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
   const { leases } = configured;
   return Object.freeze({
@@ -2866,10 +2867,10 @@ function userFolders(env, platform, homedir2) {
     defaultFolder: platform.paths.join(folder(platform.state), "board")
   };
 }
-function loadFile(readFile4, { path: location, mayBeAbsent }) {
+function loadFile(readFile5, { path: location, mayBeAbsent }) {
   let text2;
   try {
-    text2 = String(readFile4(location, "utf8"));
+    text2 = String(readFile5(location, "utf8"));
   } catch (error) {
     if (error?.code === "ENOENT" && mayBeAbsent) return {};
     throw new BoardRefusal("bad-config", `the board configuration ${location} cannot be read: ${error?.message ?? error}`);
@@ -16972,6 +16973,7 @@ function processIo() {
       await opened?.close().catch(() => {
       });
     },
+    readFile: (path12) => readFile4(path12, "utf8"),
     readStdin: async () => process.stdin.isTTY ? "" : text(process.stdin),
     emit,
     env: process.env,

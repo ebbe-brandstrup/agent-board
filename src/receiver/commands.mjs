@@ -38,7 +38,7 @@ export const READ = subcommand(
   "Reads the harness's prompt-side event on standard input and marks read, as <id>, each message framed in the prompt's text.",
   async ({ as, harness: name }, io) => {
     const harness = harnessRow(name);
-    return readFromPrompt({ port: await io.port(), member: as, harness, input: await io.readStdin() });
+    return readFromPrompt({ port: await io.port(), member: as, harness, input: await io.readStdin(), readFile: io.readFile });
   },
 );
 

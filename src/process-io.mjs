@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { text } from 'node:stream/consumers';
 import { readConfig } from './config.mjs';
@@ -27,6 +28,7 @@ export function processIo() {
     board,
     port: async () => (await board()).port,
     closeBoard: async () => { await opened?.close().catch(() => {}); },
+    readFile: (path) => readFile(path, 'utf8'),
     readStdin: async () => (process.stdin.isTTY ? '' : text(process.stdin)),
     emit,
     env: process.env,

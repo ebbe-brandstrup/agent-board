@@ -10,6 +10,7 @@ export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
  * @property {() => Promise<{ port: object, forward?: Function, wakeInterval: number }>} board the configured board
  * @property {() => Promise<object>} port the configured board's port
  * @property {() => Promise<string>} readStdin all of standard input
+ * @property {(path: string) => Promise<string>} readFile the text of the file at `path`, as UTF-8
  * @property {(value: unknown) => void} emit prints one JSON value before the final one
  * @property {() => AbortSignal} [stopSignal] a signal that aborts when the process is asked to stop
  */
