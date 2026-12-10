@@ -39,7 +39,8 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
  *   `compact()` compacts its conversation in the same process.
  * - `receiver(member, harness, extra?, env?, input?)` runs `board-receive` as a process the case
  *   started, with `input` on its standard input, resolving `ended` to its `{ status, value, stderr }`;
- *   its `kill(signal)` signals it.
+ *   its `kill(signal)` signals it. A receiver whose standard output is not JSON, as an agy receiver's is
+ *   the wake's text alone, resolves `ended` to `{ status, text, stderr }`, its `text` that output.
  * - `codexCalls()` resolves to each call of the stand-in `codex`, `{ argv, pid, at }`.
  * - `nextHandedOver(member)` arms a codex receiver for the member in a session of its own, waits for its first hand-over,
  *   stops it and resolves to the ids it handed over, oldest first, from the member's oldest unread
@@ -48,6 +49,16 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
  * @param {object} board a board factory's board
  * @param {AbortSignal} signal the test's signal, which ends every wait
  */
+/** A receiver's standard output as the value it printed, or, where it printed text that is not JSON, as that `text`. */
+function outputOf(stdout) {
+  if (stdout === '') return { value: undefined };
+  try {
+    return { value: JSON.parse(stdout) };
+  } catch {
+    return { text: stdout };
+  }
+}
+
 export async function sessionsOn(board, signal) {
   const scratch = await mkdtemp(path.join(tmpdir(), 'board-sessions-'));
   const codexLog = path.join(scratch, 'codex.jsonl');
@@ -87,7 +98,7 @@ export async function sessionsOn(board, signal) {
       const output = { stdout: '', stderr: '' };
       supervisor.stdout.on('data', (chunk) => { output.stdout += chunk; });
       supervisor.stderr.on('data', (chunk) => { output.stderr += chunk; });
-      return new Promise((resolve) => supervisor.once('close', (status) => resolve({ status, value: output.stdout === '' ? undefined : JSON.parse(output.stdout), stderr: output.stderr })));
+      return new Promise((resolve) => supervisor.once('close', (status) => resolve({ status, ...outputOf(output.stdout), stderr: output.stderr })));
     });
     return { ended, kill: async (name) => (await child).kill(name) };
   };

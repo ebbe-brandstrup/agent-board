@@ -16,23 +16,25 @@ export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
  */
 
 /**
- * @typedef {{ exitCode: number, value: unknown, stderr?: string }} Outcome the exit status, the one
- *   JSON value to print, and any text for standard error
+ * @typedef {{ exitCode: number, value: unknown, stderr?: string, stdout?: string }} Outcome the exit status, the one
+ *   JSON value to print, and any text for standard error or, in place of the value, for standard output alone
  */
 
 /**
  * What a run answers when its outcome is more than a value to print with exit 0: the value, with
- * the exit status and the standard error a harness reads from the ended process.
+ * the exit status and the standard error or output a harness reads from the ended process.
  */
 export class Answer {
   /**
    * @param {unknown} value the one JSON value to print
-   * @param {{ exitCode?: number, stderr?: string }} [how]
+   * @param {{ exitCode?: number, stderr?: string, stdout?: string }} [how] `stdout` is text printed
+   *   alone on standard output in place of the value, for a harness that takes the output whole
    */
-  constructor(value, { exitCode = EXIT.success, stderr } = {}) {
+  constructor(value, { exitCode = EXIT.success, stderr, stdout } = {}) {
     this.value = value;
     this.exitCode = exitCode;
     if (stderr !== undefined) this.stderr = stderr;
+    if (stdout !== undefined) this.stdout = stdout;
     Object.freeze(this);
   }
 }
@@ -81,7 +83,7 @@ async function answer(label, { form, run }, args, io) {
   try {
     const result = await run(argumentsFor(form, args), io);
     if (!(result instanceof Answer)) return { exitCode: EXIT.success, value: result };
-    return { exitCode: result.exitCode, value: result.value, ...(result.stderr === undefined ? {} : { stderr: result.stderr }) };
+    return { exitCode: result.exitCode, value: result.value, ...(result.stderr === undefined ? {} : { stderr: result.stderr }), ...(result.stdout === undefined ? {} : { stdout: result.stdout }) };
   } catch (error) {
     return refused(asRefusal(error), label);
   }

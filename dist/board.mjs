@@ -2685,12 +2685,14 @@ var EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 var Answer = class {
   /**
    * @param {unknown} value the one JSON value to print
-   * @param {{ exitCode?: number, stderr?: string }} [how]
+   * @param {{ exitCode?: number, stderr?: string, stdout?: string }} [how] `stdout` is text printed
+   *   alone on standard output in place of the value, for a harness that takes the output whole
    */
-  constructor(value, { exitCode = EXIT.success, stderr } = {}) {
+  constructor(value, { exitCode = EXIT.success, stderr, stdout } = {}) {
     this.value = value;
     this.exitCode = exitCode;
     if (stderr !== void 0) this.stderr = stderr;
+    if (stdout !== void 0) this.stdout = stdout;
     Object.freeze(this);
   }
 };
@@ -2706,7 +2708,7 @@ async function answer(label, { form, run }, args, io2) {
   try {
     const result = await run(argumentsFor(form, args), io2);
     if (!(result instanceof Answer)) return { exitCode: EXIT.success, value: result };
-    return { exitCode: result.exitCode, value: result.value, ...result.stderr === void 0 ? {} : { stderr: result.stderr } };
+    return { exitCode: result.exitCode, value: result.value, ...result.stderr === void 0 ? {} : { stderr: result.stderr }, ...result.stdout === void 0 ? {} : { stdout: result.stdout } };
   } catch (error) {
     return refused(asRefusal(error), label);
   }
@@ -16958,12 +16960,13 @@ var systemClock = Object.freeze({
 });
 
 // src/process-io.mjs
+var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 function processIo() {
   let opened;
   const board = async () => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: process.env, clock: systemClock });
-  const stopSignal = () => {
+  const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
     const stop = new AbortController();
-    for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => stop.abort());
+    for (const signal of signals) process.once(signal, () => stop.abort());
     return stop.signal;
   };
   return {
@@ -16979,7 +16982,7 @@ function processIo() {
     env: process.env,
     stopSignal,
     receiverEffects: () => {
-      const stopped = stopSignal();
+      const stopped = stopSignal(RECEIVER_STOPS);
       return { now: systemClock.now, sleep: systemClock.sleep, sessionEnded, stopped: () => stopped.aborted, run: runToItsEnd };
     }
   };
@@ -16988,8 +16991,9 @@ function emit(value) {
   process.stdout.write(`${JSON.stringify(value)}
 `);
 }
-function finish({ exitCode, value, stderr }) {
-  emit(value);
+function finish({ exitCode, value, stderr, stdout }) {
+  if (stdout === void 0) emit(value);
+  else process.stdout.write(stdout);
   if (stderr !== void 0) process.stderr.write(stderr);
   process.exitCode = exitCode;
 }

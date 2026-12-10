@@ -13,14 +13,17 @@ const TEXT = '{text}';
 /**
  * How each harness takes a message into its session without anything typed, one row per harness. A
  * new harness is a new row: its hand-over is one of the two ways below, and its prompt-side event is
- * read one of the ways below.
+ * read one of the three ways below.
  *
  * `handOver` is how the receiver makes the hand-over:
  * - `{ by: 'exit', stream, status }`: the receiver exits with `status`, the framed text on `stream`.
  *   The harness takes the text from the ended process, so the receiver hands over one message and
  *   ends. Claude Code wakes its session, idle or busy, when a hook run with `asyncRewake` exits 2,
  *   and gives the model the hook's standard error. A pi extension that runs the receiver sends the
- *   text it prints as a follow-up message.
+ *   text it prints as a follow-up message. `stream` is `stderr`, `stdout`, which prints the text
+ *   inside the JSON outcome as `text`, or `stdout-alone`, which prints the text and nothing else:
+ *   agy shows the model what its background command printed, so the outcome would spend the bounded
+ *   window the text needs.
  * - `{ by: 'command', argv }`: the receiver runs `argv`, with `{session}` and `{text}` standing for
  *   the harness's session and the framed text, and the hand-over is made once it exits 0. The
  *   receiver goes on to the next message.
@@ -29,7 +32,10 @@ const TEXT = '{text}';
  * JSON object on standard input holding the text in `field`, as Claude Code's and Codex's hooks
  * have it, with an event that has no such field, such as a session starting, and no input at all,
  * as a receiver started by hand has, carrying none;
- * `{ by: 'text' }` for the text itself, as a pi extension passes on what its `input` event carries.
+ * `{ by: 'text' }` for the text itself, as a pi extension passes on what its `input` event carries;
+ * `{ by: 'transcript' }` for a JSON object on standard input naming the conversation's transcript and
+ * how many steps it held when the model call began, whose text is what that call newly showed the
+ * model (`transcriptWindow`), as agy's `PostInvocation` hook has it.
  *
  * `session` is where the receiver learns its session, which it records each hand-over under:
  * `{ from: 'event', field }` for the field of the JSON event on standard input, as Claude Code gives
@@ -50,7 +56,8 @@ const TEXT = '{text}';
  *   `session_start` event's reason: `startup`, `new`, `resume` and `fork` take up a session, while
  *   `reload` reloads the extensions in the live process, whose session still holds what was handed.
  * - `{ from: 'none' }`: the session is one run. `codex queue` queues a message on the thread, not in
- *   a process, so a hand-over made is held by the thread.
+ *   a process, so a hand-over made is held by the thread. An agy conversation resumed in a new
+ *   process is the same session, and what its model was shown is in its transcript.
  *
  * `armedByEvents` says whether the harness arms a receiver from the session's own events, giving it
  * the event on standard input. Such a receiver first writes read for each message framed in the
@@ -64,13 +71,19 @@ const TEXT = '{text}';
  * at 50,000 characters; the claude row keeps to the smaller, which a byte bound keeps to for any
  * text. pi's follow-up message has no limit of its own that has been measured, so its row takes the
  * board's largest message, and no wake pushes more into a session at once than one message could.
+ * agy shows its model the head and tail of a background command's output once it passes about ten
+ * thousand bytes, which could keep a frame's header and closing line and lose the body between
+ * them, so its row keeps to 9,500, under the least it was seen to keep whole.
+ *
+ * `lineEndBytes` is how many bytes the harness carries a line end in, which `maxBytes` counts: agy's
+ * terminal writes each `\n` as `\r\n`, two, and every other harness carries it as one.
  *
  * `longestWait` is the longest, in milliseconds, a receiver of the row may wait before its harness
  * ends it; a receiver whose row hands over by exiting renews itself then, as `receive` says. Claude
  * Code ends an `asyncRewake` hook at its `timeout`, and a `timeout` above
  * `CLAUDE_HOOK_TIMEOUT_LIMIT_S` overflows its timer and ends the hook at once, so the claude row
- * waits a minute less than that limit, the room renewing takes. pi's extension and a codex receiver
- * run for as long as they are left to, so their rows wait without a limit.
+ * waits a minute less than that limit, the room renewing takes. pi's extension, a codex receiver and
+ * an agy background command run for as long as they are left to, so their rows wait without a limit.
  */
 export const HARNESS_ROWS = Object.freeze({
   claude: row({
@@ -80,6 +93,7 @@ export const HARNESS_ROWS = Object.freeze({
     run: { from: 'event', field: 'source', starts: ['startup', 'resume', 'fork'] },
     armedByEvents: true,
     maxBytes: 50_000,
+    lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
   }),
   pi: row({
@@ -89,6 +103,7 @@ export const HARNESS_ROWS = Object.freeze({
     run: { from: 'argument', starts: ['startup', 'new', 'resume', 'fork'] },
     armedByEvents: true,
     maxBytes: MAX_TEXT_BYTES,
+    lineEndBytes: 1,
     longestWait: Infinity,
   }),
   codex: row({
@@ -98,6 +113,17 @@ export const HARNESS_ROWS = Object.freeze({
     run: { from: 'none' },
     armedByEvents: false,
     maxBytes: 100_000,
+    lineEndBytes: 1,
+    longestWait: Infinity,
+  }),
+  agy: row({
+    handOver: { by: 'exit', stream: 'stdout-alone', status: 0 },
+    prompt: { by: 'transcript' },
+    session: { from: 'argument' },
+    run: { from: 'none' },
+    armedByEvents: false,
+    maxBytes: 9_500,
+    lineEndBytes: 2,
     longestWait: Infinity,
   }),
 });
@@ -209,6 +235,6 @@ async function transcriptText(readFile, path) {
   }
 }
 
-function row({ handOver, prompt, session, run, armedByEvents, maxBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, longestWait });
+function row({ handOver, prompt, session, run, armedByEvents, maxBytes, lineEndBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, lineEndBytes, longestWait });
 }

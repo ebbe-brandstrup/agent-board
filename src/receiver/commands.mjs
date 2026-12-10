@@ -48,6 +48,7 @@ const NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [] });
 const EXIT_STREAMS = {
   stderr: (value, { status, text }) => new Answer(value, { exitCode: status, stderr: text }),
   stdout: (value, { status, text }) => new Answer({ ...value, text }, { exitCode: status }),
+  'stdout-alone': (value, { status, text }) => new Answer(value, { exitCode: status, stdout: text }),
 };
 
 function answerFor({ exit, ...value }) {

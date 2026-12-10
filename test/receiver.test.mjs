@@ -50,7 +50,7 @@ test('a receiver that starts a new run of its session is handed again what its e
 test('a receiver starting a new run arms itself before it starts the run, and starts it before it waits for anything', async () => {
   const board = boardHolding([messageSaying('hi')]);
   await receiveWith(board, { harness: HARNESS_ROWS.claude, newRun: true });
-  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'startRun', 'lastWake', 'heartbeat', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts']);
+  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'startRun', 'lastWake', 'heartbeat', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts', 'heartbeat']);
 });
 
 test('a receiver asks whether a message is read as its member, its recipient', async () => {
@@ -97,7 +97,7 @@ test("a fault in the receiver's own code while it asks after a committed wake's 
 test('a receiver arms itself, and keeps its heartbeat, before it waits for anything, writes nothing while it gathers a wake, and commits the wake before it makes it', async () => {
   const board = boardHolding([messageSaying('hi')]);
   await receiveWith(board, { harness: HARNESS_ROWS.pi });
-  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'lastWake', 'heartbeat', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts']);
+  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'lastWake', 'heartbeat', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts', 'heartbeat']);
 });
 
 test('a receiver whose session has ended before it arms does not arm, so it retires no one', async () => {
@@ -182,7 +182,9 @@ test("a receiver with nothing unread keeps its heartbeat while it waits, for the
   const presence = 9000;
   const outcome = await receiveWith(board, { harness: HARNESS_ROWS.codex, presence, timeout: 3 * presence, effects: { run: async () => ({ status: 0 }) } });
   assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'timeout' });
-  const beats = board.calls.filter(([name]) => name === 'heartbeat').map(([, , ttl, at]) => ({ ttl, at }));
+  const [withdrawal, ...kept] = board.calls.filter(([name]) => name === 'heartbeat').map(([, , ttl, at]) => ({ ttl, at })).reverse();
+  assert.equal(withdrawal.ttl, 0);
+  const beats = kept.reverse();
   assert.ok(beats.every(({ ttl }) => ttl === presence), JSON.stringify(beats));
   const gaps = beats.slice(1).map(({ at }, index) => at - beats[index].at);
   assert.ok(beats.length >= 3 * HEARTBEATS_PER_LEASE && gaps.every((gap) => gap === presence / HEARTBEATS_PER_LEASE), JSON.stringify(beats));

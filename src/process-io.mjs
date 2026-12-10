@@ -9,6 +9,12 @@ import { sessionEnded } from './receiver/session-parent.mjs';
 import { systemClock } from './system-clock.mjs';
 
 /**
+ * The signals that stop a receiver. SIGHUP is among them: agy sends it to a background command when
+ * it ends, and a receiver whose terminal closed has no session left to wake.
+ */
+const RECEIVER_STOPS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+
+/**
  * What a command run as its own process reaches: the board its configuration names, its standard
  * streams, the signals that ask it to stop, and, for a receiver, its session and the commands a
  * hand-over runs. The receiver's session is the process that started it, as `sessionEnded` judges.
@@ -19,9 +25,9 @@ import { systemClock } from './system-clock.mjs';
 export function processIo() {
   let opened;
   const board = async () => (opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: process.env, clock: systemClock }));
-  const stopSignal = () => {
+  const stopSignal = (signals = ['SIGTERM', 'SIGINT']) => {
     const stop = new AbortController();
-    for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => stop.abort());
+    for (const signal of signals) process.once(signal, () => stop.abort());
     return stop.signal;
   };
   return {
@@ -34,7 +40,7 @@ export function processIo() {
     env: process.env,
     stopSignal,
     receiverEffects: () => {
-      const stopped = stopSignal();
+      const stopped = stopSignal(RECEIVER_STOPS);
       return { now: systemClock.now, sleep: systemClock.sleep, sessionEnded, stopped: () => stopped.aborted, run: runToItsEnd };
     },
   };
@@ -46,13 +52,15 @@ export function emit(value) {
 }
 
 /**
- * Prints a command's outcome and sets its exit status, leaving the process to end once its output
+ * Prints a command's outcome, or the text an outcome carries for standard output alone, and sets its
+ * exit status, leaving the process to end once its output
  * is written.
  *
  * @param {import('./command.mjs').Outcome} outcome
  */
-export function finish({ exitCode, value, stderr }) {
-  emit(value);
+export function finish({ exitCode, value, stderr, stdout }) {
+  if (stdout === undefined) emit(value);
+  else process.stdout.write(stdout);
   if (stderr !== undefined) process.stderr.write(stderr);
   process.exitCode = exitCode;
 }

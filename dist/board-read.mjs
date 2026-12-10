@@ -2685,12 +2685,14 @@ var EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 var Answer = class {
   /**
    * @param {unknown} value the one JSON value to print
-   * @param {{ exitCode?: number, stderr?: string }} [how]
+   * @param {{ exitCode?: number, stderr?: string, stdout?: string }} [how] `stdout` is text printed
+   *   alone on standard output in place of the value, for a harness that takes the output whole
    */
-  constructor(value, { exitCode = EXIT.success, stderr } = {}) {
+  constructor(value, { exitCode = EXIT.success, stderr, stdout } = {}) {
     this.value = value;
     this.exitCode = exitCode;
     if (stderr !== void 0) this.stderr = stderr;
+    if (stdout !== void 0) this.stdout = stdout;
     Object.freeze(this);
   }
 };
@@ -2705,7 +2707,7 @@ async function answer(label, { form, run }, args, io2) {
   try {
     const result = await run(argumentsFor(form, args), io2);
     if (!(result instanceof Answer)) return { exitCode: EXIT.success, value: result };
-    return { exitCode: result.exitCode, value: result.value, ...result.stderr === void 0 ? {} : { stderr: result.stderr } };
+    return { exitCode: result.exitCode, value: result.value, ...result.stderr === void 0 ? {} : { stderr: result.stderr }, ...result.stdout === void 0 ? {} : { stdout: result.stdout } };
   } catch (error) {
     return refused(asRefusal(error), label);
   }
@@ -16953,12 +16955,13 @@ var systemClock = Object.freeze({
 });
 
 // src/process-io.mjs
+var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 function processIo() {
   let opened;
   const board = async () => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: process.env, clock: systemClock });
-  const stopSignal = () => {
+  const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
     const stop = new AbortController();
-    for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => stop.abort());
+    for (const signal of signals) process.once(signal, () => stop.abort());
     return stop.signal;
   };
   return {
@@ -16974,7 +16977,7 @@ function processIo() {
     env: process.env,
     stopSignal,
     receiverEffects: () => {
-      const stopped = stopSignal();
+      const stopped = stopSignal(RECEIVER_STOPS);
       return { now: systemClock.now, sleep: systemClock.sleep, sessionEnded, stopped: () => stopped.aborted, run: runToItsEnd };
     }
   };
@@ -16983,8 +16986,9 @@ function emit(value) {
   process.stdout.write(`${JSON.stringify(value)}
 `);
 }
-function finish({ exitCode, value, stderr }) {
-  emit(value);
+function finish({ exitCode, value, stderr, stdout }) {
+  if (stdout === void 0) emit(value);
+  else process.stdout.write(stdout);
   if (stderr !== void 0) process.stderr.write(stderr);
   process.exitCode = exitCode;
 }
@@ -17050,6 +17054,7 @@ var HARNESS_ROWS = Object.freeze({
     run: { from: "event", field: "source", starts: ["startup", "resume", "fork"] },
     armedByEvents: true,
     maxBytes: 5e4,
+    lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3
   }),
   pi: row({
@@ -17059,6 +17064,7 @@ var HARNESS_ROWS = Object.freeze({
     run: { from: "argument", starts: ["startup", "new", "resume", "fork"] },
     armedByEvents: true,
     maxBytes: MAX_TEXT_BYTES,
+    lineEndBytes: 1,
     longestWait: Infinity
   }),
   codex: row({
@@ -17068,6 +17074,17 @@ var HARNESS_ROWS = Object.freeze({
     run: { from: "none" },
     armedByEvents: false,
     maxBytes: 1e5,
+    lineEndBytes: 1,
+    longestWait: Infinity
+  }),
+  agy: row({
+    handOver: { by: "exit", stream: "stdout-alone", status: 0 },
+    prompt: { by: "transcript" },
+    session: { from: "argument" },
+    run: { from: "none" },
+    armedByEvents: false,
+    maxBytes: 9500,
+    lineEndBytes: 2,
     longestWait: Infinity
   })
 });
@@ -17134,8 +17151,8 @@ async function transcriptText(readFile5, path12) {
     throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path12)}, cannot be read: ${error.message}`);
   }
 }
-function row({ handOver, prompt, session, run, armedByEvents, maxBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, longestWait });
+function row({ handOver, prompt, session, run, armedByEvents, maxBytes, lineEndBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, lineEndBytes, longestWait });
 }
 
 // src/receiver/frame.mjs
@@ -17149,28 +17166,32 @@ var LENGTH_DIGITS = 7;
 var SENDERS_LINE = "| ";
 var BETWEEN_FRAMES = "\n\n";
 var LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
-function framed(message, { reader, maxBytes = Infinity }) {
+function framed(message, { reader, maxBytes = Infinity, lineEndBytes = 1 }) {
   const whole = frameOf(message, sendersLines(message.text));
-  if (Buffer.byteLength(whole) <= maxBytes) return whole;
+  if (carriedBytes(whole, lineEndBytes) <= maxBytes) return whole;
   const pointer = `
 [The message goes on: its whole text is ${message.text.length} characters; read it with: board show ${message.id} --as ${reader}]`;
-  const fixed = Buffer.byteLength(frameOf(message, pointer, "9".repeat(LENGTH_DIGITS)));
-  return frameOf(message, `${startWithin(sendersLines(message.text), maxBytes - fixed)}${pointer}`);
+  const fixed = carriedBytes(frameOf(message, pointer, "9".repeat(LENGTH_DIGITS)), lineEndBytes);
+  return frameOf(message, `${startWithin(sendersLines(message.text), maxBytes - fixed, lineEndBytes)}${pointer}`);
+}
+function carriedBytes(text2, lineEndBytes) {
+  const lineEnds = text2.split("\n").length - 1;
+  return Buffer.byteLength(text2) + lineEnds * (lineEndBytes - 1);
 }
 function wakeText(frames, waiting) {
   return [...frames, ...waiting > 0 ? [waitingLine(waiting)] : []].join(BETWEEN_FRAMES);
 }
-function wakeRoom(maxBytes) {
-  return maxBytes - WAITING_LINE_ROOM;
+function wakeRoom(maxBytes, lineEndBytes = 1) {
+  return maxBytes - carriedBytes(WAITING_LINE, lineEndBytes);
 }
-function fitsWake(frames, maxBytes) {
-  return Buffer.byteLength(wakeText(frames, 0)) <= wakeRoom(maxBytes);
+function fitsWake(frames, maxBytes, lineEndBytes = 1) {
+  return carriedBytes(wakeText(frames, 0), lineEndBytes) <= wakeRoom(maxBytes, lineEndBytes);
 }
 var RENEWAL_NOTE = "[This wake carries no message: the board is renewing its receiver for this session, and nothing needs doing.]";
 function waitingLine(waiting) {
   return waiting === 1 ? "[1 more message is waiting on the board; it comes in a wake that follows.]" : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;
 }
-var WAITING_LINE_ROOM = Buffer.byteLength(`${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`);
+var WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
 function framedIds(prompt) {
   const text2 = prompt.replaceAll("\r\n", "\n");
   const closed = [...text2.matchAll(HEADER2)].filter((match) => text2.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
@@ -17187,11 +17208,11 @@ function frameOf({ id, thread, from, verifiedBy }, body, length = String(body.le
   return `Message ${id} on thread ${thread} from ${from}, ${VOUCHED[verifiedBy]}, ${length} characters follow:
 ${body}${closingLine(id)}`;
 }
-function startWithin(text2, bytes) {
+function startWithin(text2, bytes, lineEndBytes) {
   let start = "";
   let used = 0;
   for (const character of text2) {
-    used += Buffer.byteLength(character);
+    used += carriedBytes(character, lineEndBytes);
     if (used > bytes) break;
     start += character;
   }
@@ -17230,6 +17251,11 @@ async function receive({ port, member, harness, session, newRun = false, timeout
   const endedFirst = endedInItsProcess(effects);
   if (endedFirst !== void 0) return { ...outcome2, ended: endedFirst };
   await port.armReceiver(member, receiver);
+  const ended = await served({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, effects, outcome: outcome2 });
+  if (receiver.equals(await port.armedReceiver(member))) await port.heartbeat(member, 0);
+  return ended;
+}
+async function served({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, effects, outcome: outcome2 }) {
   if (newRun) await port.startRun(member, session);
   const handOver = HAND_OVERS[harness.handOver.by];
   const { deadline: deadline2, atDeadline } = endOf(harness, handOver, effects.now(), timeout2);
@@ -17274,8 +17300,9 @@ function endOf(harness, handOver, now, timeout2) {
 async function gatheredWake({ port, member, harness, session, first }) {
   const gathered = [];
   for (let message = first; message !== void 0; message = await port.nextUnread(member, { session, timeout: 0, except: gathered.map(({ id }) => id) })) {
-    const frame = framed(message, { reader: member, maxBytes: wakeRoom(harness.maxBytes) });
-    if (!fitsWake([...gathered.map((each) => each.frame), frame], harness.maxBytes)) break;
+    const { maxBytes, lineEndBytes } = harness;
+    const frame = framed(message, { reader: member, maxBytes: wakeRoom(maxBytes, lineEndBytes), lineEndBytes });
+    if (!fitsWake([...gathered.map((each) => each.frame), frame], maxBytes, lineEndBytes)) break;
     gathered.push({ id: message.id, frame });
   }
   return gathered;
@@ -17365,7 +17392,8 @@ var READ = subcommand(
 var NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [] });
 var EXIT_STREAMS = {
   stderr: (value, { status, text: text2 }) => new Answer(value, { exitCode: status, stderr: text2 }),
-  stdout: (value, { status, text: text2 }) => new Answer({ ...value, text: text2 }, { exitCode: status })
+  stdout: (value, { status, text: text2 }) => new Answer({ ...value, text: text2 }, { exitCode: status }),
+  "stdout-alone": (value, { status, text: text2 }) => new Answer(value, { exitCode: status, stdout: text2 })
 };
 function answerFor({ exit, ...value }) {
   return exit === void 0 ? value : EXIT_STREAMS[exit.stream](value, exit);
