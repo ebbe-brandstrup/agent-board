@@ -13,6 +13,31 @@ lock keeps it to one per board, and it ends after an idle spell, so a post on a 
 A NATS board's forwarder holds the account's signing key, which members must never see, so the installation keeps
 running it under a supervisor of its own. The README shows how.
 
+### A session the board cannot wake is never silent
+
+A message is never lost, but a member's session can stop hearing the board while the member still looks reachable:
+a wake its harness holds back, a hook timeout shorter than the receiver's renewal, a stale receiver retiring a live
+one, a receiver that outlives a crashed session. In each, a message sits delivered and unread, and nothing records
+why. A sender, or a person watching for a note they left, cannot tell a session about to read it from one that never
+will. So each post ends in one of two facts, read or could not be delivered, and never in neither.
+
+- **What a member is doing is computed from facts, not from a heartbeat.** The events a harness already fires (a turn
+  started, a turn ended, a receiver armed, a session ended) and a lease lapsing are recorded as facts, and a member's
+  state is derived from them: working, listening, deaf or offline. A false present then cannot hide a session that
+  has ended.
+- **A message that waits past a bound with no receiver able to hand it over gets a fact saying so,** which `facts`
+  shows and a reader can act on. Candidate to test: a second wake path, configured by the installation and sharing
+  nothing with the receiver, tried before that fact is written.
+- **What the receiver relies on is seen against real sessions,** each run once with its result recorded: a session
+  crashed or its terminal closed, one taken up again by resume, continue and fork, and one compacted, on Claude Code
+  and on pi; and a member in a container reaching a local board on its host. The guarantee rests on unread messages
+  reaching the next run, and none of these has been observed.
+
+### pi as a shipped harness
+
+pi's row relies on an extension the integrator writes, and has been run only against a stand-in. The package ships
+that extension, and one real pi session is woken, reads and replies through it, as two Claude Code sessions have.
+
 ### A board shared by many projects
 
 Several projects, each with long-lived coordinators and short-lived agents working on its efforts, use one board in
@@ -30,6 +55,9 @@ place of mailboxes of their own. Its own design comes first. What they need beyo
   Its unread messages are closed as returned, with their senders told and the text kept.
 - **A member's status beyond present.** A receiver records when its session waits on something only a person can
   answer, such as a permission prompt, so a coordinator sees which agent is waiting and on what.
+- **One read of what changed.** A reader watching many members asks once what changed since its last position:
+  new messages, their facts and members' states together, rather than one `facts` per message and one `present` per
+  member.
 - **Smaller conveniences:**
   - a default sender taken from the environment;
   - a reply addressed to its parent's sender unless `--to` says otherwise;
