@@ -282,3 +282,31 @@ a request's wait or a connection's limit is given to the NATS client. A lease or
 makes the library wait on its own clock, which the virtual clock cannot move, and nothing refuses it. The NATS requests
 do it, as they are meant to. Revisit if a wait on the library's clock is seen where the board's
 should be: the rule would then name each library call that takes a `timeout` and allow the few that are meant to.
+
+## An agy wake committed just before its receiver is killed reaches only the member's next session
+
+An agy conversation is one run, since a resumed conversation keeps what its earlier process was handed in its
+transcript. A receiver commits a wake before it prints it, so one killed between the two, as when agy's process ends
+in that moment, leaves the message handed to the conversation without its text ever reaching it, and no later receiver
+of that conversation hands it again. The message stays unread and reaches the member's next session. The window is the
+time between a commit and an exit, milliseconds. Revisit if agy gives a hook a sign that a conversation is taken up in
+a new process: the row would then start a new run there, as the Claude Code row does on `SessionStart`.
+
+## A receiver that ends just as a newer one is armed can withdraw the newer one's presence
+
+A receiver that ends checks that it is still its member's armed receiver, then withdraws the member's presence. A newer
+receiver armed between the two loses its presence until its own next heartbeat, a third of the presence lease. In an
+agy session the plugin may then send the agent back to start one more receiver, which retires the newer one and
+settles. Revisit if presence gates something costlier: the withdrawal would become a heartbeat the board applies only
+while the receiver that writes it is the armed one, on both boards.
+
+## An agy receiver that fails at its start, where the plugin's own board read succeeds, is restarted at every turn
+
+The plugin sends the agent back to start a receiver wherever the member is not present. A receiver that is refused as
+it starts, while the plugin can still read the member's presence, exits at once, and its exit wakes the agent like any
+background command, whose turn ends with the plugin sending it back again: a model turn each time, without end. agy's
+cap of ten send-backs a turn does not bound it, since each failed exit starts a turn of its own. The plugin and the
+receiver read the same configuration from the same environment, so it takes a board that lets the member read its
+presence and refuses it arming, such as a local board folder owned by another operating-system user. Revisit if it is
+seen: the plugin would then remember, per conversation, the receiver it last asked for, and ask again only once a
+receiver of the member has been armed since.
