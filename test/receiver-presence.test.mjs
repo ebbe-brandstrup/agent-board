@@ -1,6 +1,7 @@
 import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { boardHolding, critic, messageSaying, receiveWith } from './receiver/memory-board.mjs';
@@ -41,6 +42,27 @@ test('a receiver that ends as its member\'s armed one withdraws the member\'s pr
     assert.deepEqual(withdrawals(board).map(([, member]) => member), [critic.toString()], name);
     assert.equal(board.calls.at(-1)[0], 'heartbeat', name);
   }
+});
+
+test('a receiver that ends by a thrown error, as its member\'s armed one, withdraws the member\'s presence and throws the error', async () => {
+  const refusal = new BoardRefusal('no-board', 'the board refused mid-wait');
+  const board = boardHolding([], { duringWait: () => { throw refusal; } });
+  await assert.rejects(receiveWith(board, { harness: HARNESS_ROWS.claude }), (error) => error === refusal);
+  assert.deepEqual(withdrawals(board).map(([, member]) => member), [critic.toString()]);
+});
+
+test('a withdrawal that fails after a thrown error does not hide the error', async () => {
+  const refusal = new BoardRefusal('no-board', 'the board refused mid-wait');
+  const board = boardHolding([], { duringWait: () => { throw refusal; }, withdrawalFails: new Error('the withdrawal failed too') });
+  await assert.rejects(receiveWith(board, { harness: HARNESS_ROWS.claude }), (error) => error === refusal);
+  assert.equal(withdrawals(board).length, 1);
+});
+
+test('a receiver a newer one retired, then ended by a thrown error, leaves the member present', async () => {
+  const refusal = new BoardRefusal('no-board', 'the board refused mid-wait');
+  const board = boardHolding([], { duringWait: ({ arm }) => { arm(BoardId.fresh(systemClock)); throw refusal; } });
+  await assert.rejects(receiveWith(board, { harness: HARNESS_ROWS.claude }), (error) => error === refusal);
+  assert.deepEqual(withdrawals(board), []);
 });
 
 test('a receiver that a newer one retired leaves the member present, as the newer one keeps it', async () => {
