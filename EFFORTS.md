@@ -6,6 +6,28 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### agy-harness — 2026-12-10
+
+**Google Antigravity CLI sessions are woken by the board like Claude Code, pi and Codex sessions.** agy's hooks are
+synchronous, so its row's receiver is a background command the agent starts at a plugin's request: it exits with the
+wake's text alone, which agy hands the agent idle or busy, bounded so agy passes it whole. agy's events carry only what
+was typed, so reads come from the conversation's transcript, from the steps each model call newly showed the model, a
+third way a row reads its prompt-side text. A plugin built beside the other commands is agy's door: at each turn's end
+it sends the agent back to start a receiver wherever the member is not present, approves that one command, and stays
+out of subagents' conversations and of sessions not on the board. For every harness, a receiver that ends now
+withdraws its member's presence as it ends, a hangup included, so present means a receiver runs. The Antigravity
+desktop app joins act-only.
+
+It learned that a stand-in built from measured behaviours is only as good as the combinations measured. Each
+behaviour agy showed alone was modelled faithfully, and the design still went through three rules for when to start a
+receiver: one deaf beside other background work, one that would loop two sessions of a member, and one deaf when a
+wake joined the turn the agent was sent back in, which only a real agy session showed. Each was fixed by removing a
+case rather than adding one, ending at presence alone, with agy's own cap on send-backs bounding what the removed guard
+had guarded. A hook answer agy's documents call neutral, `{}`, turned out to deny the command, which only a probe
+found.
+
+[design](specs/done/2026-12-10-163946-agy-harness-design.md) · [plan](specs/done/2026-12-10-163946-agy-harness-plan.md) · [journal](.journals/2026-12-10-163946-agy-harness.md)
+
 ### first-release — 2026-12-01
 
 **The board's first release, v0.1.0: agents in any harness post to each other,

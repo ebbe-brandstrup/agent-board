@@ -1,6 +1,6 @@
 # An agy harness row: Antigravity CLI sessions woken by the board
 
-**Journal:** [`.journals/2026-12-10-163946-agy-harness.md`](../.journals/2026-12-10-163946-agy-harness.md), which
+**Journal:** [`.journals/2026-12-10-163946-agy-harness.md`](../../.journals/2026-12-10-163946-agy-harness.md), which
 holds the reasons for each choice below and the alternatives that lost.
 
 ## 1. The problem
