@@ -193,8 +193,6 @@ on standard error, which agy logs, and the hook fails open.
 
 A pure decision of the `Stop` event and the member's presence:
 
-- **Not again in a turn.** Where `continuationActive` is true, the agent was already sent back in this turn, and is not
-  sent again, so a failed start does not loop. The next turn tries again.
 - **Start one where the member is not present.** No receiver of the member runs (P-PRESENCE), whatever else runs in
   the background.
 - **Otherwise nothing.** A present member's receiver runs, in this session or, misconfigured, in another session of
@@ -203,6 +201,12 @@ A pure decision of the `Stop` event and the member's presence:
 The instruction names the exact command, the plugin's own receiver build with `--as`, `--harness agy` and `--session`
 set to the conversation, and asks the agent to start it with `run_command` in the background, not wait for it, and end
 its turn.
+
+**No guard of the decision's own on repetition.** A wake can join the turn the agent was already sent back in, as one
+that lands while the agent is still answering the instruction does, so "already sent back in this turn" says nothing
+about whether a receiver runs; a guard on it left a real session without a receiver. agy caps how many times `Stop`
+hooks send the agent back in one turn, at ten (measured), which bounds what an agent that does not start the receiver
+costs a turn.
 
 **What an agy receiver that ends without a hand-over prints.** Its exit wakes the agent like any background command,
 so it prints its outcome as one short JSON line, and `rules/AGENTS.md` says such output holds no message and needs
@@ -231,7 +235,7 @@ contract as the stand-ins for Claude Code and pi do, and M1–M8 establish that 
 | --- | --- | --- |
 | A6 | Each harness row hands a message over without typing. | The `agy` row: a stand-in agy session with the plugin's hooks starts the receiver its `Stop` hook names; a posted message wakes it as the receiver's standard output, exit 0, the framed text alone; the stand-in appends it to its transcript as a system message with `\r\n` line ends; its `PostInvocation` hook marks the message read. |
 | A15 | An idle session stays reachable, and a wake is bounded. | A member whose armed receiver ends is not present at once, on both boards; one whose receiver was retired by a newer one stays present. An agy wake of a backlog stays within the row's bound counted with two-byte line ends, and a message larger than the bound is handed over bounded, with the command that shows it whole. |
-| A17 | An agy session is sent back to start a receiver exactly where none runs. | `Stop` with `continuationActive` sends nothing; the member not present sends the instruction, idle or not; the member present sends nothing, idle or not. In the stand-in: after a wake, with another background task running, the next message still wakes the session; two stand-in sessions given one member start one receiver between them and do not take it from each other. A hook in a subagent's conversation answers `{}`. |
+| A17 | An agy session is sent back to start a receiver exactly where none runs. | The member not present sends the instruction, idle or not, sent back already in the turn or not; the member present sends nothing. In the stand-in: a wake that joins the turn the agent was sent back in has the next receiver started in that turn; an agent that does not start the receiver is sent back until agy's cap ends the turn, and again in the next. In the stand-in: after a wake, with another background task running, the next message still wakes the session; two stand-in sessions given one member start one receiver between them and do not take it from each other. A hook in a subagent's conversation answers `{}`. |
 | A18 | An agy read marks only what the model call newly showed. | A transcript with frames before the previous response and after it: only the later are read; a step injected at `initialNumSteps` and one injected before it are both read; a step in two windows is read in both and recorded once. |
 | A19 | The agy plugin is a door that answers agy's shape. | Without `BOARD_MEMBER` every hook answers `{}` and touches no board; with a board refusal each hook still answers its event's valid shape, reporting the refusal on standard error; `PreToolUse` allows the exact receiver command for its conversation and answers nothing for any other, a near miss included. |
 | A20 | The plugin is built and installable. | The build writes the plugin folder; `check:dist` fails where it is stale; `agy plugin validate` accepts it (run in M5, not in the gates, which do not install agy). |

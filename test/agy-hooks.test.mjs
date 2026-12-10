@@ -88,9 +88,10 @@ test('Stop sends the agent back with the instruction naming the receiver command
   assert.deepEqual(reaches.calls, [['open'], ['present', 'run/critic']]);
 });
 
-test('Stop answers {} where the member is present, or the agent was sent back this turn', async () => {
+test('Stop answers {} where the member is present, and sends the agent back where it is not, though it was sent back this turn', async () => {
   assert.equal((await run('stop', EVENTS.stop, reaching({ present: true }))).stdout, '{}');
-  assert.equal((await run('stop', eventOf('Stop', { continuationActive: true, fullyIdle: false }), reaching({ present: false }))).stdout, '{}');
+  const again = await run('stop', eventOf('Stop', { continuationActive: true, fullyIdle: false }), reaching({ present: false }));
+  assert.equal(JSON.parse(again.stdout).decision, 'continue');
 });
 
 test('Stop without the plugin\'s folder answers {} and says why, as it cannot name the receiver command', async () => {

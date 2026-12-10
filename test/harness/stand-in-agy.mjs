@@ -8,8 +8,8 @@
  * A turn is a model call, which appends a `PLANNER_RESPONSE` step and runs `PostInvocation`, and then
  * `Stop`. A `Stop` answer that continues injects its reason as a system message, and the stand-in,
  * as the model, runs the command that message names as a background command: it runs `PreToolUse`
- * for it first, starts it as its child where the answer allows it, and ends the turn with a second
- * `Stop`, whose `continuationActive` is true. A background command that ends is injected, with
+ * for it first, starts it as its child where the answer allows it, and runs `Stop` again, with
+ * `executionNum` counting the times the turn was sent back and `continuationActive` true. A background command that ends is injected, with
  * every line end written `\r\n` inside a notice shaped as agy's is, before the session's next model
  * call, which a turn of its own makes where the session is idle. On SIGUSR1 it takes a prompt typed
  * by hand, which starts a turn. On SIGTERM it sends SIGHUP to the commands it started, as agy does
@@ -26,7 +26,11 @@
  * default. With `STAND_IN_BACKGROUND=1` it starts another background command, which runs until the
  * session ends, in its first turn; with `STAND_IN_SUBAGENT=1` each hook it runs for the session it
  * runs for a subagent's conversation first, recording its answer as `subagent-<hook>`; with
- * `STAND_IN_DECLINE=1` it does not run the command a `Stop` answer names, as an agent that failed to.
+ * `STAND_IN_DECLINE=1` it does not run the command a `Stop` answer names, as an agent that failed to;
+ * with `STAND_IN_WAKE_JOINS_TURN=1`, once a `Stop` answer has sent the agent back, it holds the turn open
+ * until a background command ends, so the wake joins that turn, as agy does with a wake that lands
+ * before the turn's end. Whatever waits to be injected before a `Stop` is taken by a model call first,
+ * and a turn sends the agent back at most `FORCED_CONTINUATIONS` times, as agy caps it.
  */
 import { appendFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -128,13 +132,25 @@ async function startTheReceiver(reason) {
   startBackground(command, { receiver: true });
 }
 
+/** The most times agy lets `Stop` hooks send the agent back in one turn (measured: the eleventh `Stop` of a turn ends it). */
+const FORCED_CONTINUATIONS = 10;
+
+/** Waits, where the session holds its turn open for a wake, until something waits to be injected. */
+async function wakeJoiningTheTurn(executionNum) {
+  if (process.env.STAND_IN_WAKE_JOINS_TURN !== '1' || executionNum === 0 || notices.length > 0) return;
+  await new Promise((resolve) => { wake = resolve; });
+  wake = undefined;
+}
+
 async function turn() {
   await modelCall();
   let sentBack = false;
-  for (let continuationActive = false; ; continuationActive = true) {
-    const { stdout } = await runHooksForSession('Stop', { continuationActive, fullyIdle: running.size === 0 });
+  for (let executionNum = 0; ; executionNum += 1) {
+    await wakeJoiningTheTurn(executionNum);
+    while (notices.length > 0) await modelCall();
+    const { stdout } = await runHooksForSession('Stop', { executionNum, continuationActive: executionNum > 0, fullyIdle: running.size === 0 });
     const answer = answerOf(stdout);
-    if (answer?.decision !== 'continue') break;
+    if (answer?.decision !== 'continue' || executionNum === FORCED_CONTINUATIONS) break;
     sentBack = true;
     record({ event: 'sent-back', reason: answer.reason });
     inject(noticeOf(`${CONVERSATION}/stop-hook`, answer.reason));

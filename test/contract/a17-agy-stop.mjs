@@ -23,8 +23,10 @@ export function a17AgyStop(newBoard) {
       const next = await post('two');
       const woken = await session.event('receiver-ended', 1);
       assert.deepEqual([woken.status, woken.stdout.includes(`Message ${next.id} `)], [0, true]);
-      const afterWake = (await stopsOf(session))[2];
-      assert.deepEqual([afterWake.fields.continuationActive, afterWake.fields.fullyIdle, JSON.parse(afterWake.stdout).decision], [false, false, 'continue']);
+      const events = await session.events();
+      const wokenAt = events.findIndex(({ event }) => event === 'receiver-ended');
+      const afterWake = events.slice(wokenAt).find(({ event }) => event === 'Stop');
+      assert.deepEqual([afterWake.fields.fullyIdle, JSON.parse(afterWake.stdout).decision], [false, 'continue']);
     });
 
     test('two sessions given one member keep one receiver between them, and neither takes it from the other', async () => {
@@ -38,22 +40,30 @@ export function a17AgyStop(newBoard) {
       assert.ok((await first.event('receiver-ended')).stdout.includes(`Message ${posted.id} `));
       assert.equal((await second.events()).some(({ event }) => event === 'receiver-started'), false);
       await first.event('receiver-started', 1);
-      assert.equal((await sentBack(first)).length, 2);
+      assert.ok((await sentBack(first)).length >= 2, 'the first session is sent back again once its receiver has handed over');
       assert.equal((await sentBack(second)).length, 0);
     });
 
-    test('the second Stop in one turn, the agent having failed to start the receiver, sends nothing, and the next turn sends the instruction again', async () => {
+    test('a wake that joins the turn the agent was sent back in has the next receiver started in that turn', async () => {
+      const session = sessions().agy(critic, { wakeJoinsTurn: true });
+      await session.event('allowed');
+      const posted = await post('lands in the same turn');
+      assert.ok((await session.event('receiver-ended', 0)).stdout.includes(`Message ${posted.id} `));
+      await session.event('receiver-started', 1);
+      const events = await session.events();
+      const wokenAt = events.findIndex(({ event }) => event === 'receiver-ended');
+      const afterWake = events.slice(wokenAt).find(({ event }) => event === 'Stop');
+      assert.deepEqual([afterWake.fields.continuationActive, JSON.parse(afterWake.stdout).decision], [true, 'continue']);
+      await eventually(signal(), async () => (await board().run(['facts', posted.id, '--as', critic])).value, ({ read }) => read !== undefined);
+    });
+
+    test('an agent that does not start the receiver is sent back until agy ends the turn, and again in its next turn', async () => {
       const session = sessions().agy(critic, { declines: true });
       await session.event('turn-ended');
-      const [asked, again] = await stopsOf(session);
-      assert.deepEqual([asked.fields.continuationActive, JSON.parse(asked.stdout).decision], [false, 'continue']);
-      assert.deepEqual([again.fields.continuationActive, again.stdout], [true, '{}']);
-      assert.equal((await sentBack(session)).length, 1);
+      const firstTurn = await sentBack(session);
       await session.type();
       await session.event('turn-ended', 1);
-      const stops = await stopsOf(session);
-      assert.deepEqual([stops.length, JSON.parse(stops[2].stdout).decision, stops[3].stdout], [4, 'continue', '{}']);
-      assert.equal((await sentBack(session)).length, 2);
+      assert.deepEqual([firstTurn.length, (await sentBack(session)).length], [10, 20]);
     });
 
     test('a hook in a subagent\'s conversation answers its nothing, so only the session itself is sent back', async () => {

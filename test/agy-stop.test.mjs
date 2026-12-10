@@ -3,24 +3,14 @@ import assert from 'node:assert/strict';
 import { receiverCommand, stopInstruction } from '../src/agy/receiver-command.mjs';
 import { stopDecision } from '../src/agy/stop.mjs';
 
-test('Stop starts a receiver exactly where the member is not present and the agent was not sent back this turn, idle or not', () => {
-  const table = [
-    [{ continuationActive: false }, false, 'start'],
-    [{ continuationActive: false }, true, 'nothing'],
-    [{ continuationActive: true }, false, 'nothing'],
-    [{ continuationActive: true }, true, 'nothing'],
-  ];
-  for (const [event, present, decision] of table) {
+test('Stop starts a receiver exactly where the member is not present, whether the agent was already sent back in the turn or is idle', () => {
+  for (const continuationActive of [false, true]) {
     for (const fullyIdle of [true, false]) {
-      assert.equal(stopDecision({ ...event, fullyIdle }, present), decision, JSON.stringify({ ...event, fullyIdle, present }));
+      const event = { continuationActive, fullyIdle };
+      assert.equal(stopDecision(event, false), 'start', JSON.stringify(event));
+      assert.equal(stopDecision(event, true), 'nothing', JSON.stringify(event));
     }
   }
-});
-
-test('a second Stop in one turn, after the agent failed to start the receiver, sends nothing, and the next turn sends it again', () => {
-  assert.equal(stopDecision({ continuationActive: false }, false), 'start');
-  assert.equal(stopDecision({ continuationActive: true }, false), 'nothing');
-  assert.equal(stopDecision({ continuationActive: false }, false), 'start');
 });
 
 test('the receiver command is the plugin\'s own receiver, as the member, for the agy harness and the conversation, by an absolute path', () => {

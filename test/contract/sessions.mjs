@@ -29,10 +29,10 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
  * through its member's environment, the board's `envOf(member)`, with the stand-in harnesses'
  * `codex` first on the path. Every process started is stopped by `close`.
  *
- * - `agy(member, { id?, background?, subagent?, declines? })` starts a stand-in agy session with the agent-board plugin, as
+ * - `agy(member, { id?, background?, subagent?, declines?, wakeJoinsTurn? })` starts a stand-in agy session with the agent-board plugin, as
  *   the member `BOARD_MEMBER` names, on the conversation `id` (a new one by default); with `background` it runs another
- *   background command beside the receiver, with `subagent` it runs each hook for a subagent's conversation too, and with `declines` it does not run the command a Stop
- *   answer names. Its `type()` gives it a prompt typed by hand.
+ *   background command beside the receiver, with `subagent` it runs each hook for a subagent's conversation too, with `declines` it does not run the command a Stop
+ *   answer names, and with `wakeJoinsTurn` a wake that comes after the agent was sent back joins that turn. Its `type()` gives it a prompt typed by hand.
  * - `claude(member, { ended?, stoppedBeforeStart?, rewrite?, id?, source?, receiveArgs?, clockAhead? })` and `pi(member)`
  *   start a stand-in session of that harness, its hooks running `board-receive` with `receiveArgs` after the usual
  *   ones, and, with `clockAhead: { after, by }`, on a clock that runs `by` milliseconds ahead from `after` into each
@@ -117,12 +117,13 @@ export async function sessionsOn(board, signal) {
       ...(clockAhead === undefined ? {} : { STAND_IN_CLOCK_AHEAD_AFTER_MS: String(clockAhead.after), STAND_IN_CLOCK_AHEAD_BY_MS: String(clockAhead.by) }),
     }, receiveCommand(member, 'claude', receiveArgs, clockAhead === undefined ? [] : CLOCK_AHEAD_ARGS)),
     pi: (member) => startSession('stand-in-pi.mjs', member, 'pi'),
-    agy: (member, { id, background = false, subagent = false, declines = false } = {}) => startSession('stand-in-agy.mjs', member, 'agy', {
+    agy: (member, { id, background = false, subagent = false, declines = false, wakeJoinsTurn = false } = {}) => startSession('stand-in-agy.mjs', member, 'agy', {
       BOARD_MEMBER: member,
       ...(id === undefined ? {} : { STAND_IN_SESSION_ID: id }),
       ...(background ? { STAND_IN_BACKGROUND: '1' } : {}),
       ...(subagent ? { STAND_IN_SUBAGENT: '1' } : {}),
       ...(declines ? { STAND_IN_DECLINE: '1' } : {}),
+      ...(wakeJoinsTurn ? { STAND_IN_WAKE_JOINS_TURN: '1' } : {}),
     }, agyPluginPath()),
     receiver,
     codexCalls,

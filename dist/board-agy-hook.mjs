@@ -2938,8 +2938,8 @@ function shellWord(word) {
 }
 
 // src/agy/stop.mjs
-function stopDecision({ continuationActive }, present3) {
-  return !continuationActive && !present3 ? "start" : "nothing";
+function stopDecision(event, present3) {
+  return present3 ? "nothing" : "start";
 }
 
 // src/agy/hooks.mjs
@@ -2975,7 +2975,7 @@ async function markFramedMessagesRead({ input, member, io: io2 }) {
 }
 async function sendBackToStartReceiver({ event, member, pluginRoot, io: io2 }) {
   const present3 = await (await io2.port()).present(member);
-  if (stopDecision({ continuationActive: event.continuationActive === true }, present3) === "nothing") return HOOKS.stop.nothing;
+  if (stopDecision(event, present3) === "nothing") return HOOKS.stop.nothing;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
   return JSON.stringify({ decision: "continue", reason: stopInstruction(command) });
 }

@@ -66,7 +66,7 @@ async function markFramedMessagesRead({ input, member, io }) {
 
 async function sendBackToStartReceiver({ event, member, pluginRoot, io }) {
   const present = await (await io.port()).present(member);
-  if (stopDecision({ continuationActive: event.continuationActive === true }, present) === 'nothing') return HOOKS.stop.nothing;
+  if (stopDecision(event, present) === 'nothing') return HOOKS.stop.nothing;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
   return JSON.stringify({ decision: 'continue', reason: stopInstruction(command) });
 }
