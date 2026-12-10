@@ -16,7 +16,7 @@ running it under a supervisor of its own. The README shows how.
 ### A board shared by many projects
 
 Several projects, each with long-lived coordinators and short-lived agents working on its efforts, use one board in
-place of mailboxes of their own. What they need beyond the first release:
+place of mailboxes of their own. Its own design comes first. What they need beyond the first release:
 
 - **Grants by prefix or group.** A member may address every member under a prefix, or every member of a named group,
   so mail that is open to everyone in an installation does not need a list that grows with the square of its members.
