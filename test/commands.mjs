@@ -1,7 +1,7 @@
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COMMANDS } from '../scripts/commands.mjs';
 
 /**
@@ -20,6 +20,36 @@ const folder = FROM === 'bin' ? path.join(PACKAGE, 'bin') : vendoredCopyOfDist()
 export function commandPath(name) {
   if (!COMMANDS.includes(name)) throw new Error(`${JSON.stringify(name)} is not one of the package's commands: ${COMMANDS.join(', ')}`);
   return path.join(folder, `${name}.mjs`);
+}
+
+/** The files of the agy plugin's folder that its sources hold; the commands it runs are built or, from `bin`, imported. */
+const AGY_PLUGIN_COMMANDS = ['board-agy-hook', 'board-receive'];
+
+let agyPlugin;
+
+/**
+ * @returns {string} the agy plugin's folder, as the suites run it: from `dist`, the build's
+ *   `agy-plugin` folder copied to a temporary folder outside the package with nothing beside it;
+ *   from `bin`, a folder holding the plugin's sources, whose two commands run the files of `bin`
+ */
+export function agyPluginPath() {
+  agyPlugin ??= FROM === 'dist' ? vendoredAgyPlugin() : agyPluginOverBin();
+  return agyPlugin;
+}
+
+function vendoredAgyPlugin() {
+  const copy = mkdtempSync(path.join(tmpdir(), 'board-agy-plugin-'));
+  cpSync(path.join(PACKAGE, 'dist', 'agy-plugin'), copy, { recursive: true });
+  process.on('exit', () => rmSync(copy, { recursive: true, force: true }));
+  return copy;
+}
+
+function agyPluginOverBin() {
+  const copy = mkdtempSync(path.join(tmpdir(), 'board-agy-plugin-'));
+  cpSync(path.join(PACKAGE, 'plugins', 'agy'), copy, { recursive: true });
+  for (const name of AGY_PLUGIN_COMMANDS) writeFileSync(path.join(copy, `${name}.mjs`), `import ${JSON.stringify(pathToFileURL(commandPath(name)).href)};\n`);
+  process.on('exit', () => rmSync(copy, { recursive: true, force: true }));
+  return copy;
 }
 
 function vendoredCopyOfDist() {
