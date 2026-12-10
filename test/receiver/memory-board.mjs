@@ -41,9 +41,10 @@ export const frameFor = (message, maxBytes) => framed(message, { reader: critic,
  * read recorded by its session as this receiver commits, as a prompt that carried it would.
  * `commitFails` is thrown by every commit, which then records nothing. `failsOnceCommitted` is
  * thrown by every question the receiver asks once a commit has succeeded. `wokenAt` is when the
- * member's session was last woken, as an earlier receiver recorded it.
+ * member's session was last woken, as an earlier receiver recorded it. `withdrawalFails` is thrown
+ * by a heartbeat of no lease, the withdrawal of presence.
  */
-export function boardHolding(messages, { duringWait = () => {}, committedFirstElsewhere, readWhileCommitting = [], commitFails, failsOnceCommitted, wokenAt } = {}) {
+export function boardHolding(messages, { duringWait = () => {}, committedFirstElsewhere, readWhileCommitting = [], commitFails, failsOnceCommitted, wokenAt, withdrawalFails } = {}) {
   const calls = [];
   const read = new Set();
   const wakes = [];
@@ -73,6 +74,7 @@ export function boardHolding(messages, { duringWait = () => {}, committedFirstEl
     mayPost: unused,
     heartbeat: async (member, ttl) => {
       calls.push(['heartbeat', member.toString(), ttl, time]);
+      if (ttl === 0 && withdrawalFails !== undefined) throw withdrawalFails;
       return { until: new Date(time + ttl).toISOString() };
     },
     armReceiver: async (member, receiver) => {

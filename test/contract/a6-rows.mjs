@@ -45,6 +45,17 @@ export function a6Rows(newBoard) {
       await readOf(posted.id);
     });
 
+    test('agy: the plugin has the session start a receiver, whose standard output alone wakes it, in the transcript with \\r\\n line ends, and its PostInvocation hook marks the message read', async () => {
+      const session = sessions().agy(critic);
+      await session.event('allowed');
+      const posted = await post('your turn');
+      const ended = await session.event('receiver-ended');
+      const framed = frameOf(posted, 'your turn');
+      assert.deepEqual([ended.status, ended.stdout, ended.stderr], [0, framed, '']);
+      assert.ok((await session.event('injected', 1)).content.includes(framed.replaceAll('\n', '\r\n')));
+      await readOf(posted.id);
+    });
+
     test('codex: the receiver queues each message on its session with codex queue once, and goes on until it is stopped', async () => {
       const receiver = sessions().receiver(critic, 'codex', ['--session', 'codex-thread-7']);
       const [first, second] = [await post('one'), await post('two')];

@@ -11,6 +11,7 @@
     "board": "bin/board.mjs",
     "board-receive": "bin/board-receive.mjs",
     "board-read": "bin/board-read.mjs",
+    "board-agy-hook": "bin/board-agy-hook.mjs",
     "board-recorder": "bin/board-recorder.mjs"
   },
   "scripts": {

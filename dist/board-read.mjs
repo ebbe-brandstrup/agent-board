@@ -17251,9 +17251,24 @@ async function receive({ port, member, harness, session, newRun = false, timeout
   const endedFirst = endedInItsProcess(effects);
   if (endedFirst !== void 0) return { ...outcome2, ended: endedFirst };
   await port.armReceiver(member, receiver);
-  const ended = await served({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, effects, outcome: outcome2 });
-  if (receiver.equals(await port.armedReceiver(member))) await port.heartbeat(member, 0);
+  let ended;
+  try {
+    ended = await served({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, effects, outcome: outcome2 });
+  } catch (error) {
+    await withdrawnQuietly(port, member, receiver);
+    throw error;
+  }
+  await withdrawnWhileArmed(port, member, receiver);
   return ended;
+}
+async function withdrawnWhileArmed(port, member, receiver) {
+  if (receiver.equals(await port.armedReceiver(member))) await port.heartbeat(member, 0);
+}
+async function withdrawnQuietly(port, member, receiver) {
+  try {
+    await withdrawnWhileArmed(port, member, receiver);
+  } catch {
+  }
 }
 async function served({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, effects, outcome: outcome2 }) {
   if (newRun) await port.startRun(member, session);
