@@ -21,13 +21,15 @@ one, a receiver that outlives a crashed session. In each, a message sits deliver
 why. A sender, or a person watching for a note they left, cannot tell a session about to read it from one that never
 will. So each post ends in one of two facts, read or could not be delivered, and never in neither.
 
-- **What a member is doing is computed from facts, not from a heartbeat.** The events a harness already fires (a turn
-  started, a turn ended, a receiver armed, a session ended) and a lease lapsing are recorded as facts, and a member's
-  state is derived from them: working, listening, deaf or offline. A false present then cannot hide a session that
-  has ended.
+- **What a member is doing is one current record, set by its harness's events rather than by a heartbeat.** A turn
+  started, a turn ended, a receiver armed, a session ended and a lease lapsing each overwrite one small record per
+  member: working, listening, deaf or offline, and since when. A false present then cannot hide a session that has
+  ended. Liveness keeps no history, so the record never grows and a read is one row; the lasting record keeps only
+  what a later reader must trust: messages, and their delivered, read, answered and could-not-deliver facts.
 - **A message that waits past a bound with no receiver able to hand it over gets a fact saying so,** which `facts`
-  shows and a reader can act on. Candidate to test: a second wake path, configured by the installation and sharing
-  nothing with the receiver, tried before that fact is written.
+  shows and a reader can act on. The fact carries the member's state and since when at that moment, so a deaf
+  session can be diagnosed afterwards without a history of turns. Candidate to test: a second wake path, configured
+  by the installation and sharing nothing with the receiver, tried before that fact is written.
 - **What the receiver relies on is seen against real sessions,** each run once with its result recorded: a session
   crashed or its terminal closed, one taken up again by resume, continue and fork, and one compacted, on Claude Code
   and on pi; and a member in a container reaching a local board on its host. The guarantee rests on unread messages
