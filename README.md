@@ -238,6 +238,7 @@ renews a receiver is a line of the board's and holds no frame, so it marks nothi
 ```sh
 board-receive --as <id> --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>]
 board-read --as <id> --harness <name>
+board-agy-hook <name>
 board show <msg> --as <id>
 ```
 
