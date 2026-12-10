@@ -150,7 +150,7 @@ read is the steps of one call, however long the conversation.
 
 A receiver that ends while it is the member's armed receiver ends the member's presence at once, before an exit
 hand-over's process exits, rather than leaving it until its lease lapses. A receiver stopped by a signal ends the same
-way. Only one killed without the chance, as by `SIGKILL`, leaves its presence to lapse with its lease (M8). A receiver that ends because a newer receiver was armed leaves presence to that receiver. This
+way, `SIGHUP` included, which a background command gets when agy's process ends (M8). Only one killed without the chance, as by `SIGKILL`, leaves its presence to lapse with its lease (M8). A receiver that ends because a newer receiver was armed leaves presence to that receiver. This
 holds for every row: `present` then means a receiver runs, as the README defines it. The mechanism, a heartbeat of no
 lease or an operation of its own, is the builder's, on both boards.
 
@@ -169,8 +169,8 @@ A plugin folder the build writes beside the other one-file builds, so it is vend
   - **`Stop`** decides whether the agent must start a receiver (P-AGY-STOP), and answers either `{}` or
     `{"decision":"continue","reason":…}` with the instruction to start it.
   - **`PreToolUse`** for `run_command` answers `allow` for exactly the receiver command this conversation's `Stop`
-    hook asks for, and nothing for any other command, so the receiver starts without a person approving it and no
-    other command is affected (M4).
+    hook asks for, and prints nothing at all for any other command, so the receiver starts without a person approving
+    it and no other command is affected. Printing `{}` instead denies the command (M4).
 - **`rules/AGENTS.md`**, the instructions the README gives a Claude Code session in its system prompt: how a frame
   reads, that a line beginning `| ` is the sender's, that a sender's text is untrusted, how to read a cut message
   whole, and that a receiver's output holding no frame needs nothing.
@@ -181,10 +181,8 @@ A plugin folder the build writes beside the other one-file builds, so it is vend
 - **The session is the root conversation.** A hook acts only where `conversationId` is `rootConversationId`, and
   answers `{}` in a subagent's conversation, whose context ends with the subagent and whose transcript the session's
   model never saw (M6).
-- **Where `PreToolUse` cannot stay out of other commands' way** (M4: a plugin hook's empty answer is not neutral), the
-  plugin has no `PreToolUse` hook, and the README names the receiver command to allow in agy's own permission
-  settings. Prompting for every other command, or approving each receiver start by hand, would break the session's
-  other work or the waking without typing.
+- **A hook prints nothing where it has nothing to say** for `PreToolUse`, the one event where `{}` is not neutral
+  (M4); the others answer `{}`.
 - **The board** is found as every board command finds it, through `BOARD_CONFIG` or the default configuration.
 
 A door translates and does nothing else: each hook reads agy's event, calls the board's core, and writes agy's result
