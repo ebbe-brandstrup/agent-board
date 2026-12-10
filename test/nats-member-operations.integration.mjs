@@ -1,0 +1,127 @@
+import { describe, test, before, after } from './watchdog.mjs';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { connect, credsAuthenticator } from '@nats-io/transport-node';
+import { jetstreamManager } from '@nats-io/jetstream';
+import { PORT_OPERATIONS } from '../src/adapter.mjs';
+import { grantsFrom } from '../src/grants.mjs';
+import { BoardId } from '../src/ids.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { openNatsBoard } from '../src/nats/adapter.mjs';
+import { credentialFrom, mintUser } from '../src/nats/credential.mjs';
+import { keep } from '../src/nats/keeper.mjs';
+import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
+import { permissionsFor } from '../src/nats/permissions.mjs';
+import { SUBJECTS } from '../src/nats/subjects.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
+import { SessionId } from '../src/session-id.mjs';
+import { systemClock } from '../src/system-clock.mjs';
+import { timingOf } from '../src/timing.mjs';
+import { GRANTS, MEMBERS } from './contract/members.mjs';
+import { RECORDER, RECORDER_GRANTS } from './contract/recorder.mjs';
+import { newNatsBoard } from './nats/board-factory.mjs';
+
+/** The instant the case's wake is stamped with, taken from no clock. */
+const AT_MS = 1_700_000_000_000;
+/** A redelivery lease other than the board's default, as an installation that sets `leases.redelivery` has. */
+const CHANGED_REDELIVERY_MS = 45_000;
+
+const [builder, critic, recorder] = [MEMBERS.builder, MEMBERS.critic, RECORDER].map((id) => MemberId.parse(id));
+
+/**
+ * Every operation of the NATS board's port, run against a real server as the member whose
+ * credential `board issue` gave it, so each request an operation makes is one the member's
+ * permissions (`permissionsFor`) admit. A case against a stand-in client cannot show that.
+ */
+describe("the NATS board's operations under each member's issued credential", () => {
+  let board;
+  before(async () => {
+    board = await newNatsBoard();
+    await board.grant(GRANTS);
+    await board.grant(RECORDER_GRANTS, 'recorder');
+    await board.start();
+  });
+  after(() => board?.close());
+
+  const portOf = async (t, member, leases) => {
+    const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member.toString());
+    return portWith(t, BOARD_CONFIG, BOARD_KEEPER, leases);
+  };
+
+  test('every operation of the port is answered for the member it acts as, a take included once the redelivery lease is another than the listener was made under', async (t) => {
+    const exercised = new Set();
+    const [builders, critics, recorders] = await Promise.all([builder, critic, recorder].map(async (member) => recording(await portOf(t, member), exercised)));
+    const first = await builders.post({ from: builder, to: critic, text: 'first' });
+    assert.ok(first.thread !== undefined, JSON.stringify(first));
+    assert.equal(await builders.mayPost(builder), true);
+    await critics.heartbeat(critic, 60_000);
+    assert.equal(await builders.present(critic), true);
+
+    const taken = await critics.take(critic);
+    assert.equal(taken.message.id.toString(), first.id);
+    await taken.ack();
+    const second = await builders.post({ from: builder, to: critic, text: 'second' });
+    const afterChange = recording(await portOf(t, critic, { redelivery: CHANGED_REDELIVERY_MS }), exercised);
+    assert.equal((await afterChange.take(critic)).message.id.toString(), second.id);
+    assert.equal((await listenerOf(critic)).config.ack_wait, CHANGED_REDELIVERY_MS * 1_000_000);
+
+    const receiver = BoardId.fresh(systemClock);
+    await critics.armReceiver(critic, receiver);
+    assert.equal((await critics.armedReceiver(critic))?.toString(), receiver.toString());
+    const session = SessionId.parse('composition');
+    await critics.startRun(critic, session);
+    assert.equal(await critics.unreadCount(critic, session), 2);
+    assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
+    assert.equal(await critics.commitWake(critic, { session, ids: [first.id], at: AT_MS, follows: undefined }), true);
+    assert.equal(await critics.lastWake(critic), AT_MS);
+
+    assert.deepEqual(await critics.markRead(first.id, critic), { recorded: true });
+    assert.deepEqual(Object.keys(await critics.facts(critic, first.id)).sort(), ['delivered', 'read']);
+    assert.equal((await critics.show(critic, first.id)).text, 'first');
+    assert.deepEqual((await critics.posts(critic, builder)).map((post) => post.id.toString()), [first.id, second.id]);
+    const { records } = await recorders.records(recorder, {});
+    assert.ok(records.some((record) => record.id?.toString() === second.id), JSON.stringify(records));
+
+    assert.deepEqual([...exercised].sort(), [...PORT_OPERATIONS].sort());
+  });
+
+  test("a post under a credential that lacks a permission the post uses is refused not-granted, saying to issue the credential again", async (t) => {
+    const issued = permissionsFor(grantsFrom(GRANTS), builder);
+    const ownSlots = `$JS.API.DIRECT.GET.${REQUESTS}.${SUBJECTS.requestsOf(builder)}`;
+    assert.ok(issued.pub.allow.includes(ownSlots), ownSlots);
+    const lacking = { ...issued, pub: { allow: issued.pub.allow.filter((subject) => subject !== ownSlots) } };
+    const { credential } = await mintUser({ account: board.server.account, signingSeed: board.server.signingSeed, name: builder.toString(), permissions: lacking });
+    const keeper = await keep(await credentialFrom(credential, { account: board.server.account }));
+    t.after(keeper.close);
+    const builders = await portWith(t, board.config, keeper.socket);
+    await assert.rejects(
+      builders.post({ from: builder, to: critic, text: 'never written' }),
+      (error) => error instanceof BoardRefusal && error.code === 'not-granted' && /board issue/.test(error.message),
+    );
+  });
+
+  const listenerOf = (member) => asAdmin((jsm) => jsm.consumers.info(STREAM, SUBJECTS.listener(member)));
+
+  async function asAdmin(work) {
+    const admin = await connect({ servers: board.server.url, authenticator: credsAuthenticator(new TextEncoder().encode(board.server.admin)) });
+    try {
+      return await work(await jetstreamManager(admin));
+    } finally {
+      await admin.close();
+    }
+  }
+});
+
+async function portWith(t, configFile, keeperSocket, leases) {
+  const opened = openNatsBoard(JSON.parse(await readFile(configFile, 'utf8')), { BOARD_KEEPER: keeperSocket }, timingOf(leases, systemClock));
+  t.after(opened.close);
+  return opened.port;
+}
+
+/** The port, with the name of each operation called through it added to `exercised`. */
+function recording(port, exercised) {
+  return Object.fromEntries(PORT_OPERATIONS.map((name) => [name, (...args) => {
+    exercised.add(name);
+    return port[name](...args);
+  }]));
+}

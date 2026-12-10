@@ -1,0 +1,78 @@
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { text } from 'node:stream/consumers';
+import { readConfig } from './config.mjs';
+import { openBoard } from './open-board.mjs';
+import { sessionEnded } from './receiver/session-parent.mjs';
+import { systemClock } from './system-clock.mjs';
+
+/**
+ * What a command run as its own process reaches: the board its configuration names, its standard
+ * streams, the signals that ask it to stop, and, for a receiver, its session and the commands a
+ * hand-over runs. The receiver's session is the process that started it, as `sessionEnded` judges.
+ * The board is opened once, at its first use, and `closeBoard` lets it go.
+ *
+ * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, receiverEffects: () => object, closeBoard: () => Promise<void> }}
+ */
+export function processIo() {
+  let opened;
+  const board = async () => (opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: process.env, clock: systemClock }));
+  const stopSignal = () => {
+    const stop = new AbortController();
+    for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => stop.abort());
+    return stop.signal;
+  };
+  return {
+    board,
+    port: async () => (await board()).port,
+    closeBoard: async () => { await opened?.close().catch(() => {}); },
+    readStdin: async () => (process.stdin.isTTY ? '' : text(process.stdin)),
+    emit,
+    env: process.env,
+    stopSignal,
+    receiverEffects: () => {
+      const stopped = stopSignal();
+      return { now: systemClock.now, sleep: systemClock.sleep, sessionEnded, stopped: () => stopped.aborted, run: runToItsEnd };
+    },
+  };
+}
+
+/** Prints one JSON value on its own line of standard output. */
+export function emit(value) {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+}
+
+/**
+ * Prints a command's outcome and sets its exit status, leaving the process to end once its output
+ * is written.
+ *
+ * @param {import('./command.mjs').Outcome} outcome
+ */
+export function finish({ exitCode, value, stderr }) {
+  emit(value);
+  if (stderr !== undefined) process.stderr.write(stderr);
+  process.exitCode = exitCode;
+}
+
+/**
+ * Runs a hand-over's command with its output on this process's standard error, so the receiver's
+ * own output stays one JSON value.
+ *
+ * @returns {Promise<{ status: number | string }>} its exit code, the signal that ended it, or the
+ *   error code of a command that could not be started, such as `ENOENT` or `E2BIG`
+ */
+async function runToItsEnd([command, ...args]) {
+  const status = await new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(command, args, { stdio: ['ignore', process.stderr, process.stderr] });
+    } catch (error) {
+      resolve(error.code ?? error.message);
+      return;
+    }
+    child.once('error', (error) => resolve(error.code ?? error.message));
+    child.once('exit', (code, signal) => resolve(code ?? signal));
+  });
+  return { status };
+}

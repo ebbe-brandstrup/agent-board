@@ -1,0 +1,145 @@
+import * as nodeTest from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
+
+/**
+ * The bound on how long the tests wait, and the one place in the tests that reads a clock.
+ *
+ * The product promises no time for anything a test waits on, so no wait carries a limit of its
+ * own. Every wait for an outcome goes through `eventually`, which gives up after the watchdog,
+ * `WATCHDOG_MS`, naming what it waited for and the last value it saw. Every case and hook is
+ * declared through this module's `test`, `describe` and hooks, which end it at `CASE_LIMIT_MS`,
+ * so a case that hangs outside any wait ends too, however its file is run. Neither is an assertion
+ * about the product: the watchdog is set well beyond any wait's normal length, and a loaded machine
+ * raises it with the environment variable `BOARD_TEST_WATCHDOG_MS`.
+ */
+export const WATCHDOG_MS = watchdogFrom(process.env.BOARD_TEST_WATCHDOG_MS);
+
+/**
+ * The longest a case or hook runs. It is a multiple of the watchdog, so a wait that never ends
+ * fails by its own bound, naming its subject, before the case's limit ends the case unnamed.
+ */
+const CASE_LIMIT_MS = 4 * WATCHDOG_MS;
+
+const PROBE_EVERY_MS = 20;
+
+/** The signal of a wait that belongs to no one case, such as a fixture's start or its teardown; the watchdog alone ends it. */
+export const NO_CASE = new AbortController().signal;
+
+function watchdogFrom(text) {
+  if (text === undefined) return 300_000;
+  const ms = Number(text);
+  if (!Number.isInteger(ms) || ms <= 0) throw new Error(`BOARD_TEST_WATCHDOG_MS is ${JSON.stringify(text)}, not a whole number of milliseconds above zero`);
+  return ms;
+}
+
+/**
+ * Probes until a value holds. The wait ends when `signal` aborts, as the runner aborts it when its
+ * test ends, or when the watchdog lapses; a probe that never settles is given up on the same way.
+ *
+ * @param {AbortSignal} signal the test's signal
+ * @param {() => Promise<T> | T} probe
+ * @param {(value: T) => boolean} holds
+ * @param {string} [what] what the wait is for, as the failure names it; the source of `holds` where absent
+ * @returns {Promise<T>} the first probed value that holds
+ * @throws {TypeError} where `signal` is not an `AbortSignal`
+ * @throws {Error} naming `what` and the last value probed, once the watchdog lapses or `signal` aborts
+ * @template T
+ */
+export async function eventually(signal, probe, holds, what = holds.toString()) {
+  const { ending, watchdog } = endingOf(signal);
+  let last;
+  try {
+    for (;;) {
+      ending.throwIfAborted();
+      last = await settledBefore(ending, probe());
+      if (holds(last)) return last;
+      await pause(PROBE_EVERY_MS, undefined, { signal: ending });
+    }
+  } catch (error) {
+    if (!ending.aborted) throw error;
+    throw new Error(`${whyEnded(watchdog)}: ${what}; the last value probed was ${JSON.stringify(last)}`, { cause: error });
+  }
+}
+
+/**
+ * Waits for `promise` to settle, as `eventually` waits for a value to hold.
+ *
+ * @param {AbortSignal} signal the test's signal
+ * @param {Promise<T>} promise
+ * @param {string} what what the wait is for, as the failure names it
+ * @returns {Promise<T>} what `promise` resolves to
+ * @throws what `promise` rejects with; an error naming `what` once the watchdog lapses or `signal` aborts first
+ * @template T
+ */
+export async function settles(signal, promise, what) {
+  const { ending, watchdog } = endingOf(signal);
+  try {
+    return await settledBefore(ending, promise);
+  } catch (error) {
+    if (!ending.aborted) throw error;
+    throw new Error(`${whyEnded(watchdog)}: ${what}`, { cause: error });
+  }
+}
+
+/** `ending` aborts when the test's signal does or when `watchdog`, the wait's own bound, lapses, whichever is first. */
+function endingOf(signal) {
+  if (!(signal instanceof AbortSignal)) throw new TypeError("a wait takes the test's signal first, so the test's end stops it");
+  const watchdog = AbortSignal.timeout(WATCHDOG_MS);
+  return { ending: AbortSignal.any([signal, watchdog]), watchdog };
+}
+
+function whyEnded(watchdog) {
+  return watchdog.aborted ? `this did not happen within the watchdog's ${WATCHDOG_MS} ms` : 'the case ended before this happened';
+}
+
+/** `value` once it settles, or a rejection with the abort's reason once `signal` aborts first. */
+async function settledBefore(signal, value) {
+  let onAbort;
+  const aborted = new Promise((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  const settling = Promise.resolve(value);
+  settling.catch(() => {});
+  try {
+    return await Promise.race([settling, aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/**
+ * `node:test`'s case or hook function `declare`, with every case or hook it declares ended at
+ * `CASE_LIMIT_MS`. A case does not set its own `timeout`: the limit is this module's alone.
+ */
+function limited(declare, partsOf) {
+  const declared = (...args) => declare(...withCaseLimit(args, partsOf));
+  for (const variant of ['skip', 'todo', 'only']) {
+    if (typeof declare[variant] === 'function') declared[variant] = (...args) => declare[variant](...withCaseLimit(args, partsOf));
+  }
+  return declared;
+}
+
+function withCaseLimit(args, partsOf) {
+  const { leading, given, trailing } = partsOf(args);
+  if (Object.hasOwn(given, 'timeout')) throw new Error("a case or hook takes the watchdog's limit; it does not set a `timeout` of its own");
+  return [...leading, { ...given, timeout: CASE_LIMIT_MS }, ...trailing];
+}
+
+/** A case's options come after its name, where it has one, and before its function. */
+function caseParts(args) {
+  const named = typeof args[0] === 'string' ? 1 : 0;
+  const hasOptions = typeof args[named] === 'object' && args[named] !== null;
+  return { leading: args.slice(0, named), given: hasOptions ? args[named] : {}, trailing: args.slice(hasOptions ? named + 1 : named) };
+}
+
+/** A hook's options come after its function. */
+const hookParts = ([run, given = {}]) => ({ leading: [run], given, trailing: [] });
+
+export const test = limited(nodeTest.test, caseParts);
+export const it = limited(nodeTest.it, caseParts);
+export const describe = limited(nodeTest.describe, caseParts);
+export const before = limited(nodeTest.before, hookParts);
+export const after = limited(nodeTest.after, hookParts);
+export const beforeEach = limited(nodeTest.beforeEach, hookParts);
+export const afterEach = limited(nodeTest.afterEach, hookParts);

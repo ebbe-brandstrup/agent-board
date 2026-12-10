@@ -1,0 +1,241 @@
+import { test } from './watchdog.mjs';
+import assert from 'node:assert/strict';
+import { runForwarding } from '../src/forwarder/run.mjs';
+import { RENEWALS_PER_LEASE } from '../src/forwarder/liveness.mjs';
+import { leaseUntil, isLive } from '../src/lease.mjs';
+import { timingOf } from '../src/timing.mjs';
+import { otherWorkFirst, virtualClock } from './clock.mjs';
+
+const LEASE_MS = 1000;
+const RENEWAL_MS = LEASE_MS / RENEWALS_PER_LEASE;
+/** The clock and the forwarder lease a run is given. */
+const timingOn = (clock) => timingOf({ forwarder: LEASE_MS }, clock);
+/** A run's options on a clock of its own, with `watch` of 20 ms unless given. */
+const optionsOf = ({ emit = () => {}, ...more } = {}) => ({ watch: 20, emit, timing: timingOn(virtualClock()), ...more });
+const idle = { pass: { recorded: 0, acknowledged: 0, refused: 0 } };
+
+/** A store that records what the run asks of it, its passes answered from `passes` in turn and then idle. */
+function doorOf({ passes = [], renew = async () => {}, outlives = () => false } = {}) {
+  const asked = [];
+  const door = {
+    where: 'the-board',
+    take: async () => asked.push('take'),
+    open: async () => asked.push('open'),
+    pass: async (progressed) => {
+      await progressed();
+      return passes.shift() ?? idle;
+    },
+    renew: async () => {
+      asked.push('renew');
+      await renew();
+    },
+    outlives,
+    release: async () => asked.push('release'),
+    close: async () => asked.push('close'),
+  };
+  return { door, asked };
+}
+
+test('a run says where it forwards, then each pass that did something, then that it stopped, and lets its record go', async () => {
+  const busy = { pass: { recorded: 1, acknowledged: 0, refused: 0 } };
+  const { door, asked } = doorOf({ passes: [idle, busy, idle] });
+  const stopping = new AbortController();
+  const pass = door.pass;
+  let passes = 0;
+  door.pass = async (...args) => {
+    passes += 1;
+    if (passes === 3) stopping.abort();
+    return pass(...args);
+  };
+  const lines = [];
+  const ended = await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
+  assert.deepEqual([lines, ended], [[{ forwarding: 'the-board' }, busy], { stopped: 'the-board' }]);
+  assert.deepEqual(asked.filter((step) => step !== 'renew'), ['take', 'open', 'release', 'close']);
+});
+
+test("a run says what the board left out of the grants when that first differs from what it last said, and when it clears", async () => {
+  const left = [{ table: 'lead.json', why: 'the board refused the grants table lead.json, so it grants nothing: it is not JSON' }];
+  const busy = { pass: { recorded: 1, acknowledged: 0, refused: 0 } };
+  const passes = [{ ...idle, faults: [] }, { ...busy, faults: left }, { ...idle, faults: left }, { ...idle }, { ...idle, faults: [] }];
+  const { door } = doorOf({ passes });
+  const stopping = new AbortController();
+  const pass = door.pass;
+  door.pass = async (...args) => {
+    if (passes.length === 1) stopping.abort();
+    return pass(...args);
+  };
+  const lines = [];
+  await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
+  assert.deepEqual(lines, [{ forwarding: 'the-board' }, { grants: { faults: left } }, busy, { grants: { faults: [] } }]);
+});
+
+test('a single pass says what the board left out of the grants before it answers', async () => {
+  const left = [{ table: 'lead.json', why: 'refused' }];
+  const { door } = doorOf({ passes: [{ ...idle, faults: left }] });
+  const lines = [];
+  const answered = await runForwarding(door, optionsOf({ watch: undefined, emit: (line) => lines.push(line) }));
+  assert.deepEqual([lines, answered], [[{ forwarding: 'the-board' }, { grants: { faults: left } }], idle]);
+});
+
+/** A store whose record is a lease it writes at each renewal, and whose renewals are counted. */
+function leasedDoor(timing) {
+  const record = { until: leaseUntil(timing.clock.now(), LEASE_MS), renewals: 0 };
+  const { door, asked } = doorOf({
+    renew: async () => {
+      record.until = leaseUntil(timing.clock.now(), LEASE_MS);
+      record.renewals += 1;
+    },
+  });
+  return { door, asked, record, live: () => isLive(record.until, timing.clock.now()) };
+}
+
+test("a forwarder's record lapses at its lease and is renewed four times within it by a pass that makes progress, never after the run", async () => {
+  const clock = virtualClock();
+  const timing = timingOn(clock);
+  const { door, record, live } = leasedDoor(timing);
+  const stopping = new AbortController();
+  const stepsPerLease = 20;
+  const steps = 4 * stepsPerLease;
+  door.pass = async (progressed) => {
+    for (let step = 0; step < steps; step += 1) {
+      clock.advance(LEASE_MS / stepsPerLease);
+      await progressed();
+      assert.equal(live(), true, `step ${step}`);
+    }
+    stopping.abort();
+    return idle;
+  };
+  await runForwarding(door, { watch: 20, emit: () => {}, signal: stopping.signal, timing });
+  assert.ok(Math.abs(record.renewals - 4 * RENEWALS_PER_LEASE) <= 1, `${record.renewals} renewals in 4 leases`);
+  const renewals = record.renewals;
+  clock.advance(10 * LEASE_MS);
+  await otherWorkFirst();
+  assert.equal(record.renewals, renewals);
+  assert.equal(live(), false);
+});
+
+test('a pass that never finishes lets the record lapse, however far the clock runs, and the record is live again once a pass completes', async () => {
+  const clock = virtualClock();
+  const timing = timingOn(clock);
+  const { door, record, live } = leasedDoor(timing);
+  const stopping = new AbortController();
+  let finishHungPass;
+  const hung = new Promise((resolve) => { finishHungPass = resolve; });
+  let passes = 0;
+  door.pass = async (progressed) => {
+    passes += 1;
+    if (passes === 1) await hung;
+    await progressed();
+    stopping.abort();
+    return idle;
+  };
+  const running = runForwarding(door, { watch: 20, emit: () => {}, signal: stopping.signal, timing });
+  for (let turn = 0; turn < 50; turn += 1) {
+    clock.advance(LEASE_MS);
+    await otherWorkFirst();
+  }
+  assert.deepEqual([record.renewals, live()], [0, false]);
+  finishHungPass();
+  await running;
+  assert.equal(record.renewals, 1);
+});
+
+test('a pass that completes renews the record at once where a renewal is due, before anything else is done', async () => {
+  const clock = virtualClock();
+  const timing = timingOn(clock);
+  const { door, record } = leasedDoor(timing);
+  door.pass = async () => {
+    clock.advance(RENEWAL_MS * 2);
+    return idle;
+  };
+  await runForwarding(door, { emit: () => {}, timing });
+  assert.equal(record.renewals, 1);
+});
+
+test('passes that always stop short, as on a record that stays held or a server that does not answer, let the record lapse, however many are made', async () => {
+  const clock = virtualClock();
+  const timing = timingOn(clock);
+  const { door, record, live } = leasedDoor(timing);
+  const stopping = new AbortController();
+  let passes = 0;
+  door.pass = async () => {
+    passes += 1;
+    if (passes === 50) stopping.abort();
+    return { ...idle, stoppedShort: true };
+  };
+  await runForwarding(door, { watch: LEASE_MS / 2, emit: () => {}, signal: stopping.signal, timing });
+  assert.deepEqual([record.renewals, live()], [0, false]);
+});
+
+test('a pass that stops short but made progress meanwhile keeps the record live through those steps', async () => {
+  const clock = virtualClock();
+  const timing = timingOn(clock);
+  const { door, record } = leasedDoor(timing);
+  door.pass = async (progressed) => {
+    clock.advance(RENEWAL_MS);
+    await progressed();
+    return { ...idle, stoppedShort: true };
+  };
+  await runForwarding(door, { emit: () => {}, timing });
+  assert.equal(record.renewals, 1);
+});
+
+test('a forwarder waiting between passes, longer than its lease, keeps its record live', async () => {
+  const clock = virtualClock();
+  const timing = timingOn(clock);
+  const { door, live } = leasedDoor(timing);
+  const stopping = new AbortController();
+  const liveAtEachPass = [];
+  door.pass = async () => {
+    liveAtEachPass.push(live());
+    if (liveAtEachPass.length === 4) stopping.abort();
+    return idle;
+  };
+  await runForwarding(door, { watch: 5 * LEASE_MS, emit: () => {}, signal: stopping.signal, timing });
+  assert.deepEqual(liveAtEachPass, [true, true, true, true]);
+});
+
+test('a renewal that fails ends the run after the pass in progress, with its error, unless the store outlives it', async () => {
+  const failing = new Error('the record cannot be written');
+  const { door, asked } = doorOf({ renew: async () => { throw failing; } });
+  await assert.rejects(runForwarding(door, optionsOf()), failing);
+  assert.deepEqual(asked.slice(-2), ['release', 'close']);
+  const stopping = new AbortController();
+  const outlived = doorOf({
+    renew: async () => {
+      if (outlived.asked.filter((step) => step === 'renew').length === 2) stopping.abort();
+      throw failing;
+    },
+    outlives: (error) => error === failing,
+  });
+  assert.deepEqual(await runForwarding(outlived.door, optionsOf({ signal: stopping.signal })), { stopped: 'the-board' });
+  assert.ok(outlived.asked.filter((step) => step === 'renew').length >= 2);
+});
+
+test('a run refused its record lets the store go and takes no pass', async () => {
+  const { door, asked } = doorOf();
+  const running = new Error('another forwarder runs');
+  door.take = async () => { asked.push('take'); throw running; };
+  await assert.rejects(runForwarding(door, optionsOf()), running);
+  assert.deepEqual(asked, ['take', 'close']);
+});
+
+test('a pass waiting on the store ends with the abort of the stop signal, and the run stops cleanly, letting its record go', async () => {
+  const { door, asked } = doorOf();
+  const stopping = new AbortController();
+  door.pass = async () => {
+    stopping.abort();
+    throw stopping.signal.reason;
+  };
+  const lines = [];
+  const ended = await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
+  assert.deepEqual([lines, ended], [[{ forwarding: 'the-board' }], { stopped: 'the-board' }]);
+  assert.deepEqual(asked.filter((step) => step !== 'renew'), ['take', 'open', 'release', 'close']);
+});
+
+test('an abort of something other than the stop signal is a failure of the run', async () => {
+  const { door } = doorOf();
+  const abort = new DOMException('not ours', 'AbortError');
+  door.pass = async () => { throw abort; };
+  await assert.rejects(runForwarding(door, optionsOf({ signal: new AbortController().signal })), (error) => error === abort);
+});

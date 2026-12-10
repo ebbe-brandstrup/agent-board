@@ -1,0 +1,99 @@
+import { listenOnce, postMessage } from './adapter.mjs';
+import { formOf } from './forms.mjs';
+import { BoardRefusal } from './refusal.mjs';
+
+/**
+ * The `board` command's subcommands as rows: the form each takes, what it does, and how it answers
+ * the values read from that form. Each `run` takes those values and the command's `io`, and returns
+ * the one JSON value to print.
+ */
+export const SUBCOMMANDS = Object.freeze({
+  post: subcommand(
+    '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>',
+    'Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, or `unreachable` where the board could not be reached again once the request was written); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`.',
+    async ({ from, to, id, replyTo, text }, io) => {
+      const message = { from, to, id, replyTo, text: text === '-' ? await io.readStdin() : text };
+      return postMessage(await io.port(), message);
+    },
+  ),
+  listen: subcommand(
+    '--as <id> [--timeout <ms>]',
+    'Waits for the next message to <id> and prints it, or { "none": true } at the timeout.',
+    async ({ as, timeout }, io) => listenOnce(await io.port(), as, { timeout }),
+  ),
+  read: subcommand(
+    '<msg> --as <id>',
+    'Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`, or `unreachable` where the board was lost while waiting for its outcome) where the board has the request and records it once a forwarder takes it.',
+    async ({ msg, as }, io) => {
+      const { recorded, queued } = await (await io.port()).markRead(msg, as);
+      return recorded ? { read: msg } : { read: msg, queued };
+    },
+  ),
+  heartbeat: subcommand(
+    '--as <id> [--ttl <ms>]',
+    'Marks <id> present for the time to live, the board\'s presence lease where --ttl is not given.',
+    async ({ as, ttl }, io) => {
+      const { port, timing } = await io.board();
+      return { present: true, ...(await port.heartbeat(as, ttl ?? timing.leases.presence)) };
+    },
+  ),
+  facts: subcommand(
+    '<msg> --as <id>',
+    'Prints when the message <msg> was delivered, read and answered, when <id> is its recipient or may read its sender’s posts; nothing otherwise, as for a message the board does not hold.',
+    async ({ msg, as }, io) => (await io.port()).facts(as, msg),
+  ),
+  present: subcommand(
+    '<id>',
+    'Prints whether the member <id> is present.',
+    async ({ id }, io) => ({ present: await (await io.port()).present(id) }),
+  ),
+  posts: subcommand(
+    '--as <id> --from <id>',
+    'Prints the posts the member --from sent, when --as is granted to read them.',
+    async ({ as, from }, io) => ({ posts: await (await io.port()).posts(as, from) }),
+  ),
+  show: subcommand(
+    '<msg> --as <id>',
+    'Prints the message <msg> whole, when <id> is its recipient or may read its sender’s posts.',
+    async ({ msg, as }, io) => (await io.port()).show(as, msg),
+  ),
+  forward: subcommand(
+    '[--watch <ms>] [--grants <name>]',
+    'Runs the board’s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input.',
+    async ({ watch, grants }, io) => (await io.board()).forward({ watch, grants, readInput: io.readStdin, emit: io.emit, signal: io.stopSignal?.() }),
+  ),
+  keep: subcommand(
+    '',
+    'Keeps the credential `board issue` printed, read from standard input, for one member’s commands, which reach it through BOARD_KEEPER, printing { "keeping", "keeper" } with its socket first and { "stopped" } once SIGTERM or SIGINT stops it (NATS board only).',
+    async (_, io) => {
+      const { keep } = await io.board();
+      if (keep === undefined) throw new BoardRefusal('not-supported', 'a keeper runs on the NATS board only');
+      return keep({ input: await io.readStdin(), emit: io.emit, signal: io.stopSignal?.() });
+    },
+  ),
+  issue: subcommand(
+    '--as <id> --grants <name>',
+    'Mints the credential of the member <id> under the grants tables in the folder --grants, signed by the account signing key read from standard input, and prints it for `board keep` (NATS board only).',
+    async ({ as, grants }, io) => (await installationOf(io)).issue({ member: as, grants, input: await io.readStdin() }),
+  ),
+  revoke: subcommand(
+    '--as <id>',
+    'Revokes every credential issued to the member <id> until now, with { "signingKey", "operatorKey", "system" } read from standard input: the signing key that minted them, the operator key and a credential of the system account (NATS board only).',
+    async ({ as }, io) => (await installationOf(io)).revoke({ member: as, input: await io.readStdin() }),
+  ),
+  provision: subcommand(
+    '',
+    'Makes the stream and buckets the board writes, where they are not made already, as the user whose credential is read from standard input (NATS board only).',
+    async (_, io) => (await installationOf(io)).provision({ input: await io.readStdin() }),
+  ),
+});
+
+async function installationOf(io) {
+  const { installation } = await io.board();
+  if (installation === undefined) throw new BoardRefusal('not-supported', 'credentials and the stream are for a NATS board only');
+  return installation;
+}
+
+export function subcommand(form, does, run) {
+  return Object.freeze({ arguments: form, does, form: formOf(form), run });
+}

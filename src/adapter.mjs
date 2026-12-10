@@ -1,0 +1,161 @@
+import { requireWithinLimit } from './text-limit.mjs';
+
+/**
+ * The board port: the operations every adapter provides, in the board's own terms. Member
+ * arguments are `MemberId` values; message ids are text.
+ *
+ * A message is settled two ways, for two kinds of consumer. A consumer that listens settles what
+ * it takes by acknowledging it (`take`). A member's receiver settles nothing: a message is settled
+ * for its member by its read, which only the session's own prompt-side event writes. A receiver
+ * commits each wake whole, with the messages it hands to its session's run, before making it
+ * (`commitWake`), and never takes a message already handed to that run (`nextUnread`). A run is the session
+ * as one holder keeps it, such as one process of its harness, and a new run starts with none of the
+ * earlier runs were handed (`startRun`), since what was handed into a holder that has ended may have
+ * ended with it. So a message is handed to each run of the member's sessions at most once, apart from a run's
+ * start, which is not ordered against the run's other receivers, to the member's sessions at
+ * least once until it is read, and read once. Whether a run is handed a message again
+ * never depends on its read being recorded.
+ *
+ * - `post({ from, to, text, replyTo?, id? })` resolves to `{ id, thread }` once the board has stored
+ *   the post and its delivered fact; refuses a post the grants do not allow, and `unknown-parent` a
+ *   reply to a message the sender may not read, as to one the board does not hold. It waits for the
+ *   forwarder's decision for as long as a forwarder's record is live, and resolves
+ *   `{ id, queued: 'no-forwarder' }` where none is or the live one lapses: the request is on the
+ *   board, and is delivered once a forwarder runs. A waiting post asks whether a forwarder is live
+ *   once a quarter of the forwarder's lease, so a forwarder stopped gracefully, which removes its
+ *   record, costs a post waiting for it up to that long before it answers `queued`. `id` is the
+ *   caller's own id, and the request under it is the first one written: a post under an id the
+ *   board holds, or has a request for, with the same sender, recipient, parent and text is that
+ *   post, answered as the first was, and one with any of them different is refused `id-reused`,
+ *   nothing written. Where the board cannot be reached before the request is written, it is
+ *   refused `no-board`, with no id: nothing was posted. Where the board cannot be reached once the
+ *   request is written, the post tries to reach it again for the connection lease, and resolves
+ *   `{ id, queued: 'unreachable' }` where the request is known to be written and the board stays
+ *   out of reach; where the write itself may or may not have landed, it first looks for the post
+ *   and for the forwarder's refusal of it, writes it again under the same request name, and where
+ *   the board stays out of reach it is refused `unconfirmed` with its `id`, saying to post again
+ *   with `--id <id>`, which is the same post whether or not the first reached the board.
+ * - `take(member, { timeout? })` resolves to the member's next message not yet acknowledged, as
+ *   `{ message: { id, from, thread, text, verifiedBy }, ack() }`, `verifiedBy` being what the
+ *   board verified the sender by (`VERIFIED_BY`), waiting at most `timeout` milliseconds where
+ *   given; `undefined` when the wait ends with none. Until `ack()` resolves, no later message is
+ *   taken, and the same message is taken again: at once on the local board, and on NATS once its
+ *   acknowledgement wait has passed.
+ * - `nextUnread(member, { session, timeout?, except? })` resolves to the oldest message to the member
+ *   whose read the board does not hold, that was not handed to the current run of `session`, a
+ *   `SessionId`, and whose id is not in `except`, as `{ id, from, thread, text, verifiedBy }`, waiting at most
+ *   `timeout` milliseconds where given; `undefined` when the wait ends with none. Acknowledgements do
+ *   not count: only a read settles a message here.
+ * - `unreadCount(member, session)` resolves to how many messages `nextUnread` would give the current
+ *   run of `session` now, one after another: those to the member whose read the board does not hold
+ *   and that were not handed to the run.
+ * - `startRun(member, session)` resolves once a new run of the member's `session` has started: the
+ *   run was handed nothing, so `nextUnread` for it gives again each message whose read the board
+ *   does not hold. What other sessions' runs were handed is left as it is.
+ * - `commitWake(member, { session, ids, at, follows })` commits one wake of the member's session
+ *   whole: the messages `ids` are handed to the current run of `session`, and `at`, milliseconds
+ *   since the epoch, is the member's last wake. `follows` is the member's last wake as the caller
+ *   knows it, undefined where it knows of none. It resolves to `true` once the board holds the wake,
+ *   and to `false`, recording nothing, where the member's last wake is not `follows`, so a wake that
+ *   another came between is never made inside the interval since that one, or where one of `ids` was
+ *   handed to the run already, so of receivers of one run committing the same message at once
+ *   exactly one is answered `true`. A wake of no ids, as a renewal, is under the same rule. Only the
+ *   member commits its wakes; what a run was handed goes once the board holds the message's read or
+ *   a new run of the session starts.
+ * - `markRead(id, reader)` resolves to `{ recorded: true }` once the board holds a read of the
+ *   message, or to `{ recorded: false, queued }` once the board has the reader's request for it and
+ *   will record it later, `queued` saying why it waits (`no-forwarder`, or `unreachable` where
+ *   waiting for the outcome failed); refuses `unknown-message` for a message
+ *   the board does not hold or the reader may not read, the one answer for both, and `not-granted`
+ *   for a reader that may read it and is not its recipient, whether or not it can record anything
+ *   now. A second read changes nothing.
+ * - `lastWake(member)` resolves to the time the member's session was last woken, as the last
+ *   `commitWake` committed it, or undefined where none was. Like `armedReceiver`, it answers every
+ *   reader after a commit with that time or a later one.
+ * - `heartbeat(member, ttl)` resolves to `{ until }`, the time the member is present until.
+ * - `facts(reader, id)` resolves to `{ delivered?, read?, answered? }`, and to `{}` for a message
+ *   the board does not hold and for one the reader may not read, the same answer for both.
+ * - `present(member)` resolves to whether the member's heartbeat has not lapsed.
+ * - `posts(reader, from)` resolves to the posts `from` sent, oldest first; refuses a reader not
+ *   granted the traffic of `from`.
+ * - `show(reader, id)` resolves to the post `id` whole; refuses `unknown-message` for a message the
+ *   board does not hold and for one the reader may not read (neither its recipient nor granted its
+ *   sender's traffic), the same answer for both, so a reader cannot tell them apart.
+ * - `armReceiver(member, receiver)` resolves once `receiver`, a board id the receiver gives itself,
+ *   is the member's armed receiver. Of receivers armed one after another, the last is armed; of
+ *   receivers armed at once, exactly one is, and it is armed for every reader after. Only the
+ *   member arms its own receivers: the local board takes an armed receiver only from a state folder
+ *   that is the member's, and the networked board only from the member's credential.
+ * - `records(reader, { after })` resolves to `{ records, position }`: posts and facts of messages the
+ *   reader may read (its own, those to it, and those from members it may read), from the board's
+ *   start where `after` is undefined, and otherwise those the read that gave `after` as its
+ *   `position` had not given. It may give fewer than all of them, so a reader calls again with
+ *   each `position` until `records` is empty, and it may give a record again, so a reader applies
+ *   them by id. The position is the board's own text, to be kept and given back as it is. The board
+ *   gives its records only to a reader whose grants let it post to no one, as a recorder's do, so
+ *   only such a reader's credential carries what reading them takes. Refuses `not-granted` for a
+ *   reader the grants do not define or let post, and `bad-position` for an `after` that is not a
+ *   position's text. A member the reader stops reading, for a while or for good, keeps its place in
+ *   the position, and is read on from there once the reader may read it again; what was given
+ *   before stays the reader's.
+ * - `mayPost(member)` resolves to whether the board takes a post from `member` to any member at all,
+ *   as its grants say.
+ * - `armedReceiver(member)` resolves to the board id of the member's armed receiver, or undefined
+ *   where none was ever armed; refuses `not-granted` where what names it was not written by the
+ *   member. It answers the same after that receiver has ended, so a receiver armed earlier never
+ *   takes the member back.
+ *
+ * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, markRead: Function,
+ *   heartbeat: Function, facts: Function, present: Function, posts: Function, show: Function,
+ *   armReceiver: Function, armedReceiver: Function, unreadCount: Function, lastWake: Function, records: Function,
+ *   mayPost: Function }} BoardPort
+ */
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'markRead', 'heartbeat', 'facts', 'present', 'posts', 'show', 'armReceiver', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
+
+/**
+ * @param {object} implementation an adapter's operations
+ * @returns {Readonly<BoardPort>} the operations alone, frozen
+ * @throws {TypeError} for an implementation missing one of `PORT_OPERATIONS`
+ */
+export function asPort(implementation) {
+  const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== 'function');
+  if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(', ')}`);
+  return Object.freeze(Object.fromEntries(PORT_OPERATIONS.map((name) => [name, implementation[name]])));
+}
+
+/**
+ * Posts a message through any port, refusing before the port is reached what no adapter takes.
+ *
+ * @param {BoardPort} port
+ * @param {{ from: MemberId, to: MemberId, text: string, replyTo?: string, id?: BoardId }} message `id` is the
+ *   caller's own id for the post, which makes posting again after an uncertain answer safe
+ * @returns {Promise<{ id: string, thread: string } | { id: string, queued: string }>} the post's id and thread
+ *   once the board holds it, or its id and why it waits queued
+ * @throws {BoardRefusal} `too-large` for a text over the limit; any refusal of the port's `post`
+ */
+export async function postMessage(port, { from, to, text, replyTo, id }) {
+  requireWithinLimit(text);
+  return port.post({ from, to, text, replyTo, id });
+}
+
+/**
+ * Takes a member's next message and acknowledges it at once, for a caller that has nothing to hand
+ * it over to besides its own output. A message taken is given whatever becomes of its
+ * acknowledgement: one that does not arrive has the board hand the message again, a duplicate and
+ * never a loss.
+ *
+ * @param {BoardPort} port
+ * @param {MemberId} member
+ * @param {{ timeout?: number }} wait
+ * @returns {Promise<{ id: string, from: MemberId, thread: string, text: string, verifiedBy: string } | { none: true }>}
+ */
+export async function listenOnce(port, member, wait) {
+  const taken = await port.take(member, wait);
+  if (taken === undefined) return { none: true };
+  try {
+    await taken.ack();
+  } catch {
+    // the board hands the message again
+  }
+  return taken.message;
+}

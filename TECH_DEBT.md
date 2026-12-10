@@ -1,3 +1,284 @@
 # Tech debt
 
 Compromises that shipped with a known, accepted downside. Each entry says what was accepted, what it costs, and what would justify revisiting it.
+
+## The local board's read grants are enforced by the command, not the file system
+
+The board's record is shared and its members can read it, so a member that bypasses the `board` command can read traffic its grants do not cover. Posting as another member is still refused (by the forwarder's grants, and by
+the file system where members are distinct users), and NATS enforces read grants on the server, short of the volume
+and timing the next entry describes. The `board` command itself answers by the grants: `show`, `read`, `facts` and a
+reply treat a message the member may not read as one the board does not hold. Revisit when a local
+installation must keep members from reading each other's traffic: the forwarder would then keep a derived view per
+reader, posts and facts alike, and the record would be readable by the forwarder alone.
+
+## On NATS, a member can infer the board's overall volume and timing
+
+The server reports a stream sequence with what a member reads and writes: the acknowledgement of a write to its own
+slot or its own unread key, and the sequence of a record it gets. Each sequence counts everything the stream holds,
+so a member that polls them learns how many posts, requests and records the whole board has, and when they grew. It
+learns no sender, recipient, id or text of a message it may not read. The owner accepts this. Revisit when members
+on one server must not see each other's activity levels: the forwarder would then write each member's records to
+streams of that member's own, so a sequence counts only what the member may read.
+
+## On NATS, an idle board still asks the server a few times a second
+
+A waiting receiver looks for its member's unread messages and checks that it is still the armed receiver once a
+slice, twice a second; each look and each check makes, reads and removes a consumer of the member's own, so a view's name is held
+no longer than the look. A forwarder asks once a pass, for each member the grants define, whether its slots hold a request.
+The cost follows the number of waiting receivers and members, never the board's history. Revisit when an
+installation has enough members that this load shows on its server: a receiver would then wait on a subscription
+the server wakes, and a forwarder on one consumer of every slot.
+
+## Where members are distinct operating-system users, one member can claim a post id another queued
+
+A queued post's id is its outbox file's name, which other members can read, and the board records one post per id. A
+member that copies that name into its own outbox before the forwarder decides the first can have the original refused
+as `id-reused`. The window is one forwarder pass, it needs a member acting against another, and it delays a post
+rather than impersonating its sender. Revisit when a local installation hosts members that cannot be trusted not to
+interfere with each other: a post's identity would then be scoped to its sender, or outboxes made unreadable to other
+members.
+
+
+## A member that holds a read of the local record open stops the board's decisions while it holds it
+
+Members read the record directly, and with the rollback journal the record uses, the forwarder cannot commit while any
+reader holds a read open. The board's own commands finish their reads at once, so this needs a member that opens the
+record itself and keeps a read open; while it does, the forwarder waits without a time limit for the record and its
+lease lapses, so every post is answered `queued: "no-forwarder"` and delivered once the member lets go, and nothing is
+lost. Where members share one operating-system user they can already stop the forwarder
+outright; between distinct users a held read is the one obstruction a member has. The local board therefore does not promise availability against a deliberately obstructive member; it promises
+that no member can speak as another or corrupt the record. Revisit when a local installation hosts members, as
+distinct users, that must not be able to obstruct each other: the record would move to write-ahead logging, whose
+readers never block the writer, once read-only readers under another user are measured to work with it, including
+across a forwarder's restart.
+
+## A stale receiver can retire a live session's receiver in the moment before it arms
+
+A receiver checks that its session is alive and then arms, which retires the member's earlier receiver. A receiver
+whose session dies, or whose process is stopped, between that check and its arm (one file write where an orphaned process passes to the system's first process; the receiver's whole start where a service manager or a container's first process adopts orphans instead) retires a live session's
+receiver for nothing. No message is lost, because a message is settled only by its read, but the live session hears
+nothing until its next prompt (an idle session until someone types to it, a long-running receiver until it is
+started again). Revisit if members are seen going deaf this way: arming would then have to be decided by something
+that can see both sessions, such as the forwarder checking a receiver's session when it reads the armed record.
+
+## A receiver started through a shell outlives a crashed session
+
+A harness's hook that runs the receiver through a shell (`cd … && node …`) puts the shell between the session and the
+receiver, so a session that crashes leaves its receiver running until the member's next arm or the hook's timeout. No
+message is lost, but the member shows present with no session behind it. The instructions say to keep the hook a
+single command, but nothing enforces it, so the hazard arises whenever a hook is written wrapped. Revisit if wrapped
+hooks are seen in use: the harnesses observed carry no process id in their events, so the receiver would need another
+way to learn its session, such as a check the harness itself answers.
+
+## Whether a Codex member's reads are ever written has not been seen
+
+A Codex receiver queues a message into its session's thread once, and read is written only when Codex's prompt-side
+event carries the queued text. That event has not been seen against a real Codex session; if it does not carry the
+text, nothing a Codex member receives is ever read, and each new Codex thread for the member is handed every unread
+message again, and the member's wake record grows with them, as the entry below says. A thread is taken as one run because `codex queue` queues on the thread rather than into a process; that is read from its
+help, not seen. Revisit when Codex is used through the board: check the event, and a queue made while no Codex
+process holds the thread, against a real session first.
+
+## A member's wake record keeps what each session's run was handed until it is read
+
+The wake record holds, for every session of the member, the messages its current run was handed and has not read. A
+message leaves it at the next commit after its read is recorded, and a session's entry empties only as its messages
+are read or a new run of it starts. A session that ends without reading what it was handed, for any harness, leaves
+its entry behind, and every look and every commit reads the record whole. So the record is bounded by the member's
+unread messages times the sessions they were handed to, not by its history, and it is unbounded while a member's
+reads never land, as a Codex member's might. Revisit if a member's record is seen grow: an entry could go once its
+session's receiver has been retired for longer than any run lasts.
+
+## On the local board, a member process stopped while it writes its wake record holds its other receivers
+
+The local wake record is a SQLite file, and its commit is one statement holding the file's write lock. A process of
+the member stopped, as by a debugger or a terminal's suspend, in the middle of that statement holds every other commit
+of the member until it resumes; they wait for it without a time limit, which a harness shows as a hook that does not
+return. Reads never wait, and a process stopped anywhere else holds nothing. Revisit if a member is seen stopped this way, or if a file
+system offers a compare-and-swap that needs no lock.
+
+## A receiver arms only once the reads its event asked for are answered
+
+A receiver armed by its session's events first marks read each message framed in the event's prompt, then arms. Each
+read waits for its outcome as `board read` does, with no time limit while a live forwarder has not decided it, which
+is intended: a read the board has the request for is recorded however long that takes. Until every read is answered
+the receiver is not armed, and a harness that ends its hook first, at the hook's timeout, ends the receiver unarmed, so the session hears nothing until its next event arms another. No message is lost, since a
+message is settled only by its read. Revisit if a session is seen deaf this way: the read step would then answer as
+soon as each read's request is on the board, leaving its outcome to the forwarder.
+
+## A hand-over that fails is not retried in the same run
+
+A receiver commits its wake before making it, which is what keeps a run of a session from being handed one message
+twice. A hand-over whose mechanism fails is therefore not tried again in that run, and the message waits for
+the session's next run or the member's next session.
+
+- **A command row** (Codex) lists each message of the failed wake in `failed`, for example a `codex queue` that errs for a passing reason.
+  A Codex thread is one run, so the message waits for the member's next thread. Revisit if Codex hand-overs are seen
+  failing: the row would then record its hand-over after the command succeeds, accepting a second hand-over after a
+  crash in between.
+- **An exit row** (Claude Code, pi) fails when its session is gone before it shows the text: a session closed, killed
+  or crashed between the receiver's exit and the model taking the text. Taking the session up again starts a new run,
+  which is handed the message once: a Claude Code SessionStart whose source is `resume`, or a pi `session_start` whose
+  reason is `resume`. The binary's schema names that source, but which source `claude --resume` and `claude
+  --continue` give from the command line has not been observed. A session never taken up again leaves the message for
+  the member's next session.
+
+## A run's start is not ordered against the other receivers of its process
+
+A new run starts when its first receiver, the one armed by the event that says so, commits the session's run as
+handed nothing.
+Nothing orders that against the other receivers of the same session, so two narrow cases remain.
+
+- **A prompt in a new process before its run has started.** A receiver armed by a prompt given with the process's
+  start, as `claude --resume <id> "<prompt>"` gives one, runs alongside the SessionStart receiver. It can commit
+  and make a wake before the SessionStart receiver starts the run. If that message's read is not
+  recorded by then, the run is handed it a second time: at most twice per run. How Claude Code orders the two hooks
+  has not been seen.
+- **A receiver of the earlier process still running.** One that checked it owns the member just before the new run's
+  receiver armed, and commits a wake just after the run started, leaves a hand-over the new run takes as its own. The message then waits for the session's next run or the member's next session. It needs the earlier
+  process's receiver to be live at the moment a new process takes the session up.
+
+Both close with an id for a run that every receiver of the run learns by itself, with nothing written first. Claude
+Code's hook input carries none (its fields name the session, its transcript, the working folder, the prompt, the
+permission mode, the agent and the effort, none of them the process). The receiver's parent process is the harness
+only where a hook is a single command, so a run taken from it would make each receiver of a wrapped hook a run of
+its own, and wake the session for every unread message on every prompt. Revisit if Claude Code
+gives its hooks an id of the process, or if a message is seen handed twice to one run.
+
+## On NATS, presence and a forwarder's liveness follow their writer's clock
+
+A heartbeat writes the time it lasts until, and `present` compares it with the reader's clock; the bucket's own
+time-to-live counts seconds, and presence counts milliseconds. Members whose clocks disagree see each other present
+for longer or shorter by that difference. A forwarder's liveness record is judged the same way, so a member whose
+clock runs ahead of the forwarder's can take a running forwarder for none and have its post answered `queued:
+"no-forwarder"` though the forwarder delivers it. Revisit when
+members run on machines whose clocks are not kept in step, or when the server's per-message time-to-live counts
+milliseconds.
+
+## A person's own Claude Code settings can give the receiver's hook a shorter timeout
+
+The receiver renews itself just before its row's longest wait, which holds only where the hook's `timeout` is the
+longest Claude Code holds and the receiver is given no `--timeout`. The document check refuses either in the hooks this
+package's documents give, but a person who writes their own settings, or merges ours with theirs, can give a smaller
+`timeout`. Claude Code then ends the receiver before it renews, and the idle session is deaf until it is next typed
+to. The member stops showing present once its heartbeat lapses, which `board present` tells a sender, but nothing
+tells the person. Revisit if Claude Code tells a hook its `timeout`, so the receiver can renew within it, or if a
+session is seen deaf this way.
+
+## A wake Claude Code holds back leaves the session deaf until its next turn
+
+A claude receiver wakes its session by exiting, with a wake of messages or the note that renews it, and only the turn
+that wake starts arms the next receiver. Claude Code may hold a wake back, keeping its text for the next turn and
+starting none, as it does after a quick run of hook wakes. No receiver is then armed until the person next types: the
+member stops showing present, and posts wait unread, none lost. The owner accepts
+this, since a receiver has no way to arm its successor except through the session's turn; the wake interval spaces
+the board's own wakes, without depending on how many Claude Code allows. Revisit if Claude Code gives a hook a way to arm again without a turn, or if a held
+wake is seen in use.
+
+## The wake interval follows the clock of the receiver that woke the session
+
+A wake records the time its receiver's clock gave, and the next receiver counts the interval from it on its own
+clock. A last wake later than the reader's now counts as now, so a writer whose clock runs ahead holds the next wake
+back by one interval at most. A writer whose clock runs behind leaves a last wake in the past, and a reader with a
+correct clock may then wake the session again inside the interval. It needs one member's sessions on machines whose
+clocks disagree, which only a NATS board allows. Revisit with the presence entry above, when members run on
+machines whose clocks are not kept in step.
+
+## A committed wake whose messages were all read meanwhile still counts toward the interval
+
+A receiver commits its wake, then leaves out each message whose read the board holds by then, since its session has
+read it. Where that leaves nothing, the receiver wakes nothing, but the committed wake is the member's last, and the
+next message waits up to one interval for it. The commit cannot wait for that question, because a read that lands
+between the question and the commit would then be handed over again. The cost is one interval's delay, at most once
+per such race. Revisit if wakes are seen held back this way.
+
+## On NATS, counting what more waits costs a request per unread message
+
+Each wake says how many more messages wait. On NATS that count is a listing of the member's unread entries and one
+request per entry, to learn whether its read is held, so a wake to a member with many unread messages costs that
+many requests. It is made once per wake, and wakes are at most one per interval, so it is bounded by the member's
+unread messages and never by its history. Revisit if a wake to a member with a large backlog is seen slow, by counting
+from the wake record and the unread listing alone.
+
+## On NATS, a recorder's credential reads at most about thirty members
+
+A member's credential carries its permissions, and a listing's permission names both the consumer and its filter, so
+each filter a member lists costs one permission under each of its views. A member whose grants let it post to no one,
+as a recorder's do, lists every filter the board's records are read from: the posts of each member it may read and
+the facts about them. Its credential therefore grows by about 1.4 KiB for each member it may read, and the issuer
+refuses one longer than one protocol line takes (`too-large`), 61,440 bytes. Measured by encoding the credential the
+issuer mints for a reader of every member, each member granted to address all the others: with ids of 14 characters such as
+`team/member-07` such a reader reads at most 32 members, and with ids of 6 or 7 characters such as `run/07` or
+`a/b-007`, 34; most of each permission is the subject around the id, so shorter ids gain little. A member that may
+post lists only posts, and reads up to 58 with the 14-character ids. An installation with more members than that
+cannot record them all from one credential. Listing under one consumer name rather than
+under each view would shrink the growth, at the cost of two recorders of one member contending for that name;
+wildcarding the name would let a member take another's. Revisit with grants by prefix or group, when a reader's
+permissions can name a group of senders in one filter.
+
+## On NATS, a watching recorder makes and removes consumers every interval, even when nothing changed
+
+Each pass of a recorder lists every filter of its grants from where its view got to, and on NATS each listing is a
+consumer made, read and removed: about 2(N+1) consumers a pass for a recorder reading N members, every `--watch`
+interval, whether or not the board changed. The member limit above bounds N. Revisit if a server's load from
+recorders is seen, or when recording more members than one credential reads; following the filters with one
+long-lived consumer each, as the listener does, would make an idle pass free.
+
+## On NATS, counting a member's waiting messages costs one request per unread entry
+
+When a receiver wakes a session it says how many more messages wait, and on NATS that count asks the server about
+each of the member's unread entries not handed to the run, with no time bound. Entries whose read the board holds
+are counted out but not removed, so until looks drain them the count's cost grows with that backlog. A look itself is
+bounded by its deadline and removes what it passes, so the backlog shrinks with each wait, and the count runs once
+per wake. Revisit if a wake is seen to lag on a member with a large backlog; the count could stop at the frame's
+bound, or be given by the same walk that finds the messages.
+
+## On NATS, waiting for a follow to catch up has no overall deadline
+
+When a look or listing follows a member's entries, it first waits until the server has nothing more pending for the
+follow. Each poll in that wait is bounded and a closed connection ends it, but the wait as a whole is not, so a
+server that kept reporting pending entries without delivering them would hold a look past its deadline. It has not
+been seen. Revisit if a look is seen to overrun with a live connection; bounding it needs a rule for what counts as
+progress, and touches the receiver's unread path.
+
+A listing, as `board posts`, a recorder's read of the records and the reads of a member's armed receiver and wake
+record make it, likewise waits without limit for a free view name while every one of the member's is held. A name is
+held no longer than the operation that made it, or until the server lapses one whose maker went away, so the wait
+ends unless the member keeps every view busy at once. Revisit if a listing is seen to wait with its member's other
+operations finished.
+
+## A trace receiver always slower than the send lease never gets past its first batch
+
+The recorder gives up one send of spans to the trace receiver after the `send` lease, 10 seconds unless the
+configuration sets another, and sends the same batch again at the next pass. A receiver that always takes longer than
+the lease is sent the same spans for ever and receives none that are new. Nothing the board holds is lost: the view
+keeps every span until a send succeeds, and the board is the record. The owner accepts this, since the receiver is
+outside the board's guarantee, and the lease is a setting a person with a slow receiver can raise. Revisit if a
+receiver is seen stuck this way: sends would then run on a loop of their own beside the passes, with no lease on a
+send, or the batch would halve after each lapse.
+
+## A test's supervisor killed with SIGKILL leaves its command running
+
+Every process a test starts runs under a supervisor that kills it when the test's file ends or is killed, however it
+is killed, with one exception: a supervisor killed with SIGKILL cannot run its handler, and macOS has no signal that
+tells a process its parent has died, so its command goes on running. `nats-server` is not a node process and has no
+exit on a closed input, so the command cannot hold the lifeline itself. Nothing in the tests or the runner kills a
+supervisor with SIGKILL, and an interrupt from a terminal reaches the whole process group. Revisit if a runner is seen
+to kill with SIGKILL, or on a system that gives a process a parent-death signal, where the supervisor would ask for it.
+
+## That the record's reads and writes never use node:sqlite's own busy wait is not pinned by a test
+
+The board waits for a held record on its clock, and every connection to a SQLite file opens with the library's own
+busy wait set to nothing, so a wait never runs on a clock the tests cannot move. A connection opened without that
+setting would wait on the library's clock instead, and no case fails for it: a case that holds the record meets the
+board's own wait first. Revisit if a connection is opened anywhere without the setting, or when a case can tell the
+library's wait from the board's.
+
+## A lease or watchdog setting given to a library as a `timeout` option is not caught by the clock rules
+
+The lint rules that close the sources of time in the code and the tests refuse a read of `timeout`, a timer, a clock
+and the other ways to learn or wait out a time, but not an object property `timeout` handed to a library, which is how
+a request's wait or a connection's limit is given to the NATS client. A lease or a watchdog length passed that way
+makes the library wait on its own clock, which the virtual clock cannot move, and nothing refuses it. The NATS requests
+do it, as they are meant to. Revisit if a wait on the library's clock is seen where the board's
+should be: the rule would then name each library call that takes a `timeout` and allow the few that are meant to.

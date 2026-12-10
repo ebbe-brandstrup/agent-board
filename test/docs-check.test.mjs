@@ -1,0 +1,130 @@
+import { test } from './watchdog.mjs';
+import assert from 'node:assert/strict';
+import { argumentsFor } from '../src/forms.mjs';
+import { RECEIVE } from '../src/receiver/commands.mjs';
+import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings } from '../scripts/docs-check.mjs';
+
+const COMMANDS = ['board', 'board-receive', 'board-read'];
+const BOARD_HELP = {
+  usage: 'board <subcommand> [arguments]',
+  subcommands: { post: { arguments: '--from <id> --to <id> [--reply-to <msg>] <text>' }, facts: { arguments: '<msg>' }, forward: { arguments: '[--watch <ms>]' } },
+};
+const RECEIVE_HELP = { usage: 'board-receive --as <id> --harness <name> [--timeout <ms>]' };
+const READ_HELP = { usage: 'board-read --as <id> --harness <name>' };
+const HELPS = { board: BOARD_HELP, 'board-receive': RECEIVE_HELP, 'board-read': READ_HELP };
+
+test("the forms a command's help gives are its usage and each subcommand with its arguments", () => {
+  assert.deepEqual(helpCommandForms([BOARD_HELP, READ_HELP]).sort(), [
+    'board <subcommand> [arguments]',
+    'board facts <msg>',
+    'board forward [--watch <ms>]',
+    'board post --from <id> --to <id> [--reply-to <msg>] <text>',
+    'board-read --as <id> --harness <name>',
+  ]);
+});
+
+test("a document's command forms are the code lines and backticked table cells that start with a command's name, and nothing else", () => {
+  const readme = [
+    '# Title',
+    'Run `board facts <msg>` in prose, which is not a form.',
+    '| Subcommand | Prints |',
+    '| --- | --- |',
+    '| `board post --from <id> --to <id> <text>` | `{ "id" }` |',
+    '```sh',
+    'board-read --as <id> --harness <harness>',
+    'node /path/to/dist/board.mjs forward',
+    '```',
+  ].join('\n');
+  assert.deepEqual(documentedCommandForms(readme, COMMANDS).sort(), ['board post --from <id> --to <id> <text>', 'board-read --as <id> --harness <harness>']);
+});
+
+test('a form the documents give that no help gives, and one the help gives that no document does, are each a finding', () => {
+  const findings = commandFormFindings(['board post --from <id> <text>', 'board facts <msg>'], ['board post --from <id> --to <id> <text>', 'board facts <msg>']);
+  assert.deepEqual(findings, [
+    'documented, but no command gives it: board post --from <id> <text>',
+    'given by a command, but not documented: board post --from <id> --to <id> <text>',
+  ]);
+  assert.deepEqual(commandFormFindings(['board facts <msg>'], ['board facts <msg>']), []);
+});
+
+test('a command a document runs, in a code line or inside a JSON string, must name a subcommand and flags its command gives', () => {
+  const readme = [
+    '```sh',
+    'node /path/to/agent-board/dist/board.mjs forwad --watch 200',
+    'node /path/to/agent-board/dist/board.mjs forward --watch 200',
+    'node /path/to/agent-board/dist/board.mjs post --from run/a --to run/b --reply <id> \'hi\'',
+    '```',
+    '```json',
+    '{ "command": "node /path/to/agent-board/dist/board-receive.mjs --as run/a --harnes claude", "allow": ["Bash(node /p/dist/board.mjs post *)"] }',
+    '```',
+  ].join('\n');
+  assert.deepEqual(invocationFindings(readme, HELPS), [
+    'runs board with forwad, which is not one of its subcommands: node /path/to/agent-board/dist/board.mjs forwad --watch 200',
+    "runs board post with --reply, which it does not take: node /path/to/agent-board/dist/board.mjs post --from run/a --to run/b --reply <id> 'hi'",
+    'runs board-receive with --harnes, which it does not take: node /path/to/agent-board/dist/board-receive.mjs --as run/a --harnes claude',
+  ]);
+});
+
+test('a JSON code block must parse, and one holding a grants table must be a table the board takes whole', () => {
+  const readme = [
+    '```json',
+    '{ "members": { "run/a": { "address": ["run/b"] } } }',
+    '```',
+    '```json',
+    '{ "members": { "run/a": { "address": ["run/b"] }, }',
+    '```',
+    '```json',
+    '{ "members": { "run/a": { "adress": ["run/b"] } } }',
+    '```',
+  ].join('\n');
+  const leftOut = (table) => (Object.values(table.members).some((member) => !('address' in member)) ? ['a member names no address'] : []);
+  const findings = jsonBlockFindings(readme, leftOut);
+  assert.equal(findings.length, 2);
+  assert.match(findings[0], /^a JSON block does not parse: /);
+  assert.equal(findings[1], 'a grants table the board does not take whole: a member names no address');
+});
+
+test('a relative link to nothing is broken; a web link, an anchor, a folder, a link from the root and a link in code are not', () => {
+  const files = [{ path: 'docs/guide.md', text: '[up](../README.md) [gone](missing.md) [web](https://example.com) [here](#top) [part](../README.md#use) [specs](../specs/) [root](/README.md) `[x](nowhere.md)`' }];
+  const exists = (file) => ['README.md', 'specs'].includes(file);
+  assert.deepEqual(brokenLinks(files, exists), ['docs/guide.md links to missing.md, which does not exist']);
+});
+
+test('a subcommand that takes no arguments is given as its name alone', () => {
+  assert.deepEqual(helpCommandForms([{ usage: 'board <subcommand> [arguments]', subcommands: { keep: { arguments: '' } } }]), ['board <subcommand> [arguments]', 'board keep']);
+});
+
+const receiverArguments = (args) => argumentsFor(RECEIVE.form, args);
+const LIMIT = 2147483;
+const receiverHook = (command, fields) => ({ type: 'command', command, ...fields });
+const settingsWith = (hooks) => `\`\`\`json\n${JSON.stringify({ hooks: { SessionStart: [{ hooks }] } })}\n\`\`\``;
+const findingsFor = (hook) => claudeHookFindings(settingsWith([hook]), { limit: LIMIT, receiverArguments });
+
+test('a Claude Code hook a document gives for a claude receiver runs with asyncRewake and the longest timeout Claude Code holds, however the command spells its harness', () => {
+  for (const command of ['node dist/board-receive.mjs --as run/critic --harness claude', "node '/a path/dist/board-receive.mjs' --harness=claude --as run/critic", 'board-receive --as run/critic --harness "claude"']) {
+    assert.deepEqual(findingsFor(receiverHook(command, { asyncRewake: true, timeout: LIMIT })), [], command);
+    assert.equal(findingsFor(receiverHook(command, { asyncRewake: true, timeout: 60 })).length, 1, command);
+  }
+});
+
+test('a claude receiver hook with a timeout below, above or without the limit, or without asyncRewake, is a finding that says what it does and what to give', () => {
+  const command = 'node dist/board-receive.mjs --as run/critic --harness=claude';
+  assert.deepEqual(findingsFor(receiverHook(command, { asyncRewake: true, timeout: 86400 })), [`a claude receiver hook with a timeout of 86400, which ends the receiver before it renews itself; give ${LIMIT}`]);
+  assert.deepEqual(findingsFor(receiverHook(command, { asyncRewake: true, timeout: LIMIT + 1 })), [`a claude receiver hook with a timeout of ${LIMIT + 1}, more than Claude Code holds, which ends the receiver at once; give ${LIMIT}`]);
+  assert.deepEqual(findingsFor(receiverHook(command, { asyncRewake: true })), [`a claude receiver hook with no timeout, so Claude Code's default ends the receiver before it renews itself; give ${LIMIT}`]);
+  assert.deepEqual(findingsFor(receiverHook(command, { timeout: LIMIT })), ['a claude receiver hook without asyncRewake, whose exit wakes nothing']);
+});
+
+test('a claude receiver hook given --timeout is a finding, since the receiver then ends quietly before it renews itself', () => {
+  for (const command of ['node dist/board-receive.mjs --as run/critic --harness claude --timeout 5000', 'board-receive --timeout=5000 --as run/critic --harness=claude']) {
+    assert.deepEqual(findingsFor(receiverHook(command, { asyncRewake: true, timeout: LIMIT })), ['a claude receiver hook given --timeout, which ends the receiver quietly before it renews itself, leaving an idle session deaf; give none'], command);
+  }
+});
+
+test("a hook for another harness's receiver, or for another command, is left alone, and one whose arguments the receiver refuses is a finding", () => {
+  assert.deepEqual(findingsFor(receiverHook('node dist/board-receive.mjs --as run/critic --harness pi', { timeout: 5 })), []);
+  assert.deepEqual(findingsFor(receiverHook('echo --harness claude board-receive', { timeout: 5 })), []);
+  assert.deepEqual(findingsFor(receiverHook('node dist/board-read.mjs --as run/critic --harness claude', { timeout: 5 })), []);
+  const [refused] = findingsFor(receiverHook('node dist/board-receive.mjs --as run/critic --harness claude --wait 5', { asyncRewake: true, timeout: LIMIT }));
+  assert.match(refused, /^a board-receive hook whose arguments the receiver refuses: /);
+});

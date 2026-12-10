@@ -1,0 +1,198 @@
+import { BoardRefusal } from '../refusal.mjs';
+import { SessionId } from '../session-id.mjs';
+import { MAX_TEXT_BYTES } from '../text-limit.mjs';
+
+/** The longest `timeout`, in seconds, Claude Code holds a hook for: its timer overflows past it and ends the hook at once. */
+export const CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2_147_483;
+
+const SESSION = '{session}';
+const TEXT = '{text}';
+
+/**
+ * How each harness takes a message into its session without anything typed, one row per harness. A
+ * new harness is a new row: its hand-over is one of the two ways below, and its prompt-side event is
+ * read one of the two ways below.
+ *
+ * `handOver` is how the receiver makes the hand-over:
+ * - `{ by: 'exit', stream, status }`: the receiver exits with `status`, the framed text on `stream`.
+ *   The harness takes the text from the ended process, so the receiver hands over one message and
+ *   ends. Claude Code wakes its session, idle or busy, when a hook run with `asyncRewake` exits 2,
+ *   and gives the model the hook's standard error. A pi extension that runs the receiver sends the
+ *   text it prints as a follow-up message.
+ * - `{ by: 'command', argv }`: the receiver runs `argv`, with `{session}` and `{text}` standing for
+ *   the harness's session and the framed text, and the hand-over is made once it exits 0. The
+ *   receiver goes on to the next message.
+ *
+ * `prompt` is how the session's prompt-side event gives its text: `{ by: 'json', field }` for a
+ * JSON object on standard input holding the text in `field`, as Claude Code's and Codex's hooks
+ * have it, with an event that has no such field, such as a session starting, and no input at all,
+ * as a receiver started by hand has, carrying none;
+ * `{ by: 'text' }` for the text itself, as a pi extension passes on what its `input` event carries.
+ *
+ * `session` is where the receiver learns its session, which it records each hand-over under:
+ * `{ from: 'event', field }` for the field of the JSON event on standard input, as Claude Code gives
+ * its hooks `session_id`, and `{ from: 'argument' }` for `--session`, which a pi extension gives from
+ * its context's session manager (`ctx.sessionManager.getSessionId()`) and Codex as the thread a
+ * message is queued on. A Codex thread is therefore one session.
+ *
+ * `run` is where the receiver learns that its session starts a new run, one process of the harness
+ * holding the session. A hand-over is recorded for one run, and a new run starts with none for what
+ * the session has not read, since a hand-over made into an earlier process may have ended with it.
+ * - `{ from: 'event', field, starts }`: the event on standard input starts a new run where its
+ *   `field` is one of `starts`. Claude Code's SessionStart gives `source`: `startup`, `resume` and
+ *   `fork` are a process taking up the conversation. `compact` happens in the live process, where
+ *   an `asyncRewake` exit it was given may still land. `clear` gives the session a new id, which no
+ *   hand-over is recorded under, so its run is new whatever `starts` says.
+ * - `{ from: 'argument', starts }`: `--session-start` gives the reason of the harness's session
+ *   start, and a new run starts where it is one of `starts`. A pi extension gives its
+ *   `session_start` event's reason: `startup`, `new`, `resume` and `fork` take up a session, while
+ *   `reload` reloads the extensions in the live process, whose session still holds what was handed.
+ * - `{ from: 'none' }`: the session is one run. `codex queue` queues a message on the thread, not in
+ *   a process, so a hand-over made is held by the thread.
+ *
+ * `armedByEvents` says whether the harness arms a receiver from the session's own events, giving it
+ * the event on standard input. Such a receiver first writes read for each message framed in the
+ * event's prompt, then arms.
+ *
+ * `maxBytes` is the most one hand-over carries, the bound of a wake: a wake holds as many unread
+ * messages as fit within it, and a first message too large for it alone is handed over bounded, as
+ * `framed` says. `codex queue` takes the message as one argument, and Linux lets one argument hold
+ * at most 128 KiB. Claude Code shows an `asyncRewake` hook's standard error to the model whole, but
+ * drops all of it once the hook's output passes 8 MiB, and cuts a blocking error from any other hook
+ * at 50,000 characters; the claude row keeps to the smaller, which a byte bound keeps to for any
+ * text. pi's follow-up message has no limit of its own that has been measured, so its row takes the
+ * board's largest message, and no wake pushes more into a session at once than one message could.
+ *
+ * `longestWait` is the longest, in milliseconds, a receiver of the row may wait before its harness
+ * ends it; a receiver whose row hands over by exiting renews itself then, as `receive` says. Claude
+ * Code ends an `asyncRewake` hook at its `timeout`, and a `timeout` above
+ * `CLAUDE_HOOK_TIMEOUT_LIMIT_S` overflows its timer and ends the hook at once, so the claude row
+ * waits a minute less than that limit, the room renewing takes. pi's extension and a codex receiver
+ * run for as long as they are left to, so their rows wait without a limit.
+ */
+export const HARNESS_ROWS = Object.freeze({
+  claude: row({
+    handOver: { by: 'exit', stream: 'stderr', status: 2 },
+    prompt: { by: 'json', field: 'prompt' },
+    session: { from: 'event', field: 'session_id' },
+    run: { from: 'event', field: 'source', starts: ['startup', 'resume', 'fork'] },
+    armedByEvents: true,
+    maxBytes: 50_000,
+    longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
+  }),
+  pi: row({
+    handOver: { by: 'exit', stream: 'stdout', status: 0 },
+    prompt: { by: 'text' },
+    session: { from: 'argument' },
+    run: { from: 'argument', starts: ['startup', 'new', 'resume', 'fork'] },
+    armedByEvents: true,
+    maxBytes: MAX_TEXT_BYTES,
+    longestWait: Infinity,
+  }),
+  codex: row({
+    handOver: { by: 'command', argv: ['codex', 'queue', '--thread', '{session}', '--message', '{text}'] },
+    prompt: { by: 'json', field: 'prompt' },
+    session: { from: 'argument' },
+    run: { from: 'none' },
+    armedByEvents: false,
+    maxBytes: 100_000,
+    longestWait: Infinity,
+  }),
+});
+
+/**
+ * @param {string} name a harness's name, as an invocation gives it
+ * @returns {object} its row
+ * @throws {BoardRefusal} `bad-invocation` for a name with no row
+ */
+export function harnessRow(name) {
+  if (!Object.hasOwn(HARNESS_ROWS, name)) {
+    throw new BoardRefusal('bad-invocation', `there is no harness ${JSON.stringify(name)}; the harnesses are ${Object.keys(HARNESS_ROWS).join(', ')}`);
+  }
+  return HARNESS_ROWS[name];
+}
+
+/**
+ * @param {object} harness a row whose hand-over runs a command
+ * @param {{ session: SessionId, text: string }} values
+ * @returns {string[]} the command and its arguments, each placeholder replaced whole by its value
+ */
+export function handOverCommand(harness, { session, text }) {
+  return harness.handOver.argv.map((part) => ({ [SESSION]: session.toString(), [TEXT]: text })[part] ?? part);
+}
+
+/** How a receiver learns its session from each place a row may name. */
+const SESSION_SOURCES = {
+  event: ({ field }, { input, argument }) => {
+    if (argument !== undefined) throw new BoardRefusal('bad-invocation', `this harness gives its session in its event's ${JSON.stringify(field)}, so the receiver takes no --session`);
+    const session = jsonObjectOrUndefined(input)?.[field];
+    if (session === undefined) throw new BoardRefusal('bad-invocation', `this harness gives its session in its event's ${JSON.stringify(field)}, and the event on standard input has none, so the receiver does not start`);
+    return session;
+  },
+  argument: (source, { argument }) => {
+    if (argument === undefined) throw new BoardRefusal('bad-invocation', 'this harness gives its session as --session, and none was given, so the receiver does not start');
+    return argument;
+  },
+};
+
+/**
+ * @param {object} harness
+ * @param {{ input: string, argument?: string }} given what the event gave on standard input, and `--session`
+ * @returns {SessionId} the receiver's session, from where the row says it comes
+ * @throws {BoardRefusal} `bad-invocation` where that place gives none, or no session id, or where
+ *   `--session` is given to a row whose session comes from its event
+ */
+export function sessionOf(harness, given) {
+  return SessionId.parse(SESSION_SOURCES[harness.session.from](harness.session, given));
+}
+
+/** How a receiver learns whether its session starts a new run, from each place a row may name. */
+const RUN_SOURCES = {
+  event: ({ field, starts }, { input, sessionStart }) => {
+    if (sessionStart !== undefined) throw new BoardRefusal('bad-invocation', `this harness says a new run starts in its event's ${JSON.stringify(field)}, so the receiver takes no --session-start`);
+    return starts.includes(jsonObjectOrUndefined(input)?.[field]);
+  },
+  argument: ({ starts }, { sessionStart }) => starts.includes(sessionStart),
+  none: (source, { sessionStart }) => {
+    if (sessionStart !== undefined) throw new BoardRefusal('bad-invocation', 'this harness holds each session in one run, so the receiver takes no --session-start');
+    return false;
+  },
+};
+
+/**
+ * @param {object} harness
+ * @param {{ input: string, sessionStart?: string }} given what the event gave on standard input, and `--session-start`
+ * @returns {boolean} whether the receiver's session starts a new run, from where the row says
+ * @throws {BoardRefusal} `bad-invocation` where `--session-start` is given to a row that does not take it
+ */
+export function startsRun(harness, given) {
+  return RUN_SOURCES[harness.run.from](harness.run, given);
+}
+
+/**
+ * @param {object} harness
+ * @param {string} input what the event gave on standard input
+ * @returns {string} the prompt's text, empty for an event that carries none
+ * @throws {BoardRefusal} `bad-invocation` for input that is not what the row's event gives
+ */
+export function promptOf(harness, input) {
+  const { by, field } = harness.prompt;
+  if (by === 'text' || input === '') return input;
+  const event = jsonObjectOrUndefined(input);
+  const text = event?.[field] ?? '';
+  if (event === undefined || typeof text !== 'string') throw new BoardRefusal('bad-invocation', `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
+  return text;
+}
+
+function row({ handOver, prompt, session, run, armedByEvents, maxBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, longestWait });
+}
+
+function jsonObjectOrUndefined(text) {
+  try {
+    const value = JSON.parse(text);
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
