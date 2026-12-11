@@ -47,7 +47,7 @@ test("a local pass over many members' outboxes renews the forwarder's record at 
   assert.ok(untils.size >= 4, `${untils.size} distinct expiries seen`);
 });
 
-test("a pass whose reads of the record are met by a record another connection holds renews nothing, however long it has run: progress is work completed, not work begun", async () => {
+test("a pass whose reads of the record are met by a record another connection holds keeps the forwarder's record renewed: waiting on a reader is not a hang", async () => {
   const root = path.join(await newScratch(), 'board');
   const folder = boardFolder(root);
   const builder = MemberId.parse('run/builder');
@@ -60,5 +60,5 @@ test("a pass whose reads of the record are met by a record another connection ho
   const openRecord = () => ({ available: () => {}, refusal: held, addressed: held, facts: held, post: held, close: () => {} });
   const ended = await runForwarder(root, { emit: () => {}, timing, openRecord });
   assert.equal(ended.pass.recorded, 0);
-  assert.equal(untils.size, 1, `${untils.size} distinct expiries seen: the held pass renewed`);
+  assert.ok(untils.size >= 2, `${untils.size} distinct expiries seen: the held pass renewed nothing`);
 });

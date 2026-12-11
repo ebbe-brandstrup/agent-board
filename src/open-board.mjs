@@ -18,7 +18,8 @@ function forwardingLocally(folder, timing) {
 
 /** The NATS forwarder reads the grants tables in the folder `--grants` names, and the account's signing key on standard input. */
 function forwardingOnNats(config, timing) {
-  return async ({ grants, readInput, ...options }) => {
+  return async ({ grants, idle, readInput, ...options }) => {
+    if (idle !== undefined) throw new BoardRefusal('bad-invocation', "a NATS board's forwarder runs under its installation's supervisor and does not end idle; --idle is for the local board's");
     if (grants === undefined) throw new BoardRefusal('bad-invocation', "a NATS board's forwarder names the folder of its grants tables with --grants");
     return runNatsForwarder(config, { ...options, grants, input: await readInput(), timing });
   };

@@ -45,7 +45,7 @@ test('board --help prints one JSON value listing every subcommand with its argum
     present: '<id>',
     posts: '--as <id> --from <id>',
     show: '<msg> --as <id>',
-    forward: '[--watch <ms>] [--grants <name>]',
+    forward: '[--watch <ms>] [--idle <ms>] [--grants <name>]',
     keep: '',
     issue: '--as <id> --grants <name>',
     revoke: '--as <id>',
@@ -112,6 +112,22 @@ test("every board's forwarder takes its grants where its adapter keeps them: a l
   await assert.rejects(local.forward({ grants: scratch, emit: () => {} }), refusedAs('bad-invocation'));
   const nats = openBoard({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }, { env: {}, clock: virtualClock() });
   await assert.rejects(nats.forward({ readInput: async () => '', emit: () => {} }), refusedAs('bad-invocation'));
+});
+
+test('--idle is for a forwarder that watches: without --watch it is refused as bad-invocation, and so on a NATS board', async () => {
+  let reached = false;
+  const board = async () => { reached = true; return { forward: async () => ({ stopped: 'x' }) }; };
+  const withoutWatch = await runCommand(['forward', '--idle', '1000'], { board, readStdin: async () => '' });
+  assert.deepEqual([withoutWatch.exitCode, withoutWatch.value.refused, reached], [2, 'bad-invocation', false]);
+  const nats = openBoard({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }, { env: {}, clock: virtualClock() });
+  await assert.rejects(nats.forward({ grants: scratch, idle: 1000, watch: 200, readInput: async () => '', emit: () => {} }), (error) => refusedAs('bad-invocation')(error) && /--idle/.test(error.message));
+});
+
+test('a forwarder given --watch and --idle is run with both', async () => {
+  const asked = [];
+  const board = async () => ({ forward: async (options) => { asked.push(options); return { stopped: 'x' }; } });
+  const { exitCode } = await runCommand(['forward', '--watch', '200', '--idle', '1000'], { board, readStdin: async () => '' });
+  assert.deepEqual([exitCode, asked.map(({ watch, idle }) => ({ watch, idle }))], [0, [{ watch: 200, idle: 1000 }]]);
 });
 
 test("a keeper and the installation's doors run only on a NATS board: elsewhere each is refused as not-supported, exit 1", async () => {

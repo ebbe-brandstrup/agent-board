@@ -2642,9 +2642,12 @@ var SUBCOMMANDS = Object.freeze({
     async ({ msg, as }, io2) => (await io2.port()).show(as, msg)
   ),
   forward: subcommand(
-    "[--watch <ms>] [--grants <name>]",
-    'Runs the board\u2019s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input.',
-    async ({ watch, grants }, io2) => (await io2.board()).forward({ watch, grants, readInput: io2.readStdin, emit: io2.emit, signal: io2.stopSignal?.() })
+    "[--watch <ms>] [--idle <ms>] [--grants <name>]",
+    'Runs the board\u2019s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, printing its stop line, once its passes have taken no request for that many milliseconds. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input.',
+    async ({ watch, idle, grants }, io2) => {
+      if (idle !== void 0 && watch === void 0) throw new BoardRefusal("bad-invocation", "--idle ends a forwarder that watches, so it needs --watch");
+      return (await io2.board()).forward({ watch, idle, grants, readInput: io2.readStdin, emit: io2.emit, signal: io2.stopSignal?.() });
+    }
   ),
   keep: subcommand(
     "",
@@ -2728,7 +2731,7 @@ function badInvocation(why) {
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { mkdir as mkdir2, readFile as readFile4, writeFile } from "node:fs/promises";
-import path12 from "node:path";
+import path13 from "node:path";
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 
@@ -2799,6 +2802,8 @@ function isJsonObject(value) {
 var DEFAULT_LEASES = Object.freeze({
   /** A forwarder's record: a forwarder that is making progress from one that is not. */
   forwarder: 1e4,
+  /** A board in use from one that is not: how long a forwarder asked to end idle waits for a request to take. */
+  idle: 3e5,
   /** A member's heartbeat: a member whose receiver runs from one whose receiver does not. */
   presence: 3e4,
   /** A message handed to a NATS listener: a listener that took it from one that did not. */
@@ -2914,11 +2919,11 @@ function localFolder(folder, { isAbsolute, defaultFolder }) {
 }
 
 // src/open-board.mjs
-import path11 from "node:path";
+import path12 from "node:path";
 
 // src/local/adapter.mjs
 import { stat as stat2 } from "node:fs/promises";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/grants.mjs
 var TABLE = { members: "object" };
@@ -3676,7 +3681,7 @@ function whatToTake({ record, grants, userIds, entry, now }) {
 }
 
 // src/local/forwarder-record.mjs
-import path6 from "node:path";
+import path7 from "node:path";
 
 // src/lease.mjs
 function leaseUntil(now, length) {
@@ -3715,28 +3720,93 @@ function hasLiveForwarder(records2, now) {
   return records2.some((record) => isLive2(record, now));
 }
 
+// src/local/claim-lock.mjs
+import path6 from "node:path";
+
+// src/busy.mjs
+var BUSY_RETRY_MS = 5;
+async function whileBusy(work, { clock, isBusy: isBusy2, signal, onBusy }) {
+  for (; ; ) {
+    try {
+      return await work();
+    } catch (error) {
+      if (!isBusy2(error)) throw error;
+      await onBusy?.(error);
+    }
+    await clock.sleep(BUSY_RETRY_MS, { signal });
+  }
+}
+
+// src/local/sqlite.mjs
+async function loadSqlite() {
+  const emitWarning = process.emitWarning;
+  process.emitWarning = (warning, ...rest) => {
+    if (isSqliteWarning(warning, rest[0])) return void 0;
+    return emitWarning.call(process, warning, ...rest);
+  };
+  try {
+    return await import("node:sqlite");
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}
+function isSqliteWarning(warning, typeOrOptions) {
+  const type = typeof typeOrOptions === "string" ? typeOrOptions : typeOrOptions?.type ?? warning?.name;
+  return type === "ExperimentalWarning" && String(warning?.message ?? warning).startsWith("SQLite");
+}
+
+// src/local/claim-lock.mjs
+var { DatabaseSync } = await loadSqlite();
+var CLAIM_LOCK_FILE = "claim.lock";
+var HELD_CODES = /* @__PURE__ */ new Set([5, 6, 261, 262, 517]);
+async function underClaimLock(folder, { clock, signal }, work) {
+  const database = new DatabaseSync(path6.join(folder, CLAIM_LOCK_FILE), { timeout: 0 });
+  try {
+    await whileBusy(() => database.exec("BEGIN IMMEDIATE"), { clock, signal, isBusy: (error) => HELD_CODES.has(error?.errcode) });
+    return await work();
+  } finally {
+    database.close();
+  }
+}
+
 // src/local/forwarder-record.mjs
 async function readForwarderRecords(folder) {
-  const records2 = await Promise.all((await jsonNamesIn(folder)).map((name) => recordIn(path6.join(folder, name))));
+  const records2 = await Promise.all((await jsonNamesIn(folder)).map((name) => recordIn(path7.join(folder, name))));
   return records2.filter((record) => record !== void 0);
 }
 async function isForwarderLive(folder, now) {
   return hasLiveForwarder(await readForwarderRecords(folder), now);
 }
-async function takeForwarderRecord(folder, record, now) {
-  const found = await readForwarderRecords(folder);
-  if (hasLiveForwarder(found, now)) throw new BoardRefusal("forwarder-running", `a forwarder already runs for this board; its record in ${folder} is live`);
-  for (const { holder } of found) await removeIfPresent(fileOf(folder, holder));
-  await writeInBoard(path6.dirname(folder), fileOf(folder, record.holder), serialiseForwarderRecord(record), () => now);
+async function takeForwarderRecord(folder, lease, { clock }) {
+  await underLock(folder, { clock }, async () => {
+    const found = await readForwarderRecords(folder);
+    if (hasLiveForwarder(found, clock.now())) throw runningRefusal(folder);
+    for (const { holder } of found) await removeIfPresent(fileOf(folder, holder));
+    await writeOwn(folder, lease, clock.now);
+  });
 }
-async function renewForwarderRecord(folder, record, now) {
-  await writeInBoard(path6.dirname(folder), fileOf(folder, record.holder), serialiseForwarderRecord(record), now);
+async function renewForwarderRecord(folder, lease, { clock, signal }) {
+  await underLock(folder, { clock, signal }, async () => {
+    const others = (await readForwarderRecords(folder)).filter(({ holder }) => holder !== lease.holder);
+    if (hasLiveForwarder(others, clock.now())) throw runningRefusal(folder);
+    await writeOwn(folder, lease, clock.now);
+  });
+}
+async function underLock(folder, options, work) {
+  await makeBoardFolder(path7.dirname(folder), folder);
+  return underClaimLock(folder, options, work);
 }
 async function releaseForwarderRecord(folder, holder) {
   await removeIfPresent(fileOf(folder, holder));
 }
+async function writeOwn(folder, { holder, length }, now) {
+  await writeInBoard(path7.dirname(folder), fileOf(folder, holder), serialiseForwarderRecord(forwarderRecord(holder, now(), length)), now);
+}
+function runningRefusal(folder) {
+  return new BoardRefusal("forwarder-running", `a forwarder already runs for this board; its record in ${folder} is live`);
+}
 function fileOf(folder, holder) {
-  return path6.join(folder, `${holder}.json`);
+  return path7.join(folder, `${holder}.json`);
 }
 async function recordIn(file) {
   const text2 = await textIfPresent(file);
@@ -3832,41 +3902,7 @@ function frozenRecord(last, runs) {
 
 // src/local/wake-records.mjs
 import { existsSync, statSync } from "node:fs";
-
-// src/busy.mjs
-var BUSY_RETRY_MS = 5;
-async function whileBusy(work, { clock, isBusy: isBusy2, signal, onBusy }) {
-  for (; ; ) {
-    try {
-      return await work();
-    } catch (error) {
-      if (!isBusy2(error)) throw error;
-      await onBusy?.(error);
-    }
-    await clock.sleep(BUSY_RETRY_MS, { signal });
-  }
-}
-
-// src/local/sqlite.mjs
-async function loadSqlite() {
-  const emitWarning = process.emitWarning;
-  process.emitWarning = (warning, ...rest) => {
-    if (isSqliteWarning(warning, rest[0])) return void 0;
-    return emitWarning.call(process, warning, ...rest);
-  };
-  try {
-    return await import("node:sqlite");
-  } finally {
-    process.emitWarning = emitWarning;
-  }
-}
-function isSqliteWarning(warning, typeOrOptions) {
-  const type = typeof typeOrOptions === "string" ? typeOrOptions : typeOrOptions?.type ?? warning?.name;
-  return type === "ExperimentalWarning" && String(warning?.message ?? warning).startsWith("SQLite");
-}
-
-// src/local/wake-records.mjs
-var { DatabaseSync } = await loadSqlite();
+var { DatabaseSync: DatabaseSync2 } = await loadSqlite();
 var PRAGMAS = "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;";
 var SCHEMA = "CREATE TABLE IF NOT EXISTS wake_record (only INTEGER PRIMARY KEY CHECK (only = 1), version INTEGER NOT NULL, record TEXT NOT NULL)";
 var BUSY_CODES = /* @__PURE__ */ new Set([5, 6]);
@@ -3908,7 +3944,7 @@ function connectionTo(file) {
   const held = connections.get(file);
   if (held !== void 0 && isTheFileAt(file, held.identity)) return held.database;
   forget(file);
-  const database = new DatabaseSync(file, { timeout: 0 });
+  const database = new DatabaseSync2(file, { timeout: 0 });
   try {
     database.exec(PRAGMAS);
     database.exec(SCHEMA);
@@ -3940,7 +3976,7 @@ function primaryCode(error) {
 
 // src/local/outbox.mjs
 import { link, opendir, readFile as readFile2, rm as rm2 } from "node:fs/promises";
-import path7 from "node:path";
+import path8 from "node:path";
 
 // src/forwarder/submission.mjs
 var POLL_MS = 20;
@@ -4062,7 +4098,7 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
   let existing;
   await placedFromTemporary(
     async () => {
-      const temporary = path7.join(outbox, temporaryNameFor(name, now()));
+      const temporary = path8.join(outbox, temporaryNameFor(name, now()));
       await writeSynced(temporary, text2);
       return temporary;
     },
@@ -4075,7 +4111,7 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
           `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`
         ));
       }
-      const target = path7.join(outbox, name);
+      const target = path8.join(outbox, name);
       let taken3 = false;
       try {
         await link(temporary, target);
@@ -4117,11 +4153,11 @@ function isRequest(entry) {
 
 // src/local/record-store.mjs
 import { existsSync as existsSync2 } from "node:fs";
-var { DatabaseSync: DatabaseSync2 } = await loadSqlite();
-var HELD_CODES = [5, 6, 261, 262, 517];
+var { DatabaseSync: DatabaseSync3 } = await loadSqlite();
+var HELD_CODES2 = [5, 6, 261, 262, 517];
 var HOT_JOURNAL_CODE = 776;
-var UNAVAILABLE_CODES = /* @__PURE__ */ new Set([...HELD_CODES, HOT_JOURNAL_CODE]);
-var WRITER_WAITS_FOR = new Set(HELD_CODES);
+var UNAVAILABLE_CODES = /* @__PURE__ */ new Set([...HELD_CODES2, HOT_JOURNAL_CODE]);
+var WRITER_WAITS_FOR = new Set(HELD_CODES2);
 var WRITER_PRAGMAS = `PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;`;
 var SCHEMA2 = `
   CREATE TABLE IF NOT EXISTS posts (
@@ -4206,7 +4242,7 @@ function openRecordForReading(file) {
   return readerOf(database);
 }
 function open2(file, { readOnly = false } = {}) {
-  return orUnavailable(() => new DatabaseSync2(file, { readOnly, timeout: 0 }));
+  return orUnavailable(() => new DatabaseSync3(file, { readOnly, timeout: 0 }));
 }
 function readerOf(database) {
   const statements = {
@@ -4490,7 +4526,7 @@ function requestsOf(folder, own, asked, timing, held) {
     forwarderLive: () => forwarderLive(folder, timing),
     write: async (name, request) => {
       const first = await writeIntoOutbox(own, { name, text: serialiseRequest(request) }, { now: timing.clock.now });
-      return { remove: () => removeInOwnFolder(own, path8.join(own.outbox, name)), existing: first === void 0 ? void 0 : postAsked(own.member, first) };
+      return { remove: () => removeInOwnFolder(own, path9.join(own.outbox, name)), existing: first === void 0 ? void 0 : postAsked(own.member, first) };
     }
   };
 }
@@ -4515,7 +4551,7 @@ async function tidyOutbox(folder, own, { clock, leases }) {
   const { names } = await readOutbox(own.outbox);
   if (names.length === 0) return;
   const decided2 = await pollRecord(folder, (record) => names.filter((name) => isDecided(record, { owner: own.member, name })));
-  for (const name of decided2 ?? []) await removeInOwnFolder(own, path8.join(own.outbox, name));
+  for (const name of decided2 ?? []) await removeInOwnFolder(own, path9.join(own.outbox, name));
 }
 async function forwarderLive(folder, { clock }) {
   return isForwarderLive(folder.forwarders, clock.now());
@@ -4641,29 +4677,36 @@ async function posts(folder, reader, from, timing) {
 // src/local/forwarding.mjs
 import { randomBytes as randomBytes3 } from "node:crypto";
 import { lstat } from "node:fs/promises";
-import path9 from "node:path";
+import path10 from "node:path";
 
 // src/forwarder/run.mjs
-async function runForwarding(door, { watch, emit: emit2, signal, timing }) {
+async function runForwarding(door, { watch, idle, emit: emit2, signal, timing }) {
   try {
     await door.take();
-    return await forwardWhileHeld(door, { watch, emit: emit2, signal, timing });
+    return await forwardWhileHeld(door, { watch, idle, emit: emit2, signal, timing });
   } finally {
     await door.close();
   }
 }
-async function forwardWhileHeld(door, { watch, emit: emit2, signal, timing }) {
+async function forwardWhileHeld(door, { watch, idle, emit: emit2, signal, timing }) {
   const renewal = renewalOf(door, timing);
   const said = { faults: [] };
+  const { clock } = timing;
+  let busyAt = clock.now();
   try {
-    await door.open();
+    await door.open(renewal.progressed);
     emit2({ forwarding: door.where });
     for (; ; ) {
-      const { faults, stoppedShort, ...line } = await door.pass(renewal.progressed);
+      const { faults, stoppedShort, quiet, ...line } = await door.pass(renewal.progressed);
       if (!stoppedShort) await renewal.progressed();
       sayFaultsWhereChanged(said, faults, emit2);
       if (watch === void 0) return line;
       if (didSomething(line)) emit2(line);
+      if (quiet !== true) busyAt = clock.now();
+      if (idle !== void 0 && clock.now() - busyAt >= idle) {
+        if (!await carriedOnAfterLastLook(door)) return { stopped: door.where };
+        busyAt = clock.now();
+      }
       if (!await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: !stoppedShort })) return { stopped: door.where };
     }
   } catch (error) {
@@ -4672,6 +4715,17 @@ async function forwardWhileHeld(door, { watch, emit: emit2, signal, timing }) {
   } finally {
     await door.release();
   }
+}
+async function carriedOnAfterLastLook(door) {
+  await door.release();
+  if (!await door.look()) return false;
+  try {
+    await door.take();
+  } catch (error) {
+    if (error instanceof BoardRefusal && error.code === "forwarder-running") return false;
+    throw error;
+  }
+  return true;
 }
 function sayFaultsWhereChanged(said, faults, emit2) {
   if (faults === void 0) return;
@@ -4714,65 +4768,87 @@ function didSomething({ pass }) {
 
 // src/local/forwarding.mjs
 var otherWorkFirst = () => new Promise((resolve2) => setImmediate(resolve2));
-async function runForwarder(root, { watch, emit: emit2, timing, signal, openRecord = openRecordForWriting }) {
+async function runForwarder(root, { watch, idle, emit: emit2, timing, signal, openRecord = openRecordForWriting }) {
   const folder = boardFolder(root);
-  const holder = randomBytes3(8).toString("hex");
+  const lease = { holder: randomBytes3(8).toString("hex"), length: timing.leases.forwarder };
   const { clock, leases } = timing;
   const run = { record: void 0, userIds: userIdCache(), clock };
-  const recordNow = () => forwarderRecord(holder, clock.now(), leases.forwarder);
   return runForwarding({
     where: root,
     take: async () => {
       await makeForwarderFolders(folder);
-      await takeForwarderRecord(folder.forwarders, recordNow(), clock.now());
+      await takeForwarderRecord(folder.forwarders, lease, { clock });
     },
-    open: async () => {
+    open: async (progressed) => {
       await clearStaleTemporaries([folder.root, folder.forwarders], clock.now(), leases.staleWrite);
-      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { clock, signal });
+      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { clock: renewingWhileItWaits(clock, progressed), signal, lease: lease.length });
     },
     pass: (progressed) => forwardOnce(folder, run, progressed),
-    renew: () => renewForwarderRecord(folder.forwarders, recordNow(), clock.now),
+    look: () => lookForRequests(folder, run),
+    renew: () => renewForwarderRecord(folder.forwarders, lease, { clock, signal }),
     outlives: () => false,
-    release: () => releaseForwarderRecord(folder.forwarders, holder),
+    release: () => releaseForwarderRecord(folder.forwarders, lease.holder),
     close: async () => run.record?.close()
-  }, { watch, emit: emit2, signal, timing });
+  }, { watch, idle, emit: emit2, signal, timing });
+}
+function renewingWhileItWaits(clock, progressed) {
+  return { ...clock, sleep: async (ms, options) => {
+    await clock.sleep(ms, options);
+    await progressed();
+  } };
 }
 async function makeForwarderFolders(folder) {
   for (const made of [folder.root, folder.members, folder.grants, folder.forwarders]) await makeBoardFolder(folder.root, made);
 }
-async function recordOnceAvailable(folder, watch, openRecord, { clock, signal }) {
+async function recordOnceAvailable(folder, watch, openRecord, { clock, signal, lease }) {
   for (; ; ) {
     try {
       return openRecord(folder.record, { clock, signal });
     } catch (error) {
       if (!(error instanceof RecordUnavailable)) throw error;
     }
-    await clock.sleep(Math.max(watch, 20), { signal });
+    await clock.sleep(Math.min(Math.max(watch, 20), leaseSlice(lease)), { signal });
   }
 }
 async function forwardOnce(folder, run, progressed) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
   const judged = await grantsAndUsers(folder, run.userIds);
   try {
-    await decideRequests(folder, run, judged, pass, progressed);
+    const taken3 = await decideRequests(folder, run, judged, pass, progressed);
+    return { pass, faults: judged.grants.faults, quiet: taken3 === 0 };
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
-    return { pass, faults: judged.grants.faults, stoppedShort: true };
+    return { pass, faults: judged.grants.faults };
   }
-  return { pass, faults: judged.grants.faults };
+}
+async function lookForRequests(folder, run) {
+  try {
+    run.record.available();
+    return (await takenFromEachMember(folder, run, await grantsAndUsers(folder, run.userIds), async () => {
+    })).length > 0;
+  } catch (error) {
+    if (!(error instanceof RecordUnavailable)) throw error;
+    return true;
+  }
 }
 async function decideRequests(folder, run, judged, pass, progressed) {
   const now = timeText(run.clock.now());
-  const entries = [];
   run.record.available();
+  const entries = await takenFromEachMember(folder, run, judged, progressed);
+  if (entries.length === 0) return 0;
+  const decisions = await run.record.decideAll(entries.map((entry) => (held) => decideRequest2({ record: held, grants: judged.grants, userIds: judged.userIds, entry, now })));
+  for (const { outcome: outcome2 } of decisions) if (Object.hasOwn(pass, outcome2)) pass[outcome2] += 1;
+  return entries.length;
+}
+async function takenFromEachMember(folder, run, judged, progressed) {
+  const now = timeText(run.clock.now());
+  const entries = [];
   for (const owner of requesters(judged.grants)) {
     await otherWorkFirst();
     entries.push(...await takenRequests(folder, run, { ...judged, owner, now }));
     await progressed();
   }
-  if (entries.length === 0) return;
-  const decisions = await run.record.decideAll(entries.map((entry) => (held) => decideRequest2({ record: held, grants: judged.grants, userIds: judged.userIds, entry, now })));
-  for (const { outcome: outcome2 } of decisions) if (Object.hasOwn(pass, outcome2)) pass[outcome2] += 1;
+  return entries;
 }
 async function takenRequests(folder, { record }, { grants, userIds, owner, now }) {
   const outbox = folder.outbox(owner);
@@ -4785,7 +4861,7 @@ async function takenRequests(folder, { record }, { grants, userIds, owner, now }
     if (isDecided(record, { owner, name })) continue;
     const take3 = whatToTake({ record, grants, userIds, entry: { owner, uid, name }, now });
     if (take3 === "nothing") continue;
-    const content = await takeMembersFile(path9.join(outbox, name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body: take3 === "text" });
+    const content = await takeMembersFile(path10.join(outbox, name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body: take3 === "text" });
     if (content !== void 0) taken3.push({ owner, uid, name, ...content });
   }
   return taken3;
@@ -10779,7 +10855,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path13 = url.pathname;
+  const path14 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -10799,7 +10875,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path13}${search}`;
+  return `${protocol}//${host}:${port}${path14}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -15647,10 +15723,10 @@ function connect(opts = {}) {
 import { mkdtemp, rm as rm3 } from "node:fs/promises";
 import { createConnection as createConnection2, createServer as createServer2 } from "node:net";
 import { tmpdir } from "node:os";
-import path10 from "node:path";
+import path11 from "node:path";
 async function keep(credential) {
-  const folder = await mkdtemp(path10.join(tmpdir(), "board-keeper-"));
-  const socket = path10.join(folder, "keeper.sock");
+  const folder = await mkdtemp(path11.join(tmpdir(), "board-keeper-"));
+  const socket = path11.join(folder, "keeper.sock");
   const server = createServer2({ allowHalfOpen: true }, (connection) => answerOn(connection, credential));
   try {
     await new Promise((resolve2, reject) => {
@@ -16922,14 +16998,15 @@ function forwardingLocally(folder, timing) {
   };
 }
 function forwardingOnNats(config, timing) {
-  return async ({ grants, readInput, ...options }) => {
+  return async ({ grants, idle, readInput, ...options }) => {
+    if (idle !== void 0) throw new BoardRefusal("bad-invocation", "a NATS board's forwarder runs under its installation's supervisor and does not end idle; --idle is for the local board's");
     if (grants === void 0) throw new BoardRefusal("bad-invocation", "a NATS board's forwarder names the folder of its grants tables with --grants");
     return runNatsForwarder(config, { ...options, grants, input: await readInput(), timing });
   };
 }
 var VIEW = "board.sqlite";
 var ADAPTERS2 = {
-  local: ({ folder }, { timing }) => ({ port: openLocalBoard(folder, timing), forward: forwardingLocally(folder, timing), where: folder, view: path11.join(path11.dirname(folder), VIEW), close: async () => {
+  local: ({ folder }, { timing }) => ({ port: openLocalBoard(folder, timing), forward: forwardingLocally(folder, timing), where: folder, view: path12.join(path12.dirname(folder), VIEW), close: async () => {
   } }),
   nats: (config, { env, timing }) => {
     const { port, close } = openNatsBoard(config, env, timing);
@@ -16974,7 +17051,7 @@ function processIo() {
     },
     readFile: (file) => readFile4(file, "utf8"),
     writeFile: async (file, text2) => {
-      await mkdir2(path12.dirname(file), { recursive: true });
+      await mkdir2(path13.dirname(file), { recursive: true });
       await writeFile(file, text2);
     },
     readStdin: async () => process.stdin.isTTY ? "" : text(process.stdin),
@@ -17149,11 +17226,11 @@ var PROMPT_SOURCES = {
 async function promptOf(harness, input, effects = {}) {
   return PROMPT_SOURCES[harness.prompt.by](harness.prompt, input, effects);
 }
-async function transcriptText(readFile5, path13) {
+async function transcriptText(readFile5, path14) {
   try {
-    return await readFile5(path13);
+    return await readFile5(path14);
   } catch (error) {
-    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path13)}, cannot be read: ${error.message}`);
+    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path14)}, cannot be read: ${error.message}`);
   }
 }
 function row({ handOver, prompt, session, run, armedByEvents, maxBytes, lineEndBytes, longestWait }) {

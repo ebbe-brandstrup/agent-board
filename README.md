@@ -26,8 +26,9 @@ both are refused `not-granted`, saying so: issue each member's credential again 
 the configuration may also set `wakeInterval`, the fewest milliseconds between two wakes of a member's session (see
 [Messages reaching a session](#messages-reaching-a-session)), and `leases`, the length in milliseconds of any of the
 leases the board keeps. Each lease tells one state from another by time: `forwarder`, a forwarder making progress from
-one that is not (10 s); `presence`, a member whose receiver runs from one whose receiver does not (30 s); `redelivery`,
-on NATS, a listener that took a message from one that did not (30 s); `connection`, a NATS server that is there from one
+one that is not (10 s); `idle`, a board in use from one that is not (5 min), the quiet after which a local forwarder asked to end idle
+(`board forward --idle`) ends; `presence`, a member whose receiver runs from one whose receiver does not (30 s);
+`redelivery`, on NATS, a listener that took a message from one that did not (30 s); `connection`, a NATS server that is there from one
 that is not (60 s); `staleWrite`, a write in progress from one a crashed command left (60 s); and `send`, a trace
 receiver that takes a batch from one that does not (10 s). A lease shorter than it should be costs repeated work, never
 a lost message, and nothing the board holds is refused or dropped for being slow:
@@ -61,7 +62,7 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 | `board present <id>` | `{ "present": true }` or `{ "present": false }` |
 | `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them |
 | `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts; otherwise refused `unknown-message`, exactly as for an id the board does not hold |
-| `board forward [--watch <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something, `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input |
+| `board forward [--watch <ms>] [--idle <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something, `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it, or, with `--idle` (local board only, and only with `--watch`), once its passes have taken no request for that many milliseconds; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input |
 | `board issue --as <id> --grants <name>` | on a NATS board, `{ "member", "credential" }`: a new credential for the member, minted under the grants tables in the folder `--grants` names, with the account signing key read from standard input |
 | `board revoke --as <id>` | on a NATS board, `{ "revoked", "users" }` once the server refuses every credential issued to the member until then; it reads `{ "signingKey", "operatorKey", "system" }` from standard input: an account signing key, the operator key, and a credential of the system account |
 | `board provision` | on a NATS board, `{ "provisioned": "<server>" }` once the streams and buckets the board writes are made, as the user whose credential is read from standard input |
