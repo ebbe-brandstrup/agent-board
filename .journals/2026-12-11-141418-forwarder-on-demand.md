@@ -127,3 +127,17 @@ the same process), and letting those commands start nothing (the hook marks read
 - Four integration cases in `local-record.integration.mjs` asserted the old rule: two forwarders both live after a
   pause, and a held record answering `queued`. They were replaced by cases on the new rule: the resumed forwarder
   ends, and a held record keeps the lease while the post waits.
+
+## 2026-12-11 — B1's reviews, fixed; F12 re-measured
+
+Two reviewers read B1. Every finding was fixed, with two exceptions. The plan's ticks were the orchestrator's own,
+not the builder's. F6's "a post waiting on a deferred decision" named a case today's code never produces, so the design
+was corrected (`01afe74`): a held record keeps the forwarder, and an acknowledgement nobody waits on does not.
+
+**F12, against the fixed claim:** `docker run node:24-slim`, the repository copied to the container's own file system,
+`node --test test/forwarder-record.test.mjs`: Linux 7.0.14-linuxkit, Node 24.24.0, 10 tests, 10 pass, 0 fail. These
+include eight claims at once leaving one holder and a SIGKILLed lock holder not blocking the next claim.
+
+A visible change came with the signal fix: a SIGTERM that reaches `board forward` while it waits for the claim lock at
+start now prints `{ "stopped" }` alone, where it was a `board-failed` refusal before. That matches the command's help,
+"{stopped} once SIGTERM … stops it".
