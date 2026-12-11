@@ -49,17 +49,30 @@ test("a renewal that finds another forwarder's record live is refused, writes no
 
 test('a renewal takes its time when it writes', async () => {
   const folder = await newFolder();
-  await renewForwarderRecord(folder, leaseOf('running'), { clock: clockAt(NOW) });
+  await takeForwarderRecord(folder, leaseOf('running'), { clock: clockAt(NOW) });
   await renewForwarderRecord(folder, leaseOf('running'), { clock: clockAt(NOW + 5000) });
   assert.deepEqual((await readForwarderRecords(folder)).map(({ until }) => until), [leaseUntil(NOW + 5000, LEASE_MS)]);
 });
 
 test("a renewal where the other forwarder's record has lapsed is written, and removes the lapsed one", async () => {
   const folder = await newFolder();
-  await takeForwarderRecord(folder, leaseOf('first'), { clock: clockAt(NOW) });
+  await takeForwarderRecord(folder, leaseOf('second'), { clock: clockAt(NOW) });
+  writeFileSync(path.join(folder, 'first.json'), serialiseForwarderRecord(forwarderRecord('first', NOW, LEASE_MS)));
   await renewForwarderRecord(folder, leaseOf('second'), { clock: clockAt(NOW + 3000) });
   assert.deepEqual(await holdersIn(folder), ['second']);
 });
+
+for (const { gone, folderOf } of [
+  { gone: 'the forwarders folder', folderOf: async () => newFolder() },
+  { gone: 'its own record', folderOf: async () => { const folder = await newFolder(); await makeBoardFolder(path.dirname(folder), folder); return folder; } },
+]) {
+  test(`a renewal where ${gone} is not there is refused no-board and makes nothing`, async () => {
+    const folder = await folderOf();
+    const before = await readdir(path.dirname(folder));
+    await assert.rejects(renewForwarderRecord(folder, leaseOf('running'), { clock: clockAt(NOW) }), (error) => error instanceof BoardRefusal && error.code === 'no-board');
+    assert.deepEqual([await readdir(path.dirname(folder)), await holdersIn(folder)], [before, []]);
+  });
+}
 
 test("a forwarder starts only while no other's record is live, and removes the expired ones it finds", async () => {
   const folder = await newFolder();
@@ -71,7 +84,7 @@ test("a forwarder starts only while no other's record is live, and removes the e
 
 test("a forwarder that stops removes its own record and no other's", async () => {
   const folder = await newFolder();
-  await renewForwarderRecord(folder, leaseOf('one'), { clock: clockAt(NOW) });
+  await takeForwarderRecord(folder, leaseOf('one'), { clock: clockAt(NOW) });
   writeFileSync(path.join(folder, 'two.json'), serialiseForwarderRecord(forwarderRecord('two', NOW, LEASE_MS)));
   await releaseForwarderRecord(folder, 'one');
   assert.deepEqual(await holdersIn(folder), ['two']);

@@ -42,8 +42,7 @@ test('a forwarder whose lease is live is left alone, and nothing is started unti
   await writeInBoard(root, path.join(root, 'forwarders', 'live.json'), serialiseForwarderRecord(forwarderRecord('live', clock.now(), LEASES.forwarder)), clock.now);
   assert.equal(await starter.ensure(), true);
   clock.advance(LEASES.forwarder);
-  // A forwarder started once the lease lapses, and waited for to its end, is one the first asking would have started before it.
-  assert.equal(await starter.ensure(), false);
+  assert.equal(await starter.ensure(), false, 'once the lease lapses a forwarder is started, and waited for until it ends without a lease, as the first asking would have done');
   assert.equal((await runs()).length, 1, 'one forwarder started, once the lease lapsed');
 });
 
@@ -92,15 +91,16 @@ test('a board folder its owner may not write in has no forwarder: the starter an
   }
 });
 
-test('a forwarder that neither takes the lease nor ends within one forwarder lease is given up on: the starter answers that none could be had', async ({ signal }) => {
+test('a forwarder that neither takes the lease nor ends within one forwarder lease is given up on and ended: the starter answers that none could be had', async ({ signal }) => {
   const { starter, runs, clock, scratch, behave } = await starterOn();
   const letGo = path.join(scratch, 'let-go');
   await behave({ waitFor: letGo });
   try {
     const asked = starter.ensure();
-    await eventually(signal, runs, (started) => started.length === 1, 'the forwarder has started');
+    const [{ pid }] = await eventually(signal, runs, (started) => started.length === 1, 'the forwarder has started');
     clock.advance(LEASES.forwarder);
     assert.equal(await settles(signal, asked, 'the starter answers once one forwarder lease has passed'), false);
+    await eventually(signal, () => isRunning(pid), (running) => !running, 'the forwarder given up on is ended, though nothing let it go');
   } finally {
     await writeFile(letGo, '');
     for (const { pid } of await runs()) await eventually(signal, () => isRunning(pid), (running) => !running, 'the forwarder given up on ends once it is let go');
@@ -128,4 +128,13 @@ test("a forwarder that loses the lease to another's does not replace the winner'
   assert.equal(await starter.ensure(), true);
   assert.equal(await readFile(path.join(root, FORWARDER_LOG), 'utf8'), 'the winner says this\n');
   assert.deepEqual((await readdir(root)).filter((name) => name.includes(FORWARDER_LOG)), [FORWARDER_LOG]);
+});
+
+test('a failure after the forwarder was started, such as its output file not being kept, is an error the starter gives, not an answer that none could be had', async () => {
+  const { starter, root, behave } = await starterOn();
+  await behave({ exit: 1 });
+  const inTheWay = path.join(root, FORWARDER_LOG);
+  await mkdir(inTheWay, { recursive: true });
+  await writeFile(path.join(inTheWay, 'a file'), '');
+  await assert.rejects(starter.ensure(), (error) => typeof error.syscall === 'string' && error.syscall === 'rename');
 });

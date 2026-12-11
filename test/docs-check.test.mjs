@@ -142,6 +142,11 @@ test('a launchd job whose command cannot be read whole is a finding that says wh
       finding: 'cannot read the command of a launchd job: a line of its array is not one <string>…</string>: <string>--idel</string> <!-- typo -->',
     },
     {
+      shape: 'two strings on one line',
+      lines: ['<key>ProgramArguments</key>', '<array>', node, board, forward, '<string>--idel</string><string>300000</string>', '</array>'],
+      finding: 'cannot read the command of a launchd job: a line of its array is not one <string>…</string>: <string>--idel</string><string>300000</string>',
+    },
+    {
       shape: 'a string split across lines',
       lines: ['<key>ProgramArguments</key>', '<array>', node, board, forward, '<string>--idel', '</string>', idle, '</array>'],
       finding: 'cannot read the command of a launchd job: a line of its array is not one <string>…</string>: <string>--idel',

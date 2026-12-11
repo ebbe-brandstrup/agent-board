@@ -24,8 +24,9 @@ export async function boardEntryBeside(running) {
  * starter's, and the processes started for one folder are the ones whose working folder it is.
  *
  * @param {{ entry: string, args: string[], env: Record<string, string | undefined>, cwd: string, output: string }} what
- * @returns {Promise<{ pid: number | undefined, ended: Promise<void> }>} the process's id, and a
- *   promise that resolves once it has ended or could not be started
+ * @returns {Promise<{ pid: number | undefined, ended: Promise<void>, end: () => void }>} the process's
+ *   id, a promise that resolves once it has ended or could not be started, and `end`, which kills it
+ *   with SIGKILL where it has not ended yet and does nothing where it has
  * @throws the file system's error where `output` cannot be made
  */
 export async function launchDetached({ entry, args, env, cwd, output }) {
@@ -37,7 +38,7 @@ export async function launchDetached({ entry, args, env, cwd, output }) {
       child.once('error', () => resolve());
     });
     child.unref();
-    return { pid: child.pid, ended };
+    return { pid: child.pid, ended, end: () => child.kill('SIGKILL') };
   } finally {
     await file.close();
   }

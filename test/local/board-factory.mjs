@@ -65,7 +65,12 @@ const NOT_AS_ROOT = "the local board's cases keep a board's commands from starti
  * or has a command start one.
  *
  * `close()` ends every process that runs in the board folder before it removes the folder, so none
- * is left running and none writes in it as it goes.
+ * is left running and none writes in it as it goes. A command still running then, such as a hook a
+ * stand-in session ran, may ask for a forwarder at any point, so `close()` first removes the board's
+ * configuration, which a forwarder started later reads and does not find, and closes the board
+ * folder and its `forwarders` folder to writes, so no command can start a forwarder and none started
+ * can take the lease; it ends the processes once a look finds none left, and only then opens the
+ * folders to remove them.
  *
  * `leases` sets the board's lengths of time (`leases` in the configuration), such as `{ forwarder: 300 }`;
  * absent, the board's defaults.
@@ -89,6 +94,11 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
   const letForwardersRun = async (allowed) => {
     await mkdir(forwardersFolder, { recursive: true, mode: 0o755 });
     await chmod(forwardersFolder, allowed ? 0o755 : 0o555);
+  };
+  /** Keeps a command from starting a forwarder, which needs a file of its output in the board folder, and one already started from taking the lease. */
+  const closeToNewForwarders = async () => {
+    await letForwardersRun(false);
+    await chmod(folder, 0o555);
   };
   await letForwardersRun(false);
   const board = {
@@ -157,10 +167,13 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
       for (const holder of holders) letGo(holder);
       holders.clear();
       try {
+        await rm(config, { force: true });
+        await closeToNewForwarders();
         await stopAll(forwarders);
         forwarders = [];
         await endBoardProcesses(folder);
       } finally {
+        await chmod(folder, 0o755);
         await letForwardersRun(true);
         await rm(home, { recursive: true, force: true });
       }

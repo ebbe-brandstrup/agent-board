@@ -1,6 +1,6 @@
 import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { makeBoardFolder, ownFoldersOf, writeInBoard } from '../src/local/board-folders.mjs';
@@ -110,6 +110,19 @@ test("a forwarder that finds another forwarder's record live at a renewal ends w
   await assert.rejects(runForwarder(root, { watch: WATCH_MS, emit: () => {}, timing, openRecord }), (error) => error.code === 'forwarder-running');
   assert.deepEqual(readdirSync(folder.forwarders).filter((name) => name.endsWith('.json')), ['successor.json']);
 });
+
+for (const { removed, remove } of [
+  { removed: 'board folder', remove: (folder) => rmSync(folder.root, { recursive: true, force: true }) },
+  { removed: 'own record', remove: (folder) => { for (const name of recordFilesIn(folder)) rmSync(path.join(folder.forwarders, name)); } },
+]) {
+  test(`a running forwarder whose ${removed} is removed ends at its next renewal, refused no-board, and makes nothing of the board again`, async () => {
+    const { root, folder, timing } = await boardOf({ clock: boundedClock(10 * LEASE_MS) });
+    const remainsOf = () => (existsSync(folder.forwarders) ? recordFilesIn(folder) : 'no forwarders folder');
+    const emit = (line) => { if (Object.hasOwn(line, 'forwarding')) remove(folder); };
+    await assert.rejects(runForwarder(root, { watch: WATCH_MS, emit, timing }), (error) => error.code === 'no-board');
+    assert.deepEqual([existsSync(root), remainsOf()], removed === 'board folder' ? [false, 'no forwarders folder'] : [true, []]);
+  });
+}
 
 test('a forwarder run with an idle length ends once it has taken no request for that long, its record let go', async () => {
   const { root, folder, timing } = await boardOf();

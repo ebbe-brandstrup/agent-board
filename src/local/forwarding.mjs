@@ -29,7 +29,9 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  * renewed as its passes progress (`runForwarding`), and emits `{ forwarding: <board folder> }`. Its
  * record is written only while holding the board's claim lock and only where no other forwarder's
  * is live (`takeForwarderRecord`, `renewForwarderRecord`), so a renewal that finds a successor's
- * record live ends the run with `forwarder-running`, its own record let go.
+ * record live ends the run with `forwarder-running`, its own record let go. A renewal makes no
+ * folder: one that finds its own record not there, as where the board folder was removed, ends the
+ * run with `no-board` rather than make the board again.
  * Each pass looks in the outbox of each member the grants define or a fault in them left out
  * (`requesters`), and no other folder, takes a request only from a regular file the outbox's owner
  * owns (`takeMembersFile`), passes over an outbox that holds more than `MAX_SERVED_OUTBOX_ENTRIES`

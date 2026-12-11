@@ -30,10 +30,13 @@ export const FORWARDER_LOG = 'forwarder.log';
  * where the running user neither owns the board folder nor is making it, since only the owner writes
  * a lease. It waits for the forwarder it started for at most one forwarder lease, the board's own
  * measure of a forwarder that is not making progress; one that has neither a live lease nor ended by
- * then is left to carry on. Where a start gave no live lease, or could not be made, as where the
- * output file or the board folder cannot be written or the `board` entry is not there, it is not
- * tried again for a slice of the forwarder's lease (`leaseSlice`), so a command that keeps asking
- * while a post waits spawns at most one forwarder in each.
+ * then is given up on and killed, so a command that keeps asking does not leave hung forwarders
+ * behind, one for each try. It is killed with SIGKILL rather than asked to stop with SIGTERM, which a
+ * forwarder whose process is stuck never acts on; one that took the lease in the moment before it
+ * was killed leaves a record that lapses after one lease. Where a start gave no live lease, or could
+ * not be made, as where the output file or the board folder cannot be written or the `board` entry
+ * is not there, it is not tried again for a slice of the forwarder's lease (`leaseSlice`), so a
+ * command that keeps asking while a post waits spawns at most one forwarder in each.
  *
  * The forwarder runs with the environment it is given, as the command's own. Its standard output and
  * error go to a file of their own until it is known whether it holds the lease: the winner's becomes
@@ -49,7 +52,8 @@ export const FORWARDER_LOG = 'forwarder.log';
  * @returns {{ ensure: () => Promise<boolean> }} `ensure` resolves to whether a forwarder's lease is
  *   live: at once where one is, otherwise once the forwarder it started holds one, has ended, or has
  *   had one forwarder lease to take one; and to false where none may be started or the start could
- *   not be made
+ *   not be made. It rejects with any other error, such as one reading the lease records or keeping
+ *   the forwarder's output file, rather than answer that none could be had.
  */
 export function forwarderStarter(root, { timing, running, env }) {
   const folder = boardFolder(root);
@@ -62,9 +66,10 @@ export function forwarderStarter(root, { timing, running, env }) {
 
   async function start() {
     const output = path.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
-    const args = ['forward', '--watch', String(STARTED_WATCH_MS), '--idle', String(leases.idle)];
-    const child = await launchDetached({ entry: await boardEntryBeside(running), args, env, cwd: root, output });
+    const child = await launchedWhereAllowed(output);
+    if (child === undefined) return false;
     const live = await leaseOnceTakenOrGivenUp(child);
+    if (live.length === 0) child.end();
     await keepOutputOfWinner(output, child, live);
     return live.length > 0;
   }
@@ -88,11 +93,14 @@ export function forwarderStarter(root, { timing, running, env }) {
     else await rename(output, path.join(root, FORWARDER_LOG));
   }
 
-  async function startWhereAllowed() {
+  /** The forwarder launched with its output in `output`; undefined where none may be started or the launch could not be made. */
+  async function launchedWhereAllowed(output) {
+    const args = ['forward', '--watch', String(STARTED_WATCH_MS), '--idle', String(leases.idle)];
     try {
-      return (await mayStartOn(root)) && (await start());
+      if (!(await mayStartOn(root))) return undefined;
+      return await launchDetached({ entry: await boardEntryBeside(running), args, env, cwd: root, output });
     } catch (error) {
-      if (isSystemError(error)) return false;
+      if (isSystemError(error)) return undefined;
       throw error;
     }
   }
@@ -100,7 +108,7 @@ export function forwarderStarter(root, { timing, running, env }) {
   async function attempt() {
     if ((await liveRecords()).length > 0) return true;
     if (isCoolingDown()) return false;
-    const started = await startWhereAllowed();
+    const started = await start();
     if (!started) failedAt = clock.now();
     return started;
   }
@@ -126,7 +134,7 @@ async function isOwnedByRunningUser(root) {
   }
 }
 
-/** An error the operating system gave a call on a file, a folder or a process, which says the start could not be made. */
+/** An error the operating system gave a call on a file, a folder or a process: made while starting the forwarder, it says the start could not be made. */
 function isSystemError(error) {
   return typeof error?.syscall === 'string';
 }

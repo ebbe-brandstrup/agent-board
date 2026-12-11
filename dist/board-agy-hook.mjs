@@ -3226,7 +3226,7 @@ function localFolder(folder, { isAbsolute, defaultFolder }) {
 import path15 from "node:path";
 
 // src/local/adapter.mjs
-import { stat as stat3 } from "node:fs/promises";
+import { stat as stat4 } from "node:fs/promises";
 import path12 from "node:path";
 
 // src/grants.mjs
@@ -3701,10 +3701,6 @@ async function makeBoardFolder(root, folder) {
   if (member !== void 0) throw new TypeError(`${folder} is inside the folders of ${member}, which are made only from ownFoldersOf`);
   await makeFolders(root, parts);
 }
-async function writeInBoard(root, file, text2, now) {
-  await makeBoardFolder(root, path6.dirname(file));
-  await writeAtomically(file, text2, now);
-}
 async function trustOf(root, member) {
   const grants = await readGrants(path6.join(root, "grants"));
   const user = userOf(grants, member);
@@ -3943,7 +3939,7 @@ function whatToTake({ record, grants, userIds, entry, now }) {
 }
 
 // src/local/forwarder-starter.mjs
-import { rename as rename2, stat as stat2 } from "node:fs/promises";
+import { rename as rename2, stat as stat3 } from "node:fs/promises";
 import { userInfo as userInfo3 } from "node:os";
 import path10 from "node:path";
 
@@ -3985,6 +3981,7 @@ function hasLiveForwarder(records2, now) {
 }
 
 // src/local/forwarder-record.mjs
+import { stat as stat2 } from "node:fs/promises";
 import path8 from "node:path";
 
 // src/local/claim-lock.mjs
@@ -4042,29 +4039,45 @@ async function readForwarderRecords(folder) {
   return records2.filter((record) => record !== void 0);
 }
 async function takeForwarderRecord(folder, lease, { clock, signal }) {
-  await underLock(folder, { clock, signal }, () => writeOwnWhereNoOtherIsLive(folder, lease, clock));
+  await makeBoardFolder(path8.dirname(folder), folder);
+  await underClaimLock(folder, { clock, signal }, async () => {
+    await removeLapsedWhereNoOtherIsLive(folder, lease, clock);
+    await writeAtomically(fileOf(folder, lease.holder), recordText(lease, clock), clock.now);
+  });
 }
 async function renewForwarderRecord(folder, lease, { clock, signal }) {
-  await underLock(folder, { clock, signal }, () => writeOwnWhereNoOtherIsLive(folder, lease, clock));
+  if (!await isThere(folder)) throw goneRefusal(folder);
+  await underClaimLock(folder, { clock, signal }, async () => {
+    await removeLapsedWhereNoOtherIsLive(folder, lease, clock);
+    if (!await isThere(fileOf(folder, lease.holder))) throw goneRefusal(folder);
+    await writeAtomically(fileOf(folder, lease.holder), recordText(lease, clock), clock.now);
+  });
 }
-async function writeOwnWhereNoOtherIsLive(folder, lease, clock) {
+async function removeLapsedWhereNoOtherIsLive(folder, lease, clock) {
   const others = (await readForwarderRecords(folder)).filter(({ holder }) => holder !== lease.holder);
   if (hasLiveForwarder(others, clock.now())) throw runningRefusal(folder);
   for (const { holder } of others) await removeIfPresent(fileOf(folder, holder));
-  await writeOwn(folder, lease, clock.now);
 }
-async function underLock(folder, options, work) {
-  await makeBoardFolder(path8.dirname(folder), folder);
-  return underClaimLock(folder, options, work);
+async function isThere(file) {
+  try {
+    await stat2(file);
+    return true;
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
 }
 async function releaseForwarderRecord(folder, holder) {
   await removeIfPresent(fileOf(folder, holder));
 }
-async function writeOwn(folder, { holder, length, pid }, now) {
-  await writeInBoard(path8.dirname(folder), fileOf(folder, holder), serialiseForwarderRecord(forwarderRecord(holder, now(), length, pid)), now);
+function recordText({ holder, length, pid }, clock) {
+  return serialiseForwarderRecord(forwarderRecord(holder, clock.now(), length, pid));
 }
 function runningRefusal(folder) {
   return new BoardRefusal("forwarder-running", `a forwarder already runs for this board; its record in ${folder} is live`);
+}
+function goneRefusal(folder) {
+  return new BoardRefusal("no-board", `this forwarder's record in ${folder} is not there, as where the board folder was removed, so it ends rather than make the board again`);
 }
 function fileOf(folder, holder) {
   return path8.join(folder, `${holder}.json`);
@@ -4097,7 +4110,7 @@ async function launchDetached({ entry, args, env, cwd, output }) {
       child.once("error", () => resolve2());
     });
     child.unref();
-    return { pid: child.pid, ended };
+    return { pid: child.pid, ended, end: () => child.kill("SIGKILL") };
   } finally {
     await file.close();
   }
@@ -4116,9 +4129,10 @@ function forwarderStarter(root, { timing, running, env }) {
   const isCoolingDown = () => failedAt !== void 0 && clock.now() - failedAt < retryAfter;
   async function start() {
     const output = path10.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
-    const args = ["forward", "--watch", String(STARTED_WATCH_MS), "--idle", String(leases.idle)];
-    const child = await launchDetached({ entry: await boardEntryBeside(running), args, env, cwd: root, output });
+    const child = await launchedWhereAllowed(output);
+    if (child === void 0) return false;
     const live = await leaseOnceTakenOrGivenUp(child);
+    if (live.length === 0) child.end();
     await keepOutputOfWinner(output, child, live);
     return live.length > 0;
   }
@@ -4140,18 +4154,20 @@ function forwarderStarter(root, { timing, running, env }) {
     if (lostToAnother) await removeIfPresent(output);
     else await rename2(output, path10.join(root, FORWARDER_LOG));
   }
-  async function startWhereAllowed() {
+  async function launchedWhereAllowed(output) {
+    const args = ["forward", "--watch", String(STARTED_WATCH_MS), "--idle", String(leases.idle)];
     try {
-      return await mayStartOn(root) && await start();
+      if (!await mayStartOn(root)) return void 0;
+      return await launchDetached({ entry: await boardEntryBeside(running), args, env, cwd: root, output });
     } catch (error) {
-      if (isSystemError(error)) return false;
+      if (isSystemError(error)) return void 0;
       throw error;
     }
   }
   async function attempt() {
     if ((await liveRecords()).length > 0) return true;
     if (isCoolingDown()) return false;
-    const started = await startWhereAllowed();
+    const started = await start();
     if (!started) failedAt = clock.now();
     return started;
   }
@@ -4167,7 +4183,7 @@ async function mayStartOn(root) {
 }
 async function isOwnedByRunningUser(root) {
   try {
-    return (await stat2(root)).uid === userInfo3().uid;
+    return (await stat3(root)).uid === userInfo3().uid;
   } catch (error) {
     if (error?.code === "ENOENT") return true;
     throw error;
@@ -5031,7 +5047,7 @@ async function membersStateText(folder, member, file) {
   return await stateFolderRefusal(folder, member) === void 0 ? text2 : void 0;
 }
 async function stateFolderRefusal(folder, member) {
-  const uid = (await stat3(folder.state(member))).uid;
+  const uid = (await stat4(folder.state(member))).uid;
   return membersFolderRefusal({ ...await trustOf(folder.root, member), member, uid, what: "the state folder" });
 }
 async function posts(folder, reader, from, reads) {
