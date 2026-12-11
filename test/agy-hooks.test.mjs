@@ -12,25 +12,38 @@ const critic = MemberId.parse('run/critic');
 const PLUGIN_ROOT = '/plugins/agent-board';
 const env = { BOARD_MEMBER: critic.toString(), PLUGIN_ROOT };
 const CONVERSATION = 'conversation-1';
-const eventOf = (name, fields = {}) => ({ conversationId: CONVERSATION, rootConversationId: CONVERSATION, transcriptPath: '/transcript', hookEventName: name, ...fields });
+const eventOf = (name, fields = {}) => ({ conversationId: CONVERSATION, rootConversationId: CONVERSATION, transcriptPath: '/transcript', artifactDirectoryPath: '/artifacts', hookEventName: name, ...fields });
+const typed = (count) => `${Array.from({ length: count }, (_, index) => JSON.stringify({ step_index: index, type: 'USER_INPUT', content: `prompt ${index}` })).join('\n')}\n`;
 const messageSaying = (text) => {
   const id = BoardId.fresh(systemClock);
   return { id, from: MemberId.parse('run/builder'), thread: id, text, verifiedBy: 'credential' };
 };
 
-/** What the hooks reach: a board whose answers and reads are the ones given, and a transcript file system with the files given. */
-function reaching({ present = false, refusal, files = {} } = {}) {
+/**
+ * What the hooks reach: a board whose answers and reads are the ones given, and a file system holding
+ * `files`, a transcript of one typed prompt by default, which a hook's writes change in place unless
+ * `unwritable` refuses them.
+ */
+function reaching({ present = false, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false } = {}) {
   const calls = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
   const port = {
     present: async (member) => { calls.push(['present', member.toString()]); fail(); return present; },
+    armedReceiver: async (member) => { calls.push(['armedReceiver', member.toString()]); fail(); return armed === undefined ? undefined : BoardId.parse(armed); },
     markRead: async (id, reader) => { calls.push(['markRead', id.toString(), reader.toString()]); fail(); return { recorded: true }; },
   };
   const io = {
     port: async () => { calls.push(['open']); return port; },
-    readFile: async (file) => files[file] ?? assert.fail(`no file ${file}`),
+    readFile: async (file) => {
+      if (files[file] !== undefined) return files[file];
+      throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' });
+    },
+    writeFile: async (file, text) => {
+      if (unwritable) throw Object.assign(new Error(`EACCES: ${file}`), { code: 'EACCES' });
+      files[file] = text;
+    },
   };
-  return { io, calls };
+  return { io, calls, files };
 }
 
 const run = (name, event, reaches, environment = env) => agyHook(name, { env: environment, input: JSON.stringify(event), io: reaches.io });
@@ -73,7 +86,7 @@ test('a hook whose event is not a JSON object with its conversation, or whose bo
       assert.deepEqual([stdout, stderr === ''], [nothing, false], `${name} ${input}`);
     }
   }
-  const broken = { port: async () => { throw new TypeError('a fault'); }, readFile: async () => '' };
+  const broken = { port: async () => { throw new TypeError('a fault'); }, readFile: async () => '', writeFile: async () => {} };
   assert.deepEqual(await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: broken }), { stdout: '{}', stderr: 'board-agy-hook stop: a fault\n' });
 });
 
@@ -85,13 +98,35 @@ test('Stop sends the agent back with the instruction naming the receiver command
   const reaches = reaching({ present: false });
   const { stdout, stderr } = await run('stop', EVENTS.stop, reaches);
   assert.deepEqual([JSON.parse(stdout), stderr], [{ decision: 'continue', reason: stopInstruction(COMMAND) }, '']);
-  assert.deepEqual(reaches.calls, [['open'], ['present', 'run/critic']]);
 });
 
-test('Stop answers {} where the member is present, and sends the agent back where it is not, though it was sent back this turn', async () => {
+test('Stop answers {} where the member is present', async () => {
   assert.equal((await run('stop', EVENTS.stop, reaching({ present: true }))).stdout, '{}');
-  const again = await run('stop', eventOf('Stop', { continuationActive: true, fullyIdle: false }), reaching({ present: false }));
-  assert.equal(JSON.parse(again.stdout).decision, 'continue');
+});
+
+const RECEIVER_A = BoardId.fresh(systemClock).toString();
+const RECEIVER_B = BoardId.fresh(systemClock).toString();
+const decisionOf = async (reaches) => (await run('stop', EVENTS.stop, reaches)).stdout;
+
+test('Stop sends the agent back once, and again only after a receiver of the member was armed or a prompt typed since', async () => {
+  const reaches = reaching({ armed: RECEIVER_A });
+  const sendBack = JSON.stringify({ decision: 'continue', reason: stopInstruction(COMMAND) });
+  assert.equal(await decisionOf(reaches), sendBack);
+  assert.equal(await decisionOf(reaches), '{}', 'nothing changed since the agent was sent back');
+  assert.equal(await decisionOf(reaching({ armed: RECEIVER_B, files: reaches.files })), sendBack, 'a receiver was armed since');
+  assert.equal(await decisionOf(reaching({ armed: RECEIVER_B, files: reaches.files })), '{}');
+  reaches.files['/transcript'] = typed(2);
+  assert.equal(await decisionOf(reaching({ armed: RECEIVER_B, files: reaches.files })), sendBack, 'a prompt was typed since');
+});
+
+test('Stop sends the agent back nowhere it cannot remember having done so: an unwritable record, or an event without its folder, answers {} and says why', async () => {
+  const unwritable = await run('stop', EVENTS.stop, reaching({ unwritable: true }));
+  assert.equal(unwritable.stdout, '{}');
+  assert.match(unwritable.stderr, /EACCES/);
+  const { artifactDirectoryPath, ...withoutFolder } = EVENTS.stop;
+  const homeless = await run('stop', withoutFolder, reaching());
+  assert.equal(homeless.stdout, '{}');
+  assert.match(homeless.stderr, /artifactDirectoryPath/);
 });
 
 test('Stop without the plugin\'s folder answers {} and says why, as it cannot name the receiver command', async () => {

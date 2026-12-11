@@ -2727,7 +2727,8 @@ function badInvocation(why) {
 // src/process-io.mjs
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { readFile as readFile4 } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile4, writeFile } from "node:fs/promises";
+import path12 from "node:path";
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 
@@ -10778,7 +10779,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path13 = url.pathname;
+  const path14 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -10798,7 +10799,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path13}${search}`;
+  return `${protocol}//${host}:${port}${path14}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -16971,7 +16972,11 @@ function processIo() {
       await opened?.close().catch(() => {
       });
     },
-    readFile: (path13) => readFile4(path13, "utf8"),
+    readFile: (file) => readFile4(file, "utf8"),
+    writeFile: async (file, text2) => {
+      await mkdir2(path12.dirname(file), { recursive: true });
+      await writeFile(file, text2);
+    },
     readStdin: async () => process.stdin.isTTY ? "" : text(process.stdin),
     emit,
     env: process.env,
@@ -17008,7 +17013,7 @@ async function runToItsEnd([command, ...args]) {
 }
 
 // src/recorder/command.mjs
-import path12 from "node:path";
+import path13 from "node:path";
 
 // src/recorder/otlp.mjs
 function otlpTarget(env) {
@@ -17302,7 +17307,7 @@ var RECORD3 = subcommand(
     if (file === void 0) throw new BoardRefusal("bad-invocation", "a NATS board has no folder to keep the view beside, so name its file with --view");
     const target = otlpTarget(io2.env ?? {});
     const send2 = target === void 0 ? void 0 : otlpSender(target, { clock: board.timing.clock, lease: board.timing.leases.send });
-    return recordBoard({ port: board.port, member: as, file: path12.resolve(file), where: board.where, send: send2, watch, emit: io2.emit, signal: io2.stopSignal?.(), clock: board.timing.clock });
+    return recordBoard({ port: board.port, member: as, file: path13.resolve(file), where: board.where, send: send2, watch, emit: io2.emit, signal: io2.stopSignal?.(), clock: board.timing.clock });
   }
 );
 

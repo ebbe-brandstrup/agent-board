@@ -3,14 +3,23 @@ import assert from 'node:assert/strict';
 import { receiverCommand, stopInstruction } from '../src/agy/receiver-command.mjs';
 import { stopDecision } from '../src/agy/stop.mjs';
 
-test('Stop starts a receiver exactly where the member is not present, whether the agent was already sent back in the turn or is idle', () => {
-  for (const continuationActive of [false, true]) {
-    for (const fullyIdle of [true, false]) {
-      const event = { continuationActive, fullyIdle };
-      assert.equal(stopDecision(event, false), 'start', JSON.stringify(event));
-      assert.equal(stopDecision(event, true), 'nothing', JSON.stringify(event));
-    }
-  }
+const at = (armed, prompts) => ({ armed, prompts });
+
+test('Stop sends the agent back nowhere the member is present', () => {
+  for (const last of [undefined, at('r1', 1), at('r2', 1)]) assert.equal(stopDecision({ present: true, now: at('r2', 1), last }), 'nothing', JSON.stringify(last));
+});
+
+test('Stop sends the agent back where the member is not present and the conversation never sent it back', () => {
+  assert.equal(stopDecision({ present: false, now: at(null, 1), last: undefined }), 'start');
+  assert.equal(stopDecision({ present: false, now: at('r1', 1), last: undefined }), 'start');
+});
+
+test('Stop sends the agent back again only once a receiver was armed or a prompt typed since it last did', () => {
+  assert.equal(stopDecision({ present: false, now: at('r1', 1), last: at('r1', 1) }), 'nothing');
+  assert.equal(stopDecision({ present: false, now: at(null, 1), last: at(null, 1) }), 'nothing');
+  assert.equal(stopDecision({ present: false, now: at('r2', 1), last: at('r1', 1) }), 'start');
+  assert.equal(stopDecision({ present: false, now: at('r1', 1), last: at(null, 1) }), 'start');
+  assert.equal(stopDecision({ present: false, now: at('r1', 2), last: at('r1', 1) }), 'start');
 });
 
 test('the receiver command is the plugin\'s own receiver, as the member, for the agy harness and the conversation, by an absolute path', () => {

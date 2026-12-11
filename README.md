@@ -276,7 +276,7 @@ the other commands. Copy the folder into a workspace's `.agents/plugins/agent-bo
 from, and start each agy session on the board with `BOARD_MEMBER` naming its member, one member per session, set for
 that session alone rather than in a profile every terminal reads. A session without it is not on the board, and the
 plugin does nothing in it. At each turn's end where the member is not present, the plugin sends the agent back to
-start its receiver, one exact command it names; the plugin approves that command and leaves every other command to
+start its receiver, one exact command it names, and asks again only once a receiver was armed or a prompt typed since; the plugin approves that command and leaves every other command to
 agy's own permissions, and a session that still asks for it can allow it in agy's settings. It acts in the session's
 own conversation and not in a subagent's. The agent is told how a frame reads by the plugin's rules, and uses
 `board show` to read a message cut short, so the `board` command must be on its path. The Antigravity desktop app has

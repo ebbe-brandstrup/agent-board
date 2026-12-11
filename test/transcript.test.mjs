@@ -4,7 +4,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { framed, framedIds } from '../src/receiver/frame.mjs';
-import { transcriptWindow } from '../src/receiver/transcript.mjs';
+import { transcriptWindow, typedPrompts } from '../src/receiver/transcript.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const critic = MemberId.parse('run/critic');
@@ -93,4 +93,14 @@ test('an event whose initialNumSteps is not a count of steps is refused as a bad
   for (const initialNumSteps of [undefined, '3', -1, 1.5, null]) {
     assert.throws(() => transcriptWindow({ initialNumSteps }, ''), (error) => error instanceof BoardRefusal && error.code === 'bad-invocation', String(initialNumSteps));
   }
+});
+
+test('typedPrompts counts the prompts a person typed, the steps of type USER_INPUT, and nothing agy injected', () => {
+  const lines = [
+    { step_index: 0, type: 'USER_INPUT', content: 'first' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', content: 'ok' },
+    { step_index: 2, type: 'SYSTEM_MESSAGE', content: 'a wake' },
+    { step_index: 3, type: 'USER_INPUT', content: 'second' },
+  ].map((step) => JSON.stringify(step)).join('\n');
+  assert.deepEqual([typedPrompts(''), typedPrompts(`${lines}\n`)], [0, 2]);
 });

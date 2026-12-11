@@ -27,10 +27,13 @@
  * session ends, in its first turn; with `STAND_IN_SUBAGENT=1` each hook it runs for the session it
  * runs for a subagent's conversation first, recording its answer as `subagent-<hook>`; with
  * `STAND_IN_DECLINE=1` it does not run the command a `Stop` answer names, as an agent that failed to;
+ * with `STAND_IN_RECEIVER_FAILS=1` it runs that command with a `BOARD_CONFIG` naming no file, so it ends before it arms;
  * with `STAND_IN_WAKE_JOINS_TURN=1`, once a `Stop` answer has sent the agent back, it holds the turn open
  * until a background command ends, so the wake joins that turn, as agy does with a wake that lands
  * before the turn's end. Whatever waits to be injected before a `Stop` is taken by a model call first,
- * and a turn sends the agent back at most `FORCED_CONTINUATIONS` times, as agy caps it.
+ * and a turn sends the agent back at most `FORCED_CONTINUATIONS` times, as agy caps it, or without end
+ * with `STAND_IN_NO_CAP=1`, as a harness that does not. Each conversation's events name a folder of
+ * its own beside the events file as `artifactDirectoryPath`.
  */
 import { appendFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -41,6 +44,7 @@ const { record, hook } = standIn(events);
 const CONVERSATION = process.env.STAND_IN_SESSION_ID ?? `stand-in-agy-${process.pid}`;
 const SUBAGENT = `${CONVERSATION}-subagent`;
 const TRANSCRIPT = `${events}.transcript.jsonl`;
+const artifactsOf = (conversationId) => `${events}.artifacts/${conversationId}`;
 const PLUGIN_HOOKS = JSON.parse(readFileSync(path.join(pluginRoot, 'hooks.json'), 'utf8'))['agent-board'];
 const AT = '2026-12-10T00:00:00Z';
 const NOTICE_HEAD = 'The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.';
@@ -62,7 +66,7 @@ const handlersOf = (name, tool) => (PLUGIN_HOOKS[name] ?? []).flatMap((entry) =>
 
 /** Runs the plugin's hooks for an event of a conversation; resolves to the answer of the first one that runs. */
 async function runHooks(name, fields, { conversationId = CONVERSATION, as = name } = {}) {
-  const input = JSON.stringify({ conversationId, rootConversationId: CONVERSATION, transcriptPath: TRANSCRIPT, hookEventName: name, ...fields });
+  const input = JSON.stringify({ conversationId, rootConversationId: CONVERSATION, transcriptPath: TRANSCRIPT, artifactDirectoryPath: artifactsOf(conversationId), hookEventName: name, ...fields });
   const answers = [];
   for (const { command } of handlersOf(name, fields.toolCall?.name)) {
     const { status, stdout, stderr } = await hook(command, input, { cwd: pluginRoot, env: { PLUGIN_ROOT: pluginRoot }, started: null }).ended;
@@ -96,7 +100,8 @@ function inject(step) {
 function startBackground(command, { receiver }) {
   tasks += 1;
   const task = tasks;
-  const started = hook(command, '', { started: receiver ? 'receiver-started' : 'background-started' });
+  const env = receiver && process.env.STAND_IN_RECEIVER_FAILS === '1' ? { BOARD_CONFIG: `${events}.no-such-config.json` } : {};
+  const started = hook(command, '', { env, started: receiver ? 'receiver-started' : 'background-started' });
   running.add(started);
   append('MODEL', 'GENERIC', { status: 'RUNNING', content: `Tool is running as a background task with task id: ${CONVERSATION}/task-${task}\nTask Description: ${command}` });
   started.ended.then((ended) => {
@@ -132,8 +137,8 @@ async function startTheReceiver(reason) {
   startBackground(command, { receiver: true });
 }
 
-/** The most times agy lets `Stop` hooks send the agent back in one turn (measured: the eleventh `Stop` of a turn ends it). */
-const FORCED_CONTINUATIONS = 10;
+/** The most times agy lets `Stop` hooks send the agent back in one turn (measured: the eleventh `Stop` of a turn ends it), or no most with `STAND_IN_NO_CAP=1`. */
+const FORCED_CONTINUATIONS = process.env.STAND_IN_NO_CAP === '1' ? Infinity : 10;
 
 /** Waits, where the session holds its turn open for a wake, until something waits to be injected. */
 async function wakeJoiningTheTurn(executionNum) {

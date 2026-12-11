@@ -2732,7 +2732,8 @@ function badInvocation(why) {
 // src/process-io.mjs
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { readFile as readFile4 } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile4, writeFile } from "node:fs/promises";
+import path12 from "node:path";
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 
@@ -10783,7 +10784,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path12 = url.pathname;
+  const path13 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -10803,7 +10804,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path12}${search}`;
+  return `${protocol}//${host}:${port}${path13}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -16976,7 +16977,11 @@ function processIo() {
       await opened?.close().catch(() => {
       });
     },
-    readFile: (path12) => readFile4(path12, "utf8"),
+    readFile: (file) => readFile4(file, "utf8"),
+    writeFile: async (file, text2) => {
+      await mkdir2(path12.dirname(file), { recursive: true });
+      await writeFile(file, text2);
+    },
     readStdin: async () => process.stdin.isTTY ? "" : text(process.stdin),
     emit,
     env: process.env,

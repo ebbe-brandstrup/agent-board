@@ -3,6 +3,7 @@ import { BoardRefusal } from '../refusal.mjs';
 import { jsonObjectOrUndefined } from '../receiver/json-object.mjs';
 import { harnessRow } from '../receiver/harness-rows.mjs';
 import { readFromPrompt } from '../receiver/read-door.mjs';
+import { typedPrompts } from '../receiver/transcript.mjs';
 import { receiverCommand, stopInstruction } from './receiver-command.mjs';
 import { stopDecision } from './stop.mjs';
 
@@ -33,7 +34,9 @@ const HOOKS = {
  * @param {Record<string, string | undefined>} input.env the session's environment: `BOARD_MEMBER`,
  *   and `PLUGIN_ROOT`, the plugin's folder, which agy sets for its hooks
  * @param {string} input.input the event, a JSON object on standard input
- * @param {{ port: () => Promise<object>, readFile: (path: string) => Promise<string> }} input.io the board's port, opened where a hook needs it, and the transcript's file
+ * @param {{ port: () => Promise<object>, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void> }} input.io
+ *   the board's port, opened where a hook needs it, and the files of the conversation: its transcript,
+ *   and the record `stop` keeps, whose folder `writeFile` makes where it is missing
  * @returns {Promise<{ stdout: string, stderr: string }>}
  * @throws {BoardRefusal} `bad-invocation` for a name that is no hook of the plugin
  */
@@ -64,11 +67,38 @@ async function markFramedMessagesRead({ input, member, io }) {
   return HOOKS['post-invocation'].nothing;
 }
 
+/**
+ * Sends the agent back to start a receiver as `stopDecision` says, remembering in the conversation's
+ * own folder, which agy gives its hooks for their state, what stood when it did. The record is
+ * written before the answer, so a send-back it could not record is never made.
+ */
 async function sendBackToStartReceiver({ event, member, pluginRoot, io }) {
-  const present = await (await io.port()).present(member);
-  if (stopDecision(event, present) === 'nothing') return HOOKS.stop.nothing;
+  const record = sendBackRecordOf(event);
+  const port = await io.port();
+  const present = await port.present(member);
+  const now = { armed: (await port.armedReceiver(member))?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
+  if (stopDecision({ present, now, last: await lastSendBack(io, record) }) === 'nothing') return HOOKS.stop.nothing;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
+  await io.writeFile(record, JSON.stringify(now));
   return JSON.stringify({ decision: 'continue', reason: stopInstruction(command) });
+}
+
+/** @throws {BoardRefusal} `bad-invocation` for an event without the conversation's own folder */
+function sendBackRecordOf({ artifactDirectoryPath }) {
+  if (typeof artifactDirectoryPath !== 'string' || artifactDirectoryPath === '') {
+    throw new BoardRefusal('bad-invocation', 'the event names no artifactDirectoryPath, the conversation\'s folder where the plugin remembers sending the agent back');
+  }
+  return `${artifactDirectoryPath}/scratch/agent-board-send-back.json`;
+}
+
+/** @returns {Promise<{ armed: string | null, prompts: number } | undefined>} undefined where the conversation never sent the agent back */
+async function lastSendBack(io, record) {
+  try {
+    return JSON.parse(await io.readFile(record));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined;
+    throw error;
+  }
 }
 
 async function allowTheReceiverCommand({ event, member, pluginRoot }) {

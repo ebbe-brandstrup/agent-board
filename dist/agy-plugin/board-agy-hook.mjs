@@ -2778,11 +2778,15 @@ function requireSessionId(value) {
 
 // src/receiver/transcript.mjs
 var MODEL_RESPONSE = "PLANNER_RESPONSE";
+var TYPED_PROMPT = "USER_INPUT";
 function transcriptWindow({ initialNumSteps }, transcript) {
   requireStepCount(initialNumSteps);
   const steps = stepsOf(transcript);
   const previousResponse = steps.findLastIndex(({ index, type }) => type === MODEL_RESPONSE && index < initialNumSteps);
   return steps.slice(previousResponse + 1).map(({ content }) => content).join("\n");
+}
+function typedPrompts(transcript) {
+  return stepsOf(transcript).filter(({ type }) => type === TYPED_PROMPT).length;
 }
 function requireStepCount(count) {
   if (!Number.isSafeInteger(count) || count < 0) throw new BoardRefusal("bad-invocation", `the event's initialNumSteps is a whole number of steps, and this one is ${JSON.stringify(count)}`);
@@ -2869,11 +2873,11 @@ var PROMPT_SOURCES = {
 async function promptOf(harness, input, effects = {}) {
   return PROMPT_SOURCES[harness.prompt.by](harness.prompt, input, effects);
 }
-async function transcriptText(readFile5, path13) {
+async function transcriptText(readFile5, path14) {
   try {
-    return await readFile5(path13);
+    return await readFile5(path14);
   } catch (error) {
-    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path13)}, cannot be read: ${error.message}`);
+    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path14)}, cannot be read: ${error.message}`);
   }
 }
 function row({ handOver, prompt, session, run, armedByEvents, maxBytes, lineEndBytes, longestWait }) {
@@ -2938,8 +2942,10 @@ function shellWord(word) {
 }
 
 // src/agy/stop.mjs
-function stopDecision(event, present3) {
-  return present3 ? "nothing" : "start";
+function stopDecision({ present: present3, now, last }) {
+  if (present3) return "nothing";
+  if (last === void 0) return "start";
+  return now.armed !== last.armed || now.prompts > last.prompts ? "start" : "nothing";
 }
 
 // src/agy/hooks.mjs
@@ -2974,10 +2980,28 @@ async function markFramedMessagesRead({ input, member, io: io2 }) {
   return HOOKS["post-invocation"].nothing;
 }
 async function sendBackToStartReceiver({ event, member, pluginRoot, io: io2 }) {
-  const present3 = await (await io2.port()).present(member);
-  if (stopDecision(event, present3) === "nothing") return HOOKS.stop.nothing;
+  const record = sendBackRecordOf(event);
+  const port = await io2.port();
+  const present3 = await port.present(member);
+  const now = { armed: (await port.armedReceiver(member))?.toString() ?? null, prompts: typedPrompts(await io2.readFile(event.transcriptPath)) };
+  if (stopDecision({ present: present3, now, last: await lastSendBack(io2, record) }) === "nothing") return HOOKS.stop.nothing;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
+  await io2.writeFile(record, JSON.stringify(now));
   return JSON.stringify({ decision: "continue", reason: stopInstruction(command) });
+}
+function sendBackRecordOf({ artifactDirectoryPath }) {
+  if (typeof artifactDirectoryPath !== "string" || artifactDirectoryPath === "") {
+    throw new BoardRefusal("bad-invocation", "the event names no artifactDirectoryPath, the conversation's folder where the plugin remembers sending the agent back");
+  }
+  return `${artifactDirectoryPath}/scratch/agent-board-send-back.json`;
+}
+async function lastSendBack(io2, record) {
+  try {
+    return JSON.parse(await io2.readFile(record));
+  } catch (error) {
+    if (error?.code === "ENOENT") return void 0;
+    throw error;
+  }
 }
 async function allowTheReceiverCommand({ event, member, pluginRoot }) {
   const { toolCall } = event;
@@ -2993,9 +3017,9 @@ function requirePluginRoot(pluginRoot) {
 // src/agy/commands.mjs
 var AGY_HOOK = subcommand(
   "<name>",
-  "Answers the agy plugin's hook <name>, `post-invocation`, `stop` or `pre-tool-use`, for the event on standard input, as the member BOARD_MEMBER names: `post-invocation` marks read each message framed in the steps the model call newly showed, `stop` sends the agent back to start a receiver where the member is not present and it was not already sent back this turn, and `pre-tool-use` allows the receiver command `stop` asks for. It prints only the event's result shape: `{}` where it has nothing to say, and for `pre-tool-use` nothing at all.",
+  "Answers the agy plugin's hook <name>, `post-invocation`, `stop` or `pre-tool-use`, for the event on standard input, as the member BOARD_MEMBER names: `post-invocation` marks read each message framed in the steps the model call newly showed, `stop` sends the agent back to start a receiver where the member is not present and a receiver was armed or a prompt typed since it last did, and `pre-tool-use` allows the receiver command `stop` asks for. It prints only the event's result shape: `{}` where it has nothing to say, and for `pre-tool-use` nothing at all.",
   async ({ name }, io2) => {
-    const { stdout, stderr } = await agyHook(name, { env: io2.env, input: await io2.readStdin(), io: { port: io2.port, readFile: io2.readFile } });
+    const { stdout, stderr } = await agyHook(name, { env: io2.env, input: await io2.readStdin(), io: { port: io2.port, readFile: io2.readFile, writeFile: io2.writeFile } });
     return new Answer({}, { stdout, ...stderr === "" ? {} : { stderr } });
   }
 );
@@ -3003,7 +3027,8 @@ var AGY_HOOK = subcommand(
 // src/process-io.mjs
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { readFile as readFile4 } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile4, writeFile } from "node:fs/promises";
+import path13 from "node:path";
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 
@@ -11012,7 +11037,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path13 = url.pathname;
+  const path14 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -11032,7 +11057,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path13}${search}`;
+  return `${protocol}//${host}:${port}${path14}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -17205,7 +17230,11 @@ function processIo() {
       await opened?.close().catch(() => {
       });
     },
-    readFile: (path13) => readFile4(path13, "utf8"),
+    readFile: (file) => readFile4(file, "utf8"),
+    writeFile: async (file, text2) => {
+      await mkdir2(path13.dirname(file), { recursive: true });
+      await writeFile(file, text2);
+    },
     readStdin: async () => process.stdin.isTTY ? "" : text(process.stdin),
     emit,
     env: process.env,

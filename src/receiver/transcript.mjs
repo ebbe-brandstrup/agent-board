@@ -2,6 +2,7 @@ import { BoardRefusal } from '../refusal.mjs';
 import { jsonObjectOrUndefined } from './json-object.mjs';
 
 const MODEL_RESPONSE = 'PLANNER_RESPONSE';
+const TYPED_PROMPT = 'USER_INPUT';
 
 /**
  * The text a model call newly showed the model, read from the conversation's transcript, which holds
@@ -27,6 +28,16 @@ export function transcriptWindow({ initialNumSteps }, transcript) {
   const steps = stepsOf(transcript);
   const previousResponse = steps.findLastIndex(({ index, type }) => type === MODEL_RESPONSE && index < initialNumSteps);
   return steps.slice(previousResponse + 1).map(({ content }) => content).join('\n');
+}
+
+/**
+ * @param {string} transcript the transcript file's text
+ * @returns {number} how many prompts a person typed into the conversation, the steps of type
+ *   `USER_INPUT`; nothing agy injects, a background command's output or a hook's message, counts
+ * @throws {BoardRefusal} `bad-invocation` for a line of the transcript that is not a step
+ */
+export function typedPrompts(transcript) {
+  return stepsOf(transcript).filter(({ type }) => type === TYPED_PROMPT).length;
 }
 
 function requireStepCount(count) {

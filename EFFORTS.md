@@ -22,8 +22,8 @@ It learned that a stand-in built from measured behaviours is only as good as the
 behaviour agy showed alone was modelled faithfully, and the design still went through three rules for when to start a
 receiver: one deaf beside other background work, one that would loop two sessions of a member, and one deaf when a
 wake joined the turn the agent was sent back in, which only a real agy session showed. Each was fixed by removing a
-case rather than adding one, ending at presence alone, with agy's own cap on send-backs bounding what the removed guard
-had guarded. A hook answer agy's documents call neutral, `{}`, turned out to deny the command, which only a probe
+case rather than adding one, ending at presence with a progress gate: the agent is asked again only once a receiver was
+armed or a prompt typed since, so no limit of agy's own bounds what it costs. A hook answer agy's documents call neutral, `{}`, turned out to deny the command, which only a probe
 found.
 
 [design](specs/done/2026-12-10-163946-agy-harness-design.md) · [plan](specs/done/2026-12-10-163946-agy-harness-plan.md) · [journal](.journals/2026-12-10-163946-agy-harness.md)
