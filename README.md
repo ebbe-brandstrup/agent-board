@@ -26,8 +26,8 @@ both are refused `not-granted`, saying so: issue each member's credential again 
 the configuration may also set `wakeInterval`, the fewest milliseconds between two wakes of a member's session (see
 [Messages reaching a session](#messages-reaching-a-session)), and `leases`, the length in milliseconds of any of the
 leases the board keeps. Each lease tells one state from another by time: `forwarder`, a forwarder making progress from
-one that is not (10 s); `idle`, a board in use from one that is not (5 min), the quiet after which a local forwarder asked to end idle
-(`board forward --idle`) ends; `presence`, a member whose receiver runs from one whose receiver does not (30 s);
+one that is not (10 s); `idle`, a board in use from one that is not (5 min), the idle length the board gives a local forwarder it starts, where
+`board forward --idle <ms>` sets one for a forwarder run by hand; `presence`, a member whose receiver runs from one whose receiver does not (30 s);
 `redelivery`, on NATS, a listener that took a message from one that did not (30 s); `connection`, a NATS server that is there from one
 that is not (60 s); `staleWrite`, a write in progress from one a crashed command left (60 s); and `send`, a trace
 receiver that takes a batch from one that does not (10 s). A lease shorter than it should be costs repeated work, never

@@ -2802,7 +2802,7 @@ function isJsonObject(value) {
 var DEFAULT_LEASES = Object.freeze({
   /** A forwarder's record: a forwarder that is making progress from one that is not. */
   forwarder: 1e4,
-  /** A board in use from one that is not: how long a forwarder asked to end idle waits for a request to take. */
+  /** A board in use from one that is not: the idle length the board gives a forwarder it starts; `board forward --idle` sets one for a run by hand. */
   idle: 3e5,
   /** A member's heartbeat: a member whose receiver runs from one whose receiver does not. */
   presence: 3e4,
@@ -3738,6 +3738,7 @@ async function whileBusy(work, { clock, isBusy: isBusy2, signal, onBusy }) {
 }
 
 // src/local/sqlite.mjs
+var HELD_CODES = Object.freeze([5, 6, 261, 262, 517]);
 async function loadSqlite() {
   const emitWarning = process.emitWarning;
   process.emitWarning = (warning, ...rest) => {
@@ -3758,11 +3759,10 @@ function isSqliteWarning(warning, typeOrOptions) {
 // src/local/claim-lock.mjs
 var { DatabaseSync } = await loadSqlite();
 var CLAIM_LOCK_FILE = "claim.lock";
-var HELD_CODES = /* @__PURE__ */ new Set([5, 6, 261, 262, 517]);
 async function underClaimLock(folder, { clock, signal }, work) {
   const database = new DatabaseSync(path6.join(folder, CLAIM_LOCK_FILE), { timeout: 0 });
   try {
-    await whileBusy(() => database.exec("BEGIN IMMEDIATE"), { clock, signal, isBusy: (error) => HELD_CODES.has(error?.errcode) });
+    await whileBusy(() => database.exec("BEGIN IMMEDIATE"), { clock, signal, isBusy: (error) => HELD_CODES.includes(error?.errcode) });
     return await work();
   } finally {
     database.close();
@@ -3777,20 +3777,17 @@ async function readForwarderRecords(folder) {
 async function isForwarderLive(folder, now) {
   return hasLiveForwarder(await readForwarderRecords(folder), now);
 }
-async function takeForwarderRecord(folder, lease, { clock }) {
-  await underLock(folder, { clock }, async () => {
-    const found = await readForwarderRecords(folder);
-    if (hasLiveForwarder(found, clock.now())) throw runningRefusal(folder);
-    for (const { holder } of found) await removeIfPresent(fileOf(folder, holder));
-    await writeOwn(folder, lease, clock.now);
-  });
+async function takeForwarderRecord(folder, lease, { clock, signal }) {
+  await underLock(folder, { clock, signal }, () => writeOwnWhereNoOtherIsLive(folder, lease, clock));
 }
 async function renewForwarderRecord(folder, lease, { clock, signal }) {
-  await underLock(folder, { clock, signal }, async () => {
-    const others = (await readForwarderRecords(folder)).filter(({ holder }) => holder !== lease.holder);
-    if (hasLiveForwarder(others, clock.now())) throw runningRefusal(folder);
-    await writeOwn(folder, lease, clock.now);
-  });
+  await underLock(folder, { clock, signal }, () => writeOwnWhereNoOtherIsLive(folder, lease, clock));
+}
+async function writeOwnWhereNoOtherIsLive(folder, lease, clock) {
+  const others = (await readForwarderRecords(folder)).filter(({ holder }) => holder !== lease.holder);
+  if (hasLiveForwarder(others, clock.now())) throw runningRefusal(folder);
+  for (const { holder } of others) await removeIfPresent(fileOf(folder, holder));
+  await writeOwn(folder, lease, clock.now);
 }
 async function underLock(folder, options, work) {
   await makeBoardFolder(path7.dirname(folder), folder);
@@ -4154,10 +4151,9 @@ function isRequest(entry) {
 // src/local/record-store.mjs
 import { existsSync as existsSync2 } from "node:fs";
 var { DatabaseSync: DatabaseSync3 } = await loadSqlite();
-var HELD_CODES2 = [5, 6, 261, 262, 517];
 var HOT_JOURNAL_CODE = 776;
-var UNAVAILABLE_CODES = /* @__PURE__ */ new Set([...HELD_CODES2, HOT_JOURNAL_CODE]);
-var WRITER_WAITS_FOR = new Set(HELD_CODES2);
+var UNAVAILABLE_CODES = /* @__PURE__ */ new Set([...HELD_CODES, HOT_JOURNAL_CODE]);
+var WRITER_WAITS_FOR = new Set(HELD_CODES);
 var WRITER_PRAGMAS = `PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;`;
 var SCHEMA2 = `
   CREATE TABLE IF NOT EXISTS posts (
@@ -4684,6 +4680,9 @@ async function runForwarding(door, { watch, idle, emit: emit2, signal, timing })
   try {
     await door.take();
     return await forwardWhileHeld(door, { watch, idle, emit: emit2, signal, timing });
+  } catch (error) {
+    if (signal?.aborted && error?.name === "AbortError") return { stopped: door.where };
+    throw error;
   } finally {
     await door.close();
   }
@@ -4709,9 +4708,6 @@ async function forwardWhileHeld(door, { watch, idle, emit: emit2, signal, timing
       }
       if (!await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: !stoppedShort })) return { stopped: door.where };
     }
-  } catch (error) {
-    if (signal?.aborted && error?.name === "AbortError") return { stopped: door.where };
-    throw error;
   } finally {
     await door.release();
   }
@@ -4777,7 +4773,7 @@ async function runForwarder(root, { watch, idle, emit: emit2, timing, signal, op
     where: root,
     take: async () => {
       await makeForwarderFolders(folder);
-      await takeForwarderRecord(folder.forwarders, lease, { clock });
+      await takeForwarderRecord(folder.forwarders, lease, { clock, signal });
     },
     open: async (progressed) => {
       await clearStaleTemporaries([folder.root, folder.forwarders], clock.now(), leases.staleWrite);
@@ -4824,7 +4820,8 @@ async function forwardOnce(folder, run, progressed) {
 async function lookForRequests(folder, run) {
   try {
     run.record.available();
-    return (await takenFromEachMember(folder, run, await grantsAndUsers(folder, run.userIds), async () => {
+    const judged = { ...await grantsAndUsers(folder, run.userIds), now: timeText(run.clock.now()) };
+    return (await requestsInEachOutbox(folder, run, judged, async () => {
     })).length > 0;
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
@@ -4834,18 +4831,17 @@ async function lookForRequests(folder, run) {
 async function decideRequests(folder, run, judged, pass, progressed) {
   const now = timeText(run.clock.now());
   run.record.available();
-  const entries = await takenFromEachMember(folder, run, judged, progressed);
+  const entries = await requestsInEachOutbox(folder, run, { ...judged, now }, progressed);
   if (entries.length === 0) return 0;
   const decisions = await run.record.decideAll(entries.map((entry) => (held) => decideRequest2({ record: held, grants: judged.grants, userIds: judged.userIds, entry, now })));
   for (const { outcome: outcome2 } of decisions) if (Object.hasOwn(pass, outcome2)) pass[outcome2] += 1;
   return entries.length;
 }
-async function takenFromEachMember(folder, run, judged, progressed) {
-  const now = timeText(run.clock.now());
+async function requestsInEachOutbox(folder, run, judged, progressed) {
   const entries = [];
   for (const owner of requesters(judged.grants)) {
     await otherWorkFirst();
-    entries.push(...await takenRequests(folder, run, { ...judged, owner, now }));
+    entries.push(...await takenRequests(folder, run, { ...judged, owner }));
     await progressed();
   }
   return entries;

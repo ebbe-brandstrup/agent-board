@@ -32,7 +32,7 @@ import { leaseSlice } from './liveness.mjs';
  * The store is a door:
  * - `where`: the board folder or server, named in the first and last lines.
  * - `take()`: makes what the store needs and takes the record, refusing while another forwarder's
- *   is live. `open(progressed)`: readies the store for passes, before the first line, and calls
+ *   is live, and waiting where the store makes it wait, until `signal` aborts. `open(progressed)`: readies the store for passes, before the first line, and calls
  *   `progressed()` while it waits on something another connection holds.
  * - `pass(progressed)`: one pass, calling `progressed()` after each step of work that shows it is
  *   not hung, and resolving to `{ pass: { recorded, acknowledged, refused }, faults?, stoppedShort?,
@@ -56,12 +56,15 @@ import { leaseSlice } from './liveness.mjs';
  * @returns {Promise<{ pass: object } | { stopped: string }>} without `watch`, what the one pass did;
  *   with it, `{ stopped: <where> }` once `signal` aborts
  * @throws the refusal `take()` throws; and a renewal's failure the forwarder does not outlive. The
- *   abort of `signal` ending a wait inside `open()` or a pass is a stop, not a failure.
+ *   abort of `signal` ending a wait inside `take()`, `open()` or a pass is a stop, not a failure.
  */
 export async function runForwarding(door, { watch, idle, emit, signal, timing }) {
   try {
     await door.take();
     return await forwardWhileHeld(door, { watch, idle, emit, signal, timing });
+  } catch (error) {
+    if (signal?.aborted && error?.name === 'AbortError') return { stopped: door.where };
+    throw error;
   } finally {
     await door.close();
   }
@@ -88,9 +91,6 @@ async function forwardWhileHeld(door, { watch, idle, emit, signal, timing }) {
       }
       if (!(await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: !stoppedShort }))) return { stopped: door.where };
     }
-  } catch (error) {
-    if (signal?.aborted && error?.name === 'AbortError') return { stopped: door.where };
-    throw error;
   } finally {
     await door.release();
   }

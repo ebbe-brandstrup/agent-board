@@ -1,14 +1,11 @@
 import path from 'node:path';
 import { whileBusy } from '../busy.mjs';
-import { loadSqlite } from './sqlite.mjs';
+import { HELD_CODES, loadSqlite } from './sqlite.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 
 /** The file in the board's forwarders folder whose write lock is the claim lock. It holds no data. */
 export const CLAIM_LOCK_FILE = 'claim.lock';
-
-/** SQLite's extended result codes for a file another connection holds. */
-const HELD_CODES = new Set([5, 6, 261, 262, 517]);
 
 /**
  * Runs `work` while holding the board's claim lock, the right to write forwarders' lease records.
@@ -31,7 +28,7 @@ const HELD_CODES = new Set([5, 6, 261, 262, 517]);
 export async function underClaimLock(folder, { clock, signal }, work) {
   const database = new DatabaseSync(path.join(folder, CLAIM_LOCK_FILE), { timeout: 0 });
   try {
-    await whileBusy(() => database.exec('BEGIN IMMEDIATE'), { clock, signal, isBusy: (error) => HELD_CODES.has(error?.errcode) });
+    await whileBusy(() => database.exec('BEGIN IMMEDIATE'), { clock, signal, isBusy: (error) => HELD_CODES.includes(error?.errcode) });
     return await work();
   } finally {
     database.close();

@@ -31,39 +31,42 @@ export async function isForwarderLive(folder, now) {
 
 /**
  * Starts a forwarder's hold on the board: refuses while another forwarder's record is live, removes
- * the expired records it finds, and writes the forwarder's own, all while holding the claim lock, so
+ * the lapsed records it finds, and writes the forwarder's own, all while holding the claim lock, so
  * of forwarders that start at once one holds the board and the others are refused.
  *
  * @param {string} folder the board's forwarders folder
  * @param {ForwarderLease} lease the starting forwarder's
- * @param {{ clock: import('../system-clock.mjs').Clock }} options
- * @throws {BoardRefusal} `forwarder-running` while another forwarder's record is live
+ * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock
+ *   the wait for the claim lock runs on, and the signal that ends it
+ * @throws {BoardRefusal} `forwarder-running` while another forwarder's record is live, and nothing
+ *   is written; an `AbortError` once `signal` aborts while the claim lock is waited for
  */
-export async function takeForwarderRecord(folder, lease, { clock }) {
-  await underLock(folder, { clock }, async () => {
-    const found = await readForwarderRecords(folder);
-    if (hasLiveForwarder(found, clock.now())) throw runningRefusal(folder);
-    for (const { holder } of found) await removeIfPresent(fileOf(folder, holder));
-    await writeOwn(folder, lease, clock.now);
-  });
+export async function takeForwarderRecord(folder, lease, { clock, signal }) {
+  await underLock(folder, { clock, signal }, () => writeOwnWhereNoOtherIsLive(folder, lease, clock));
 }
 
 /**
  * Writes a running forwarder's own record again, which renews it, while holding the claim lock and
- * where no other forwarder's record is live.
+ * where no other forwarder's record is live, removing the lapsed records it finds.
  *
  * @param {string} folder the board's forwarders folder
  * @param {ForwarderLease} lease the forwarder's
- * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options
+ * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock
+ *   the wait for the claim lock runs on, and the signal that ends it
  * @throws {BoardRefusal} `forwarder-running` where another forwarder's record is live, which has
- *   taken over from this one, and nothing is written
+ *   taken over from this one, and nothing is written; an `AbortError` once `signal` aborts while
+ *   the claim lock is waited for
  */
 export async function renewForwarderRecord(folder, lease, { clock, signal }) {
-  await underLock(folder, { clock, signal }, async () => {
-    const others = (await readForwarderRecords(folder)).filter(({ holder }) => holder !== lease.holder);
-    if (hasLiveForwarder(others, clock.now())) throw runningRefusal(folder);
-    await writeOwn(folder, lease, clock.now);
-  });
+  await underLock(folder, { clock, signal }, () => writeOwnWhereNoOtherIsLive(folder, lease, clock));
+}
+
+/** Writes `lease`'s record where no other forwarder's is live, after removing the others, all lapsed; run holding the claim lock. */
+async function writeOwnWhereNoOtherIsLive(folder, lease, clock) {
+  const others = (await readForwarderRecords(folder)).filter(({ holder }) => holder !== lease.holder);
+  if (hasLiveForwarder(others, clock.now())) throw runningRefusal(folder);
+  for (const { holder } of others) await removeIfPresent(fileOf(folder, holder));
+  await writeOwn(folder, lease, clock.now);
 }
 
 /** Runs `work`, a write of a lease record, holding the board's claim lock (`underClaimLock`), whose file lives in the forwarders folder, made here where it is not yet. */

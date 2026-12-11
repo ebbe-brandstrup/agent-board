@@ -234,6 +234,19 @@ test('a pass waiting on the store ends with the abort of the stop signal, and th
   assert.deepEqual(asked.filter((step) => step !== 'renew'), ['take', 'open', 'release', 'close']);
 });
 
+test('a take waiting for the record that ends with the abort of the stop signal is a stop, the store let go and no pass taken', async () => {
+  const { door, asked } = doorOf();
+  const stopping = new AbortController();
+  door.take = async () => {
+    asked.push('take');
+    stopping.abort();
+    throw stopping.signal.reason;
+  };
+  const lines = [];
+  const ended = await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
+  assert.deepEqual([lines, ended, asked], [[], { stopped: 'the-board' }, ['take', 'close']]);
+});
+
 test('an abort of something other than the stop signal is a failure of the run', async () => {
   const { door } = doorOf();
   const abort = new DOMException('not ours', 'AbortError');
@@ -318,10 +331,16 @@ test('a run without an idle length never ends by itself, however many quiet pass
 
 test('a run that finds a request in its last look takes its record again and carries on', async () => {
   const stopping = new AbortController();
-  const { door, asked, run } = idleDoorOf({ looks: true, takes: async () => { stopping.abort(); } });
+  let passesBeforeRetake;
+  const { door, asked, run } = idleDoorOf({ looks: true, takes: async ({ passes }) => { passesBeforeRetake = passes; } });
+  const pass = door.pass;
+  door.pass = async (...args) => {
+    if (passesBeforeRetake !== undefined) stopping.abort();
+    return pass(...args);
+  };
   const ended = await runForwarding(door, idleOptions({ signal: stopping.signal }));
   assert.deepEqual([ended, asked.filter((step) => step !== 'renew')], [{ stopped: 'the-board' }, ['take', 'open', 'release', 'look', 'take', 'release', 'close']]);
-  assert.ok(run.passes > 0);
+  assert.equal(run.passes, passesBeforeRetake + 1, 'a pass after the record was taken again');
 });
 
 test('a run that finds a request in its last look and is refused its record, as another forwarder holds it, ends', async () => {

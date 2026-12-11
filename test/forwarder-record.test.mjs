@@ -1,17 +1,19 @@
 import { eventually, settles, test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { writeFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  hasLiveForwarder, readForwarderRecords, releaseForwarderRecord, renewForwarderRecord, takeForwarderRecord,
+  forwarderRecord, hasLiveForwarder, readForwarderRecords, releaseForwarderRecord, renewForwarderRecord, serialiseForwarderRecord, takeForwarderRecord,
 } from '../src/local/forwarder-record.mjs';
 import { underClaimLock } from '../src/local/claim-lock.mjs';
 import { leaseUntil } from '../src/lease.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { scratchFolders } from './scratch.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
-import { virtualClock } from './clock.mjs';
+import { boundedClock, virtualClock } from './clock.mjs';
+import { makeBoardFolder } from '../src/local/board-folders.mjs';
 import { startSupervised } from './run-board.mjs';
 
 const NOW = msOfTime('2026-11-27T10:00:00.000Z');
@@ -25,6 +27,17 @@ const leaseOf = (holder) => ({ holder, length: LEASE_MS });
 const clockAt = (time) => virtualClock(time);
 const isRunning = (error) => error instanceof BoardRefusal && error.code === 'forwarder-running';
 const holdersIn = async (folder) => (await readForwarderRecords(folder)).map(({ holder }) => holder).sort();
+
+/** A stop signal that aborts once `clock` has been slept three times, so a wait on it is stopped while it waits. */
+function abortedAfterThreeSleeps(clock) {
+  const stopping = new AbortController();
+  const sleep = clock.sleep;
+  clock.sleep = async (ms, options) => {
+    if (clock.slept.length === 3) stopping.abort();
+    return sleep(ms, options);
+  };
+  return stopping;
+}
 
 test("a renewal that finds another forwarder's record live is refused, writes nothing, and leaves that record live", async () => {
   const folder = await newFolder();
@@ -41,11 +54,11 @@ test('a renewal takes its time when it writes', async () => {
   assert.deepEqual((await readForwarderRecords(folder)).map(({ until }) => until), [leaseUntil(NOW + 5000, LEASE_MS)]);
 });
 
-test("a renewal where the other forwarder's record has lapsed is written", async () => {
+test("a renewal where the other forwarder's record has lapsed is written, and removes the lapsed one", async () => {
   const folder = await newFolder();
   await takeForwarderRecord(folder, leaseOf('first'), { clock: clockAt(NOW) });
   await renewForwarderRecord(folder, leaseOf('second'), { clock: clockAt(NOW + 3000) });
-  assert.deepEqual(await holdersIn(folder), ['first', 'second']);
+  assert.deepEqual(await holdersIn(folder), ['second']);
 });
 
 test("a forwarder starts only while no other's record is live, and removes the expired ones it finds", async () => {
@@ -59,7 +72,7 @@ test("a forwarder starts only while no other's record is live, and removes the e
 test("a forwarder that stops removes its own record and no other's", async () => {
   const folder = await newFolder();
   await renewForwarderRecord(folder, leaseOf('one'), { clock: clockAt(NOW) });
-  await renewForwarderRecord(folder, leaseOf('two'), { clock: clockAt(NOW + 3000) });
+  writeFileSync(path.join(folder, 'two.json'), serialiseForwarderRecord(forwarderRecord('two', NOW, LEASE_MS)));
   await releaseForwarderRecord(folder, 'one');
   assert.deepEqual(await holdersIn(folder), ['two']);
   assert.equal((await readdir(folder)).filter((name) => name.endsWith('.json')).length, 1);
@@ -69,7 +82,7 @@ test('a board with no forwarder records has no live forwarder', async () => {
   assert.equal(await liveAt(await newFolder(), NOW), false);
 });
 
-test('forwarders that start at once leave one holder, the others refused, however their steps interleave', async () => {
+test('eight claims made at once in one process leave one holder, the others refused', async () => {
   const folder = await newFolder();
   const holders = Array.from({ length: 8 }, (_, index) => `holder-${index}`);
   const outcomes = await Promise.allSettled(holders.map((holder) => takeForwarderRecord(folder, leaseOf(holder), { clock: clockAt(NOW) })));
@@ -96,8 +109,24 @@ test('a claim waits on its clock while another holds the claim lock, and writes 
   assert.deepEqual((await readForwarderRecords(folder)).map(({ until }) => until), [leaseUntil(clock.now(), LEASE_MS)]);
 });
 
-/** A process that claims `folder` as `holder` at time `NOW`, then holds the claim lock and says so. */
-function holdingTheLock(folder, signal) {
+test('a take waiting while another holds the claim lock ends with the abort of its signal, and writes nothing', async (t) => {
+  const folder = await newFolder();
+  await makeBoardFolder(path.dirname(folder), folder);
+  let letGo;
+  const held = new Promise((resolve) => { letGo = resolve; });
+  const locked = new Promise((resolve) => {
+    underClaimLock(folder, { clock: clockAt(NOW) }, () => { resolve(); return held; });
+  });
+  await locked;
+  t.after(() => letGo());
+  const clock = boundedClock(1000, NOW);
+  const stopping = abortedAfterThreeSleeps(clock);
+  await assert.rejects(takeForwarderRecord(folder, leaseOf('stopped'), { clock, signal: stopping.signal }), (error) => error?.name === 'AbortError');
+  assert.deepEqual([clock.slept.length, await holdersIn(folder)], [3, []]);
+});
+
+/** A process that claims `folder` as the forwarder `killed` at time `NOW`, then holds the claim lock and says so. */
+function holdingTheLock(folder) {
   const script = `
     const { takeForwarderRecord } = await import(${JSON.stringify(new URL('../src/local/forwarder-record.mjs', import.meta.url).href)});
     const { underClaimLock } = await import(${JSON.stringify(new URL('../src/local/claim-lock.mjs', import.meta.url).href)});
@@ -113,7 +142,7 @@ function holdingTheLock(folder, signal) {
 
 test('a forwarder killed while it holds the claim lock does not stop the next claim once its record lapses', async (t) => {
   const folder = await newFolder();
-  const holder = await holdingTheLock(folder, t.signal);
+  const holder = await holdingTheLock(folder);
   await settles(t.signal, once(holder.supervisor.stdout, 'data'), 'the forwarder holds the claim lock');
   holder.kill('SIGKILL');
   await settles(t.signal, holder.exited, 'the killed forwarder ends');

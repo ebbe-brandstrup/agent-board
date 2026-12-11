@@ -7,7 +7,7 @@ import { shaped } from './shape.mjs';
 export const DEFAULT_LEASES = Object.freeze({
   /** A forwarder's record: a forwarder that is making progress from one that is not. */
   forwarder: 10_000,
-  /** A board in use from one that is not: how long a forwarder asked to end idle waits for a request to take. */
+  /** A board in use from one that is not: the idle length the board gives a forwarder it starts; `board forward --idle` sets one for a run by hand. */
   idle: 300_000,
   /** A member's heartbeat: a member whose receiver runs from one whose receiver does not. */
   presence: 30_000,

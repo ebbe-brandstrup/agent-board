@@ -3,17 +3,18 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
-import { ownFoldersOf, writeInBoard } from '../src/local/board-folders.mjs';
+import { makeBoardFolder, ownFoldersOf, writeInBoard } from '../src/local/board-folders.mjs';
+import { underClaimLock } from '../src/local/claim-lock.mjs';
 import { forwarderRecord, serialiseForwarderRecord } from '../src/forwarder/liveness.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { writeIntoOutbox } from '../src/local/outbox.mjs';
 import { openRecordForWriting, RecordUnavailable } from '../src/local/record-store.mjs';
-import { postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
+import { acknowledgeRequest, ASKS, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
-import { virtualClock } from './clock.mjs';
+import { boundedClock, virtualClock } from './clock.mjs';
 import { scratchFolders } from './scratch.mjs';
 
 const newScratch = scratchFolders('board-forwarder-lease-');
@@ -23,14 +24,15 @@ const WATCH_MS = 20;
 const builder = MemberId.parse('run/builder');
 const critic = MemberId.parse('run/critic');
 
-/** A board folder whose grants let the builder address the critic, and the timing a case runs it on. */
-async function boardOf() {
+/** A board folder whose grants let the builder address the critic, and the timing a case runs it on, on `clock`. */
+async function boardOf({ clock = virtualClock() } = {}) {
   const root = path.join(await newScratch(), 'board');
   const folder = boardFolder(root);
   await writeInBoard(root, path.join(folder.grants, 'members.json'), JSON.stringify({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {} } }), () => 0);
-  const clock = virtualClock();
   return { root, folder, clock, timing: timingOf({ forwarder: LEASE_MS }, clock) };
 }
+
+const recordFilesIn = (folder) => readdirSync(folder.forwarders).filter((name) => name.endsWith('.json'));
 
 /** The builder's post to the critic, as the outbox file name and text a command writes. */
 function aPost() {
@@ -53,6 +55,17 @@ function noteExpiriesOnSleep(clock, forwarders) {
     for (const name of readdirSync(forwarders).filter((each) => each.endsWith('.json'))) untils.add(JSON.parse(readFileSync(path.join(forwarders, name), 'utf8')).until);
   };
   return untils;
+}
+
+/** A stop signal that aborts once `clock` has been slept three times, so a wait on it is stopped while it waits. */
+function abortedAfterThreeSleeps(clock) {
+  const stopping = new AbortController();
+  const sleep = clock.sleep;
+  clock.sleep = async (ms, options) => {
+    if (clock.slept.length === 3) stopping.abort();
+    return sleep(ms, options);
+  };
+  return stopping;
 }
 
 test("a forwarder waiting to open the record another connection holds keeps its record renewed", async () => {
@@ -175,4 +188,53 @@ test("a forwarder ending idle that finds a request in its last look where anothe
   });
   const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: (line) => lines.push(line), timing, openRecord });
   assert.deepEqual([ended, lines.length, readdirSync(folder.forwarders).filter((name) => name.endsWith('.json'))], [{ stopped: root }, 2, ['other.json']]);
+});
+
+test('an acknowledgement nobody waits on, lying in an outbox, does not keep an idle forwarder from ending', async () => {
+  const { root, folder, timing } = await boardOf({ clock: boundedClock(100 * IDLE_MS) });
+  const acknowledgement = {
+    name: requestFileName({ message: BoardId.fresh(systemClock), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) }),
+    text: serialiseRequest(acknowledgeRequest()),
+  };
+  await writeIntoOutbox(await ownFoldersOf(folder, critic), acknowledgement, { now: () => 0 });
+  const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing });
+  assert.deepEqual([ended, recordFilesIn(folder), readdirSync(folder.outbox(critic))], [{ stopped: root }, [], [acknowledgement.name]]);
+});
+
+test('a forwarder ending idle whose last look finds the record held by a reader takes its record again rather than ending', async () => {
+  const { root, folder, timing } = await boardOf();
+  let heldAtTheLook = false;
+  let passesWithItsRecordAgain = 0;
+  const openRecord = (file, options) => {
+    const record = openRecordForWriting(file, options);
+    return {
+      ...record,
+      available: () => {
+        const released = recordFilesIn(folder).length === 0;
+        if (released && !heldAtTheLook) {
+          heldAtTheLook = true;
+          throw new RecordUnavailable(new Error('held by a reader'));
+        }
+        if (heldAtTheLook && !released) passesWithItsRecordAgain += 1;
+        record.available();
+      },
+    };
+  };
+  const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing, openRecord });
+  assert.deepEqual([ended, heldAtTheLook, passesWithItsRecordAgain > 0, recordFilesIn(folder)], [{ stopped: root }, true, true, []]);
+});
+
+test('a forwarder waiting to take its record while another connection holds the claim lock stops with the abort of its signal', async (t) => {
+  const { root, folder, clock, timing } = await boardOf({ clock: boundedClock(1000) });
+  await makeBoardFolder(root, folder.forwarders);
+  let letGo;
+  const held = new Promise((resolve) => { letGo = resolve; });
+  await new Promise((resolve) => {
+    underClaimLock(folder.forwarders, { clock: virtualClock() }, () => { resolve(); return held; });
+  });
+  t.after(() => letGo());
+  const stopping = abortedAfterThreeSleeps(clock);
+  const lines = [];
+  const ended = await runForwarder(root, { watch: WATCH_MS, emit: (line) => lines.push(line), timing, signal: stopping.signal });
+  assert.deepEqual([ended, clock.slept.length, lines, recordFilesIn(folder)], [{ stopped: root }, 3, [], []]);
 });

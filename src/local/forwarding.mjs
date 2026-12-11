@@ -80,7 +80,7 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
     where: root,
     take: async () => {
       await makeForwarderFolders(folder);
-      await takeForwarderRecord(folder.forwarders, lease, { clock });
+      await takeForwarderRecord(folder.forwarders, lease, { clock, signal });
     },
     open: async (progressed) => {
       await clearStaleTemporaries([folder.root, folder.forwarders], clock.now(), leases.staleWrite);
@@ -152,7 +152,8 @@ async function forwardOnce(folder, run, progressed) {
 async function lookForRequests(folder, run) {
   try {
     run.record.available();
-    return (await takenFromEachMember(folder, run, await grantsAndUsers(folder, run.userIds), async () => {})).length > 0;
+    const judged = { ...(await grantsAndUsers(folder, run.userIds)), now: timeText(run.clock.now()) };
+    return (await requestsInEachOutbox(folder, run, judged, async () => {})).length > 0;
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
     return true;
@@ -160,14 +161,14 @@ async function lookForRequests(folder, run) {
 }
 
 /**
- * Decides every request this pass takes, in one transaction.
+ * Decides every request this pass takes, in one transaction, judged at one time.
  *
  * @returns {Promise<number>} how many requests it took
  */
 async function decideRequests(folder, run, judged, pass, progressed) {
   const now = timeText(run.clock.now());
   run.record.available();
-  const entries = await takenFromEachMember(folder, run, judged, progressed);
+  const entries = await requestsInEachOutbox(folder, run, { ...judged, now }, progressed);
   if (entries.length === 0) return 0;
   const decisions = await run.record.decideAll(entries.map((entry) => (held) => decideRequest({ record: held, grants: judged.grants, userIds: judged.userIds, entry, now })));
   for (const { outcome } of decisions) if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
@@ -175,15 +176,14 @@ async function decideRequests(folder, run, judged, pass, progressed) {
 }
 
 /**
- * Takes every request a pass decides from the outbox of each member the grants define or left out
- * (`requesters`), letting other work run between one member and the next.
+ * Takes every request a pass would decide at `now` from the outbox of each member the grants define
+ * or left out (`requesters`), letting other work run between one member and the next.
  */
-async function takenFromEachMember(folder, run, judged, progressed) {
-  const now = timeText(run.clock.now());
+async function requestsInEachOutbox(folder, run, judged, progressed) {
   const entries = [];
   for (const owner of requesters(judged.grants)) {
     await otherWorkFirst();
-    entries.push(...(await takenRequests(folder, run, { ...judged, owner, now })));
+    entries.push(...(await takenRequests(folder, run, { ...judged, owner })));
     await progressed();
   }
   return entries;
