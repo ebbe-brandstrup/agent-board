@@ -205,3 +205,26 @@ F13, the launchd `WatchPaths` job as the README writes it, run for real on macOS
   again after a new member's first command; recorded in `TECH_DEBT.md`, since a member's outbox cannot be made for it.
 - launchd's default 10 s throttle holds a restart within 10 s of the last start; immaterial at the 300,000 ms default.
 - The systemd units could not be run here; `check:docs` reads their `ExecStart=` lines against `board --help`.
+
+## 2026-12-11 — The starter's three causes removed; a forwarder outlives its board
+
+The fix lane removed the three causes. The local board builds its own starter, and both places that wait on
+liveness, the submission and the record reads, ask it. The running entry comes from the door, and the `launch` seam
+is gone. A started forwarder runs in its board folder, and tests find a board's forwarders by that working folder,
+not by lease records. The rulings are built: `--idle` prints no pass lines, the starter waits one lease, and standard
+error reaches the output file.
+
+The builder's working-folder change needed one more fix it found itself: a relative `BOARD_CONFIG` is resolved at
+the door against the command's own folder, so the started forwarder, running elsewhere, finds the same board.
+
+**Finding at the gate.** The full gate after landing failed only the agy case already in `TODOS.md`. But a forwarder
+was left running, started from the agy plugin's copy of the build, its working folder a contract board whose folder
+teardown had removed. The forwarder had made `forwarders/` again. Eight such remains exist in the temp folder from
+today's runs, so this is a class, not one case:
+
+- **Product:** a forwarder whose board folder is removed keeps renewing and makes its folders again, for up to the
+  idle length. It should end.
+- **Fixture:** a command still running at teardown can start a forwarder after the teardown's sweep.
+
+**Not accepted:** the builder's call to leave a child the starter gave up on running, which lets hung children pile
+up one per lease slice. The starter ends the child it gives up on.
