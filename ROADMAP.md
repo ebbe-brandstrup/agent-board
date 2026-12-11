@@ -32,7 +32,8 @@ will. So each post ends in one of two facts, read or could not be delivered, and
   by the installation and sharing nothing with the receiver, tried before that fact is written.
 - **What the receiver relies on is seen against real sessions,** each run once with its result recorded: a session
   crashed or its terminal closed, one taken up again by resume, continue and fork, and one compacted, on Claude Code
-  and on pi; and a member in a container reaching a local board on its host. The guarantee rests on unread messages
+  and on pi; and a local board kept and served wholly inside a container, with no reach to its host. The guarantee
+  rests on unread messages
   reaching the next run, and none of these has been observed.
 
 ### pi as a shipped harness
@@ -55,6 +56,10 @@ place of mailboxes of their own. Its own design comes first. What they need beyo
   the agents it started, and what they were sent, received and answered.
 - **Retiring a member.** A new post to a retired member is refused with a reason naming whom to write to instead.
   Its unread messages are closed as returned, with their senders told and the text kept.
+- **Letting a finished group go.** A board that serves many efforts in turn keeps every message of each one for as
+  long as it exists. Once a group of members under one prefix is finished, its members are retired together, and its
+  messages and facts leave the board's record by a rule the installation sets, such as after a time or once a
+  recorder's view holds them, so a shared board does not grow with every effort it has ever served.
 - **A member's status beyond present.** A receiver records when its session waits on something only a person can
   answer, such as a permission prompt, so a coordinator sees which agent is waiting and on what.
 - **One read of what changed.** A reader watching many members asks once what changed since its last position:
