@@ -77,3 +77,26 @@ settled in the design's "Calls settled in planning" rather than taken to the cap
   forwarders. A reader holding the record is not a hung forwarder, so the waiting post keeps waiting.
 - One version per board; a started forwarder runs under its starter's configuration, which is the board owner's,
   since only the owner can start one.
+
+## 2026-12-11 — Captain's approval, with two amendments
+
+The captain approved the design and plan at `a5e2764`, with two amendments, then build.
+
+- **Linux.** The claim lock is measured inside a Linux container. The probe already ran in `node:24-slim` (Linux
+  7.0.14-linuxkit, Node 24.24.0, the container's own file system): the second claimant was refused `database is
+  locked`, and after SIGKILL the next one took the lock at once. F12 repeats the measurement against the built claim.
+- **Multi-user boards: start on a request, not always running.** The README's recipe for a board whose members run as
+  several users becomes a systemd `.path` unit and a launchd `WatchPaths` job on the members' outboxes, running
+  `board forward --idle`.
+
+**Surprise, measured before designing the recipe.** launchd drops a `WatchPaths` event that arrives while the job
+runs: a file written 2 s into a 6 s run did not start the job again after it ended. So a path-started forwarder that
+ends idle could leave a request written in its last moments waiting. Options weighed:
+
+- `QueueDirectories` / systemd `DirectoryNotEmpty`, which re-start while a folder is non-empty. Rejected: outboxes
+  hold acknowledgements and decided requests until the member's own next command tidies them, and the forwarder's
+  user cannot remove them, so the job would restart every idle spell, indefinitely.
+- **Chosen:** a forwarder ending idle releases its lease and looks once more, claiming again where that look takes a
+  request. The window shrinks to the instant between that look and the process's exit. A post caught in it answers
+  `queued` and is delivered on the next request write. Closing that last instant needs the watcher to re-check after
+  the job ends, which neither launchd nor systemd's `PathChanged` does, so it is recorded in `TECH_DEBT.md`.

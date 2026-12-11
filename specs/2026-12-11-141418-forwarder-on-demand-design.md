@@ -57,9 +57,18 @@ A local board's record and `forwarders` folder are writable by the board folder'
 command starts a forwarder only where its user owns the board folder, or where the folder does not exist yet and its
 own user will make it. On a board whose members run as several operating-system users, a command of a user other
 than the owner starts nothing, and its post is answered `queued: "no-forwarder"` unless the owner's forwarder runs.
-For such a board the README shows the owner keeping the forwarder under a supervisor, the NATS recipe without the
-key. That keeps the promise to what the file system can keep: a single-user local board needs nothing, and a shared
-one is an installation.
+
+For such a board the README's recipe starts the owner's forwarder when a request lands, rather than keeping one
+always running: a systemd `.path` unit and a launchd job with `WatchPaths`, each watching the members' request
+folders (their outboxes, one line per member) and running `board forward` with the idle length, so it ends after its
+idle spell. A member's post that lands while no forwarder runs answers `queued`, and the forwarder its write starts
+delivers it.
+
+A path watcher does not start a job that is already running, and launchd drops the event rather than starting the
+job again once it ends (§6). So a forwarder ending its idle spell releases its lease and then looks at the outboxes
+once more, claiming again and carrying on where that look takes a request. A request written between that last look
+and the process's exit waits for the next request write to a watched outbox. That residual is recorded in
+`TECH_DEBT.md`, to revisit if a post is seen waiting for it.
 
 ### What "idle" counts
 
@@ -135,6 +144,17 @@ them to tasks; setup, invocation and baseline are recorded there and in the jour
 - **F11 — The README's recipes hold.** `check:docs` passes on the local recipe without a forward step and on the
   supervisor examples, and a supervisor example's command line is one `board --help` gives.
 
+- **F12 — The claim lock holds on Linux.** The claim cases of F3 and F4, against the built claim, run inside a Linux
+  container (`node:24-slim`) on the container's own file system, and their result is recorded in the journal, as §6
+  records the probe.
+- **F13 — A request write starts a path-watched forwarder.** On macOS, the README's launchd job, loaded as written
+  with a real board folder and its member outboxes, starts a forwarder when a member's `board post` writes its request,
+  the post is delivered, and the forwarder ends after its idle spell. A post made after it ended starts it again. The
+  systemd unit is checked by `check:docs` only, and the journal records it as not observed unless a Linux machine with
+  systemd is at hand.
+- **F14 — The last look.** At unit level: a request taken in the look after an idle forwarder released its lease is
+  decided, by that forwarder claiming again or by another holding the lease.
+
 ## 5. What is left to the builder
 
 - The claim lock's mechanism. The candidate measured in §6 is a SQLite write transaction (`BEGIN IMMEDIATE`) on a
@@ -152,9 +172,12 @@ them to tasks; setup, invocation and baseline are recorded there and in the jour
 
 - **The claim lock (measured 2026-12-11, Node 24.8.0, macOS).** Process A opens a SQLite file with `node:sqlite` and
   holds `BEGIN IMMEDIATE`. Process B's `BEGIN IMMEDIATE` on the same file, with timeout 0, is refused `database is
-  locked`. A is killed with SIGKILL; process C's `BEGIN IMMEDIATE` succeeds at once. Linux uses the same POSIX
-  advisory locks but has not been observed: CI runs the quick gate on Linux, which carries F3's unit cases, and F4
-  runs in the full gate on the machine that runs it.
+  locked`. A is killed with SIGKILL; process C's `BEGIN IMMEDIATE` succeeds at once. The same probe inside a Linux
+  container (`node:24-slim`, Linux 7.0.14-linuxkit, Node 24.24.0, the container's own file system) gave the same
+  three results. F12 repeats it against the built claim.
+- **launchd's `WatchPaths` (measured 2026-12-11, macOS).** A user job watching a folder, whose run lasts 6 s, was
+  started by a file written into the folder. A second file written 2 s into that run did not start it again after it
+  ended; only a third file, written after it ended, did. An event that arrives while the job runs is dropped.
 - **Ownership.** `modeOf` makes the board folder and `forwarders` 0755, so only their owner writes the record or a
   lease.
 - **The current race.** `takeForwarderRecord` reads the lease records, then writes its own, with nothing between; two
