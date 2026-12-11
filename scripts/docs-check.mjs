@@ -44,15 +44,22 @@ export function commandFormFindings(documented, given) {
 /**
  * Checks each command the document shows a reader running, in its code blocks and the JSON strings
  * in them, as `node <path>/<command>.mjs <arguments>`: the subcommand, for a command that has them,
- * and every flag must be ones the command gives. Values are not checked.
+ * and every flag must be ones the command gives. Values are not checked. A supervisor's command
+ * is checked the same way, as a systemd `ExecStart=` line or a launchd `ProgramArguments` array
+ * joined into one line, and one that runs no command of the package is a finding.
  *
  * @param {string} markdown
  * @param {Record<string, { usage: string, subcommands?: Record<string, { arguments: string }> }>} helps each command's `--help` value, by its name
  * @returns {string[]} a finding for each subcommand or flag the command does not give
  */
 export function invocationFindings(markdown, helps) {
-  return codeBlocks(markdown).flatMap(({ lines }) => lines.flatMap((line) => invocationsIn(line, Object.keys(helps))))
-    .flatMap((invocation) => invocationFinding(invocation, helps[invocation.command]) ?? []);
+  const commands = Object.keys(helps);
+  const blocks = codeBlocks(markdown);
+  const launchdLines = blocks.flatMap(({ lines }) => programArgumentsIn(lines).map((words) => words.join(' ')));
+  const supervisorLines = [...blocks.flatMap(({ lines }) => lines.filter((line) => line.startsWith('ExecStart='))), ...launchdLines];
+  const unnamed = supervisorLines.filter((line) => invocationsIn(line, commands).length === 0).map((line) => `runs no command of this package: ${line}`);
+  const invocations = [...blocks.flatMap(({ lines }) => lines), ...launchdLines].flatMap((line) => invocationsIn(line, commands));
+  return [...unnamed, ...invocations.flatMap((invocation) => invocationFinding(invocation, helps[invocation.command]) ?? [])];
 }
 
 /**
@@ -180,6 +187,22 @@ export function brokenLinks(files, exists) {
   return files.flatMap(({ path: file, text }) => relativeLinks(withoutCode(text))
     .filter((target) => !exists(linkedPath(file, target)))
     .map((target) => `${file} links to ${target}, which does not exist`));
+}
+
+/** Each launchd `ProgramArguments` array in the lines of one code block, as its list of words. */
+function programArgumentsIn(lines) {
+  const arrays = [];
+  let open;
+  for (const [index, line] of lines.entries()) {
+    if (open !== undefined) {
+      const word = line.match(/^<string>(.*)<\/string>$/);
+      if (word) open.push(word[1]);
+      else if (line === '</array>') [arrays[arrays.length], open] = [open, undefined];
+    } else if (line === '<key>ProgramArguments</key>' && lines[index + 1] === '<array>') {
+      open = [];
+    }
+  }
+  return arrays;
 }
 
 function commandOf(usage) {

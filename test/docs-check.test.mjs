@@ -7,7 +7,7 @@ import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommand
 const COMMANDS = ['board', 'board-receive', 'board-read'];
 const BOARD_HELP = {
   usage: 'board <subcommand> [arguments]',
-  subcommands: { post: { arguments: '--from <id> --to <id> [--reply-to <msg>] <text>' }, facts: { arguments: '<msg>' }, forward: { arguments: '[--watch <ms>]' } },
+  subcommands: { post: { arguments: '--from <id> --to <id> [--reply-to <msg>] <text>' }, facts: { arguments: '<msg>' }, forward: { arguments: '[--watch <ms>] [--idle <ms>]' } },
 };
 const RECEIVE_HELP = { usage: 'board-receive --as <id> --harness <name> [--timeout <ms>]' };
 const READ_HELP = { usage: 'board-read --as <id> --harness <name>' };
@@ -17,7 +17,7 @@ test("the forms a command's help gives are its usage and each subcommand with it
   assert.deepEqual(helpCommandForms([BOARD_HELP, READ_HELP]).sort(), [
     'board <subcommand> [arguments]',
     'board facts <msg>',
-    'board forward [--watch <ms>]',
+    'board forward [--watch <ms>] [--idle <ms>]',
     'board post --from <id> --to <id> [--reply-to <msg>] <text>',
     'board-read --as <id> --harness <name>',
   ]);
@@ -62,6 +62,46 @@ test('a command a document runs, in a code line or inside a JSON string, must na
     'runs board with forwad, which is not one of its subcommands: node /path/to/agent-board/dist/board.mjs forwad --watch 200',
     "runs board post with --reply, which it does not take: node /path/to/agent-board/dist/board.mjs post --from run/a --to run/b --reply <id> 'hi'",
     'runs board-receive with --harnes, which it does not take: node /path/to/agent-board/dist/board-receive.mjs --as run/a --harnes claude',
+  ]);
+});
+
+test("a systemd unit's ExecStart and a launchd job's ProgramArguments must run a subcommand and flags their command gives", () => {
+  const plist = (...words) => ['```xml', '<key>ProgramArguments</key>', '<array>', ...words.map((word) => `  <string>${word}</string>`), '</array>', '```'];
+  const readme = [
+    '```ini',
+    'ExecStart=/usr/bin/node /opt/agent-board/dist/board.mjs forwad --watch 200',
+    'ExecStart=/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 --idle 300000',
+    '```',
+    ...plist('/usr/bin/node', '/opt/agent-board/dist/board.mjs', 'forwad', '--watch', '200'),
+    ...plist('/usr/bin/node', '/opt/agent-board/dist/board.mjs', 'forward', '--watch', '200', '--idel', '300000'),
+    ...plist('/usr/bin/node', '/opt/agent-board/dist/board.mjs', 'forward', '--watch', '200', '--idle', '300000'),
+  ].join('\n');
+  assert.deepEqual(invocationFindings(readme, HELPS), [
+    'runs board with forwad, which is not one of its subcommands: node /opt/agent-board/dist/board.mjs forwad --watch 200',
+    'runs board with forwad, which is not one of its subcommands: node /opt/agent-board/dist/board.mjs forwad --watch 200',
+    'runs board forward with --idel, which it does not take: node /opt/agent-board/dist/board.mjs forward --watch 200 --idel 300000',
+  ]);
+});
+
+test('an ExecStart or a ProgramArguments that runs no command of the package is a finding, and a launchd WatchPaths list is not one', () => {
+  const readme = [
+    '```ini',
+    'ExecStart=/usr/bin/node /opt/agent-board/dist/bord.mjs forward --watch 200',
+    '```',
+    '```xml',
+    '<key>ProgramArguments</key>',
+    '<array>',
+    '  <string>/usr/bin/true</string>',
+    '</array>',
+    '<key>WatchPaths</key>',
+    '<array>',
+    '  <string>/srv/board/members/run/a/.outbox</string>',
+    '</array>',
+    '```',
+  ].join('\n');
+  assert.deepEqual(invocationFindings(readme, HELPS), [
+    'runs no command of this package: ExecStart=/usr/bin/node /opt/agent-board/dist/bord.mjs forward --watch 200',
+    'runs no command of this package: /usr/bin/true',
   ]);
 });
 

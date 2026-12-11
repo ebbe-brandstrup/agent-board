@@ -189,3 +189,19 @@ Two reviewers read the starter. Their findings grouped by mechanism, so the fix 
 The pattern behind the third cause also shaped B1's tests, one level down: the starter's reads were the natural thing
 to assert, because they were what the code under test exposed. Criteria phrased as effects on processes need a way to
 observe processes, and planning did not name one.
+
+## 2026-12-11 — B3 landed: the README, the supervisor recipes, and F13 seen working on macOS
+
+F13, the launchd `WatchPaths` job as the README writes it, run for real on macOS (paths substituted, `leases.idle`
+3000, two members' outboxes watched):
+
+- A second operating-system user was not available (`sudo -n` needs a password), so the request was written with the
+  board's own outbox writer, as `board post` writes it, from a script, so that no posting command could start a
+  forwarder itself. Delivery was read from `record.sqlite` directly for the same reason.
+- A request in `run/b`'s outbox started the job within a second; the post was in the record; the forwarder ended after
+  its idle length and its lease was gone. A later request in `run/a`'s outbox started it again and was delivered.
+- **Surprise:** launchd never watches an outbox that did not exist when the job was loaded. Two requests into a newly
+  made outbox started nothing; after loading again, the next write did. The README tells the owner to load the job
+  again after a new member's first command; recorded in `TECH_DEBT.md`, since a member's outbox cannot be made for it.
+- launchd's default 10 s throttle holds a restart within 10 s of the last start; immaterial at the 300,000 ms default.
+- The systemd units could not be run here; `check:docs` reads their `ExecStart=` lines against `board --help`.

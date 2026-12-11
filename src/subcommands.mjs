@@ -10,7 +10,7 @@ import { BoardRefusal } from './refusal.mjs';
 export const SUBCOMMANDS = Object.freeze({
   post: subcommand(
     '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>',
-    'Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, or `unreachable` where the board could not be reached again once the request was written); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`.',
+    'Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, where no forwarder could be had, or `unreachable` where the board could not be reached again once the request was written); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`.',
     async ({ from, to, id, replyTo, text }, io) => {
       const message = { from, to, id, replyTo, text: text === '-' ? await io.readStdin() : text };
       return postMessage(await io.port(), message);
@@ -23,7 +23,7 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   read: subcommand(
     '<msg> --as <id>',
-    'Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`, or `unreachable` where the board was lost while waiting for its outcome) where the board has the request and records it once a forwarder takes it.',
+    'Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`, where no forwarder could be had, or `unreachable` where the board was lost while waiting for its outcome) where the board has the request and records it once a forwarder takes it.',
     async ({ msg, as }, io) => {
       const { recorded, queued } = await (await io.port()).markRead(msg, as);
       return recorded ? { read: msg } : { read: msg, queued };
@@ -59,7 +59,7 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   forward: subcommand(
     '[--watch <ms>] [--idle <ms>] [--grants <name>]',
-    'Runs the board’s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, printing its stop line, once its passes have taken no request for that many milliseconds. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input.',
+    'Runs the board’s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, once its passes have taken no request for that many milliseconds, printing its start line, its grants lines and its stop line, and no line for each pass. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input.',
     async ({ watch, idle, grants }, io) => {
       if (idle !== undefined && watch === undefined) throw new BoardRefusal('bad-invocation', '--idle ends a forwarder that watches, so it needs --watch');
       return (await io.board()).forward({ watch, idle, grants, readInput: io.readStdin, emit: io.emit, signal: io.stopSignal?.() });
