@@ -228,3 +228,24 @@ today's runs, so this is a class, not one case:
 
 **Not accepted:** the builder's call to leave a child the starter gave up on running, which lets hung children pile
 up one per lease slice. The starter ends the child it gives up on.
+
+## 2026-12-11 — A forwarder whose board is gone ends; the gate under load
+
+The final fix lane closed the class found at the gate.
+
+- A renewal makes no folder. A forwarder whose forwarders folder or own record is gone ends, refused `no-board`,
+  instead of making the board again. Seen with a real process: removing the board folder ended `board forward` with
+  that refusal, and the folder stayed gone.
+- The starter ends, with SIGKILL, a child it gave up on. It treats only a failure to start as "none could be had";
+  any other error is given to the command.
+- The test factory's teardown removes the configuration, closes the folders to writes, then sweeps the board's
+  processes until none is found, and only then removes the board. One path stays open: a stand-in session's hook
+  that outlives its session could still make a board folder again after teardown. A forwarder it started could not
+  claim, though, because the configuration is gone. Closing it needs the contract sessions to end their hooks'
+  process groups.
+
+**The gate under load.** The lane's two full-gate runs and mine each failed one or two receiver cases, a different
+one each time: A15 presence, A6 agy injected, and a NATS no-board wait. All ran at load averages of 30–40, with
+other worktrees running gates. Every one passed when run alone; the A6 agy case passed twelve runs out of twelve
+across both boards. After every run, no forwarder from this repository's tests was left running and no new
+`board-contract-*` folder remained. The gate is re-run on a quieter machine before the branch is reported ready.
