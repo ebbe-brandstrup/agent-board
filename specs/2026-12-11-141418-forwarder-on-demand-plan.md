@@ -12,7 +12,7 @@ to the builder.
 
 ## Implementation handoff
 
-- **Branch:** `implement/forwarder-on-demand`, merging into `main`.
+- **Branch:** `implement/forwarder-on-demand`, merging into `main`, left at `625d6dda20ee9471bfeb354aaf4bb2f595052b38`; `main` at `cb85394` merged in before the first batch.
 - **Batches:** B1 = T1–T2, B2 = T3, B3 = T4, then T5 by the orchestrator.
 - **Gates:** the brief's quick gate while building, targeted with `-- ARGS`; the integration suites a task touches
   run on their own; the full gate once a batch is complete.

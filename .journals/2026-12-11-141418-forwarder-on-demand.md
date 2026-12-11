@@ -100,3 +100,14 @@ ends idle could leave a request written in its last moments waiting. Options wei
   request. The window shrinks to the instant between that look and the process's exit. A post caught in it answers
   `queued` and is delivered on the next request write. Closing that last instant needs the watcher to re-check after
   the job ends, which neither launchd nor systemd's `PathChanged` does, so it is recorded in `TECH_DEBT.md`.
+
+## 2026-12-11 — Implementation starts; the agy plugin folder has no `board` beside its receiver
+
+Merged `main` (`cb85394`, agy-harness) before building; the branch's base for the final review is `625d6dd`, with
+that merge on top. The baseline quick gate passed.
+
+agy-harness ships `dist/agy-plugin/` holding `board-receive.mjs` and `board-agy-hook.mjs` and no `board.mjs`, so the
+starter's rule, spawn the `board` entry beside the running command, has no target there. **Auto-resolved:** the build
+puts `board.mjs` into every folder it writes a command into, and the build check refuses a folder holding a command
+without it. Rejected: a hidden mode in every entry that turns it into a forwarder (a second, undocumented door into
+the same process), and letting those commands start nothing (the hook marks reads, which need a forwarder).
