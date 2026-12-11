@@ -169,3 +169,23 @@ Rulings on the builder's concerns:
 A pre-existing flake was seen: the contract case "after a wake, with another background command running, the next
 message still wakes the session" (A17, agy) fails about one run in four alone, on the base commit too. It is outside
 this effort's path; recorded in `TODOS.md` with the evidence.
+
+## 2026-12-11 — B2's reviews: three causes, not a list of findings
+
+Two reviewers read the starter. Their findings grouped by mechanism, so the fix brief asks for causes removed:
+
+- **The starter had two owners.** A wrapper in `open-board.mjs` ensured once per process before every port operation,
+  keeping a rejected attempt for good, while the adapter's liveness look asked again each time, with a `??` fallback
+  that only tests reached. The record reads never asked at all. One owner: the local board always has its starter,
+  and every place that asks whether a forwarder is live, in order to wait, asks it.
+- **Hidden inputs and test-only seams.** The running entry was read from `process.argv` inside the core, a `launch`
+  seam existed only so tests could see nothing launched, and `ensure` could reject on a file error its contract does
+  not allow. The door supplies the entry, the seam goes, and any failure to start answers "none could be had".
+- **Tests read lease records where the criteria speak of processes.** A forwarder that loses the claim or fails to
+  start never writes a record, so "one forwarder process" and "leaves none running" could not see a lingering one, and
+  teardown signalled pids from records that outlive their process. The candidate given: start the forwarder in the
+  board folder as its working directory, and find a board's forwarders by that.
+
+The pattern behind the third cause also shaped B1's tests, one level down: the starter's reads were the natural thing
+to assert, because they were what the code under test exposed. Criteria phrased as effects on processes need a way to
+observe processes, and planning did not name one.
