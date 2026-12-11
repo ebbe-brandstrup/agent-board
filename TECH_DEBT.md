@@ -307,8 +307,8 @@ watcher on each member's outbox, a systemd path unit or a launchd job. A watcher
 and launchd drops an event that arrives while its job runs. A forwarder that ends its idle spell therefore releases its
 lease and looks at the outboxes once more, claiming again where it finds a request. A request written between that last
 look and the process's exit is not seen: the member's post is answered `queued: "no-forwarder"` and waits for the next
-request written to a watched outbox. The window is the time between a look and an exit, milliseconds, once per idle
-spell of a forwarder, and only where a member posts in it. Revisit if a post is seen waiting for it, or if a watcher
+request written to a watched outbox. The window is the time between a look and an exit, not measured but expected to be short, once per
+idle spell of a forwarder, and only where a member posts in it. Revisit if a post is seen waiting for it, or if a watcher
 that checks again once its job has ended becomes available on either platform: the job would then be started again for
 the request it missed.
 

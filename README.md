@@ -141,14 +141,15 @@ member's command starts none and its post is answered `{ "id", "queued": "no-for
 runs. The owner can keep `board forward --watch 200` running under a supervisor, as for a NATS board; the recipe here
 has the system start it instead, when a request lands, so that it runs only while the board is in use: a watcher on
 each member's outbox runs `board forward --watch 200 --idle <ms>` as the owner, which ends after `<ms>` milliseconds
-with no request to decide (300000 is the five minutes a started forwarder runs for) and is started again by the next
-request written. A member's post written while none runs is answered `queued`, and the forwarder its write starts
+with no request to decide (300000 is five minutes without one) and is started again by the next request written. A member's post written while none runs is answered `queued`, and the forwarder its write starts
 delivers it.
 
 A member's outbox is the folder `<board folder>/members/<the member id's segments>/.outbox`, so `run/critic` on the
 board `/srv/board` writes to `/srv/board/members/run/critic/.outbox`; the watcher takes one line for each member. The
-member's own user makes the folder, when its first command writes a request. On Linux, a systemd path unit and the
-service it starts, `agent-board-forward.path` and `agent-board-forward.service`:
+member's own user makes the folder, when its first command writes a request. A job a system starts gets no shell
+environment, so each one names the board's configuration with `BOARD_CONFIG`, here a file holding
+`{ "adapter": "local", "folder": "/srv/board" }`. On Linux, a systemd path unit and the service it starts,
+`agent-board-forward.path` and `agent-board-forward.service`:
 
 ```ini
 [Unit]
@@ -168,6 +169,7 @@ Description=agent-board forwarder
 
 [Service]
 User=board
+Environment=BOARD_CONFIG=/etc/agent-board/config.json
 ExecStart=/usr/bin/node /path/to/agent-board/dist/board.mjs forward --watch 200 --idle 300000
 ```
 
@@ -191,6 +193,11 @@ On macOS, a launchd job with `WatchPaths`, `dev.agent-board.forward.plist`, in t
     <string>--idle</string>
     <string>300000</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>BOARD_CONFIG</key>
+    <string>/etc/agent-board/config.json</string>
+  </dict>
   <key>WatchPaths</key>
   <array>
     <string>/srv/board/members/run/builder/.outbox</string>
@@ -207,8 +214,9 @@ On macOS, a launchd job with `WatchPaths`, `dev.agent-board.forward.plist`, in t
 Load it with `launchctl bootstrap gui/$(id -u) dev.agent-board.forward.plist`. A job loaded while a watched outbox does
 not exist yet never watches it, even after a member's command makes it: a member's posts are answered `queued`, and
 delivered only when a request lands in another watched outbox, until the job is loaded again (`launchctl bootout`, then
-`bootstrap`). So load the job once every member has run a command, and again after a member's first one. Load or start
-a systemd path unit the same way, after each member's first command.
+`bootstrap`). So load the job once every member has run a command, and again after a member's first one. Whether a
+systemd path unit watches an outbox made after it started has not been observed; starting it again after a member's
+first command does no harm.
 
 **One window stays open.** A watcher does not start a job that is already running, and launchd drops an event that
 arrives while its job runs rather than starting the job again once it ends: on a test job that ran for 6 seconds, a file
@@ -262,7 +270,9 @@ operator, accounts and keys will do.
    ```
 
    Keep it under a supervisor that restarts it whenever it ends, and keep the signing key in a file that only the
-   installation's user can read, which the supervisor gives the forwarder as its standard input. As a systemd unit,
+   installation's user can read, which the supervisor gives the forwarder as its standard input. The supervisor names
+   the board's configuration with `BOARD_CONFIG`, since it gives the forwarder no shell environment, and keeps the
+   forwarder's output, where a grants table's faults are said. As a systemd unit, whose output goes to the journal,
    `agent-board-forwarder.service`:
 
    ```ini
@@ -271,6 +281,7 @@ operator, accounts and keys will do.
 
    [Service]
    User=board
+   Environment=BOARD_CONFIG=/etc/agent-board/config.json
    StandardInput=file:/etc/agent-board/signing-key
    ExecStart=/usr/bin/node /path/to/agent-board/dist/board.mjs forward --watch 200 --grants /srv/board/grants
    Restart=always
@@ -298,8 +309,17 @@ operator, accounts and keys will do.
        <string>--grants</string>
        <string>/srv/board/grants</string>
      </array>
+     <key>EnvironmentVariables</key>
+     <dict>
+       <key>BOARD_CONFIG</key>
+       <string>/etc/agent-board/config.json</string>
+     </dict>
      <key>StandardInPath</key>
      <string>/etc/agent-board/signing-key</string>
+     <key>StandardOutPath</key>
+     <string>/srv/board/forwarder.log</string>
+     <key>StandardErrorPath</key>
+     <string>/srv/board/forwarder.log</string>
      <key>KeepAlive</key>
      <true/>
    </dict>
