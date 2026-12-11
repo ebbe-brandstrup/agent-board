@@ -298,3 +298,57 @@ reports (under `/tmp/fod-lanes/*-builder.md` and `*-fixer.md`, scratch). Each la
 its code, or broke it by hand and read the failure. The fix lane's report is summarised here when it lands.
 
 **The load flakes again.** Rerun alone, the agy "session start" case passed six times out of six on both boards.
+
+## 2026-12-11 — The review's code fixes land, with their break pass
+
+The fix lane landed at `33440c3`. These are the choices it made beyond the brief:
+
+- **Restart rules in `check:docs`.** The check requires a unit's `Restart=` to be `always` or `on-failure`, because
+  without one a refused forwarder is never started again. It also refuses a launchd `ThrottleInterval` shorter than
+  one lease.
+- **Every systemd unit that runs a forwarder needs `StartLimitIntervalSec=0`.** That includes the start-on-request
+  unit, which runs with `--idle`. Each path-triggered start is refused `forwarder-running` while another forwarder's
+  lease is live, and systemd counts those starts against its default start limit. This follows systemd's
+  documentation; no systemd host was available to observe it.
+- **The `--idle`-without-`--watch` refusal is the core's own wording.** The code and exit status are unchanged.
+- **The starter makes the whole board through `makeBoard`.**
+
+**F7 is carried by a test-side wrapper entry.** The wrapper holds a forwarder at the moment it removes its own
+record as it ends idle. A command run from the wrapper starts its forwarder from the wrapper too, by the product's
+own rule that the `board` entry beside the running command is the one started. I accepted this: it is not a product
+switch, and a wait on time would let the case pass without reaching that moment.
+
+**The break pass.** The new cases were each seen red before their code:
+
+- The core refusal of `idle` without `watch` failed with `Missing expected rejection`.
+- The retry of a failed first ask failed with the kept `EACCES … scandir '…/forwarders'`.
+- The path-triggered unit without `StartLimitIntervalSec` reported `[]`.
+
+For the tests whose setup changed, each break was made by hand in a scratch worktree and reverted:
+
+- **The door's `--idle` refusal:** removing the core refusal gave `[1,'board-failed',true]` where
+  `[2,'bad-invocation',false]` was expected.
+- **The forwarder-record row "forwarders folder not there":** replacing its guard with an `mkdir` gave
+  `['forwarders']` where `[]` was expected.
+- **The pacing rows:** each guard broken alone failed its own row:
+  - start-limit check off: the row with no limit;
+  - start limit read from any section: the `[Service]` row;
+  - any start-limit value accepted;
+  - `Restart` missing, or `on-abnormal` accepted;
+  - systemd's default taken as 10 s;
+  - comparison against a tenth of the lease;
+  - an unreadable `RestartSec` read as 60 s;
+  - minute units dropped;
+  - each `KeepAlive` variant;
+  - each `ThrottleInterval` variant;
+  - `--idle` ignored;
+  - any subcommand taken for a forwarder;
+  - `--idle` units held to the restart rules.
+- **The F7 case:** it stays green with only the last look broken, because the waiting post asks again and a new
+  forwarder delivers. It also stays green with only the re-ask broken, because the last look delivers. It goes red,
+  `queued: 'no-forwarder'`, only with both broken. So it guards F7's outcome, that a post is never stranded, and not
+  which path delivered it.
+
+**The gate.** On a calmer machine (load 5–15), the landed branch's full gate passed all 799 unit cases and every
+integration suite. It failed only `check:docs`, on EFFORTS.md's links to the design and plan at `specs/done/` before
+the move. The lane's own second gate failed only A17, the known flake, which passed alone.
