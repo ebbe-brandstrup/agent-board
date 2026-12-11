@@ -249,3 +249,52 @@ one each time: A15 presence, A6 agy injected, and a NATS no-board wait. All ran 
 other worktrees running gates. Every one passed when run alone; the A6 agy case passed twelve runs out of twelve
 across both boards. After every run, no forwarder from this repository's tests was left running and no new
 `board-contract-*` folder remained. The gate is re-run on a quieter machine before the branch is reported ready.
+
+## 2026-12-11 — The final integrative review
+
+Two read-only reviewers read `cb85394..9d42656`: one for the project's conventions, one for correctness.
+
+**Correctness: the README's systemd unit gave up after one crash.** A forwarder started while its predecessor's
+lease is still live is refused `forwarder-running` and exits 1. Under systemd's defaults (`RestartSec` 100 ms, five
+starts in ten seconds) the unit fails for good within one forwarder lease, which breaks the design's promise that a
+supervisor restarts a refused forwarder. The same applies to an owner who keeps a supervised forwarder on a
+multi-user local board after a command-started one has taken the lease. Two ways to close it were weighed:
+
+- **Make a forwarder run without `--idle` wait for the lease instead of exiting.** This would remove the case under
+  every supervisor, but it changes `board forward`'s refusal, which a person running a second forwarder by mistake
+  relies on.
+- **State the pacing the refusal needs.** This keeps the refusal, so the recipe carries the pacing: `RestartSec` of
+  at least one forwarder lease and `StartLimitIntervalSec=0`. launchd's `KeepAlive` already paces at ten seconds and
+  never gives up. `check:docs` reads every supervisor recipe's command, and it is extended to refuse a recipe without
+  the pacing, so the machine guards the recipe rather than the prose.
+
+Chose the second: the refusal stays part of the contract, and the guard makes the pacing a checked property of the
+recipe. The other correctness findings are fixed as well:
+
+- Unreadable grants do not queue a post; it is refused `board-failed` first. The README and design wording was
+  wrong, and that clause is dropped.
+- "Stop any forwarder you run" before upgrading, not only a supervised one.
+- F7 gets an integration case.
+- `afterOpening`'s memo must not keep a rejection.
+
+**Conventions.** The document items are fixed directly:
+
+- The README states behaviour and leaves measurements to TECH_DEBT.
+- The watcher job is named `start-on-request`.
+- The TODOS entry no longer points at history.
+
+Item 2, that `--idle` also means no pass lines, is pushed back: it is the ruling recorded earlier. The code items go
+to one fix lane together with the correctness code items:
+
+- the door member named for what it answers;
+- each rule in its owner's contract;
+- the dead `isForwarderLive` export removed;
+- one owner for making the board folder;
+- the `reads` value renamed;
+- the core refusing `idle` without `watch`.
+
+**Break passes.** The reviewer found no break pass in this journal. The lanes ran them and recorded them in their
+reports (under `/tmp/fod-lanes/*-builder.md` and `*-fixer.md`, scratch). Each lane saw every new case fail before
+its code, or broke it by hand and read the failure. The fix lane's report is summarised here when it lands.
+
+**The load flakes again.** Rerun alone, the agy "session start" case passed six times out of six on both boards.
