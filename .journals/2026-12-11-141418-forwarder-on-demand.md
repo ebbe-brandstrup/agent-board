@@ -1,0 +1,79 @@
+# forwarder-on-demand
+
+Goal: ROADMAP.md's "The forwarder starts on demand". On a local board any board command that finds no forwarder
+running starts one, a lock keeps it to one per board, and it ends after an idle spell, so a post on a local board is
+never answered `queued: "no-forwarder"`. A NATS board's forwarder stays under the installation's own supervisor, and
+the README shows how. The owner's ruling behind it is in the first-release journal, 2026-12-01: "the local board
+starts its forwarder on demand … The package installs no login service."
+
+## 2026-12-11 — Planning: what the code does today
+
+- A forwarder's liveness is a lease: one record file per forwarder in the board folder's `forwarders` folder, renewed
+  by progress (`runForwarding`), and the board has a forwarder while any is live. A waiting `post` or `read` answers
+  `queued: "no-forwarder"` the moment none is live (`nextStep` in `submission.mjs`).
+- `takeForwarderRecord` reads the records, refuses while one is live, then writes its own. Two forwarders that start
+  at once both run; the comment calls that harmless because records are keyed by given ids. That was tolerable when a
+  person started the forwarder by hand. When every command may start one, simultaneous starts are the normal case, so
+  the claim needs to be a real commit boundary.
+- The board folder and `forwarders` are mode 0755, writable only by their owner. On a board whose members run as
+  several operating-system users, only the board folder's owner can write the record, so only that user's commands
+  can start a forwarder.
+
+## 2026-12-11 — The lock is an OS lock held through a SQLite write transaction
+
+Measured with `node:sqlite` on Node 24.8.0, macOS: a second process's `BEGIN IMMEDIATE` on the same file is refused
+`database is locked` (timeout 0) while the first holds it, and after the holder is killed with SIGKILL a third process
+takes it at once. So the lock is released by the operating system when its holder dies, and there is no stale lock to
+break. That removes the race every file-based lock has: two claimants that both judge a lock stale.
+
+**Decision.** The lease records stay as the one source of "a forwarder is live" that every member reads (a plain file
+any user can read, already proven across users). Every write of a lease record, the claim and each renewal, happens
+inside the claim lock, and writes only where no other holder's record is live. Rejected:
+
+- Holding the lock for the forwarder's whole life. Exact and crash-safe, but a forwarder that hangs alive keeps it
+  forever, and the lease's purpose, letting a successor take over from a forwarder that stopped making progress, is
+  lost.
+- Moving the lease itself into a SQLite row. One representation instead of two, but members of other users would
+  read a database a crashed writer can leave with a hot journal they cannot roll back, where a file is either there
+  or not.
+- An exclusive-create lock file. Needs staleness breaking, which reintroduces the race.
+
+Renewal checks under the lock too, so a forwarder that wakes from a hang after a successor took over finds the
+successor's live record and stops, rather than both renewing.
+
+## 2026-12-11 — Who starts a forwarder, and the multi-user board
+
+A command starts a forwarder only where its user owns the board folder (or the folder does not exist yet, so its user
+will make it). Elsewhere it cannot, since the record and `forwarders` are writable only by the owner. On a board
+whose members run as several users, members other than the owner still meet `queued: "no-forwarder"` unless the
+owner's forwarder runs. The README shows the owner keeping it under a supervisor, the same recipe as NATS without
+the key. Recorded as a scope call for the captain: it matches the ruling's "a local board needs nothing installed"
+for the common single-user board, and makes no promise the file system cannot keep for a shared one.
+
+## 2026-12-11 — Where the start happens
+
+Two places, one operation (`ensure`): when a local-board command opens the board, and inside a submission's wait at
+the point where it would answer `queued` because no forwarder is live. The second closes the race of a forwarder that
+ends its idle spell just after a post wrote its request. `queued: "no-forwarder"` then means "no forwarder could be
+had", which on a local board is a forwarder that could not start. The submission core does not change: the local
+door's `forwarderLive` becomes "live, or started now".
+
+The idle spell is a new lease, `idle`, default 5 minutes: consecutive passes that took no request for a decision.
+Counting passes that took nothing, rather than passes that changed nothing, keeps a forwarder alive while a deferred
+request someone waits on is pending.
+
+## 2026-12-11 — The builder check's questions, settled as calls
+
+A fresh reader of the design raised five questions. Each is answerable from the code and the ruling, so each is
+settled in the design's "Calls settled in planning" rather than taken to the captain:
+
+- The lock and idle spell are local only. NATS has the same check-then-write race, but only a supervisor starts its
+  forwarder, so simultaneous starts are not its normal case.
+- Idle ending is asked for with `--idle <ms>`, never inherited from a lease that always has a value, so a supervised
+  forwarder cannot end idle by accident.
+- **A behaviour change worth the captain's eye:** a local forwarder waiting on a record a reader holds keeps its
+  lease. Today it lets the lease lapse on purpose, so waiting posts answer `queued`. With the starter that lapse
+  would start a successor that blocks on the same record, then the first resumes and stops: churn, and briefly two
+  forwarders. A reader holding the record is not a hung forwarder, so the waiting post keeps waiting.
+- One version per board; a started forwarder runs under its starter's configuration, which is the board owner's,
+  since only the owner can start one.
