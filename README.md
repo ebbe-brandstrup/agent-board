@@ -273,8 +273,8 @@ operator, accounts and keys will do.
 
    Keep it under a supervisor that restarts it whenever it ends, at least one forwarder lease apart (ten seconds
    unless the configuration's `leases.forwarder` sets another) and without giving up: a forwarder started while the last
-   one's lease is still live is refused `forwarder-running`, and the lease lapses one forwarder lease after its holder
-   stops. Keep the signing key in a file that only the
+   one's lease is still live is refused `forwarder-running`, and a holder that crashed leaves its lease live for one
+   forwarder lease. Keep the signing key in a file that only the
    installation's user can read, which the supervisor gives the forwarder as its standard input. The supervisor names
    the board's configuration with `BOARD_CONFIG`, since it gives the forwarder no shell environment, and keeps the
    forwarder's output, where a grants table's faults are said. As a systemd unit, whose output goes to the journal,

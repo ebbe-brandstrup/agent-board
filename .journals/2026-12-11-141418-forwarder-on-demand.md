@@ -352,3 +352,52 @@ For the tests whose setup changed, each break was made by hand in a scratch work
 **The gate.** On a calmer machine (load 5–15), the landed branch's full gate passed all 799 unit cases and every
 integration suite. It failed only `check:docs`, on EFFORTS.md's links to the design and plan at `specs/done/` before
 the move. The lane's own second gate failed only A17, the known flake, which passed alone.
+
+## 2026-12-11 — Closing
+
+**What shipped.** On a local board, any board command that finds no forwarder running starts one, detached, from
+the `board` entry beside it. A claim lock that the operating system releases when its holder dies keeps it to one
+per board; this was measured on macOS and in a Linux container. A started forwarder ends after an idle spell of five
+minutes by default, with a last look before it goes. A renewal makes no folder, so a forwarder whose board is gone
+ends.
+
+A NATS board's forwarder stays under the installation's supervisor. The README gives a systemd unit and a launchd
+job for it, both paced at one lease and never giving up, and `check:docs` refuses a recipe that is not. A board
+whose members run as several operating-system users gets a start-on-request path-watcher recipe. Its launchd form
+was observed starting a forwarder on a real request write. The range is `625d6dd..HEAD` on
+`implement/forwarder-on-demand`.
+
+**What went wrong getting there.**
+
+- **The design missed lifetimes beyond the forwarder's own.**
+  - A forwarder outlived its board's removal and remade the board folder, which leaked forwarders and folders during
+    gate runs.
+  - The starter abandoned children it had stopped waiting for.
+  - A supervisor's restart limits ended a refused forwarder's unit for good.
+
+  Each was found by review or by a gate leaving debris, not by the design's criteria. The design should have asked
+  of each process who ends it, and what ends when the board, the starter or the supervisor goes away.
+- **The first starter review found three structural causes:** two owners of starting, hidden inputs behind test
+  seams, and tests that read records rather than processes. They were removed in one fix lane rather than patched
+  one finding at a time.
+- **Load cost runs and attention.** Full gates under load averages of 30–40 failed a different receiver case each
+  time: A15, A6 agy, a NATS no-board wait, and A17. Every one passed alone. A quieter machine gave a clean run.
+- **Evidence was left in scratch.** Lanes wrote break passes in scratch reports. Twice a reviewer could not find them
+  in the record until they were summarised into the journal. A lane's handback should carry its break-pass lines
+  into the journal directly.
+- **Records ran ahead of the files they named.** The record commit linked `specs/done/` before the move, which left
+  `check:docs` red for a commit. A record step should move the files and add the links in one commit.
+
+**Decisions not already logged.** The integrative review's dispositions and the pacing guard are in the entries
+above.
+
+**Closure.** One closure pass, after the final reviews. It found the archive move, the T5 tick, this entry and the
+README's lease wording for a clean stop. All are closed in this commit. No open item is left on the branch.
+
+**Recorded for later.**
+
+- TECH_DEBT: a request written in a path-started forwarder's last instant waits for the next write.
+- TECH_DEBT: a launchd watcher does not see a member's outbox made after it was loaded.
+- TODOS: the agy contract flake (A17), and `check:docs` refusing two supervisor forms it could accept.
+- Not observed: the systemd units, because no systemd host was available. Their behaviour follows systemd's
+  documentation.

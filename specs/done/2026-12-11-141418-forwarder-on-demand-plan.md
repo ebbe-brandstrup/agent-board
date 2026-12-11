@@ -8,7 +8,7 @@ README shows how.
 section 3 holds the parts and section 4 the criteria F1–F14; this plan restates neither. Section 5 lists what is left
 to the builder.
 
-**Journal:** [`.journals/2026-12-11-141418-forwarder-on-demand.md`](../.journals/2026-12-11-141418-forwarder-on-demand.md).
+**Journal:** [`.journals/2026-12-11-141418-forwarder-on-demand.md`](../../.journals/2026-12-11-141418-forwarder-on-demand.md).
 
 ## Implementation handoff
 
@@ -51,4 +51,4 @@ Conditions the criteria do not name, most likely to bite first:
 | [x] | T2 | The idle spell: the `idle` lease in `src/timing.mjs` (default 300,000 ms, settable under `leases`), counted in `runForwarding` by passes that took no request; ending idle releases the lease, looks at the outboxes once more and claims again where that look takes a request; and `board forward --idle <ms>` in its form, `--help` and the README's table. | F6, F14 |
 | [x] | T3 | The starter and the local door: `ensure` (a new module under `src/local/`) spawning `board forward` detached from the `board` entry beside the running command, with its output to a bounded file in the board folder; called when a local-board command opens the board and from the local submission door's `forwarderLive`. Includes the test fixture that ends started forwarders, and the rework of local cases that queue a request with no forwarder to reach that state by F9's real cause. | F1, F2, F3, F7, F8, F9, F10 |
 | [x] | T4 | The README: the local recipe without a forward step; who starts the forwarder; for a board whose members run as several users, the owner's forwarder started when a request lands, by a systemd `.path` unit and a launchd `WatchPaths` job on the members' outboxes running `board forward --idle`, the launchd job run for real against a real `board post` and the result recorded in the journal; the residual of a request written in a forwarder's last instant in `TECH_DEBT.md`; the NATS setup's step 5 as a systemd unit and a launchd job, each with the signing key on standard input from a file; the `queued: "no-forwarder"` wording in the table and in `src/subcommands.mjs`. `check:docs` extended where it does not yet check a supervisor or path-watcher example's command line. | F11, F13 |
-| [ ] | T5 | The record: `EFFORTS.md` entry, `CHART.md` reviewed for `forwarder-on-demand`, the roadmap entry "The forwarder starts on demand" removed, the journal's closing entry, this design and plan moved to `specs/done/`, per the ship procedure's record half. | — |
+| [x] | T5 | The record: `EFFORTS.md` entry, `CHART.md` reviewed for `forwarder-on-demand`, the roadmap entry "The forwarder starts on demand" removed, the journal's closing entry, this design and plan moved to `specs/done/`, per the ship procedure's record half. | — |
