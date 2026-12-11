@@ -304,7 +304,8 @@ while the receiver that writes it is the armed one, on both boards.
 
 On a board whose members run as several operating-system users, the README starts the owner's forwarder with a
 watcher on each member's outbox, a systemd path unit or a launchd job. A watcher does not start a job that is running,
-and launchd drops an event that arrives while its job runs. A forwarder that ends its idle spell therefore releases its
+and launchd drops an event that arrives while its job runs: seen on macOS, a file written 2 seconds into a
+6-second run of a watching job started nothing when the run ended, and only a file written after it did. A forwarder that ends its idle spell therefore releases its
 lease and looks at the outboxes once more, claiming again where it finds a request. A request written between that last
 look and the process's exit is not seen: the member's post is answered `queued: "no-forwarder"` and waits for the next
 request written to a watched outbox. The window is the time between a look and an exit, not measured but expected to be short, once per

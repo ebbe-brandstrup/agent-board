@@ -149,7 +149,7 @@ board `/srv/board` writes to `/srv/board/members/run/critic/.outbox`; the watche
 member's own user makes the folder, when its first command writes a request. A job a system starts gets no shell
 environment, so each one names the board's configuration with `BOARD_CONFIG`, here a file holding
 `{ "adapter": "local", "folder": "/srv/board" }`. On Linux, a systemd path unit and the service it starts,
-`agent-board-forward.path` and `agent-board-forward.service`:
+`agent-board-start-on-request.path` and `agent-board-start-on-request.service`:
 
 ```ini
 [Unit]
@@ -173,7 +173,7 @@ Environment=BOARD_CONFIG=/etc/agent-board/config.json
 ExecStart=/usr/bin/node /path/to/agent-board/dist/board.mjs forward --watch 200 --idle 300000
 ```
 
-On macOS, a launchd job with `WatchPaths`, `dev.agent-board.forward.plist`, in the owner's `~/Library/LaunchAgents`
+On macOS, a launchd job with `WatchPaths`, `dev.agent-board.start-on-request.plist`, in the owner's `~/Library/LaunchAgents`
 (or in `/Library/LaunchDaemons` with a `UserName` key, where the owner does not stay logged in):
 
 ```xml
@@ -182,7 +182,7 @@ On macOS, a launchd job with `WatchPaths`, `dev.agent-board.forward.plist`, in t
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>dev.agent-board.forward</string>
+  <string>dev.agent-board.start-on-request</string>
   <key>ProgramArguments</key>
   <array>
     <string>/usr/local/bin/node</string>
@@ -204,24 +204,21 @@ On macOS, a launchd job with `WatchPaths`, `dev.agent-board.forward.plist`, in t
     <string>/srv/board/members/run/critic/.outbox</string>
   </array>
   <key>StandardOutPath</key>
-  <string>/srv/board/watcher.log</string>
+  <string>/srv/board/start-on-request.log</string>
   <key>StandardErrorPath</key>
-  <string>/srv/board/watcher.log</string>
+  <string>/srv/board/start-on-request.log</string>
 </dict>
 </plist>
 ```
 
-Load it with `launchctl bootstrap gui/$(id -u) dev.agent-board.forward.plist`. A job loaded while a watched outbox does
+Load it with `launchctl bootstrap gui/$(id -u) dev.agent-board.start-on-request.plist`. A job loaded while a watched outbox does
 not exist yet never watches it, even after a member's command makes it: a member's posts are answered `queued`, and
 delivered only when a request lands in another watched outbox, until the job is loaded again (`launchctl bootout`, then
-`bootstrap`). So load the job once every member has run a command, and again after a member's first one. Whether a
-systemd path unit watches an outbox made after it started has not been observed; starting it again after a member's
-first command does no harm.
+`bootstrap`). So load the job once every member has run a command, and again after a member's first one; restart a
+systemd path unit the same way.
 
 **One window stays open.** A watcher does not start a job that is already running, and launchd drops an event that
-arrives while its job runs rather than starting the job again once it ends: on a test job that ran for 6 seconds, a file
-written 2 seconds into the run started nothing when the run ended, and only a file written after it started the job
-again. A forwarder that ends its idle spell therefore releases its lease and looks at the outboxes once more, claiming
+arrives while its job runs rather than starting the job again once it ends. A forwarder that ends its idle spell therefore releases its lease and looks at the outboxes once more, claiming
 again where that look finds a request. A request written between that look and the end of the process is not seen: the
 member's post is answered `queued`, and it waits for the next request written to a watched outbox.
 
