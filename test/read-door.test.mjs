@@ -80,3 +80,53 @@ test("a receiver's read step reports an input its row's event does not give, and
   const failed = await readForReceiver({ port, member: critic, harness: HARNESS_ROWS.pi, input: framed(messageSaying('x'), { reader: critic }) });
   assert.deepEqual(failed, { read: [], queued: [], refused: [], readFailed: 'disk on fire' });
 });
+
+/** A row that reads its prompt-side text from the transcript its event names, held in `files` by path. */
+const transcriptRow = { ...HARNESS_ROWS.pi, prompt: { by: 'transcript' } };
+const agyEvent = (fields) => JSON.stringify({ hookEventName: 'PostInvocation', conversationId: 'c', ...fields });
+const transcriptLines = (steps) => steps.map((step) => `${JSON.stringify(step)}\n`).join('');
+const readFileFrom = (files) => async (path) => {
+  if (!Object.hasOwn(files, path)) throw Object.assign(new Error(`no such file ${path}`), { code: 'ENOENT' });
+  return files[path];
+};
+
+test('a read of a transcript marks read each message framed in the steps the call newly showed, reading the file the event names', async () => {
+  const [seenBefore, shown] = [messageSaying('shown to an earlier call'), messageSaying('shown to this call')];
+  const wake = (message) => `<SYSTEM_MESSAGE>\r\n${framed(message, { reader: critic }).replaceAll('\n', '\r\n')}\r\n</SYSTEM_MESSAGE>`;
+  const files = {
+    '/transcripts/c.jsonl': transcriptLines([
+      { step_index: 0, type: 'SYSTEM_MESSAGE', content: wake(seenBefore) },
+      { step_index: 1, type: 'PLANNER_RESPONSE', content: 'ok' },
+      { step_index: 2, type: 'SYSTEM_MESSAGE', content: wake(shown) },
+      { step_index: 3, type: 'PLANNER_RESPONSE' },
+    ]),
+  };
+  const board = boardRefusing();
+  const outcome = await readFromPrompt({ port: board.port, member: critic, harness: transcriptRow, input: agyEvent({ transcriptPath: '/transcripts/c.jsonl', initialNumSteps: 2 }), readFile: readFileFrom(files) });
+  assert.deepEqual(outcome, { read: [shown.id.toString()], queued: [], refused: [] });
+  assert.deepEqual(board.reads, [[shown.id.toString(), 'run/critic']]);
+});
+
+test('a read of a transcript refuses an event without a transcriptPath or an initialNumSteps, and a transcript it cannot read, marking nothing', async () => {
+  const board = boardRefusing();
+  const readFile = readFileFrom({ '/t.jsonl': '' });
+  const events = [
+    agyEvent({ initialNumSteps: 1 }),
+    agyEvent({ transcriptPath: '/t.jsonl' }),
+    agyEvent({ transcriptPath: 3, initialNumSteps: 1 }),
+    agyEvent({ transcriptPath: '/missing.jsonl', initialNumSteps: 1 }),
+    '[]',
+    'not json',
+    '',
+  ];
+  for (const input of events) {
+    await assert.rejects(readFromPrompt({ port: board.port, member: critic, harness: transcriptRow, input, readFile }), (error) => error instanceof BoardRefusal && error.code === 'bad-invocation', input);
+  }
+  assert.deepEqual(board.reads, []);
+});
+
+test("a receiver's read step reports a transcript whose line is not a step instead of refusing", async () => {
+  const readFile = readFileFrom({ '/t.jsonl': 'not a step\n' });
+  const outcome = await readForReceiver({ port: boardRefusing().port, member: critic, harness: transcriptRow, input: agyEvent({ transcriptPath: '/t.jsonl', initialNumSteps: 1 }), readFile });
+  assert.deepEqual([outcome.read, typeof outcome.readFailed], [[], 'string']);
+});

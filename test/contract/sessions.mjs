@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { eventually, NO_CASE, settles } from '../watchdog.mjs';
 import { startSupervised } from '../run-board.mjs';
 import { GRANTS } from './members.mjs';
-import { commandPath } from '../commands.mjs';
+import { agyPluginPath, commandPath } from '../commands.mjs';
 
 const RECEIVE = commandPath('board-receive');
 const READ = commandPath('board-read');
@@ -29,6 +29,11 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
  * through its member's environment, the board's `envOf(member)`, with the stand-in harnesses'
  * `codex` first on the path. Every process started is stopped by `close`.
  *
+ * - `agy(member, { id?, background?, subagent?, declines?, receiverFails?, noCap?, wakeJoinsTurn? })` starts a stand-in agy session with the agent-board plugin, as
+ *   the member `BOARD_MEMBER` names, on the conversation `id` (a new one by default); with `background` it runs another
+ *   background command beside the receiver, with `subagent` it runs each hook for a subagent's conversation too, with `declines` it does not run the command a Stop
+ *   answer names, with `receiverFails` its receiver finds no board configuration, with `noCap` agy sends the agent back as
+ *   often as the plugin asks in a turn, and with `wakeJoinsTurn` a wake that comes after the agent was sent back joins that turn. Its `type()` gives it a prompt typed by hand.
  * - `claude(member, { ended?, stoppedBeforeStart?, rewrite?, id?, source?, receiveArgs?, clockAhead? })` and `pi(member)`
  *   start a stand-in session of that harness, its hooks running `board-receive` with `receiveArgs` after the usual
  *   ones, and, with `clockAhead: { after, by }`, on a clock that runs `by` milliseconds ahead from `after` into each
@@ -39,7 +44,8 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
  *   `compact()` compacts its conversation in the same process.
  * - `receiver(member, harness, extra?, env?, input?)` runs `board-receive` as a process the case
  *   started, with `input` on its standard input, resolving `ended` to its `{ status, value, stderr }`;
- *   its `kill(signal)` signals it.
+ *   its `kill(signal)` signals it. A receiver whose standard output is not JSON, as an agy receiver's is
+ *   the wake's text alone, resolves `ended` to `{ status, text, stderr }`, its `text` that output.
  * - `codexCalls()` resolves to each call of the stand-in `codex`, `{ argv, pid, at }`.
  * - `nextHandedOver(member)` arms a codex receiver for the member in a session of its own, waits for its first hand-over,
  *   stops it and resolves to the ids it handed over, oldest first, from the member's oldest unread
@@ -48,6 +54,16 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
  * @param {object} board a board factory's board
  * @param {AbortSignal} signal the test's signal, which ends every wait
  */
+/** A receiver's standard output as the value it printed, or, where it printed text that is not JSON, as that `text`. */
+function outputOf(stdout) {
+  if (stdout === '') return { value: undefined };
+  try {
+    return { value: JSON.parse(stdout) };
+  } catch {
+    return { text: stdout };
+  }
+}
+
 export async function sessionsOn(board, signal) {
   const scratch = await mkdtemp(path.join(tmpdir(), 'board-sessions-'));
   const codexLog = path.join(scratch, 'codex.jsonl');
@@ -57,11 +73,11 @@ export async function sessionsOn(board, signal) {
   let sessions = 0;
   let lookers = 0;
   const linesIn = async (file) => (await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  const startSession = (script, member, harness, extraEnv = {}, receiveArgs = [], nodeArgs = []) => {
+  const startSession = (script, member, harness, extraEnv = {}, command = receiveCommand(member, harness)) => {
     sessions += 1;
     const events = path.join(scratch, `session-${sessions}.jsonl`);
     sessionEvents.push(events);
-    const child = startSupervised(process.execPath, [path.join(HARNESS, script), events, receiveCommand(member, harness, receiveArgs, nodeArgs)], { env: { ...envOf(member), ...extraEnv }, stdio: ['ignore', 'ignore', 'ignore'] });
+    const child = startSupervised(process.execPath, [path.join(HARNESS, script), events, command], { env: { ...envOf(member), ...extraEnv }, stdio: ['ignore', 'ignore', 'ignore'] });
     started.push(child);
     const named = (list, name) => list.filter(({ event }) => event === name);
     const signalled = async (name) => (await child).kill(name);
@@ -87,7 +103,7 @@ export async function sessionsOn(board, signal) {
       const output = { stdout: '', stderr: '' };
       supervisor.stdout.on('data', (chunk) => { output.stdout += chunk; });
       supervisor.stderr.on('data', (chunk) => { output.stderr += chunk; });
-      return new Promise((resolve) => supervisor.once('close', (status) => resolve({ status, value: output.stdout === '' ? undefined : JSON.parse(output.stdout), stderr: output.stderr })));
+      return new Promise((resolve) => supervisor.once('close', (status) => resolve({ status, ...outputOf(output.stdout), stderr: output.stderr })));
     });
     return { ended, kill: async (name) => (await child).kill(name) };
   };
@@ -100,8 +116,18 @@ export async function sessionsOn(board, signal) {
       ...(rewrite === undefined ? {} : { STAND_IN_REWRITE: rewrite }),
       ...(stoppedBeforeStart ? { STAND_IN_STOPPED_BEFORE_START: '1' } : {}),
       ...(clockAhead === undefined ? {} : { STAND_IN_CLOCK_AHEAD_AFTER_MS: String(clockAhead.after), STAND_IN_CLOCK_AHEAD_BY_MS: String(clockAhead.by) }),
-    }, receiveArgs, clockAhead === undefined ? [] : CLOCK_AHEAD_ARGS),
+    }, receiveCommand(member, 'claude', receiveArgs, clockAhead === undefined ? [] : CLOCK_AHEAD_ARGS)),
     pi: (member) => startSession('stand-in-pi.mjs', member, 'pi'),
+    agy: (member, { id, background = false, subagent = false, declines = false, receiverFails = false, noCap = false, wakeJoinsTurn = false } = {}) => startSession('stand-in-agy.mjs', member, 'agy', {
+      BOARD_MEMBER: member,
+      ...(id === undefined ? {} : { STAND_IN_SESSION_ID: id }),
+      ...(background ? { STAND_IN_BACKGROUND: '1' } : {}),
+      ...(subagent ? { STAND_IN_SUBAGENT: '1' } : {}),
+      ...(declines ? { STAND_IN_DECLINE: '1' } : {}),
+      ...(receiverFails ? { STAND_IN_RECEIVER_FAILS: '1' } : {}),
+      ...(noCap ? { STAND_IN_NO_CAP: '1' } : {}),
+      ...(wakeJoinsTurn ? { STAND_IN_WAKE_JOINS_TURN: '1' } : {}),
+    }, agyPluginPath()),
     receiver,
     codexCalls,
     nextHandedOver: async (member) => {
@@ -113,7 +139,7 @@ export async function sessionsOn(board, signal) {
       return (await next.ended).value.handedOver;
     },
     close: async () => {
-      const receivers = (await Promise.all(sessionEvents.map(linesIn))).flat().filter(({ event }) => event === 'receiver-started');
+      const receivers = (await Promise.all(sessionEvents.map(linesIn))).flat().filter(({ event }) => ['receiver-started', 'background-started'].includes(event));
       for (const { pid } of [...receivers, ...(await linesIn(codexLog))]) killIfRunning(pid);
       const running = (await Promise.allSettled(started)).filter(({ status }) => status === 'fulfilled').map(({ value }) => value);
       for (const child of running) child.kill('SIGKILL');

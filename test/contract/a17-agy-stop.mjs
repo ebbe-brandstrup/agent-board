@@ -1,0 +1,89 @@
+import { describe, test, beforeEach, afterEach, eventually } from '../watchdog.mjs';
+import assert from 'node:assert/strict';
+import { MEMBERS } from './members.mjs';
+import { sessionsForEachTest } from './sessions.mjs';
+
+const { builder, critic } = MEMBERS;
+
+/** A17: an agy session is sent back to start a receiver exactly where none runs, as the stand-in agy session shows. */
+export function a17AgyStop(newBoard) {
+  describe('A17 an agy session is sent back to start a receiver exactly where none runs', () => {
+    const { board, sessions, signal } = sessionsForEachTest({ beforeEach, afterEach }, newBoard);
+    const post = async (text) => (await board().run(['post', '--from', builder, '--to', critic, text])).value;
+    const present = async () => (await board().run(['present', critic])).value.present;
+    const stopsOf = async (session) => (await session.events()).filter(({ event }) => event === 'Stop');
+    const sentBack = async (session) => (await session.events()).filter(({ event }) => event === 'sent-back');
+
+    test('after a wake, with another background command running, the next message still wakes the session', async () => {
+      const session = sessions().agy(critic, { background: true });
+      await session.event('allowed');
+      const first = await post('one');
+      assert.ok((await session.event('receiver-ended', 0)).stdout.includes(`Message ${first.id} `));
+      await session.event('receiver-started', 1);
+      const next = await post('two');
+      const woken = await session.event('receiver-ended', 1);
+      assert.deepEqual([woken.status, woken.stdout.includes(`Message ${next.id} `)], [0, true]);
+      const events = await session.events();
+      const wokenAt = events.findIndex(({ event }) => event === 'receiver-ended');
+      const afterWake = events.slice(wokenAt).find(({ event }) => event === 'Stop');
+      assert.deepEqual([afterWake.fields.fullyIdle, JSON.parse(afterWake.stdout).decision], [false, 'continue']);
+    });
+
+    test('two sessions given one member keep one receiver between them, and neither takes it from the other', async () => {
+      const first = sessions().agy(critic, { id: 'conversation-a' });
+      await first.event('allowed');
+      await eventually(signal(), present, (is) => is === true, 'the first session\'s receiver makes the member present');
+      const second = sessions().agy(critic, { id: 'conversation-b' });
+      await second.event('turn-ended');
+      assert.deepEqual([(await stopsOf(second)).map(({ stdout }) => stdout), await sentBack(second)], [['{}'], []]);
+      const posted = await post('for the one receiver');
+      assert.ok((await first.event('receiver-ended')).stdout.includes(`Message ${posted.id} `));
+      assert.equal((await second.events()).some(({ event }) => event === 'receiver-started'), false);
+      await first.event('receiver-started', 1);
+      assert.ok((await sentBack(first)).length >= 2, 'the first session is sent back again once its receiver has handed over');
+      assert.equal((await sentBack(second)).length, 0);
+    });
+
+    test('a wake that joins the turn the agent was sent back in has the next receiver started in that turn', async () => {
+      const session = sessions().agy(critic, { wakeJoinsTurn: true });
+      await session.event('allowed');
+      const posted = await post('lands in the same turn');
+      assert.ok((await session.event('receiver-ended', 0)).stdout.includes(`Message ${posted.id} `));
+      await session.event('receiver-started', 1);
+      const events = await session.events();
+      const wokenAt = events.findIndex(({ event }) => event === 'receiver-ended');
+      const afterWake = events.slice(wokenAt).find(({ event }) => event === 'Stop');
+      assert.deepEqual([afterWake.fields.continuationActive, JSON.parse(afterWake.stdout).decision], [true, 'continue']);
+      await eventually(signal(), async () => (await board().run(['facts', posted.id, '--as', critic])).value, ({ read }) => read !== undefined);
+    });
+
+    for (const noCap of [false, true]) {
+      test(`an agent that does not start the receiver is sent back once, and once more after a prompt is typed, where agy would send it back ${noCap ? 'without end' : 'ten times'} in a turn`, async () => {
+        const session = sessions().agy(critic, { declines: true, noCap });
+        await session.event('turn-ended');
+        const firstTurn = await sentBack(session);
+        await session.type();
+        await session.event('turn-ended', 1);
+        assert.deepEqual([firstTurn.length, (await sentBack(session)).length], [1, 2]);
+      });
+    }
+
+    test('a receiver that ends before it arms has the agent sent back once, not again in the turn its ending lands in', async () => {
+      const session = sessions().agy(critic, { receiverFails: true });
+      const ended = await session.event('receiver-ended');
+      const afterEnding = (events) => events.slice(events.findIndex(({ event }) => event === 'receiver-ended'));
+      const settled = await eventually(signal(), async () => afterEnding(await session.events()), (events) => events.some(({ event }) => event === 'turn-ended'), 'the turn the receiver\'s ending lands in ends');
+      const answers = settled.filter(({ event }) => event === 'Stop').map(({ stdout }) => stdout);
+      assert.deepEqual([ended.status === 0, answers, (await sentBack(session)).length], [false, ['{}'], 1]);
+    });
+
+    test('a hook in a subagent\'s conversation answers its nothing, so only the session itself is sent back', async () => {
+      const session = sessions().agy(critic, { subagent: true });
+      await session.event('turn-ended');
+      const events = await session.events();
+      const answered = (name) => events.filter((event) => event.event === name).map(({ stdout }) => stdout);
+      assert.deepEqual([answered('subagent-PostInvocation'), answered('subagent-Stop'), answered('subagent-PreToolUse')], [['{}', '{}', '{}'], ['{}', '{}'], ['']]);
+      assert.equal((await sentBack(session)).length, 1);
+    });
+  });
+}

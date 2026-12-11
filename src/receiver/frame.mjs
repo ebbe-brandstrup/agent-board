@@ -31,7 +31,7 @@ const LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
  * thread, the sender the board enforced, what the board verified that sender by, and how many
  * characters of body follow; the body; and a
  * line `End of message <id>.` closing it. The body is the message's text with `| ` before each of
- * its lines, or, where the whole frame would be more than `maxBytes` bytes of UTF-8, as much of the
+ * its lines, or, where the whole frame would be more than `maxBytes` bytes as its harness carries them, as much of the
  * start of that as fits, then the board's own line saying how long the whole text is and the
  * `board show` command that reads it as `reader`.
  *
@@ -39,16 +39,28 @@ const LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
  * where a header or a closing line stands, for a reader of the session as for `framedIds`.
  *
  * @param {{ id: BoardId, thread: BoardId, from: MemberId, text: string, verifiedBy: string }} message as the board gives it
- * @param {{ reader: MemberId, maxBytes?: number }} handOver the member it is handed to, and the most
- *   its harness row's mechanism carries
+ * @param {{ reader: MemberId, maxBytes?: number, lineEndBytes?: number }} handOver the member it is
+ *   handed to, the most its harness row's mechanism carries and how many bytes the harness carries a
+ *   line end in, as `carriedBytes` counts
  * @returns {string}
  */
-export function framed(message, { reader, maxBytes = Infinity }) {
+export function framed(message, { reader, maxBytes = Infinity, lineEndBytes = 1 }) {
   const whole = frameOf(message, sendersLines(message.text));
-  if (Buffer.byteLength(whole) <= maxBytes) return whole;
+  if (carriedBytes(whole, lineEndBytes) <= maxBytes) return whole;
   const pointer = `\n[The message goes on: its whole text is ${message.text.length} characters; read it with: board show ${message.id} --as ${reader}]`;
-  const fixed = Buffer.byteLength(frameOf(message, pointer, '9'.repeat(LENGTH_DIGITS)));
-  return frameOf(message, `${startWithin(sendersLines(message.text), maxBytes - fixed)}${pointer}`);
+  const fixed = carriedBytes(frameOf(message, pointer, '9'.repeat(LENGTH_DIGITS)), lineEndBytes);
+  return frameOf(message, `${startWithin(sendersLines(message.text), maxBytes - fixed, lineEndBytes)}${pointer}`);
+}
+
+/**
+ * @param {string} text
+ * @param {number} lineEndBytes how many bytes the harness carries each `\n` in: two for a harness
+ *   whose terminal writes it as `\r\n`
+ * @returns {number} the bytes of `text` as the harness carries it, in UTF-8
+ */
+export function carriedBytes(text, lineEndBytes) {
+  const lineEnds = text.split('\n').length - 1;
+  return Buffer.byteLength(text) + lineEnds * (lineEndBytes - 1);
 }
 
 /**
@@ -66,19 +78,21 @@ export function wakeText(frames, waiting) {
 
 /**
  * @param {number} maxBytes the most a wake may be, its row's bound
+ * @param {number} [lineEndBytes] as `framed` takes it
  * @returns {number} the most its frames may take, leaving room for the longest line saying how many more wait
  */
-export function wakeRoom(maxBytes) {
-  return maxBytes - WAITING_LINE_ROOM;
+export function wakeRoom(maxBytes, lineEndBytes = 1) {
+  return maxBytes - carriedBytes(WAITING_LINE, lineEndBytes);
 }
 
 /**
  * @param {string[]} frames
  * @param {number} maxBytes the most a wake may be, its row's bound
+ * @param {number} [lineEndBytes] as `framed` takes it
  * @returns {boolean} whether a wake of these frames stays within `maxBytes`, however many more wait
  */
-export function fitsWake(frames, maxBytes) {
-  return Buffer.byteLength(wakeText(frames, 0)) <= wakeRoom(maxBytes);
+export function fitsWake(frames, maxBytes, lineEndBytes = 1) {
+  return carriedBytes(wakeText(frames, 0), lineEndBytes) <= wakeRoom(maxBytes, lineEndBytes);
 }
 
 /**
@@ -93,8 +107,8 @@ function waitingLine(waiting) {
     : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;
 }
 
-/** The room the longest line saying how many more wait takes, with what stands between it and the last frame. */
-const WAITING_LINE_ROOM = Buffer.byteLength(`${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`);
+/** The longest line saying how many more wait, with what stands between it and the last frame. */
+const WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
 
 /**
  * The messages a session shows it has, read from the text of its prompt-side event.
@@ -126,12 +140,12 @@ function frameOf({ id, thread, from, verifiedBy }, body, length = String(body.le
   return `Message ${id} on thread ${thread} from ${from}, ${VOUCHED[verifiedBy]}, ${length} characters follow:\n${body}${closingLine(id)}`;
 }
 
-/** The longest start of `text`, whole characters only, that is at most `bytes` bytes of UTF-8. */
-function startWithin(text, bytes) {
+/** The longest start of `text`, whole characters only, that is at most `bytes` bytes as `carriedBytes` counts. */
+function startWithin(text, bytes, lineEndBytes) {
   let start = '';
   let used = 0;
   for (const character of text) {
-    used += Buffer.byteLength(character);
+    used += carriedBytes(character, lineEndBytes);
     if (used > bytes) break;
     start += character;
   }

@@ -4,7 +4,9 @@ import { runSingleCommand } from '../src/command.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { RECEIVE } from '../src/receiver/commands.mjs';
-import { framed } from '../src/receiver/frame.mjs';
+import { framed, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
+import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
+import { finish } from '../src/process-io.mjs';
 import { otherWorkFirst, virtualClock } from './clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { timeText } from '../src/time-forms.mjs';
@@ -117,4 +119,27 @@ test("a receiver keeps the board's configured wake interval since the member's l
   const { io, wakes } = ioWhoseReadsFail([waiting], { prompt: '', wakeInterval: 7000, wokenAt: 0 });
   const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
   assert.deepEqual([exitCode, value.handedOver, wakes], [2, [waiting.id.toString()], [7000]]);
+});
+
+test("an agy receiver's answer is the wake's text alone on standard output with exit 0, and the outcome stays the answer's value", async () => {
+  const waiting = messageSaying('for the agy session');
+  const { io } = ioWhoseReadsFail([waiting], { prompt: '' });
+  const answer = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'agy', '--session', SESSION], io, { forHarness: true });
+  assert.deepEqual([answer.exitCode, answer.value.handedOver, answer.value.ended, answer.stderr], [0, [waiting.id.toString()], 'handed-over', undefined]);
+  assert.equal(answer.stdout, wakeText([framed(waiting, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.agy.maxBytes, 2), lineEndBytes: 2 })], 0));
+});
+
+test('finish prints an answer that has standard output text as that text alone, and any other answer as its JSON value on its own line', () => {
+  const written = [];
+  const write = process.stdout.write;
+  const exitCode = process.exitCode;
+  process.stdout.write = (chunk) => { written.push(String(chunk)); return true; };
+  try {
+    finish({ exitCode: 0, value: { ended: 'handed-over' }, stdout: 'the text\n' });
+    finish({ exitCode: 0, value: { ended: 'timeout' } });
+  } finally {
+    process.stdout.write = write;
+    process.exitCode = exitCode;
+  }
+  assert.deepEqual(written, ['the text\n', '{"ended":"timeout"}\n']);
 });

@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
  * Builds each command into one file under `dist/` that other tools can vendor, with nothing to
- * install beside it but Node: `node scripts/build.mjs`. With `--check`, writes nothing and exits 1
+ * install beside it but Node: `node scripts/build.mjs`, and the agy plugin's folder, `dist/agy-plugin/`,
+ * from `plugins/agy/` and the builds of the commands its hooks run. With `--check`, writes nothing and exits 1
  * where `dist/` is not what the source builds to now, naming each file that differs, is missing or
  * is not one the build makes, so the files a commit holds are known to be the build of that
  * commit's source.
  */
-import { readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -15,15 +16,22 @@ import { COMMANDS } from './commands.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = path.join(ROOT, 'dist');
 
+/** The agy plugin's folder, written under `dist` as the plugin folder agy loads, and where its sources are. */
+const PLUGIN = path.join(DIST, 'agy-plugin');
+const PLUGIN_SOURCES = path.join(ROOT, 'plugins', 'agy');
+const PLUGIN_FILES = ['plugin.json', 'hooks.json', path.join('rules', 'AGENTS.md')];
+/** The commands the plugin's hooks run, built into the plugin's folder as well, so the folder holds everything it runs. */
+const PLUGIN_COMMANDS = ['board-agy-hook', 'board-receive'];
+
 /**
  * A module written as CommonJS, such as the NATS client's signing library, asks for Node's own
  * modules with `require`, which an ES module bundle does not define; each file defines it first.
  */
 const REQUIRE = "import { createRequire as __boardRequire } from 'node:module'; const require = __boardRequire(import.meta.url);";
 
-const options = {
-  entryPoints: COMMANDS.map((name) => path.join(ROOT, 'bin', `${name}.mjs`)),
-  outdir: DIST,
+const optionsFor = (commands, outdir) => ({
+  entryPoints: commands.map((name) => path.join(ROOT, 'bin', `${name}.mjs`)),
+  outdir,
   outExtension: { '.js': '.mjs' },
   bundle: true,
   platform: 'node',
@@ -32,21 +40,39 @@ const options = {
   legalComments: 'none',
   banner: { js: REQUIRE },
   logLevel: 'warning',
-};
+  write: false,
+});
 
+/** @returns {Promise<Map<string, string>>} the text of each file `dist` holds, by its path, as the source builds it now */
+async function builtFiles() {
+  const files = new Map();
+  for (const options of [optionsFor(COMMANDS, DIST), optionsFor(PLUGIN_COMMANDS, PLUGIN)]) {
+    for (const { path: file, text } of (await build(options)).outputFiles) files.set(file, text);
+  }
+  for (const file of PLUGIN_FILES) files.set(path.join(PLUGIN, file), await readFile(path.join(PLUGIN_SOURCES, file), 'utf8'));
+  return files;
+}
+
+async function filesUnder(folder) {
+  const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+  return (await Promise.all(entries.map((entry) => (entry.isDirectory() ? filesUnder(path.join(folder, entry.name)) : [path.join(folder, entry.name)])))).flat();
+}
+
+const built = await builtFiles();
 if (process.argv.includes('--check')) {
-  const { outputFiles } = await build({ ...options, write: false });
   const stale = [];
-  for (const { path: file, text } of outputFiles) {
+  for (const [file, text] of built) {
     if ((await readFile(file, 'utf8').catch(() => undefined)) !== text) stale.push(path.relative(ROOT, file));
   }
-  const built = new Set(outputFiles.map(({ path: file }) => path.basename(file)));
-  for (const name of await readdir(DIST).catch(() => [])) if (!built.has(name)) stale.push(path.join('dist', name));
+  for (const file of await filesUnder(DIST)) if (!built.has(file)) stale.push(path.relative(ROOT, file));
   if (stale.length > 0) {
     console.error(`not the build of the source; run node --run build: ${stale.join(', ')}`);
     process.exit(1);
   }
 } else {
   await rm(DIST, { recursive: true, force: true });
-  await build(options);
+  for (const [file, text] of built) {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, text);
+  }
 }
