@@ -59,6 +59,9 @@ const UNREAD_PAGE = 500;
  * @param {string} root the board folder
  * @param {import('../timing.mjs').Timing} timing the clock the port reads, and the length of the
  *   staleness of a temporary file
+ * @param {{ starter?: { ensure: () => Promise<boolean> } }} [context] `starter`, where there is one, is asked
+ *   whether a forwarder is live, and starts one where none is (`forwarderStarter`); without one a post asks
+ *   only whether a lease is live
  * @returns {import('../adapter.mjs').BoardPort} whose `post` and `markRead` write their request and wait for
  *   the forwarder's decision for as long as a forwarder's record is live (`submission.mjs`): `post`
  *   resolves `{ id, thread }` once the record holds it, or `{ id, queued: 'no-forwarder' }` where no
@@ -72,12 +75,12 @@ const UNREAD_PAGE = 500;
  *   post, a read or an acknowledgement is refused `outbox-full`, writing nothing, where the member's
  *   outbox holds `MAX_OUTBOX_ENTRIES` entries or more.
  */
-export function openLocalBoard(root, timing) {
+export function openLocalBoard(root, timing, { starter } = {}) {
   const folder = boardFolder(root);
   return asPort({
-    post: (message) => post(folder, message, timing),
+    post: (message) => post(folder, message, timing, starter),
     take: (member, { timeout } = {}) => take(folder, member, timeout, timing),
-    markRead: (id, reader) => markRead(folder, id, reader, timing),
+    markRead: (id, reader) => markRead(folder, id, reader, timing, starter),
     heartbeat: (member, ttl) => heartbeat(folder, member, ttl, timing),
     facts: (reader, id) => facts(folder, reader, id, timing),
     present: (member) => present(folder, member, timing),
@@ -97,14 +100,14 @@ export function openLocalBoard(root, timing) {
   });
 }
 
-async function post(folder, { from, to, text, replyTo, id }, timing) {
+async function post(folder, { from, to, text, replyTo, id }, timing, starter) {
   const asked = { message: id ?? BoardId.fresh(timing.clock) };
   const own = await ownFoldersOf(folder, from);
   await tidyOutbox(folder, own, timing);
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, from);
   const held = () => pollRecord(folder, (record) => shownPost(grants, from, record.post(asked.message)));
-  const settled = await submitPost(requestsOf(folder, own, asked, timing, held), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  const settled = await submitPost(requestsOf(folder, own, asked, timing, held, starter), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
   return answerOfPost(asked.message, settled);
 }
 
@@ -116,7 +119,7 @@ async function post(folder, { from, to, text, replyTo, id }, timing) {
  * @returns {Promise<{ recorded: boolean }>}
  * @throws {BoardRefusal} `unknown-message` and `not-granted` as the forwarder refuses them
  */
-async function markRead(folder, id, reader, timing) {
+async function markRead(folder, id, reader, timing, starter) {
   const own = await ownFoldersOf(folder, reader);
   await tidyOutbox(folder, own, timing);
   const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
@@ -125,18 +128,18 @@ async function markRead(folder, id, reader, timing) {
   if (addressed !== undefined) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
   refuseUnlessDefined(grants, reader);
   const held = () => pollRecord(folder, (record) => settledView(record, reader, asked));
-  return submitRead(requestsOf(folder, own, asked, timing, held), asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  return submitRead(requestsOf(folder, own, asked, timing, held, starter), asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
 }
 
 /**
  * The member's outbox and the record, as the door `submission.mjs` submits a request through: a
  * request is a file in the outbox, removed once the record holds its outcome.
  */
-function requestsOf(folder, own, asked, timing, held) {
+function requestsOf(folder, own, asked, timing, held, starter) {
   return {
     held,
     refusal: (name) => pollRecord(folder, (record) => record.refusal(own.member, name)),
-    forwarderLive: () => forwarderLive(folder, timing),
+    forwarderLive: () => starter?.ensure() ?? forwarderLive(folder, timing),
     write: async (name, request) => {
       const first = await writeIntoOutbox(own, { name, text: serialiseRequest(request) }, { now: timing.clock.now });
       return { remove: () => removeInOwnFolder(own, path.join(own.outbox, name)), existing: first === undefined ? undefined : postAsked(own.member, first) };

@@ -20,8 +20,13 @@ const DIST = path.join(ROOT, 'dist');
 const PLUGIN = path.join(DIST, 'agy-plugin');
 const PLUGIN_SOURCES = path.join(ROOT, 'plugins', 'agy');
 const PLUGIN_FILES = ['plugin.json', 'hooks.json', path.join('rules', 'AGENTS.md')];
-/** The commands the plugin's hooks run, built into the plugin's folder as well, so the folder holds everything it runs. */
-const PLUGIN_COMMANDS = ['board-agy-hook', 'board-receive'];
+/**
+ * The commands the plugin's hooks run, built into the plugin's folder as well, so the folder holds everything it runs,
+ * and `board`, which a command starts a local board's forwarder from (`board forward`): it is looked for beside the
+ * command that runs, so every folder a command is written into holds it.
+ */
+const PLUGIN_COMMANDS = ['board', 'board-agy-hook', 'board-receive'];
+const BOARD_ENTRY = 'board.mjs';
 
 /**
  * A module written as CommonJS, such as the NATS client's signing library, asks for Node's own
@@ -65,8 +70,13 @@ if (process.argv.includes('--check')) {
     if ((await readFile(file, 'utf8').catch(() => undefined)) !== text) stale.push(path.relative(ROOT, file));
   }
   for (const file of await filesUnder(DIST)) if (!built.has(file)) stale.push(path.relative(ROOT, file));
-  if (stale.length > 0) {
-    console.error(`not the build of the source; run node --run build: ${stale.join(', ')}`);
+  const unbuilt = [];
+  for (const folder of [DIST, PLUGIN]) {
+    const names = (await readdir(folder).catch(() => [])).filter((name) => name.endsWith('.mjs'));
+    if (names.length > 0 && !names.includes(BOARD_ENTRY)) unbuilt.push(`${path.relative(ROOT, folder)} holds a command and no ${BOARD_ENTRY}, which a command starts a local board's forwarder from`);
+  }
+  if (stale.length > 0 || unbuilt.length > 0) {
+    console.error(`not the build of the source; run node --run build: ${[...stale, ...unbuilt].join(', ')}`);
     process.exit(1);
   }
 } else {

@@ -73,7 +73,7 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  */
 export async function runForwarder(root, { watch, idle, emit, timing, signal, openRecord = openRecordForWriting }) {
   const folder = boardFolder(root);
-  const lease = { holder: randomBytes(8).toString('hex'), length: timing.leases.forwarder };
+  const lease = { holder: randomBytes(8).toString('hex'), length: timing.leases.forwarder, pid: String(process.pid) };
   const { clock, leases } = timing;
   const run = { record: undefined, userIds: userIdCache(), clock };
   return runForwarding({
@@ -176,8 +176,9 @@ async function decideRequests(folder, run, judged, pass, progressed) {
 }
 
 /**
- * Takes every request a pass would decide at `now` from the outbox of each member the grants define
- * or left out (`requesters`), letting other work run between one member and the next.
+ * Takes every request waiting at `now` in the outbox of each member the grants define or left out
+ * (`requesters`), for a pass to decide or for the last look to count, letting other work run between
+ * one member and the next.
  */
 async function requestsInEachOutbox(folder, run, judged, progressed) {
   const entries = [];

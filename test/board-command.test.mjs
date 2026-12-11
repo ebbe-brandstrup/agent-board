@@ -1,6 +1,7 @@
 import { after, test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { openBoard } from '../src/open-board.mjs';
+import { allEnded, leasedForwarderPids, signalAll } from './local/started-forwarders.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +18,12 @@ import { systemClock } from '../src/system-clock.mjs';
 
 const board = commandPath('board');
 const scratch = mkdtempSync(path.join(tmpdir(), 'board-command-'));
-after(() => rmSync(scratch, { recursive: true, force: true }));
+after(async () => {
+  const started = await leasedForwarderPids(path.join(scratch, 'board', 'forwarders'));
+  signalAll(started, 'SIGTERM');
+  await allEnded(started);
+  rmSync(scratch, { recursive: true, force: true });
+});
 const localConfig = path.join(scratch, 'local.json');
 writeFileSync(localConfig, JSON.stringify({ folder: path.join(scratch, 'board') }));
 

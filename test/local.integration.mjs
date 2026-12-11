@@ -45,11 +45,19 @@ describe('the local board', () => {
   const listen = (timeout) => board.run(['listen', '--as', MEMBERS.critic, '--timeout', String(timeout)]);
 
   test('the forwarder prints the board folder it forwards for first, then one line per pass', async () => {
+    await board.allowForwarders();
     const { status, stdout } = await board.runText(['forward']);
     assert.equal(status, 0);
     const lines = stdout.trimEnd().split('\n').map((line) => JSON.parse(line));
     assert.deepEqual(lines[0], { forwarding: board.folder });
     assert.equal(lines.length, 2);
+  });
+
+  test('a post on a board with no forwarder running is delivered, by the forwarder the post starts', async () => {
+    await board.allowForwarders();
+    const { status, value } = await post('nothing runs yet');
+    assert.deepEqual([status, typeof value.id, typeof value.thread, value.queued], [0, 'string', 'string', undefined]);
+    assert.equal((await board.forwarderPids()).length, 1);
   });
 
   test('each command reading or writing the record prints one JSON value and nothing on standard error', async () => {

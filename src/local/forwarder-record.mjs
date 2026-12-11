@@ -6,7 +6,7 @@ import { jsonNamesIn, removeIfPresent, textIfPresent } from './files.mjs';
 import { makeBoardFolder, writeInBoard } from './board-folders.mjs';
 import { underClaimLock } from './claim-lock.mjs';
 
-/** @typedef {{ holder: string, length: number }} ForwarderLease a forwarder's token and how long its record stays live */
+/** @typedef {{ holder: string, length: number, pid?: string }} ForwarderLease a forwarder's token, how long its record stays live, and the id of its process */
 
 export { forwarderRecord, hasLiveForwarder, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 
@@ -80,8 +80,8 @@ export async function releaseForwarderRecord(folder, holder) {
   await removeIfPresent(fileOf(folder, holder));
 }
 
-async function writeOwn(folder, { holder, length }, now) {
-  await writeInBoard(path.dirname(folder), fileOf(folder, holder), serialiseForwarderRecord(forwarderRecord(holder, now(), length)), now);
+async function writeOwn(folder, { holder, length, pid }, now) {
+  await writeInBoard(path.dirname(folder), fileOf(folder, holder), serialiseForwarderRecord(forwarderRecord(holder, now(), length, pid)), now);
 }
 
 function runningRefusal(folder) {

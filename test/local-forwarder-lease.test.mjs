@@ -238,3 +238,22 @@ test('a forwarder waiting to take its record while another connection holds the 
   const ended = await runForwarder(root, { watch: WATCH_MS, emit: (line) => lines.push(line), timing, signal: stopping.signal });
   assert.deepEqual([ended, clock.slept.length, lines, recordFilesIn(folder)], [{ stopped: root }, 3, [], []]);
 });
+
+test("a running forwarder's record names the process that runs it", async () => {
+  const { root, folder, timing } = await boardOf();
+  const stopping = new AbortController();
+  let named;
+  const openRecord = (file, options) => {
+    const record = openRecordForWriting(file, options);
+    return {
+      ...record,
+      available: () => {
+        record.available();
+        named ??= readdirSync(folder.forwarders).filter((name) => name.endsWith('.json')).map((name) => JSON.parse(readFileSync(path.join(folder.forwarders, name), 'utf8')).pid);
+        stopping.abort();
+      },
+    };
+  };
+  await runForwarder(root, { watch: WATCH_MS, emit: () => {}, timing, openRecord, signal: stopping.signal });
+  assert.deepEqual(named, [String(process.pid)]);
+});

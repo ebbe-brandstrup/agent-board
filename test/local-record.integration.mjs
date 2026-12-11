@@ -164,7 +164,7 @@ describe("the local board's record, which only forwarders write", () => {
     await recordExpired();
     await board.start();
     await resumeFirst();
-    const [first, second] = board.forwarderPids();
+    const [first, second] = await board.forwarderPids();
     await hasEnded(first);
     assert.equal(await liveRecords(1), 1, "the successor's record is live and the first's is gone");
     const posted = await post('after the first ended');
@@ -189,7 +189,7 @@ describe("the local board's record, which only forwarders write", () => {
     const ids = Array.from({ length: 12 }, () => BoardId.fresh(systemClock)).sort((a, b) => a.toString().localeCompare(b.toString()));
     for (const id of ids) await queuePost(id, `post ${id}`);
     await release();
-    const [first, second] = board.forwarderPids();
+    const [first, second] = await board.forwarderPids();
     await hasEnded(first);
     assert.equal(await liveRecords(1), 1);
     const posted = await post('after the first ended');
@@ -219,7 +219,7 @@ describe("the local board's record, which only forwarders write", () => {
         if (live !== undefined && !expiries.includes(live.until)) expiries.push(live.until);
         return expiries.length;
       }, (renewals) => renewals >= 3, "the forwarder's record is renewed while the board's record is held");
-      for (const pid of held.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);
+      for (const pid of await held.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);
       const posting = held.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'made while it is held']);
       holder.exec('COMMIT');
       const posted = await posting;

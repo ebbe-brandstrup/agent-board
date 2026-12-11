@@ -141,3 +141,18 @@ test("a taken message's acknowledgement is a request in its recipient's outbox, 
   assert.deepEqual(asked.map(({ message, fact }) => [message.toString(), fact]), [[id.toString(), ASKS.acknowledge]]);
   assert.equal(await board.take(critic, { timeout: 0 }), undefined);
 });
+
+test('a post asks the starter of its board whether a forwarder is live, and is delivered where the starter has one by then and queued where it has none', async () => {
+  const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
+  for (const [started, expected] of [[false, 'no-forwarder'], [true, undefined]]) {
+    const { root, folder } = await boardHolding();
+    await mkdir(folder.grants, { recursive: true });
+    await writeFile(path.join(folder.grants, 'members.json'), JSON.stringify({ members: { [builder]: { address: [critic] }, [critic]: {} } }));
+    const asked = [];
+    const starter = { ensure: async () => (asked.push('ensure'), started) };
+    const post = openLocalBoard(root, timingOn(boundedClock(2 * ONE_MINUTE, START)), { starter }).post({ from: builder, to: critic, text: 'ask the starter' });
+    if (started) await assert.rejects(post, /the clock was slept past/);
+    else assert.equal((await post).queued, expected);
+    assert.ok(asked.length >= 1, 'the starter was asked');
+  }
+});
