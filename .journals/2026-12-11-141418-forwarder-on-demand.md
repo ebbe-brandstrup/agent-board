@@ -111,3 +111,19 @@ starter's rule, spawn the `board` entry beside the running command, has no targe
 puts `board.mjs` into every folder it writes a command into, and the build check refuses a folder holding a command
 without it. Rejected: a hidden mode in every entry that turns it into a forwarder (a second, undocumented door into
 the same process), and letting those commands start nothing (the hook marks reads, which need a forwarder).
+
+## 2026-12-11 — B1 landed: the claim lock, the held record, the idle spell
+
+- The lock is SQLite `BEGIN IMMEDIATE` on `forwarders/claim.lock`, timeout 0, retried on the injected clock. F12: the
+  claim cases ran inside `node:24-slim` (Linux 7.0.14-linuxkit, Node 24.24.0) on the container's own file system,
+  9 of 9 passing, including the SIGKILL case.
+- **Auto-resolved, user-visible but settled by the design:** `board forward --idle` on a NATS board is refused
+  `bad-invocation`, as the local forwarder refuses `--grants`. The design's call is that the idle spell is the local
+  board's.
+- **Surprise:** no request is ever taken and then deferred today. `whatToTake` defers only acknowledgements, which
+  nobody waits on. So "a waiting post keeps its forwarder" holds through the held-record rule (a pass that could not
+  look is not quiet), not through deferred requests. The design's wording in "What idle counts" is still true and
+  stays.
+- Four integration cases in `local-record.integration.mjs` asserted the old rule: two forwarders both live after a
+  pause, and a held record answering `queued`. They were replaced by cases on the new rule: the resumed forwarder
+  ends, and a held record keeps the lease while the post waits.
