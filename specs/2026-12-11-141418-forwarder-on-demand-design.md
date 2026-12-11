@@ -82,8 +82,8 @@ like the others under `leases`: it is the length the starter gives a forwarder i
 ### What `queued: "no-forwarder"` means afterwards
 
 The submission core does not change. On a local board, `no-forwarder` now means a forwarder could not be had: the
-running user may not start one, or the one started ended without its lease becoming live (its folder unwritable, its
-grants unreadable, it crashed). On NATS it means what it means today.
+running user may not start one, or the one started ended without its lease becoming live (its folder unwritable, it
+crashed). On NATS it means what it means today.
 
 ### The started forwarder
 
@@ -95,7 +95,7 @@ holding the latest run's, bounded in size; a claimant that loses the claim never
 
 `board forward` run by hand works as today and may also be given the idle length. A supervised forwarder and the
 started ones share the claim: whichever holds a live lease forwards, and a supervised one refused `forwarder-running`
-is restarted by its supervisor.
+is restarted by its supervisor, which waits at least one forwarder lease between starts and never gives up.
 
 ### Calls settled in planning
 

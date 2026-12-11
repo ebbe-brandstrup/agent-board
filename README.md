@@ -39,8 +39,8 @@ a lost message, and nothing the board holds is refused or dropped for being slow
 
 The commands need Node.js 24 or later.
 
-**Upgrading.** Commands and forwarders of different versions do not share a board. Stop a forwarder kept under a
-supervisor before upgrading and start it again from the new build; a forwarder that a command started ends by itself
+**Upgrading.** Commands and forwarders of different versions do not share a board. Stop any forwarder you run,
+under a supervisor or in a terminal, before upgrading and start it again from the new build; a forwarder that a command started ends by itself
 after its idle length.
 
 ## The command-line contract
@@ -88,8 +88,8 @@ board](#setting-up-a-nats-board) shows.
 decision with no time limit while a forwarder runs. A post answered `{ "id", "queued": "no-forwarder" }` with exit 0
 has its request left on the board for the next forwarder to deliver, and that answer is how a caller learns that no
 forwarder ran when it posted. On a local board it means a forwarder could not be had: the running user may not start
-one, or the one the command started did not claim the board within a forwarder lease (its folder unwritable, its grants
-unreadable; `forwarder.log` says why). On a NATS board it means that none runs, or that the one that ran stopped while
+one, or the one the command started did not claim the board within a forwarder lease (its folder unwritable, or it crashed;
+`forwarder.log` says why). On a NATS board it means that none runs, or that the one that ran stopped while
 the post waited. A post refused `unconfirmed` is the one outcome left open: it may or may not have reached the board,
 and posting again with `--id <id>` settles it, since the same id with the same content is one post.
 
@@ -266,7 +266,10 @@ operator, accounts and keys will do.
    node /path/to/agent-board/dist/board.mjs forward --watch 200 --grants /srv/board/grants < signing-key
    ```
 
-   Keep it under a supervisor that restarts it whenever it ends, and keep the signing key in a file that only the
+   Keep it under a supervisor that restarts it whenever it ends, at least one forwarder lease apart (ten seconds
+   unless the configuration's `leases.forwarder` sets another) and without giving up: a forwarder started while the last
+   one's lease is still live is refused `forwarder-running`, and the lease lapses one forwarder lease after its holder
+   stops. Keep the signing key in a file that only the
    installation's user can read, which the supervisor gives the forwarder as its standard input. The supervisor names
    the board's configuration with `BOARD_CONFIG`, since it gives the forwarder no shell environment, and keeps the
    forwarder's output, where a grants table's faults are said. As a systemd unit, whose output goes to the journal,
@@ -275,6 +278,7 @@ operator, accounts and keys will do.
    ```ini
    [Unit]
    Description=agent-board forwarder
+   StartLimitIntervalSec=0
 
    [Service]
    User=board
@@ -282,6 +286,7 @@ operator, accounts and keys will do.
    StandardInput=file:/etc/agent-board/signing-key
    ExecStart=/usr/bin/node /path/to/agent-board/dist/board.mjs forward --watch 200 --grants /srv/board/grants
    Restart=always
+   RestartSec=10s
 
    [Install]
    WantedBy=multi-user.target
