@@ -73,9 +73,11 @@ and the process's exit waits for the next request write to a watched outbox. Tha
 ### What "idle" counts
 
 A pass is idle where it took no request for a decision. A request nobody waits on that would only wait is not taken
-(`whatToTake`), so it does not keep a forwarder alive; a request someone waits on is taken even where it is deferred,
-so a waiting post keeps its forwarder. The idle length is a new lease, `idle`, "a board in use from one that is not",
-default 300,000 ms, set like the others under `leases`.
+(`whatToTake`), so it does not keep a forwarder alive, and a request someone waits on is always taken. A pass that
+could not look, because a reader holds the record, is not idle either, so a post waiting behind a held record keeps
+its forwarder. The idle length is a new lease, `idle`, "a board in use from one that is not", default 300,000 ms, set
+like the others under `leases`: it is the length the starter gives a forwarder it starts, and `board forward --idle
+<ms>` gives a hand-run one its own.
 
 ### What `queued: "no-forwarder"` means afterwards
 
@@ -132,7 +134,8 @@ them to tasks; setup, invocation and baseline are recorded there and in the jour
 - **F5 — A forwarder that resumes after a successor took over stops.** At unit level: a renewal that finds another
   holder's record live ends the run with its lease released.
 - **F6 — It ends after an idle spell.** With `leases.idle` set short, a started forwarder releases its lease and its
-  process ends once no request has been taken for that long; one with a post waiting on a deferred decision does not.
+  process ends once no request has been taken for that long; one whose record a reader holds does not, and an
+  acknowledgement nobody waits on does not keep it running.
 - **F7 — Ending idle never strands a post.** A post whose request is written as its forwarder ends idle is delivered,
   by a forwarder started again, and is not answered `queued`.
 - **F8 — It outlives what started it.** A forwarder started by a `board-receive` run as a stand-in harness's hook keeps
