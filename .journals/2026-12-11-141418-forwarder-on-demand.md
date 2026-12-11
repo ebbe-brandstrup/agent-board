@@ -141,3 +141,31 @@ include eight claims at once leaving one holder and a SIGKILLed lock holder not 
 A visible change came with the signal fix: a SIGTERM that reaches `board forward` while it waits for the claim lock at
 start now prints `{ "stopped" }` alone, where it was a `board-failed` refusal before. That matches the command's help,
 "{stopped} once SIGTERM … stops it".
+
+## 2026-12-11 — B2 landed: the starter; three rulings on its concerns
+
+The starter (`src/local/forwarder-starter.mjs`, `forwarder-launch.mjs`) spawns `board forward --watch 200 --idle
+<leases.idle>` from the `board.mjs` beside the running command's real path, detached, its output in the board
+folder's `forwarder.log`. A losing claimant's output is discarded by a temp-and-rename. Every port operation of a
+local board ensures first (a wrapper in `open-board.mjs`), as does the submission door's liveness. The lease record
+carries the holder's process id, which is how test fixtures end what a command started. The test factory gets "no
+forwarder can be had" from a real cause: its `forwarders` folder is mode 0555 until a case allows forwarders.
+Landing it on B1's fixes conflicted only in a doc comment and in two tests added at the same place. The full gate
+passed with both.
+
+Rulings on the builder's concerns:
+
+- **No environment-variable handshake.** The builder bounded the output with `BOARD_FORWARDER_OUTPUT_LIMIT`, read by
+  the child, and a cut-back. That is a second, undocumented door into `board forward`. **Ruled:** a forwarder run
+  with `--idle` prints its start, its grants faults and its stop, and no per-pass lines. A forwarder with an idle
+  length is one nobody watches, so pass lines were only for a terminal. The faults line is printed only on a change,
+  so the file is bounded by construction, and the variable and the cut-back go.
+- **The starter's wait is bounded by one forwarder lease.** A child that neither claims nor exits would hold the
+  command for ever. A lease is the board's own measure of a forwarder that is not making progress, so after one
+  lease with no claim, the starter answers that no forwarder could be had.
+- **The child's standard error reaches the output file**, pinned by a case, since a forwarder that crashes before
+  printing is otherwise unexplained.
+
+A pre-existing flake was seen: the contract case "after a wake, with another background command running, the next
+message still wakes the session" (A17, agy) fails about one run in four alone, on the base commit too. It is outside
+this effort's path; recorded in `TODOS.md` with the evidence.
