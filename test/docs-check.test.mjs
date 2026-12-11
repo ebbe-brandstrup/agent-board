@@ -83,7 +83,7 @@ test("a systemd unit's ExecStart and a launchd job's ProgramArguments must run a
   ]);
 });
 
-test('an ExecStart or a ProgramArguments that runs no command of the package is a finding, and a launchd WatchPaths list is not one', () => {
+test('an ExecStart or a ProgramArguments that runs no command of the package is a finding, and a launchd EnvironmentVariables dict or WatchPaths list is not one', () => {
   const readme = [
     '```ini',
     'ExecStart=/usr/bin/node /opt/agent-board/dist/bord.mjs forward --watch 200',
@@ -93,6 +93,11 @@ test('an ExecStart or a ProgramArguments that runs no command of the package is 
     '<array>',
     '  <string>/usr/bin/true</string>',
     '</array>',
+    '<key>EnvironmentVariables</key>',
+    '<dict>',
+    '  <key>BOARD_CONFIG</key>',
+    '  <string>/etc/agent-board/config.json</string>',
+    '</dict>',
     '<key>WatchPaths</key>',
     '<array>',
     '  <string>/srv/board/members/run/a/.outbox</string>',
@@ -103,6 +108,64 @@ test('an ExecStart or a ProgramArguments that runs no command of the package is 
     'runs no command of this package: ExecStart=/usr/bin/node /opt/agent-board/dist/bord.mjs forward --watch 200',
     'runs no command of this package: /usr/bin/true',
   ]);
+});
+
+test('an ExecStart is read with or without spaces around its =, and one continued onto the next line is a finding that its command cannot be read', () => {
+  const readme = [
+    '```ini',
+    'ExecStart = /usr/bin/true',
+    'ExecStart =/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 --idle 300000',
+    'ExecStart=/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 \\',
+    '  --idel 300000',
+    '```',
+  ].join('\n');
+  assert.deepEqual(invocationFindings(readme, HELPS), [
+    'cannot read the command an ExecStart runs, which continues onto the next line: ExecStart=/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 \\',
+    'runs no command of this package: ExecStart = /usr/bin/true',
+  ]);
+});
+
+test('a launchd job whose command cannot be read whole is a finding that says why, and its arguments are not taken from what can be read', () => {
+  const node = '<string>/usr/bin/node</string>';
+  const board = '<string>/opt/agent-board/dist/board.mjs</string>';
+  const forward = '<string>forward</string>';
+  const idle = '<string>300000</string>';
+  const jobs = [
+    {
+      shape: 'an array with no </array>',
+      lines: ['<key>ProgramArguments</key>', '<array>', node, board, forward, '<string>--idel</string>', idle],
+      finding: 'cannot read the command of a launchd job: its array has no </array>',
+    },
+    {
+      shape: 'a comment beside a string',
+      lines: ['<key>ProgramArguments</key>', '<array>', node, board, forward, '<string>--idel</string> <!-- typo -->', idle, '</array>'],
+      finding: 'cannot read the command of a launchd job: a line of its array is not one <string>…</string>: <string>--idel</string> <!-- typo -->',
+    },
+    {
+      shape: 'a string split across lines',
+      lines: ['<key>ProgramArguments</key>', '<array>', node, board, forward, '<string>--idel', '</string>', idle, '</array>'],
+      finding: 'cannot read the command of a launchd job: a line of its array is not one <string>…</string>: <string>--idel',
+    },
+    {
+      shape: 'the key and <array> on one line',
+      lines: ['<key>ProgramArguments</key><array>', node, board, forward, '<string>--idel</string>', idle, '</array>'],
+      finding: 'cannot read the command of a launchd job: its key shares a line with other text: <key>ProgramArguments</key><array>',
+    },
+    {
+      shape: 'a blank line between the key and <array>',
+      lines: ['<key>ProgramArguments</key>', '', '<array>', node, board, forward, '<string>--idel</string>', idle, '</array>'],
+      finding: 'cannot read the command of a launchd job: <key>ProgramArguments</key> is not followed on the next line by <array>',
+    },
+    {
+      shape: 'a Program key',
+      lines: ['<key>Program</key>', '<string>/opt/agent-board/bin/forward --idel 300000</string>'],
+      finding: 'cannot read the command of a launchd job: it has a Program key, which this check does not read; give the whole command in ProgramArguments',
+    },
+  ];
+  for (const { shape, lines, finding } of jobs) {
+    const readme = ['```xml', ...lines, '```'].join('\n');
+    assert.deepEqual(invocationFindings(readme, HELPS), [finding], shape);
+  }
 });
 
 test('a JSON code block must parse, and one holding a grants table must be a table the board takes whole', () => {

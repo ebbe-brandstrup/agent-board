@@ -45,21 +45,95 @@ export function commandFormFindings(documented, given) {
  * Checks each command the document shows a reader running, in its code blocks and the JSON strings
  * in them, as `node <path>/<command>.mjs <arguments>`: the subcommand, for a command that has them,
  * and every flag must be ones the command gives. Values are not checked. A supervisor's command
- * is checked the same way, as a systemd `ExecStart=` line or a launchd `ProgramArguments` array
- * joined into one line, and one that runs no command of the package is a finding.
+ * is checked the same way, as a systemd `ExecStart` line or a launchd `ProgramArguments` array
+ * joined into one line, and one that runs no command of the package is a finding. A supervisor's
+ * command is read only in the one shape the check knows; any other shape is a finding that it
+ * cannot be read, so a command the check cannot see whole never passes unchecked.
  *
  * @param {string} markdown
  * @param {Record<string, { usage: string, subcommands?: Record<string, { arguments: string }> }>} helps each command's `--help` value, by its name
- * @returns {string[]} a finding for each subcommand or flag the command does not give
+ * @returns {string[]} a finding for each supervisor's command that cannot be read or runs no command
+ *   of the package, and for each subcommand or flag a command run does not give
  */
 export function invocationFindings(markdown, helps) {
-  const commands = Object.keys(helps);
-  const blocks = codeBlocks(markdown);
-  const launchdLines = blocks.flatMap(({ lines }) => programArgumentsIn(lines).map((words) => words.join(' ')));
-  const supervisorLines = [...blocks.flatMap(({ lines }) => lines.filter((line) => line.startsWith('ExecStart='))), ...launchdLines];
-  const unnamed = supervisorLines.filter((line) => invocationsIn(line, commands).length === 0).map((line) => `runs no command of this package: ${line}`);
-  const invocations = [...blocks.flatMap(({ lines }) => lines), ...launchdLines].flatMap((line) => invocationsIn(line, commands));
-  return [...unnamed, ...invocations.flatMap((invocation) => invocationFinding(invocation, helps[invocation.command]) ?? [])];
+  const blocks = codeBlocks(markdown).map(({ lines }) => lines);
+  const launchdJobs = blocks.flatMap(launchdCommandsIn);
+  const supervised = [...blocks.flatMap(execStartCommandsIn), ...launchdJobs];
+  const commandLines = [...blocks.flat(), ...commandsReadWhole(launchdJobs)];
+  return [
+    ...supervised.flatMap(({ unreadable }) => unreadable ?? []),
+    ...runningNoCommandOfThePackage(commandsReadWhole(supervised), Object.keys(helps)),
+    ...subcommandAndFlagFindings(commandLines, helps),
+  ];
+}
+
+/**
+ * A supervisor's command, read whole as one line, or the finding that it cannot be.
+ *
+ * @typedef {{ command: string, unreadable?: undefined } | { unreadable: string, command?: undefined }} SupervisorCommand
+ */
+
+/** @param {SupervisorCommand[]} supervised */
+function commandsReadWhole(supervised) {
+  return supervised.flatMap(({ command }) => command ?? []);
+}
+
+function runningNoCommandOfThePackage(commandLines, commands) {
+  return commandLines.filter((line) => invocationsIn(line, commands).length === 0).map((line) => `runs no command of this package: ${line}`);
+}
+
+function subcommandAndFlagFindings(commandLines, helps) {
+  const invocations = commandLines.flatMap((line) => invocationsIn(line, Object.keys(helps)));
+  return invocations.flatMap((invocation) => invocationFinding(invocation, helps[invocation.command]) ?? []);
+}
+
+/**
+ * Each systemd `ExecStart` line in the lines of one code block, as written, with or without the
+ * spaces systemd takes around its `=`. systemd joins a line ending in a backslash to the next; this
+ * check does not, so such a line is a finding that its command cannot be read.
+ *
+ * @returns {SupervisorCommand[]}
+ */
+function execStartCommandsIn(lines) {
+  return lines.filter((line) => /^ExecStart\s*=/.test(line)).map((line) => (line.endsWith('\\')
+    ? { unreadable: `cannot read the command an ExecStart runs, which continues onto the next line: ${line}` }
+    : { command: line }));
+}
+
+/**
+ * Each launchd job's command in the lines of one code block, read from every line naming a
+ * `ProgramArguments` or `Program` key. Only a `<key>ProgramArguments</key>` line followed by an
+ * `<array>` line, lines of one `<string>…</string>` each, and an `</array>` line is read; a
+ * `Program` key, whose program launchd runs in place of the array's first word, is not.
+ *
+ * @returns {SupervisorCommand[]}
+ */
+function launchdCommandsIn(lines) {
+  return lines.flatMap((line, index) => (/<key>(Program|ProgramArguments)<\/key>/.test(line) ? [launchdCommandAt(lines, index)] : []));
+}
+
+function launchdCommandAt(lines, keyIndex) {
+  const key = lines[keyIndex];
+  if (key === '<key>Program</key>') return unreadableJob('it has a Program key, which this check does not read; give the whole command in ProgramArguments');
+  if (key !== '<key>ProgramArguments</key>') return unreadableJob(`its key shares a line with other text: ${key}`);
+  if (lines[keyIndex + 1] !== '<array>') return unreadableJob('<key>ProgramArguments</key> is not followed on the next line by <array>');
+  return launchdArray(lines.slice(keyIndex + 2));
+}
+
+const ARRAY_STRING = /^<string>([^<]*)<\/string>$/;
+
+/** The array whose entries begin at the first of `linesAfterOpening`, as its words joined into one command line. */
+function launchdArray(linesAfterOpening) {
+  const closing = linesAfterOpening.indexOf('</array>');
+  if (closing === -1) return unreadableJob('its array has no </array>');
+  const entries = linesAfterOpening.slice(0, closing);
+  const notOneString = entries.find((line) => !ARRAY_STRING.test(line));
+  if (notOneString !== undefined) return unreadableJob(`a line of its array is not one <string>…</string>: ${notOneString}`);
+  return { command: entries.map((line) => line.match(ARRAY_STRING)[1]).join(' ') };
+}
+
+function unreadableJob(why) {
+  return { unreadable: `cannot read the command of a launchd job: ${why}` };
 }
 
 /**
@@ -187,22 +261,6 @@ export function brokenLinks(files, exists) {
   return files.flatMap(({ path: file, text }) => relativeLinks(withoutCode(text))
     .filter((target) => !exists(linkedPath(file, target)))
     .map((target) => `${file} links to ${target}, which does not exist`));
-}
-
-/** Each launchd `ProgramArguments` array in the lines of one code block, as its list of words. */
-function programArgumentsIn(lines) {
-  const arrays = [];
-  let open;
-  for (const [index, line] of lines.entries()) {
-    if (open !== undefined) {
-      const word = line.match(/^<string>(.*)<\/string>$/);
-      if (word) open.push(word[1]);
-      else if (line === '</array>') [arrays[arrays.length], open] = [open, undefined];
-    } else if (line === '<key>ProgramArguments</key>' && lines[index + 1] === '<array>') {
-      open = [];
-    }
-  }
-  return arrays;
 }
 
 function commandOf(usage) {
