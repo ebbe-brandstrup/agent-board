@@ -32,7 +32,7 @@ function doorAnswering({ held = async () => undefined, refusal = async () => und
   const door = {
     held: async () => (writes.length === 0 ? undefined : held()),
     refusal: async (name) => refusal(name),
-    forwarderLive: async () => isLive(until, clock.now()),
+    hasForwarder: async () => isLive(until, clock.now()),
     write: async (name) => {
       writes.push(name);
       return { remove: async () => {} };
@@ -41,16 +41,16 @@ function doorAnswering({ held = async () => undefined, refusal = async () => und
   return { door, writes, clock, renew: () => { until = leaseUntil(clock.now(), FORWARDER_LEASE); } };
 }
 
-const posting = (clock, from = builder) => ({ clock, from, livenessEvery: FORWARDER_LEASE / 4, reachWithin: REACH_WITHIN });
-const reading = (clock) => ({ clock, livenessEvery: FORWARDER_LEASE / 4, reachWithin: REACH_WITHIN });
+const posting = (clock, from = builder) => ({ clock, from, forwarderAskedEvery: FORWARDER_LEASE / 4, reachWithin: REACH_WITHIN });
+const reading = (clock) => ({ clock, forwarderAskedEvery: FORWARDER_LEASE / 4, reachWithin: REACH_WITHIN });
 
 test('the next step is delivered once the board holds the post, refused once the forwarder refused it, and checked for a live forwarder only after those', () => {
   const held = { thread: 'T' };
   const refused = new BoardRefusal('not-granted', 'no');
-  assert.deepEqual(nextStep({ held, forwarderLive: false }), { step: 'delivered', held });
-  assert.deepEqual(nextStep({ refused, forwarderLive: false }), { step: 'refused', refused });
-  assert.deepEqual(nextStep({ forwarderLive: false }), { step: 'queued', why: 'no-forwarder' });
-  assert.deepEqual(nextStep({ forwarderLive: true }), { step: 'wait' });
+  assert.deepEqual(nextStep({ held, hasForwarder: false }), { step: 'delivered', held });
+  assert.deepEqual(nextStep({ refused, hasForwarder: false }), { step: 'refused', refused });
+  assert.deepEqual(nextStep({ hasForwarder: false }), { step: 'queued', why: 'no-forwarder' });
+  assert.deepEqual(nextStep({ hasForwarder: true }), { step: 'wait' });
 });
 
 test('a post waits however long a live forwarder takes, an hour past the old five seconds included, and answers delivered once the board holds it', async () => {
@@ -132,7 +132,7 @@ test('a post whose wait for its outcome fails once its request is written, the b
 test('a post whose look at the board answers while the check for a live forwarder keeps failing, once its request is written, answers queued as unreachable after `reachWithin`, not never', async () => {
   const clock = boundedClock();
   const { door, writes } = doorAnswering({ clock });
-  door.forwarderLive = async () => { throw closed(); };
+  door.hasForwarder = async () => { throw closed(); };
   assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { queued: 'unreachable' });
   assert.equal(writes.length, 1);
   assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) >= REACH_WITHIN);
@@ -300,8 +300,8 @@ test('a waiting post asks whether a forwarder is live once a quarter of the leas
   const release = clock.now() + 100_000;
   const { door, renew } = doorAnswering({ clock, held: async () => { renew(); return clock.now() >= release ? sentBy(builder) : undefined; } });
   let asked = 0;
-  const forwarderLive = door.forwarderLive;
-  door.forwarderLive = async () => { asked += 1; return forwarderLive(); };
+  const hasForwarder = door.hasForwarder;
+  door.hasForwarder = async () => { asked += 1; return hasForwarder(); };
   await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock));
   assert.ok(asked >= 40 && asked <= 42, `${asked} looks`);
 });

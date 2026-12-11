@@ -1,7 +1,8 @@
 import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { userInfo } from 'node:os';
 import path from 'node:path';
 import { openLocalBoard } from '../src/local/adapter.mjs';
 import { answerFromRecord } from '../src/local/record-reads.mjs';
@@ -51,7 +52,7 @@ async function boardHolding({ lease } = {}) {
     await writeFile(path.join(folder.forwarders, 'forwarder.json'), serialiseForwarderRecord(forwarderRecord('forwarder', START, lease)));
   }
   const context = withoutBoardEntry(scratch);
-  return { root, folder, scratch, context, reads: (timing) => ({ timing, starter: forwarderStarter(root, { timing, ...context }) }) };
+  return { root, folder, scratch, context, timingAndStarter: (timing) => ({ timing, starter: forwarderStarter(root, { timing, ...context }) }) };
 }
 
 test('a command that finds the record held waits for it on its clock however long the clock runs, and answers once it is let go', async () => {
@@ -92,44 +93,44 @@ test("a post under an id the board holds for a post its sender may not read is n
 });
 
 test("a query over a record a stopped forwarder left mid-commit waits while a forwarder's record is live", async () => {
-  const { folder, reads } = await boardHolding({ lease: 3_600_000 });
+  const { folder, timingAndStarter } = await boardHolding({ lease: 3_600_000 });
   const clock = boundedClock(2 * ONE_MINUTE, START);
   const answer = await answerFromRecord(folder, () => {
     if (clock.now() < START + ONE_MINUTE) throw leftUnfinished();
     return 'answered';
-  }, reads(timingOn(clock)));
+  }, timingAndStarter(timingOn(clock)));
   assert.equal(answer, 'answered');
 });
 
 test("a query over a record left mid-commit asks whether a forwarder is live once in a slice of the lease, not at each try", async () => {
-  const { folder, reads } = await boardHolding({ lease: 60_000 });
+  const { folder, timingAndStarter } = await boardHolding({ lease: 60_000 });
   const clock = boundedClock(2 * ONE_MINUTE, START);
   const goneAfterOneSecond = { ...clock, sleep: async (ms, options) => {
     if (clock.now() >= START + 1_000) await rm(folder.forwarders, { recursive: true, force: true });
     return clock.sleep(ms, options);
   } };
-  await assert.rejects(answerFromRecord(folder, () => { throw leftUnfinished(); }, reads(timingOf({ forwarder: 60_000 }, goneAfterOneSecond))), (error) => error.code === 'no-board');
+  await assert.rejects(answerFromRecord(folder, () => { throw leftUnfinished(); }, timingAndStarter(timingOf({ forwarder: 60_000 }, goneAfterOneSecond))), (error) => error.code === 'no-board');
   assert.ok(clock.now() >= START + 15_000, `noticed after ${clock.now() - START} ms, before a slice of the lease`);
 });
 
 test("a query over a record left mid-commit refuses no-board, naming that a forwarder must run, once no forwarder's record is live and none could be started, as its lease says and not a clock", async () => {
-  const { folder, reads } = await boardHolding({ lease: 60_000 });
+  const { folder, timingAndStarter } = await boardHolding({ lease: 60_000 });
   const clock = boundedClock(2 * ONE_MINUTE, START);
-  await assert.rejects(answerFromRecord(folder, () => { throw leftUnfinished(); }, reads(timingOn(clock))), (error) => error.code === 'no-board' && /a running forwarder finishes what a stopped one left/.test(error.message));
+  await assert.rejects(answerFromRecord(folder, () => { throw leftUnfinished(); }, timingAndStarter(timingOn(clock))), (error) => error.code === 'no-board' && /a running forwarder finishes what a stopped one left/.test(error.message));
   assert.ok(clock.now() >= START + 60_000 && clock.now() < START + 60_000 + 15_000, `${clock.now() - START} ms`);
 });
 
 test('a query over a record left mid-commit with no forwarder at all, and none to be started, refuses at once', async () => {
-  const { folder, reads } = await boardHolding();
+  const { folder, timingAndStarter } = await boardHolding();
   const clock = boundedClock(2 * ONE_MINUTE, START);
-  await assert.rejects(answerFromRecord(folder, () => { throw leftUnfinished(); }, reads(timingOn(clock))), (error) => error.code === 'no-board');
+  await assert.rejects(answerFromRecord(folder, () => { throw leftUnfinished(); }, timingAndStarter(timingOn(clock))), (error) => error.code === 'no-board');
   assert.deepEqual(clock.slept, []);
 });
 
 test("a receiver's look at a record left mid-commit with no forwarder live, and none to be started, is nothing yet, not a refusal", async () => {
-  const { folder, reads } = await boardHolding();
+  const { folder, timingAndStarter } = await boardHolding();
   const clock = boundedClock(2 * ONE_MINUTE, START);
-  assert.equal(await answerFromRecord(folder, () => { throw leftUnfinished(); }, { ...reads(timingOn(clock)), orElse: () => 'nothing yet' }), 'nothing yet');
+  assert.equal(await answerFromRecord(folder, () => { throw leftUnfinished(); }, { ...timingAndStarter(timingOn(clock)), orElse: () => 'nothing yet' }), 'nothing yet');
 });
 
 test("a taken message's acknowledgement is a request in its recipient's outbox, and the message is not taken again while it waits", async () => {
@@ -164,4 +165,17 @@ test('a query over a record left mid-commit with no forwarder live has one start
     return 'answered';
   }, { timing, starter });
   assert.deepEqual([answer, (await fake.runs()).length], ['answered', 1]);
+});
+
+test("a board whose first ask for a forwarder fails, as where its forwarders can't be read, asks again at its next operation, which answers once the fault is gone", { skip: userInfo().uid === 0 && 'root reads every folder, whatever its mode' }, async () => {
+  const { root, folder, context } = await boardHolding();
+  await mkdir(folder.forwarders, { mode: 0o000 });
+  const board = openLocalBoard(root, systemTiming, context);
+  const critic = MemberId.parse('run/critic');
+  try {
+    await assert.rejects(board.present(critic), (error) => error?.code === 'EACCES');
+  } finally {
+    await chmod(folder.forwarders, 0o755);
+  }
+  assert.equal(await board.present(critic), false);
 });

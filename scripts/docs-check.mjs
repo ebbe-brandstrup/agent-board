@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { launchdPacingProblems, systemdPacingProblems, systemdStartLimitProblems } from './supervisor-pacing.mjs';
 
 /**
  * The checks on this package's documents that a change to the documents alone can break: the
@@ -134,6 +135,48 @@ function launchdArray(linesAfterOpening) {
 
 function unreadableJob(why) {
   return { unreadable: `cannot read the command of a launchd job: ${why}` };
+}
+
+/**
+ * A supervisor that keeps a forwarder running, one whose command runs `board forward` without
+ * `--idle`, must start it again whenever it ends, never give up, and wait at least one forwarder
+ * lease between starts: a forwarder started while the last one's lease is live is refused
+ * `forwarder-running` and ends, and a supervisor that gives up after such starts leaves the board
+ * with no forwarder. Each systemd unit is one code block holding an `ExecStart`, which must give
+ * `Restart=always` or `Restart=on-failure`, a `RestartSec=` of at least the lease, and
+ * `StartLimitIntervalSec=0` in its `[Unit]` section; each launchd job is one code block holding a
+ * `ProgramArguments`, which must give `KeepAlive` as `<true/>` and no `ThrottleInterval` under the
+ * lease. A value in a shape the check does not read is a finding, so a pacing it cannot see never
+ * passes unchecked. A forwarder run with `--idle` ends by itself, so its supervisor need not start
+ * it again; but systemd limits every start of a unit, a path unit's as well, so a systemd unit that
+ * runs one must still give `StartLimitIntervalSec=0` in its `[Unit]` section, or a burst of starts
+ * refused `forwarder-running` leaves it, and what starts it, given up.
+ *
+ * @param {string} markdown
+ * @param {{ forwarderLease: number }} pacing the board's default forwarder lease, in milliseconds
+ * @returns {string[]} a finding for each such supervisor that does not say all of it
+ */
+export function supervisedForwarderFindings(markdown, { forwarderLease }) {
+  return codeBlocks(markdown).flatMap(({ lines }) => [
+    ...execStartCommandsIn(lines).filter(keepsAForwarderRunning).flatMap(({ command }) => systemdPacingProblems(lines, forwarderLease).map((problem) => `a systemd unit that keeps a forwarder running ${problem}: ${command}`)),
+    ...execStartCommandsIn(lines).filter(startsAForwarderThatEndsIdle).flatMap(({ command }) => systemdStartLimitProblems(lines).map((problem) => `a systemd unit that starts a forwarder ${problem}: ${command}`)),
+    ...launchdCommandsIn(lines).filter(keepsAForwarderRunning).flatMap(({ command }) => launchdPacingProblems(lines, forwarderLease).map((problem) => `a launchd job that keeps a forwarder running ${problem}: ${command}`)),
+  ]);
+}
+
+/** @param {SupervisorCommand} supervised */
+function keepsAForwarderRunning({ command }) {
+  return forwardsIn(command).some((args) => !args.includes('--idle'));
+}
+
+/** @param {SupervisorCommand} supervised */
+function startsAForwarderThatEndsIdle({ command }) {
+  return forwardsIn(command).some((args) => args.includes('--idle'));
+}
+
+/** The arguments of each `board forward` a supervisor's command runs. */
+function forwardsIn(command) {
+  return command === undefined ? [] : invocationsIn(command, ['board']).map(({ args }) => args).filter(([subcommand]) => subcommand === 'forward');
 }
 
 /**

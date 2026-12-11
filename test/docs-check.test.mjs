@@ -2,7 +2,7 @@ import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { argumentsFor } from '../src/forms.mjs';
 import { RECEIVE } from '../src/receiver/commands.mjs';
-import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings } from '../scripts/docs-check.mjs';
+import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings, supervisedForwarderFindings } from '../scripts/docs-check.mjs';
 
 const COMMANDS = ['board', 'board-receive', 'board-read'];
 const BOARD_HELP = {
@@ -170,6 +170,72 @@ test('a launchd job whose command cannot be read whole is a finding that says wh
   for (const { shape, lines, finding } of jobs) {
     const readme = ['```xml', ...lines, '```'].join('\n');
     assert.deepEqual(invocationFindings(readme, HELPS), [finding], shape);
+  }
+});
+
+const FORWARDER_LEASE_MS = 10_000;
+const KEPT = '/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 --grants /srv/board/grants';
+const supervisedFindings = (...blocks) => supervisedForwarderFindings(blocks.flat().join('\n'), { forwarderLease: FORWARDER_LEASE_MS });
+
+/** A systemd unit as a code block: `unit` and `service` are the lines of its [Unit] and [Service] sections, after which its ExecStart runs `command`. */
+const systemdUnit = ({ unit = ['StartLimitIntervalSec=0'], service = ['Restart=always', 'RestartSec=10s'], command = KEPT } = {}) => [
+  '```ini', '[Unit]', 'Description=agent-board forwarder', ...unit, '', '[Service]', `ExecStart=${command}`, ...service, '', '[Install]', 'WantedBy=multi-user.target', '```',
+];
+
+/** A launchd job as a code block, running `command`, with `more` lines after its ProgramArguments. */
+const launchdJob = ({ command = KEPT, more = ['<key>KeepAlive</key>', '<true/>'] } = {}) => [
+  '```xml', '<dict>', '<key>ProgramArguments</key>', '<array>', ...command.split(' ').map((word) => `<string>${word}</string>`), '</array>', ...more, '</dict>', '```',
+];
+
+test('a supervisor that restarts a kept forwarder at least one forwarder lease apart and never gives up is no finding, in any spelling of its pacing the check reads', () => {
+  assert.deepEqual(supervisedFindings(systemdUnit(), launchdJob()), []);
+  for (const restartSec of ['10', '10000ms', '1min', '1m 30s', '10 s', '2h']) assert.deepEqual(supervisedFindings(systemdUnit({ service: ['Restart=on-failure', `RestartSec = ${restartSec}`] })), [], restartSec);
+  assert.deepEqual(supervisedFindings(launchdJob({ more: ['<key>KeepAlive</key>', '<true/>', '<key>ThrottleInterval</key>', '<integer>10</integer>'] })), []);
+});
+
+test('a systemd unit that keeps a forwarder running, whose restarts could give up or come sooner than a forwarder lease, is a finding that says what to give', () => {
+  const units = [
+    { shape: 'no StartLimitIntervalSec', unit: [], finding: 'gives up on it once systemd\'s start limit is hit, as by starts refused forwarder-running while another forwarder\'s lease is live; give StartLimitIntervalSec=0 in its [Unit] section' },
+    { shape: 'a StartLimitIntervalSec other than 0', unit: ['StartLimitIntervalSec=10'], finding: 'gives up on it once systemd\'s start limit is hit, as by starts refused forwarder-running while another forwarder\'s lease is live; give StartLimitIntervalSec=0 in its [Unit] section' },
+    { shape: 'StartLimitIntervalSec=0 in [Service], where systemd does not take it', unit: [], service: ['Restart=always', 'RestartSec=10s', 'StartLimitIntervalSec=0'], finding: 'gives up on it once systemd\'s start limit is hit, as by starts refused forwarder-running while another forwarder\'s lease is live; give StartLimitIntervalSec=0 in its [Unit] section' },
+    { shape: 'no Restart', service: ['RestartSec=10s'], finding: 'does not start it again when it ends; give Restart=always or Restart=on-failure' },
+    { shape: 'a Restart that leaves out an exit with a failure code', service: ['Restart=on-abnormal', 'RestartSec=10s'], finding: 'does not start it again when it ends; give Restart=always or Restart=on-failure' },
+    { shape: 'no RestartSec', service: ['Restart=always'], finding: `restarts it sooner than a forwarder lease (${FORWARDER_LEASE_MS} ms), after systemd's default of 100 ms, so each start is refused forwarder-running while the last one's lease is live; give RestartSec= of at least that` },
+    { shape: 'a RestartSec under the lease', service: ['Restart=always', 'RestartSec=5s'], finding: `restarts it sooner than a forwarder lease (${FORWARDER_LEASE_MS} ms), after 5000 ms, so each start is refused forwarder-running while the last one's lease is live; give RestartSec= of at least that` },
+    { shape: 'a RestartSec the check cannot read', service: ['Restart=always', 'RestartSec=soon'], finding: 'has a RestartSec= this check cannot read, soon; give it as a number of seconds, or with a unit such as 10s' },
+  ];
+  for (const { shape, unit, service, finding } of units) {
+    assert.deepEqual(supervisedFindings(systemdUnit({ unit, service })), [`a systemd unit that keeps a forwarder running ${finding}: ExecStart=${KEPT}`], shape);
+  }
+});
+
+test('a launchd job that keeps a forwarder running, whose restarts could stop or come sooner than a forwarder lease, is a finding that says what to give', () => {
+  const jobs = [
+    { shape: 'no KeepAlive', more: [], finding: 'does not start it again when it ends; give KeepAlive as <true/>' },
+    { shape: 'a KeepAlive false', more: ['<key>KeepAlive</key>', '<false/>'], finding: 'does not start it again when it ends; give KeepAlive as <true/>' },
+    { shape: 'a KeepAlive dict, which starts it again only on the conditions it names', more: ['<key>KeepAlive</key>', '<dict>', '<key>SuccessfulExit</key>', '<false/>', '</dict>'], finding: 'does not start it again when it ends; give KeepAlive as <true/>' },
+    { shape: 'a ThrottleInterval under the lease', more: ['<key>KeepAlive</key>', '<true/>', '<key>ThrottleInterval</key>', '<integer>5</integer>'], finding: `restarts it sooner than a forwarder lease (${FORWARDER_LEASE_MS} ms), after 5000 ms, so each start is refused forwarder-running while the last one's lease is live; give no ThrottleInterval, or one of at least that` },
+    { shape: 'a ThrottleInterval the check cannot read', more: ['<key>KeepAlive</key>', '<true/>', '<key>ThrottleInterval</key>', '<string>10</string>'], finding: 'has a ThrottleInterval this check cannot read, <string>10</string>; give it as one <integer> line of seconds' },
+  ];
+  for (const { shape, more, finding } of jobs) {
+    assert.deepEqual(supervisedFindings(launchdJob({ more })), [`a launchd job that keeps a forwarder running ${finding}: ${KEPT}`], shape);
+  }
+});
+
+const IDLE = '/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 --idle 300000';
+
+test('a supervisor whose forwarder ends idle need not restart it, and one that runs another command is not judged', () => {
+  const other = '/usr/bin/node /opt/agent-board/dist/board.mjs keep';
+  assert.deepEqual(supervisedFindings(systemdUnit({ service: [], command: IDLE }), launchdJob({ command: IDLE, more: [] })), []);
+  assert.deepEqual(supervisedFindings(systemdUnit({ unit: [], service: [], command: other }), launchdJob({ command: other, more: [] })), []);
+});
+
+test('a systemd unit started on a path, whose forwarder ends idle, gives up on starting it once its start limit is hit unless it gives StartLimitIntervalSec=0 in [Unit]', () => {
+  for (const { shape, unit, service = [] } of [
+    { shape: 'no StartLimitIntervalSec', unit: [] },
+    { shape: 'StartLimitIntervalSec=0 in [Service]', unit: [], service: ['StartLimitIntervalSec=0'] },
+  ]) {
+    assert.deepEqual(supervisedFindings(systemdUnit({ unit, service, command: IDLE })), [`a systemd unit that starts a forwarder gives up on it once systemd's start limit is hit, as by starts refused forwarder-running while another forwarder's lease is live; give StartLimitIntervalSec=0 in its [Unit] section: ExecStart=${IDLE}`], shape);
   }
 });
 

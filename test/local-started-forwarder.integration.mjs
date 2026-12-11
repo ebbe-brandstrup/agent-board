@@ -5,8 +5,11 @@ import path from 'node:path';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
 import { boardProcesses, isRunning, signalAll } from './local/started-forwarders.mjs';
+import { entryHeldAtRelease } from './local/held-at-release.mjs';
 import { liveForwarderRecords } from './local/forwarder-liveness.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
+import { readOutbox } from '../src/local/outbox.mjs';
+import { MemberId } from '../src/member-id.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
 import { agyPluginPath, commandPath } from './commands.mjs';
 import { runProcess, startSupervised, valueOf } from './run-board.mjs';
@@ -109,6 +112,29 @@ describe('a post whose forwarder stops making progress after its request is writ
       const [successor] = await leasedPids(board);
       assert.notEqual(successor, first, 'a successor holds the lease');
       assert.ok(isRunning(first), 'the first is stopped, not ended');
+    } finally {
+      await board.close();
+    }
+  });
+});
+
+describe('a post whose request is written as its forwarder ends idle', () => {
+  test('is delivered, by that forwarder or one started again, and is not answered queued', async ({ signal }) => {
+    const board = await newLocalBoard({ leases: { idle: 1000, forwarder: 60_000 } });
+    try {
+      await board.grant(GRANTS);
+      await board.allowForwarders();
+      const entry = await entryHeldAtRelease(await newScratch());
+      await entry.arm();
+      assert.equal((await entry.run(board, ['present', MEMBERS.critic])).status, 0);
+      const ending = await entry.stopping(signal);
+      assert.deepEqual(await leasedPids(board), [ending], 'the forwarder ending idle still holds its live lease');
+      const posting = entry.run(board, ['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'written as its forwarder ends']);
+      const outbox = boardFolder(board.folder).outbox(MemberId.parse(MEMBERS.builder));
+      await eventually(signal, async () => (await readOutbox(outbox).catch(() => ({ names: [] }))).names, (names) => names.length > 0, "the post's request is written");
+      await entry.letGo();
+      const { status, value } = await posting;
+      assert.deepEqual([status, typeof value.thread, value.queued], [0, 'string', undefined]);
     } finally {
       await board.close();
     }

@@ -35,11 +35,11 @@ export async function pollRecord(folder, query) {
  * connection holds it. A query has no stop signal of its own: the command's process ends it.
  *
  * A record a forwarder stopped part way through a commit refuses every reader until a forwarder
- * rolls the commit back. That is waited out only while a forwarder is live, as the board's starter
- * answers, which starts one where none is: where none could be had nothing is going to roll it back,
- * so the query refuses `no-board`, or answers `orElse()` where its caller treats a record it cannot
- * read as nothing yet, as a receiver's look does. The starter is asked once in a slice of the
- * forwarder's lease (`leaseSlice`), not at each try.
+ * rolls the commit back. That is waited out only while the board has a forwarder, as its starter
+ * answers (`ensure`): where none could be had nothing is going to roll it back, so the query refuses
+ * `no-board`, or answers `orElse()` where its caller treats a record it cannot read as nothing yet,
+ * as a receiver's look does. The starter is asked once in a slice of the forwarder's lease
+ * (`leaseSlice`), not at each try.
  *
  * @param {{ record: string, forwarders: string }} folder
  * @param {(record: object) => T} query

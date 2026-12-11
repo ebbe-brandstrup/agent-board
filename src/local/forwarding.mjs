@@ -3,7 +3,7 @@ import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from './board-folder.mjs';
 import { clearStaleTemporaries, takeMembersFile, unlessUnreadable } from './files.mjs';
-import { makeBoardFolder } from './board-folders.mjs';
+import { makeBoard } from './board-folders.mjs';
 import { releaseForwarderRecord, renewForwarderRecord, takeForwarderRecord } from './forwarder-record.mjs';
 import { runForwarding } from '../forwarder/run.mjs';
 import { decideRequest, isDecided, namesToDecide, whatToTake } from './forwarder.mjs';
@@ -52,22 +52,18 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  * the lease stays live and posts waiting for the forwarder keep waiting; a forwarder hung in its own
  * work lets its lease lapse. It removes its record when it stops.
  *
- * With `idle` (and `watch`), the forwarder ends once its passes have taken no request for a
- * decision for that long, releasing its record, and looks at the outboxes once more before it does:
- * where that look takes a request it takes its record again and carries on, and where another
- * forwarder's record is live it ends (`runForwarding`). A pass that found the record held took
- * nothing and looked at nothing, so it does not count toward the idle length.
+ * With `idle`, it ends idle as `runForwarding` says. Its last look takes the requests a pass would
+ * take, and decides none. A pass that found the record held took nothing and looked at nothing, so
+ * it does not count toward the idle length.
  *
  * @param {string} root the board folder
  * @param {{ watch?: number, idle?: number, emit: (value: unknown) => void, timing: import('../timing.mjs').Timing,
  *   signal?: AbortSignal, openRecord?: (file: string, options: object) => object }} options
  *   `timing` gives the clock and the lengths of the forwarder's lease and of the staleness of a
- *   temporary file; with `watch`, a pass every `watch` milliseconds until `signal` aborts or, with
- *   `idle`, until that many milliseconds pass with no request taken, each pass that did something
- *   emitted as a line where there is no `idle`, and no pass's line where there is (`runForwarding`);
- *   without `watch`, one pass. `openRecord` opens the record
- *   for writing, and defaults to the store's own opener; a caller passes another only to observe
- *   the store's use.
+ *   temporary file; with `watch`, a pass every `watch` milliseconds until `signal` aborts or it ends
+ *   idle, its lines said as `runForwarding` says them; without `watch`, one pass. `openRecord` opens
+ *   the record for writing, and defaults to the store's own opener; a caller passes another only to
+ *   observe the store's use.
  * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number } } | { stopped: string }>}
  *   without `watch`, what the one pass did; with it, `{ stopped: <board folder> }` once `signal` aborts
  *   or the idle length has passed
@@ -82,7 +78,7 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
   return runForwarding({
     where: root,
     take: async () => {
-      await makeForwarderFolders(folder);
+      await makeBoard(root);
       await takeForwarderRecord(folder.forwarders, lease, { clock, signal });
     },
     open: async (progressed) => {
@@ -108,10 +104,6 @@ function renewingWhileItWaits(clock, progressed) {
     await clock.sleep(ms, options);
     await progressed();
   } };
-}
-
-async function makeForwarderFolders(folder) {
-  for (const made of [folder.root, folder.members, folder.grants, folder.forwarders]) await makeBoardFolder(folder.root, made);
 }
 
 /**

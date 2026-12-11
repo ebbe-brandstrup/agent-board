@@ -19,7 +19,14 @@ import { startSupervised } from './run-board.mjs';
 const NOW = msOfTime('2026-11-27T10:00:00.000Z');
 const LEASE_MS = 2000;
 const newScratch = scratchFolders('board-forwarders-');
-const newFolder = async () => path.join(await newScratch(), 'forwarders');
+/** A forwarders folder not made yet, in a board folder of its own. */
+const unmadeFolder = async () => path.join(await newScratch(), 'forwarders');
+/** A board's forwarders folder, made as a board makes it. */
+const newFolder = async () => {
+  const folder = await unmadeFolder();
+  await makeBoardFolder(path.dirname(folder), folder);
+  return folder;
+};
 const liveAt = async (folder, now) => hasLiveForwarder(await readForwarderRecords(folder), now);
 /** A forwarder's lease for `holder`, as its run asks the record to write it. */
 const leaseOf = (holder) => ({ holder, length: LEASE_MS });
@@ -63,8 +70,8 @@ test("a renewal where the other forwarder's record has lapsed is written, and re
 });
 
 for (const { gone, folderOf } of [
-  { gone: 'the forwarders folder', folderOf: async () => newFolder() },
-  { gone: 'its own record', folderOf: async () => { const folder = await newFolder(); await makeBoardFolder(path.dirname(folder), folder); return folder; } },
+  { gone: 'the forwarders folder', folderOf: unmadeFolder },
+  { gone: 'its own record', folderOf: newFolder },
 ]) {
   test(`a renewal where ${gone} is not there is refused no-board and makes nothing`, async () => {
     const folder = await folderOf();
@@ -124,7 +131,6 @@ test('a claim waits on its clock while another holds the claim lock, and writes 
 
 test('a take waiting while another holds the claim lock ends with the abort of its signal, and writes nothing', async (t) => {
   const folder = await newFolder();
-  await makeBoardFolder(path.dirname(folder), folder);
   let letGo;
   const held = new Promise((resolve) => { letGo = resolve; });
   const locked = new Promise((resolve) => {

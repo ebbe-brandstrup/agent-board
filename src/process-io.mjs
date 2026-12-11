@@ -19,9 +19,9 @@ const RECEIVER_STOPS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
  * What a command run as its own process reaches: the board its configuration names, its standard
  * streams, the signals that ask it to stop, and, for a receiver, its session and the commands a
  * hand-over runs. The receiver's session is the process that started it, as `sessionEnded` judges.
- * The board is opened once, at its first use, and `closeBoard` lets it go. A local board starts its
- * forwarder from the `board` entry beside this command's file, in the board's folder, with this
- * process's environment, its configuration's file named so the forwarder finds it from there.
+ * The board is opened once, at its first use, and `closeBoard` lets it go. The board is given this
+ * command's file and this process's environment, which a local board starts its forwarder from
+ * (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
  *
  * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, receiverEffects: () => object, closeBoard: () => Promise<void> }}
  */

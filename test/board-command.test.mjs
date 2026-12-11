@@ -5,7 +5,7 @@ import { endBoardProcesses } from './local/started-forwarders.mjs';
 import { fakeBoardEntryIn } from './local/fake-board-entry.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../src/command.mjs';
@@ -130,11 +130,11 @@ test("a local board's command starts a forwarder from the board entry beside the
   assert.equal((await fake.runs()).length, 1, 'the NATS board started none');
 });
 
-test('--idle is for a forwarder that watches: without --watch it is refused as bad-invocation, and so on a NATS board', async () => {
-  let reached = false;
-  const board = async () => { reached = true; return { forward: async () => ({ stopped: 'x' }) }; };
-  const withoutWatch = await runCommand(['forward', '--idle', '1000'], { board, readStdin: async () => '' });
-  assert.deepEqual([withoutWatch.exitCode, withoutWatch.value.refused, reached], [2, 'bad-invocation', false]);
+test('--idle is for a forwarder that watches: without --watch it is refused as bad-invocation, making nothing, and so on a NATS board', async () => {
+  const folder = path.join(scratch, 'idle-without-watch');
+  const local = openBoard({ adapter: 'local', folder }, { env: {}, clock: virtualClock() });
+  const withoutWatch = await runCommand(['forward', '--idle', '1000'], { board: async () => local, readStdin: async () => '' });
+  assert.deepEqual([withoutWatch.exitCode, withoutWatch.value.refused, existsSync(folder)], [2, 'bad-invocation', false]);
   const nats = openBoard({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }, { env: {}, clock: virtualClock() });
   await assert.rejects(nats.forward({ grants: scratch, idle: 1000, watch: 200, readInput: async () => '', emit: () => {} }), (error) => refusedAs('bad-invocation')(error) && /--idle/.test(error.message));
 });

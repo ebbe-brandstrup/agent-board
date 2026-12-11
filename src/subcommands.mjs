@@ -60,10 +60,7 @@ export const SUBCOMMANDS = Object.freeze({
   forward: subcommand(
     '[--watch <ms>] [--idle <ms>] [--grants <name>]',
     'Runs the board’s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, once its passes have taken no request for that many milliseconds, printing its start line, its grants lines and its stop line, and no line for each pass. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input.',
-    async ({ watch, idle, grants }, io) => {
-      if (idle !== undefined && watch === undefined) throw new BoardRefusal('bad-invocation', '--idle ends a forwarder that watches, so it needs --watch');
-      return (await io.board()).forward({ watch, idle, grants, readInput: io.readStdin, emit: io.emit, signal: io.stopSignal?.() });
-    },
+    async ({ watch, idle, grants }, io) => (await io.board()).forward({ watch, idle, grants, readInput: io.readStdin, emit: io.emit, signal: io.stopSignal?.() }),
   ),
   keep: subcommand(
     '',

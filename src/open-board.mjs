@@ -32,9 +32,9 @@ const VIEW = 'board.sqlite';
  * How each adapter named in a configuration opens: its port, the long-lived process it has where
  * it has one (a board's forwarder, a NATS member's keeper), the NATS installation's own doors, where
  * the board is (its folder or server), where the recorder's view goes where the board has a place
- * beside it, and how to let it go once a command is done with it. A local board's port starts its
- * forwarder where none is live (`openLocalBoard`); `board forward` does not go through the port, so
- * a forwarder never starts another. A NATS board's forwarder is started only by its supervisor.
+ * beside it, and how to let it go once a command is done with it. A local board's port asks for its
+ * forwarder (`openLocalBoard`); `board forward` does not go through the port, so a forwarder never
+ * starts another. A NATS board's forwarder is started only by its supervisor.
  */
 const ADAPTERS = {
   local: ({ folder }, { env, running, timing }) => ({ port: openLocalBoard(folder, timing, { env, running }), forward: forwardingLocally(folder, timing), where: folder, view: path.join(path.dirname(folder), VIEW), close: async () => {} }),

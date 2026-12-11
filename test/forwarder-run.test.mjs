@@ -221,6 +221,12 @@ test('a run refused its record lets the store go and takes no pass', async () =>
   assert.deepEqual(asked, ['take', 'close']);
 });
 
+test('a run given an idle length and no watch is refused as bad-invocation, and asks nothing of the store', async () => {
+  const { door, asked } = doorOf();
+  await assert.rejects(runForwarding(door, optionsOf({ watch: undefined, idle: 1000 })), (error) => error instanceof BoardRefusal && error.code === 'bad-invocation');
+  assert.deepEqual(asked, []);
+});
+
 test('a pass waiting on the store ends with the abort of the stop signal, and the run stops cleanly, letting its record go', async () => {
   const { door, asked } = doorOf();
   const stopping = new AbortController();

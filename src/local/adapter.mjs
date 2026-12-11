@@ -38,7 +38,7 @@ const UNREAD_PAGE = 500;
  * The local board's port. Every answer is read from the board's record by key, which only the
  * forwarder writes. A member's post and read go to its outbox as requests, and resolve once the
  * record holds their outcome: the post's delivered fact or the read, or the refusal of this attempt;
- * a read also resolves, as queued, where no forwarder is live to hold it.
+ * a read also resolves, as queued, where the board has no forwarder to record it.
  * Listening hands over the posts to the member in the order the record holds them, passing over
  * those whose acknowledgement the record holds or the member's outbox has asked for, and
  * acknowledging asks for it in the member's outbox, without waiting for the forwarder. Each command run
@@ -56,12 +56,11 @@ const UNREAD_PAGE = 500;
  * is committed whole, a version at a time (`wake-records.mjs`); each change drops the messages
  * whose read the record holds.
  *
- * The board has a forwarder started where none is live, by its starter (`forwarderStarter`), before
- * its first operation, as a command opens it, and every operation waits for that. Each wait that
- * lasts only while a forwarder is live, a post's or a read's for the forwarder's decision and a
- * query's for a decision a stopped forwarder left unfinished, asks the starter whether one is live,
- * which starts one where none is and one may be started. So a forwarder that ends while a command
- * waits on it is started again, and a wait ends unanswered only where no forwarder could be had.
+ * The board asks its starter (`forwarderStarter`) for a forwarder as a command opens it, at its
+ * first operation, which waits for the answer, and again in each wait that lasts only while the
+ * board has a forwarder: a post's or a read's for the forwarder's decision, and a query's for a
+ * decision a stopped forwarder left unfinished. So a wait ends unanswered only where no forwarder
+ * could be had.
  *
  * @param {string} root the board folder
  * @param {import('../timing.mjs').Timing} timing the clock the port reads, and the length of the
@@ -70,14 +69,14 @@ const UNREAD_PAGE = 500;
  *   command that is running, whose folder holds the `board` entry a forwarder is started from, and the
  *   environment the forwarder is started with
  * @returns {import('../adapter.mjs').BoardPort} whose `post` and `markRead` write their request and wait for
- *   the forwarder's decision for as long as a forwarder's record is live (`submission.mjs`): `post`
+ *   the forwarder's decision for as long as the board has a forwarder (`submission.mjs`): `post`
  *   resolves `{ id, thread }` once the record holds it, or `{ id, queued: 'no-forwarder' }` where no
  *   forwarder could be had, leaving the request for the next to decide, and refuses
  *   `id-reused` for an id the record holds for a different post; `markRead` resolves `{ recorded: true }`,
  *   or `{ recorded: false, queued }` with the same reasons. A command that needs an answer from the
  *   record, `take`, `facts`, `show` and `posts`, waits for it while another connection holds it, however
- *   long; where it holds a decision a stopped forwarder left unfinished it waits only while a
- *   forwarder's record is live, and otherwise refuses `no-board`, since only a running forwarder
+ *   long; where it holds a decision a stopped forwarder left unfinished it waits only while the
+ *   board has a forwarder, and otherwise refuses `no-board`, since only a running forwarder
  *   finishes it (a receiver's look, `nextUnread` and `unreadCount`, finds nothing yet instead). A
  *   post, a read or an acknowledgement is refused `outbox-full`, writing nothing, where the member's
  *   outbox holds `MAX_OUTBOX_ENTRIES` entries or more.
@@ -85,37 +84,42 @@ const UNREAD_PAGE = 500;
 export function openLocalBoard(root, timing, { running, env }) {
   const folder = boardFolder(root);
   const starter = forwarderStarter(root, { timing, running, env });
-  const reads = { timing, starter };
+  const timingAndStarter = { timing, starter };
   return asPort(afterOpening(starter, {
-    post: (message) => post(folder, message, reads),
-    take: (member, { timeout } = {}) => take(folder, member, timeout, reads),
-    markRead: (id, reader) => markRead(folder, id, reader, reads),
+    post: (message) => post(folder, message, timingAndStarter),
+    take: (member, { timeout } = {}) => take(folder, member, timeout, timingAndStarter),
+    markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
     heartbeat: (member, ttl) => heartbeat(folder, member, ttl, timing),
-    facts: (reader, id) => facts(folder, reader, id, reads),
+    facts: (reader, id) => facts(folder, reader, id, timingAndStarter),
     present: (member) => present(folder, member, timing),
-    posts: (reader, from) => posts(folder, reader, from, reads),
-    nextUnread: (member, { session, timeout, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout, new Set(except.map(String)), reads),
+    posts: (reader, from) => posts(folder, reader, from, timingAndStarter),
+    nextUnread: (member, { session, timeout, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout, new Set(except.map(String)), timingAndStarter),
     startRun: async (member, session) => {
       await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, requireSessionId(session), read), timing);
     },
     commitWake: (member, { session, ids, at, follows }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session: requireSessionId(session), ids: ids.map((id) => BoardId.parse(String(id)).toString()), at, follows }, read), timing),
-    show: (reader, id) => show(folder, reader, id, reads),
+    show: (reader, id) => show(folder, reader, id, timingAndStarter),
     armReceiver: (member, receiver) => armReceiver(folder, member, receiver, timing.clock.now),
     armedReceiver: (member) => armedReceiver(folder, member),
-    unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session), reads),
+    unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session), timingAndStarter),
     lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member), { clock: timing.clock })).record),
-    records: (reader, { after } = {}) => readRecords(folder, reader, after, reads),
+    records: (reader, { after } = {}) => readRecords(folder, reader, after, timingAndStarter),
     mayPost: (member) => grantedToPost(folder, member),
   }));
 }
 
 /**
  * The board's operations, each waiting first for the one start of a forwarder the board asks of its
- * starter when it is opened, that is, at its first operation.
+ * starter when it is opened, that is, at its first operation. An ask that fails is not kept: the
+ * operation it failed is refused with its error, and the next operation asks again, so a fault
+ * that passes does not refuse every operation of a process that keeps the board open.
  */
 function afterOpening(starter, operations) {
   let opening;
-  const opened = () => (opening ??= starter.ensure());
+  const opened = () => (opening ??= starter.ensure().catch((error) => {
+    opening = undefined;
+    throw error;
+  }));
   return Object.fromEntries(Object.entries(operations).map(([name, operation]) => [name, async (...args) => {
     await opened();
     return operation(...args);
@@ -129,7 +133,7 @@ async function post(folder, { from, to, text, replyTo, id }, { timing, starter }
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, from);
   const held = () => pollRecord(folder, (record) => shownPost(grants, from, record.post(asked.message)));
-  const settled = await submitPost(requestsOf(folder, own, held, { timing, starter }), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  const settled = await submitPost(requestsOf(folder, own, held, { timing, starter }), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
   return answerOfPost(asked.message, settled);
 }
 
@@ -150,19 +154,19 @@ async function markRead(folder, id, reader, { timing, starter }) {
   if (addressed !== undefined) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
   refuseUnlessDefined(grants, reader);
   const held = () => pollRecord(folder, (record) => settledView(record, reader, asked));
-  return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
 }
 
 /**
  * The member's outbox and the record, as the door `submission.mjs` submits a request through: a
- * request is a file in the outbox, removed once the record holds its outcome. Whether a forwarder is
- * live is the starter's answer, so one is started where none is.
+ * request is a file in the outbox, removed once the record holds its outcome. Whether the board has
+ * a forwarder is its starter's answer.
  */
 function requestsOf(folder, own, held, { timing, starter }) {
   return {
     held,
     refusal: (name) => pollRecord(folder, (record) => record.refusal(own.member, name)),
-    forwarderLive: () => starter.ensure(),
+    hasForwarder: () => starter.ensure(),
     write: (name, request) => writeRequest(own, name, request, timing),
   };
 }
@@ -203,14 +207,14 @@ async function tidyOutbox(folder, own, { clock, leases }) {
   for (const name of decided ?? []) await removeInOwnFolder(own, path.join(own.outbox, name));
 }
 
-async function take(folder, member, timeout, reads) {
+async function take(folder, member, timeout, timingAndStarter) {
   const own = await ownFoldersOf(folder, member);
-  const { timing } = reads;
+  const { timing } = timingAndStarter;
   await tidyOutbox(folder, own, timing);
   const { clock } = timing;
   const deadline = timeout === undefined ? Infinity : clock.now() + timeout;
   for (;;) {
-    const next = await answerFromRecord(folder, (record) => firstUnacknowledged(own, record), reads);
+    const next = await answerFromRecord(folder, (record) => firstUnacknowledged(own, record), timingAndStarter);
     if (next !== undefined) return taken(own, next, timing);
     if (clock.now() >= deadline) return undefined;
     await clock.sleep(Math.min(POLL_MS, deadline - clock.now()));
@@ -246,35 +250,35 @@ async function askedBy(outbox, fact) {
  * dropped from the wake record between the two can be given here; the receiver's check of the read
  * once its wake is committed is what keeps it from a run that has read it.
  */
-async function nextUnread(folder, member, session, timeout, except, reads) {
+async function nextUnread(folder, member, session, timeout, except, timingAndStarter) {
   const own = await ownFoldersOf(folder, member);
-  const { clock } = reads.timing;
+  const { clock } = timingAndStarter.timing;
   const deadline = timeout === undefined ? Infinity : clock.now() + timeout;
   for (;;) {
-    const [next] = await waitingFor(folder, own, session, except, reads);
-    const post = next === undefined ? undefined : await answerFromRecord(folder, (record) => record.post(BoardId.parse(next)), { ...reads, orElse: () => undefined });
+    const [next] = await waitingFor(folder, own, session, except, timingAndStarter);
+    const post = next === undefined ? undefined : await answerFromRecord(folder, (record) => record.post(BoardId.parse(next)), { ...timingAndStarter, orElse: () => undefined });
     if (post !== undefined) return handedMessage(post);
     if (clock.now() >= deadline) return undefined;
     await clock.sleep(Math.min(POLL_MS, deadline - clock.now()));
   }
 }
 
-async function unreadCount(folder, member, session, reads) {
-  return (await waitingFor(folder, await ownFoldersOf(folder, member), session, new Set(), reads)).length;
+async function unreadCount(folder, member, session, timingAndStarter) {
+  return (await waitingFor(folder, await ownFoldersOf(folder, member), session, new Set(), timingAndStarter)).length;
 }
 
 /** The ids of the unread posts to the member, oldest first, that the run of `session` was not handed and `except` does not name. */
-async function waitingFor(folder, own, session, except, reads) {
-  const unread = await unreadIdsTo(folder, own.member, reads);
-  const handed = handedTo((await readWakeRecord(own, { clock: reads.timing.clock })).record, session);
+async function waitingFor(folder, own, session, except, timingAndStarter) {
+  const unread = await unreadIdsTo(folder, own.member, timingAndStarter);
+  const handed = handedTo((await readWakeRecord(own, { clock: timingAndStarter.timing.clock })).record, session);
   return unread.filter((id) => !handed.has(id) && !except.has(id));
 }
 
 /** The ids of the posts to the member whose read the record does not hold, oldest first, each page of them from a read of its own. */
-async function unreadIdsTo(folder, member, reads) {
+async function unreadIdsTo(folder, member, timingAndStarter) {
   const ids = [];
   for (let after = 0; ;) {
-    const page = await answerFromRecord(folder, (record) => record.unreadAfter(member, after, UNREAD_PAGE), { ...reads, orElse: () => [] });
+    const page = await answerFromRecord(folder, (record) => record.unreadAfter(member, after, UNREAD_PAGE), { ...timingAndStarter, orElse: () => [] });
     ids.push(...page.map(({ id }) => id));
     if (page.length < UNREAD_PAGE) return ids;
     after = page.at(-1).seq;
@@ -301,13 +305,13 @@ async function changeWakeRecord(folder, member, change, timing) {
   }
 }
 
-async function facts(folder, reader, id, reads) {
+async function facts(folder, reader, id, timingAndStarter) {
   const grants = await readGrants(folder.grants);
-  return answerFromRecord(folder, (record) => (isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {}), reads);
+  return answerFromRecord(folder, (record) => (isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {}), timingAndStarter);
 }
 
-async function show(folder, reader, id, reads) {
-  const post = await answerFromRecord(folder, (record) => record.post(id), reads);
+async function show(folder, reader, id, timingAndStarter) {
+  const post = await answerFromRecord(folder, (record) => record.post(id), timingAndStarter);
   return messageShownTo(await readGrants(folder.grants), reader, post, id);
 }
 
@@ -376,8 +380,8 @@ async function stateFolderRefusal(folder, member) {
   return membersFolderRefusal({ ...(await trustOf(folder.root, member)), member, uid, what: 'the state folder' });
 }
 
-async function posts(folder, reader, from, reads) {
-  await tidyOutbox(folder, await ownFoldersOf(folder, reader), reads.timing);
+async function posts(folder, reader, from, timingAndStarter) {
+  await tidyOutbox(folder, await ownFoldersOf(folder, reader), timingAndStarter.timing);
   if (!mayRead(await readGrants(folder.grants), reader, from)) throw new BoardRefusal('not-granted', `${reader} may not read the posts of ${from}`);
-  return answerFromRecord(folder, (record) => record.postsFrom(from), reads);
+  return answerFromRecord(folder, (record) => record.postsFrom(from), timingAndStarter);
 }

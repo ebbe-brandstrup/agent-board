@@ -4,7 +4,6 @@ import { BoardRefusal } from '../refusal.mjs';
 import { forwarderRecord, hasLiveForwarder, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 
 import { jsonNamesIn, removeIfPresent, textIfPresent, writeAtomically } from './files.mjs';
-import { makeBoardFolder } from './board-folders.mjs';
 import { underClaimLock } from './claim-lock.mjs';
 
 /** @typedef {{ holder: string, length: number, pid?: string }} ForwarderLease a forwarder's token, how long its record stays live, and the id of its process */
@@ -22,22 +21,11 @@ export async function readForwarderRecords(folder) {
 }
 
 /**
- * @param {string} folder the board's forwarders folder
- * @param {number} now milliseconds since the epoch
- * @returns {Promise<boolean>} whether any forwarder's record there is live
- */
-export async function isForwarderLive(folder, now) {
-  return hasLiveForwarder(await readForwarderRecords(folder), now);
-}
-
-/**
  * Starts a forwarder's hold on the board: refuses while another forwarder's record is live, removes
  * the lapsed records it finds, and writes the forwarder's own, all while holding the claim lock, so
- * of forwarders that start at once one holds the board and the others are refused. It makes the
- * forwarders folder, and the board folder above it, where they are not there yet, as for a forwarder
- * that is the first to run on a new board.
+ * of forwarders that start at once one holds the board and the others are refused.
  *
- * @param {string} folder the board's forwarders folder
+ * @param {string} folder the board's forwarders folder, which is there (`makeBoard`)
  * @param {ForwarderLease} lease the starting forwarder's
  * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock
  *   the wait for the claim lock runs on, and the signal that ends it
@@ -45,7 +33,6 @@ export async function isForwarderLive(folder, now) {
  *   is written; an `AbortError` once `signal` aborts while the claim lock is waited for
  */
 export async function takeForwarderRecord(folder, lease, { clock, signal }) {
-  await makeBoardFolder(path.dirname(folder), folder);
   await underClaimLock(folder, { clock, signal }, async () => {
     await removeLapsedWhereNoOtherIsLive(folder, lease, clock);
     await writeAtomically(fileOf(folder, lease.holder), recordText(lease, clock), clock.now);

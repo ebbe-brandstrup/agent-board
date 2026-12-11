@@ -166,12 +166,17 @@ WantedBy=multi-user.target
 ```ini
 [Unit]
 Description=agent-board forwarder
+StartLimitIntervalSec=0
 
 [Service]
 User=board
 Environment=BOARD_CONFIG=/etc/agent-board/config.json
 ExecStart=/usr/bin/node /path/to/agent-board/dist/board.mjs forward --watch 200 --idle 300000
 ```
+
+The service gives `StartLimitIntervalSec=0` because a request written while another forwarder holds the board, such
+as one the owner's own command started, starts it only for it to be refused `forwarder-running`, and systemd otherwise
+stops starting a unit after a few starts in a short time, for good.
 
 On macOS, a launchd job with `WatchPaths`, `dev.agent-board.start-on-request.plist`, in the owner's `~/Library/LaunchAgents`
 (or in `/Library/LaunchDaemons` with a `UserName` key, where the owner does not stay logged in):

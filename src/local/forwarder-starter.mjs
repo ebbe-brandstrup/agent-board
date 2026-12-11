@@ -3,7 +3,7 @@ import { userInfo } from 'node:os';
 import path from 'node:path';
 import { leaseSlice } from '../forwarder/liveness.mjs';
 import { boardFolder } from './board-folder.mjs';
-import { makeBoardFolder } from './board-folders.mjs';
+import { makeBoard } from './board-folders.mjs';
 import { removeIfPresent, temporaryNameFor } from './files.mjs';
 import { isLive, readForwarderRecords } from './forwarder-record.mjs';
 import { boardEntryBeside, launchDetached } from './forwarder-launch.mjs';
@@ -120,7 +120,7 @@ export function forwarderStarter(root, { timing, running, env }) {
 /** Whether the running user may start a forwarder on the board folder, which it then makes where it is not there yet. */
 async function mayStartOn(root) {
   if (!(await isOwnedByRunningUser(root))) return false;
-  await makeBoardFolder(root, root);
+  await makeBoard(root);
   return true;
 }
 

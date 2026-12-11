@@ -17,9 +17,7 @@ import { leaseSlice } from './liveness.mjs';
  * finished, each at most once per `RENEWALS_PER_LEASE`th of the lease, and never from a timer that
  * runs whatever the passes do. A pass that hangs, or that keeps stopping short on a server that
  * never answers, lets the lease lapse: waiting posts answer `queued` and another forwarder may take
- * over, which the board's records, written once per identity, make harmless. A store whose pass
- * waits on a record another connection holds does not stop short: waiting on a reader is not a
- * hang, so its pass ends as one that finished and its lease stays renewed.
+ * over, which the board's records, written once per identity, make harmless.
  *
  * With `idle`, the run ends once its passes have taken no request for a decision for that long
  * (`quiet` passes, measured from the last pass that was not, or the start): it lets its record go,
@@ -59,11 +57,13 @@ import { leaseSlice } from './liveness.mjs';
  *   `timing` gives the clock and the length of the forwarder's lease; `idle` is the milliseconds of
  *   quiet after which the run ends, and needs `watch`
  * @returns {Promise<{ pass: object } | { stopped: string }>} without `watch`, what the one pass did;
- *   with it, `{ stopped: <where> }` once `signal` aborts
- * @throws the refusal `take()` throws; and a renewal's failure the forwarder does not outlive. The
- *   abort of `signal` ending a wait inside `take()`, `open()` or a pass is a stop, not a failure.
+ *   with it, `{ stopped: <where> }` once `signal` aborts or it ends idle
+ * @throws {BoardRefusal} `bad-invocation` for `idle` without `watch`, before anything is asked of
+ *   the store. The refusal `take()` throws; and a renewal's failure the forwarder does not outlive.
+ *   The abort of `signal` ending a wait inside `take()`, `open()` or a pass is a stop, not a failure.
  */
 export async function runForwarding(door, { watch, idle, emit, signal, timing }) {
+  if (idle !== undefined && watch === undefined) throw new BoardRefusal('bad-invocation', 'an idle length ends a forwarder between the passes it watches for, so it needs a watch interval');
   try {
     await door.take();
     return await forwardWhileHeld(door, { watch, idle, emit, signal, timing });
