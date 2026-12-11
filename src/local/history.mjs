@@ -19,19 +19,20 @@ export const RECORDS_PER_SOURCE = 500;
  * @param {object} folder the board folder, as `boardFolder` gives it
  * @param {import('../member-id.mjs').MemberId} reader
  * @param {string | undefined} after a position `records` gave, undefined for the board's start
- * @param {Pick<import('../timing.mjs').Timing, 'clock'>} timing the clock the wait for the record is made on
+ * @param {{ timing: import('../timing.mjs').Timing, starter: { ensure: () => Promise<boolean> } }} reads
+ *   the clock the wait for the record is made on, and the board's starter, as `answerFromRecord` takes them
  * @returns {Promise<{ records: object[], position: string }>}
  * @throws {BoardRefusal} `not-granted` for a reader the grants do not define or let post;
  *   `bad-position` for an `after` that is not a position's text; `no-board` where the record holds a
- *   decision a stopped forwarder left unfinished and no forwarder is live
+ *   decision a stopped forwarder left unfinished and no forwarder could be had
  */
-export async function readRecords(folder, reader, after, timing) {
+export async function readRecords(folder, reader, after, reads) {
   const position = Position.parse(after);
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, reader);
   refuseWhereGrantedToPost(grants, reader);
   const sources = sourcesOf(grants, reader);
-  const read = await answerFromRecord(folder, (record) => sources.map((source) => [source.key, record.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]), { timing });
+  const read = await answerFromRecord(folder, (record) => sources.map((source) => [source.key, record.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]), reads);
   const moved = new Map(read.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
   return {
     records: read.flatMap(([, rows]) => rows.map(({ record }) => record)),

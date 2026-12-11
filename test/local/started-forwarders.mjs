@@ -1,23 +1,49 @@
-import { readdir, readFile } from 'node:fs/promises';
-import path from 'node:path';
+import { readdir, readlink, realpath } from 'node:fs/promises';
+import { runProcess } from '../run-board.mjs';
 import { eventually, NO_CASE } from '../watchdog.mjs';
 
 /**
- * The forwarders a command started on a board, which no case started and so none holds a handle to:
- * each names its own process in its lease record, which is where a case, and the fixture that ends
- * one at its end, finds it.
+ * The processes that run in a board folder: the forwarders the board's commands started, which no
+ * case started and so none holds a handle to. The starter runs each in the board folder, whatever it
+ * goes on to do, so one that lost the claim, failed or has not yet claimed is found as well as the one
+ * that holds the lease; nothing else a case runs has the board folder as its working folder.
  *
- * @param {string} forwarders the board's forwarders folder
- * @returns {Promise<number[]>} the process ids the lease records there name
+ * Linux names a process's working folder in `/proc`; elsewhere `lsof` lists the processes whose
+ * working folder it is.
+ *
+ * @param {string} folder the board folder
+ * @returns {Promise<number[]>} their process ids; none where the folder is not there
  */
-export async function leasedForwarderPids(forwarders) {
-  const names = await readdir(forwarders).catch(() => []);
-  const pids = [];
-  for (const name of names.filter((entry) => entry.endsWith('.json') && !entry.startsWith('.'))) {
-    const record = JSON.parse(await readFile(path.join(forwarders, name), 'utf8').catch(() => 'null'));
-    if (record?.pid !== undefined) pids.push(Number(record.pid));
-  }
-  return pids;
+export async function boardProcesses(folder) {
+  const where = await realpath(folder).catch(() => undefined);
+  if (where === undefined) return [];
+  return process.platform === 'linux' ? workingIn(where) : listedAsWorkingIn(where);
+}
+
+async function workingIn(where) {
+  const pids = (await readdir('/proc')).filter((name) => /^\d+$/.test(name));
+  const working = await Promise.all(pids.map(async (pid) => ((await readlink(`/proc/${pid}/cwd`).catch(() => undefined)) === where ? Number(pid) : undefined)));
+  return working.filter((pid) => pid !== undefined);
+}
+
+/** `lsof` exits 1, saying nothing, where no process works in the folder. */
+async function listedAsWorkingIn(where) {
+  const { status, stdout, stderr } = await runProcess('lsof', ['-w', '-a', '-d', 'cwd', '-t', '--', where], { env: process.env });
+  if (status === 1 && stdout === '' && stderr === '') return [];
+  if (status !== 0) throw new Error(`lsof could not list the processes working in ${where} (exit ${status}): ${stderr}`);
+  return stdout.split('\n').filter(Boolean).map(Number);
+}
+
+/**
+ * Ends every process that runs in the board folder, those started while it ends included, and
+ * resolves once none is left.
+ */
+export async function endBoardProcesses(folder) {
+  await eventually(NO_CASE, async () => {
+    const running = await boardProcesses(folder);
+    signalAll(running, 'SIGKILL');
+    return running;
+  }, (running) => running.length === 0, `every process a command started in ${folder} has ended`);
 }
 
 /** Sends `signal` to each process of `pids`, leaving out any that has ended. */
@@ -36,7 +62,8 @@ export async function allEnded(pids) {
   await eventually(NO_CASE, () => pids.filter(isRunning), (running) => running.length === 0, 'every forwarder a command started has ended');
 }
 
-function isRunning(pid) {
+/** Whether process `pid` runs, as a signal to it would reach it. */
+export function isRunning(pid) {
   try {
     process.kill(pid, 0);
     return true;

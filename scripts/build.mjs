@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { COMMANDS } from './commands.mjs';
+import { BOARD_ENTRY } from '../src/local/forwarder-launch.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = path.join(ROOT, 'dist');
@@ -26,7 +27,6 @@ const PLUGIN_FILES = ['plugin.json', 'hooks.json', path.join('rules', 'AGENTS.md
  * command that runs, so every folder a command is written into holds it.
  */
 const PLUGIN_COMMANDS = ['board', 'board-agy-hook', 'board-receive'];
-const BOARD_ENTRY = 'board.mjs';
 
 /**
  * A module written as CommonJS, such as the NATS client's signing library, asks for Node's own

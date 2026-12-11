@@ -61,8 +61,9 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  *   signal?: AbortSignal, openRecord?: (file: string, options: object) => object }} options
  *   `timing` gives the clock and the lengths of the forwarder's lease and of the staleness of a
  *   temporary file; with `watch`, a pass every `watch` milliseconds until `signal` aborts or, with
- *   `idle`, until that many milliseconds pass with no request taken, each
- *   pass that did something emitted as a line; without, one pass. `openRecord` opens the record
+ *   `idle`, until that many milliseconds pass with no request taken, each pass that did something
+ *   emitted as a line where there is no `idle`, and no pass's line where there is (`runForwarding`);
+ *   without `watch`, one pass. `openRecord` opens the record
  *   for writing, and defaults to the store's own opener; a caller passes another only to observe
  *   the store's use.
  * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number } } | { stopped: string }>}

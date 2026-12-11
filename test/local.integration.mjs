@@ -20,9 +20,7 @@ import { boardFiles } from './local/board-files.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { RECORDER, RECORDER_GRANTS, recordOnce, viewTables } from './contract/recorder.mjs';
-import { openLocalBoard } from '../src/local/adapter.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { systemTiming } from './clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newLocalBoard);
@@ -147,7 +145,7 @@ describe('the local board', () => {
     await board.grant(RECORDER_GRANTS, 'recorder');
     await board.start();
     const { value } = await post('in the history');
-    const port = openLocalBoard(board.folder, systemTiming);
+    const port = board.port();
     const given = await port.records(MemberId.parse(RECORDER), {});
     assert.ok(given.records.some((record) => record.id?.toString() === value.id), JSON.stringify(given.records));
     await assert.rejects(port.records(MemberId.parse(MEMBERS.builder), {}), (error) => error instanceof BoardRefusal && error.code === 'not-granted');

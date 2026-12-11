@@ -2,7 +2,6 @@ import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mj
 import assert from 'node:assert/strict';
 import { chmod, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { openLocalBoard } from '../src/local/adapter.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
@@ -45,7 +44,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     test(`made while another connection holds the record ${how}, is recorded once the record is let go, by the same forwarder`, async () => {
       await board.start();
       const id = await post('held');
-      const taken = await openLocalBoard(board.folder, systemTiming).take(critic, { timeout: 2000 });
+      const taken = await board.port().take(critic, { timeout: 2000 });
       assert.equal(taken.message.id.toString(), id);
       const holder = new DatabaseSync(files.folder.record);
       holder.exec(hold);
@@ -73,7 +72,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     const id = await post('for a critic the machine lacks');
     await files.placeInOutbox(critic, acknowledging(BoardId.parse(id)), serialiseRequest(acknowledgeRequest()));
     await board.afterAPass(MARKER);
-    await assert.rejects(openLocalBoard(board.folder, systemTiming).take(critic, { timeout: 500 }), { code: 'bad-grants' });
+    await assert.rejects(board.port().take(critic, { timeout: 500 }), { code: 'bad-grants' });
     assert.deepEqual(await files.unacknowledgedTo(critic), [id]);
     assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
     assert.equal((await files.outboxFiles(critic)).length, 1);

@@ -9,7 +9,8 @@ import { forwarderRecord, serialiseForwarderRecord } from '../src/forwarder/live
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { writeIntoOutbox } from '../src/local/outbox.mjs';
 import { openRecordForWriting, RecordUnavailable } from '../src/local/record-store.mjs';
-import { acknowledgeRequest, ASKS, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
+import { acknowledgeRequest, ASKS, parseRequestFileName, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
+import { pollRecord } from '../src/local/record-reads.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -160,34 +161,35 @@ function openRecordWhere(folder, atTheLook) {
 function writeRequestSynchronously(folder) {
   const post = aPost();
   writeFileSync(path.join(folder.outbox(builder), post.name), post.text);
+  return post;
+}
+
+/** Whether the board's record holds the post the outbox request `post` asked for. */
+async function holds(folder, post) {
+  const { message } = parseRequestFileName(post.name);
+  return (await pollRecord(folder, (record) => record.post(message))) !== undefined;
 }
 
 test('a forwarder ending idle that finds a request in its last look takes its record again and decides it', async () => {
   const { root, folder, timing } = await boardOf();
-  await writePost(folder);
-  const stopping = new AbortController();
-  const lines = [];
-  const emit = (line) => {
-    lines.push(line);
-    if (lines.filter(({ pass }) => pass?.recorded === 1).length === 2) stopping.abort();
-  };
-  const openRecord = openRecordWhere(folder, () => writeRequestSynchronously(folder));
-  const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit, timing, openRecord, signal: stopping.signal });
-  const recorded = { pass: { recorded: 1, acknowledged: 0, refused: 0 } };
-  assert.deepEqual([ended, lines], [{ stopped: root }, [{ forwarding: root }, recorded, recorded]]);
+  const first = await writePost(folder);
+  let last;
+  const openRecord = openRecordWhere(folder, () => { last = writeRequestSynchronously(folder); });
+  const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing, openRecord });
+  assert.deepEqual([ended, await holds(folder, first), await holds(folder, last)], [{ stopped: root }, true, true]);
 });
 
 test("a forwarder ending idle that finds a request in its last look where another forwarder's record is live ends, leaving the request to that forwarder", async () => {
   const { root, folder, clock, timing } = await boardOf();
-  await writePost(folder);
-  const lines = [];
+  const first = await writePost(folder);
   const other = serialiseForwarderRecord(forwarderRecord('other', clock.now(), 1000 * LEASE_MS));
+  let last;
   const openRecord = openRecordWhere(folder, () => {
-    writeRequestSynchronously(folder);
+    last = writeRequestSynchronously(folder);
     writeFileSync(path.join(folder.forwarders, 'other.json'), other);
   });
-  const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: (line) => lines.push(line), timing, openRecord });
-  assert.deepEqual([ended, lines.length, readdirSync(folder.forwarders).filter((name) => name.endsWith('.json'))], [{ stopped: root }, 2, ['other.json']]);
+  const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing, openRecord });
+  assert.deepEqual([ended, await holds(folder, first), await holds(folder, last), recordFilesIn(folder)], [{ stopped: root }, true, false, ['other.json']]);
 });
 
 test('an acknowledgement nobody waits on, lying in an outbox, does not keep an idle forwarder from ending', async () => {

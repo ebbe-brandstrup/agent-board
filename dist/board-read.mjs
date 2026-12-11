@@ -2859,6 +2859,10 @@ function readConfig({ env, platform, readFile: readFile5, homedir: homedir2 }) {
     ...leases === void 0 ? {} : { leases: Object.freeze(checkedLeases(leases)) }
   });
 }
+function configFoundFromAnyFolder(env, cwd) {
+  if (!env.BOARD_CONFIG || path.isAbsolute(env.BOARD_CONFIG)) return env;
+  return { ...env, BOARD_CONFIG: path.resolve(cwd, env.BOARD_CONFIG) };
+}
 function userFolders(env, platform, homedir2) {
   const folder = ([variable, underHome]) => {
     const named = env[variable];
@@ -2922,8 +2926,8 @@ function localFolder(folder, { isAbsolute, defaultFolder }) {
 import path14 from "node:path";
 
 // src/local/adapter.mjs
-import { stat as stat2 } from "node:fs/promises";
-import path9 from "node:path";
+import { stat as stat3 } from "node:fs/promises";
+import path11 from "node:path";
 
 // src/grants.mjs
 var TABLE = { members: "object" };
@@ -3680,8 +3684,10 @@ function whatToTake({ record, grants, userIds, entry, now }) {
   return "file";
 }
 
-// src/local/forwarder-record.mjs
-import path7 from "node:path";
+// src/local/forwarder-starter.mjs
+import { rename as rename2, stat as stat2 } from "node:fs/promises";
+import { userInfo as userInfo3 } from "node:os";
+import path9 from "node:path";
 
 // src/lease.mjs
 function leaseUntil(now, length) {
@@ -3719,6 +3725,9 @@ function isLive2(record, now) {
 function hasLiveForwarder(records2, now) {
   return records2.some((record) => isLive2(record, now));
 }
+
+// src/local/forwarder-record.mjs
+import path7 from "node:path";
 
 // src/local/claim-lock.mjs
 import path6 from "node:path";
@@ -3774,9 +3783,6 @@ async function readForwarderRecords(folder) {
   const records2 = await Promise.all((await jsonNamesIn(folder)).map((name) => recordIn(path7.join(folder, name))));
   return records2.filter((record) => record !== void 0);
 }
-async function isForwarderLive(folder, now) {
-  return hasLiveForwarder(await readForwarderRecords(folder), now);
-}
 async function takeForwarderRecord(folder, lease, { clock, signal }) {
   await underLock(folder, { clock, signal }, () => writeOwnWhereNoOtherIsLive(folder, lease, clock));
 }
@@ -3814,6 +3820,103 @@ async function recordIn(file) {
     if (error instanceof BoardRefusal) return void 0;
     throw error;
   }
+}
+
+// src/local/forwarder-launch.mjs
+import { spawn } from "node:child_process";
+import { open as open2, realpath } from "node:fs/promises";
+import path8 from "node:path";
+var BOARD_ENTRY = "board.mjs";
+async function boardEntryBeside(running) {
+  return path8.join(path8.dirname(await realpath(running)), BOARD_ENTRY);
+}
+async function launchDetached({ entry, args, env, cwd, output }) {
+  const file = await open2(output, "a");
+  try {
+    const child = spawn(process.execPath, [entry, ...args], { cwd, detached: true, stdio: ["ignore", file.fd, file.fd], env });
+    const ended = new Promise((resolve2) => {
+      child.once("exit", () => resolve2());
+      child.once("error", () => resolve2());
+    });
+    child.unref();
+    return { pid: child.pid, ended };
+  } finally {
+    await file.close();
+  }
+}
+
+// src/local/forwarder-starter.mjs
+var STARTED_WATCH_MS = 200;
+var LOOK_MS = 20;
+var FORWARDER_LOG = "forwarder.log";
+function forwarderStarter(root, { timing, running, env }) {
+  const folder = boardFolder(root);
+  const { clock, leases } = timing;
+  const retryAfter = leaseSlice(leases.forwarder);
+  let failedAt;
+  const liveRecords = async () => (await readForwarderRecords(folder.forwarders)).filter((record) => isLive2(record, clock.now()));
+  const isCoolingDown = () => failedAt !== void 0 && clock.now() - failedAt < retryAfter;
+  async function start() {
+    const output = path9.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
+    const args = ["forward", "--watch", String(STARTED_WATCH_MS), "--idle", String(leases.idle)];
+    const child = await launchDetached({ entry: await boardEntryBeside(running), args, env, cwd: root, output });
+    const live = await leaseOnceTakenOrGivenUp(child);
+    await keepOutputOfWinner(output, child, live);
+    return live.length > 0;
+  }
+  async function leaseOnceTakenOrGivenUp(child) {
+    const givenUpAt = clock.now() + leases.forwarder;
+    let ended = false;
+    child.ended.then(() => {
+      ended = true;
+    });
+    let live = await liveRecords();
+    while (live.length === 0 && !ended && clock.now() < givenUpAt) {
+      await Promise.race([child.ended, clock.sleep(Math.min(LOOK_MS, givenUpAt - clock.now()))]);
+      live = await liveRecords();
+    }
+    return live;
+  }
+  async function keepOutputOfWinner(output, child, live) {
+    const lostToAnother = live.length > 0 && !live.some(({ pid }) => pid === String(child.pid));
+    if (lostToAnother) await removeIfPresent(output);
+    else await rename2(output, path9.join(root, FORWARDER_LOG));
+  }
+  async function startWhereAllowed() {
+    try {
+      return await mayStartOn(root) && await start();
+    } catch (error) {
+      if (isSystemError(error)) return false;
+      throw error;
+    }
+  }
+  async function attempt() {
+    if ((await liveRecords()).length > 0) return true;
+    if (isCoolingDown()) return false;
+    const started = await startWhereAllowed();
+    if (!started) failedAt = clock.now();
+    return started;
+  }
+  let asking;
+  return { ensure: () => asking ??= attempt().finally(() => {
+    asking = void 0;
+  }) };
+}
+async function mayStartOn(root) {
+  if (!await isOwnedByRunningUser(root)) return false;
+  await makeBoardFolder(root, root);
+  return true;
+}
+async function isOwnedByRunningUser(root) {
+  try {
+    return (await stat2(root)).uid === userInfo3().uid;
+  } catch (error) {
+    if (error?.code === "ENOENT") return true;
+    throw error;
+  }
+}
+function isSystemError(error) {
+  return typeof error?.syscall === "string";
 }
 
 // src/local/heartbeat.mjs
@@ -3973,17 +4076,17 @@ function primaryCode(error) {
 
 // src/local/outbox.mjs
 import { link, opendir, readFile as readFile2, rm as rm2 } from "node:fs/promises";
-import path8 from "node:path";
+import path10 from "node:path";
 
 // src/forwarder/submission.mjs
 var POLL_MS = 20;
 var REACH_RETRY_MS = 500;
 var NO_FORWARDER = "no-forwarder";
 var UNREACHABLE = "unreachable";
-function nextStep({ held, refused: refused2, forwarderLive: forwarderLive2 }) {
+function nextStep({ held, refused: refused2, forwarderLive }) {
   if (held !== void 0) return { step: "delivered", held };
   if (refused2 !== void 0) return { step: "refused", refused: refused2 };
-  return forwarderLive2 ? { step: "wait" } : { step: "queued", why: NO_FORWARDER };
+  return forwarderLive ? { step: "wait" } : { step: "queued", why: NO_FORWARDER };
 }
 async function submitPost(door, asked, request, { from, clock, livenessEvery, reachWithin }) {
   const clash = (held) => samePost(held, { from, request }) ? void 0 : idReused(asked.message);
@@ -4095,7 +4198,7 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
   let existing;
   await placedFromTemporary(
     async () => {
-      const temporary = path8.join(outbox, temporaryNameFor(name, now()));
+      const temporary = path10.join(outbox, temporaryNameFor(name, now()));
       await writeSynced(temporary, text2);
       return temporary;
     },
@@ -4108,7 +4211,7 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
           `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`
         ));
       }
-      const target = path8.join(outbox, name);
+      const target = path10.join(outbox, name);
       let taken3 = false;
       try {
         await link(temporary, target);
@@ -4209,7 +4312,7 @@ var RecordUnavailable = class extends Error {
   }
 };
 function openRecordForWriting(file, { clock, signal }) {
-  const database = open2(file);
+  const database = open3(file);
   try {
     orUnavailable(() => {
       database.exec(WRITER_PRAGMAS);
@@ -4223,7 +4326,7 @@ function openRecordForWriting(file, { clock, signal }) {
 }
 function openRecordForReading(file) {
   if (!existsSync2(file)) return void 0;
-  const database = open2(file, { readOnly: true });
+  const database = open3(file, { readOnly: true });
   let made;
   try {
     made = orUnavailable(() => database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'refusals'").get());
@@ -4237,7 +4340,7 @@ function openRecordForReading(file) {
   }
   return readerOf(database);
 }
-function open2(file, { readOnly = false } = {}) {
+function open3(file, { readOnly = false } = {}) {
   return orUnavailable(() => new DatabaseSync3(file, { readOnly, timeout: 0 }));
 }
 function readerOf(database) {
@@ -4352,7 +4455,7 @@ async function pollRecord(folder, query) {
     throw error;
   }
 }
-async function answerFromRecord(folder, query, { timing: { clock, leases }, orElse }) {
+async function answerFromRecord(folder, query, { timing: { clock, leases }, starter, orElse }) {
   const every = leaseSlice(leases.forwarder);
   let askedAt;
   try {
@@ -4364,7 +4467,7 @@ async function answerFromRecord(folder, query, { timing: { clock, leases }, orEl
         const now = clock.now();
         if (askedAt !== void 0 && now - askedAt < every) return;
         askedAt = now;
-        if (!await isForwarderLive(folder.forwarders, now)) throw new LeftUnfinished(error);
+        if (!await starter.ensure()) throw new LeftUnfinished(error);
       }
     });
   } catch (error) {
@@ -4441,13 +4544,13 @@ function notAPosition(text2) {
 
 // src/local/history.mjs
 var RECORDS_PER_SOURCE = 500;
-async function readRecords(folder, reader, after, timing) {
+async function readRecords(folder, reader, after, reads) {
   const position = Position.parse(after);
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, reader);
   refuseWhereGrantedToPost(grants, reader);
   const sources = sourcesOf(grants, reader);
-  const read = await answerFromRecord(folder, (record) => sources.map((source) => [source.key, record.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]), { timing });
+  const read = await answerFromRecord(folder, (record) => sources.map((source) => [source.key, record.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]), reads);
   const moved = new Map(read.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
   return {
     records: read.flatMap(([, rows]) => rows.map(({ record }) => record)),
@@ -4470,41 +4573,51 @@ function sourcesOf(grants, reader) {
 var POLL_MS2 = 20;
 var NO_RETRY_MS = 0;
 var UNREAD_PAGE = 500;
-function openLocalBoard(root, timing, { starter } = {}) {
+function openLocalBoard(root, timing, { running, env }) {
   const folder = boardFolder(root);
-  return asPort({
-    post: (message) => post(folder, message, timing, starter),
-    take: (member, { timeout: timeout2 } = {}) => take(folder, member, timeout2, timing),
-    markRead: (id, reader) => markRead(folder, id, reader, timing, starter),
+  const starter = forwarderStarter(root, { timing, running, env });
+  const reads = { timing, starter };
+  return asPort(afterOpening(starter, {
+    post: (message) => post(folder, message, reads),
+    take: (member, { timeout: timeout2 } = {}) => take(folder, member, timeout2, reads),
+    markRead: (id, reader) => markRead(folder, id, reader, reads),
     heartbeat: (member, ttl) => heartbeat(folder, member, ttl, timing),
-    facts: (reader, id) => facts2(folder, reader, id, timing),
+    facts: (reader, id) => facts2(folder, reader, id, reads),
     present: (member) => present(folder, member, timing),
-    posts: (reader, from) => posts(folder, reader, from, timing),
-    nextUnread: (member, { session, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout2, new Set(except.map(String)), timing),
+    posts: (reader, from) => posts(folder, reader, from, reads),
+    nextUnread: (member, { session, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout2, new Set(except.map(String)), reads),
     startRun: async (member, session) => {
       await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, requireSessionId(session), read), timing);
     },
     commitWake: (member, { session, ids, at, follows }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session: requireSessionId(session), ids: ids.map((id) => BoardId.parse(String(id)).toString()), at, follows }, read), timing),
-    show: (reader, id) => show(folder, reader, id, timing),
+    show: (reader, id) => show(folder, reader, id, reads),
     armReceiver: (member, receiver) => armReceiver(folder, member, receiver, timing.clock.now),
     armedReceiver: (member) => armedReceiver(folder, member),
-    unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session), timing),
+    unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session), reads),
     lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member), { clock: timing.clock })).record),
-    records: (reader, { after } = {}) => readRecords(folder, reader, after, timing),
+    records: (reader, { after } = {}) => readRecords(folder, reader, after, reads),
     mayPost: (member) => grantedToPost(folder, member)
-  });
+  }));
 }
-async function post(folder, { from, to, text: text2, replyTo, id }, timing, starter) {
+function afterOpening(starter, operations) {
+  let opening;
+  const opened = () => opening ??= starter.ensure();
+  return Object.fromEntries(Object.entries(operations).map(([name, operation]) => [name, async (...args) => {
+    await opened();
+    return operation(...args);
+  }]));
+}
+async function post(folder, { from, to, text: text2, replyTo, id }, { timing, starter }) {
   const asked = { message: id ?? BoardId.fresh(timing.clock) };
   const own = await ownFoldersOf(folder, from);
   await tidyOutbox(folder, own, timing);
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, from);
   const held = () => pollRecord(folder, (record) => shownPost(grants, from, record.post(asked.message)));
-  const settled = await submitPost(requestsOf(folder, own, asked, timing, held, starter), asked, postRequest({ to, text: text2, replyTo }), { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  const settled = await submitPost(requestsOf(folder, own, held, { timing, starter }), asked, postRequest({ to, text: text2, replyTo }), { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
   return answerOfPost(asked.message, settled);
 }
-async function markRead(folder, id, reader, timing, starter) {
+async function markRead(folder, id, reader, { timing, starter }) {
   const own = await ownFoldersOf(folder, reader);
   await tidyOutbox(folder, own, timing);
   const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
@@ -4513,18 +4626,19 @@ async function markRead(folder, id, reader, timing, starter) {
   if (addressed !== void 0) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
   refuseUnlessDefined(grants, reader);
   const held = () => pollRecord(folder, (record) => settledView(record, reader, asked));
-  return submitRead(requestsOf(folder, own, asked, timing, held, starter), asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
 }
-function requestsOf(folder, own, asked, timing, held, starter) {
+function requestsOf(folder, own, held, { timing, starter }) {
   return {
     held,
     refusal: (name) => pollRecord(folder, (record) => record.refusal(own.member, name)),
-    forwarderLive: () => starter?.ensure() ?? forwarderLive(folder, timing),
-    write: async (name, request) => {
-      const first = await writeIntoOutbox(own, { name, text: serialiseRequest(request) }, { now: timing.clock.now });
-      return { remove: () => removeInOwnFolder(own, path9.join(own.outbox, name)), existing: first === void 0 ? void 0 : postAsked(own.member, first) };
-    }
+    forwarderLive: () => starter.ensure(),
+    write: (name, request) => writeRequest(own, name, request, timing)
   };
+}
+async function writeRequest(own, name, request, { clock }) {
+  const first = await writeIntoOutbox(own, { name, text: serialiseRequest(request) }, { now: clock.now });
+  return { remove: () => removeInOwnFolder(own, path11.join(own.outbox, name)), existing: first === void 0 ? void 0 : postAsked(own.member, first) };
 }
 function shownPost(grants, member, post3) {
   return isShownTo(grants, member, post3) ? post3 : void 0;
@@ -4547,19 +4661,17 @@ async function tidyOutbox(folder, own, { clock, leases }) {
   const { names } = await readOutbox(own.outbox);
   if (names.length === 0) return;
   const decided2 = await pollRecord(folder, (record) => names.filter((name) => isDecided(record, { owner: own.member, name })));
-  for (const name of decided2 ?? []) await removeInOwnFolder(own, path9.join(own.outbox, name));
+  for (const name of decided2 ?? []) await removeInOwnFolder(own, path11.join(own.outbox, name));
 }
-async function forwarderLive(folder, { clock }) {
-  return isForwarderLive(folder.forwarders, clock.now());
-}
-async function take(folder, member, timeout2, timing) {
+async function take(folder, member, timeout2, reads) {
   const own = await ownFoldersOf(folder, member);
+  const { timing } = reads;
   await tidyOutbox(folder, own, timing);
   const { clock } = timing;
   const deadline2 = timeout2 === void 0 ? Infinity : clock.now() + timeout2;
   for (; ; ) {
-    const next = await answerFromRecord(folder, (record) => firstUnacknowledged(own, record), { timing });
-    if (next !== void 0) return taken(folder, own, next, timing);
+    const next = await answerFromRecord(folder, (record) => firstUnacknowledged(own, record), reads);
+    if (next !== void 0) return taken(own, next, timing);
     if (clock.now() >= deadline2) return void 0;
     await clock.sleep(Math.min(POLL_MS2, deadline2 - clock.now()));
   }
@@ -4577,30 +4689,30 @@ async function askedBy(outbox, fact) {
   }
   return asked;
 }
-async function nextUnread(folder, member, session, timeout2, except, timing) {
+async function nextUnread(folder, member, session, timeout2, except, reads) {
   const own = await ownFoldersOf(folder, member);
-  const { clock } = timing;
+  const { clock } = reads.timing;
   const deadline2 = timeout2 === void 0 ? Infinity : clock.now() + timeout2;
   for (; ; ) {
-    const [next] = await waitingFor(folder, own, session, except, timing);
-    const post3 = next === void 0 ? void 0 : await answerFromRecord(folder, (record) => record.post(BoardId.parse(next)), { timing, orElse: () => void 0 });
+    const [next] = await waitingFor(folder, own, session, except, reads);
+    const post3 = next === void 0 ? void 0 : await answerFromRecord(folder, (record) => record.post(BoardId.parse(next)), { ...reads, orElse: () => void 0 });
     if (post3 !== void 0) return handedMessage(post3);
     if (clock.now() >= deadline2) return void 0;
     await clock.sleep(Math.min(POLL_MS2, deadline2 - clock.now()));
   }
 }
-async function unreadCount(folder, member, session, timing) {
-  return (await waitingFor(folder, await ownFoldersOf(folder, member), session, /* @__PURE__ */ new Set(), timing)).length;
+async function unreadCount(folder, member, session, reads) {
+  return (await waitingFor(folder, await ownFoldersOf(folder, member), session, /* @__PURE__ */ new Set(), reads)).length;
 }
-async function waitingFor(folder, own, session, except, timing) {
-  const unread = await unreadIdsTo(folder, own.member, timing);
-  const handed = handedTo((await readWakeRecord(own, { clock: timing.clock })).record, session);
+async function waitingFor(folder, own, session, except, reads) {
+  const unread = await unreadIdsTo(folder, own.member, reads);
+  const handed = handedTo((await readWakeRecord(own, { clock: reads.timing.clock })).record, session);
   return unread.filter((id) => !handed.has(id) && !except.has(id));
 }
-async function unreadIdsTo(folder, member, timing) {
+async function unreadIdsTo(folder, member, reads) {
   const ids = [];
   for (let after = 0; ; ) {
-    const page = await answerFromRecord(folder, (record) => record.unreadAfter(member, after, UNREAD_PAGE), { timing, orElse: () => [] });
+    const page = await answerFromRecord(folder, (record) => record.unreadAfter(member, after, UNREAD_PAGE), { ...reads, orElse: () => [] });
     ids.push(...page.map(({ id }) => id));
     if (page.length < UNREAD_PAGE) return ids;
     after = page.at(-1).seq;
@@ -4617,19 +4729,19 @@ async function changeWakeRecord(folder, member, change, timing) {
     if (await commitWakeRecord(own, version4, changed, { clock: timing.clock })) return true;
   }
 }
-async function facts2(folder, reader, id, timing) {
+async function facts2(folder, reader, id, reads) {
   const grants = await readGrants(folder.grants);
-  return answerFromRecord(folder, (record) => isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {}, { timing });
+  return answerFromRecord(folder, (record) => isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {}, reads);
 }
-async function show(folder, reader, id, timing) {
-  const post3 = await answerFromRecord(folder, (record) => record.post(id), { timing });
+async function show(folder, reader, id, reads) {
+  const post3 = await answerFromRecord(folder, (record) => record.post(id), reads);
   return messageShownTo(await readGrants(folder.grants), reader, post3, id);
 }
-function taken(folder, own, post3, timing) {
+function taken(own, post3, timing) {
   const { id } = post3;
   const ack = async () => {
     const asked = { message: id, fact: ASKS.acknowledge, attempt: BoardId.fresh(timing.clock) };
-    await requestsOf(folder, own, asked, timing).write(requestFileName(asked), acknowledgeRequest());
+    await writeRequest(own, requestFileName(asked), acknowledgeRequest(), timing);
   };
   return { message: handedMessage(post3), ack };
 }
@@ -4661,124 +4773,13 @@ async function membersStateText(folder, member, file) {
   return await stateFolderRefusal(folder, member) === void 0 ? text2 : void 0;
 }
 async function stateFolderRefusal(folder, member) {
-  const uid = (await stat2(folder.state(member))).uid;
+  const uid = (await stat3(folder.state(member))).uid;
   return membersFolderRefusal({ ...await trustOf(folder.root, member), member, uid, what: "the state folder" });
 }
-async function posts(folder, reader, from, timing) {
-  await tidyOutbox(folder, await ownFoldersOf(folder, reader), timing);
+async function posts(folder, reader, from, reads) {
+  await tidyOutbox(folder, await ownFoldersOf(folder, reader), reads.timing);
   if (!mayRead(await readGrants(folder.grants), reader, from)) throw new BoardRefusal("not-granted", `${reader} may not read the posts of ${from}`);
-  return answerFromRecord(folder, (record) => record.postsFrom(from), { timing });
-}
-
-// src/local/forwarder-starter.mjs
-import { rename as rename2, stat as stat3 } from "node:fs/promises";
-import { userInfo as userInfo3 } from "node:os";
-import path11 from "node:path";
-
-// src/local/forwarder-launch.mjs
-import { spawn } from "node:child_process";
-import { open as open3, realpath } from "node:fs/promises";
-import path10 from "node:path";
-var BOARD_ENTRY = "board.mjs";
-async function boardEntryBeside(running) {
-  return path10.join(path10.dirname(await realpath(running)), BOARD_ENTRY);
-}
-async function launchDetached({ entry, args, env, output }) {
-  const file = await open3(output, "a");
-  try {
-    const child = spawn(process.execPath, [entry, ...args], { detached: true, stdio: ["ignore", file.fd, file.fd], env });
-    const ended = new Promise((resolve2) => {
-      child.once("exit", () => resolve2());
-      child.once("error", () => resolve2());
-    });
-    child.unref();
-    return { pid: child.pid, ended };
-  } finally {
-    await file.close();
-  }
-}
-
-// src/local/forwarder-output.mjs
-import { fstatSync, ftruncateSync, writeSync } from "node:fs";
-var OUTPUT_LIMIT_VARIABLE = "BOARD_FORWARDER_OUTPUT_LIMIT";
-function keptWithinLimit(emit2, env, { fd = 1 } = {}) {
-  const limit = Number(env[OUTPUT_LIMIT_VARIABLE]);
-  if (!Number.isSafeInteger(limit) || limit <= 0) return emit2;
-  let startLength;
-  return (value) => {
-    if (Object.hasOwn(value, "pass")) return;
-    const line = `${JSON.stringify(value)}
-`;
-    const length = Buffer.byteLength(line);
-    startLength ??= length;
-    if (fstatSync(fd).size + length > limit) ftruncateSync(fd, startLength);
-    writeSync(fd, line);
-  };
-}
-
-// src/local/forwarder-starter.mjs
-var STARTED_WATCH_MS = 200;
-var LOOK_MS = 20;
-var FORWARDER_LOG = "forwarder.log";
-var OUTPUT_LIMIT_BYTES = 64 * 1024;
-var UNWRITABLE = /* @__PURE__ */ new Set(["EACCES", "EPERM", "EROFS", "ENOTDIR"]);
-function forwarderStarter(root, { timing, running, env, launch = launchDetached }) {
-  const folder = boardFolder(root);
-  const { clock, leases } = timing;
-  const retryAfter = leaseSlice(leases.forwarder);
-  let failedAt;
-  const liveRecords = async () => (await readForwarderRecords(folder.forwarders)).filter((record) => isLive2(record, clock.now()));
-  const isCoolingDown = () => failedAt !== void 0 && clock.now() - failedAt < retryAfter;
-  async function start() {
-    const output = path11.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
-    const args = ["forward", "--watch", String(STARTED_WATCH_MS), "--idle", String(leases.idle)];
-    const forwarderEnv = { ...env, [OUTPUT_LIMIT_VARIABLE]: String(OUTPUT_LIMIT_BYTES) };
-    const child = await launch({ entry: await boardEntryBeside(running), args, env: forwarderEnv, output });
-    let ended = false;
-    child.ended.then(() => {
-      ended = true;
-    });
-    let live = await liveRecords();
-    while (live.length === 0 && !ended) {
-      await Promise.race([child.ended, clock.sleep(LOOK_MS)]);
-      live = await liveRecords();
-    }
-    await keepOutputOfWinner(output, child, live);
-    return live.length > 0;
-  }
-  async function keepOutputOfWinner(output, child, live) {
-    const lostToAnother = live.length > 0 && !live.some(({ pid }) => pid === String(child.pid));
-    if (lostToAnother) await removeIfPresent(output);
-    else await rename2(output, path11.join(root, FORWARDER_LOG));
-  }
-  async function attempt() {
-    if ((await liveRecords()).length > 0) return true;
-    if (isCoolingDown() || !await mayStartOn(root) || !await madeFolder(root)) return false;
-    const started = await start();
-    if (!started) failedAt = clock.now();
-    return started;
-  }
-  let asking;
-  return { ensure: () => asking ??= attempt().finally(() => {
-    asking = void 0;
-  }) };
-}
-async function mayStartOn(root) {
-  try {
-    return (await stat3(root)).uid === userInfo3().uid;
-  } catch (error) {
-    if (error?.code === "ENOENT") return true;
-    throw error;
-  }
-}
-async function madeFolder(root) {
-  try {
-    await makeBoardFolder(root, root);
-    return true;
-  } catch (error) {
-    if (UNWRITABLE.has(error?.code)) return false;
-    throw error;
-  }
+  return answerFromRecord(folder, (record) => record.postsFrom(from), reads);
 }
 
 // src/local/forwarding.mjs
@@ -4811,7 +4812,7 @@ async function forwardWhileHeld(door, { watch, idle, emit: emit2, signal, timing
       if (!stoppedShort) await renewal.progressed();
       sayFaultsWhereChanged(said, faults, emit2);
       if (watch === void 0) return line;
-      if (didSomething(line)) emit2(line);
+      if (idle === void 0 && didSomething(line)) emit2(line);
       if (quiet !== true) busyAt = clock.now();
       if (idle !== void 0 && clock.now() - busyAt >= idle) {
         if (!await carriedOnAfterLastLook(door)) return { stopped: door.where };
@@ -17098,21 +17099,11 @@ function issuedCredential(input) {
 }
 
 // src/open-board.mjs
-function forwardingLocally(folder, timing, env) {
-  return async ({ grants, emit: emit2, ...options }) => {
+function forwardingLocally(folder, timing) {
+  return async ({ grants, ...options }) => {
     if (grants !== void 0) throw new BoardRefusal("bad-invocation", "the local board's forwarder reads the grants in its board's folder; --grants is for a NATS board's");
-    return runForwarder(folder, { ...options, emit: keptWithinLimit(emit2, env), timing });
+    return runForwarder(folder, { ...options, timing });
   };
-}
-function startingForwarder(folder, timing, { env, running }) {
-  const starter = forwarderStarter(folder, { timing, env, running });
-  const port = openLocalBoard(folder, timing, { starter });
-  let ready;
-  const ensured = () => ready ??= starter.ensure();
-  return asPort(Object.fromEntries(PORT_OPERATIONS.map((name) => [name, async (...args) => {
-    await ensured();
-    return port[name](...args);
-  }])));
 }
 function forwardingOnNats(config, timing) {
   return async ({ grants, idle, readInput, ...options }) => {
@@ -17123,7 +17114,7 @@ function forwardingOnNats(config, timing) {
 }
 var VIEW = "board.sqlite";
 var ADAPTERS2 = {
-  local: ({ folder }, { env, running, timing }) => ({ port: startingForwarder(folder, timing, { env, running }), forward: forwardingLocally(folder, timing, env), where: folder, view: path14.join(path14.dirname(folder), VIEW), close: async () => {
+  local: ({ folder }, { env, running, timing }) => ({ port: openLocalBoard(folder, timing, { env, running }), forward: forwardingLocally(folder, timing), where: folder, view: path14.join(path14.dirname(folder), VIEW), close: async () => {
   } }),
   nats: (config, { env, timing }) => {
     const { port, close } = openNatsBoard(config, env, timing);
@@ -17131,7 +17122,7 @@ var ADAPTERS2 = {
     return { port, forward: forwardingOnNats(config, timing), keep: (options) => runKeeper(config, options), installation, where: config.server, close };
   }
 };
-function openBoard(config, { env, clock, running = process.argv[1] }) {
+function openBoard(config, { env, clock, running }) {
   const timing = timingOf(config.leases, clock);
   return { ...ADAPTERS2[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing };
 }
@@ -17153,7 +17144,7 @@ var systemClock = Object.freeze({
 var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 function processIo() {
   let opened;
-  const board = async () => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: process.env, clock: systemClock });
+  const board = async () => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1] });
   const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
     const stop = new AbortController();
     for (const signal of signals) process.once(signal, () => stop.abort());

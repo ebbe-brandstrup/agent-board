@@ -1,7 +1,8 @@
 import { after, test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { openBoard } from '../src/open-board.mjs';
-import { allEnded, leasedForwarderPids, signalAll } from './local/started-forwarders.mjs';
+import { endBoardProcesses } from './local/started-forwarders.mjs';
+import { fakeBoardEntryIn } from './local/fake-board-entry.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,16 +13,14 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { framed } from '../src/receiver/frame.mjs';
 import { commandPath } from './commands.mjs';
-import { virtualClock } from './clock.mjs';
+import { steppedClock, virtualClock } from './clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const board = commandPath('board');
 const scratch = mkdtempSync(path.join(tmpdir(), 'board-command-'));
 after(async () => {
-  const started = await leasedForwarderPids(path.join(scratch, 'board', 'forwarders'));
-  signalAll(started, 'SIGTERM');
-  await allEnded(started);
+  await endBoardProcesses(path.join(scratch, 'board'));
   rmSync(scratch, { recursive: true, force: true });
 });
 const localConfig = path.join(scratch, 'local.json');
@@ -118,6 +117,17 @@ test("every board's forwarder takes its grants where its adapter keeps them: a l
   await assert.rejects(local.forward({ grants: scratch, emit: () => {} }), refusedAs('bad-invocation'));
   const nats = openBoard({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }, { env: {}, clock: virtualClock() });
   await assert.rejects(nats.forward({ readInput: async () => '', emit: () => {} }), refusedAs('bad-invocation'));
+});
+
+test("a local board's command starts a forwarder from the board entry beside the running command, and a NATS board's command starts none", async () => {
+  const fake = await fakeBoardEntryIn(mkdtempSync(path.join(scratch, 'entry-')));
+  const critic = MemberId.parse('run/critic');
+  const local = openBoard({ adapter: 'local', folder: path.join(scratch, 'started-on') }, { env: {}, clock: steppedClock(), running: fake.running });
+  assert.equal(await local.port.present(critic), false);
+  assert.equal((await fake.runs()).length, 1, 'the local board started one');
+  const nats = openBoard({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }, { env: {}, clock: steppedClock(), running: fake.running });
+  await assert.rejects(nats.port.present(critic), refusedAs('no-credential'));
+  assert.equal((await fake.runs()).length, 1, 'the NATS board started none');
 });
 
 test('--idle is for a forwarder that watches: without --watch it is refused as bad-invocation, and so on a NATS board', async () => {

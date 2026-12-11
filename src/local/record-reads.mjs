@@ -1,6 +1,5 @@
 import { whileBusy } from '../busy.mjs';
 import { leaseSlice } from '../forwarder/liveness.mjs';
-import { isForwarderLive } from './forwarder-record.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { openRecordForReading, RecordUnavailable } from './record-store.mjs';
 
@@ -36,21 +35,22 @@ export async function pollRecord(folder, query) {
  * connection holds it. A query has no stop signal of its own: the command's process ends it.
  *
  * A record a forwarder stopped part way through a commit refuses every reader until a forwarder
- * rolls the commit back. That is waited out only while a forwarder's record is live, which the lease
- * says and no clock: with none live nothing is going to roll it back, so the query refuses `no-board`,
- * or answers `orElse()` where its caller treats a record it cannot read as nothing yet, as a receiver's
- * look does. Whether one is live is asked once in a slice of the forwarder's lease (`leaseSlice`), not
- * at each try, the answer being a read of the forwarders' folder.
+ * rolls the commit back. That is waited out only while a forwarder is live, as the board's starter
+ * answers, which starts one where none is: where none could be had nothing is going to roll it back,
+ * so the query refuses `no-board`, or answers `orElse()` where its caller treats a record it cannot
+ * read as nothing yet, as a receiver's look does. The starter is asked once in a slice of the
+ * forwarder's lease (`leaseSlice`), not at each try.
  *
  * @param {{ record: string, forwarders: string }} folder
  * @param {(record: object) => T} query
- * @param {{ timing: import('../timing.mjs').Timing, orElse?: () => T }} options
+ * @param {{ timing: import('../timing.mjs').Timing, starter: { ensure: () => Promise<boolean> }, orElse?: () => T }} options
+ *   `starter` is the board's (`forwarderStarter`)
  * @returns {Promise<T>} the query's answer
- * @throws {BoardRefusal} `no-board` where the record is left mid-commit and no forwarder is live,
- *   unless `orElse` is given
+ * @throws {BoardRefusal} `no-board` where the record is left mid-commit and no forwarder could be
+ *   had, unless `orElse` is given
  * @template T
  */
-export async function answerFromRecord(folder, query, { timing: { clock, leases }, orElse }) {
+export async function answerFromRecord(folder, query, { timing: { clock, leases }, starter, orElse }) {
   const every = leaseSlice(leases.forwarder);
   let askedAt;
   try {
@@ -62,7 +62,7 @@ export async function answerFromRecord(folder, query, { timing: { clock, leases 
         const now = clock.now();
         if (askedAt !== undefined && now - askedAt < every) return;
         askedAt = now;
-        if (!(await isForwarderLive(folder.forwarders, now))) throw new LeftUnfinished(error);
+        if (!(await starter.ensure())) throw new LeftUnfinished(error);
       },
     });
   } catch (error) {

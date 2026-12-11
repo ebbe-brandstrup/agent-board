@@ -355,3 +355,14 @@ test('a run whose last look fails for another reason than a held board ends with
   const { door } = idleDoorOf({ looks: true, takes: async () => { throw failing; } });
   await assert.rejects(runForwarding(door, idleOptions()), failing);
 });
+
+test('a run with an idle length says where it forwards, what the grants leave out and that it stopped, and no line for a pass', async () => {
+  const left = [{ table: 'lead.json', why: 'the board refused the grants table lead.json, so it grants nothing: it is not JSON' }];
+  const busy = { pass: { recorded: 1, acknowledged: 0, refused: 0 } };
+  const { door } = idleDoorOf({ busyAt: [1, 2, 3] });
+  const pass = door.pass;
+  door.pass = async (...args) => ({ ...(await pass(...args)), ...busy, faults: left });
+  const lines = [];
+  const ended = await runForwarding(door, idleOptions({ emit: (line) => lines.push(line) }));
+  assert.deepEqual([ended, lines], [{ stopped: 'the-board' }, [{ forwarding: 'the-board' }, { grants: { faults: left } }]]);
+});

@@ -7,7 +7,6 @@ import { makeBoardFolder } from './board-folders.mjs';
 import { removeIfPresent, temporaryNameFor } from './files.mjs';
 import { isLive, readForwarderRecords } from './forwarder-record.mjs';
 import { boardEntryBeside, launchDetached } from './forwarder-launch.mjs';
-import { OUTPUT_LIMIT_VARIABLE } from './forwarder-output.mjs';
 
 /**
  * The pause between passes of a started forwarder: a request waits at most this long to be seen. It
@@ -19,41 +18,40 @@ export const STARTED_WATCH_MS = 200;
 const LOOK_MS = 20;
 /** The file in the board folder that holds the output of the latest forwarder a command started. */
 export const FORWARDER_LOG = 'forwarder.log';
-/** The most bytes a started forwarder keeps in its output file (`keptWithinLimit`). */
-export const OUTPUT_LIMIT_BYTES = 64 * 1024;
-/** The error codes of a folder the running user may not make or write in. */
-const UNWRITABLE = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOTDIR']);
 
 /**
  * The part of a local board that has a forwarder running when a command needs one: `ensure()`
- * spawns `board forward --watch <STARTED_WATCH_MS> --idle <the board's idle lease>` detached from
- * the command, in a session of its own, from the `board` entry beside the running command, and
- * the forwarder it spawns claims the board's lease or is refused it (`takeForwarderRecord`), so
- * starting one is "spawn one and let the claim decide".
+ * spawns `board forward --watch <STARTED_WATCH_MS> --idle <the board's idle lease>` in the board
+ * folder, detached from the command, in a session of its own, from the `board` entry beside the
+ * running command, and the forwarder it spawns claims the board's lease or is refused it
+ * (`takeForwarderRecord`), so starting one is "spawn one and let the claim decide".
  *
- * Askings that overlap share one attempt. It starts nothing where a forwarder's lease is live, nor where the running user neither owns the
- * board folder nor is making it, since only the owner writes a lease. A forwarder it started that
- * ended without a live lease, its folder unwritable or its grants unreadable, is not tried again for
- * a slice of the forwarder's lease (`leaseSlice`), so a command that keeps asking while a post waits
- * spawns at most one forwarder in each.
+ * Askings that overlap share one attempt. It starts nothing where a forwarder's lease is live, nor
+ * where the running user neither owns the board folder nor is making it, since only the owner writes
+ * a lease. It waits for the forwarder it started for at most one forwarder lease, the board's own
+ * measure of a forwarder that is not making progress; one that has neither a live lease nor ended by
+ * then is left to carry on. Where a start gave no live lease, or could not be made, as where the
+ * output file or the board folder cannot be written or the `board` entry is not there, it is not
+ * tried again for a slice of the forwarder's lease (`leaseSlice`), so a command that keeps asking
+ * while a post waits spawns at most one forwarder in each.
  *
- * The forwarder runs with the environment it is given, as the command's own, and its output goes to
- * a file of its own until it is known whether it holds the lease: the winner's becomes the board's
- * `forwarder.log`, and one that lost to another's lease is removed, so a claimant that loses never
- * replaces the winner's.
+ * The forwarder runs with the environment it is given, as the command's own. Its standard output and
+ * error go to a file of their own until it is known whether it holds the lease: the winner's becomes
+ * the board's `forwarder.log`, and one that lost to another's lease is removed, so a claimant that
+ * loses never replaces the winner's.
  *
  * @param {string} root the board folder
  * @param {object} context
  * @param {import('../timing.mjs').Timing} context.timing the clock it waits on, and the lengths of the leases
- * @param {string} context.running the file of the command that is running (`process.argv[1]`), whose
- *   folder holds the `board` entry the forwarder runs from
+ * @param {string} context.running the file of the command that is running, whose folder holds the
+ *   `board` entry the forwarder runs from
  * @param {Record<string, string | undefined>} context.env the environment the forwarder inherits
- * @param {typeof launchDetached} [context.launch] starts the process, as `launchDetached` does
  * @returns {{ ensure: () => Promise<boolean> }} `ensure` resolves to whether a forwarder's lease is
- *   live: at once where one is, otherwise once the forwarder it started holds one or has ended; and to
- *   false where none may be started
+ *   live: at once where one is, otherwise once the forwarder it started holds one, has ended, or has
+ *   had one forwarder lease to take one; and to false where none may be started or the start could
+ *   not be made
  */
-export function forwarderStarter(root, { timing, running, env, launch = launchDetached }) {
+export function forwarderStarter(root, { timing, running, env }) {
   const folder = boardFolder(root);
   const { clock, leases } = timing;
   const retryAfter = leaseSlice(leases.forwarder);
@@ -65,17 +63,23 @@ export function forwarderStarter(root, { timing, running, env, launch = launchDe
   async function start() {
     const output = path.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
     const args = ['forward', '--watch', String(STARTED_WATCH_MS), '--idle', String(leases.idle)];
-    const forwarderEnv = { ...env, [OUTPUT_LIMIT_VARIABLE]: String(OUTPUT_LIMIT_BYTES) };
-    const child = await launch({ entry: await boardEntryBeside(running), args, env: forwarderEnv, output });
+    const child = await launchDetached({ entry: await boardEntryBeside(running), args, env, cwd: root, output });
+    const live = await leaseOnceTakenOrGivenUp(child);
+    await keepOutputOfWinner(output, child, live);
+    return live.length > 0;
+  }
+
+  /** The live lease records, once the child or another holds one, the child has ended, or one forwarder lease has passed. */
+  async function leaseOnceTakenOrGivenUp(child) {
+    const givenUpAt = clock.now() + leases.forwarder;
     let ended = false;
     child.ended.then(() => { ended = true; });
     let live = await liveRecords();
-    while (live.length === 0 && !ended) {
-      await Promise.race([child.ended, clock.sleep(LOOK_MS)]);
+    while (live.length === 0 && !ended && clock.now() < givenUpAt) {
+      await Promise.race([child.ended, clock.sleep(Math.min(LOOK_MS, givenUpAt - clock.now()))]);
       live = await liveRecords();
     }
-    await keepOutputOfWinner(output, child, live);
-    return live.length > 0;
+    return live;
   }
 
   async function keepOutputOfWinner(output, child, live) {
@@ -84,10 +88,19 @@ export function forwarderStarter(root, { timing, running, env, launch = launchDe
     else await rename(output, path.join(root, FORWARDER_LOG));
   }
 
+  async function startWhereAllowed() {
+    try {
+      return (await mayStartOn(root)) && (await start());
+    } catch (error) {
+      if (isSystemError(error)) return false;
+      throw error;
+    }
+  }
+
   async function attempt() {
     if ((await liveRecords()).length > 0) return true;
-    if (isCoolingDown() || !(await mayStartOn(root)) || !(await madeFolder(root))) return false;
-    const started = await start();
+    if (isCoolingDown()) return false;
+    const started = await startWhereAllowed();
     if (!started) failedAt = clock.now();
     return started;
   }
@@ -96,8 +109,15 @@ export function forwarderStarter(root, { timing, running, env, launch = launchDe
   return { ensure: () => (asking ??= attempt().finally(() => { asking = undefined; })) };
 }
 
-/** Whether the running user owns the board folder or the folder is not there yet, for the user to make. */
+/** Whether the running user may start a forwarder on the board folder, which it then makes where it is not there yet. */
 async function mayStartOn(root) {
+  if (!(await isOwnedByRunningUser(root))) return false;
+  await makeBoardFolder(root, root);
+  return true;
+}
+
+/** Whether the running user owns the folder, or it is not there yet, for the user to make. */
+async function isOwnedByRunningUser(root) {
   try {
     return (await stat(root)).uid === userInfo().uid;
   } catch (error) {
@@ -106,13 +126,7 @@ async function mayStartOn(root) {
   }
 }
 
-/** Makes the board folder where it is not there; false where the running user may not make it. */
-async function madeFolder(root) {
-  try {
-    await makeBoardFolder(root, root);
-    return true;
-  } catch (error) {
-    if (UNWRITABLE.has(error?.code)) return false;
-    throw error;
-  }
+/** An error the operating system gave a call on a file, a folder or a process, which says the start could not be made. */
+function isSystemError(error) {
+  return typeof error?.syscall === 'string';
 }

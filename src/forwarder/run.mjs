@@ -5,11 +5,11 @@ import { leaseSlice } from './liveness.mjs';
  * Runs a board's forwarder through its store, the same on every board: it takes a forwarder record
  * of its own, keeps it renewed as its work progresses, says where it forwards, makes a pass every
  * `watch` milliseconds until `signal` aborts (one pass without `watch`), says each pass that did
- * something, and lets its record go when it stops.
+ * something unless it has an idle length, and lets its record go when it stops.
  *
  * Where a pass's grants leave out something other than what the run last said, starting from
  * nothing, it says what they leave out, `{ grants: { faults } }` with each fault's table and why,
- * before that pass's own line, so whoever runs the forwarder learns of a refused table or a grant
+ * before that pass's own line where it says one, so whoever runs the forwarder learns of a refused table or a grant
  * left out, and of their repair.
  *
  * The record is a lease on the forwarder's progress, not on its process. It is renewed at each step
@@ -28,6 +28,11 @@ import { leaseSlice } from './liveness.mjs';
  * forwarder's is live. So a request written as the forwarder ends is decided by it or by the
  * forwarder that holds the record, not left unseen. Without `idle` the run ends only as `signal`
  * aborts.
+ *
+ * A run with `idle` says no line for a pass: one that ends by itself is one nobody watches, such
+ * as a forwarder a command started, whose output is kept in a file. What it says is where it
+ * forwards and what the grants leave out, each said again only where it changed, so its output
+ * stays as short as that.
  *
  * The store is a door:
  * - `where`: the board folder or server, named in the first and last lines.
@@ -83,7 +88,7 @@ async function forwardWhileHeld(door, { watch, idle, emit, signal, timing }) {
       if (!stoppedShort) await renewal.progressed();
       sayFaultsWhereChanged(said, faults, emit);
       if (watch === undefined) return line;
-      if (didSomething(line)) emit(line);
+      if (idle === undefined && didSomething(line)) emit(line);
       if (quiet !== true) busyAt = clock.now();
       if (idle !== undefined && clock.now() - busyAt >= idle) {
         if (!(await carriedOnAfterLastLook(door))) return { stopped: door.where };
