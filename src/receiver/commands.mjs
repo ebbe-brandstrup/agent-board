@@ -38,7 +38,7 @@ export const READ = subcommand(
   "Reads the harness's prompt-side event on standard input and marks read, as <id>, each message framed in the prompt's text.",
   async ({ as, harness: name }, io) => {
     const harness = harnessRow(name);
-    return readFromPrompt({ port: await io.port(), member: as, harness, input: await io.readStdin() });
+    return readFromPrompt({ port: await io.port(), member: as, harness, input: await io.readStdin(), readFile: io.readFile });
   },
 );
 
@@ -48,6 +48,7 @@ const NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [] });
 const EXIT_STREAMS = {
   stderr: (value, { status, text }) => new Answer(value, { exitCode: status, stderr: text }),
   stdout: (value, { status, text }) => new Answer({ ...value, text }, { exitCode: status }),
+  'stdout-alone': (value, { status, text }) => new Answer(value, { exitCode: status, stdout: text }),
 };
 
 function answerFor({ exit, ...value }) {

@@ -19,6 +19,7 @@ const REFUSALS_OF_A_MESSAGE = new Set(['unknown-message', 'not-granted']);
  * @param {MemberId} input.member the session's member
  * @param {object} input.harness the harness's row
  * @param {string} input.input what the prompt-side event gave on standard input
+ * @param {(path: string) => Promise<string>} [input.readFile] reads the file a row's event names, which only a row that reads a transcript needs
  * @returns {Promise<{ read: string[], queued: string[], refused: { id: string, refused: string }[] }>}
  *   the ids the board recorded read, the ids whose read it holds to record later, and each id the
  *   board refused to mark with the refusal's code, such as `not-granted` for a message to another
@@ -27,9 +28,9 @@ const REFUSALS_OF_A_MESSAGE = new Set(['unknown-message', 'not-granted']);
  *   concerns the door rather than one message, such as `no-credential` or `no-board`, as it is; any
  *   error that is not a refusal
  */
-export async function readFromPrompt({ port, member, harness, input }) {
+export async function readFromPrompt({ port, member, harness, input, readFile }) {
   const outcome = { read: [], queued: [], refused: [] };
-  for (const id of framedIds(promptOf(harness, input))) {
+  for (const id of framedIds(await promptOf(harness, input, { readFile }))) {
     try {
       const { recorded } = await port.markRead(id, member);
       outcome[recorded ? 'read' : 'queued'].push(id.toString());

@@ -2691,12 +2691,14 @@ var EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 var Answer = class {
   /**
    * @param {unknown} value the one JSON value to print
-   * @param {{ exitCode?: number, stderr?: string }} [how]
+   * @param {{ exitCode?: number, stderr?: string, stdout?: string }} [how] `stdout` is text printed
+   *   alone on standard output in place of the value, for a harness that takes the output whole
    */
-  constructor(value, { exitCode = EXIT.success, stderr } = {}) {
+  constructor(value, { exitCode = EXIT.success, stderr, stdout } = {}) {
     this.value = value;
     this.exitCode = exitCode;
     if (stderr !== void 0) this.stderr = stderr;
+    if (stdout !== void 0) this.stdout = stdout;
     Object.freeze(this);
   }
 };
@@ -2711,7 +2713,7 @@ async function answer(label, { form, run }, args, io2) {
   try {
     const result = await run(argumentsFor(form, args), io2);
     if (!(result instanceof Answer)) return { exitCode: EXIT.success, value: result };
-    return { exitCode: result.exitCode, value: result.value, ...result.stderr === void 0 ? {} : { stderr: result.stderr } };
+    return { exitCode: result.exitCode, value: result.value, ...result.stderr === void 0 ? {} : { stderr: result.stderr }, ...result.stdout === void 0 ? {} : { stdout: result.stdout } };
   } catch (error) {
     return refused(asRefusal(error), label);
   }
@@ -2731,6 +2733,8 @@ function badInvocation(why) {
 // src/process-io.mjs
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { mkdir as mkdir2, readFile as readFile4, writeFile } from "node:fs/promises";
+import path12 from "node:path";
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 
@@ -2844,10 +2848,10 @@ var PLATFORMS = {
     state: ["XDG_STATE_HOME", [".local", "state"]]
   }
 };
-function readConfig({ env, platform, readFile: readFile4, homedir: homedir2 }) {
+function readConfig({ env, platform, readFile: readFile5, homedir: homedir2 }) {
   const folders = userFolders(env, PLATFORMS[platform === "win32" ? "win32" : "other"], homedir2);
   const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
-  const configured = kinded(loadFile(readFile4, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL2);
+  const configured = kinded(loadFile(readFile5, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL2);
   const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
   const { leases } = configured;
   return Object.freeze({
@@ -2867,10 +2871,10 @@ function userFolders(env, platform, homedir2) {
     defaultFolder: platform.paths.join(folder(platform.state), "board")
   };
 }
-function loadFile(readFile4, { path: location, mayBeAbsent }) {
+function loadFile(readFile5, { path: location, mayBeAbsent }) {
   let text2;
   try {
-    text2 = String(readFile4(location, "utf8"));
+    text2 = String(readFile5(location, "utf8"));
   } catch (error) {
     if (error?.code === "ENOENT" && mayBeAbsent) return {};
     throw new BoardRefusal("bad-config", `the board configuration ${location} cannot be read: ${error?.message ?? error}`);
@@ -10781,7 +10785,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path12 = url.pathname;
+  const path13 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -10801,7 +10805,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path12}${search}`;
+  return `${protocol}//${host}:${port}${path13}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -16952,12 +16956,13 @@ var systemClock = Object.freeze({
 });
 
 // src/process-io.mjs
+var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 function processIo() {
   let opened;
   const board = async () => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: process.env, clock: systemClock });
-  const stopSignal = () => {
+  const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
     const stop = new AbortController();
-    for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => stop.abort());
+    for (const signal of signals) process.once(signal, () => stop.abort());
     return stop.signal;
   };
   return {
@@ -16967,12 +16972,17 @@ function processIo() {
       await opened?.close().catch(() => {
       });
     },
+    readFile: (file) => readFile4(file, "utf8"),
+    writeFile: async (file, text2) => {
+      await mkdir2(path12.dirname(file), { recursive: true });
+      await writeFile(file, text2);
+    },
     readStdin: async () => process.stdin.isTTY ? "" : text(process.stdin),
     emit,
     env: process.env,
     stopSignal,
     receiverEffects: () => {
-      const stopped = stopSignal();
+      const stopped = stopSignal(RECEIVER_STOPS);
       return { now: systemClock.now, sleep: systemClock.sleep, sessionEnded, stopped: () => stopped.aborted, run: runToItsEnd };
     }
   };
@@ -16981,8 +16991,9 @@ function emit(value) {
   process.stdout.write(`${JSON.stringify(value)}
 `);
 }
-function finish({ exitCode, value, stderr }) {
-  emit(value);
+function finish({ exitCode, value, stderr, stdout }) {
+  if (stdout === void 0) emit(value);
+  else process.stdout.write(stdout);
   if (stderr !== void 0) process.stderr.write(stderr);
   process.exitCode = exitCode;
 }
@@ -17001,6 +17012,41 @@ async function runToItsEnd([command, ...args]) {
   return { status };
 }
 
+// src/receiver/json-object.mjs
+function jsonObjectOrUndefined(text2) {
+  try {
+    const value = JSON.parse(text2);
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+
+// src/receiver/transcript.mjs
+var MODEL_RESPONSE = "PLANNER_RESPONSE";
+function transcriptWindow({ initialNumSteps }, transcript) {
+  requireStepCount(initialNumSteps);
+  const steps = stepsOf(transcript);
+  const previousResponse = steps.findLastIndex(({ index, type }) => type === MODEL_RESPONSE && index < initialNumSteps);
+  return steps.slice(previousResponse + 1).map(({ content }) => content).join("\n");
+}
+function requireStepCount(count) {
+  if (!Number.isSafeInteger(count) || count < 0) throw new BoardRefusal("bad-invocation", `the event's initialNumSteps is a whole number of steps, and this one is ${JSON.stringify(count)}`);
+}
+function stepsOf(transcript) {
+  if (transcript === "") return [];
+  const lines = transcript.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines.map(stepOf);
+}
+function stepOf(line) {
+  const { step_index: index, type, content = "" } = jsonObjectOrUndefined(line) ?? {};
+  if (!Number.isSafeInteger(index) || index < 0 || typeof type !== "string" || typeof content !== "string") {
+    throw new BoardRefusal("bad-invocation", `a line of the transcript is a JSON object with a step_index, a type and, where it has one, a content text: ${JSON.stringify(line.slice(0, 80))}`);
+  }
+  return { index, type, content };
+}
+
 // src/receiver/harness-rows.mjs
 var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
 var SESSION2 = "{session}";
@@ -17013,6 +17059,7 @@ var HARNESS_ROWS = Object.freeze({
     run: { from: "event", field: "source", starts: ["startup", "resume", "fork"] },
     armedByEvents: true,
     maxBytes: 5e4,
+    lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3
   }),
   pi: row({
@@ -17022,6 +17069,7 @@ var HARNESS_ROWS = Object.freeze({
     run: { from: "argument", starts: ["startup", "new", "resume", "fork"] },
     armedByEvents: true,
     maxBytes: MAX_TEXT_BYTES,
+    lineEndBytes: 1,
     longestWait: Infinity
   }),
   codex: row({
@@ -17031,6 +17079,17 @@ var HARNESS_ROWS = Object.freeze({
     run: { from: "none" },
     armedByEvents: false,
     maxBytes: 1e5,
+    lineEndBytes: 1,
+    longestWait: Infinity
+  }),
+  agy: row({
+    handOver: { by: "exit", stream: "stdout-alone", status: 0 },
+    prompt: { by: "transcript" },
+    session: { from: "argument" },
+    run: { from: "none" },
+    armedByEvents: false,
+    maxBytes: 9500,
+    lineEndBytes: 2,
     longestWait: Infinity
   })
 });
@@ -17072,24 +17131,33 @@ var RUN_SOURCES = {
 function startsRun(harness, given) {
   return RUN_SOURCES[harness.run.from](harness.run, given);
 }
-function promptOf(harness, input) {
-  const { by, field } = harness.prompt;
-  if (by === "text" || input === "") return input;
-  const event = jsonObjectOrUndefined(input);
-  const text2 = event?.[field] ?? "";
-  if (event === void 0 || typeof text2 !== "string") throw new BoardRefusal("bad-invocation", `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
-  return text2;
-}
-function row({ handOver, prompt, session, run, armedByEvents, maxBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, longestWait });
-}
-function jsonObjectOrUndefined(text2) {
-  try {
-    const value = JSON.parse(text2);
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
-  } catch {
-    return void 0;
+var PROMPT_SOURCES = {
+  text: async (prompt, input) => input,
+  json: async ({ field }, input) => {
+    if (input === "") return "";
+    const event = jsonObjectOrUndefined(input);
+    const text2 = event?.[field] ?? "";
+    if (event === void 0 || typeof text2 !== "string") throw new BoardRefusal("bad-invocation", `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
+    return text2;
+  },
+  transcript: async (prompt, input, { readFile: readFile5 }) => {
+    const { transcriptPath, initialNumSteps } = jsonObjectOrUndefined(input) ?? {};
+    if (typeof transcriptPath !== "string") throw new BoardRefusal("bad-invocation", "the event's input is a JSON object with the transcriptPath of the conversation's transcript and the initialNumSteps of the model call");
+    return transcriptWindow({ initialNumSteps }, await transcriptText(readFile5, transcriptPath));
   }
+};
+async function promptOf(harness, input, effects = {}) {
+  return PROMPT_SOURCES[harness.prompt.by](harness.prompt, input, effects);
+}
+async function transcriptText(readFile5, path13) {
+  try {
+    return await readFile5(path13);
+  } catch (error) {
+    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path13)}, cannot be read: ${error.message}`);
+  }
+}
+function row({ handOver, prompt, session, run, armedByEvents, maxBytes, lineEndBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, lineEndBytes, longestWait });
 }
 
 // src/receiver/frame.mjs
@@ -17103,28 +17171,32 @@ var LENGTH_DIGITS = 7;
 var SENDERS_LINE = "| ";
 var BETWEEN_FRAMES = "\n\n";
 var LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
-function framed(message, { reader, maxBytes = Infinity }) {
+function framed(message, { reader, maxBytes = Infinity, lineEndBytes = 1 }) {
   const whole = frameOf(message, sendersLines(message.text));
-  if (Buffer.byteLength(whole) <= maxBytes) return whole;
+  if (carriedBytes(whole, lineEndBytes) <= maxBytes) return whole;
   const pointer = `
 [The message goes on: its whole text is ${message.text.length} characters; read it with: board show ${message.id} --as ${reader}]`;
-  const fixed = Buffer.byteLength(frameOf(message, pointer, "9".repeat(LENGTH_DIGITS)));
-  return frameOf(message, `${startWithin(sendersLines(message.text), maxBytes - fixed)}${pointer}`);
+  const fixed = carriedBytes(frameOf(message, pointer, "9".repeat(LENGTH_DIGITS)), lineEndBytes);
+  return frameOf(message, `${startWithin(sendersLines(message.text), maxBytes - fixed, lineEndBytes)}${pointer}`);
+}
+function carriedBytes(text2, lineEndBytes) {
+  const lineEnds = text2.split("\n").length - 1;
+  return Buffer.byteLength(text2) + lineEnds * (lineEndBytes - 1);
 }
 function wakeText(frames, waiting) {
   return [...frames, ...waiting > 0 ? [waitingLine(waiting)] : []].join(BETWEEN_FRAMES);
 }
-function wakeRoom(maxBytes) {
-  return maxBytes - WAITING_LINE_ROOM;
+function wakeRoom(maxBytes, lineEndBytes = 1) {
+  return maxBytes - carriedBytes(WAITING_LINE, lineEndBytes);
 }
-function fitsWake(frames, maxBytes) {
-  return Buffer.byteLength(wakeText(frames, 0)) <= wakeRoom(maxBytes);
+function fitsWake(frames, maxBytes, lineEndBytes = 1) {
+  return carriedBytes(wakeText(frames, 0), lineEndBytes) <= wakeRoom(maxBytes, lineEndBytes);
 }
 var RENEWAL_NOTE = "[This wake carries no message: the board is renewing its receiver for this session, and nothing needs doing.]";
 function waitingLine(waiting) {
   return waiting === 1 ? "[1 more message is waiting on the board; it comes in a wake that follows.]" : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;
 }
-var WAITING_LINE_ROOM = Buffer.byteLength(`${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`);
+var WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
 function framedIds(prompt) {
   const text2 = prompt.replaceAll("\r\n", "\n");
   const closed = [...text2.matchAll(HEADER2)].filter((match) => text2.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
@@ -17141,11 +17213,11 @@ function frameOf({ id, thread, from, verifiedBy }, body, length = String(body.le
   return `Message ${id} on thread ${thread} from ${from}, ${VOUCHED[verifiedBy]}, ${length} characters follow:
 ${body}${closingLine(id)}`;
 }
-function startWithin(text2, bytes) {
+function startWithin(text2, bytes, lineEndBytes) {
   let start = "";
   let used = 0;
   for (const character of text2) {
-    used += Buffer.byteLength(character);
+    used += carriedBytes(character, lineEndBytes);
     if (used > bytes) break;
     start += character;
   }
@@ -17154,9 +17226,9 @@ function startWithin(text2, bytes) {
 
 // src/receiver/read-door.mjs
 var REFUSALS_OF_A_MESSAGE = /* @__PURE__ */ new Set(["unknown-message", "not-granted"]);
-async function readFromPrompt({ port, member, harness, input }) {
+async function readFromPrompt({ port, member, harness, input, readFile: readFile5 }) {
   const outcome2 = { read: [], queued: [], refused: [] };
-  for (const id of framedIds(promptOf(harness, input))) {
+  for (const id of framedIds(await promptOf(harness, input, { readFile: readFile5 }))) {
     try {
       const { recorded } = await port.markRead(id, member);
       outcome2[recorded ? "read" : "queued"].push(id.toString());
@@ -17184,6 +17256,26 @@ async function receive({ port, member, harness, session, newRun = false, timeout
   const endedFirst = endedInItsProcess(effects);
   if (endedFirst !== void 0) return { ...outcome2, ended: endedFirst };
   await port.armReceiver(member, receiver);
+  let ended;
+  try {
+    ended = await served({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, effects, outcome: outcome2 });
+  } catch (error) {
+    await withdrawnQuietly(port, member, receiver);
+    throw error;
+  }
+  await withdrawnWhileArmed(port, member, receiver);
+  return ended;
+}
+async function withdrawnWhileArmed(port, member, receiver) {
+  if (receiver.equals(await port.armedReceiver(member))) await port.heartbeat(member, 0);
+}
+async function withdrawnQuietly(port, member, receiver) {
+  try {
+    await withdrawnWhileArmed(port, member, receiver);
+  } catch {
+  }
+}
+async function served({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, effects, outcome: outcome2 }) {
   if (newRun) await port.startRun(member, session);
   const handOver = HAND_OVERS[harness.handOver.by];
   const { deadline: deadline2, atDeadline } = endOf(harness, handOver, effects.now(), timeout2);
@@ -17228,8 +17320,9 @@ function endOf(harness, handOver, now, timeout2) {
 async function gatheredWake({ port, member, harness, session, first }) {
   const gathered = [];
   for (let message = first; message !== void 0; message = await port.nextUnread(member, { session, timeout: 0, except: gathered.map(({ id }) => id) })) {
-    const frame = framed(message, { reader: member, maxBytes: wakeRoom(harness.maxBytes) });
-    if (!fitsWake([...gathered.map((each) => each.frame), frame], harness.maxBytes)) break;
+    const { maxBytes, lineEndBytes } = harness;
+    const frame = framed(message, { reader: member, maxBytes: wakeRoom(maxBytes, lineEndBytes), lineEndBytes });
+    if (!fitsWake([...gathered.map((each) => each.frame), frame], maxBytes, lineEndBytes)) break;
     gathered.push({ id: message.id, frame });
   }
   return gathered;
@@ -17313,13 +17406,14 @@ var READ = subcommand(
   "Reads the harness's prompt-side event on standard input and marks read, as <id>, each message framed in the prompt's text.",
   async ({ as, harness: name }, io2) => {
     const harness = harnessRow(name);
-    return readFromPrompt({ port: await io2.port(), member: as, harness, input: await io2.readStdin() });
+    return readFromPrompt({ port: await io2.port(), member: as, harness, input: await io2.readStdin(), readFile: io2.readFile });
   }
 );
 var NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [] });
 var EXIT_STREAMS = {
   stderr: (value, { status, text: text2 }) => new Answer(value, { exitCode: status, stderr: text2 }),
-  stdout: (value, { status, text: text2 }) => new Answer({ ...value, text: text2 }, { exitCode: status })
+  stdout: (value, { status, text: text2 }) => new Answer({ ...value, text: text2 }, { exitCode: status }),
+  "stdout-alone": (value, { status, text: text2 }) => new Answer(value, { exitCode: status, stdout: text2 })
 };
 function answerFor({ exit, ...value }) {
   return exit === void 0 ? value : EXIT_STREAMS[exit.stream](value, exit);

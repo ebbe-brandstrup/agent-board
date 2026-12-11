@@ -2685,12 +2685,14 @@ var EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 var Answer = class {
   /**
    * @param {unknown} value the one JSON value to print
-   * @param {{ exitCode?: number, stderr?: string }} [how]
+   * @param {{ exitCode?: number, stderr?: string, stdout?: string }} [how] `stdout` is text printed
+   *   alone on standard output in place of the value, for a harness that takes the output whole
    */
-  constructor(value, { exitCode = EXIT.success, stderr } = {}) {
+  constructor(value, { exitCode = EXIT.success, stderr, stdout } = {}) {
     this.value = value;
     this.exitCode = exitCode;
     if (stderr !== void 0) this.stderr = stderr;
+    if (stdout !== void 0) this.stdout = stdout;
     Object.freeze(this);
   }
 };
@@ -2705,7 +2707,7 @@ async function answer(label, { form, run }, args, io2) {
   try {
     const result = await run(argumentsFor(form, args), io2);
     if (!(result instanceof Answer)) return { exitCode: EXIT.success, value: result };
-    return { exitCode: result.exitCode, value: result.value, ...result.stderr === void 0 ? {} : { stderr: result.stderr } };
+    return { exitCode: result.exitCode, value: result.value, ...result.stderr === void 0 ? {} : { stderr: result.stderr }, ...result.stdout === void 0 ? {} : { stdout: result.stdout } };
   } catch (error) {
     return refused(asRefusal(error), label);
   }
@@ -2725,6 +2727,8 @@ function badInvocation(why) {
 // src/process-io.mjs
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { mkdir as mkdir2, readFile as readFile4, writeFile } from "node:fs/promises";
+import path12 from "node:path";
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 
@@ -2838,10 +2842,10 @@ var PLATFORMS = {
     state: ["XDG_STATE_HOME", [".local", "state"]]
   }
 };
-function readConfig({ env, platform, readFile: readFile4, homedir: homedir2 }) {
+function readConfig({ env, platform, readFile: readFile5, homedir: homedir2 }) {
   const folders = userFolders(env, PLATFORMS[platform === "win32" ? "win32" : "other"], homedir2);
   const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
-  const configured = kinded(loadFile(readFile4, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL2);
+  const configured = kinded(loadFile(readFile5, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL2);
   const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
   const { leases } = configured;
   return Object.freeze({
@@ -2861,10 +2865,10 @@ function userFolders(env, platform, homedir2) {
     defaultFolder: platform.paths.join(folder(platform.state), "board")
   };
 }
-function loadFile(readFile4, { path: location, mayBeAbsent }) {
+function loadFile(readFile5, { path: location, mayBeAbsent }) {
   let text2;
   try {
-    text2 = String(readFile4(location, "utf8"));
+    text2 = String(readFile5(location, "utf8"));
   } catch (error) {
     if (error?.code === "ENOENT" && mayBeAbsent) return {};
     throw new BoardRefusal("bad-config", `the board configuration ${location} cannot be read: ${error?.message ?? error}`);
@@ -10775,7 +10779,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path13 = url.pathname;
+  const path14 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -10795,7 +10799,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path13}${search}`;
+  return `${protocol}//${host}:${port}${path14}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -16952,12 +16956,13 @@ var systemClock = Object.freeze({
 });
 
 // src/process-io.mjs
+var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 function processIo() {
   let opened;
   const board = async () => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: process.env, clock: systemClock });
-  const stopSignal = () => {
+  const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
     const stop = new AbortController();
-    for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => stop.abort());
+    for (const signal of signals) process.once(signal, () => stop.abort());
     return stop.signal;
   };
   return {
@@ -16967,12 +16972,17 @@ function processIo() {
       await opened?.close().catch(() => {
       });
     },
+    readFile: (file) => readFile4(file, "utf8"),
+    writeFile: async (file, text2) => {
+      await mkdir2(path12.dirname(file), { recursive: true });
+      await writeFile(file, text2);
+    },
     readStdin: async () => process.stdin.isTTY ? "" : text(process.stdin),
     emit,
     env: process.env,
     stopSignal,
     receiverEffects: () => {
-      const stopped = stopSignal();
+      const stopped = stopSignal(RECEIVER_STOPS);
       return { now: systemClock.now, sleep: systemClock.sleep, sessionEnded, stopped: () => stopped.aborted, run: runToItsEnd };
     }
   };
@@ -16981,8 +16991,9 @@ function emit(value) {
   process.stdout.write(`${JSON.stringify(value)}
 `);
 }
-function finish({ exitCode, value, stderr }) {
-  emit(value);
+function finish({ exitCode, value, stderr, stdout }) {
+  if (stdout === void 0) emit(value);
+  else process.stdout.write(stdout);
   if (stderr !== void 0) process.stderr.write(stderr);
   process.exitCode = exitCode;
 }
@@ -17002,7 +17013,7 @@ async function runToItsEnd([command, ...args]) {
 }
 
 // src/recorder/command.mjs
-import path12 from "node:path";
+import path13 from "node:path";
 
 // src/recorder/otlp.mjs
 function otlpTarget(env) {
@@ -17296,7 +17307,7 @@ var RECORD3 = subcommand(
     if (file === void 0) throw new BoardRefusal("bad-invocation", "a NATS board has no folder to keep the view beside, so name its file with --view");
     const target = otlpTarget(io2.env ?? {});
     const send2 = target === void 0 ? void 0 : otlpSender(target, { clock: board.timing.clock, lease: board.timing.leases.send });
-    return recordBoard({ port: board.port, member: as, file: path12.resolve(file), where: board.where, send: send2, watch, emit: io2.emit, signal: io2.stopSignal?.(), clock: board.timing.clock });
+    return recordBoard({ port: board.port, member: as, file: path13.resolve(file), where: board.where, send: send2, watch, emit: io2.emit, signal: io2.stopSignal?.(), clock: board.timing.clock });
   }
 );
 

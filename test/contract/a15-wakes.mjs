@@ -72,6 +72,65 @@ export function a15Wakes(newBoard) {
     });
   });
 
+  describe('A15 a receiver that ends withdraws its member\'s presence', () => {
+    const { board, sessions, signal } = sessionsForEachTest({ beforeEach, afterEach }, newBoard);
+    const isPresent = async () => (await board().run(['present', critic])).value.present;
+    const present = () => eventually(signal(), isPresent, (value) => value === true);
+
+    test('a member whose armed receiver ends at its timeout is not present once it has ended, though its lease has not run out', async () => {
+      const receiver = sessions().receiver(critic, 'codex', ['--session', 's', '--timeout', '1000']);
+      await present();
+      assert.equal((await receiver.ended).value.ended, 'timeout');
+      assert.equal(await isPresent(), false);
+    });
+
+    test('a member whose armed receiver is stopped by SIGTERM, SIGINT or SIGHUP is not present once it has ended', async () => {
+      for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+        const receiver = sessions().receiver(critic, 'codex', ['--session', `stopped-by-${name}`]);
+        await present();
+        await receiver.kill(name);
+        assert.equal((await receiver.ended).value.ended, 'stopped', name);
+        assert.equal(await isPresent(), false, name);
+      }
+    });
+
+    test('a member whose receiver a newer one retired is still present once the retired one has ended, as the newer one keeps it', async () => {
+      const retired = sessions().receiver(critic, 'codex', ['--session', 's']);
+      await present();
+      sessions().receiver(critic, 'codex', ['--session', 's']);
+      const ended = await retired.ended;
+      assert.deepEqual([ended.value.ended, ended.value.handedOver], ['newer-receiver', []]);
+      assert.equal(await isPresent(), true);
+    });
+  });
+
+  describe('A15 an agy receiver hands over the wake\'s text alone, within the bound counted as agy carries it', () => {
+    const { board, sessions } = sessionsForEachTest({ beforeEach, afterEach }, newBoard);
+    const post = async (text) => (await board().run(['post', '--from', builder, '--to', critic, text])).value;
+    const asATerminalWritesIt = (text) => Buffer.byteLength(text.replaceAll('\n', '\r\n'));
+    const AGY_BOUND = HARNESS_ROWS.agy.maxBytes;
+
+    test('a backlog of short lines comes in a wake within the bound, with the text alone on standard output and exit 0, saying how many more wait', async () => {
+      const posted = [];
+      for (let n = 0; n < 40; n += 1) posted.push(await post(`${n}\n`.repeat(50)));
+      const ended = await sessions().receiver(critic, 'agy', ['--session', 'agy-session']).ended;
+      assert.deepEqual([ended.status, ended.value, ended.stderr], [0, undefined, '']);
+      const framed = framedIn(ended.text);
+      assert.deepEqual(framed, posted.slice(0, framed.length).map(({ id }) => id));
+      assert.ok(framed.length > 1 && framed.length < posted.length, String(framed.length));
+      assert.equal(waitingIn(ended.text), String(posted.length - framed.length));
+      assert.ok(asATerminalWritesIt(ended.text) <= AGY_BOUND, String(asATerminalWritesIt(ended.text)));
+    });
+
+    test('a message larger than the bound is handed over bounded, with the board show command that reads it whole', async () => {
+      const big = await post('a line\n'.repeat(5000));
+      const ended = await sessions().receiver(critic, 'agy', ['--session', 'agy-session']).ended;
+      assert.deepEqual([ended.status, framedIn(ended.text)], [0, [big.id]]);
+      assert.ok(asATerminalWritesIt(ended.text) <= AGY_BOUND, String(asATerminalWritesIt(ended.text)));
+      assert.ok(ended.text.includes(`board show ${big.id}`), ended.text.slice(-300));
+    });
+  });
+
   describe('A15 a flood within one wake interval wakes the session once', () => {
     const { board, sessions, signal } = sessionsForEachTest({ beforeEach, afterEach }, () => newBoard({ wakeInterval: FLOOD_INTERVAL_MS }));
     const post = async (text) => (await board().run(['post', '--from', builder, '--to', critic, text])).value;

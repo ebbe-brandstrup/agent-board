@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { VERIFIED_BY } from '../src/records.mjs';
-import { fitsWake, framed, framedIds, RENEWAL_NOTE, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
+import { carriedBytes, fitsWake, framed, framedIds, RENEWAL_NOTE, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
 
 const ID = '01KB2A0000000000000000000A';
 const THREAD = '01KB29ZZZZZZZZZZZZZZZZZZZB';
@@ -155,4 +155,35 @@ test('a first message framed within the room a wake leaves for its frames makes 
 test('the note that renews a receiver holds no frame, and says that nothing needs doing', () => {
   assert.deepEqual(framedIds(RENEWAL_NOTE), []);
   assert.match(RENEWAL_NOTE, /nothing needs doing/);
+});
+
+/** The bytes a harness whose terminal writes each line end as `\r\n` carries of `text`, counted by writing it so. */
+const asATerminalWritesIt = (text) => Buffer.byteLength(text.replaceAll('\n', '\r\n'));
+
+test('text is counted as its harness carries it, each line end costing the bytes the harness writes it with', () => {
+  for (const text of ['', 'one line', 'a\nb\n', 'é\n\nü', 'carriage\r\nreturn\r', '\n']) {
+    assert.equal(carriedBytes(text, 1), Buffer.byteLength(text), JSON.stringify(text));
+    assert.equal(carriedBytes(text, 2), asATerminalWritesIt(text), JSON.stringify(text));
+  }
+});
+
+test("a message of short lines is bounded by the bytes its harness carries, line ends included", () => {
+  const maxBytes = 4096;
+  const text = 'x\n'.repeat(5000);
+  const asCounted = framed(message(text), { reader: critic, maxBytes, lineEndBytes: 2 });
+  assert.ok(asATerminalWritesIt(asCounted) <= maxBytes, asATerminalWritesIt(asCounted));
+  assert.ok(asATerminalWritesIt(asCounted) > maxBytes - 40, 'the frame is cut no earlier than it must be');
+  assert.ok(asATerminalWritesIt(framed(message(text), { reader: critic, maxBytes })) > maxBytes, 'counted with one-byte line ends it would pass the bound as carried');
+  assert.deepEqual(framedIds(asCounted).map(String), [ID]);
+});
+
+test("a wake of short lines stays within its row's bound as its harness carries it, however many more wait", () => {
+  const maxBytes = 4096;
+  const alone = framed(message('x\n'.repeat(5000)), { reader: critic, maxBytes: wakeRoom(maxBytes, 2), lineEndBytes: 2 });
+  assert.equal(fitsWake([alone], maxBytes, 2), true);
+  assert.ok(asATerminalWritesIt(wakeText([alone], 1_000_000)) <= maxBytes);
+  const frames = [frame('a\nb'), frame('c\nd')];
+  const exactly = asATerminalWritesIt(wakeText(frames, Number.MAX_SAFE_INTEGER));
+  assert.equal(fitsWake(frames, exactly, 2), true);
+  assert.equal(fitsWake(frames, exactly - 1, 2), false);
 });

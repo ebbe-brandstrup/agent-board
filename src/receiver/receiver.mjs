@@ -57,6 +57,16 @@ export const WAIT_SLICE_MS = 500;
  * checks each before every look and again before committing a wake. A row that hands over by
  * exiting ends the receiver at its first wake.
  *
+ * **A receiver that ends while it is still the member's armed one withdraws the member's presence**
+ * before it returns, so before an exit hand-over's process ends, whatever ended it: the member is
+ * not present once nothing of its session is waiting for a message, rather than for the rest of the
+ * lease its last heartbeat wrote. A receiver a newer one retired leaves presence to the newer one.
+ * A receiver that ends by a thrown error withdraws the same way where the board can still be reached,
+ * and throws its error: a withdrawal that fails too does not replace it.
+ * Presence is withdrawn by a heartbeat of no lease. A newer receiver armed between the check and
+ * the withdrawal has its presence withdrawn for at most a third of the lease, until its next
+ * heartbeat.
+ *
  * @param {object} input
  * @param {import('../adapter.mjs').BoardPort} input.port
  * @param {MemberId} input.member
@@ -85,6 +95,32 @@ export async function receive({ port, member, harness, session, newRun = false, 
   const endedFirst = endedInItsProcess(effects);
   if (endedFirst !== undefined) return { ...outcome, ended: endedFirst };
   await port.armReceiver(member, receiver);
+  let ended;
+  try {
+    ended = await served({ port, member, harness, session, newRun, timeout, interval, presence, receiver, effects, outcome });
+  } catch (error) {
+    await withdrawnQuietly(port, member, receiver);
+    throw error;
+  }
+  await withdrawnWhileArmed(port, member, receiver);
+  return ended;
+}
+
+async function withdrawnWhileArmed(port, member, receiver) {
+  if (receiver.equals(await port.armedReceiver(member))) await port.heartbeat(member, 0);
+}
+
+/** Where the withdrawal fails too, the error being thrown stays the one the caller learns of; presence lapses with its lease. */
+async function withdrawnQuietly(port, member, receiver) {
+  try {
+    await withdrawnWhileArmed(port, member, receiver);
+  } catch {
+    // reported by the error that ended the receiver
+  }
+}
+
+/** Serves the session as the member's armed receiver until the receiver must end; `receive` says how. */
+async function served({ port, member, harness, session, newRun, timeout, interval, presence, receiver, effects, outcome }) {
   if (newRun) await port.startRun(member, session);
   const handOver = HAND_OVERS[harness.handOver.by];
   const { deadline, atDeadline } = endOf(harness, handOver, effects.now(), timeout);
@@ -142,8 +178,9 @@ function endOf(harness, handOver, now, timeout) {
 async function gatheredWake({ port, member, harness, session, first }) {
   const gathered = [];
   for (let message = first; message !== undefined; message = await port.nextUnread(member, { session, timeout: 0, except: gathered.map(({ id }) => id) })) {
-    const frame = framed(message, { reader: member, maxBytes: wakeRoom(harness.maxBytes) });
-    if (!fitsWake([...gathered.map((each) => each.frame), frame], harness.maxBytes)) break;
+    const { maxBytes, lineEndBytes } = harness;
+    const frame = framed(message, { reader: member, maxBytes: wakeRoom(maxBytes, lineEndBytes), lineEndBytes });
+    if (!fitsWake([...gathered.map((each) => each.frame), frame], maxBytes, lineEndBytes)) break;
     gathered.push({ id: message.id, frame });
   }
   return gathered;
