@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { text } from 'node:stream/consumers';
-import { readConfig } from './config.mjs';
+import { configFoundFromAnyFolder, readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
 import { sessionEnded } from './receiver/session-parent.mjs';
 import { systemClock } from './system-clock.mjs';
@@ -19,13 +19,15 @@ const RECEIVER_STOPS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
  * What a command run as its own process reaches: the board its configuration names, its standard
  * streams, the signals that ask it to stop, and, for a receiver, its session and the commands a
  * hand-over runs. The receiver's session is the process that started it, as `sessionEnded` judges.
- * The board is opened once, at its first use, and `closeBoard` lets it go.
+ * The board is opened once, at its first use, and `closeBoard` lets it go. The board is given this
+ * command's file and this process's environment, which a local board starts its forwarder from
+ * (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
  *
  * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, receiverEffects: () => object, closeBoard: () => Promise<void> }}
  */
 export function processIo() {
   let opened;
-  const board = async () => (opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: process.env, clock: systemClock }));
+  const board = async () => (opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1] }));
   const stopSignal = (signals = ['SIGTERM', 'SIGINT']) => {
     const stop = new AbortController();
     for (const signal of signals) process.once(signal, () => stop.abort());

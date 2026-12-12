@@ -33,8 +33,14 @@ test("a forwarder's record is live until its expiry, the length it was written w
   assert.equal(parseForwarderRecord(serialiseForwarderRecord(forwarderRecord('h', NOW, 2000))).until, '2026-11-27T10:00:02.000Z');
 });
 
-test("a forwarder's record names no process, and one that does is refused as bad-record", () => {
-  for (const pid of [4, '4']) {
+test("a forwarder's record names the process of its holder where it is given one, and none otherwise", () => {
+  const named = parseForwarderRecord(serialiseForwarderRecord(forwarderRecord('h', NOW, 3000, '4')));
+  assert.deepEqual(named, { holder: 'h', until: '2026-11-27T10:00:03.000Z', pid: '4' });
+  assert.deepEqual(parseForwarderRecord(serialiseForwarderRecord(forwarderRecord('h', NOW, 3000))), { holder: 'h', until: '2026-11-27T10:00:03.000Z' });
+});
+
+test("a forwarder's record whose process is not text is refused as bad-record", () => {
+  for (const pid of [4, '', null]) {
     assert.throws(() => parseForwarderRecord(JSON.stringify({ holder: 'h', until: '2026-11-27T10:00:03.000Z', pid })), refusedAs('bad-record'), String(pid));
   }
 });

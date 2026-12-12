@@ -10,7 +10,7 @@ test('timing holds the clock it is given and every lease at its default where no
   const clock = virtualClock();
   const timing = timingOf(undefined, clock);
   assert.equal(timing.clock, clock);
-  assert.deepEqual(timing.leases, { forwarder: 10_000, presence: 30_000, redelivery: 30_000, connection: 60_000, staleWrite: 60_000, send: 10_000 });
+  assert.deepEqual(timing.leases, { forwarder: 10_000, idle: 300_000, presence: 30_000, redelivery: 30_000, connection: 60_000, staleWrite: 60_000, send: 10_000 });
   assert.ok(Object.isFrozen(timing) && Object.isFrozen(timing.leases));
 });
 

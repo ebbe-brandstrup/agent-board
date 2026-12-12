@@ -20,9 +20,7 @@ import { boardFiles } from './local/board-files.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { RECORDER, RECORDER_GRANTS, recordOnce, viewTables } from './contract/recorder.mjs';
-import { openLocalBoard } from '../src/local/adapter.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { systemTiming } from './clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newLocalBoard);
@@ -45,11 +43,19 @@ describe('the local board', () => {
   const listen = (timeout) => board.run(['listen', '--as', MEMBERS.critic, '--timeout', String(timeout)]);
 
   test('the forwarder prints the board folder it forwards for first, then one line per pass', async () => {
+    await board.allowForwarders();
     const { status, stdout } = await board.runText(['forward']);
     assert.equal(status, 0);
     const lines = stdout.trimEnd().split('\n').map((line) => JSON.parse(line));
     assert.deepEqual(lines[0], { forwarding: board.folder });
     assert.equal(lines.length, 2);
+  });
+
+  test('a post on a board with no forwarder running is delivered, by the forwarder the post starts', async () => {
+    await board.allowForwarders();
+    const { status, value } = await post('nothing runs yet');
+    assert.deepEqual([status, typeof value.id, typeof value.thread, value.queued], [0, 'string', 'string', undefined]);
+    assert.equal((await board.forwarderPids()).length, 1);
   });
 
   test('each command reading or writing the record prints one JSON value and nothing on standard error', async () => {
@@ -139,7 +145,7 @@ describe('the local board', () => {
     await board.grant(RECORDER_GRANTS, 'recorder');
     await board.start();
     const { value } = await post('in the history');
-    const port = openLocalBoard(board.folder, systemTiming);
+    const port = board.port();
     const given = await port.records(MemberId.parse(RECORDER), {});
     assert.ok(given.records.some((record) => record.id?.toString() === value.id), JSON.stringify(given.records));
     await assert.rejects(port.records(MemberId.parse(MEMBERS.builder), {}), (error) => error instanceof BoardRefusal && error.code === 'not-granted');

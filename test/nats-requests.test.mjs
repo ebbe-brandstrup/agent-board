@@ -225,7 +225,7 @@ test("a post whose write the server refuses for the member's permissions, nothin
   const client = { member: builder, whileOpen: (work) => work, get: async () => { throw violation; }, writeOnce: async () => assert.fail('wrote after the server refused a request of the write') };
   const door = requestsOf({ open: async () => client }, clock, { held: async () => undefined, posted: async () => undefined });
   await assert.rejects(
-    submitPost(door, { message: BoardId.fresh(systemClock) }, { to: 'run/critic', text: 'hi' }, { from: builder, clock, livenessEvery: 1000, reachWithin: 60_000 }),
+    submitPost(door, { message: BoardId.fresh(systemClock) }, { to: 'run/critic', text: 'hi' }, { from: builder, clock, forwarderAskedEvery: 1000, reachWithin: 60_000 }),
     (error) => error.code === 'not-granted' && /board issue/.test(error.message) && error.details.id === undefined,
   );
   assert.equal(clock.slept.length, 0);
@@ -238,7 +238,7 @@ test('a post whose connection the server closes for its credential while the wri
   const door = requestsOf({ open: async () => client }, clock, { held: async () => undefined, posted: async () => undefined });
   const message = BoardId.fresh(systemClock);
   await assert.rejects(
-    submitPost(door, { message }, { to: 'run/critic', text: 'hi' }, { from: builder, clock, livenessEvery: 1000, reachWithin: 60_000 }),
+    submitPost(door, { message }, { to: 'run/critic', text: 'hi' }, { from: builder, clock, forwarderAskedEvery: 1000, reachWithin: 60_000 }),
     (error) => error.code === 'unconfirmed' && error.details.id === String(message),
   );
   assert.ok(writes > 1, 'the write was asked again');
@@ -250,7 +250,7 @@ test('a post whose connection cannot be opened for its write, nothing having bee
   const connection = { open: async () => { opened += 1; if (opened > 1) throw new BoardRefusal('no-board', 'no board at the server'); return { whileOpen: (work) => work }; } };
   const door = requestsOf(connection, clock, { held: async () => undefined, posted: async () => undefined });
   await assert.rejects(
-    submitPost(door, { message: BoardId.fresh(systemClock) }, { to: 'run/critic', text: 'hi' }, { from: builder, clock, livenessEvery: 1000, reachWithin: 60_000 }),
+    submitPost(door, { message: BoardId.fresh(systemClock) }, { to: 'run/critic', text: 'hi' }, { from: builder, clock, forwarderAskedEvery: 1000, reachWithin: 60_000 }),
     (error) => error.code === 'no-board' && error.details.id === undefined,
   );
   assert.deepEqual([opened, clock.slept.length], [2, 0]);

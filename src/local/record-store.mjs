@@ -3,15 +3,15 @@ import { whileBusy } from '../busy.mjs';
 import { facts, parseRecord, serialiseRecord } from '../records.mjs';
 import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { loadSqlite } from './sqlite.mjs';
+import { HELD_CODES, loadSqlite } from './sqlite.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 
 /**
- * SQLite's extended result codes for a record another connection holds, and for a record holding a
- * decision a stopped writer left unfinished, which only a writer can roll back.
+ * SQLite's extended result code for a record holding a decision a stopped writer left unfinished,
+ * which only a writer can roll back. A record that is held (`HELD_CODES`) or holds one is not
+ * available.
  */
-const HELD_CODES = [5, 6, 261, 262, 517];
 const HOT_JOURNAL_CODE = 776;
 const UNAVAILABLE_CODES = new Set([...HELD_CODES, HOT_JOURNAL_CODE]);
 

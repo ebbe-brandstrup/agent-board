@@ -5,7 +5,7 @@ import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
 import { startSupervised } from './run-board.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
-import { openLocalBoard } from '../src/local/adapter.mjs';
+import { commandPath } from './commands.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -29,7 +29,7 @@ import { MemberId } from ${JSON.stringify(new URL('../src/member-id.mjs', import
 import { SessionId } from ${JSON.stringify(new URL('../src/session-id.mjs', import.meta.url).href)};
 import { systemClock } from ${JSON.stringify(new URL('../src/system-clock.mjs', import.meta.url).href)};
 import { timingOf } from ${JSON.stringify(new URL('../src/timing.mjs', import.meta.url).href)};
-const port = openLocalBoard(process.argv[1], timingOf(undefined, systemClock));
+const port = openLocalBoard(process.argv[1], timingOf(undefined, systemClock), { running: process.argv[4], env: process.env });
 const [member, session] = [MemberId.parse(process.argv[2]), SessionId.parse(process.argv[3])];
 for (;;) {
   await port.nextUnread(member, { session, timeout: 500 });
@@ -50,9 +50,9 @@ test('receivers waiting on a member with thousands of handed, unread messages do
   const folder = boardFolder(board.folder);
   const critic = MemberId.parse(MEMBERS.critic);
   const ids = await recordPostsTo(folder.record, critic, HANDED_UNREAD);
-  await openLocalBoard(board.folder, systemTiming).commitWake(critic, { session: SessionId.parse(SESSION), ids: ids.map(String), at: AT_MS });
+  await board.port().commitWake(critic, { session: SessionId.parse(SESSION), ids: ids.map(String), at: AT_MS });
 
-  const starting = Array.from({ length: WAITING_RECEIVERS }, () => startSupervised(process.execPath, ['--input-type=module', '-e', WAITER, board.folder, MEMBERS.critic, SESSION], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] }));
+  const starting = Array.from({ length: WAITING_RECEIVERS }, () => startSupervised(process.execPath, ['--input-type=module', '-e', WAITER, board.folder, MEMBERS.critic, SESSION, commandPath('board')], { env: board.envOf(), stdio: ['ignore', 'pipe', 'inherit'] }));
   waitersFirst = async () => {
     const waiters = (await Promise.allSettled(starting)).filter(({ status }) => status === 'fulfilled').map(({ value }) => value);
     for (const waiter of waiters) waiter.kill('SIGKILL');

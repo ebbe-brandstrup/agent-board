@@ -25,13 +25,13 @@ export async function runCommand(name, args, env, { stdin } = {}) {
 /**
  * Runs `command` with `args` in `env`, with `stdin` on its standard input, to its end, under the
  * supervisor as `startSupervised` starts a command, so a run the test's file leaves behind, killed
- * mid-case, ends with it.
+ * mid-case, ends with it. It runs in the folder `cwd`, the test's own where not given.
  *
  * @returns {Promise<{ status: number | null, signal: string | null, stdout: string, stderr: string }>}
  * @throws {Error} where it has not ended within the watchdog; it is then killed
  */
-export async function runProcess(command, args, { env, stdin }) {
-  const started = await startSupervised(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
+export async function runProcess(command, args, { env, stdin, cwd }) {
+  const started = await startSupervised(command, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   const { supervisor } = started;
   const [stdout, stderr] = [collect(supervisor.stdout), collect(supervisor.stderr)];
   const closed = once(supervisor, 'close');
@@ -68,8 +68,9 @@ async function collect(stream) {
  *
  * @param {string} command a program on the path, or a path to one
  * @param {string[]} args
- * @param {{ env: object, stdio: [unknown, unknown, unknown] }} options the command's environment, and
- *   its standard input and outputs as `spawn` takes them
+ * @param {{ env: object, stdio: [unknown, unknown, unknown], cwd?: string }} options the command's environment,
+ *   its standard input and outputs as `spawn` takes them, and the folder it runs in, the test's own
+ *   where not given
  * @returns {Promise<{ pid: number, supervisor: import('node:child_process').ChildProcess, exited: Promise<unknown>,
  *   kill: (signal: string) => boolean, stop: () => Promise<void> }>} `pid` is the command's own, and
  *   `kill` signals the command alone, while its supervisor runs and so while the id is still the
@@ -78,8 +79,8 @@ async function collect(stream) {
  *   which `exited` resolves with
  * @throws {Error} where the command could not be started
  */
-export async function startSupervised(command, args, { env, stdio }) {
-  const supervisor = spawn(process.execPath, [SUPERVISOR, command, ...args], { env, stdio: [...stdio, 'pipe'] });
+export async function startSupervised(command, args, { env, stdio, cwd }) {
+  const supervisor = spawn(process.execPath, [SUPERVISOR, command, ...args], { env, cwd, stdio: [...stdio, 'pipe'] });
   const exited = once(supervisor, 'exit');
   const ended = () => supervisor.exitCode !== null || supervisor.signalCode !== null;
   const reported = once(supervisor.stdio[3], 'data').then(String);

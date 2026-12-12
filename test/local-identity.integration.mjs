@@ -1,6 +1,6 @@
 import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
 import assert from 'node:assert/strict';
-import { access, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
@@ -138,7 +138,9 @@ describe('the local board, whose records carry the identities they were given', 
   });
 
   test('a forwarder record past its expiry counts as no forwarder, and a forwarder starting then removes it', async () => {
+    await chmod(files.folder.forwarders, 0o755);
     await writeInBoard(files.folder.root, path.join(files.folder.forwarders, 'gone.json'), serialiseForwarderRecord(forwarderRecord('gone', LONG_AGO_MS, DEFAULT_LEASES.forwarder)), systemTiming.clock.now);
+    await chmod(files.folder.forwarders, 0o555);
     const waiting = await post('anyone?');
     assert.deepEqual([waiting.status, waiting.value.queued], [0, 'no-forwarder']);
     assert.equal((await files.outboxFiles(builder)).length, 1);
