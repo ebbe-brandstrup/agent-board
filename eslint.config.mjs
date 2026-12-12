@@ -1,3 +1,4 @@
+import { builtinModules } from 'node:module';
 import globals from 'globals';
 
 const ON_THE_CLOCK = 'Read the time and wait only on the clock you are given (`clock.now()`, `clock.sleep`).';
@@ -74,12 +75,112 @@ const CASES = { name: 'node:test', message: 'Declare cases and hooks through `te
  */
 const TIME_BY_DESIGN = ['test/support/values/watchdog.mjs', 'test/support/values/receiver/memory-board.mjs', 'test/support/places/harness/**', 'test/support/places/nats/latency-proxy.mjs', 'test/support/places/nats/cutting-proxy.mjs'];
 
-const [, IN_TESTS_IMPORTS] = IN_TESTS['no-restricted-imports'];
-const [, ...IN_TESTS_SYNTAX] = IN_TESTS['no-restricted-syntax'];
+
+const STAYS_IN_PROCESS_FILES = 'A unit test, and a fixture under `test/support/values/` that one imports,';
+const BUILT_IN = `${STAYS_IN_PROCESS_FILES} imports only the Node built-ins on the list in \`eslint.config.mjs\`, none of which offers a way to write a file, start a process or open a socket beyond the names allowed for it. Test a door in a \`*.integration.mjs\` file, or add a built-in to the list only if it offers none of these.`;
+const BUILT_IN_SPELLING = 'Name a Node built-in with its `node:` prefix, the form the list of built-ins a unit test may import is written in.';
+const NAMES_CHECKED = `${STAYS_IN_PROCESS_FILES} takes from \`node:fs\` and \`node:fs/promises\` only the names that read a file or a folder, and only by a static import, whose names can be checked; any other name writes, watches, or opens or works on a file descriptor of the caller's, which may be open for writing, and a dynamic import of either module is refused since its names cannot be checked. Test a door that writes in a \`*.integration.mjs\` file.`;
+const CASES_ONLY = 'The watchdog takes from `node:test` only the functions that declare cases and hooks, by a static import whose names can be checked; `run` starts test runs in processes of its own.';
+const BUILDS_NO_PLACE = `${STAYS_IN_PROCESS_FILES} imports nothing under \`test/support/places/\`, whose fixtures build folders, processes and servers. Take values from a fixture under \`test/support/values/\`, or move the case to a \`*.integration.mjs\` file.`;
+const OPENS_A_SOCKET = `${STAYS_IN_PROCESS_FILES} opens no socket, and this global opens one. Test a door that reaches the network in a \`*.integration.mjs\` file.`;
+const REACHES_EVERY_GLOBAL = `${STAYS_IN_PROCESS_FILES} names each global it uses, so that a global that opens a socket is seen by name; this reaches every global at once.`;
+const LOADED_PAST_THE_LIST = `${STAYS_IN_PROCESS_FILES} loads code by an import with a literal name, the only form the checks on its imports read; this form is not read by them.`;
 
 /**
- * Two checks. Every name the code and the tests use is defined: a name left behind by a removed
- * function, or a missing import, fails here rather than when the line first runs. And the time is
+ * The Node built-ins a unit test and a values fixture may import. Apart from the file system's
+ * modules, whose names are limited below, none offers a way to write a file, start a process or open
+ * a socket.
+ */
+const IN_PROCESS_BUILT_INS = ['assert', 'assert/strict', 'buffer', 'crypto', 'events', 'fs', 'fs/promises', 'path', 'path/posix', 'string_decoder', 'timers', 'timers/promises', 'url', 'util'];
+
+/**
+ * What a unit file may take from the file system's modules: the names that read by a path, a stream or
+ * folder handle for reading included, and nothing that writes, watches, or opens or works on a file
+ * descriptor of the caller's, which may be open for writing.
+ */
+const READING_NAMES = [
+  { name: 'node:fs', allowImportNames: ['access', 'accessSync', 'constants', 'createReadStream', 'existsSync', 'lstat', 'lstatSync', 'opendir', 'opendirSync', 'readdir', 'readdirSync', 'readFile', 'readFileSync', 'readlink', 'readlinkSync', 'realpath', 'realpathSync', 'stat', 'statSync', 'statfs', 'statfsSync', 'glob', 'globSync'], message: NAMES_CHECKED },
+  { name: 'node:fs/promises', allowImportNames: ['access', 'constants', 'lstat', 'opendir', 'readdir', 'readFile', 'readlink', 'realpath', 'stat', 'statfs', 'glob'], message: NAMES_CHECKED },
+];
+
+/** What the watchdog takes from `node:test`: the functions that declare cases and hooks. */
+const CASE_DECLARATIONS = { name: 'node:test', allowImportNames: ['after', 'afterEach', 'before', 'beforeEach', 'describe', 'it', 'test'], message: CASES_ONLY };
+
+const escaped = (name) => name.replaceAll('/', '\\u002F');
+const bareBuiltIn = `^(${builtinModules.filter((name) => !name.startsWith('node:')).join('|')})$`;
+const placesPath = '(^|/)places/';
+
+/**
+ * What eslint checks in a unit test and in every fixture under `test/support/values/`: what the file
+ * imports and which globals it names. It imports only the listed Node built-ins, takes from a
+ * built-in whose names are limited (`named`, the file system's modules among them) only those names
+ * and only by a static import, imports nothing under `test/support/places/`, and names no global
+ * that opens a socket. This catches the accidental reach for a module that writes, spawns or dials;
+ * it is not a sandbox. The refusals of a module named at run time, `require`, `eval` and the
+ * process's loaders catch the plain forms of those mistakes and no more. A deliberate way around
+ * these checks is for review to hold.
+ */
+function staysInProcessRules(named) {
+  const builtIns = [...IN_PROCESS_BUILT_INS, ...named.map(({ name }) => name.slice('node:'.length))];
+  const notListedBuiltIn = `^node:(?!(${[...new Set(builtIns)].join('|')})$)`;
+  return {
+    'no-restricted-imports': ['error', {
+      paths: named,
+      patterns: [
+        { regex: notListedBuiltIn, message: BUILT_IN },
+        { regex: bareBuiltIn, message: BUILT_IN_SPELLING },
+        { regex: placesPath, message: BUILDS_NO_PLACE },
+      ],
+    }],
+    'no-restricted-globals': ['error',
+      ...['fetch', 'WebSocket', 'EventSource'].map((name) => ({ name, message: OPENS_A_SOCKET })),
+      ...['globalThis', 'global'].map((name) => ({ name, message: REACHES_EVERY_GLOBAL })),
+      { name: 'require', message: LOADED_PAST_THE_LIST },
+    ],
+    'no-restricted-syntax': ['error',
+      { selector: "ImportExpression[source.type!='Literal']", message: LOADED_PAST_THE_LIST },
+      { selector: `ImportExpression[source.value=/${escaped(notListedBuiltIn)}/]`, message: BUILT_IN },
+      { selector: `ImportExpression[source.value=/${escaped(bareBuiltIn)}/]`, message: BUILT_IN_SPELLING },
+      ...named.map(({ name, message }) => ({ selector: `ImportExpression[source.value='${name}']`, message })),
+      { selector: `ImportExpression[source.value=/${escaped(placesPath)}/]`, message: BUILDS_NO_PLACE },
+      { selector: "MemberExpression[object.name='process'][property.name=/^(binding|_linkedBinding|dlopen|getBuiltinModule)$/]", message: LOADED_PAST_THE_LIST },
+    ],
+    'no-eval': 'error',
+    'no-implied-eval': 'error',
+    'no-new-func': 'error',
+  };
+}
+
+const STAYS_IN_PROCESS_RULES = staysInProcessRules(READING_NAMES);
+const WATCHDOG_STAYS_IN_PROCESS_RULES = staysInProcessRules([...READING_NAMES, CASE_DECLARATIONS]);
+
+/** Rules that refuse a list of things (imports, globals, syntax) are joined; any other rule takes the last setting. */
+function joinedRules(...ruleSets) {
+  const joined = {};
+  for (const rules of ruleSets) {
+    for (const [name, setting] of Object.entries(rules)) joined[name] = joinedSetting(name, joined[name], setting);
+  }
+  return joined;
+}
+
+function joinedSetting(name, earlier, later) {
+  if (earlier === undefined) return later;
+  if (name === 'no-restricted-imports') {
+    const [{ paths: earlierPaths = [], patterns: earlierPatterns = [] }, { paths = [], patterns = [] }] = [earlier[1], later[1]];
+    return ['error', { paths: [...earlierPaths, ...paths], patterns: [...earlierPatterns, ...patterns] }];
+  }
+  if (name === 'no-restricted-globals' || name === 'no-restricted-syntax') return ['error', ...earlier.slice(1), ...later.slice(1)];
+  return later;
+}
+
+const importing = (...paths) => ({ 'no-restricted-imports': ['error', { paths }] });
+const refusingSyntax = (...selectors) => ({ 'no-restricted-syntax': ['error', ...selectors] });
+
+/**
+ * Three checks. Every name the code and the tests use is defined: a name left behind by a removed
+ * function, or a missing import, fails here rather than when the line first runs. What a unit test,
+ * and every fixture one may import, imports and which globals it names reach for no module or global
+ * that writes, starts a process or dials; review holds a deliberate way around that. And the time is
  * read in one place: the board's code reads and waits on the clock it is given, and the machine's
  * clock is made only in `src/system-clock.mjs`, with `src/time-forms.mjs` turning a time it was given
  * from one form to another; a test reads no clock, waits for an outcome rather than for a time,
@@ -123,43 +224,48 @@ export default [
   {
     files: ['test/**/*.mjs'],
     ignores: ['test/support/values/watchdog.mjs'],
-    rules: { 'no-restricted-imports': ['error', { paths: [CASES] }] },
+    rules: importing(CASES),
   },
   {
     files: ['test/**/*.mjs'],
     ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', ...TIME_BY_DESIGN, 'test/support/places/run-board.mjs', 'test/support/places/supervisor.mjs', 'test/support/places/local/forwarder-liveness.mjs'],
-    rules: {
-      ...IN_TESTS,
-      'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES, STARTED_PROCESSES] }],
-      'no-restricted-syntax': ['error', ...IN_TESTS_SYNTAX, ...CLOCK_METHODS_IN_TESTS],
-    },
+    rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
   {
-    files: ['test/**/*.test.mjs', 'test/**/*.integration.mjs'],
-    rules: {
-      ...IN_TESTS,
-      'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES, STARTED_PROCESSES] }],
-      'no-restricted-syntax': ['error', ...IN_TESTS_SYNTAX, ...MACHINE_CLOCK_IN_UNIT_TESTS],
-    },
+    files: ['test/support/values/**/*.mjs'],
+    ignores: TIME_BY_DESIGN,
+    rules: joinedRules(IN_TESTS, importing(CASES), refusingSyntax(...CLOCK_METHODS_IN_TESTS), STAYS_IN_PROCESS_RULES),
+  },
+  {
+    files: ['test/support/values/watchdog.mjs'],
+    rules: WATCHDOG_STAYS_IN_PROCESS_RULES,
+  },
+  {
+    files: ['test/support/values/receiver/memory-board.mjs'],
+    rules: joinedRules(importing(CASES), STAYS_IN_PROCESS_RULES),
+  },
+  {
+    files: ['test/**/*.test.mjs'],
+    rules: joinedRules(IN_TESTS, importing(CASES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS), STAYS_IN_PROCESS_RULES),
+  },
+  {
+    files: ['test/**/*.integration.mjs'],
+    rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS)),
   },
   {
     /*
      * The watchdog's own cases start a run of `node --test` that the supervisor does not hold: that
      * run shows whether the limits hold, so it ends by a bound of its own rather than by those limits.
      */
-    files: ['test/watchdog.test.mjs'],
-    rules: { 'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES] }] },
+    files: ['test/watchdog.integration.mjs'],
+    rules: joinedRules(IN_TESTS, importing(CASES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS)),
   },
   {
     files: ['test/support/places/local/forwarder-liveness.mjs'],
-    rules: { ...IN_TESTS, 'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES, STARTED_PROCESSES] }] },
+    rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES)),
   },
   {
     files: ['test/support/places/run-board.mjs', 'test/support/places/supervisor.mjs'],
-    rules: {
-      ...IN_TESTS,
-      'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES] }],
-      'no-restricted-syntax': ['error', ...IN_TESTS_SYNTAX, ...CLOCK_METHODS_IN_TESTS],
-    },
+    rules: joinedRules(IN_TESTS, importing(CASES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
 ];

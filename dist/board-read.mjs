@@ -17194,15 +17194,17 @@ function processIo() {
     }
   };
 }
-function emit(value) {
-  process.stdout.write(`${JSON.stringify(value)}
-`);
+function jsonLine(value) {
+  return `${JSON.stringify(value)}
+`;
 }
-function finish({ exitCode, value, stderr, stdout }) {
-  if (stdout === void 0) emit(value);
-  else process.stdout.write(stdout);
-  if (stderr !== void 0) process.stderr.write(stderr);
-  process.exitCode = exitCode;
+function emit(value) {
+  process.stdout.write(jsonLine(value));
+}
+function finish({ exitCode, value, stderr, stdout }, to) {
+  to.stdout.write(stdout ?? jsonLine(value));
+  if (stderr !== void 0) to.stderr.write(stderr);
+  to.exitCode = exitCode;
 }
 async function runToItsEnd([command, ...args]) {
   const status = await new Promise((resolve2) => {
@@ -17630,4 +17632,4 @@ function answerFor({ exit, ...value }) {
 var io = processIo();
 var outcome = await runSingleCommand("board-read", READ, process.argv.slice(2), io, { forHarness: true });
 await io.closeBoard();
-finish(outcome);
+finish(outcome, process);

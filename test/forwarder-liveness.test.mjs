@@ -17,12 +17,12 @@ test("a claim is refused while another forwarder's record is live, whatever laps
   assert.deepEqual(claimAmong(records, 'claimant', NOW), { refused: true });
 });
 
-test("a claim where every other forwarder's record has lapsed removes each of them, and never the claimant's own", () => {
+test("a claim where every other forwarder's record has lapsed names each of them for removal, and never the claimant's own", () => {
   const records = [recordOf('first', NOW - 3000), recordOf('claimant', NOW - 1000), recordOf('second', NOW - LEASE_MS)];
   assert.deepEqual(claimAmong(records, 'claimant', NOW), { refused: false, lapsed: ['first', 'second'] });
 });
 
-test("a claim whose own record is the only one, live or lapsed, removes nothing", () => {
+test("a claim whose own record is the only one, live or lapsed, names nothing for removal", () => {
   for (const writtenAt of [NOW - 1000, NOW - 3000]) {
     assert.deepEqual(claimAmong([recordOf('claimant', writtenAt)], 'claimant', NOW), { refused: false, lapsed: [] }, String(writtenAt));
   }

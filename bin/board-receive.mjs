@@ -7,4 +7,4 @@ import { RECEIVE } from '../src/receiver/commands.mjs';
 const io = processIo();
 const outcome = await runSingleCommand('board-receive', RECEIVE, process.argv.slice(2), io, { forHarness: true });
 await io.closeBoard();
-finish(outcome);
+finish(outcome, process);

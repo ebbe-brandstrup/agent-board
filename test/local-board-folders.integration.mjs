@@ -35,7 +35,7 @@ async function folderOfLength(length) {
   return folder;
 }
 
-test("the longest member id's deepest file, a request's temporary file, is made under a board folder that takes more than half of a path", async () => {
+test("the longest member id's deepest file, a request's temporary file, is made under a board folder as long as the path leaves room for", async () => {
   const request = requestFileName({ message: BoardId.fresh(systemClock), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) });
   const underBoard = path.join('members', ...longestMemberId().toPath(), '.outbox', temporaryNameFor(request, virtualClock().now()));
   const boardLength = PATH_MAX - 1 - underBoard.length - 1;

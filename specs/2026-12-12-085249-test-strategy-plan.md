@@ -105,7 +105,7 @@ Each is run from the worktree's root. The baseline is at `cb85394` unless it say
 - [ ] Implement; write and run the door test; run S1.
 - [ ] Commit: `test-strategy: TESTING.md states the layers, and each gate prints its wall time`.
 
-### T2: The unit tier is pure, by an import boundary
+### [x] T2: The unit tier is pure, by an import boundary
 
 **Files:** `eslint.config.mjs`; `test/support/values/` and `test/support/places/` (fixtures moved into them by what
 they build); every impure `*.test.mjs` file the map lists.

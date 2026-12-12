@@ -1,4 +1,4 @@
-import * as nodeTest from 'node:test';
+import { after as nodeAfter, afterEach as nodeAfterEach, before as nodeBefore, beforeEach as nodeBeforeEach, describe as nodeDescribe, it as nodeIt, test as nodeTest } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 
 /**
@@ -136,10 +136,10 @@ function caseParts(args) {
 /** A hook's options come after its function. */
 const hookParts = ([run, given = {}]) => ({ leading: [run], given, trailing: [] });
 
-export const test = limited(nodeTest.test, caseParts);
-export const it = limited(nodeTest.it, caseParts);
-export const describe = limited(nodeTest.describe, caseParts);
-export const before = limited(nodeTest.before, hookParts);
-export const after = limited(nodeTest.after, hookParts);
-export const beforeEach = limited(nodeTest.beforeEach, hookParts);
-export const afterEach = limited(nodeTest.afterEach, hookParts);
+export const test = limited(nodeTest, caseParts);
+export const it = limited(nodeIt, caseParts);
+export const describe = limited(nodeDescribe, caseParts);
+export const before = limited(nodeBefore, hookParts);
+export const after = limited(nodeAfter, hookParts);
+export const beforeEach = limited(nodeBeforeEach, hookParts);
+export const afterEach = limited(nodeAfterEach, hookParts);

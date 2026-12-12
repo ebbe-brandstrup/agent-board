@@ -44,11 +44,20 @@ A test's kind is its file's suffix, and nothing else.
 | Flow | `*.flow.mjs` | the sunshine path of one major flow, and the handling important enough to need one | the shipped commands against real boards, with `board-receive` run as a harness starts it |
 | Harness | the harness suite, run as an npm script of its own | that each installed harness works with the built doors: one case per event and scenario the harness offers | real sessions of each installed harness |
 
-**Unit purity is an import boundary.** In a unit test, collaborators are passed in and nothing is patched,
-`process.stdout` included. A unit file, and any fixture a unit file imports, does not import `node:child_process`,
-`node:net`, `node:http`, `node:dgram`, the writing calls of `node:fs` or `node:fs/promises`, or a fixture that builds a
-place. A fixture belongs with the values it builds (unit-safe) or with the places it builds (door and flow only), so
-the boundary is one a lint rule over imports can hold, rather than a list of files.
+**Unit purity is an import boundary that eslint checks, and review holds past it.** In a unit test, collaborators are
+passed in and nothing is patched, `process.stdout` included; a reviewer holds that, since eslint does not see it.
+eslint checks what a unit file, and any fixture under `test/support/values/`, imports and which globals it names: it
+imports only the Node built-ins on a closed list, so a built-in nobody listed is refused; it takes only the reading
+names of `node:fs` and `node:fs/promises`, by a static import; it imports nothing under `test/support/places/`; and it
+names no global that opens a socket (`fetch`, `WebSocket`, `EventSource`), nor `globalThis` or `global`, which reach
+them all. This catches the accidental reach for a module that writes, starts a process or dials; it is not a sandbox.
+eslint also refuses the plain forms of loading code past these checks, such as a module named at run time, `require`
+and `eval`, and no more: a deliberate way around them is for review to hold. Each refusal says what it refuses and
+why, and, where the case belongs in another kind of file, which kind. A fixture belongs with the values it builds
+(unit-safe) or with the places it builds (door and flow only), so the boundary is a rule over imports rather than a
+list of files. The rule reads a file's own imports only: a unit test may still reach a process through the code it
+tests, as the test of a command's output reaches `src/process-io.mjs`, and it calls only the part that takes its
+collaborators as values.
 
 **A board port suite** is one suite of cases each real board passes through its port: the local board and the NATS
 board. It covers what the port promises about storage and order, and carries one case per kind of refusal a port
@@ -86,7 +95,7 @@ gate is a sequence of two such runs.
 
 | Gate | Runs | Aim | When |
 | --- | --- | --- | --- |
-| `quick-gate` | eslint, which checks that every name the code and the tests use is defined and that nothing reads or waits on a clock but the one it is given; then the unit tests, `test/**/*.test.mjs` | 15 s | while iterating; on every push, in CI |
+| `quick-gate` | eslint, which checks that every name the code and the tests use is defined, that nothing reads or waits on a clock but the one it is given, and the imports of a unit test and of the fixtures it may import, and the globals they name; then the unit tests, `test/**/*.test.mjs` | 15 s | while iterating; on every push, in CI |
 | `check:docs` | the checks on the documents: every command form the README gives is one a command's `--help` gives, and the other way round; every command a document shows being run names a subcommand and flags its command gives; every supervisor recipe that keeps a forwarder running starts it again at least one forwarder lease apart and never gives up, and every systemd unit that runs a forwarder sets no start limit; every JSON example parses, and a grants table in one is a table the board takes; every relative link in a Markdown file names a file or folder that exists | — | on every push, in CI; alone, for a change that touches only documents; inside the full gate |
 | `check:dist` | that `dist/` holds exactly what the source builds to now; `node --run build` rebuilds it | — | on every push, in CI; inside the full gate |
 | `full-gate` | `quick-gate`, `check:docs`, the door tests `test/**/*.integration.mjs` from `bin/`, `check:dist`, then the `local`, `local-receiver`, `nats` and `nats-receiver` door suites again from `dist/` | 90 s at a one-minute load below 16 on 16 cores | once, when an effort's work is done; its last run is on the merge's result |

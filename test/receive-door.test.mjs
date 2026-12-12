@@ -129,17 +129,24 @@ test("an agy receiver's answer is the wake's text alone on standard output with 
   assert.equal(answer.stdout, wakeText([framed(waiting, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.agy.maxBytes, 2), lineEndBytes: 2 })], 0));
 });
 
+/** A process's standard streams and exit status, keeping what each stream was given. */
+function recordingProcess() {
+  const writer = () => {
+    const written = [];
+    return { written, write: (chunk) => { written.push(String(chunk)); return true; } };
+  };
+  return { stdout: writer(), stderr: writer(), exitCode: undefined };
+}
+
 test('finish prints an answer that has standard output text as that text alone, and any other answer as its JSON value on its own line', () => {
-  const written = [];
-  const write = process.stdout.write;
-  const exitCode = process.exitCode;
-  process.stdout.write = (chunk) => { written.push(String(chunk)); return true; };
-  try {
-    finish({ exitCode: 0, value: { ended: 'handed-over' }, stdout: 'the text\n' });
-    finish({ exitCode: 0, value: { ended: 'timeout' } });
-  } finally {
-    process.stdout.write = write;
-    process.exitCode = exitCode;
-  }
-  assert.deepEqual(written, ['the text\n', '{"ended":"timeout"}\n']);
+  const to = recordingProcess();
+  finish({ exitCode: 0, value: { ended: 'handed-over' }, stdout: 'the text\n' }, to);
+  finish({ exitCode: 0, value: { ended: 'timeout' } }, to);
+  assert.deepEqual(to.stdout.written, ['the text\n', '{"ended":"timeout"}\n']);
+});
+
+test("finish writes an answer's standard error text to standard error alone, and sets the answer's exit status", () => {
+  const to = recordingProcess();
+  finish({ exitCode: 2, value: { ended: 'handed-over' }, stderr: 'the reason\n' }, to);
+  assert.deepEqual([to.stdout.written, to.stderr.written, to.exitCode], [['{"ended":"handed-over"}\n'], ['the reason\n'], 2]);
 });
