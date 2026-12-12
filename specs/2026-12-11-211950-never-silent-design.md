@@ -189,8 +189,17 @@ accepted. Session end is not a layer event: the baseline sees it.
 
 A fourth fact kind, `undeliverable`, beside `delivered`, `read` and `answered`. Its record carries two more fields,
 `state` and `since`, the member's state at the moment it was written; the record's shape is per kind, so no other fact
-gains them. A message has at most one. `board facts` shows it as `{ "undeliverable": { "at", "state", "since" } }`,
-and the recorder's view and spans carry the same.
+gains them. A message has at most one. The recorder's view and spans carry it with its state and since.
+
+**The answer explains itself.** A sender learns of the fact from a command's answer, usually without having read this
+repository's documents, so the answer says what the fact means in this system and what to do about it. `board facts`
+shows it as `{ "undeliverable": { "at", "state", "since", "means" } }`, where `means` is one sentence of the board's,
+naming the state: that no session of the member could be handed the message for the bound; that the message stays on
+the board unread and reaches the member's next session or run without being sent again; that posting it again makes
+a second message the member will read as well, while posting with the same `--id` is the same message and changes
+nothing; and that a read recorded later means it was read after all. `board state` likewise answers with a `means`
+for each state. The wording is the board's, held in one place beside the fact kinds, and a test pins each part of it.
+The README states the same as a principle of the system for readers of its documents.
 
 **A post's outcome** is `read` where its read is held, otherwise `undeliverable` where that is held, otherwise none
 yet. A read after an undeliverable is recorded as any read is: the fact said nothing could hand the message to a live
@@ -312,6 +321,7 @@ Ids continue the agy effort's. Each is a case in the package's suites; A29 is th
 | A28 | pi's shipped extension keeps the `pi` row's contract. | A stand-in pi host loads the built extension and is woken, marks read and writes its turn events through it. |
 | A29 | Each supported harness does what its row says, against real sessions, at every ship. | The real-harness suite's cases (P-REAL) for each harness, run by `full-gate`; a case a harness cannot pass is fixed or the harness declared unsupported (§2). |
 | A30 | The parity rule and the contract are the repository's instructions. | `AGENTS.md` states the rule and points to `HARNESSES.md`, `CLAUDE.md` is a symlink to it, and neither names another project; `check:docs` fails where `HARNESSES.md` and a row's map disagree. |
+| A32 | An answer carrying an undeliverable fact or a state says what it means and what to do. | `board facts` for an undeliverable message carries `means`, which names the state, says the message stays waiting for the member's next session, that a plain re-post is a second message and the same `--id` is the same message, and that a later read means it was read; `board state` carries `means` for each state. |
 | A31 | A command row's failed hand-over is handed again. | A Codex stand-in whose queue fails once is handed the message at the next look. |
 
 ## 8. Left to the builder

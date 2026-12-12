@@ -16,7 +16,7 @@ built door in `dist/`, one section of `HARNESSES.md` and one file of the real-ha
 **Tech stack:** Node 24 ESM, `node --test`, esbuild for the one-file build. No new dependency.
 
 **Spec:** [`2026-12-11-211950-never-silent-design.md`](2026-12-11-211950-never-silent-design.md). Parts by id are in
-its section 5, criteria A21–A31 in section 7, facts F1–F5 and measurements M1–M6 in section 3, the parity rule in
+its section 5, criteria A21–A32 in section 7, facts F1–F5 and measurements M1–M6 in section 3, the parity rule in
 section 2. This plan restates none of them.
 
 **Journal:** [`.journals/2026-12-11-211950-never-silent.md`](../.journals/2026-12-11-211950-never-silent.md).
@@ -176,10 +176,14 @@ adapters' wake records. Tests: `test/receiver.test.mjs`, `test/receiver-presence
 
 **Interfaces:**
 - Produces: `newFact({ fact: 'undeliverable', about, by, at, state, since })`, the record's shape per kind.
-- Produces: `facts(...)` giving `{ undeliverable: { at, state, since } }` beside the other times.
+- Produces: `facts(...)` giving `{ undeliverable: { at, state, since, means } }` beside the other times, and
+  `meaningOfUndeliverable(state) -> string` and `meaningOfState(state) -> string` beside `FACT_KINDS`, the one place
+  the board's wording lives; `board state` (T3) answers with `means` from it (A32).
 - Produces: the view's facts table with nullable `state` and `since`.
 
-- [ ] **Write the failing cases:** `an undeliverable fact round-trips with its state and since`; `a read fact carrying
+- [ ] **Write the failing cases:** `board facts for an undeliverable message says it waits for the member's next
+      session, that a plain re-post is a second message and the same --id is the same message, and that a later read
+      means it was read`; `board state says what each state means`; `an undeliverable fact round-trips with its state and since`; `a read fact carrying
       state is refused bad-record`; `facts shows a read after an undeliverable, both`; `the view keeps the state and
       since`; `a span carries the undeliverable fact`; `an old view gets the answer the README states`.
 - [ ] **Run**; see them fail. **Implement**; run green. **Commit.**
@@ -257,7 +261,9 @@ from `full-gate`; add its row to `TESTING.md`'s gate table.
 
 **Files:** `README.md`, `TECH_DEBT.md`, `HARNESSES.md`.
 
-- [ ] **README:** member state and `board state`; the undeliverable fact in `facts` and the view; `leases.undeliverable`
+- [ ] **README:** member state and `board state`; the undeliverable fact in `facts` and the view, with the principle
+      that a could-not-deliver needs no resend, since the message waits for the member's next session, and that the
+      board's answers say so themselves; `leases.undeliverable`
       and `leases.turn`; each harness's door and how it is installed, pi's in place of the extension the integrator
       wrote, pointing to `HARNESSES.md`; the wake path where T10 built it.
 - [ ] **TECH_DEBT:** each deafness entry now says the post ends undeliverable; the failed hand-over entry loses its
