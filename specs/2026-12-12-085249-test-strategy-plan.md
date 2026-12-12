@@ -89,7 +89,7 @@ Each is run from the worktree's root. The baseline is at `cb85394` unless it say
 - [ ] Record S5's base set in the journal: the command's output, verbatim.
 - [ ] Commit: `test-strategy: the case map against main`.
 
-### T1: `TESTING.md` states the strategy, and the gates report their time
+### [x] T1: `TESTING.md` states the strategy, and the gates report their time
 
 **Files:** `TESTING.md`, `package.json`, `scripts/timed.mjs` (new), `test/timed.test.mjs` (new),
 `test/timed.integration.mjs` (new).

@@ -322,3 +322,15 @@ requests written into a newly made outbox, and ran one after it was loaded again
 job again after a new member's first command. A member cannot have its outbox made for it, since its outbox must be its
 own user's. Likely to matter on every board that adds a member after setup. Revisit if launchd gains a watch on a path
 that does not exist yet, or by watching a folder every member's first command changes, should the board gain one.
+
+## Tests written before `TESTING.md`'s layers do not follow them
+
+`TESTING.md` states three layers of tests: unit tests of pure cores with values, door tests across one real boundary,
+and flows end to end through the shipped commands. Tests written before it was stated do not all follow it: some unit
+files start processes, write files or open sockets; many rules are proven through processes against whole boards
+rather than with values; the receiver's unit tests run over an in-memory board, and the contract suites run stand-in
+harness sessions; and the full gate re-runs four door suites from `dist/` in place of flows. The cost is a slow full
+gate that is sensitive to the machine's load, and a rule whose cases are spread across processes. The test-strategy
+plan under `specs/` moves each of these to its layer except the stand-in harness sessions, which go in the change that
+lands the harness suite, real sessions of each installed harness, since removing them before it would leave the hooks'
+wiring unproven. The entry closes when no test is left that does not follow the layers.

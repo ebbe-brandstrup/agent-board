@@ -1,33 +1,181 @@
 # Testing
 
-The package is checked by gates, each one npm script run with `node --run <script>` after `npm ci`. Each exits 0 when
-everything it runs holds, and non-zero with the failure printed otherwise.
+The package is tested in three layers, each with one rule: a **unit** test proves a rule with values, a **door** test
+proves one door's translation across its real boundary, and a **flow** test proves a major flow end to end through the
+shipped commands. A fourth layer, the **harness suite**, is real sessions of each installed harness, run at every ship
+after `full-gate`. Each claim is proven once, at the cheapest layer that can show it, so the expensive layers grow with
+the number of boards, harnesses and flows rather than with the number of rules.
 
-| Gate | Runs | When |
+This file is the standard every test written or changed follows. A test written before a convention was stated here
+may not follow it; [`TECH_DEBT.md`](TECH_DEBT.md) records which kinds of test, and what moves them.
+
+## Principles
+
+- **A rule is proven once, at the lowest layer that can decide it.** A rule decides from values, so it lives in a pure
+  core, and its unit tests hand that core values and assert the value it returns. A door is tested for its
+  translation, never for a second copy of the rules behind it. A flow is tested for its outcome, never for a rule's
+  cases.
+- **No stand-in for a part the package owns.** A core is tested with values, never over a fake board or a fake store.
+  Where a core seems to need a board to be tested, its rule is still mixed with its effects, and the fix is to take
+  the rule out into a pure function. No stand-in for a harness either: a harness is proven by its real installed
+  version. A stand-in is kept only for what the package does not own: the one stand-in this standard allows is a NATS connection's wire,
+  for unit tests that count the requests a NATS module makes.
+- **A case asserts outcomes, never durations.** Any rule about time (intervals, leases, bounds, pacing) is decided by a
+  core on the clock it is given and proven by moving a virtual clock. A door or flow case may configure short intervals
+  so its outcome arrives quickly; it waits for the event (a listen, a pass marker, an answer, a file appearing), and
+  never reads the machine's clock to judge how long something took, nor sleeps a fixed time.
+- **Expensive places are built once and shared by isolation, not rebuilt per case.** A NATS server is started once
+  per file and each case gets an account of its own on it; a local board is a folder per case.
+- **A test counts once it has failed.** It is seen red before the code it guards exists, or, for a test of behaviour
+  that already works, seen red once against a deliberate break made by hand after the work and then restored. No
+  apparatus replays breaks: no driver, no registry of breaks, no mutation run.
+- **A code rule is a lint rule**, never a test that reads the source.
+- **A test's title names the behaviour it holds**, not the incident that revealed it. A case that proves an
+  acceptance criterion carries the criterion's id in its title (A1, A13, …), at whatever layer proves it.
+
+## Test kinds
+
+A test's kind is its file's suffix, and nothing else.
+
+| Kind | Suffix | What it proves | What it may touch |
+| --- | --- | --- | --- |
+| Unit | `*.test.mjs` | a rule: value in, value out, one core at a time | nothing outside the process: it starts no process, writes no file, opens no socket and waits on no real time; it reads a committed file at most once per run |
+| Door | `*.integration.mjs` | one door's translation and wiring: a command's exit status and output; a real board through its port; a hook command fed event JSON recorded from the real harness | its own real boundary, one door at a time; the file is named for its door |
+| Flow | `*.flow.mjs` | the sunshine path of one major flow, and the handling important enough to need one | the shipped commands against real boards, with `board-receive` run as a harness starts it |
+| Harness | the harness suite, run as an npm script of its own | that each installed harness works with the built doors: one case per event and scenario the harness offers | real sessions of each installed harness |
+
+**Unit purity is an import boundary.** In a unit test, collaborators are passed in and nothing is patched,
+`process.stdout` included. A unit file, and any fixture a unit file imports, does not import `node:child_process`,
+`node:net`, `node:http`, `node:dgram`, the writing calls of `node:fs` or `node:fs/promises`, or a fixture that builds a
+place. A fixture belongs with the values it builds (unit-safe) or with the places it builds (door and flow only), so
+the boundary is one a lint rule over imports can hold, rather than a list of files.
+
+**A board port suite** is one suite of cases each real board passes through its port: the local board and the NATS
+board. It covers what the port promises about storage and order, and carries one case per kind of refusal a port
+reports, to show the adapter wires the core in; it does not re-prove the rules the cores decide, such as grants and
+visibility.
+
+**A flow runs the commands from `dist/`** in the full gate, and from `bin/` while iterating. Setting
+`BOARD_COMMANDS_FROM=dist` runs any suite against the one-file build instead of `bin/`, copied into a temporary folder
+with nothing beside it, which shows the vendored files keep the same contract with nothing installed.
+
+**The runner is `node --test`** for every tier. It runs each file in a process of its own and runs files in parallel.
+A case that leaks state into another file's cases is therefore not caught by the gate, and a fixture that holds state
+for a whole run says so in the catalogue below.
+
+**No test sends a process a crash signal** (`SIGQUIT`, `SIGABRT`, `SIGSEGV`), which the operating system answers with
+a crash report. A case that must kill a process uses `SIGKILL` or `SIGTERM`.
+
+**The clock is given, never read.** The code under test reads and waits only on the clock it is given. A unit case
+moves a virtual clock (`test/clock.mjs`); eslint refuses a test that reads the machine's clock or a timer, and refuses
+source code that reads any clock but the one it is given.
+
+**Every wait ends at one watchdog** (`test/watchdog.mjs`), five minutes by default, and fails naming what it waited
+for. No case carries a time limit of its own: every case and hook is declared through the watchdog, which ends it at
+four times the watchdog however its file is run. A loaded machine raises the watchdog with `BOARD_TEST_WATCHDOG_MS`.
+
+**Every process a test starts runs under the supervisor** (`test/supervisor.mjs`), started through
+`test/run-board.mjs`, which ends it with the test's file even when that file is killed from outside.
+
+## Gates
+
+`quick-gate`, `check:docs`, `check:dist` and `full-gate` are npm scripts, each run with `node --run <script>` after
+`npm ci`, and each exits 0 when everything it runs holds and non-zero with the failure printed otherwise. The ship
+gate is a sequence of two such runs.
+
+| Gate | Runs | Aim | When |
+| --- | --- | --- | --- |
+| `quick-gate` | eslint, which checks that every name the code and the tests use is defined and that nothing reads or waits on a clock but the one it is given; then the unit tests, `test/**/*.test.mjs` | 15 s | while iterating; on every push, in CI |
+| `check:docs` | the checks on the documents: every command form the README gives is one a command's `--help` gives, and the other way round; every command a document shows being run names a subcommand and flags its command gives; every supervisor recipe that keeps a forwarder running starts it again at least one forwarder lease apart and never gives up, and every systemd unit that runs a forwarder sets no start limit; every JSON example parses, and a grants table in one is a table the board takes; every relative link in a Markdown file names a file or folder that exists | — | on every push, in CI; alone, for a change that touches only documents; inside the full gate |
+| `check:dist` | that `dist/` holds exactly what the source builds to now; `node --run build` rebuilds it | — | on every push, in CI; inside the full gate |
+| `full-gate` | `quick-gate`, `check:docs`, the door tests `test/**/*.integration.mjs` from `bin/`, `check:dist`, then the `local`, `local-receiver`, `nats` and `nats-receiver` door suites again from `dist/` | 90 s at a one-minute load below 16 on 16 cores | once, when an effort's work is done; its last run is on the merge's result |
+| ship | `full-gate`, then the harness suite: real sessions of each installed harness against the built doors, run as an npm script of its own | outside the 90 s | at every ship |
+
+**`full-gate` is hermetic.** It needs no network, no model turns, and nothing installed but Node and `nats-server`.
+The harness suite is never part of it, since each real session costs model turns and minutes.
+
+**A change that touches only documents runs `check:docs` in place of the full gate.** Documents are the Markdown
+files, `LICENSE` and the specs and journals; a change to anything else, the tests and the scripts included, runs
+`full-gate` once its work is done.
+
+**Each timed gate prints its wall time as its last line**, to the hundredth of a second:
+
+```text
+quick gate wall time: <seconds> s
+full gate wall time: <seconds> s
+```
+
+`quick-gate` and `full-gate` run their commands through `scripts/timed.mjs`, which prints the line and exits with the
+command's status. The aims are aims, not pass marks: a gate that runs longer still passes, and its time is reported
+with its largest remaining cost rather than met by trimming coverage.
+
+**A recorded time carries its revision and the one-minute load at its start and at its end.** A time taken on a busy
+machine measures the machine, so a figure without its load is not recorded.
+
+## Integration tests by change
+
+A change runs the tests at the layer it touches, one file at a time while iterating, and the quick gate always:
+
+- A change to a core under `src/` runs its unit tests, through the quick gate.
+- A change to a door runs that door's `*.integration.mjs` file, named for it.
+- A change to an adapter (`src/local/`, `src/nats/`) runs the board port suite on that board and the adapter's door
+  file.
+- A change to a harness row, a hook or a plugin runs that harness's door cases.
+- A change that alters what a flow observes runs that flow, from the table below.
+- A change to a fixture runs every file that imports it.
+
+| Flow | Boards |
+| --- | --- |
+| post and listen | local, NATS |
+| forwarder down and up | local, NATS |
+| forwarder failover | local, NATS |
+| crash recovery | local |
+| server outage | NATS |
+| grants change | local, NATS |
+| a wake per harness | local, NATS |
+| the recorder | local, NATS |
+| onboarding | NATS |
+
+## Fixtures and traps
+
+Each fixture under `test/`, with what it builds and what it costs. "Per case" is a cost paid again by every case that
+uses it; a fixture that holds state across a file or a run says so.
+
+| Fixture | What it builds | Cost |
 | --- | --- | --- |
-| `quick-gate` | eslint, which checks that every name the code and the tests use is defined and that nothing reads or waits on a clock but the one the board is given (`eslint.config.mjs`), then the unit tests, `test/**/*.test.mjs`: pure cores and doors, no board running | on every push, in CI |
-| `check:docs` | the checks on the documents: every command form the README gives is one a command's `--help` gives, and the other way round; every command a document shows being run names a subcommand and flags its command gives; every supervisor recipe that keeps a forwarder running starts it again at least one forwarder lease apart and never gives up, and every systemd unit that runs a forwarder sets no start limit; every JSON example parses, and a grants table in one is a table the board takes; every relative link in a Markdown file names a file or folder that exists | on every push, in CI; alone, for a change that touches only documents |
-| `check:dist` | that `dist/` holds exactly what the source builds to now; `node --run build` rebuilds it | on every push, in CI, and inside `full-gate` |
-| `full-gate` | `quick-gate`, `check:docs`, the integration suites `test/**/*.integration.mjs` against real boards, forwarders and stand-in harness sessions, `check:dist`, and the contract and receiver suites of both boards again against the one-file build | before a change to code is committed |
+| `watchdog.mjs` | `test`, `describe` and the hooks with the case limit; `eventually` and `settles`, the waits bounded by the watchdog | free; a wait that probes through a command run pays that run on every probe |
+| `supervisor.mjs` | a Node process that runs one command and kills it when the test file's lifeline closes | one extra Node start for every process a test starts |
+| `run-board.mjs` | `runBoard`, `runCommand` and `runProcess` run a command to its end under the supervisor; `startSupervised` for a long-lived one; `valueOf` reads the one JSON value a command printed | each command run is two Node starts, the supervisor and the command, plus whatever the command opens; the unit of cost in most door cases |
+| `commands.mjs` | the path of each command, from `bin/`, or with `BOARD_COMMANDS_FROM=dist` from a copy of `dist/` in a temporary folder; the agy plugin's folder | one copy per file, held for the file's run |
+| `scratch.mjs` | temporary folders for one file, removed after its tests | cheap |
+| `clock.mjs` | `virtualClock`, `boundedClock` and `steppedClock`, clocks a case moves; `systemTiming`, the machine's clock with default leases | free |
+| `pass-marker.mjs` | `afterAPass`: a post that answers delivered, proving a whole forwarder pass happened since | one command run per use |
+| `local/board-factory.mjs` | `newLocalBoard`: a local board in a fresh temporary folder, its configuration and grants; `start()` runs a forwarder supervised; `holdDelivery`, `pauseForwarders`, `killForwarders`; a forwarder runs only between `start()` or `allowForwarders()` and `stop()` | per case: a folder, plus a forwarder (two processes) when started |
+| `local/board-files.mjs` | reads and writes in a local board folder: outbox files as a member writes them, refusals and posts read through the record store | in-process SQLite; cheap |
+| `local/outbox-files.mjs` | requests placed in an outbox, many at once by staging and renaming | in-process; the bulk cases write 20,000 files |
+| `local/forwarder-liveness.mjs` | the forwarder records live now on the machine's clock | in-process; cheap |
+| `local/started-forwarders.mjs` | the processes working in a board folder, the forwarders its commands started; ends them all | `/proc` on Linux, one `lsof` run per look elsewhere |
+| `local/fake-board-entry.mjs` | a stand-in `board` entry a forwarder starter runs, logging each run and behaving as the case tells it | per case: a folder; one Node start per run |
+| `local/held-at-release.mjs` | the real `board` entry, wrapped so a forwarder ending idle waits before it removes its lease record until the case lets it go | per case: a folder; command runs as through `run-board.mjs` |
+| `local/wakes.mjs` | the wake-matrix cases (one, two or three unread, by condition) with a stand-in session, each waiting until the member's presence is renewed | per case: a local board, a forwarder, a stand-in session and its receivers; the presence wait is real time |
+| `nats/server.mjs` | `startNatsServer`: operator, system and board accounts, a JWT resolver, JetStream in a temporary folder, `nats-server` on a port the system chooses, then the board's stream and buckets | one `nats-server` process and its provisioning per call |
+| `nats/board-factory.mjs` | `newNatsBoard`: a server, a grants folder, a credential and an in-process keeper per member granted; `start()` runs a forwarder supervised | per board: a server, its provisioning, a credential issue and keeper per member, a forwarder (two processes) when started; the most expensive fixture |
+| `nats/cutting-proxy.mjs` | a TCP proxy that forwards one publish, then withholds replies and cuts the client | in-process; cheap |
+| `nats/latency-proxy.mjs` | a TCP proxy that delays every server byte and counts publishes | in-process; adds its delay to every request by design |
+| `nats/stub-connection.mjs` | a stand-in for a NATS connection's wire, for unit tests that count requests | free |
+| `contract/members.mjs` | the members and grants the contract suites use; `freshBoardForEachTest`, a granted board with a forwarder for each case | per case: a whole board; on NATS, a whole `nats-server` |
+| `contract/sessions.mjs` | stand-in claude, pi and agy sessions, bare `board-receive` processes and a logging `codex`, all supervised | per case: a board and forwarder, and per session a supervisor, a stand-in, a shell and a `board-receive` per hook run; looking for nothing unread costs three seconds of real time |
+| `contract/recorder.mjs` | `recordOnce` and `recordWatching` run `board-recorder`; readers of its view; an in-process OTLP sink | one recorder process per call |
+| `contract/*.mjs` suites | the contract suites, run on each board by the `local`, `nats`, `local-receiver` and `nats-receiver` door files; `wake-records.mjs`, the start of a board port suite, imported by `local-unread.integration.mjs`, `nats-wakes.integration.mjs`, `local-wake-records.test.mjs`, `nats-wake-records.test.mjs` and `board-folder.test.mjs` | as the board fixtures they build |
+| `harness/` | stand-in claude, pi and agy sessions that run the real hook commands and record each event; `codex`, which logs its arguments; `clock-ahead.mjs`, which moves a receiver's clock ahead | each hook run is a shell and a `board-receive` Node start; agy runs its plugin's hooks |
+| `receiver/memory-board.mjs` | an in-memory board for the receiver's unit tests | free |
 
-**A change that touches only documents runs `check:docs` in place of the full gate.** Documents are the Markdown files,
-`LICENSE` and the specs and journals; a change to anything else, the tests and the scripts included, runs `full-gate`.
+Traps:
 
-The integration suites start their own boards and forwarders in temporary folders and remove them; they need no
-network. The local board's suites need nothing installed but Node; the NATS board's suites also need `nats-server` on
-the path, and each starts its own server, with JetStream in a temporary folder, on a port the system chooses, and
-stops it. A case whose claim one board cannot make, such as a member refused when it posts as another where the
-local suite's members all run as one user, is skipped with its reason on that board.
-
-A case asserts outcomes, never durations: it waits for an event, a pass marker or an answer, and no case reads a clock
-to learn how long something took. The code under test reads and waits only on the clock it is given, so a case that
-needs time to pass moves a virtual clock, and no test reads the machine's clock or sleeps a fixed time.
-
-No case carries a time limit of its own. Every wait ends at one watchdog, five minutes by default, failing with what it
-waited for; every case and hook ends at four times that, however its file is run. A loaded machine raises the
-watchdog with `BOARD_TEST_WATCHDOG_MS`. Every process a test starts runs under a supervisor that ends it with the
-test's file, even when that file is killed from outside.
-
-Setting `BOARD_COMMANDS_FROM=dist` runs any suite against the one-file build instead of `bin/`, copied into a
-temporary folder with nothing beside it, which is how `full-gate` shows the vendored files keep the same contract
-with nothing installed.
+- A new worktree needs `npm ci` before any gate runs.
+- `nats-server` must be on the path for the NATS doors and flows; each file starts its own servers, with JetStream in a
+  temporary folder, on ports the system chooses, and stops them. The integration tests need no network.
+- A case whose claim one board cannot make, such as a member refused when it posts as another where the local suite's
+  members all run as one user, is skipped with its reason on that board.
+- Never run two full gates at once on one machine: each measures the other's load.
+- Never break a file for a test's one-time break pass while a gate runs.
