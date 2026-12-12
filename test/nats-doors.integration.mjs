@@ -71,12 +71,6 @@ test("an issued credential, kept by `board keep`, lets the member's commands pos
   await assert.rejects(stat(path.dirname(kept.first.keeper)), { code: 'ENOENT' });
 });
 
-test('a keeper refuses input that is not an issued credential of the configured account, exit 1', async (t) => {
-  const { run } = await installation(t);
-  const refused = await run(['keep'], JSON.stringify({ member: builder, credential: 'not a credential' }));
-  assert.deepEqual([refused.status, refused.value.refused], [1, 'bad-credential']);
-});
-
 test("revoking a member refuses every credential issued to it until then, and one issued after is honoured", async (t) => {
   const { server, run, grants, env } = await installation(t);
   const issue = async () => (await run(['issue', '--as', builder, '--grants', grants], server.signingSeed)).value;

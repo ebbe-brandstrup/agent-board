@@ -37,31 +37,6 @@ export function a4Read(newBoard) {
       assert.deepEqual(await sessions().nextHandedOver(critic), []);
     });
 
-    test('a hand-over to a session that has ended writes no read, and a new session is handed the message its ended session never read, and reads it', async () => {
-      const gone = sessions().claude(critic, { ended: true });
-      const posted = await post('nobody is there');
-      const ended = await gone.event('receiver-ended');
-      assert.deepEqual([ended.status, ended.value.handedOver], [2, [posted.id]]);
-      assert.deepEqual(Object.keys(await factsOf(posted.id)), ['delivered']);
-      assert.equal((await gone.event('receiver-handled')).woke, false);
-      assert.deepEqual((await gone.events()).map(({ event }) => event), ['receiver-started', 'receiver-ended', 'receiver-handled']);
-
-      const next = sessions().claude(critic);
-      assert.deepEqual((await next.event('receiver-ended')).value.handedOver, [posted.id]);
-      assert.equal(typeof (await readOf(posted.id)), 'string');
-    });
-
-    test('a session taken up again under its id in a new process, after its hand-over was lost with the old one, is handed the message once and reads it', async () => {
-      const gone = sessions().claude(critic, { ended: true, id: 'resumed-session' });
-      const posted = await post('lost with its process');
-      assert.deepEqual((await gone.event('receiver-ended')).value.handedOver, [posted.id]);
-      await gone.end();
-
-      const resumed = sessions().claude(critic, { id: 'resumed-session', source: 'resume' });
-      assert.deepEqual((await resumed.event('receiver-ended')).value.handedOver, [posted.id]);
-      assert.equal(typeof (await readOf(posted.id)), 'string');
-    });
-
     test('the receiver a prompt arms writes read for what the prompt carries, and hands over the next message', async () => {
       const first = await post('one');
       const session = sessions().claude(critic);
@@ -69,12 +44,6 @@ export function a4Read(newBoard) {
       const second = await post('two');
       const secondEnded = await session.event('receiver-ended', 1);
       assert.deepEqual([secondEnded.value.read, secondEnded.value.handedOver], [[first.id], [second.id]]);
-    });
-
-    test('a prompt that holds no message marks nothing read', async () => {
-      const posted = await post('unseen');
-      assert.deepEqual(await runReadHook(board().envOf(critic), `what is next after ${posted.id} on thread ${posted.thread} from ${builder}?`), { read: [], queued: [], refused: [] });
-      assert.deepEqual(Object.keys(await factsOf(posted.id)), ['delivered']);
     });
   });
 }

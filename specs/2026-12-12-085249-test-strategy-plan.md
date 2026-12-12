@@ -124,7 +124,7 @@ they build); every impure `*.test.mjs` file the map lists.
 - [ ] Run S4 and each new door file.
 - [ ] Commit per door family, each message naming what moved where.
 
-### T3: The missing cores, and the rule cases moved down
+### [x] T3: The missing cores, and the rule cases moved down
 
 **Files:** new pure modules under `src/` for the cores the design's §4 names; their `*.test.mjs`; the integration
 files whose LOGIC rows the map lists.

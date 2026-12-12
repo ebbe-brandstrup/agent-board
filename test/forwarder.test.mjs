@@ -80,7 +80,8 @@ test("any attempt at a read is settled once the record holds the message's read,
 });
 
 test('a post to a member its grants do not let it address is refused as not-granted', () => {
-  assert.equal(refusedWith(decide(recordOf([]), postEntry(lead, P2, postText(critic, 'x')))), 'not-granted');
+  const decided = decide(recordOf([]), postEntry(lead, P2, postText(critic, 'x')));
+  assert.deepEqual([refusedWith(decided), decided.refusal.message], ['not-granted', 'run/lead may not post to run/critic']);
 });
 
 test('a post from a member the tables do not define is refused as not-granted', () => {

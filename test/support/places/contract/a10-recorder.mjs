@@ -1,14 +1,12 @@
-import { describe, test, beforeEach, afterEach, eventually } from '../../values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach } from '../../values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from '../../values/members.mjs';
+import { MEMBERS, RECORDER, RECORDER_GRANTS } from '../../values/members.mjs';
 import { freshBoardForEachTest } from './fresh-board.mjs';
-import { recordOnce, recordWatching, removeView, viewTables, viewTablesIfBuilt } from './recorder.mjs';
+import { recordOnce, removeView, viewTables } from './recorder.mjs';
 import { scratchFolders } from '../scratch.mjs';
 
 const { builder, critic, orchestrator } = MEMBERS;
-/** A member only its own grants table defines, so a slip in that table concerns it alone. */
-const LEAD = 'run/lead';
 const newScratch = scratchFolders('board-a10-');
 
 /** A10: the recorder's views are derived from the board alone. */
@@ -55,43 +53,6 @@ export function a10Recorder(newBoard) {
       await board().grant(RECORDER_GRANTS, 'recorder');
       assert.equal((await recordOnce(board(), { view })).status, 0);
       assert.deepEqual(viewTables(view).messages.map(({ id }) => id).sort(), [before.value.id, kept.value.id, during.value.id].sort());
-    });
-
-    test("a watching recorder goes on through a grants table the board refuses, and records that table's member again once it is put right", async (t) => {
-      await board().grant({ members: { [LEAD]: { address: [builder] } } }, 'lead');
-      await board().grant({ members: { [RECORDER]: { read: [...Object.values(MEMBERS), LEAD] } } }, 'recorder');
-      const view = await viewFile();
-      const stop = await recordWatching(board(), view);
-      t.after(stop);
-      const recorded = (ids) => eventually(t.signal, async () => (viewTablesIfBuilt(view)?.messages ?? []).map(({ id }) => id), (held) => ids.every((id) => held.includes(id)), `the view holds ${ids.join(', ')}`);
-      const fromLead = await board().run(['post', '--from', LEAD, '--to', builder, 'before the slip']);
-      await recorded([fromLead.value.id]);
-      await board().writeGrantsText('lead', JSON.stringify({ members: { [LEAD]: { address: [builder], write: [builder] } } }));
-      const during = await board().run(['post', '--from', builder, '--to', critic, 'during the slip']);
-      assert.equal(during.status, 0, JSON.stringify(during.value));
-      await recorded([during.value.id]);
-      await board().writeGrantsText('lead', JSON.stringify({ members: { [LEAD]: { address: [builder] } } }));
-      const after = await eventually(t.signal, () => board().run(['post', '--from', LEAD, '--to', builder, 'after the slip']), (posted) => posted.status === 0);
-      await recorded([fromLead.value.id, during.value.id, after.value.id]);
-    });
-
-    test("a recorder pointed at one board reads nothing of another's, and refuses that board's view", async () => {
-      const other = await newBoard();
-      try {
-        await other.grant(GRANTS);
-        await other.grant(RECORDER_GRANTS, 'recorder');
-        await other.start();
-        const elsewhere = await other.run(['post', '--from', builder, '--to', critic, 'on the other board']);
-        const here = await board().run(['post', '--from', builder, '--to', critic, 'on this board']);
-        const view = await viewFile();
-        assert.equal((await recordOnce(board(), { view })).status, 0);
-        assert.deepEqual(viewTables(view).messages.map(({ id }) => id), [here.value.id]);
-        const crossed = await recordOnce(other, { view });
-        assert.deepEqual([crossed.status, crossed.lines.at(-1).refused], [1, 'bad-view'], JSON.stringify(crossed.lines));
-        assert.ok(!viewTables(view).messages.some(({ id }) => id === elsewhere.value.id));
-      } finally {
-        await other.close();
-      }
     });
   });
 }

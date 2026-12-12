@@ -184,7 +184,6 @@ fixture that holds state across a file or a run says so.
 | `local/forwarder-liveness.mjs` | the forwarder records live now on the machine's clock | in-process; cheap |
 | `local/started-forwarders.mjs` | the processes working in a board folder, the forwarders its commands started; ends them all | `/proc` on Linux, one `lsof` run per look elsewhere |
 | `local/held-at-release.mjs` | the real `board` entry, wrapped so a forwarder ending idle waits before it removes its lease record until the case lets it go | per case: a folder; command runs as through `run-board.mjs` |
-| `local/wakes.mjs` | the wake-matrix cases (one, two or three unread, by condition) with a stand-in session, each waiting until the member's presence is renewed | per case: a local board, a forwarder, a stand-in session and its receivers; the presence wait is real time |
 | `nats/server.mjs` | `startNatsServer`: operator, system and board accounts, a JWT resolver, JetStream in a temporary folder, `nats-server` on a port the system chooses, then the board's stream and buckets | one `nats-server` process and its provisioning per call |
 | `nats/board-factory.mjs` | `newNatsBoard`: a server, a grants folder, a credential and an in-process keeper per member granted; `start()` runs a forwarder supervised | per board: a server, its provisioning, a credential issue and keeper per member, a forwarder (two processes) when started; the most expensive fixture |
 | `nats/cutting-proxy.mjs` | a TCP proxy that forwards one publish, then withholds replies and cuts the client | in-process; cheap |

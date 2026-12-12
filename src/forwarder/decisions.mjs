@@ -1,3 +1,4 @@
+import { refuseUnlessMayAddress } from '../addressing.mjs';
 import { mayPost, mayShow, refuseUnlessDefined } from '../grants.mjs';
 import { newFact, newPost } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
@@ -286,7 +287,7 @@ export function kindAsking(asks) {
 }
 
 function checkPost({ record, grants, owner, id, request }) {
-  if (!mayPost(grants, owner, request.to)) throw new BoardRefusal('not-granted', `${owner} may not post to ${request.to}`);
+  refuseUnlessMayAddress(owner, request.to, mayPost(grants, owner, request.to));
   const recorded = record.post(id);
   if (recorded !== undefined && !samePost(recorded, { from: owner, request })) throw idReused(id);
 }

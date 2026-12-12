@@ -3475,6 +3475,11 @@ async function makeOneFolder(folder, mode) {
   await chmod(folder, mode);
 }
 
+// src/addressing.mjs
+function refuseUnlessMayAddress(from, to, mayAddress) {
+  if (!mayAddress) throw new BoardRefusal("not-granted", `${from} may not post to ${to}`);
+}
+
 // src/forwarder/requests.mjs
 var REQUESTS = {
   post: { to: "text", text: "string", replyTo: "text?" },
@@ -3647,7 +3652,7 @@ function kindAsking(asks) {
   return Object.values(KINDS2).find((kind) => kind.asks === asks);
 }
 function checkPost({ record, grants, owner, id, request }) {
-  if (!mayPost(grants, owner, request.to)) throw new BoardRefusal("not-granted", `${owner} may not post to ${request.to}`);
+  refuseUnlessMayAddress(owner, request.to, mayPost(grants, owner, request.to));
   const recorded = record.post(id);
   if (recorded !== void 0 && !samePost(recorded, { from: owner, request })) throw idReused(id);
 }
@@ -16922,8 +16927,9 @@ async function post2(client, connection, { from, to, text: text2, replyTo, id },
 }
 function refuseUnlessAddressable(client, address) {
   const from = requireMemberId(address.from);
-  const filter = SUBJECTS.postsFrom(from, requireMemberId(address.to).segments.length);
-  if (!readableFilters(client.permissions, from).includes(filter)) throw new BoardRefusal("not-granted", `${address.from} may not post to ${address.to}`);
+  const to = requireMemberId(address.to);
+  const filter = SUBJECTS.postsFrom(from, to.segments.length);
+  refuseUnlessMayAddress(from, to, readableFilters(client.permissions, from).includes(filter));
 }
 function requestsOf3(connection, clock, { held, posted }) {
   const step = (work) => async (...args) => {

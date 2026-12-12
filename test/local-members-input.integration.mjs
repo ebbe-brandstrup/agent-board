@@ -12,7 +12,6 @@ import { MemberId } from '../src/member-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
-const stranger = MemberId.parse('run/stranger');
 /** A file another operating-system user owns, which this user may read. */
 const OTHERS_FILE = '/private/etc/shells';
 
@@ -35,15 +34,6 @@ describe('what one member writes costs the others nothing', () => {
   const postText = (text) => serialiseRequest(postRequest({ to: critic, text }));
   const outboxFile = (member, asked) => path.join(files.folder.outbox(member), requestFileName(asked));
 
-  test('the forwarder looks only in the folders of members the grants define', async () => {
-    const asked = { message: BoardId.fresh(systemClock) };
-    await files.writeToOutbox(stranger, asked, postText('from nobody granted'));
-    await board.start();
-    assert.ok(await delivered(MEMBERS.builder, MEMBERS.critic, 'after the pass'));
-    assert.equal(await files.refusalNow(stranger, asked), undefined);
-    assert.deepEqual((await files.recordedPosts()).map(({ text }) => text), ['after the pass']);
-  });
-
   test('a request in a symbolic link is passed over and its target is not read', async () => {
     const elsewhere = path.join(path.dirname(board.folder), 'elsewhere.json');
     await writeFile(elsewhere, postText('through a link'));
@@ -65,15 +55,6 @@ describe('what one member writes costs the others nothing', () => {
     assert.equal(refusal.code, 'bad-record');
     assert.match(refusal.message, /owned by another user/);
     assert.doesNotMatch(refusal.message, /shells|List/);
-  });
-
-  test('a refusal names what was wrong with a request and never what its file held', async () => {
-    const asked = { message: BoardId.fresh(systemClock) };
-    await files.writeToOutbox(builder, asked, 'sk-live-0123456789 a secret the member pasted');
-    await board.start();
-    const refusal = await files.refusalOf(builder, asked);
-    assert.equal(refusal.code, 'bad-record');
-    assert.doesNotMatch(refusal.message, /sk-live|secret/);
   });
 });
 

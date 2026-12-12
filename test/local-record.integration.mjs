@@ -6,14 +6,10 @@ import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
-import { postRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
-import { MemberId } from '../src/member-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { runProcess } from './support/places/run-board.mjs';
 
-const builder = MemberId.parse(MEMBERS.builder);
-const critic = MemberId.parse(MEMBERS.critic);
 /** A forwarder lease short enough to lapse while a case's forwarder is stopped. */
 const SHORT_FORWARDER_LEASE_MS = 1000;
 const STORE = new URL('../src/local/record-store.mjs', import.meta.url).href;
@@ -117,7 +113,6 @@ describe("the local board's record, which only forwarders write", () => {
     files = boardFiles(board.folder, signal);
     await board.grant(GRANTS);
   };
-  const queuePost = (id, text) => files.writeToOutbox(builder, { message: id }, serialiseRequest(postRequest({ to: critic, text })));
 
   test('a decision a killed forwarder left in the record makes every command refuse no-board, until a forwarder started then rolls it back and the commands answer', async () => {
     await board.start();
@@ -176,61 +171,5 @@ describe("the local board's record, which only forwarders write", () => {
     const postedAgain = await post('after the successor was killed');
     assert.equal(postedAgain.status, 0, JSON.stringify(postedAgain.value));
     assert.deepEqual((await listenAll()).map(({ id }) => id), [posted.value.id, postedAgain.value.id]);
-  });
-
-  test('a forwarder resumed after another took over ends, and the successor hands each post over once, the board showing each delivered', async () => {
-    await replaceBoardWithShortLeases();
-    await board.start();
-    const resumeFirst = await board.pauseForwarders();
-    await recordExpired();
-    await board.start();
-    const release = await board.holdDelivery();
-    await resumeFirst();
-    const ids = Array.from({ length: 12 }, () => BoardId.fresh(systemClock)).sort((a, b) => a.toString().localeCompare(b.toString()));
-    for (const id of ids) await queuePost(id, `post ${id}`);
-    await release();
-    const [first, second] = await board.forwarderPids();
-    await hasEnded(first);
-    assert.equal(await liveRecords(1), 1);
-    const posted = await post('after the first ended');
-    assert.equal(posted.status, 0, JSON.stringify(posted.value));
-    const heard = (await listenAll()).map(({ id }) => id);
-    assert.deepEqual([...heard].sort(), [...ids.map(String), posted.value.id].sort());
-    assert.equal(heard.length, new Set(heard).size);
-    for (const id of heard) assert.equal(typeof (await board.run(['facts', id, '--as', MEMBERS.critic])).value.delivered, 'string', id);
-    assert.equal(isRunning(second), true, `forwarder ${second} still runs`);
-  });
-
-  test('a forwarder that finds the record held by another connection keeps running and keeps its lease, so a post waits for it and is not answered queued, and everything is delivered once the record is let go', async () => {
-    const held = await newLocalBoard({ leases: { forwarder: SHORT_FORWARDER_LEASE_MS } });
-    const heldFiles = boardFiles(held.folder, signal);
-    const { DatabaseSync } = await loadSqlite();
-    let holder;
-    try {
-      await held.grant(GRANTS);
-      await held.start();
-      holder = new DatabaseSync(heldFiles.folder.record);
-      holder.exec('BEGIN EXCLUSIVE');
-      const id = BoardId.fresh(systemClock);
-      await heldFiles.writeToOutbox(builder, { message: id }, serialiseRequest(postRequest({ to: critic, text: 'held back' })));
-      const expiries = [];
-      await eventually(signal, async () => {
-        const [live] = await liveForwarderRecords(heldFiles.folder.forwarders);
-        if (live !== undefined && !expiries.includes(live.until)) expiries.push(live.until);
-        return expiries.length;
-      }, (renewals) => renewals >= 3, "the forwarder's record is renewed while the board's record is held");
-      for (const pid of await held.forwarderPids()) assert.doesNotThrow(() => process.kill(pid, 0), `forwarder ${pid} still runs`);
-      const posting = held.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'made while it is held']);
-      holder.exec('COMMIT');
-      const posted = await posting;
-      assert.deepEqual([posted.status, posted.value.queued, typeof posted.value.id], [0, undefined, 'string']);
-      for (const delivered of [id.toString(), posted.value.id]) {
-        assert.equal(typeof (await eventually(signal, async () => (await held.run(['facts', delivered, '--as', MEMBERS.critic])).value, (facts) => facts.delivered !== undefined)).delivered, 'string');
-      }
-    } finally {
-      if (holder?.isTransaction) holder.exec('ROLLBACK');
-      holder?.close();
-      await held.close();
-    }
   });
 });

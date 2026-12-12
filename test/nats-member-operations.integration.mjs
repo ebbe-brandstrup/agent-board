@@ -99,6 +99,14 @@ describe("the NATS board's operations under each member's issued credential", ()
     );
   });
 
+  test('a post by a member that may address no one is refused as not-granted with the board’s own reason', async (t) => {
+    const recorders = await portOf(t, recorder);
+    await assert.rejects(
+      recorders.post({ from: recorder, to: critic, text: 'hello?' }),
+      (error) => error instanceof BoardRefusal && error.code === 'not-granted' && error.message === `${recorder} may not post to ${critic}`,
+    );
+  });
+
   const listenerOf = (member) => asAdmin((jsm) => jsm.consumers.info(STREAM, SUBJECTS.listener(member)));
 
   async function asAdmin(work) {

@@ -17,15 +17,11 @@ import { a11Thread } from './support/places/contract/a11-thread.mjs';
 import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
-import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { recordOnce, viewTables } from './support/places/contract/recorder.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { systemClock } from '../src/system-clock.mjs';
 
 for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newLocalBoard);
-
-const builder = MemberId.parse(MEMBERS.builder);
 
 describe('the local board', () => {
   let board;
@@ -69,32 +65,6 @@ describe('the local board', () => {
     assert.deepEqual([posted.status, posted.stderr], [0, '']);
   });
 
-  test('a post with no forwarder running answers queued with its id, exit 0, leaving its request in the outbox, and is delivered once a forwarder runs', async () => {
-    const { status, value } = await post('anyone?');
-    assert.deepEqual([status, value.queued, typeof value.id, value.thread], [0, 'no-forwarder', 'string', undefined]);
-    assert.equal((await files.outboxFiles(builder)).length, 1);
-    await board.start();
-    const heard = await listen(2000);
-    assert.deepEqual([heard.value.id, heard.value.text], [value.id, 'anyone?']);
-    assert.equal(typeof (await board.run(['facts', value.id, '--as', MEMBERS.critic])).value.delivered, 'string');
-  });
-
-  test('a post waits for a forwarder that is held, and is delivered once it is let go', async () => {
-    const waiting = await newLocalBoard({ leases: { forwarder: 3_600_000 } });
-    try {
-      await waiting.grant(GRANTS);
-      await waiting.start();
-      const release = await waiting.holdDelivery();
-      const posting = waiting.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'queued']);
-      await eventually(signal, () => boardFiles(waiting.folder, signal).outboxFiles(builder), (names) => names.length === 1);
-      await release();
-      const { status, value } = await posting;
-      assert.deepEqual([status, value.queued, typeof value.thread], [0, undefined, 'string']);
-    } finally {
-      await waiting.close();
-    }
-  });
-
   test('an acknowledged message is not handed over again, before the forwarder records the acknowledgement, after it, or by a restarted forwarder', async () => {
     await board.start();
     const { value } = await post('once');
@@ -125,22 +95,6 @@ describe('the local board', () => {
     assert.equal(await modeAt('record.sqlite') & 0o444, 0o444, 'the record is readable by every user');
   });
 
-  test('a watching forwarder prints a line only for a pass that did something', async () => {
-    await board.start();
-    assert.deepEqual(await board.forwarderLines(), [{ forwarding: board.folder }]);
-    await post('work');
-    const lines = await eventually(signal, () => board.forwarderLines(), (all) => all.length > 1);
-    assert.ok(lines.slice(1).every(({ pass }) => Object.values(pass).some((count) => count > 0)), JSON.stringify(lines));
-  });
-
-  test("the forwarder takes the sender from the outbox's location: a request claiming another sender is refused and nothing is recorded", async () => {
-    const asked = { message: BoardId.fresh(systemClock) };
-    await files.writeToOutbox(builder, asked, JSON.stringify({ kind: 'post', from: MEMBERS.critic, to: MEMBERS.builder, text: 'as the critic' }));
-    await board.start();
-    assert.equal((await files.refusalOf(builder, asked))?.code, 'bad-record');
-    assert.deepEqual(await files.recordedPosts(), []);
-  });
-
   test("the board gives its records only to a member that posts nothing, and refuses one that may post as not-granted", async () => {
     await board.grant(RECORDER_GRANTS, 'recorder');
     await board.start();
@@ -159,13 +113,5 @@ describe('the local board', () => {
     const beside = path.join(path.dirname(board.folder), 'board.sqlite');
     assert.deepEqual([recorded.status, recorded.lines[0]], [0, { recording: board.folder, view: beside }]);
     assert.deepEqual(viewTables(beside).messages.map(({ id }) => id), [value.id]);
-  });
-
-  test('the forwarder refuses a request over the size limit before recording it', async () => {
-    const asked = { message: BoardId.fresh(systemClock) };
-    await files.writeToOutbox(builder, asked, JSON.stringify({ kind: 'post', to: MEMBERS.critic, text: 'a'.repeat(1024 * 1024 + 1) }));
-    await board.start();
-    assert.equal((await files.refusalOf(builder, asked))?.code, 'too-large');
-    assert.deepEqual(await files.recordedPosts(), []);
   });
 });

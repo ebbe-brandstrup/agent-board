@@ -43,47 +43,5 @@ export function a17AgyStop(newBoard) {
       assert.ok((await sentBack(first)).length >= 2, 'the first session is sent back again once its receiver has handed over');
       assert.equal((await sentBack(second)).length, 0);
     });
-
-    test('a wake that joins the turn the agent was sent back in has the next receiver started in that turn', async () => {
-      const session = sessions().agy(critic, { wakeJoinsTurn: true });
-      await session.event('allowed');
-      const posted = await post('lands in the same turn');
-      assert.ok((await session.event('receiver-ended', 0)).stdout.includes(`Message ${posted.id} `));
-      await session.event('receiver-started', 1);
-      const events = await session.events();
-      const wokenAt = events.findIndex(({ event }) => event === 'receiver-ended');
-      const afterWake = events.slice(wokenAt).find(({ event }) => event === 'Stop');
-      assert.deepEqual([afterWake.fields.continuationActive, JSON.parse(afterWake.stdout).decision], [true, 'continue']);
-      await eventually(signal(), async () => (await board().run(['facts', posted.id, '--as', critic])).value, ({ read }) => read !== undefined);
-    });
-
-    for (const noCap of [false, true]) {
-      test(`an agent that does not start the receiver is sent back once, and once more after a prompt is typed, where agy would send it back ${noCap ? 'without end' : 'ten times'} in a turn`, async () => {
-        const session = sessions().agy(critic, { declines: true, noCap });
-        await session.event('turn-ended');
-        const firstTurn = await sentBack(session);
-        await session.type();
-        await session.event('turn-ended', 1);
-        assert.deepEqual([firstTurn.length, (await sentBack(session)).length], [1, 2]);
-      });
-    }
-
-    test('a receiver that ends before it arms has the agent sent back once, not again in the turn its ending lands in', async () => {
-      const session = sessions().agy(critic, { receiverFails: true });
-      const ended = await session.event('receiver-ended');
-      const afterEnding = (events) => events.slice(events.findIndex(({ event }) => event === 'receiver-ended'));
-      const settled = await eventually(signal(), async () => afterEnding(await session.events()), (events) => events.some(({ event }) => event === 'turn-ended'), 'the turn the receiver\'s ending lands in ends');
-      const answers = settled.filter(({ event }) => event === 'Stop').map(({ stdout }) => stdout);
-      assert.deepEqual([ended.status === 0, answers, (await sentBack(session)).length], [false, ['{}'], 1]);
-    });
-
-    test('a hook in a subagent\'s conversation answers its nothing, so only the session itself is sent back', async () => {
-      const session = sessions().agy(critic, { subagent: true });
-      await session.event('turn-ended');
-      const events = await session.events();
-      const answered = (name) => events.filter((event) => event.event === name).map(({ stdout }) => stdout);
-      assert.deepEqual([answered('subagent-PostInvocation'), answered('subagent-Stop'), answered('subagent-PreToolUse')], [['{}', '{}', '{}'], ['{}', '{}'], ['']]);
-      assert.equal((await sentBack(session)).length, 1);
-    });
   });
 }

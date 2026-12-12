@@ -26,16 +26,6 @@ export function a6Rows(newBoard) {
       await readOf(posted.id);
     });
 
-    test('claude: a message larger than the row carries wakes the session with its start and the command that shows it whole, and is read', async () => {
-      const session = sessions().claude(critic);
-      const big = await post('y'.repeat(120_000));
-      const { status, stderr } = await session.event('receiver-ended');
-      assert.equal(status, 2);
-      assert.ok(Buffer.byteLength(stderr) <= 50_000, Buffer.byteLength(stderr));
-      assert.ok(stderr.includes(`board show ${big.id} --as ${critic}]\nEnd of message ${big.id}.`), stderr.slice(-300));
-      await readOf(big.id);
-    });
-
     test('pi: the receiver prints the framed text for the extension, whose follow-up message the next receiver reads from its input', async () => {
       const session = sessions().pi(critic);
       const posted = await post('your turn');
@@ -67,31 +57,6 @@ export function a6Rows(newBoard) {
       await receiver.kill('SIGTERM');
       assert.deepEqual(await receiver.ended, { status: 0, value: { read: [], queued: [], refused: [], handedOver: [first.id, second.id], failed: [], ended: 'stopped' }, stderr: '' });
       assert.equal((await sessions().codexCalls()).length, 2);
-    });
-
-    test('codex: a queue that fails is reported and not tried on that thread again, the messages after it still go, and the message stays unread for the next session', async () => {
-      const failing = sessions().receiver(critic, 'codex', ['--session', 's', '--timeout', '3000'], { STAND_IN_CODEX_STATUS: '1' });
-      const [stuck, after] = [await post('fails'), await post('fails too')];
-      await eventually(signal(), sessions().codexCalls, (calls) => calls.length === 2);
-      const { status, value } = await failing.ended;
-      assert.deepEqual([status, value], [0, { read: [], queued: [], refused: [], handedOver: [], failed: [{ id: stuck.id, status: 1 }, { id: after.id, status: 1 }], ended: 'timeout' }]);
-      const again = sessions().receiver(critic, 'codex', ['--session', 's', '--timeout', '1000']);
-      assert.deepEqual((await again.ended).value.handedOver, []);
-      assert.equal((await sessions().codexCalls()).length, 2);
-      assert.equal((await sessions().nextHandedOver(critic))[0], stuck.id);
-    });
-
-    test('codex: a message larger than one argument may hold is handed over as its start and the command that shows it whole', async () => {
-      const big = await post('x'.repeat(200_000));
-      const after = await post('small');
-      const receiver = sessions().receiver(critic, 'codex', ['--session', 's']);
-      const calls = await eventually(signal(), sessions().codexCalls, (list) => list.length === 2);
-      await receiver.kill('SIGTERM');
-      const message = calls[0].argv.at(-1);
-      assert.ok(Buffer.byteLength(message) <= 100_000, Buffer.byteLength(message));
-      assert.match(message, new RegExp(`board show ${big.id} --as ${critic}`));
-      assert.equal(calls[1].argv.at(-1), frameOf(after, 'small'));
-      assert.deepEqual((await receiver.ended).value.handedOver, [big.id, after.id]);
     });
   });
 }

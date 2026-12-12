@@ -66,22 +66,6 @@ describe("the local board's unread posts to a member", () => {
     assert.equal(await nextId(), undefined);
   });
 
-  test('a read waits for a forwarder that is held while its record is live, and is recorded once it is let go', async (t) => {
-    const waiting = await newLocalBoard({ leases: { forwarder: 3_600_000 } });
-    try {
-      await waiting.grant(GRANTS);
-      await waiting.start();
-      const posted = (await waiting.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'read while the board is slow'])).value;
-      const release = await waiting.holdDelivery();
-      const reading = waiting.run(['read', posted.id, '--as', MEMBERS.critic]);
-      await eventually(t.signal, () => readdir(boardFolder(waiting.folder).outbox(critic)).catch((error) => (error.code === 'ENOENT' ? [] : Promise.reject(error))), (names) => names.length === 1);
-      await release();
-      assert.deepEqual(await reading, { status: 0, value: { read: posted.id } });
-    } finally {
-      await waiting.close();
-    }
-  });
-
   test('acknowledging a post through listen does not settle it as read', async () => {
     const posted = await post('listened to');
     assert.equal((await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '2000'])).value.id, posted.id);

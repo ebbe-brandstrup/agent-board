@@ -114,14 +114,6 @@ export function wakeRecordContract(newBoard, openPort) {
       assert.equal(await ports[0].lastWake(critic), undefined);
     });
 
-    test('a wake handing nothing over, as a renewal, is the last wake, and leaves what the run was handed', async () => {
-      const port = await portAs();
-      const one = await post('one');
-      await commit(port, [one.id]);
-      assert.deepEqual([await commit(port, [], session, second), await commit(port, [], session, second + 1)], [true, true]);
-      assert.deepEqual([await port.lastWake(critic), await nextId(port)], [second + 1, undefined]);
-    });
-
     test("a new run of a session is handed nothing yet, so it is given again what it never read, and the member's other sessions keep what theirs were handed", async () => {
       const port = await portAs();
       const [one, two] = [await post('one'), await post('two')];

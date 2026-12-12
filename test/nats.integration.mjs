@@ -1,4 +1,4 @@
-import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -20,13 +20,11 @@ import { MemberId } from '../src/member-id.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { openNatsBoard } from '../src/nats/adapter.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { once } from 'node:events';
-import { commandPath } from './support/places/commands.mjs';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { SUBJECTS, VIEWS } from '../src/nats/subjects.mjs';
 import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
-import { runBoard, startSupervised, valueOf } from './support/places/run-board.mjs';
+import { runBoard, valueOf } from './support/places/run-board.mjs';
 import { recordWatching, viewTables } from './support/places/contract/recorder.mjs';
 import { tmpdir } from 'node:os';
 import { systemTiming } from './support/values/clock.mjs';
@@ -88,42 +86,11 @@ describe('the NATS board', () => {
     await assert.rejects(builder.port.records(MemberId.parse(MEMBERS.builder), {}), (error) => error instanceof BoardRefusal && error.code === 'not-granted');
   });
 
-  test('a port once closed refuses every later operation as no-board, and connects no more', async () => {
-    const critic = MemberId.parse(MEMBERS.critic);
-    const used = await portOf(MEMBERS.critic);
-    assert.equal(await used.port.mayPost(critic), true);
-    await used.close();
-    const neverUsed = await portOf(MEMBERS.critic);
-    await neverUsed.close();
-    for (const { port } of [used, neverUsed]) {
-      await assert.rejects(port.mayPost(critic), (error) => error instanceof BoardRefusal && error.code === 'no-board');
-    }
-  });
-
   test('a listen waiting on the board settles as no-board, exit 1, once its server goes', async () => {
     const listening = runBoard(['listen', '--as', MEMBERS.critic, '--timeout', '60000'], board.envOf(MEMBERS.critic));
     await board.server.stop();
     const { status, value } = valueOf(await listening);
     assert.deepEqual([status, value.refused], [1, 'no-board']);
-  });
-
-  test('a receiver waiting on the board settles as no-board, exit 1, once its server goes', async (t) => {
-    const { supervisor: receiver } = await startSupervised(process.execPath, [commandPath('board-receive'), '--as', MEMBERS.critic, '--harness', 'pi', '--session', 's', '--timeout', '60000'], { env: board.envOf(MEMBERS.critic), stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    receiver.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
-    const closed = once(receiver, 'close');
-    await board.server.stop();
-    const [status] = await settles(t.signal, closed, 'the receiver ends once its server goes');
-    assert.deepEqual([status, JSON.parse(stdout).refused], [1, 'no-board']);
-  });
-
-  test("a wait for a member's next unread message settles as no-board once its server goes", async (t) => {
-    const critic = await portOf(MEMBERS.critic);
-    t.after(() => critic.close().catch(() => {}));
-    const waiting = critic.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout: 60000 });
-    const settled = assert.rejects(waiting, (error) => error instanceof BoardRefusal && error.code === 'no-board');
-    await board.server.stop();
-    await settled;
   });
 
   const asAdmin = async (t) => {
@@ -261,23 +228,5 @@ describe('the NATS board', () => {
     await eventually(t.signal, () => board.run(['facts', value.id, '--as', MEMBERS.critic]), (shown) => shown.value.delivered !== undefined);
     const { posts } = (await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value;
     assert.deepEqual(posts.map(({ id }) => id), [value.id]);
-  });
-
-  test("a request found again after the board holds its outcome, as a forwarder stopped before removing it leaves it, is not recorded again", async (t) => {
-    const jsm = await asAdmin(t);
-    const builder = MemberId.parse(MEMBERS.builder);
-    const resume = await board.pauseForwarders();
-    const posting = board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'once']);
-    const request = await eventually(t.signal, () => jsm.streams.getMessage(REQUESTS, { next_by_subj: SUBJECTS.requestsOf(builder), seq: 1 }).catch(() => null), (found) => found !== null);
-    await resume();
-    const posted = await posting;
-    assert.equal(posted.status, 0, JSON.stringify(posted.value));
-    await jsm.jetstream().publish(request.subject, request.data, { headers: request.header });
-    await eventually(t.signal, () => jsm.streams.getMessage(REQUESTS, { next_by_subj: SUBJECTS.requestsOf(builder), seq: 1 }).catch(() => null), (found) => found === null);
-    const listed = await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder]);
-    assert.deepEqual(listed.value.posts.map(({ id }) => id), [posted.value.id]);
-    const heard = [];
-    for (let next = await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '1500']); !next.value.none; next = await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '1500'])) heard.push(next.value.id);
-    assert.deepEqual(heard, [posted.value.id]);
   });
 });

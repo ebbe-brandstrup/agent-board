@@ -1,5 +1,6 @@
 import { headers } from '@nats-io/nats-core';
 import { asPort } from '../adapter.mjs';
+import { refuseUnlessMayAddress } from '../addressing.mjs';
 import { noMessage, refuseUnlessRecipient } from '../forwarder/decisions.mjs';
 import { ASKS, parseRequest, postRequest, readRequest, serialiseRequest } from '../forwarder/requests.mjs';
 import { leaseSlice } from '../forwarder/liveness.mjs';
@@ -133,8 +134,9 @@ async function post(client, connection, { from, to, text, replyTo, id }, timing)
  */
 function refuseUnlessAddressable(client, address) {
   const from = requireMemberId(address.from);
-  const filter = SUBJECTS.postsFrom(from, requireMemberId(address.to).segments.length);
-  if (!readableFilters(client.permissions, from).includes(filter)) throw new BoardRefusal('not-granted', `${address.from} may not post to ${address.to}`);
+  const to = requireMemberId(address.to);
+  const filter = SUBJECTS.postsFrom(from, to.segments.length);
+  refuseUnlessMayAddress(from, to, readableFilters(client.permissions, from).includes(filter));
 }
 
 /**

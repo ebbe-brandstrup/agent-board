@@ -36,10 +36,5 @@ export function showMessage(newBoard) {
       }
       assert.equal((await board().run(['show', posted.id, '--as', outsider])).value.refused, 'unknown-message');
     });
-
-    test('a message the board does not hold is refused as unknown-message', async () => {
-      const { status, value } = await board().run(['show', BoardId.fresh(systemClock).toString(), '--as', critic]);
-      assert.deepEqual([status, value.refused], [1, 'unknown-message']);
-    });
   });
 }

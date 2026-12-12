@@ -11,36 +11,24 @@
  * to the receiver it ran last, as Claude Code does when its session ends, and exits once that
  * receiver has.
  *
- * Every event carries the session's id, as Claude Code's do: `STAND_IN_SESSION_ID` where it is
- * given, as a session resumed under its id has it, and `stand-in-<pid>` otherwise, so each
- * stand-in is a session of its own. Its SessionStart's `source` is `STAND_IN_SOURCE`, `startup` by
- * default. On SIGUSR2 it compacts its conversation, running the receive command as a SessionStart
- * hook whose `source` is `compact`, in the same process, as Claude Code does.
+ * Every event carries the session's id, as Claude Code's do: `stand-in-<pid>`, so each stand-in is
+ * a session of its own. Its SessionStart's `source` is `startup`. On SIGUSR2 it compacts its
+ * conversation, running the receive command as a SessionStart hook whose `source` is `compact`, in
+ * the same process, as Claude Code does.
  *
- * Usage: stand-in-claude.mjs <events file> <receive command>. With `STAND_IN_SESSION_ENDED=1` the
- * session has ended by the time its first receiver exits, so it shows nothing; with
+ * Usage: stand-in-claude.mjs <events file> <receive command>. With
  * `STAND_IN_STOPPED_BEFORE_START=1` the SessionStart hook's shell stops itself before it starts the
- * receive command. `STAND_IN_REWRITE` has it rewrite a receiver's standard error before the model
- * sees it, as a harness may: `crlf` writes every line end as `\r\n`, `tags` drops every tag such as
- * `<status>`, and `closing` changes every closing line so that no frame survives.
+ * receive command.
  */
 import { STOPPED_BEFORE_START, standIn } from './hook.mjs';
 
 const [events, receiveCommand] = process.argv.slice(2);
 const { record, hook } = standIn(events);
-const sessionEnded = process.env.STAND_IN_SESSION_ENDED === '1';
 const firstPrefix = process.env.STAND_IN_STOPPED_BEFORE_START === '1' ? STOPPED_BEFORE_START : '';
-const SESSION_ID = process.env.STAND_IN_SESSION_ID ?? `stand-in-${process.pid}`;
+const SESSION_ID = `stand-in-${process.pid}`;
 const sessionStart = (source) => JSON.stringify({ session_id: SESSION_ID, hook_event_name: 'SessionStart', source });
-const REWRITES = {
-  none: (text) => text,
-  crlf: (text) => text.replaceAll('\n', '\r\n'),
-  tags: (text) => text.replace(/<\/?[a-z_-]+>/g, ''),
-  closing: (text) => text.replaceAll('End of message', 'End of msg'),
-};
-const rewrite = REWRITES[process.env.STAND_IN_REWRITE ?? 'none'];
 const promptEvent = (prompt) => JSON.stringify({ session_id: SESSION_ID, hook_event_name: 'UserPromptSubmit', prompt });
-const wakePrompt = (stderr) => `<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command "SessionStart:startup": ${rewrite(stderr)}\n</system-reminder>`;
+const wakePrompt = (stderr) => `<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command "SessionStart:startup": ${stderr}\n</system-reminder>`;
 
 let latest;
 let stopping = false;
@@ -50,7 +38,7 @@ function arm(input, prefix = '') {
   latest = receiver;
   receiver.ended.then((ended) => {
     record({ event: 'receiver-ended', ...ended });
-    const woke = ended.status === 2 && !sessionEnded && !stopping;
+    const woke = ended.status === 2 && !stopping;
     const prompt = woke ? wakePrompt(ended.stderr) : undefined;
     if (woke) record({ event: 'prompt', prompt });
     record({ event: 'receiver-handled', woke });
@@ -58,7 +46,7 @@ function arm(input, prefix = '') {
   });
 }
 
-arm(sessionStart(process.env.STAND_IN_SOURCE ?? 'startup'), firstPrefix);
+arm(sessionStart('startup'), firstPrefix);
 process.on('SIGUSR1', () => {
   record({ event: 'typed' });
   arm(promptEvent('a prompt typed by hand'));

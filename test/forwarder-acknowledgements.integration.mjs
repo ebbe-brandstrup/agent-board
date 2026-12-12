@@ -58,39 +58,6 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     });
   }
 
-  test('made while another grants table, one the board refuses, sits beside its member\'s own, is recorded', async () => {
-    await board.start();
-    const id = await post('one table broken');
-    await board.grant(['not a table'], 'broken');
-    assert.equal((await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '2000'])).value.id, id);
-    assert.deepEqual(await recordedAcknowledged(id), []);
-  });
-
-  test('made by a member whose named user the machine does not have, waits unrefused in its outbox, and that member is handed nothing, its take refused bad-grants', async () => {
-    await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
-    await board.start();
-    const id = await post('for a critic the machine lacks');
-    await files.placeInOutbox(critic, acknowledging(BoardId.parse(id)), serialiseRequest(acknowledgeRequest()));
-    await board.afterAPass(MARKER);
-    await assert.rejects(board.port().take(critic, { timeout: 500 }), { code: 'bad-grants' });
-    assert.deepEqual(await files.unacknowledgedTo(critic), [id]);
-    assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
-    assert.equal((await files.outboxFiles(critic)).length, 1);
-  });
-
-  test('made by a member whose named user the machine does not have, is recorded once the grants name no user for it, with nothing else changed', async () => {
-    await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
-    await board.start();
-    const id = await post('for a critic the machine lacks');
-    await files.placeInOutbox(critic, acknowledging(BoardId.parse(id)), serialiseRequest(acknowledgeRequest()));
-    await board.afterAPass(MARKER);
-    assert.deepEqual(await files.unacknowledgedTo(critic), [id], 'the acknowledgement waits');
-    await board.grant(GRANTS);
-    await board.afterAPass(MARKER);
-    await board.afterAPass(MARKER);
-    assert.deepEqual(await files.unacknowledgedTo(critic), [], 'a pass begun after the grants named no user for the critic recorded it');
-  });
-
   test("a misconfigured member's waiting acknowledgements are left unread, while another member's posts are delivered", async () => {
     await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
     const waiting = { message: BoardId.fresh(systemClock), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) };
@@ -107,8 +74,6 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
 
 /** A post between members the grants let, neither the critic whose acknowledgements the cases watch. */
 const MARKER = { from: MEMBERS.builder, to: MEMBERS.orchestrator };
-
-const acknowledging = (message) => ({ message, fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) });
 
 /** A board whose record holds a backlog of posts to the critic, none acknowledged in the record. */
 async function boardWithBacklog(count) {

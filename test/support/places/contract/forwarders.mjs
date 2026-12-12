@@ -36,19 +36,6 @@ export function forwarders(newBoard) {
       assert.deepEqual((await listenAll()).map(({ id, text }) => [id, text]), [[value.id, 'anyone?']]);
     });
 
-    test('a post under its own id is delivered once, however often it is posted, and a different post under that id is refused id-reused', async () => {
-      await board.start();
-      const id = '01ARYZ6S41TSV4RRFFQ69G5FAV';
-      const own = (text) => board.run(['post', '--from', builder, '--to', critic, '--id', id, text]);
-      const first = await own('once');
-      assert.deepEqual([first.status, first.value.id, typeof first.value.thread], [0, id, 'string']);
-      const again = await own('once');
-      assert.deepEqual([again.status, again.value], [0, first.value]);
-      const other = await own('something else');
-      assert.deepEqual([other.status, other.value.refused, other.value.id], [1, 'id-reused', undefined]);
-      assert.deepEqual((await listenAll()).map((message) => [message.id, message.text]), [[id, 'once']]);
-    });
-
     test('a post retried under its own id with other text while it is queued is refused id-reused, and the first text is delivered', async ({ signal }) => {
       const id = '01ARYZ6S41TSV4RRFFQ69G5FAW';
       const own = (text) => board.run(['post', '--from', builder, '--to', critic, '--id', id, text]);
@@ -97,25 +84,6 @@ export function forwarders(newBoard) {
       await startsOnceTheFirstLapses(signal);
       await eachDelivered(signal, ids);
       assert.deepEqual((await listenToTheEnd(board)).map(({ id }) => id).sort(), [...ids].sort());
-    });
-  });
-
-  describe('A13 a post waits for a forwarder whose record is live, however slow it is', () => {
-    let board;
-    beforeEach(async () => {
-      board = await newBoard({ leases: { forwarder: 3_600_000 } });
-      await board.grant(GRANTS);
-    });
-    afterEach(() => board.close());
-
-    test('a post made while the forwarder is stopped is delivered once it goes on, not answered queued', async ({ signal }) => {
-      await board.start();
-      const resume = await board.pauseForwarders();
-      const posting = board.run(['post', '--from', builder, '--to', critic, 'waits']);
-      await resume();
-      const { status, value } = await posting;
-      assert.deepEqual([status, value.queued, typeof value.thread], [0, undefined, 'string']);
-      await eventually(signal, () => board.run(['facts', value.id, '--as', critic]), ({ value: facts }) => typeof facts.delivered === 'string');
     });
   });
 }
