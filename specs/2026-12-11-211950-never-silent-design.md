@@ -224,9 +224,11 @@ was last in reach or held back: the latest of its delivery, the state's since, a
 applies it each pass to each member's unread messages, reading the member's record and wake record, and appends a fact
 for each that holds, with the state and since it computed.
 
-**A failed hand-over is not left handed.** A command row whose hand-over fails removes the message from the run's
-hand-overs, so the run's receiver hands it again at its next look. That removes the Codex case by construction; the
-rule still covers the windows that cannot be removed.
+**A failed hand-over is handed again, and its clock keeps running.** A command row whose hand-over fails releases the
+message, so the run's receiver hands it again at its next look. The release does not make the message in reach again:
+a message handed to a run and not read is out of reach from its first hand-over to that run, whether that hand-over
+worked or failed, and a retry does not move that moment. A command that keeps failing is retried until the bound runs
+out, and then the message is undeliverable like any other; a retry that works later still ends in a read.
 
 The bound is a lease of the board's, `undeliverable` under `leases`, default 300,000 ms. It is longer than the gap an
 exit row leaves between a wake and the turn that re-arms, and long enough that a person typing to a held Claude Code
@@ -362,7 +364,7 @@ Ids continue the agy effort's. Each is a case in the package's suites; A29 is th
 | A30 | The parity rule and the contract are the repository's instructions. | `AGENTS.md` states the rule and points to `HARNESSES.md`, `CLAUDE.md` is a symlink to it, and neither names another project; `check:docs` fails where `HARNESSES.md` and a row's map disagree. |
 | A32 | An answer carrying an undeliverable fact or a state says what it means and what to do. | `board facts` for an undeliverable message carries `means`, which names the state, says the message stays waiting for the member's next session, that a plain re-post is a second message and the same `--id` is the same message, and that a later read means it was read; `board state` carries `means` for each state. |
 | A33 | Every command explains itself. | For every command and subcommand in the table the commands print their help from: `--help` prints its usage, what it does, prints and refuses; run with no arguments it prints the same; an invocation missing a required argument is refused `bad-invocation` with the same contract beside `why`; a command added to the table with no contract fails the case. |
-| A31 | A command row's failed hand-over is handed again. | A receiver of the codex row whose hand-over command fails once hands the message again at the next look. |
+| A31 | A command row's failed hand-over is handed again, and its clock keeps running. | A receiver of the codex row whose hand-over command fails once hands the message again at the next look; a message whose hand-over keeps failing is undeliverable once the bound has passed since its first hand-over. |
 
 ## 8. Left to the builder
 
