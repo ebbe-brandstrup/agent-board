@@ -22,10 +22,12 @@ open sockets.
 | Layer | Proves | Boundary | Runs in |
 | --- | --- | --- | --- |
 | Unit | every rule: value in, value out, each core on its own | none: no process, file, socket or real time | quick gate |
-| Door | each door's translation and wiring: a command's exits and JSON; each real board through its port (local, NATS), one suite of cases run on each; each harness's events and scenarios through its hooks, against stand-in sessions | its own real boundary, one door at a time | full gate |
-| Flow | the sunshine path of each major flow, end to end, and the handling important enough to need one | the shipped commands, from `dist/`, against real boards and stand-in harnesses | full gate |
+| Door | each door's translation and wiring: a command's exits and JSON; each real board through its port (local, NATS), one suite of cases run on each; each hook command fed event JSON recorded from the real harness | its own real boundary, one door at a time | full gate |
+| Flow | the sunshine path of each major flow, end to end, and the handling important enough to need one | the shipped commands, from `dist/`, against real boards, with `board-receive` run as a harness starts it | full gate |
+| Harness | that each installed harness, the real one, works with the built doors: one case per event and scenario per harness | real sessions of `claude`, `pi`, `codex` and `agy` as installed | at every ship |
 
-A fourth layer, real harness sessions, belongs to never-silent and runs at a ship, outside the full gate (§3.3).
+The harness layer is never-silent's to build, and runs at every ship, outside the full gate (§3.3). Nothing in any layer
+stands in for a harness: a model of how a harness behaves proves only the model.
 
 **What it does to the gate.** Measured costs each move removes are in §4. The target is a full gate of **90 s wall at
 a one-minute load below 16 on 16 cores**, and a quick gate of 15 s, each recorded with its load and revision; the plan
@@ -39,7 +41,7 @@ lint rule holds on any platform since it reads imports only.
 
 1. **Pure cores, then real boundaries only (chosen).** Every rule moves into a pure core and is unit-tested with values,
    one core at a time. Nothing stands in for a board: each real board (local, NATS) is tested through its port by one
-   suite run on each, each harness by its events and scenarios against stand-in sessions, and each major flow end to
+   suite run on each, each harness by real sessions of the installed version at every ship, and each major flow end to
    end per board type. A small flows suite is the only place commands meet end to end, and it is what runs against
    `dist/`.
 2. **Pure cores over an in-memory board.** Grow the small in-memory board the receiver's tests use into a whole
@@ -70,8 +72,9 @@ alone, so it links nothing outside the repository. It loads whenever a test file
   and its unit tests hand it values. A door is tested for its translation, never for a second copy of the rules. A flow
   is tested for its outcome, never for a rule's cases.
 - **No stand-in for a board.** A core is tested with values, never over a fake board. Where a core seems to need a
-  board to be tested, its rule is still mixed with its effects, and the fix is to take the rule out. A stand-in is used
-  only for what the project does not own: a harness session, a NATS connection's wire.
+  board to be tested, its rule is still mixed with its effects, and the fix is to take the rule out. No stand-in for a
+  harness either: a harness is proven by its real installed version. The one stand-in kept is a NATS connection's
+  wire, for unit tests that count the requests a NATS module makes.
 - **A case asserts outcomes, never durations.** Any rule about time (intervals, leases, bounds, pacing) is decided by a
   core on the clock it is given and proven with a virtual clock. A door or flow configures short intervals only so its
   outcome arrives soon, waits for the event, and never reads the machine's clock to judge it. One watchdog bounds every
@@ -92,11 +95,12 @@ A test's kind is its file's suffix, and nothing else.
   `node:http`, the writing calls of `node:fs`, or a fixture that builds a place. Fixtures are split by what they build:
   values (unit-safe) and places (door and flow only), so the rule is an import boundary, not a list of files.
 - **`*.integration.mjs`, door.** One door across its real boundary, named for the door: a command; a real board
-  through its port, the one port suite run on the local and the NATS board; a harness's hooks, one case per event and
-  scenario the harness offers, against its stand-in session.
+  through its port, the one port suite run on the local and the NATS board; a hook command, fed event JSON recorded from the
+  real harness by the harness suite, asserting what the command writes and answers.
 - **`*.flow.mjs`, flow.** One major flow end to end through the commands. Flows run the commands from `dist/` in the
   full gate, and from `bin/` while iterating, so the dist re-run disappears rather than being shrunk.
-- **Real harness sessions** are never-silent's, outside the gates above (§3.3).
+- **The harness suite**, real sessions of each installed harness, is never-silent's: its kind and place are its own,
+  outside the full gate (§3.3).
 
 ### 3.3 Gates
 
@@ -106,7 +110,7 @@ A test's kind is its file's suffix, and nothing else.
 | `check:docs` | as today | — | on every push, in CI; documents-only changes; inside the full gate |
 | `check:dist` | as today | — | on every push, in CI; inside the full gate |
 | `full-gate` | quick gate, `check:docs`, `check:dist`, the door tier from `bin/`, the flows from `dist/` | 90 s at load < 16 | once, when the work is done; its last run is on the merge's result |
-| ship (never-silent) | real harness sessions against the built doors | outside the 90 s | at a ship, as never-silent decides |
+| ship | the harness suite: real sessions of each installed harness against the built doors | outside the 90 s | at every ship |
 
 Each gate's last line is `quick gate wall time: <seconds> s` (and `full gate wall time: …`), to the hundredth, printed
 by the gate itself, and `TESTING.md` records each figure with its revision and the one-minute load at its start and
@@ -117,10 +121,13 @@ so a case that leaks state to another file's cases is not caught by the gate; a 
 says so in the catalogue. No test sends a process a crash signal (`SIGQUIT`, `SIGABRT`, `SIGSEGV`), which the operating
 system answers with a crash report; a case that must kill a process uses `SIGKILL` or `SIGTERM`.
 
-**The real-harness suite.** never-silent's committed design runs its real sessions as a probe by hand, never by a gate,
-because each costs model turns; the brief for this effort says it runs at every ship. The strategy fits either: real
-harness sessions are a fourth kind outside `test/`'s three, with no gate of the full gate's, and stand-in harnesses
-keep proving the contract in the door and flow tiers. Whether a ship runs them is never-silent's call and the owner's.
+**The harness suite.** The owner's decision: real sessions of each installed harness, one case per event and scenario
+the harness offers, run at every ship, built by never-silent, whose design already holds those scenarios and a way to
+drive real sessions. Each real session costs model turns and minutes, so it is outside the full gate. Each run records
+the event JSON each harness sent our hooks; the hook commands' door tests are fed those recordings, so a harness
+upgrade that changes its events shows in the next ship's run and the recordings it leaves. The stand-in harness
+sessions are removed once the harness suite is on `main`; until then they stay, as a residual named in
+`TECH_DEBT.md`, since removing them first would leave the hooks' wiring unproven.
 
 ### 3.4 Integration tests by change
 
@@ -199,8 +206,7 @@ NATS unread rule (which entries a look settles); outbox tidying; the recorder's 
 **Duplicates** removed outright: forwarder failover, queued-then-delivered, the server-gone `no-board` translation and
 the narrower-credential `not-granted` case each appear in more than one file.
 
-**Fixtures shared**: the board port suite over the two real boards; the NATS server per file; the stand-in harnesses,
-unchanged; the place fixtures behind the new lint boundary.
+**Fixtures shared**: the board port suite over the two real boards; the NATS server per file; the recorded harness events, written by the harness suite; the place fixtures behind the new lint boundary.
 
 ## 5. Constraints and non-goals
 
@@ -208,7 +214,7 @@ unchanged; the place fixtures behind the new lint boundary.
   layer now proves it; a criterion with no test left is a finding, not a deletion.
 - No production behaviour changes. A missing core is extracted, not redesigned; where extracting it changes a door's
   output, that is a defect of the move.
-- The real-harness suite is not built here.
+- The harness suite is not built here; never-silent builds it.
 - No mutation apparatus, no list of tests kept beside the gate, no duration budgets per case.
 
 ## 6. Left to the builder

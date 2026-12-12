@@ -71,7 +71,6 @@ Each is run from the worktree's root. The baseline is at `cb85394` unless it say
 | S4 | The unit tier is pure | `node --run quick-gate` | exit 0 with S3's rule on | — (the impure files listed in the map fail it) |
 | S5 | Every criterion id survives | ``grep -rhoE "(test\|describe)\(['\"`][A-Z]+[0-9]+[a-z]?\b" test \| sed -E "s/.*\(['\"`]//" \| sort -u`` at the base and at the end | the end's set contains the base's | `A1 A10 A11 A13 A14 A15 A17 A2 A3 A4 A5 A6 A7 A9` at `cb85394`; re-recorded in T0 |
 | S6 | Each real board passes the one port suite | `node --test test/board-port-local.integration.mjs test/board-port-nats.integration.mjs` | exit 0, each running the same case titles | no such suite |
-| S12 | No stand-in board remains | `ls test/receiver/memory-board.mjs`; `grep -rln "memory-board" test` | no such file; no match | the file and three unit files importing it |
 | S7 | The flows run from `dist/` and fail on a broken vendored command | break the vendored `board` in `dist/` to exit 3, then `BOARD_COMMANDS_FROM=dist node --test "test/**/*.flow.mjs"` | exit non-zero, a flow naming the command; restored, exit 0 | no flows |
 | S8 | No re-run of suites from `dist/` and no receiver suite on NATS | read `package.json`'s `full-gate` | it runs `test/**/*.flow.mjs` from `dist/` and no `*.integration.mjs` from `dist/`; `test/nats-receiver.integration.mjs` is gone | both present |
 | S9 | No case judges a duration | `grep -rnE "\.at - |Date\.now\(\) - |performance\.now" test` | no match in a case | A15's `calls[1].at - calls[0].at` |
@@ -162,7 +161,7 @@ files whose LOGIC rows the map lists.
   that owns its claim, with the observations as values, criterion ids kept in titles; the races it scripted become
   observations handed in.
 - [ ] Per decision: its test red, extract, the loop calls it, the receiver's door and the wake cases green.
-- [ ] Remove `test/receiver/memory-board.mjs` once nothing imports it (S12).
+- [ ] Remove `test/receiver/memory-board.mjs`; a test still importing it fails to load, so the quick gate shows it.
 - [ ] Commit per decision, then the removal.
 
 ### T5: One port suite on the two real boards, and a NATS server per file
@@ -185,22 +184,32 @@ file, an account per case).
 ### T6: The flows, run from `dist/`, the harness doors, and the doors that remain
 
 **Files:** `test/flows/*.flow.mjs` (one per flow in the design's §3.4 table); `test/harness-<harness>.integration.mjs`
-(one per harness: claude, pi, codex, agy); `package.json`'s `full-gate`; the remaining `*.integration.mjs` files,
+(one per hook command, fed the harness suite's recorded events); `test/harness/` (the stand-ins, removed once the
+harness suite is on `main`); `TECH_DEBT.md`; `package.json`'s `full-gate`; the remaining `*.integration.mjs` files,
 renamed for their door; the files emptied by T3–T5 removed.
 
 - Each flow is one sunshine path through the commands, on each board where the design's §4 says so, asserting the
   outcome only, on each board type (local and NATS) unless the flow belongs to one, such as crash recovery (local) or
   a server outage (NATS). The wake flow is one wake on each board. A NATS flow file uses one server, a case per
   account.
-- Each harness's door file has one case per event and scenario the harness offers (a wake while idle, a wake while
-  busy, the read its prompt-side events mark, a receiver killed mid-hand-over, a session that dies; agy's Stop that
-  sends the agent back), against its stand-in session on the local board. The receiver suites' per-harness cases move
-  here; their rules are T4's.
+- The wake flow runs `board-receive` as a harness starts it and observes the hand-over on its output; no harness
+  session, stand-in or real, takes part.
+- Each hook command's door file is fed event JSON recorded from the real harness, one case per event the harness
+  sends, and asserts what the command writes and answers. The receiver suites' per-harness cases move here or, where
+  they are about the harness's own behaviour, to the harness suite's scenarios (named to never-silent); their rules
+  are T4's.
+- **The stand-in harness sessions.** If never-silent's harness suite is on `main` when this task runs, the stand-ins
+  and every case built on them are removed in this task. If it is not, they stay and `TECH_DEBT.md` gets an entry:
+  what they prove (only the model of each harness), and that they go in the change that lands the harness suite.
+  Until the suite's recordings exist, the hook door tests are fed the event JSON today's tests use, and the
+  recordings replace it when they land.
 - `full-gate`: quick gate, `check:docs`, `check:dist`, `node --test "test/**/*.integration.mjs"`, then
   `BOARD_COMMANDS_FROM=dist node --test "test/**/*.flow.mjs"`.
 - Duplicates the map names are removed. Each remaining integration file is named for the one door it tests.
 - [ ] Per flow: write it, see it red against a break of the flow (a forwarder that never starts, a hook not
   installed), green.
+- [ ] Mail never-silent the recording format the hook door tests read, and the per-harness cases that move to its
+  suite.
 - [ ] S7, S8.
 - [ ] Commit per flow, then the gate change, then the removals.
 
