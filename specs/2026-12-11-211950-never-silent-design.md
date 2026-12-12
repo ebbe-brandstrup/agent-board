@@ -261,10 +261,10 @@ every command and subcommand in that table, so a command added later meets the p
 
 ### P-SECOND-WAKE: a candidate, tested, not required
 
-An installation may name a wake command in the configuration, `wake: { command: [...] }`, with `{member}`, `{session}`
-and `{harness}` standing for their values, which the forwarder runs once before writing an undeliverable fact,
-sharing nothing with the receiver. It is built only if M5 shows it reaching a session the receiver cannot; otherwise
-the journal records what was tried and the part is dropped.
+An installation-configured wake command, run by the forwarder before it writes an undeliverable fact, was the
+candidate. M5 found that the only outside wake for Claude Code, pi and agy is keystrokes into the session's terminal
+pane, which join whatever is half-typed there, and that a command naming the session starts a second process that
+splits the conversation. The part is dropped: the undeliverable fact already tells the sender.
 
 ### P-DOORS: one built door per harness
 
@@ -273,14 +273,19 @@ installs. A door translates and does nothing else, and fails open: a board refus
 the session goes on.
 
 - **Claude Code:** a plugin folder whose hooks run the receiver on `SessionStart` and `UserPromptSubmit`, as the
-  README's settings do today, and `board-state` on the row's other mapped events.
-- **pi:** an extension file. On `session_start` it runs the receiver with `--session-start <reason>` as its child; on
-  `input` it runs the receiver with the text; when a receiver exits 0 with `text` it calls `sendUserMessage(text, {
+  README's settings do today, and `board-state` on the row's other mapped events. In print mode (`claude -p`) the
+  harness ignores a background wake and the hook would block the run, so the door arms no receiver there; such a
+  run's messages wait for the member's next session, and the undeliverable fact covers the gap.
+- **pi:** an extension file. On `session_start` it runs the receiver with `--session-start <reason>` as its child; when a
+  user message enters the conversation the model is shown it runs the receiver with that message's text, from the
+  event's own payload (`input` fires when a follow-up is typed, up to a turn earlier); when a receiver exits 0 with `text` it calls `sendUserMessage(text, {
   deliverAs: 'followUp' })`; on the row's mapped events it writes their meaning; on `session_shutdown` it ends its
   receiver. The member comes from `BOARD_MEMBER`, as for agy; without it the extension does nothing.
 - **agy:** the existing plugin, gaining the mapped events.
 - **Codex:** a hooks configuration that runs `board-read` and `board-state` on its events and starts the long-running
-  receiver at `SessionStart`, as M2 settles.
+  receiver at `SessionStart`. A Codex member runs embedded (`--no-daemon`): in the default mode its sessions run in a
+  shared daemon that outlives the terminal, is every hook's parent, and ends a session only when it unloads the thread,
+  so the board could not see the session's end.
 
 ### P-CONTRACT: the harness contract document
 

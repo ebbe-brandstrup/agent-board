@@ -231,13 +231,9 @@ stand-ins in `test/harness/` to load the built doors, and a stand-in pi host tha
 - [ ] **Run**; see them fail. **Implement**; run green, then `node --run build` and `node --run check:dist`.
       **Commit.**
 
-### T10: The second wake path, built or dropped (P-SECOND-WAKE)
+### [x] T10: The second wake path, dropped (P-SECOND-WAKE)
 
-- [ ] **Decide from M5.** Where no harness showed a command reaching a session its receiver could not, record that in
-      the journal and drop the part; commit and stop here.
-- [ ] **Otherwise write the failing cases:** `the forwarder runs the configured wake once before writing an
-      undeliverable fact`; `a wake command that fails still lets the fact be written`; `no configured wake runs
-      nothing`. **Run**; see them fail. **Implement**; run green. **Commit.**
+Dropped by the owner's ruling on M5's result; the journal holds the measurement and the ruling.
 
 ### T11: The real-harness suite, at every ship (P-REAL, A29)
 
