@@ -2758,7 +2758,8 @@ var TYPES = {
   list: { accepts: Array.isArray, described: "a list" },
   object: { accepts: isJsonObject, described: "a JSON object" },
   time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" },
-  milliseconds: { accepts: (value) => Number.isSafeInteger(value) && value > 0, described: "a whole number of milliseconds above 0" }
+  milliseconds: { accepts: isPositiveInteger, described: "a whole number of milliseconds above 0" },
+  "positive-integer": { accepts: isPositiveInteger, described: "a whole number above 0" }
 };
 var TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 function shaped(value, fields, refusal) {
@@ -2784,6 +2785,21 @@ function kinded(value, { key, kinds, absent }, refusal) {
   }
   return { [key]: kind, ...shaped(fields, kinds[kind], refusal) };
 }
+function parsedJson(text2, refusal) {
+  try {
+    return JSON.parse(text2);
+  } catch (error) {
+    throw new BoardRefusal(refusal.code, `${refusal.what} is JSON: ${error.message}`);
+  }
+}
+function holding(refusal, read) {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof BoardRefusal) throw new BoardRefusal(refusal.code, `${refusal.what} holds ${error.message}`);
+    throw error;
+  }
+}
 function fieldSpec(spec) {
   const optional = spec.endsWith("?");
   return { type: optional ? spec.slice(0, -1) : spec, optional };
@@ -2795,6 +2811,9 @@ function refuserFor({ code, what }) {
 }
 function isTime(value) {
   return typeof value === "string" && TIME.test(value) && timeText(msOfTime(value)) === value;
+}
+function isPositiveInteger(value) {
+  return Number.isSafeInteger(value) && value > 0;
 }
 function isJsonObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -3805,27 +3824,13 @@ function serialiseWakeRecord(record) {
   return JSON.stringify({ ...record.last === void 0 ? {} : { last: timeText(record.last) }, runs: record.runs });
 }
 function parseWakeRecord(text2) {
-  let plain;
-  try {
-    plain = JSON.parse(text2);
-  } catch (error) {
-    throw new BoardRefusal("bad-record", `a member's wake record is JSON: ${error.message}`);
-  }
-  const { last, runs } = shaped(plain, RECORD2, REFUSAL8);
-  const parsedRuns = Object.entries(runs).map(([session, ids]) => [asRecorded(() => SessionId.parse(session)).toString(), messageIds(ids)]);
+  const { last, runs } = shaped(parsedJson(text2, REFUSAL8), RECORD2, REFUSAL8);
+  const parsedRuns = Object.entries(runs).map(([session, ids]) => [holding(REFUSAL8, () => SessionId.parse(session)).toString(), messageIds(ids)]);
   return frozenRecord(last === void 0 ? void 0 : msOfTime(last), Object.fromEntries(parsedRuns));
 }
 function messageIds(ids) {
   if (!Array.isArray(ids)) throw new BoardRefusal("bad-record", "a run in a member's wake record must be a list of message ids");
-  return ids.map((id) => asRecorded(() => BoardId.parse(String(id))).toString());
-}
-function asRecorded(parse) {
-  try {
-    return parse();
-  } catch (error) {
-    if (error instanceof BoardRefusal) throw new BoardRefusal("bad-record", `a member's wake record holds ${error.message}`);
-    throw error;
-  }
+  return ids.map((id) => holding(REFUSAL8, () => BoardId.parse(String(id))).toString());
 }
 function withoutRead(runs, read) {
   const kept = Object.entries(runs).map(([session, ids]) => [session, ids.filter((id) => !read.has(id))]);

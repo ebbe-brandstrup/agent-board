@@ -1,7 +1,7 @@
 import { BoardId } from './ids.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { SessionId } from './session-id.mjs';
-import { shaped } from './shape.mjs';
+import { holding, parsedJson, shaped } from './shape.mjs';
 import { msOfTime, timeText } from './time-forms.mjs';
 
 const RECORD = { last: 'time?', runs: 'object' };
@@ -95,30 +95,14 @@ export function serialiseWakeRecord(record) {
  * @throws {BoardRefusal} `bad-record` for text that is not what `serialiseWakeRecord` writes
  */
 export function parseWakeRecord(text) {
-  let plain;
-  try {
-    plain = JSON.parse(text);
-  } catch (error) {
-    throw new BoardRefusal('bad-record', `a member's wake record is JSON: ${error.message}`);
-  }
-  const { last, runs } = shaped(plain, RECORD, REFUSAL);
-  const parsedRuns = Object.entries(runs).map(([session, ids]) => [asRecorded(() => SessionId.parse(session)).toString(), messageIds(ids)]);
+  const { last, runs } = shaped(parsedJson(text, REFUSAL), RECORD, REFUSAL);
+  const parsedRuns = Object.entries(runs).map(([session, ids]) => [holding(REFUSAL, () => SessionId.parse(session)).toString(), messageIds(ids)]);
   return frozenRecord(last === undefined ? undefined : msOfTime(last), Object.fromEntries(parsedRuns));
 }
 
 function messageIds(ids) {
   if (!Array.isArray(ids)) throw new BoardRefusal('bad-record', "a run in a member's wake record must be a list of message ids");
-  return ids.map((id) => asRecorded(() => BoardId.parse(String(id))).toString());
-}
-
-/** An id the record holds, where any refusal of it is the record's. */
-function asRecorded(parse) {
-  try {
-    return parse();
-  } catch (error) {
-    if (error instanceof BoardRefusal) throw new BoardRefusal('bad-record', `a member's wake record holds ${error.message}`);
-    throw error;
-  }
+  return ids.map((id) => holding(REFUSAL, () => BoardId.parse(String(id))).toString());
 }
 
 function withoutRead(runs, read) {

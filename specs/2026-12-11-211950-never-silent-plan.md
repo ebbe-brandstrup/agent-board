@@ -87,7 +87,7 @@ section 2. This plan restates none of them.
       `ln -s AGENTS.md CLAUDE.md`; confirm `readlink CLAUDE.md` prints `AGENTS.md`.
 - [ ] **Run** `node --run check:docs`; expect exit 0. **Commit.**
 
-### T2: The state core (P-STATE, A21, A22)
+### [x] T2: The state core (P-STATE, A21, A22)
 
 **Files:** Create `src/member-state.mjs`; test `test/member-state.test.mjs`.
 
