@@ -1,9 +1,9 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { otlpSender, otlpTarget } from '../src/recorder/otlp.mjs';
-import { virtualClock } from './clock.mjs';
+import { virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const LEASE = 10_000;

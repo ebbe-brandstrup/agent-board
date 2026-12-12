@@ -1,4 +1,4 @@
-import { test, before, after } from './watchdog.mjs';
+import { test, before, after } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { headers } from '@nats-io/nats-core';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
@@ -9,8 +9,8 @@ import { MemberId } from '../src/member-id.mjs';
 import { mintCredential } from '../src/nats/credential.mjs';
 import { REQUESTS, SLOTS, STREAM } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { startNatsServer } from './nats/server.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { startNatsServer } from './support/places/nats/server.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic, outsider] = [MEMBERS.builder, MEMBERS.critic, MEMBERS.outsider].map((id) => MemberId.parse(id));

@@ -1,7 +1,7 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { caughtUp } from '../src/nats/board-client.mjs';
-import { boundedClock } from './clock.mjs';
+import { boundedClock } from './support/values/clock.mjs';
 
 /** A consumer whose server answers each info request with the next of `answers`, the last one ever after. */
 const consumerAnswering = (answers) => ({

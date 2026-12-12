@@ -1,10 +1,10 @@
-import { describe, test, beforeEach, afterEach } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { rmdir } from 'node:fs/promises';
-import { MEMBERS } from './contract/members.mjs';
-import { sessionsForEachTest } from './contract/sessions.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
-import { wakeOncePerMessage, wakeOncePerRun } from './local/wakes.mjs';
+import { MEMBERS } from './support/values/members.mjs';
+import { sessionsForEachTest } from './support/places/contract/sessions.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { wakeOncePerMessage, wakeOncePerRun } from './support/places/local/wakes.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { makeOwnFolder, ownFoldersOf } from '../src/local/board-folders.mjs';
 import { MemberId } from '../src/member-id.mjs';

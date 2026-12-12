@@ -1,7 +1,7 @@
 import globals from 'globals';
 
 const ON_THE_CLOCK = 'Read the time and wait only on the clock you are given (`clock.now()`, `clock.sleep`).';
-const IN_A_TEST = 'A test reads no clock: wait for an outcome with `eventually` or `settles` from `test/watchdog.mjs`, which alone holds the bound on a wait.';
+const IN_A_TEST = 'A test reads no clock: wait for an outcome with `eventually` or `settles` from `test/support/values/watchdog.mjs`, which alone holds the bound on a wait.';
 
 /**
  * The sources of the time, closed rather than listed by the shapes a read takes: the globals that
@@ -33,7 +33,7 @@ const IN_SOURCE = sourcesOfTime(ON_THE_CLOCK);
 const IN_TESTS = sourcesOfTime(IN_A_TEST);
 
 /**
- * In a test beside the unit cases, the clock the test hands the code under test (`systemClock`, `systemTiming.clock`) is
+ * In a fixture, the clock it hands the code under test (`systemClock`, `systemTiming.clock`) is
  * read or waited on by neither its methods nor an alias of them; passing a method to a call, as the
  * board's writes take `now`, is how the code under test is given it. A test that passes the method
  * to a function of its own and calls it there is past this rule; a review is the guard there.
@@ -45,11 +45,11 @@ const CLOCK_METHODS_IN_TESTS = [
 ];
 
 /**
- * A unit case runs on a clock it moves itself (`test/clock.mjs`) and reads that clock freely. The
- * machine's clock reaches a unit case only to be handed to the code under test, as a fresh id or a
- * record's write takes it; the case calls neither `systemClock`'s methods nor those of
- * `systemTiming.clock`. A case that calls them through an alias is past this rule; a review is the
- * guard there.
+ * A unit or door case may run the code under test on a clock it moves itself
+ * (`test/support/values/clock.mjs`) and reads that clock freely. The machine's clock reaches a case
+ * only to be handed to the code under test, as a fresh id or a record's write takes it; the case
+ * calls neither `systemClock`'s methods nor those of `systemTiming.clock`. A case that calls them
+ * through an alias is past this rule; a review is the guard there.
  */
 const MACHINE_CLOCK_IN_UNIT_TESTS = [
   { selector: "CallExpression > MemberExpression.callee[object.name='systemClock'][property.name=/^(now|sleep)$/]", message: IN_A_TEST },
@@ -60,11 +60,11 @@ const MACHINE_CLOCK_IN_UNIT_TESTS = [
 const STARTED_PROCESSES = {
   name: 'node:child_process',
   importNames: ['spawn', 'fork', 'exec', 'execFile'],
-  message: 'Start a process through `test/run-board.mjs`: `runProcess` to its end, or `startSupervised` past the call, which ends it with its test.',
+  message: 'Start a process through `test/support/places/run-board.mjs`: `runProcess` to its end, or `startSupervised` past the call, which ends it with its test.',
 };
 
 /** Cases are declared through the watchdog, which ends every case and hook at its limit however the file is run. */
-const CASES = { name: 'node:test', message: 'Declare cases and hooks through `test/watchdog.mjs`, which gives each one the case limit.' };
+const CASES = { name: 'node:test', message: 'Declare cases and hooks through `test/support/values/watchdog.mjs`, which gives each one the case limit.' };
 
 /**
  * The test modules whose work is the time, so the rules on the time do not reach them: the watchdog,
@@ -72,7 +72,7 @@ const CASES = { name: 'node:test', message: 'Declare cases and hooks through `te
  * a virtual clock of its own; the programs that stand in for a harness, which keep running and move
  * a receiver's clock ahead; and the stand-in networks that delay or cut what passes through them.
  */
-const TIME_BY_DESIGN = ['test/watchdog.mjs', 'test/receiver/memory-board.mjs', 'test/harness/**', 'test/nats/latency-proxy.mjs', 'test/nats/cutting-proxy.mjs'];
+const TIME_BY_DESIGN = ['test/support/values/watchdog.mjs', 'test/support/values/receiver/memory-board.mjs', 'test/support/places/harness/**', 'test/support/places/nats/latency-proxy.mjs', 'test/support/places/nats/cutting-proxy.mjs'];
 
 const [, IN_TESTS_IMPORTS] = IN_TESTS['no-restricted-imports'];
 const [, ...IN_TESTS_SYNTAX] = IN_TESTS['no-restricted-syntax'];
@@ -83,7 +83,7 @@ const [, ...IN_TESTS_SYNTAX] = IN_TESTS['no-restricted-syntax'];
  * read in one place: the board's code reads and waits on the clock it is given, and the machine's
  * clock is made only in `src/system-clock.mjs`, with `src/time-forms.mjs` turning a time it was given
  * from one form to another; a test reads no clock, waits for an outcome rather than for a time,
- * and starts every process so that it ends with its test, while `test/watchdog.mjs` alone holds the
+ * and starts every process so that it ends with its test, while `test/support/values/watchdog.mjs` alone holds the
  * bound on a wait.
  */
 export default [
@@ -122,12 +122,12 @@ export default [
   },
   {
     files: ['test/**/*.mjs'],
-    ignores: ['test/watchdog.mjs'],
+    ignores: ['test/support/values/watchdog.mjs'],
     rules: { 'no-restricted-imports': ['error', { paths: [CASES] }] },
   },
   {
     files: ['test/**/*.mjs'],
-    ignores: ['test/**/*.test.mjs', ...TIME_BY_DESIGN, 'test/run-board.mjs', 'test/supervisor.mjs', 'test/local/forwarder-liveness.mjs'],
+    ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', ...TIME_BY_DESIGN, 'test/support/places/run-board.mjs', 'test/support/places/supervisor.mjs', 'test/support/places/local/forwarder-liveness.mjs'],
     rules: {
       ...IN_TESTS,
       'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES, STARTED_PROCESSES] }],
@@ -135,7 +135,7 @@ export default [
     },
   },
   {
-    files: ['test/**/*.test.mjs'],
+    files: ['test/**/*.test.mjs', 'test/**/*.integration.mjs'],
     rules: {
       ...IN_TESTS,
       'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES, STARTED_PROCESSES] }],
@@ -151,11 +151,11 @@ export default [
     rules: { 'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES] }] },
   },
   {
-    files: ['test/local/forwarder-liveness.mjs'],
+    files: ['test/support/places/local/forwarder-liveness.mjs'],
     rules: { ...IN_TESTS, 'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES, STARTED_PROCESSES] }] },
   },
   {
-    files: ['test/run-board.mjs', 'test/supervisor.mjs'],
+    files: ['test/support/places/run-board.mjs', 'test/support/places/supervisor.mjs'],
     rules: {
       ...IN_TESTS,
       'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES] }],

@@ -1,11 +1,11 @@
-import { describe, test, beforeEach, afterEach } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { link, mkdir, stat, symlink, writeFile } from 'node:fs/promises';
 
 import path from 'node:path';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
-import { boardFiles } from './local/board-files.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { boardFiles } from './support/places/local/board-files.mjs';
 import { postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';

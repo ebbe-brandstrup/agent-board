@@ -1,11 +1,11 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { wakeRoom, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { HEARTBEATS_PER_LEASE } from '../src/receiver/receiver.mjs';
-import { boardHolding, critic, frameFor, laterSession, messageSaying, receiveWith, session } from './receiver/memory-board.mjs';
+import { boardHolding, critic, frameFor, laterSession, messageSaying, receiveWith, session } from './support/values/receiver/memory-board.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 

@@ -132,10 +132,10 @@ files whose LOGIC rows the map lists.
 - Cores: who may list whose posts (from both adapters' `history.mjs`); which facts a reader may see (from
   `local/adapter.mjs`, beside `messageShownTo`, which gains tests of its own); the forwarder's pass plan (bounded work
   per pass, oldest first, one decision call, passing over a broken member), counted with a fake record; the NATS
-  unread rule and its request count against `test/nats/stub-connection.mjs`; outbox tidying; the recorder's default
+  unread rule and its request count against `test/support/values/nats/stub-connection.mjs`; outbox tidying; the recorder's default
   view path. From the re-map at `a95e96f`: the forwarder starter's decisions in `src/local/forwarder-starter.mjs`
   (whether to start, the retry interval, when to give up, whose output becomes `forwarder.log`), so
-  `test/local/fake-board-entry.mjs`, a stand-in for the package's own `board` entry, retires; and the relative
+  `test/support/places/local/fake-board-entry.mjs`, a stand-in for the package's own `board` entry, retires; and the relative
   `BOARD_CONFIG` resolution in `src/config.mjs`, given a unit test. Each adapter calls its core; its output does not change.
 - Group the moves by the mechanism that put each rule in a door: a rule decided in adapter or command code, or a
   collaborator reached as a global (the clock, `process.stdout`, the environment). A move is closed when the rule is
@@ -154,7 +154,7 @@ files whose LOGIC rows the map lists.
 
 **Files:** `src/receiver/receiver.mjs` (the loop); new pure modules beside it for its decisions;
 `test/receiver.test.mjs`, `test/receiver-wakes.test.mjs`, `test/receiver-presence.test.mjs`;
-`test/receiver/memory-board.mjs` (removed).
+`test/support/values/receiver/memory-board.mjs` (removed).
 
 - The decisions the design's §3.5 names leave the loop as pure functions of what the loop observed: which unread
   messages a wake gathers within the row's bound and how many wait after it; whether the interval allows a wake now;
@@ -166,13 +166,13 @@ files whose LOGIC rows the map lists.
   that owns its claim, with the observations as values, criterion ids kept in titles; the races it scripted become
   observations handed in.
 - [ ] Per decision: its test red, extract, the loop calls it, the receiver's door and the wake cases green.
-- [ ] Remove `test/receiver/memory-board.mjs`; a test still importing it fails to load, so the quick gate shows it.
+- [ ] Remove `test/support/values/receiver/memory-board.mjs`; a test still importing it fails to load, so the quick gate shows it.
 - [ ] Commit per decision, then the removal.
 
 ### T5: One port suite on the two real boards, and a NATS server per file
 
-**Files:** `test/support/places/board-port-suite.mjs` (grown from `test/contract/wake-records.mjs`);
-`test/board-port-local.integration.mjs`, `test/board-port-nats.integration.mjs`; `test/nats/server.mjs` (a server per
+**Files:** `test/support/places/board-port-suite.mjs` (grown from `test/support/places/contract/wake-records.mjs`);
+`test/board-port-local.integration.mjs`, `test/board-port-nats.integration.mjs`; `test/support/places/nats/server.mjs` (a server per
 file, an account per case).
 
 - **Interfaces.** `boardPortSuite(openBoard: () => Promise<{ portAs(member): Port, grant(table), close() }>)`
@@ -189,7 +189,7 @@ file, an account per case).
 ### T6: The flows, run from `dist/`, the harness doors, and the doors that remain
 
 **Files:** `test/flows/*.flow.mjs` (one per flow in the design's §3.4 table); `test/harness-<harness>.integration.mjs`
-(one per hook command, fed the harness suite's recorded events); `test/harness/` (the stand-ins, removed once the
+(one per hook command, fed the harness suite's recorded events); `test/support/places/harness/` (the stand-ins, removed once the
 harness suite is on `main`); `TECH_DEBT.md`; `package.json`'s `full-gate`; the remaining `*.integration.mjs` files,
 renamed for their door; the files emptied by T3–T5 removed.
 
@@ -220,7 +220,7 @@ renamed for their door; the files emptied by T3–T5 removed.
 
 ### T7: The fixtures' cost
 
-**Files:** `test/run-board.mjs`, `test/supervisor.mjs`, `test/watchdog.mjs`, the bulk-fixture builders.
+**Files:** `test/support/places/run-board.mjs`, `test/support/places/supervisor.mjs`, `test/support/values/watchdog.mjs`, the bulk-fixture builders.
 
 - One Node start per command: keep "every child ends with its file" without a supervisor process per command, or
   measure that it cannot be done and record why in `TESTING.md`'s traps.

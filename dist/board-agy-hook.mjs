@@ -3980,6 +3980,11 @@ function isLive2(record, now) {
 function hasLiveForwarder(records2, now) {
   return records2.some((record) => isLive2(record, now));
 }
+function claimAmong(records2, holder, now) {
+  const others = records2.filter((record) => record.holder !== holder);
+  if (hasLiveForwarder(others, now)) return { refused: true };
+  return { refused: false, lapsed: others.map((record) => record.holder) };
+}
 
 // src/local/forwarder-record.mjs
 import { stat as stat2 } from "node:fs/promises";
@@ -4054,9 +4059,9 @@ async function renewForwarderRecord(folder, lease, { clock, signal }) {
   });
 }
 async function removeLapsedWhereNoOtherIsLive(folder, lease, clock) {
-  const others = (await readForwarderRecords(folder)).filter(({ holder }) => holder !== lease.holder);
-  if (hasLiveForwarder(others, clock.now())) throw runningRefusal(folder);
-  for (const { holder } of others) await removeIfPresent(fileOf(folder, holder));
+  const claim = claimAmong(await readForwarderRecords(folder), lease.holder, clock.now());
+  if (claim.refused) throw runningRefusal(folder);
+  for (const holder of claim.lapsed) await removeIfPresent(fileOf(folder, holder));
 }
 async function isThere(file) {
   try {
@@ -4462,9 +4467,11 @@ function unconfirmed(id, failure) {
 // src/local/outbox.mjs
 var MAX_SERVED_OUTBOX_ENTRIES = 2 * MAX_OUTBOX_ENTRIES;
 async function readOutbox(outbox, { openFolder = opendir } = {}) {
-  const { count, requests } = await countedEntries(outbox, MAX_SERVED_OUTBOX_ENTRIES + 1, openFolder);
-  if (count > MAX_SERVED_OUTBOX_ENTRIES) return { names: [], overfull: true };
-  return { names: requests.sort(), overfull: false };
+  return outboxOf(await entriesOf(outbox, MAX_SERVED_OUTBOX_ENTRIES + 1, openFolder));
+}
+function outboxOf(entries) {
+  if (entries.length > MAX_SERVED_OUTBOX_ENTRIES) return { names: [], overfull: true };
+  return { names: entries.filter(isRequest).map(({ name }) => name).sort(), overfull: false };
 }
 async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = opendir }) {
   const { outbox, member } = own;
@@ -4477,8 +4484,8 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
       return temporary;
     },
     async (temporary) => {
-      const { count } = await countedEntries(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
-      if (count > MAX_OUTBOX_ENTRIES) {
+      const counted = await entriesOf(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
+      if (counted.length > MAX_OUTBOX_ENTRIES) {
         await rm2(temporary, { force: true });
         throw wroteNothing(new BoardRefusal(
           "outbox-full",
@@ -4499,27 +4506,25 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
   );
   return existing;
 }
-async function countedEntries(outbox, most, openFolder) {
+async function entriesOf(outbox, most, openFolder) {
   let folder;
   try {
     folder = await openFolder(outbox);
   } catch (error) {
-    if (error?.code === "ENOENT") return { count: 0, requests: [] };
+    if (error?.code === "ENOENT") return [];
     throw error;
   }
-  const requests = [];
-  let count = 0;
+  const entries = [];
   try {
-    while (count < most) {
+    while (entries.length < most) {
       const entry = await folder.read();
       if (entry === null) break;
-      count += 1;
-      if (isRequest(entry)) requests.push(entry.name);
+      entries.push(entry);
     }
   } finally {
     await folder.close();
   }
-  return { count, requests };
+  return entries;
 }
 function isRequest(entry) {
   return entry.isFile() && entry.name.endsWith(".json") && !entry.name.startsWith(".");

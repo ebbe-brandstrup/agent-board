@@ -1,19 +1,19 @@
-import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { readFile, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
-import { boardProcesses, isRunning, signalAll } from './local/started-forwarders.mjs';
-import { entryHeldAtRelease } from './local/held-at-release.mjs';
-import { liveForwarderRecords } from './local/forwarder-liveness.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { boardProcesses, isRunning, signalAll } from './support/places/local/started-forwarders.mjs';
+import { entryHeldAtRelease } from './support/places/local/held-at-release.mjs';
+import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { readOutbox } from '../src/local/outbox.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
-import { agyPluginPath, commandPath } from './commands.mjs';
-import { runProcess, startSupervised, valueOf } from './run-board.mjs';
-import { scratchFolders } from './scratch.mjs';
+import { agyPluginPath, commandPath } from './support/places/commands.mjs';
+import { runProcess, startSupervised, valueOf } from './support/places/run-board.mjs';
+import { scratchFolders } from './support/places/scratch.mjs';
 
 const newScratch = scratchFolders('board-started-');
 

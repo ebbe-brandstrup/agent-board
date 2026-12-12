@@ -4,9 +4,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, beforeEach, describe, test } from './watchdog.mjs';
+import { afterEach, beforeEach, describe, test } from './support/values/watchdog.mjs';
 
-const WATCHDOG = new URL('./watchdog.mjs', import.meta.url).href;
+const WATCHDOG = new URL('./support/values/watchdog.mjs', import.meta.url).href;
 const FIXTURE_RUN_MS = 60_000;
 
 /**

@@ -76,3 +76,20 @@ export function isLive(record, now) {
 export function hasLiveForwarder(records, now) {
   return records.some((record) => isLive(record, now));
 }
+
+/**
+ * What a forwarder taking or renewing its own record does with the other forwarders' records: while
+ * any of them is live, the claim is refused; otherwise it names each of them, all lapsed, for
+ * removal. The claimant's own record, live or lapsed, neither refuses the claim nor is named.
+ *
+ * @param {ForwarderRecord[]} records every record in the board's forwarders folder
+ * @param {string} holder the claimant's token
+ * @param {number} now milliseconds since the epoch
+ * @returns {{ refused: true } | { refused: false, lapsed: string[] }} the refusal, or the holders of
+ *   the records to remove
+ */
+export function claimAmong(records, holder, now) {
+  const others = records.filter((record) => record.holder !== holder);
+  if (hasLiveForwarder(others, now)) return { refused: true };
+  return { refused: false, lapsed: others.map((record) => record.holder) };
+}

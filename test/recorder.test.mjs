@@ -1,5 +1,5 @@
-import { virtualClock } from './clock.mjs';
-import { test } from './watchdog.mjs';
+import { virtualClock } from './support/values/clock.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { BoardId } from '../src/ids.mjs';
@@ -8,7 +8,7 @@ import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { recordBoard } from '../src/recorder/recording.mjs';
 import { openView } from '../src/recorder/view.mjs';
-import { scratchFolders } from './scratch.mjs';
+import { scratchFolders } from './support/places/scratch.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic, recorder] = ['run/builder', 'run/critic', 'run/recorder'].map((id) => MemberId.parse(id));

@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { TimeoutError } from '@nats-io/nats-core';
 import { BoardId } from '../src/ids.mjs';
@@ -13,7 +13,7 @@ import { unreadOf } from '../src/nats/unread.mjs';
 import { newPost, serialiseRecord } from '../src/records.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { EMPTY_WAKE_RECORD } from '../src/wake-record.mjs';
-import { boundedClock } from './clock.mjs';
+import { boundedClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const critic = MemberId.parse('run/critic');

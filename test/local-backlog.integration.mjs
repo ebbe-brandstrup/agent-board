@@ -1,16 +1,17 @@
-import { describe, test, beforeEach, afterEach } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
-import { boardFiles } from './local/board-files.mjs';
-import { placeInOutbox, postTo, waitingAcknowledgement } from './local/outbox-files.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { boardFiles } from './support/places/local/board-files.mjs';
+import { placeInOutbox } from './support/places/local/outbox-files.mjs';
+import { postTo, waitingAcknowledgement } from './support/values/local/outbox-requests.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { MAX_SERVED_OUTBOX_ENTRIES } from '../src/local/outbox.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { requestFileName } from '../src/forwarder/requests.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { systemTiming } from './clock.mjs';
+import { systemTiming } from './support/values/clock.mjs';
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
 const { DatabaseSync } = await loadSqlite();

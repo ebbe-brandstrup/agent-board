@@ -1,10 +1,10 @@
-import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { wakeRecordContract } from './contract/wake-records.mjs';
+import { wakeRecordContract } from './support/places/contract/wake-records.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { makeOwnFolder, ownFoldersOf } from '../src/local/board-folders.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';

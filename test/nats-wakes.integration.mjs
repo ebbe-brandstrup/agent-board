@@ -1,12 +1,12 @@
-import { describe, test, beforeEach, afterEach } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { jetstream } from '@nats-io/jetstream';
 import { Kvm } from '@nats-io/kv';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { wakeRecordContract } from './contract/wake-records.mjs';
-import { newNatsBoard } from './nats/board-factory.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { wakeRecordContract } from './support/places/contract/wake-records.mjs';
+import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { openNatsBoard } from '../src/nats/adapter.mjs';
@@ -15,7 +15,7 @@ import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
-import { systemTiming } from './clock.mjs';
+import { systemTiming } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { timeText } from '../src/time-forms.mjs';
 

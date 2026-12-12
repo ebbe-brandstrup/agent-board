@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { nextStep, submitPost, submitRead, wroteNothing } from '../src/forwarder/submission.mjs';
 import { ASKS } from '../src/forwarder/requests.mjs';
@@ -6,7 +6,7 @@ import { BoardId } from '../src/ids.mjs';
 import { isLive, leaseUntil } from '../src/lease.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { boundedClock, virtualClock } from './clock.mjs';
+import { boundedClock, virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const closed = () => new BoardRefusal('no-board', 'the connection to the board closed');

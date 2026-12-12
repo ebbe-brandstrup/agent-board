@@ -1,4 +1,4 @@
-import { describe, test, before, after } from './watchdog.mjs';
+import { describe, test, before, after } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
@@ -17,9 +17,8 @@ import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { timingOf } from '../src/timing.mjs';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { RECORDER, RECORDER_GRANTS } from './contract/recorder.mjs';
-import { newNatsBoard } from './nats/board-factory.mjs';
+import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/members.mjs';
+import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 
 /** The instant the case's wake is stamped with, taken from no clock. */
 const AT_MS = 1_700_000_000_000;

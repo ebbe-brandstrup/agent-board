@@ -1,15 +1,14 @@
-import { test } from './watchdog.mjs';
+import { test, eventually, NO_CASE, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { commandPath } from './commands.mjs';
-import { runBoard, startSupervised, valueOf } from './run-board.mjs';
-import { eventually, NO_CASE, settles } from './watchdog.mjs';
-import { startNatsServer } from './nats/server.mjs';
-import { startForwarder } from './nats/board-factory.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { commandPath } from './support/places/commands.mjs';
+import { runBoard, startSupervised, valueOf } from './support/places/run-board.mjs';
+import { startNatsServer } from './support/places/nats/server.mjs';
+import { startForwarder } from './support/places/nats/board-factory.mjs';
 
 const { builder, critic } = MEMBERS;
 

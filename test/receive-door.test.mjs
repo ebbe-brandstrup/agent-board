@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { runSingleCommand } from '../src/command.mjs';
 import { BoardId } from '../src/ids.mjs';
@@ -7,7 +7,7 @@ import { RECEIVE } from '../src/receiver/commands.mjs';
 import { framed, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { finish } from '../src/process-io.mjs';
-import { otherWorkFirst, virtualClock } from './clock.mjs';
+import { otherWorkFirst, virtualClock } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { timeText } from '../src/time-forms.mjs';
 import { systemClock } from '../src/system-clock.mjs';

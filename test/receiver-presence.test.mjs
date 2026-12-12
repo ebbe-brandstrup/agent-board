@@ -1,10 +1,10 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { systemClock } from '../src/system-clock.mjs';
-import { boardHolding, critic, messageSaying, receiveWith } from './receiver/memory-board.mjs';
+import { boardHolding, critic, messageSaying, receiveWith } from './support/values/receiver/memory-board.mjs';
 
 const withdrawals = (board) => board.calls.filter(([name, , ttl]) => name === 'heartbeat' && ttl === 0);
 const succeeding = { run: async () => ({ status: 0 }) };

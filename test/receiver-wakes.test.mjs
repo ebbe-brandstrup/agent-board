@@ -1,8 +1,8 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { framedIds, RENEWAL_NOTE, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
-import { boardHolding, frameFor, INTERVAL, messageSaying, PRESENCE_MS, receiveWith, session } from './receiver/memory-board.mjs';
+import { boardHolding, frameFor, INTERVAL, messageSaying, PRESENCE_MS, receiveWith, session } from './support/values/receiver/memory-board.mjs';
 
 const renewed = (stream, status) => ({ handedOver: [], failed: [], ended: 'renewed', exit: { stream, status, text: RENEWAL_NOTE } });
 

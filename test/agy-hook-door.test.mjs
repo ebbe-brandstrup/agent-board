@@ -1,7 +1,7 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { commandPath } from './commands.mjs';
+import { commandPath } from './support/places/commands.mjs';
 
 const hookCommand = commandPath('board-agy-hook');
 const event = JSON.stringify({ conversationId: 'c', rootConversationId: 'c', transcriptPath: '/nowhere', hookEventName: 'x' });

@@ -1,10 +1,10 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { TimeoutError } from '@nats-io/nats-core';
 import { clientOver, connectWith } from '../src/nats/board-client.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
-import { apiReply, connectionToSlowServer, notFound } from './nats/stub-connection.mjs';
+import { apiReply, connectionToSlowServer, notFound } from './support/values/nats/stub-connection.mjs';
 
 /**
  * What stands between the board and the library: every request the library makes of the server

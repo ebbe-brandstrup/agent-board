@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';

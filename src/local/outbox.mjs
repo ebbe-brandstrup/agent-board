@@ -30,9 +30,21 @@ export const MAX_SERVED_OUTBOX_ENTRIES = 2 * MAX_OUTBOX_ENTRIES;
  * @throws the error of an outbox that cannot be read, such as `EACCES`
  */
 export async function readOutbox(outbox, { openFolder = opendir } = {}) {
-  const { count, requests } = await countedEntries(outbox, MAX_SERVED_OUTBOX_ENTRIES + 1, openFolder);
-  if (count > MAX_SERVED_OUTBOX_ENTRIES) return { names: [], overfull: true };
-  return { names: requests.sort(), overfull: false };
+  return outboxOf(await entriesOf(outbox, MAX_SERVED_OUTBOX_ENTRIES + 1, openFolder));
+}
+
+/**
+ * The outbox a read gives from the entries it counted: where they are more than
+ * `MAX_SERVED_OUTBOX_ENTRIES`, whatever their kind or name, no names and `overfull`; otherwise the
+ * names of its requests, the regular `.json` files whose names do not start with `.`, in order.
+ *
+ * @param {{ name: string, isFile: () => boolean }[]} entries the outbox's entries, as a folder
+ *   listing gives them
+ * @returns {{ names: string[], overfull: boolean }}
+ */
+export function outboxOf(entries) {
+  if (entries.length > MAX_SERVED_OUTBOX_ENTRIES) return { names: [], overfull: true };
+  return { names: entries.filter(isRequest).map(({ name }) => name).sort(), overfull: false };
 }
 
 /**
@@ -77,8 +89,8 @@ export async function writeIntoOutbox(own, { name, text }, { now, openFolder = o
       return temporary;
     },
     async (temporary) => {
-      const { count } = await countedEntries(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
-      if (count > MAX_OUTBOX_ENTRIES) {
+      const counted = await entriesOf(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
+      if (counted.length > MAX_OUTBOX_ENTRIES) {
         await rm(temporary, { force: true });
         throw wroteNothing(new BoardRefusal(
           'outbox-full',
@@ -100,28 +112,26 @@ export async function writeIntoOutbox(own, { name, text }, { now, openFolder = o
   return existing;
 }
 
-/** The outbox's entries counted up to `most`, with the names of the requests among them. */
-async function countedEntries(outbox, most, openFolder) {
+/** The outbox's entries, as far as the first `most` of them; an outbox that is not there has none. */
+async function entriesOf(outbox, most, openFolder) {
   let folder;
   try {
     folder = await openFolder(outbox);
   } catch (error) {
-    if (error?.code === 'ENOENT') return { count: 0, requests: [] };
+    if (error?.code === 'ENOENT') return [];
     throw error;
   }
-  const requests = [];
-  let count = 0;
+  const entries = [];
   try {
-    while (count < most) {
+    while (entries.length < most) {
       const entry = await folder.read();
       if (entry === null) break;
-      count += 1;
-      if (isRequest(entry)) requests.push(entry.name);
+      entries.push(entry);
     }
   } finally {
     await folder.close();
   }
-  return { count, requests };
+  return entries;
 }
 
 function isRequest(entry) {

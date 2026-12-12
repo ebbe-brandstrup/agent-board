@@ -67,15 +67,16 @@ for a whole run says so in the catalogue below.
 a crash report. A case that must kill a process uses `SIGKILL` or `SIGTERM`.
 
 **The clock is given, never read.** The code under test reads and waits only on the clock it is given. A unit case
-moves a virtual clock (`test/clock.mjs`); eslint refuses a test that reads the machine's clock or a timer, and refuses
-source code that reads any clock but the one it is given.
+moves a virtual clock (`test/support/values/clock.mjs`); eslint refuses a test that reads the machine's clock or a
+timer, and refuses source code that reads any clock but the one it is given.
 
-**Every wait ends at one watchdog** (`test/watchdog.mjs`), five minutes by default, and fails naming what it waited
-for. No case carries a time limit of its own: every case and hook is declared through the watchdog, which ends it at
-four times the watchdog however its file is run. A loaded machine raises the watchdog with `BOARD_TEST_WATCHDOG_MS`.
+**Every wait ends at one watchdog** (`test/support/values/watchdog.mjs`), five minutes by default, and fails naming
+what it waited for. No case carries a time limit of its own: every case and hook is declared through the watchdog,
+which ends it at four times the watchdog however its file is run. A loaded machine raises the watchdog with
+`BOARD_TEST_WATCHDOG_MS`.
 
-**Every process a test starts runs under the supervisor** (`test/supervisor.mjs`), started through
-`test/run-board.mjs`, which ends it with the test's file even when that file is killed from outside.
+**Every process a test starts runs under the supervisor** (`test/support/places/supervisor.mjs`), started through
+`test/support/places/run-board.mjs`, which ends it with the test's file even when that file is killed from outside.
 
 ## Gates
 
@@ -138,21 +139,33 @@ A change runs the tests at the layer it touches, one file at a time while iterat
 
 ## Fixtures and traps
 
-Each fixture under `test/`, with what it builds and what it costs. "Per case" is a cost paid again by every case that
-uses it; a fixture that holds state across a file or a run says so.
+The fixtures live under `test/support/`, split by what they build. A fixture under `values/` builds values: it starts
+no process, writes no file, opens no socket and imports nothing under `places/`, so a unit test may import it. A
+fixture under `places/` builds or acts on a place, a folder, a process, a server or a board, and only door and flow
+tests import it. A fixture that would build both is two fixtures, one in each.
 
-| Fixture | What it builds | Cost |
+Each fixture, with what it builds and what it costs. "Per case" is a cost paid again by every case that uses it; a
+fixture that holds state across a file or a run says so.
+
+| Fixture under `test/support/values/` | What it builds | Cost |
 | --- | --- | --- |
 | `watchdog.mjs` | `test`, `describe` and the hooks with the case limit; `eventually` and `settles`, the waits bounded by the watchdog | free; a wait that probes through a command run pays that run on every probe |
+| `clock.mjs` | `virtualClock`, `boundedClock` and `steppedClock`, clocks a case moves; `systemTiming`, the machine's clock with default leases | free |
+| `members.mjs` | `MEMBERS` and `GRANTS`, the members the cases run with and who works with whom among them; `RECORDER` and `RECORDER_GRANTS`, the recorder's member and its grants | free |
+| `local/outbox-requests.mjs` | post and acknowledgement requests as a member's command writes them, and fresh message ids in the order the board decides them | free |
+| `nats/stub-connection.mjs` | a stand-in for a NATS connection's wire, for unit tests that count requests | free |
+| `receiver/memory-board.mjs` | an in-memory board for the receiver's unit tests | free |
+
+| Fixture under `test/support/places/` | What it builds | Cost |
+| --- | --- | --- |
 | `supervisor.mjs` | a Node process that runs one command and kills it when the test file's lifeline closes | one extra Node start for every process a test starts |
 | `run-board.mjs` | `runBoard`, `runCommand` and `runProcess` run a command to its end under the supervisor; `startSupervised` for a long-lived one; `valueOf` reads the one JSON value a command printed | each command run is two Node starts, the supervisor and the command, plus whatever the command opens; the unit of cost in most door cases |
 | `commands.mjs` | the path of each command, from `bin/`, or with `BOARD_COMMANDS_FROM=dist` from a copy of `dist/` in a temporary folder; the agy plugin's folder | one copy per file, held for the file's run |
 | `scratch.mjs` | temporary folders for one file, removed after its tests | cheap |
-| `clock.mjs` | `virtualClock`, `boundedClock` and `steppedClock`, clocks a case moves; `systemTiming`, the machine's clock with default leases | free |
 | `pass-marker.mjs` | `afterAPass`: a post that answers delivered, proving a whole forwarder pass happened since | one command run per use |
 | `local/board-factory.mjs` | `newLocalBoard`: a local board in a fresh temporary folder, its configuration and grants; `start()` runs a forwarder supervised; `holdDelivery`, `pauseForwarders`, `killForwarders`; a forwarder runs only between `start()` or `allowForwarders()` and `stop()` | per case: a folder, plus a forwarder (two processes) when started |
 | `local/board-files.mjs` | reads and writes in a local board folder: outbox files as a member writes them, refusals and posts read through the record store | in-process SQLite; cheap |
-| `local/outbox-files.mjs` | requests placed in an outbox, many at once by staging and renaming | in-process; the bulk cases write 20,000 files |
+| `local/outbox-files.mjs` | `placeInOutbox`: requests placed in an outbox, many at once by staging and renaming | in-process; the bulk cases write 20,000 files |
 | `local/forwarder-liveness.mjs` | the forwarder records live now on the machine's clock | in-process; cheap |
 | `local/started-forwarders.mjs` | the processes working in a board folder, the forwarders its commands started; ends them all | `/proc` on Linux, one `lsof` run per look elsewhere |
 | `local/fake-board-entry.mjs` | a stand-in `board` entry a forwarder starter runs, logging each run and behaving as the case tells it | per case: a folder; one Node start per run |
@@ -162,13 +175,11 @@ uses it; a fixture that holds state across a file or a run says so.
 | `nats/board-factory.mjs` | `newNatsBoard`: a server, a grants folder, a credential and an in-process keeper per member granted; `start()` runs a forwarder supervised | per board: a server, its provisioning, a credential issue and keeper per member, a forwarder (two processes) when started; the most expensive fixture |
 | `nats/cutting-proxy.mjs` | a TCP proxy that forwards one publish, then withholds replies and cuts the client | in-process; cheap |
 | `nats/latency-proxy.mjs` | a TCP proxy that delays every server byte and counts publishes | in-process; adds its delay to every request by design |
-| `nats/stub-connection.mjs` | a stand-in for a NATS connection's wire, for unit tests that count requests | free |
-| `contract/members.mjs` | the members and grants the contract suites use; `freshBoardForEachTest`, a granted board with a forwarder for each case | per case: a whole board; on NATS, a whole `nats-server` |
+| `contract/fresh-board.mjs` | `freshBoardForEachTest`, a board with the members' grants and a running forwarder for each case | per case: a whole board; on NATS, a whole `nats-server` |
 | `contract/sessions.mjs` | stand-in claude, pi and agy sessions, bare `board-receive` processes and a logging `codex`, all supervised | per case: a board and forwarder, and per session a supervisor, a stand-in, a shell and a `board-receive` per hook run; looking for nothing unread costs three seconds of real time |
 | `contract/recorder.mjs` | `recordOnce` and `recordWatching` run `board-recorder`; readers of its view; an in-process OTLP sink | one recorder process per call |
-| `contract/*.mjs` suites | the contract suites, run on each board by the `local`, `nats`, `local-receiver` and `nats-receiver` door files; `wake-records.mjs`, the start of a board port suite, imported by `local-unread.integration.mjs`, `nats-wakes.integration.mjs`, `local-wake-records.test.mjs`, `nats-wake-records.test.mjs` and `board-folder.test.mjs` | as the board fixtures they build |
+| `contract/*.mjs` suites | the contract suites, run on each board by the `local`, `nats`, `local-receiver` and `nats-receiver` door files; `wake-records.mjs`, the start of a board port suite, run by `local-unread.integration.mjs` and `nats-wakes.integration.mjs` | as the board fixtures they build |
 | `harness/` | stand-in claude, pi and agy sessions that run the real hook commands and record each event; `codex`, which logs its arguments; `clock-ahead.mjs`, which moves a receiver's clock ahead | each hook run is a shell and a `board-receive` Node start; agy runs its plugin's hooks |
-| `receiver/memory-board.mjs` | an in-memory board for the receiver's unit tests | free |
 
 Traps:
 

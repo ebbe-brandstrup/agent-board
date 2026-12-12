@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { BoardRefusal } from '../refusal.mjs';
-import { forwarderRecord, hasLiveForwarder, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
+import { claimAmong, forwarderRecord, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 
 import { jsonNamesIn, removeIfPresent, textIfPresent, writeAtomically } from './files.mjs';
 import { underClaimLock } from './claim-lock.mjs';
@@ -65,9 +65,9 @@ export async function renewForwarderRecord(folder, lease, { clock, signal }) {
 
 /** Removes the other forwarders' records, all lapsed, where none of them is live; run holding the claim lock. */
 async function removeLapsedWhereNoOtherIsLive(folder, lease, clock) {
-  const others = (await readForwarderRecords(folder)).filter(({ holder }) => holder !== lease.holder);
-  if (hasLiveForwarder(others, clock.now())) throw runningRefusal(folder);
-  for (const { holder } of others) await removeIfPresent(fileOf(folder, holder));
+  const claim = claimAmong(await readForwarderRecords(folder), lease.holder, clock.now());
+  if (claim.refused) throw runningRefusal(folder);
+  for (const holder of claim.lapsed) await removeIfPresent(fileOf(folder, holder));
 }
 
 async function isThere(file) {

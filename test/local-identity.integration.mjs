@@ -1,11 +1,11 @@
-import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { access, chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
-import { boardFiles } from './local/board-files.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { boardFiles } from './support/places/local/board-files.mjs';
 import { forwarderRecord, readForwarderRecords, serialiseForwarderRecord } from '../src/local/forwarder-record.mjs';
 import { temporaryNameFor } from '../src/local/files.mjs';
 import { writeInBoard } from '../src/local/board-folders.mjs';
@@ -14,8 +14,8 @@ import { heartbeatFor, serialiseHeartbeat } from '../src/local/heartbeat.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { runCommand } from './run-board.mjs';
-import { systemTiming } from './clock.mjs';
+import { runCommand } from './support/places/run-board.mjs';
+import { systemTiming } from './support/values/clock.mjs';
 import { DEFAULT_LEASES } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 

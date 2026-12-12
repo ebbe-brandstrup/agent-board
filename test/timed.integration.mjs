@@ -1,7 +1,7 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { runProcess } from './run-board.mjs';
+import { runProcess } from './support/places/run-board.mjs';
 
 const TIMED = fileURLToPath(new URL('../scripts/timed.mjs', import.meta.url));
 const USAGE = 'usage: node scripts/timed.mjs <name> -- <shell command>';

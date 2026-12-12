@@ -1,13 +1,13 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { openView } from '../src/recorder/view.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { viewTablesIfBuilt } from './contract/recorder.mjs';
-import { scratchFolders } from './scratch.mjs';
-import { boundedClock, virtualClock } from './clock.mjs';
+import { viewTablesIfBuilt } from './support/places/contract/recorder.mjs';
+import { scratchFolders } from './support/places/scratch.mjs';
+import { boundedClock, virtualClock } from './support/values/clock.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 const newScratch = scratchFolders('board-view-');

@@ -1,8 +1,8 @@
-import { after, test } from './watchdog.mjs';
+import { after, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { openBoard } from '../src/open-board.mjs';
-import { endBoardProcesses } from './local/started-forwarders.mjs';
-import { fakeBoardEntryIn } from './local/fake-board-entry.mjs';
+import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
+import { fakeBoardEntryIn } from './support/places/local/fake-board-entry.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,8 +12,8 @@ import { runCommand } from '../src/command.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { framed } from '../src/receiver/frame.mjs';
-import { commandPath } from './commands.mjs';
-import { steppedClock, virtualClock } from './clock.mjs';
+import { commandPath } from './support/places/commands.mjs';
+import { steppedClock, virtualClock } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 

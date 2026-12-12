@@ -1,18 +1,19 @@
-import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
-import { boardFiles } from './local/board-files.mjs';
-import { idsInOrder, placeInOutbox, postTo, waitingAcknowledgement } from './local/outbox-files.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { boardFiles } from './support/places/local/board-files.mjs';
+import { idsInOrder, postTo, waitingAcknowledgement } from './support/values/local/outbox-requests.mjs';
+import { placeInOutbox } from './support/places/local/outbox-files.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { MAX_OUTBOX_ENTRIES } from '../src/local/outbox.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { postRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { systemTiming } from './clock.mjs';
+import { systemTiming } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
