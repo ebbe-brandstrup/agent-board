@@ -107,7 +107,7 @@ test("a member's folders are touched only through the own folders ownFoldersOf g
   const own = await ownFoldersOf(folder, member);
   const copied = { ...own };
   await assert.rejects(makeOwnFolder(copied, own.outbox), TypeError);
-  await assert.rejects(writeInOwnFolder(copied, own.heartbeat, '{}', systemTiming.clock.now), TypeError);
+  await assert.rejects(writeInOwnFolder(copied, own.memberRecord, '{}', systemTiming.clock.now), TypeError);
   await assert.rejects(writeIntoOutbox(copied, { name: 'a.json', text: '{}' }, { now: systemTiming.clock.now }), TypeError);
   await assert.rejects(commitWakeRecord(copied, -1, EMPTY_WAKE_RECORD, { clock: systemTiming.clock }), TypeError);
   await assert.rejects(readWakeRecord(copied, { clock: systemTiming.clock }), TypeError);

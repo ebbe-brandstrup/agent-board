@@ -1,8 +1,10 @@
-import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { openLocalBoard } from '../../src/local/adapter.mjs';
 import { boardFolder } from '../../src/local/board-folder.mjs';
+import { MemberId } from '../../src/member-id.mjs';
 import { writeInBoard } from '../../src/local/board-folders.mjs';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
 import { afterAPass } from '../pass-marker.mjs';
@@ -32,6 +34,10 @@ const ONE_USER = 'the local board refuses a caller posting as another member onl
  * - `envOf(member)` is the environment that member's own commands run with to reach this board,
  *   such as its receiver and its read door; on the local board, every member's is the same.
  * - `as(member)` is the caller of that member: its `run` runs `board` as that member's caller.
+ * - `portOf(member)` resolves to a port of the board, opened in this process as that member's own
+ *   commands open it; on the local board, every member's is the same.
+ * - `placeRecordText(member, text)` puts `text` where the board keeps the member's record, as a
+ *   board written by an earlier version, or a damaged one, holds it.
  * - The factory's `capabilities` name what only some boards do, each `true` where its boards do it
  *   and otherwise the reason they do not: `refusesImpersonation`, refusing a member's caller posting
  *   as another member, and `queuesReads`, taking a read while the board can record nothing and
@@ -65,6 +71,12 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     run,
     runText: (args, input) => runBoard(args, env, input),
     as: () => ({ run }),
+    portOf: async () => openLocalBoard(folder, systemTiming),
+    placeRecordText: async (member, text) => {
+      const file = boardFolder(folder).memberRecord(MemberId.parse(member));
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, text);
+    },
     grant: (table, name = 'contract') => writeGrants(folder, name, table),
     writeGrantsText: (name, text) => writeInBoard(folder, path.join(folder, 'grants', `${name}.json`), text, systemTiming.clock.now),
     removeGrantsTable: (name) => rm(path.join(folder, 'grants', `${name}.json`)),

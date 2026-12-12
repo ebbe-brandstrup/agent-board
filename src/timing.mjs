@@ -7,7 +7,7 @@ import { shaped } from './shape.mjs';
 export const DEFAULT_LEASES = Object.freeze({
   /** A forwarder's record: a forwarder that is making progress from one that is not. */
   forwarder: 10_000,
-  /** A member's heartbeat: a member whose receiver runs from one whose receiver does not. */
+  /** A member's waiter lease, as its receiver and `board heartbeat` renew it: a member that listens from one that does not. */
   presence: 30_000,
   /** A message handed to a NATS listener: a listener that took it from one that did not. */
   redelivery: 30_000,

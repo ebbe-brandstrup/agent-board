@@ -109,7 +109,7 @@ section 2. This plan restates none of them.
 - [ ] **Run** `node --test test/member-state.test.mjs`; see each fail for the missing module. **Implement**; run green.
 - [ ] **Commit.**
 
-### T3: The record on both boards (P-STATE, A22, A23)
+### [x] T3: The record on both boards (P-STATE, A22, A23)
 
 **Files:** Modify `src/adapter.mjs` (port), both adapters and their stores; retire `src/local/heartbeat.mjs` into the
 record; create `src/harness-process.mjs` (the effect that answers whether a recorded process lives); `src/subcommands.mjs`

@@ -68,6 +68,10 @@ export function boardHolding(messages, { duringWait = () => {}, committedFirstEl
       return read.has(id.toString()) ? { delivered: 'then', read: 'later' } : { delivered: 'then' };
     },
     present: unused,
+    recordBaseline: unused,
+    recordLayer: unused,
+    memberRecord: unused,
+    memberState: unused,
     posts: unused,
     show: unused,
     records: unused,

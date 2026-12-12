@@ -2570,7 +2570,7 @@ function requireWithinLimit(text2) {
 }
 
 // src/adapter.mjs
-var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "markRead", "heartbeat", "facts", "present", "posts", "show", "armReceiver", "armedReceiver", "lastWake", "records", "mayPost"]);
+var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "markRead", "heartbeat", "recordBaseline", "recordLayer", "memberRecord", "memberState", "facts", "present", "posts", "show", "armReceiver", "armedReceiver", "lastWake", "records", "mayPost"]);
 function asPort(implementation) {
   const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== "function");
   if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(", ")}`);
@@ -2615,10 +2615,10 @@ var SUBCOMMANDS = Object.freeze({
   ),
   heartbeat: subcommand(
     "--as <id> [--ttl <ms>]",
-    "Marks <id> present for the time to live, the board's presence lease where --ttl is not given.",
+    "Keeps <id> listening for the time to live, the board's presence lease where --ttl is not given, as a member with no harness listens: it takes the member's record where the member is not present, and leaves a record whose receiver is listening or whose session is working to it. Prints whether the member is then present, and until when.",
     async ({ as, ttl }, io2) => {
       const { port, timing } = await io2.board();
-      return { present: true, ...await port.heartbeat(as, ttl ?? timing.leases.presence) };
+      return port.heartbeat(as, ttl ?? timing.leases.presence);
     }
   ),
   facts: subcommand(
@@ -2630,6 +2630,11 @@ var SUBCOMMANDS = Object.freeze({
     "<id>",
     "Prints whether the member <id> is present.",
     async ({ id }, io2) => ({ present: await (await io2.port()).present(id) })
+  ),
+  state: subcommand(
+    "<id>",
+    "Prints the state of the member <id> and since when: `working` in a turn, `listening` with a waiter attached, `deaf` with neither, `offline` once its harness has ended; `since` is left out where it is unknown.",
+    async ({ id }, io2) => (await io2.port()).memberState(id)
   ),
   posts: subcommand(
     "--as <id> --from <id>",
@@ -2676,8 +2681,8 @@ async function installationOf(io2) {
   if (installation === void 0) throw new BoardRefusal("not-supported", "credentials and the stream are for a NATS board only");
   return installation;
 }
-function subcommand(form, does, run) {
-  return Object.freeze({ arguments: form, does, form: formOf(form), run });
+function subcommand(form, does, run2) {
+  return Object.freeze({ arguments: form, does, form: formOf(form), run: run2 });
 }
 
 // src/command.mjs
@@ -2703,9 +2708,9 @@ async function runSingleCommand(name, command, args, io2, { forHarness = false }
   return { exitCode: EXIT.refusal, value: outcome2.value, stderr: `${reason}
 ` };
 }
-async function answer(label, { form, run }, args, io2) {
+async function answer(label, { form, run: run2 }, args, io2) {
   try {
-    const result = await run(argumentsFor(form, args), io2);
+    const result = await run2(argumentsFor(form, args), io2);
     if (!(result instanceof Answer)) return { exitCode: EXIT.success, value: result };
     return { exitCode: result.exitCode, value: result.value, ...result.stderr === void 0 ? {} : { stderr: result.stderr }, ...result.stdout === void 0 ? {} : { stdout: result.stdout } };
   } catch (error) {
@@ -2727,7 +2732,7 @@ function badInvocation(why) {
 // src/process-io.mjs
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdir as mkdir2, readFile as readFile4, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile5, writeFile } from "node:fs/promises";
 import path12 from "node:path";
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
@@ -2760,15 +2765,15 @@ var TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 function shaped(value, fields, refusal) {
   const refuse = refuserFor(refusal);
   if (!isJsonObject(value)) refuse("must be a JSON object");
-  const present3 = Object.keys(value).filter((key) => value[key] !== void 0);
-  const undeclared = present3.filter((key) => !Object.hasOwn(fields, key));
+  const present = Object.keys(value).filter((key) => value[key] !== void 0);
+  const undeclared = present.filter((key) => !Object.hasOwn(fields, key));
   if (undeclared.length > 0) refuse(`does not take ${undeclared.join(", ")}`);
   const declared = Object.entries(fields).map(([name, spec]) => ({ name, ...fieldSpec(spec) }));
-  const missing = declared.filter(({ name, optional }) => !optional && !present3.includes(name));
+  const missing = declared.filter(({ name, optional }) => !optional && !present.includes(name));
   if (missing.length > 0) refuse(`needs ${missing.map(({ name }) => name).join(" and ")}`);
-  const mistyped = declared.find(({ name, type }) => present3.includes(name) && !TYPES[type].accepts(value[name]));
+  const mistyped = declared.find(({ name, type }) => present.includes(name) && !TYPES[type].accepts(value[name]));
   if (mistyped) refuse(`${mistyped.name} must be ${TYPES[mistyped.type].described}`);
-  return Object.fromEntries(declared.filter(({ name }) => present3.includes(name)).map(({ name }) => [name, value[name]]));
+  return Object.fromEntries(declared.filter(({ name }) => present.includes(name)).map(({ name }) => [name, value[name]]));
 }
 function kinded(value, { key, kinds, absent }, refusal) {
   const refuse = refuserFor(refusal);
@@ -2818,7 +2823,7 @@ function isJsonObject(value) {
 var DEFAULT_LEASES = Object.freeze({
   /** A forwarder's record: a forwarder that is making progress from one that is not. */
   forwarder: 1e4,
-  /** A member's heartbeat: a member whose receiver runs from one whose receiver does not. */
+  /** A member's waiter lease, as its receiver and `board heartbeat` renew it: a member that listens from one that does not. */
   presence: 3e4,
   /** A message handed to a NATS listener: a listener that took it from one that did not. */
   redelivery: 3e4,
@@ -2861,10 +2866,10 @@ var PLATFORMS = {
     state: ["XDG_STATE_HOME", [".local", "state"]]
   }
 };
-function readConfig({ env, platform, readFile: readFile5, homedir: homedir2 }) {
+function readConfig({ env, platform, readFile: readFile6, homedir: homedir2 }) {
   const folders = userFolders(env, PLATFORMS[platform === "win32" ? "win32" : "other"], homedir2);
   const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
-  const configured = kinded(loadFile(readFile5, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL2);
+  const configured = kinded(loadFile(readFile6, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL2);
   const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
   const { leases } = configured;
   return Object.freeze({
@@ -2884,10 +2889,10 @@ function userFolders(env, platform, homedir2) {
     defaultFolder: platform.paths.join(folder(platform.state), "board")
   };
 }
-function loadFile(readFile5, { path: location, mayBeAbsent }) {
+function loadFile(readFile6, { path: location, mayBeAbsent }) {
   let text2;
   try {
-    text2 = String(readFile5(location, "utf8"));
+    text2 = String(readFile6(location, "utf8"));
   } catch (error) {
     if (error?.code === "ENOENT" && mayBeAbsent) return {};
     throw new BoardRefusal("bad-config", `the board configuration ${location} cannot be read: ${error?.message ?? error}`);
@@ -2936,7 +2941,6 @@ function localFolder(folder, { isAbsolute, defaultFolder }) {
 import path11 from "node:path";
 
 // src/local/adapter.mjs
-import { stat as stat2 } from "node:fs/promises";
 import path8 from "node:path";
 
 // src/grants.mjs
@@ -3191,6 +3195,11 @@ var SessionId = class _SessionId {
     return _SessionId.isSessionId(other) && other.toString() === this.#text;
   }
 };
+var HEARTBEAT_SESSION = "_board-heartbeat";
+function requireRecordedSession(text2) {
+  if (text2 !== HEARTBEAT_SESSION) SessionId.parse(text2);
+  return text2;
+}
 function requireSessionId(value) {
   if (!SessionId.isSessionId(value)) throw new BoardRefusal("bad-record", "a session id value is needed");
   return value;
@@ -3226,7 +3235,8 @@ function boardFolder(root) {
     forwarders: path2.join(root, "forwarders"),
     outbox: (member) => memberFolder(member, OUTBOX),
     state: (member) => memberFolder(member, STATE),
-    heartbeat: (member) => memberFolder(member, STATE, "heartbeat.json"),
+    memberRecord: (member) => memberFolder(member, STATE, "member.json"),
+    writerLock: (member) => memberFolder(member, STATE, "member.lock"),
     receiver: (member) => memberFolder(member, STATE, "receiver.json"),
     wakes: (member) => memberFolder(member, STATE, "wakes.sqlite")
   });
@@ -3406,7 +3416,8 @@ var OwnFolders = class {
     this.member = member;
     this.outbox = folder.outbox(member);
     this.state = folder.state(member);
-    this.heartbeat = folder.heartbeat(member);
+    this.memberRecord = folder.memberRecord(member);
+    this.writerLock = folder.writerLock(member);
     this.receiver = folder.receiver(member);
     this.wakes = folder.wakes(member);
     Object.freeze(this);
@@ -3491,13 +3502,399 @@ async function makeOneFolder(folder, mode) {
   await chmod(folder, mode);
 }
 
+// src/local/state-folder.mjs
+import { stat as stat2 } from "node:fs/promises";
+async function membersStateText(folder, member, file) {
+  const text2 = await unlessUnreadable(() => textIfPresent(file), void 0);
+  if (text2 === void 0) return void 0;
+  return await stateFolderRefusal(folder, member) === void 0 ? text2 : void 0;
+}
+async function stateFolderRefusal(folder, member) {
+  const uid = (await stat2(folder.state(member))).uid;
+  return membersFolderRefusal({ ...await trustOf(folder.root, member), member, uid, what: "the state folder" });
+}
+
+// src/member-record.mjs
+var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", harness: "object?", ended: "time?", baselineChangedAt: "time?", layerChangedAt: "time?" };
+var RECORD = {
+  key: "turn",
+  kinds: {
+    in: { ...BASELINE_FIELDS, turnSince: "time", turnUntil: "time" },
+    out: { ...BASELINE_FIELDS, turnSince: "time?" }
+  }
+};
+var HARNESS = { host: "text", pid: "positive-integer", startedAt: "text" };
+var REFUSAL5 = { code: "bad-record", what: "a member's record" };
+var HARNESS_REFUSAL = { code: "bad-record", what: "a member's harness process" };
+function serialiseMemberRecord(record) {
+  return JSON.stringify(record);
+}
+function parseMemberRecord(text2) {
+  return recordOf(parsedJson(text2, REFUSAL5));
+}
+function recordOf(plain) {
+  const fields = kinded(plain, RECORD, REFUSAL5);
+  holding(REFUSAL5, () => requireRecordedSession(fields.session));
+  if (fields.waiter !== void 0) holding(REFUSAL5, () => BoardId.parse(fields.waiter));
+  const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
+  return Object.freeze({ ...fields, ...harness });
+}
+function harnessProcessOf(value) {
+  return Object.freeze(shaped(value, HARNESS, HARNESS_REFUSAL));
+}
+function isSameProcess(recorded, harness) {
+  return recorded !== void 0 && harness !== void 0 && recorded.host === harness.host && recorded.pid === harness.pid && recorded.startedAt === harness.startedAt;
+}
+
+// src/lease.mjs
+function leaseUntil(now, length) {
+  return timeText(now + length);
+}
+function isLive(until, now) {
+  return until !== void 0 && msOfTime(until) > now;
+}
+
+// src/member-state.mjs
+var PRESENT = /* @__PURE__ */ new Set(["working", "listening"]);
+function stateOf(record, { now, harnessLives: harnessLives2 }) {
+  if (record === void 0) return stateAnswer("deaf", void 0, false);
+  if (isOffline(record, harnessLives2)) return stateAnswer("offline", offlineSince(record, now), false);
+  const waiterAttached = isLive(record.until, now);
+  if (isInLiveTurn(record, now)) return stateAnswer("working", record.turnSince, waiterAttached);
+  if (waiterAttached) return stateAnswer("listening", latest(lastTurnEnd(record), record.waiterSince), true);
+  return stateAnswer("deaf", latest(record.until, lastTurnEnd(record)), false);
+}
+function presenceOf(record, reading) {
+  if (!PRESENT.has(stateOf(record, reading).state)) return { present: false };
+  const leases = [record.until, record.turn === "in" ? record.turnUntil : void 0].filter((until) => isLive(until, reading.now));
+  return { present: true, until: latest(...leases) };
+}
+function isOffline(record, harnessLives2) {
+  return harnessLives2 === "gone" || record.ended !== void 0;
+}
+function offlineSince(record, now) {
+  if (record.ended !== void 0) return record.ended;
+  return isLive(record.until, now) ? void 0 : record.until;
+}
+function isInLiveTurn(record, now) {
+  return record.turn === "in" && isLive(record.turnUntil, now);
+}
+function lastTurnEnd(record) {
+  return record.turn === "in" ? record.turnUntil : record.turnSince;
+}
+function latest(...times) {
+  const known = times.filter((time) => time !== void 0);
+  return known.length === 0 ? void 0 : known.reduce((later, time) => msOfTime(time) > msOfTime(later) ? time : later);
+}
+function stateAnswer(state, since, waiterAttached) {
+  return since === void 0 ? { state, waiterAttached } : { state, since, waiterAttached };
+}
+
+// src/member-events.mjs
+var AT = { at: "milliseconds" };
+var AT_UNTIL = { at: "milliseconds", until: "milliseconds" };
+var AT_TURN_LEASE = { at: "milliseconds", turnLease: "milliseconds" };
+var HARNESS_LIVES = /* @__PURE__ */ new Set(["alive", "gone", "unknown"]);
+var EVENT_REFUSAL = { code: "bad-record", what: "an event of a member's record" };
+var TAKES = {
+  always: () => true,
+  never: () => false,
+  unlessPresent: (record, { at, harnessLives: harnessLives2 }) => !presenceOf(record, { now: at, harnessLives: harnessLives2 }).present
+};
+var APPLIES_TO = {
+  any: () => true,
+  itsWaiter: (record, { waiter }) => waiter === void 0 || record.waiter === waiter,
+  itsHarness: (record, { harness }) => record.harness === void 0 && harness === void 0 || isSameProcess(record.harness, harness)
+};
+var ADMITS = {
+  inTimeOrder: (record, { at }, { changedAt }) => record?.[changedAt] === void 0 || at >= msOfTime(record[changedAt]),
+  fromTheArmedReceiver: (record, { waiter, armedReceiver: armedReceiver3 }) => armedReceiver3 !== void 0 && waiter === armedReceiver3
+};
+var BASELINE = {
+  name: "a member's record's baseline",
+  changedAt: "baselineChangedAt",
+  kinds: {
+    "waiter-armed": { times: AT_UNTIL, reads: ["waiter", "harness", "armedReceiver"], admits: ADMITS.fromTheArmedReceiver, takesTheRecord: TAKES.always, appliesTo: APPLIES_TO.any, change: withWaiterArmed },
+    renewed: { times: AT_UNTIL, reads: ["waiter"], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, change: withLeaseRenewed },
+    "waiter-ended": { times: AT, reads: ["waiter"], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, change: withWaiterEnded },
+    "harness-ended": { times: AT, reads: ["harness"], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsHarness, change: withHarnessEnded },
+    heartbeat: { times: AT_UNTIL, reads: ["harnessLives"], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.unlessPresent, appliesTo: APPLIES_TO.any, change: withLeaseRenewed, session: HEARTBEAT_SESSION }
+  }
+};
+var LAYER = {
+  name: "a member's record's layer",
+  changedAt: "layerChangedAt",
+  kinds: {
+    "turn-started": { times: AT_TURN_LEASE, reads: [], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, change: withTurnStarted },
+    "in-turn": { times: AT_TURN_LEASE, reads: [], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, change: withTurnRenewed },
+    "turn-ended": { times: AT, reads: [], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, change: withTurnEnded }
+  }
+};
+function applyBaseline(record, event) {
+  return applied(record, event, BASELINE);
+}
+function readsTheArmedReceiver(event) {
+  return kindOf(BASELINE, event.kind).reads.includes("armedReceiver");
+}
+function applyLayer(record, event) {
+  return applied(record, event, LAYER);
+}
+function applied(record, event, events) {
+  const kind = kindOf(events, event.kind);
+  const given = givenOf(event, kind);
+  if (!kind.admits(record, given, events) || record !== void 0 && leavesTheRecord(record, given, kind)) return record;
+  const base2 = record?.session === given.session ? record : { session: given.session, waiter: given.waiter, turn: "out" };
+  return recordOf({ ...kind.change(base2, given), [events.changedAt]: timeText(given.at) });
+}
+function kindOf({ name, kinds }, kind) {
+  if (typeof kind !== "string" || !Object.hasOwn(kinds, kind)) {
+    throw new BoardRefusal("bad-record", `${name} takes ${listed(Object.keys(kinds))}, not the event ${JSON.stringify(kind) ?? "nothing"}`);
+  }
+  return kinds[kind];
+}
+function givenOf(event, { times, reads, session }) {
+  const timesGiven = Object.fromEntries(Object.keys(times).map((name) => [name, event[name]]));
+  const idRead = (name) => reads.includes(name) && event[name] !== void 0 ? requireBoardId(event[name]).toString() : void 0;
+  return {
+    session: session ?? requireSessionId(event.session).toString(),
+    waiter: idRead("waiter"),
+    armedReceiver: idRead("armedReceiver"),
+    harness: reads.includes("harness") && event.harness !== void 0 ? harnessProcessOf(event.harness) : void 0,
+    harnessLives: reads.includes("harnessLives") ? checkedHarnessLives(event.harnessLives) : void 0,
+    ...shaped(timesGiven, times, EVENT_REFUSAL)
+  };
+}
+function checkedHarnessLives(harnessLives2) {
+  if (!HARNESS_LIVES.has(harnessLives2)) throw new BoardRefusal("bad-record", `${EVENT_REFUSAL.what} checks its harness as alive, gone or unknown, not ${JSON.stringify(harnessLives2) ?? "nothing"}`);
+  return harnessLives2;
+}
+function listed(names) {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+function leavesTheRecord(record, given, { takesTheRecord, appliesTo }) {
+  if (record.session !== given.session) return !takesTheRecord(record, given);
+  return !appliesTo(record, given);
+}
+function withWaiterArmed(record, { at, until, waiter, harness }) {
+  const ended = isSameProcess(record.harness, harness) ? record.ended : void 0;
+  return { ...record, waiter, until: timeText(until), waiterSince: timeText(at), harness, ended };
+}
+function withLeaseRenewed(record, { at, until }) {
+  return { ...record, until: timeText(until), waiterSince: attachedSince(record, at) };
+}
+function withHarnessEnded(record, { at, harness }) {
+  return { ...record, harness, ended: timeText(at) };
+}
+function withWaiterEnded(record, { at }) {
+  return { ...record, waiter: void 0, waiterSince: void 0, until: earliest(record.until, timeText(at)) };
+}
+function withTurnStarted(record, { at, turnLease }) {
+  return { ...record, turn: "in", turnSince: timeText(at), turnUntil: leaseUntil(at, turnLease) };
+}
+function withTurnRenewed(record, { at, turnLease }) {
+  const turnSince = record.turn === "in" ? record.turnSince : timeText(at);
+  return { ...record, turn: "in", turnSince, turnUntil: leaseUntil(at, turnLease) };
+}
+function withTurnEnded(record, { at }) {
+  return { ...record, turn: "out", turnSince: timeText(at), turnUntil: void 0 };
+}
+function attachedSince(record, at) {
+  return isLive(record.until, at) ? record.waiterSince : timeText(at);
+}
+function earliest(...times) {
+  const known = times.filter((time) => time !== void 0);
+  return known.length === 0 ? void 0 : known.reduce((earlier, time) => msOfTime(time) < msOfTime(earlier) ? time : earlier);
+}
+
+// src/member-records.mjs
+function memberRecordOperations(store, { clock, harnessLives: harnessLives2, armedReceiver: armedReceiver3 }) {
+  const withTheArmedReceiver = async (member, event) => readsTheArmedReceiver(event) ? { ...event, armedReceiver: await armedReceiver3(member) } : event;
+  const readingOf = async (record, now) => ({ now, harnessLives: await harnessLives2(record?.harness) });
+  const stateNow = async (member) => {
+    const record = await store.read(member);
+    return stateOf(record, await readingOf(record, clock.now()));
+  };
+  return {
+    recordBaseline: (member, event) => store.change(member, async (record) => applyBaseline(record, await withTheArmedReceiver(member, event))),
+    recordLayer: (member, event) => store.change(member, (record) => applyLayer(record, event)),
+    memberRecord: (member) => store.read(member),
+    memberState: async (member) => {
+      const { state, since } = await stateNow(member);
+      return since === void 0 ? { state } : { state, since };
+    },
+    present: async (member) => {
+      const record = await store.read(member);
+      return presenceOf(record, await readingOf(record, clock.now())).present;
+    },
+    heartbeat: async (member, ttl) => {
+      const at = clock.now();
+      let seen;
+      const written = await store.change(member, async (record) => {
+        seen = { record, reading: await readingOf(record, at) };
+        return applyBaseline(record, { kind: "heartbeat", at, until: at + ttl, harnessLives: seen.reading.harnessLives });
+      });
+      return presenceOf(written, written === seen.record ? seen.reading : await readingOf(written, at));
+    }
+  };
+}
+function memberRecordOrNone(text2) {
+  if (text2 === void 0) return void 0;
+  try {
+    return parseMemberRecord(text2);
+  } catch (error) {
+    if (error instanceof BoardRefusal) return void 0;
+    throw error;
+  }
+}
+
+// src/busy.mjs
+var BUSY_RETRY_MS = 5;
+async function whileBusy(work, { clock, isBusy: isBusy3, signal, onBusy }) {
+  for (; ; ) {
+    try {
+      return await work();
+    } catch (error) {
+      if (!isBusy3(error)) throw error;
+      await onBusy?.(error);
+    }
+    await clock.sleep(BUSY_RETRY_MS, { signal });
+  }
+}
+
+// src/local/sqlite.mjs
+async function loadSqlite() {
+  const emitWarning = process.emitWarning;
+  process.emitWarning = (warning, ...rest) => {
+    if (isSqliteWarning(warning, rest[0])) return void 0;
+    return emitWarning.call(process, warning, ...rest);
+  };
+  try {
+    return await import("node:sqlite");
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}
+function isSqliteWarning(warning, typeOrOptions) {
+  const type = typeof typeOrOptions === "string" ? typeOrOptions : typeOrOptions?.type ?? warning?.name;
+  return type === "ExperimentalWarning" && String(warning?.message ?? warning).startsWith("SQLite");
+}
+
+// src/local/writer-lock.mjs
+var { DatabaseSync } = await loadSqlite();
+var BUSY = 5;
+async function whileWriterLockHeld(own, { clock }, work) {
+  requireOwnFolders(own);
+  await makeOwnFolder(own, own.state);
+  const lock = new DatabaseSync(own.writerLock, { timeout: 0 });
+  try {
+    await whileBusy(() => lock.exec("BEGIN IMMEDIATE"), { clock, isBusy });
+    try {
+      return await work();
+    } finally {
+      lock.exec("ROLLBACK");
+    }
+  } finally {
+    lock.close();
+  }
+}
+function isBusy(error) {
+  return error?.code === "ERR_SQLITE_ERROR" && (error.errcode & 255) === BUSY;
+}
+
+// src/local/member-records.mjs
+function localMemberRecords(folder, { clock }) {
+  return {
+    read: async (member) => memberRecordOrNone(await membersStateText(folder, member, folder.memberRecord(member))),
+    change: async (member, change) => {
+      const own = await ownFoldersOf(folder, member);
+      return whileWriterLockHeld(own, { clock }, async () => {
+        const found = memberRecordOrNone(await textIfPresent(own.memberRecord));
+        const changed2 = await change(found);
+        if (changed2 !== void 0 && changed2 !== found) await writeInOwnFolder(own, own.memberRecord, serialiseMemberRecord(changed2), clock.now);
+        return changed2;
+      });
+    }
+  };
+}
+
+// src/harness-process.mjs
+import { execFile } from "node:child_process";
+import { readFile as readFile2 } from "node:fs/promises";
+import { hostname } from "node:os";
+import { promisify } from "node:util";
+var KINFO_PROC = Object.freeze({ size: 648, startSeconds: 0, startMicroseconds: 8, state: 36, pid: 40 });
+var MACOS_ZOMBIE = 5;
+var LINUX_START_AFTER_STATE = 22 - 3 - 1;
+var HIDING = /(?:^|,)hidepid=(?:2|invisible|4|ptraceable)(?:,|$)/;
+var run = promisify(execFile);
+function pidToObserve(recorded, host) {
+  return recorded !== void 0 && recorded.host === host ? recorded.pid : void 0;
+}
+function harnessLivesGiven(recorded, { host, observed }) {
+  if (pidToObserve(recorded, host) === void 0 || "unreadable" in observed) return "unknown";
+  return observed.running && observed.startedAt === recorded.startedAt ? "alive" : "gone";
+}
+function observedInKernProc(table, pid, self2) {
+  if (table.length % KINFO_PROC.size !== 0) return { unreadable: `the process table is not whole ${KINFO_PROC.size}-byte entries` };
+  const entries = Array.from({ length: table.length / KINFO_PROC.size }, (_, index) => index * KINFO_PROC.size);
+  if (!entries.some((at2) => table.readInt32LE(at2 + KINFO_PROC.pid) === self2)) return { unreadable: "the process table holds no entry for the process reading it" };
+  const at = entries.find((entry) => table.readInt32LE(entry + KINFO_PROC.pid) === pid);
+  if (at === void 0 || table.readUInt8(at + KINFO_PROC.state) === MACOS_ZOMBIE) return { running: false };
+  const microseconds = String(table.readInt32LE(at + KINFO_PROC.startMicroseconds)).padStart(6, "0");
+  return { running: true, startedAt: `${table.readBigInt64LE(at + KINFO_PROC.startSeconds)}.${microseconds}` };
+}
+function observedInProcStat(stat3, bootId, { othersHidden = false } = {}) {
+  if (stat3 === void 0) return othersHidden ? { unreadable: "/proc hides other users' processes" } : { running: false };
+  const [state, ...fields] = stat3.slice(stat3.lastIndexOf(")") + 1).trim().split(/\s+/);
+  const ticks = fields[LINUX_START_AFTER_STATE];
+  if (ticks === void 0 || !/^\d+$/.test(ticks)) return { unreadable: "the process stat holds no start time" };
+  return state === "Z" ? { running: false } : { running: true, startedAt: `${bootId.trim()}:${ticks}` };
+}
+function hidesOtherUsersProcesses(mountinfo) {
+  return mountinfo.split("\n").some((line) => {
+    const fields = line.split(" ");
+    return fields[4] === "/proc" && fields.some((field) => HIDING.test(field));
+  });
+}
+async function harnessLives(recorded, here = THIS_HOST) {
+  const pid = pidToObserve(recorded, here.host);
+  const observed = pid === void 0 ? { unreadable: "not recorded on this host" } : await here.observe(pid);
+  return harnessLivesGiven(recorded, { host: here.host, observed });
+}
+var OBSERVERS = {
+  darwin: async (pid) => observedInKernProc((await run("/usr/sbin/sysctl", ["-b", "kern.proc"], { encoding: "buffer", maxBuffer: 256 * 1024 * 1024 })).stdout, pid, process.pid),
+  linux: async (pid) => observedInProcStat(await textOrUndefined(`/proc/${pid}/stat`), await readFile2("/proc/sys/kernel/random/boot_id", "utf8"), {
+    othersHidden: hidesOtherUsersProcesses(await readFile2("/proc/self/mountinfo", "utf8"))
+  })
+};
+var THIS_HOST = Object.freeze({
+  host: hostname(),
+  observe: async (pid) => {
+    const observe = OBSERVERS[process.platform];
+    if (observe === void 0) return { unreadable: `a process's start time is not read on ${process.platform}` };
+    try {
+      return await observe(pid);
+    } catch (error) {
+      return { unreadable: error?.message ?? String(error) };
+    }
+  }
+});
+async function textOrUndefined(file) {
+  try {
+    return await readFile2(file, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ESRCH") return void 0;
+    throw error;
+  }
+}
+
 // src/forwarder/requests.mjs
 var REQUESTS = {
   post: { to: "text", text: "string", replyTo: "text?" },
   read: {},
   acknowledge: {}
 };
-var REFUSAL5 = { code: "bad-record", what: "an outbox request" };
+var REFUSAL6 = { code: "bad-record", what: "an outbox request" };
 var ANY_ID = "0".repeat(26);
 var MAX_REQUEST_BYTES = Buffer.byteLength(serialiseRequest(postRequest({ to: longestMemberId(), text: "", replyTo: BoardId.parse(ANY_ID) }))) + 6 * MAX_TEXT_BYTES;
 var MAX_OUTBOX_ENTRIES = 128;
@@ -3530,7 +3927,7 @@ var FILE_REFUSALS = {
   "too-large": "holds a text over the limit"
 };
 function checkedRequest(plain) {
-  const fields = kinded(plain, { key: "kind", kinds: REQUESTS }, REFUSAL5);
+  const fields = kinded(plain, { key: "kind", kinds: REQUESTS }, REFUSAL6);
   if (fields.kind === "post") {
     fields.to = MemberId.parse(fields.to);
     if (fields.replyTo !== void 0) fields.replyTo = BoardId.parse(fields.replyTo);
@@ -3697,21 +4094,13 @@ function whatToTake({ record, grants, userIds, entry, now }) {
 // src/local/forwarder-record.mjs
 import path6 from "node:path";
 
-// src/lease.mjs
-function leaseUntil(now, length) {
-  return timeText(now + length);
-}
-function isLive(until, now) {
-  return until !== void 0 && msOfTime(until) > now;
-}
-
 // src/forwarder/liveness.mjs
 var RENEWALS_PER_LEASE = 4;
 function leaseSlice(length) {
   return Math.max(1, Math.floor(length / RENEWALS_PER_LEASE));
 }
-var RECORD = { holder: "text", until: "time" };
-var REFUSAL6 = { code: "bad-record", what: "a forwarder's record" };
+var RECORD2 = { holder: "text", until: "time" };
+var REFUSAL7 = { code: "bad-record", what: "a forwarder's record" };
 function forwarderRecord(holder, now, length) {
   return Object.freeze({ holder, until: leaseUntil(now, length) });
 }
@@ -3725,7 +4114,7 @@ function parseForwarderRecord(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-record", `a forwarder's record is JSON: ${error.message}`);
   }
-  return Object.freeze(shaped(plain, RECORD, REFUSAL6));
+  return Object.freeze(shaped(plain, RECORD2, REFUSAL7));
 }
 function isLive2(record, now) {
   return record !== void 0 && isLive(record.until, now);
@@ -3768,30 +4157,8 @@ async function recordIn(file) {
   }
 }
 
-// src/local/heartbeat.mjs
-var HEARTBEAT = { until: "time" };
-var REFUSAL7 = { code: "bad-record", what: "a heartbeat" };
-function heartbeatFor(now, ttl) {
-  return Object.freeze({ until: leaseUntil(now, ttl) });
-}
-function serialiseHeartbeat(heartbeat3) {
-  return JSON.stringify(heartbeat3);
-}
-function parseHeartbeat(text2) {
-  let plain;
-  try {
-    plain = JSON.parse(text2);
-  } catch (error) {
-    throw new BoardRefusal("bad-record", `a heartbeat is JSON: ${error.message}`);
-  }
-  return Object.freeze(shaped(plain, HEARTBEAT, REFUSAL7));
-}
-function isPresent(heartbeat3, now) {
-  return heartbeat3 !== void 0 && isLive(heartbeat3.until, now);
-}
-
 // src/wake-record.mjs
-var RECORD2 = { last: "time?", runs: "object" };
+var RECORD3 = { last: "time?", runs: "object" };
 var REFUSAL8 = { code: "bad-record", what: "a member's wake record" };
 var EMPTY_WAKE_RECORD = Object.freeze({ last: void 0, runs: Object.freeze({}) });
 function lastWakeOf(record) {
@@ -3808,8 +4175,8 @@ function withWake(record, { session, ids, at, follows }, read) {
   const handed = new Set(remaining[session.toString()] ?? []);
   if (record.last !== follows) return void 0;
   if (ids.some((id) => handed.has(String(id)))) return void 0;
-  const run = [...handed, ...ids.map(String)];
-  return frozenRecord(at, { ...remaining, ...run.length > 0 ? { [session.toString()]: run } : {} });
+  const run2 = [...handed, ...ids.map(String)];
+  return frozenRecord(at, { ...remaining, ...run2.length > 0 ? { [session.toString()]: run2 } : {} });
 }
 function withRunStarted(record, session, read) {
   const { [session.toString()]: _started, ...others } = withoutRead(record.runs, read);
@@ -3819,7 +4186,7 @@ function serialiseWakeRecord(record) {
   return JSON.stringify({ ...record.last === void 0 ? {} : { last: timeText(record.last) }, runs: record.runs });
 }
 function parseWakeRecord(text2) {
-  const { last, runs } = shaped(parsedJson(text2, REFUSAL8), RECORD2, REFUSAL8);
+  const { last, runs } = shaped(parsedJson(text2, REFUSAL8), RECORD3, REFUSAL8);
   const parsedRuns = Object.entries(runs).map(([session, ids]) => [holding(REFUSAL8, () => SessionId.parse(session)).toString(), messageIds(ids)]);
   return frozenRecord(last === void 0 ? void 0 : msOfTime(last), Object.fromEntries(parsedRuns));
 }
@@ -3837,41 +4204,7 @@ function frozenRecord(last, runs) {
 
 // src/local/wake-records.mjs
 import { existsSync, statSync } from "node:fs";
-
-// src/busy.mjs
-var BUSY_RETRY_MS = 5;
-async function whileBusy(work, { clock, isBusy: isBusy2, signal, onBusy }) {
-  for (; ; ) {
-    try {
-      return await work();
-    } catch (error) {
-      if (!isBusy2(error)) throw error;
-      await onBusy?.(error);
-    }
-    await clock.sleep(BUSY_RETRY_MS, { signal });
-  }
-}
-
-// src/local/sqlite.mjs
-async function loadSqlite() {
-  const emitWarning = process.emitWarning;
-  process.emitWarning = (warning, ...rest) => {
-    if (isSqliteWarning(warning, rest[0])) return void 0;
-    return emitWarning.call(process, warning, ...rest);
-  };
-  try {
-    return await import("node:sqlite");
-  } finally {
-    process.emitWarning = emitWarning;
-  }
-}
-function isSqliteWarning(warning, typeOrOptions) {
-  const type = typeof typeOrOptions === "string" ? typeOrOptions : typeOrOptions?.type ?? warning?.name;
-  return type === "ExperimentalWarning" && String(warning?.message ?? warning).startsWith("SQLite");
-}
-
-// src/local/wake-records.mjs
-var { DatabaseSync } = await loadSqlite();
+var { DatabaseSync: DatabaseSync2 } = await loadSqlite();
 var PRAGMAS = "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;";
 var SCHEMA = "CREATE TABLE IF NOT EXISTS wake_record (only INTEGER PRIMARY KEY CHECK (only = 1), version INTEGER NOT NULL, record TEXT NOT NULL)";
 var BUSY_CODES = /* @__PURE__ */ new Set([5, 6]);
@@ -3895,7 +4228,7 @@ function tableRow(database) {
   return database.prepare("SELECT version, record FROM wake_record WHERE only = 1").get();
 }
 function withDatabase(file, { clock, signal }, work) {
-  return whileBusy(() => onceOpen(file, work), { clock, signal, isBusy });
+  return whileBusy(() => onceOpen(file, work), { clock, signal, isBusy: isBusy2 });
 }
 var connections = /* @__PURE__ */ new Map();
 function onceOpen(file, work) {
@@ -3913,7 +4246,7 @@ function connectionTo(file) {
   const held = connections.get(file);
   if (held !== void 0 && isTheFileAt(file, held.identity)) return held.database;
   forget(file);
-  const database = new DatabaseSync(file, { timeout: 0 });
+  const database = new DatabaseSync2(file, { timeout: 0 });
   try {
     database.exec(PRAGMAS);
     database.exec(SCHEMA);
@@ -3936,7 +4269,7 @@ function forget(file) {
   connections.get(file)?.database.close();
   connections.delete(file);
 }
-function isBusy(error) {
+function isBusy2(error) {
   return BUSY_CODES.has(primaryCode(error));
 }
 function primaryCode(error) {
@@ -3944,7 +4277,7 @@ function primaryCode(error) {
 }
 
 // src/local/outbox.mjs
-import { link, opendir, readFile as readFile2, rm as rm2 } from "node:fs/promises";
+import { link, opendir, readFile as readFile3, rm as rm2 } from "node:fs/promises";
 import path7 from "node:path";
 
 // src/forwarder/submission.mjs
@@ -4089,7 +4422,7 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
         taken3 = true;
       }
       await rm2(temporary, { force: true });
-      existing = taken3 ? await readFile2(target, "utf8") : void 0;
+      existing = taken3 ? await readFile3(target, "utf8") : void 0;
     }
   );
   return existing;
@@ -4122,7 +4455,7 @@ function isRequest(entry) {
 
 // src/local/record-store.mjs
 import { existsSync as existsSync2 } from "node:fs";
-var { DatabaseSync: DatabaseSync2 } = await loadSqlite();
+var { DatabaseSync: DatabaseSync3 } = await loadSqlite();
 var HELD_CODES = [5, 6, 261, 262, 517];
 var HOT_JOURNAL_CODE = 776;
 var UNAVAILABLE_CODES = /* @__PURE__ */ new Set([...HELD_CODES, HOT_JOURNAL_CODE]);
@@ -4211,7 +4544,7 @@ function openRecordForReading(file) {
   return readerOf(database);
 }
 function open2(file, { readOnly = false } = {}) {
-  return orUnavailable(() => new DatabaseSync2(file, { readOnly, timeout: 0 }));
+  return orUnavailable(() => new DatabaseSync3(file, { readOnly, timeout: 0 }));
 }
 function readerOf(database) {
   const statements = {
@@ -4443,15 +4776,23 @@ function sourcesOf(grants, reader) {
 var POLL_MS2 = 20;
 var NO_RETRY_MS = 0;
 var UNREAD_PAGE = 500;
-function openLocalBoard(root, timing) {
+function openLocalBoard(root, timing, { harnessLives: harnessLives2 = harnessLives } = {}) {
   const folder = boardFolder(root);
+  const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives: harnessLives2, armedReceiver: (member) => armedReceiver(folder, member) });
   return asPort({
     post: (message) => post(folder, message, timing),
     take: (member, { timeout: timeout2 } = {}) => take(folder, member, timeout2, timing),
     markRead: (id, reader) => markRead(folder, id, reader, timing),
-    heartbeat: (member, ttl) => heartbeat(folder, member, ttl, timing),
+    heartbeat: async (member, ttl) => {
+      await tidyOutbox(folder, await ownFoldersOf(folder, member), timing);
+      return members.heartbeat(member, ttl);
+    },
+    recordBaseline: members.recordBaseline,
+    recordLayer: members.recordLayer,
+    memberRecord: members.memberRecord,
+    memberState: members.memberState,
     facts: (reader, id) => facts2(folder, reader, id, timing),
-    present: (member) => present(folder, member, timing),
+    present: members.present,
     posts: (reader, from) => posts(folder, reader, from, timing),
     nextUnread: (member, { session, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout2, new Set(except.map(String)), timing),
     startRun: async (member, session) => {
@@ -4585,9 +4926,9 @@ async function changeWakeRecord(folder, member, change, timing) {
     const { record, version: version4 } = await readWakeRecord(own, { clock: timing.clock });
     const held = handedIds(record);
     const read = await pollRecord(folder, (board) => held.filter((id) => board.facts(BoardId.parse(id)).read !== void 0));
-    const changed = change(record, new Set(read ?? []));
-    if (changed === void 0) return false;
-    if (await commitWakeRecord(own, version4, changed, { clock: timing.clock })) return true;
+    const changed2 = change(record, new Set(read ?? []));
+    if (changed2 === void 0) return false;
+    if (await commitWakeRecord(own, version4, changed2, { clock: timing.clock })) return true;
   }
 }
 async function facts2(folder, reader, id, timing) {
@@ -4606,17 +4947,6 @@ function taken(folder, own, post3, timing) {
   };
   return { message: handedMessage(post3), ack };
 }
-async function heartbeat(folder, member, ttl, timing) {
-  const own = await ownFoldersOf(folder, member);
-  await tidyOutbox(folder, own, timing);
-  const beat = heartbeatFor(timing.clock.now(), ttl);
-  await writeInOwnFolder(own, own.heartbeat, serialiseHeartbeat(beat), timing.clock.now);
-  return { until: beat.until };
-}
-async function present(folder, member, { clock }) {
-  const text2 = await membersStateText(folder, member, folder.heartbeat(member));
-  return text2 !== void 0 && isPresent(parseHeartbeat(text2), clock.now());
-}
 async function armReceiver(folder, member, receiver, now) {
   const own = await ownFoldersOf(folder, member);
   await writeInOwnFolder(own, own.receiver, serialiseArmedReceiver(requireBoardId(receiver)), now);
@@ -4627,15 +4957,6 @@ async function armedReceiver(folder, member) {
   const refusal = await stateFolderRefusal(folder, member);
   if (refusal !== void 0) throw refusal;
   return parseArmedReceiver(text2);
-}
-async function membersStateText(folder, member, file) {
-  const text2 = await unlessUnreadable(() => textIfPresent(file), void 0);
-  if (text2 === void 0) return void 0;
-  return await stateFolderRefusal(folder, member) === void 0 ? text2 : void 0;
-}
-async function stateFolderRefusal(folder, member) {
-  const uid = (await stat2(folder.state(member))).uid;
-  return membersFolderRefusal({ ...await trustOf(folder.root, member), member, uid, what: "the state folder" });
 }
 async function posts(folder, reader, from, timing) {
   await tidyOutbox(folder, await ownFoldersOf(folder, reader), timing);
@@ -4723,7 +5044,7 @@ async function runForwarder(root, { watch, emit: emit2, timing, signal, openReco
   const folder = boardFolder(root);
   const holder = randomBytes3(8).toString("hex");
   const { clock, leases } = timing;
-  const run = { record: void 0, userIds: userIdCache(), clock };
+  const run2 = { record: void 0, userIds: userIdCache(), clock };
   const recordNow = () => forwarderRecord(holder, clock.now(), leases.forwarder);
   return runForwarding({
     where: root,
@@ -4733,13 +5054,13 @@ async function runForwarder(root, { watch, emit: emit2, timing, signal, openReco
     },
     open: async () => {
       await clearStaleTemporaries([folder.root, folder.forwarders], clock.now(), leases.staleWrite);
-      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { clock, signal });
+      run2.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { clock, signal });
     },
-    pass: (progressed) => forwardOnce(folder, run, progressed),
+    pass: (progressed) => forwardOnce(folder, run2, progressed),
     renew: () => renewForwarderRecord(folder.forwarders, recordNow(), clock.now),
     outlives: () => false,
     release: () => releaseForwarderRecord(folder.forwarders, holder),
-    close: async () => run.record?.close()
+    close: async () => run2.record?.close()
   }, { watch, emit: emit2, signal, timing });
 }
 async function makeForwarderFolders(folder) {
@@ -4755,38 +5076,38 @@ async function recordOnceAvailable(folder, watch, openRecord, { clock, signal })
     await clock.sleep(Math.max(watch, 20), { signal });
   }
 }
-async function forwardOnce(folder, run, progressed) {
+async function forwardOnce(folder, run2, progressed) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
-  const judged = await grantsAndUsers(folder, run.userIds);
+  const judged = await grantsAndUsers(folder, run2.userIds);
   try {
-    await decideRequests(folder, run, judged, pass, progressed);
+    await decideRequests(folder, run2, judged, pass, progressed);
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
     return { pass, faults: judged.grants.faults, stoppedShort: true };
   }
   return { pass, faults: judged.grants.faults };
 }
-async function decideRequests(folder, run, judged, pass, progressed) {
-  const now = timeText(run.clock.now());
+async function decideRequests(folder, run2, judged, pass, progressed) {
+  const now = timeText(run2.clock.now());
   const entries = [];
-  run.record.available();
+  run2.record.available();
   for (const owner of requesters(judged.grants)) {
     await otherWorkFirst();
-    entries.push(...await takenRequests(folder, run, { ...judged, owner, now }));
+    entries.push(...await takenRequests(folder, run2, { ...judged, owner, now }));
     await progressed();
   }
   if (entries.length === 0) return;
-  const decisions = await run.record.decideAll(entries.map((entry) => (held) => decideRequest2({ record: held, grants: judged.grants, userIds: judged.userIds, entry, now })));
+  const decisions = await run2.record.decideAll(entries.map((entry) => (held) => decideRequest2({ record: held, grants: judged.grants, userIds: judged.userIds, entry, now })));
   for (const { outcome: outcome2 } of decisions) if (Object.hasOwn(pass, outcome2)) pass[outcome2] += 1;
 }
 async function takenRequests(folder, { record }, { grants, userIds, owner, now }) {
   const outbox = folder.outbox(owner);
   const uid = await outboxOwner(outbox);
   if (uid === void 0) return [];
-  const { names: listed, overfull } = await unlessUnreadable(() => readOutbox(outbox), { names: [], overfull: false });
+  const { names: listed2, overfull } = await unlessUnreadable(() => readOutbox(outbox), { names: [], overfull: false });
   if (overfull) return [];
   const taken3 = [];
-  for (const name of namesToDecide({ grants, userIds, owner, uid, names: listed })) {
+  for (const name of namesToDecide({ grants, userIds, owner, uid, names: listed2 })) {
     if (isDecided(record, { owner, name })) continue;
     const take3 = whatToTake({ record, grants, userIds, entry: { owner, uid, name }, now });
     if (take3 === "nothing") continue;
@@ -4811,6 +5132,1052 @@ async function grantsAndUsers(folder, userIds) {
   return { grants, userIds: userIds([...grants.members.values()].map(({ user }) => user).filter((user) => user !== void 0)) };
 }
 
+// node_modules/@nats-io/jwt/lib/esm/base64.js
+var Base64Codec = class {
+  static encode(bytes) {
+    if (typeof bytes === "string") {
+      return btoa(bytes);
+    }
+    const a = Array.from(bytes);
+    return btoa(String.fromCharCode(...a));
+  }
+  static decode(s, binary = false) {
+    const bin = atob(s);
+    if (!binary) {
+      return bin;
+    }
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  }
+};
+var Base64UrlCodec = class _Base64UrlCodec {
+  static encode(bytes) {
+    return _Base64UrlCodec.toB64URLEncoding(Base64Codec.encode(bytes));
+  }
+  static decode(s, binary = false) {
+    return Base64Codec.decode(_Base64UrlCodec.fromB64URLEncoding(s), binary);
+  }
+  static toB64URLEncoding(b64str) {
+    b64str = b64str.replace(/=/g, "");
+    b64str = b64str.replace(/\+/g, "-");
+    return b64str.replace(/\//g, "_");
+  }
+  static fromB64URLEncoding(b64str) {
+    b64str = b64str.replace(/_/g, "/");
+    b64str = b64str.replace(/-/g, "+");
+    return b64str;
+  }
+};
+
+// node_modules/@nats-io/jwt/lib/esm/types.js
+var Types;
+(function(Types2) {
+  Types2["Operator"] = "operator";
+  Types2["Account"] = "account";
+  Types2["User"] = "user";
+  Types2["Activation"] = "activation";
+  Types2["AuthorizationResponse"] = "authorization_response";
+})(Types || (Types = {}));
+
+// node_modules/@nats-io/jwt/lib/esm/util.js
+function defaultUser(d = {}) {
+  return extend({ data: -1, payload: -1, subs: -1 }, d);
+}
+function extend(a, ...b) {
+  for (let i = 0; i < b.length; i++) {
+    const o = b[i];
+    Object.assign(a, o);
+  }
+  return a;
+}
+function randomValues(array) {
+  for (let i = 0; i < array.length; i++) {
+    array[i] = Math.floor(Math.random() * 255);
+  }
+}
+function randomID() {
+  const buf = new Uint8Array(12);
+  randomValues(buf);
+  const a = Array.from(buf);
+  return btoa(String.fromCharCode(...a));
+}
+
+// node_modules/@nats-io/nkeys/lib/esm/mod.js
+var mod_exports = {};
+__export(mod_exports, {
+  NKeysError: () => NKeysError,
+  NKeysErrorCode: () => NKeysErrorCode,
+  Prefix: () => Prefix,
+  Prefixes: () => Prefixes,
+  createAccount: () => createAccount,
+  createCluster: () => createCluster,
+  createCurve: () => createCurve,
+  createOperator: () => createOperator,
+  createPair: () => createPair,
+  createServer: () => createServer,
+  createUser: () => createUser,
+  decode: () => decode,
+  encode: () => encode,
+  fromCurveSeed: () => fromCurveSeed,
+  fromPublic: () => fromPublic,
+  fromSeed: () => fromSeed,
+  version: () => version
+});
+
+// node_modules/@nats-io/nkeys/lib/esm/crc16.js
+var crc16tab = new Uint16Array([
+  0,
+  4129,
+  8258,
+  12387,
+  16516,
+  20645,
+  24774,
+  28903,
+  33032,
+  37161,
+  41290,
+  45419,
+  49548,
+  53677,
+  57806,
+  61935,
+  4657,
+  528,
+  12915,
+  8786,
+  21173,
+  17044,
+  29431,
+  25302,
+  37689,
+  33560,
+  45947,
+  41818,
+  54205,
+  50076,
+  62463,
+  58334,
+  9314,
+  13379,
+  1056,
+  5121,
+  25830,
+  29895,
+  17572,
+  21637,
+  42346,
+  46411,
+  34088,
+  38153,
+  58862,
+  62927,
+  50604,
+  54669,
+  13907,
+  9842,
+  5649,
+  1584,
+  30423,
+  26358,
+  22165,
+  18100,
+  46939,
+  42874,
+  38681,
+  34616,
+  63455,
+  59390,
+  55197,
+  51132,
+  18628,
+  22757,
+  26758,
+  30887,
+  2112,
+  6241,
+  10242,
+  14371,
+  51660,
+  55789,
+  59790,
+  63919,
+  35144,
+  39273,
+  43274,
+  47403,
+  23285,
+  19156,
+  31415,
+  27286,
+  6769,
+  2640,
+  14899,
+  10770,
+  56317,
+  52188,
+  64447,
+  60318,
+  39801,
+  35672,
+  47931,
+  43802,
+  27814,
+  31879,
+  19684,
+  23749,
+  11298,
+  15363,
+  3168,
+  7233,
+  60846,
+  64911,
+  52716,
+  56781,
+  44330,
+  48395,
+  36200,
+  40265,
+  32407,
+  28342,
+  24277,
+  20212,
+  15891,
+  11826,
+  7761,
+  3696,
+  65439,
+  61374,
+  57309,
+  53244,
+  48923,
+  44858,
+  40793,
+  36728,
+  37256,
+  33193,
+  45514,
+  41451,
+  53516,
+  49453,
+  61774,
+  57711,
+  4224,
+  161,
+  12482,
+  8419,
+  20484,
+  16421,
+  28742,
+  24679,
+  33721,
+  37784,
+  41979,
+  46042,
+  49981,
+  54044,
+  58239,
+  62302,
+  689,
+  4752,
+  8947,
+  13010,
+  16949,
+  21012,
+  25207,
+  29270,
+  46570,
+  42443,
+  38312,
+  34185,
+  62830,
+  58703,
+  54572,
+  50445,
+  13538,
+  9411,
+  5280,
+  1153,
+  29798,
+  25671,
+  21540,
+  17413,
+  42971,
+  47098,
+  34713,
+  38840,
+  59231,
+  63358,
+  50973,
+  55100,
+  9939,
+  14066,
+  1681,
+  5808,
+  26199,
+  30326,
+  17941,
+  22068,
+  55628,
+  51565,
+  63758,
+  59695,
+  39368,
+  35305,
+  47498,
+  43435,
+  22596,
+  18533,
+  30726,
+  26663,
+  6336,
+  2273,
+  14466,
+  10403,
+  52093,
+  56156,
+  60223,
+  64286,
+  35833,
+  39896,
+  43963,
+  48026,
+  19061,
+  23124,
+  27191,
+  31254,
+  2801,
+  6864,
+  10931,
+  14994,
+  64814,
+  60687,
+  56684,
+  52557,
+  48554,
+  44427,
+  40424,
+  36297,
+  31782,
+  27655,
+  23652,
+  19525,
+  15522,
+  11395,
+  7392,
+  3265,
+  61215,
+  65342,
+  53085,
+  57212,
+  44955,
+  49082,
+  36825,
+  40952,
+  28183,
+  32310,
+  20053,
+  24180,
+  11923,
+  16050,
+  3793,
+  7920
+]);
+var crc16 = class _crc16 {
+  // crc16 returns the crc for the data provided.
+  static checksum(data) {
+    let crc = 0;
+    for (let i = 0; i < data.byteLength; i++) {
+      const b = data[i];
+      crc = crc << 8 & 65535 ^ crc16tab[(crc >> 8 ^ b) & 255];
+    }
+    return crc;
+  }
+  // validate will check the calculated crc16 checksum for data against the expected.
+  static validate(data, expected) {
+    const ba = _crc16.checksum(data);
+    return ba == expected;
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/base32.js
+var b32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+var base32 = class {
+  static encode(src) {
+    let bits = 0;
+    let value = 0;
+    const a = new Uint8Array(src);
+    const buf = new Uint8Array(src.byteLength * 2);
+    let j = 0;
+    for (let i = 0; i < a.byteLength; i++) {
+      value = value << 8 | a[i];
+      bits += 8;
+      while (bits >= 5) {
+        const index = value >>> bits - 5 & 31;
+        buf[j++] = b32Alphabet.charAt(index).charCodeAt(0);
+        bits -= 5;
+      }
+    }
+    if (bits > 0) {
+      const index = value << 5 - bits & 31;
+      buf[j++] = b32Alphabet.charAt(index).charCodeAt(0);
+    }
+    return buf.slice(0, j);
+  }
+  static decode(src) {
+    let bits = 0;
+    let byte = 0;
+    let j = 0;
+    const a = new Uint8Array(src);
+    const out = new Uint8Array(a.byteLength * 5 / 8 | 0);
+    for (let i = 0; i < a.byteLength; i++) {
+      const v = String.fromCharCode(a[i]);
+      const vv = b32Alphabet.indexOf(v);
+      if (vv === -1) {
+        throw new Error("Illegal Base32 character: " + a[i]);
+      }
+      byte = byte << 5 | vv;
+      bits += 5;
+      if (bits >= 8) {
+        out[j++] = byte >>> bits - 8 & 255;
+        bits -= 8;
+      }
+    }
+    return out.slice(0, j);
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/codec.js
+var Codec = class _Codec {
+  static encode(prefix, src) {
+    if (!src || !(src instanceof Uint8Array)) {
+      throw new NKeysError(NKeysErrorCode.SerializationError);
+    }
+    if (!Prefixes.isValidPrefix(prefix)) {
+      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
+    }
+    return _Codec._encode(false, prefix, src);
+  }
+  static encodeSeed(role, src) {
+    if (!src) {
+      throw new NKeysError(NKeysErrorCode.ApiError);
+    }
+    if (!Prefixes.isValidPublicPrefix(role)) {
+      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
+    }
+    if (src.byteLength !== 32) {
+      throw new NKeysError(NKeysErrorCode.InvalidSeedLen);
+    }
+    return _Codec._encode(true, role, src);
+  }
+  static decode(expected, src) {
+    if (!Prefixes.isValidPrefix(expected)) {
+      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
+    }
+    const raw = _Codec._decode(src);
+    if (raw[0] !== expected) {
+      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
+    }
+    return raw.slice(1);
+  }
+  static decodeSeed(src) {
+    const raw = _Codec._decode(src);
+    const prefix = _Codec._decodePrefix(raw);
+    if (prefix[0] != Prefix.Seed) {
+      throw new NKeysError(NKeysErrorCode.InvalidSeed);
+    }
+    if (!Prefixes.isValidPublicPrefix(prefix[1])) {
+      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
+    }
+    return { buf: raw.slice(2), prefix: prefix[1] };
+  }
+  // unsafe encode no prefix/role validation
+  static _encode(seed, role, payload) {
+    const payloadOffset = seed ? 2 : 1;
+    const payloadLen = payload.byteLength;
+    const checkLen = 2;
+    const cap = payloadOffset + payloadLen + checkLen;
+    const checkOffset = payloadOffset + payloadLen;
+    const raw = new Uint8Array(cap);
+    if (seed) {
+      const encodedPrefix = _Codec._encodePrefix(Prefix.Seed, role);
+      raw.set(encodedPrefix);
+    } else {
+      raw[0] = role;
+    }
+    raw.set(payload, payloadOffset);
+    const checksum = crc16.checksum(raw.slice(0, checkOffset));
+    const dv = new DataView(raw.buffer);
+    dv.setUint16(checkOffset, checksum, true);
+    return base32.encode(raw);
+  }
+  // unsafe decode - no prefix/role validation
+  static _decode(src) {
+    if (src.byteLength < 4) {
+      throw new NKeysError(NKeysErrorCode.InvalidEncoding);
+    }
+    let raw;
+    try {
+      raw = base32.decode(src);
+    } catch (ex) {
+      throw new NKeysError(NKeysErrorCode.InvalidEncoding, { cause: ex });
+    }
+    const checkOffset = raw.byteLength - 2;
+    const dv = new DataView(raw.buffer);
+    const checksum = dv.getUint16(checkOffset, true);
+    const payload = raw.slice(0, checkOffset);
+    if (!crc16.validate(payload, checksum)) {
+      throw new NKeysError(NKeysErrorCode.InvalidChecksum);
+    }
+    return payload;
+  }
+  static _encodePrefix(kind, role) {
+    const b1 = kind | role >> 5;
+    const b2 = (role & 31) << 3;
+    return new Uint8Array([b1, b2]);
+  }
+  static _decodePrefix(raw) {
+    const b1 = raw[0] & 248;
+    const b2 = (raw[0] & 7) << 5 | (raw[1] & 248) >> 3;
+    return new Uint8Array([b1, b2]);
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/nacl.js
+var import_tweetnacl = __toESM(require_nacl_fast(), 1);
+var nacl_default = import_tweetnacl.default;
+
+// node_modules/@nats-io/nkeys/lib/esm/kp.js
+var KP = class {
+  seed;
+  constructor(seed) {
+    this.seed = seed;
+  }
+  getRawSeed() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const sd = Codec.decodeSeed(this.seed);
+    return sd.buf;
+  }
+  getSeed() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    return this.seed;
+  }
+  getPublicKey() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const sd = Codec.decodeSeed(this.seed);
+    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
+    const buf = Codec.encode(sd.prefix, kp.publicKey);
+    return new TextDecoder().decode(buf);
+  }
+  getPrivateKey() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
+    return Codec.encode(Prefix.Private, kp.secretKey);
+  }
+  sign(input) {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
+    return nacl_default.sign.detached(input, kp.secretKey);
+  }
+  verify(input, sig) {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
+    return nacl_default.sign.detached.verify(input, sig, kp.publicKey);
+  }
+  clear() {
+    if (!this.seed) {
+      return;
+    }
+    this.seed.fill(0);
+    this.seed = void 0;
+  }
+  seal(_, _recipient, _nonce) {
+    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
+  }
+  open(_, _sender) {
+    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/public.js
+var PublicKey = class {
+  publicKey;
+  constructor(publicKey) {
+    this.publicKey = publicKey;
+  }
+  getPublicKey() {
+    if (!this.publicKey) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    return new TextDecoder().decode(this.publicKey);
+  }
+  getPrivateKey() {
+    if (!this.publicKey) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    throw new NKeysError(NKeysErrorCode.PublicKeyOnly);
+  }
+  getSeed() {
+    if (!this.publicKey) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    throw new NKeysError(NKeysErrorCode.PublicKeyOnly);
+  }
+  sign(_) {
+    if (!this.publicKey) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    throw new NKeysError(NKeysErrorCode.CannotSign);
+  }
+  verify(input, sig) {
+    if (!this.publicKey) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const buf = Codec._decode(this.publicKey);
+    return nacl_default.sign.detached.verify(input, sig, buf.slice(1));
+  }
+  clear() {
+    if (!this.publicKey) {
+      return;
+    }
+    this.publicKey.fill(0);
+    this.publicKey = void 0;
+  }
+  seal(_, _recipient, _nonce) {
+    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
+  }
+  open(_, _sender) {
+    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/curve.js
+var curveKeyLen = 32;
+var curveDecodeLen = 35;
+var curveNonceLen = 24;
+var XKeyVersionV1 = [120, 107, 118, 49];
+var CurveKP = class {
+  seed;
+  constructor(seed) {
+    this.seed = seed;
+  }
+  clear() {
+    if (!this.seed) {
+      return;
+    }
+    this.seed.fill(0);
+    this.seed = void 0;
+  }
+  getPrivateKey() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    return Codec.encode(Prefix.Private, this.seed);
+  }
+  getPublicKey() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const pub = nacl_default.scalarMult.base(this.seed);
+    const buf = Codec.encode(Prefix.Curve, pub);
+    return new TextDecoder().decode(buf);
+  }
+  getSeed() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    return Codec.encodeSeed(Prefix.Curve, this.seed);
+  }
+  sign() {
+    throw new NKeysError(NKeysErrorCode.InvalidCurveOperation);
+  }
+  verify() {
+    throw new NKeysError(NKeysErrorCode.InvalidCurveOperation);
+  }
+  decodePubCurveKey(src) {
+    try {
+      const raw = base32.decode(new TextEncoder().encode(src));
+      if (raw.byteLength !== curveDecodeLen) {
+        throw new NKeysError(NKeysErrorCode.InvalidCurveKey);
+      }
+      if (raw[0] !== Prefix.Curve) {
+        throw new NKeysError(NKeysErrorCode.InvalidPublicKey);
+      }
+      const checkOffset = raw.byteLength - 2;
+      const dv = new DataView(raw.buffer);
+      const checksum = dv.getUint16(checkOffset, true);
+      const payload = raw.slice(0, checkOffset);
+      if (!crc16.validate(payload, checksum)) {
+        throw new NKeysError(NKeysErrorCode.InvalidChecksum);
+      }
+      return payload.slice(1);
+    } catch (ex) {
+      throw new NKeysError(NKeysErrorCode.InvalidRecipient, { cause: ex });
+    }
+  }
+  seal(message, recipient, nonce) {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    if (!nonce) {
+      nonce = nacl_default.randomBytes(curveNonceLen);
+    }
+    const pub = this.decodePubCurveKey(recipient);
+    const out = new Uint8Array(XKeyVersionV1.length + curveNonceLen);
+    out.set(XKeyVersionV1, 0);
+    out.set(nonce, XKeyVersionV1.length);
+    const encrypted = nacl_default.box(message, nonce, pub, this.seed);
+    const fullMessage = new Uint8Array(out.length + encrypted.length);
+    fullMessage.set(out);
+    fullMessage.set(encrypted, out.length);
+    return fullMessage;
+  }
+  open(message, sender) {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    if (message.length <= curveNonceLen + XKeyVersionV1.length) {
+      throw new NKeysError(NKeysErrorCode.InvalidEncrypted);
+    }
+    for (let i = 0; i < XKeyVersionV1.length; i++) {
+      if (message[i] !== XKeyVersionV1[i]) {
+        throw new NKeysError(NKeysErrorCode.InvalidEncrypted);
+      }
+    }
+    const pub = this.decodePubCurveKey(sender);
+    message = message.slice(XKeyVersionV1.length);
+    const nonce = message.slice(0, curveNonceLen);
+    message = message.slice(curveNonceLen);
+    return nacl_default.box.open(message, nonce, pub, this.seed);
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/nkeys.js
+function createPair(prefix) {
+  const len = prefix === Prefix.Curve ? curveKeyLen : 32;
+  const rawSeed = nacl_default.randomBytes(len);
+  const str = Codec.encodeSeed(prefix, new Uint8Array(rawSeed));
+  return prefix === Prefix.Curve ? new CurveKP(new Uint8Array(rawSeed)) : new KP(str);
+}
+function createOperator() {
+  return createPair(Prefix.Operator);
+}
+function createAccount() {
+  return createPair(Prefix.Account);
+}
+function createUser() {
+  return createPair(Prefix.User);
+}
+function createCluster() {
+  return createPair(Prefix.Cluster);
+}
+function createServer() {
+  return createPair(Prefix.Server);
+}
+function createCurve() {
+  return createPair(Prefix.Curve);
+}
+function fromPublic(src) {
+  const ba = new TextEncoder().encode(src);
+  const raw = Codec._decode(ba);
+  const prefix = Prefixes.parsePrefix(raw[0]);
+  if (Prefixes.isValidPublicPrefix(prefix)) {
+    return new PublicKey(ba);
+  }
+  throw new NKeysError(NKeysErrorCode.InvalidPublicKey);
+}
+function fromCurveSeed(src) {
+  const sd = Codec.decodeSeed(src);
+  if (sd.prefix !== Prefix.Curve) {
+    throw new NKeysError(NKeysErrorCode.InvalidCurveSeed);
+  }
+  if (sd.buf.byteLength !== curveKeyLen) {
+    throw new NKeysError(NKeysErrorCode.InvalidSeedLen);
+  }
+  return new CurveKP(sd.buf);
+}
+function fromSeed(src) {
+  const sd = Codec.decodeSeed(src);
+  if (sd.prefix === Prefix.Curve) {
+    return fromCurveSeed(src);
+  }
+  return new KP(src);
+}
+var Prefix;
+(function(Prefix2) {
+  Prefix2[Prefix2["Unknown"] = -1] = "Unknown";
+  Prefix2[Prefix2["Seed"] = 144] = "Seed";
+  Prefix2[Prefix2["Private"] = 120] = "Private";
+  Prefix2[Prefix2["Operator"] = 112] = "Operator";
+  Prefix2[Prefix2["Server"] = 104] = "Server";
+  Prefix2[Prefix2["Cluster"] = 16] = "Cluster";
+  Prefix2[Prefix2["Account"] = 0] = "Account";
+  Prefix2[Prefix2["User"] = 160] = "User";
+  Prefix2[Prefix2["Curve"] = 184] = "Curve";
+})(Prefix || (Prefix = {}));
+var Prefixes = class {
+  static isValidPublicPrefix(prefix) {
+    return prefix == Prefix.Server || prefix == Prefix.Operator || prefix == Prefix.Cluster || prefix == Prefix.Account || prefix == Prefix.User || prefix == Prefix.Curve;
+  }
+  static startsWithValidPrefix(s) {
+    const c = s[0];
+    return c == "S" || c == "P" || c == "O" || c == "N" || c == "C" || c == "A" || c == "U" || c == "X";
+  }
+  static isValidPrefix(prefix) {
+    const v = this.parsePrefix(prefix);
+    return v !== Prefix.Unknown;
+  }
+  static parsePrefix(v) {
+    switch (v) {
+      case Prefix.Seed:
+        return Prefix.Seed;
+      case Prefix.Private:
+        return Prefix.Private;
+      case Prefix.Operator:
+        return Prefix.Operator;
+      case Prefix.Server:
+        return Prefix.Server;
+      case Prefix.Cluster:
+        return Prefix.Cluster;
+      case Prefix.Account:
+        return Prefix.Account;
+      case Prefix.User:
+        return Prefix.User;
+      case Prefix.Curve:
+        return Prefix.Curve;
+      default:
+        return Prefix.Unknown;
+    }
+  }
+};
+var NKeysErrorCode;
+(function(NKeysErrorCode2) {
+  NKeysErrorCode2["InvalidPrefixByte"] = "nkeys: invalid prefix byte";
+  NKeysErrorCode2["InvalidKey"] = "nkeys: invalid key";
+  NKeysErrorCode2["InvalidPublicKey"] = "nkeys: invalid public key";
+  NKeysErrorCode2["InvalidSeedLen"] = "nkeys: invalid seed length";
+  NKeysErrorCode2["InvalidSeed"] = "nkeys: invalid seed";
+  NKeysErrorCode2["InvalidCurveSeed"] = "nkeys: invalid curve seed";
+  NKeysErrorCode2["InvalidCurveKey"] = "nkeys: not a valid curve key";
+  NKeysErrorCode2["InvalidCurveOperation"] = "nkeys: curve key is not valid for sign/verify";
+  NKeysErrorCode2["InvalidNKeyOperation"] = "keys: only curve key can seal/open";
+  NKeysErrorCode2["InvalidEncoding"] = "nkeys: invalid encoded key";
+  NKeysErrorCode2["InvalidRecipient"] = "nkeys: not a valid recipient public curve key";
+  NKeysErrorCode2["InvalidEncrypted"] = "nkeys: encrypted input is not valid";
+  NKeysErrorCode2["CannotSign"] = "nkeys: cannot sign, no private key available";
+  NKeysErrorCode2["PublicKeyOnly"] = "nkeys: no seed or private key available";
+  NKeysErrorCode2["InvalidChecksum"] = "nkeys: invalid checksum";
+  NKeysErrorCode2["SerializationError"] = "nkeys: serialization error";
+  NKeysErrorCode2["ApiError"] = "nkeys: api error";
+  NKeysErrorCode2["ClearedPair"] = "nkeys: pair is cleared";
+})(NKeysErrorCode || (NKeysErrorCode = {}));
+var NKeysError = class extends Error {
+  code;
+  constructor(code, options) {
+    super(code, options);
+    this.code = code;
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/util.js
+function encode(bytes) {
+  return btoa(String.fromCharCode(...bytes));
+}
+function decode(b64str) {
+  const bin = atob(b64str);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+// node_modules/@nats-io/nkeys/lib/esm/version.js
+var version = "2.1.0";
+
+// node_modules/@nats-io/jwt/lib/esm/keys.js
+function parseKey(v) {
+  if (v instanceof Uint8Array) {
+    v = new TextDecoder().decode(v);
+  }
+  if (v.charAt(0) === "S") {
+    return fromSeed(new TextEncoder().encode(v));
+  }
+  return fromPublic(v);
+}
+function checkKey(v, type = "", seed = false) {
+  const kp = typeof v === "string" || v instanceof Uint8Array ? parseKey(v) : v;
+  const k = kp.getPublicKey();
+  const types = [];
+  if (!Array.isArray(type)) {
+    if (type !== "") {
+      types.push(type);
+    }
+  } else {
+    types.push(...type);
+  }
+  if (type.length > 0 && types.indexOf(k.charAt(0)) === -1) {
+    throw new Error(`unexpected type ${k.charAt(0)} - wanted ${types}`);
+  }
+  if (seed) {
+    kp.getPrivateKey();
+  }
+  return kp;
+}
+
+// node_modules/@nats-io/jwt/lib/esm/jwt.js
+var Algorithms;
+(function(Algorithms2) {
+  Algorithms2["v1"] = "ed25519";
+  Algorithms2["v2"] = "ed25519-nkey";
+})(Algorithms || (Algorithms = {}));
+function initClaim(opts) {
+  const { exp, nbf, aud } = opts;
+  return extend({}, { exp, nbf, aud });
+}
+function initAlgorithm(opts = {}) {
+  if (!opts.algorithm) {
+    opts.algorithm = Algorithms.v2;
+  }
+  return opts;
+}
+async function encodeAccount(name, akp, account = {}, opts = {}) {
+  akp = checkKey(akp, "A", !opts.signer);
+  let signer = akp;
+  if (opts.signer) {
+    signer = checkKey(opts.signer, ["O", "A"], true);
+  }
+  const claim = initClaim(opts);
+  claim.name = name;
+  claim.sub = akp.getPublicKey();
+  claim.nats = account;
+  const o = initAlgorithm(opts);
+  setVersionType(o.algorithm, Types.Account, claim);
+  return await encode2(o.algorithm, claim, signer);
+}
+async function encodeUser(name, ukp, issuer, user = {}, opts = {}) {
+  issuer = checkKey(issuer, "A", !opts.signer);
+  let signer = issuer;
+  if (opts.signer) {
+    signer = checkKey(opts.signer, "A", true);
+  }
+  ukp = checkKey(ukp, "U");
+  const claim = initClaim(opts);
+  claim.name = name;
+  claim.sub = ukp.getPublicKey();
+  claim.nats = opts.scopedUser ? user : defaultUser(user);
+  if (opts.signer) {
+    claim.nats.issuer_account = issuer.getPublicKey();
+  }
+  const o = initAlgorithm(opts);
+  setVersionType(o.algorithm, Types.User, claim);
+  return await encode2(o.algorithm, claim, signer);
+}
+function setVersionType(version4, type, claim) {
+  claim.aud = claim.aud || "NATS";
+  if (version4 === Algorithms.v2) {
+    claim.nats.type = type;
+  } else {
+    claim.type = type;
+  }
+}
+function decode2(jwt) {
+  const chunks = jwt.split(".");
+  if (chunks.length !== 3) {
+    throw new Error(`invalid jwt - ${chunks.length} chunks`);
+  }
+  const h = JSON.parse(Base64UrlCodec.decode(chunks[0]));
+  if (h.typ !== "jwt" && h.typ !== "JWT") {
+    throw new Error(`not a nats jwt - typ ${h.type}`);
+  }
+  if (h.alg !== Algorithms.v1 && h.alg !== Algorithms.v2) {
+    throw new Error(`not a nats jwt - alg ${h.alg}`);
+  }
+  const b = JSON.parse(Base64UrlCodec.decode(chunks[1]));
+  const ipk = checkKey(b.iss);
+  const sig = Base64UrlCodec.decode(chunks[2], true);
+  const te = new TextEncoder();
+  const payload = h.alg === Algorithms.v2 ? `${chunks[0]}.${chunks[1]}` : chunks[1];
+  if (!ipk.verify(te.encode(payload), sig)) {
+    throw new Error("sig verification failed");
+  }
+  return b;
+}
+async function encode2(version4, claim, kp) {
+  claim.iss = kp.getPublicKey();
+  claim.iat = Math.floor(Date.now() / 1e3);
+  const gc = claim;
+  if (version4 === Algorithms.v2) {
+    gc.nats.version = 2;
+  }
+  const te = new TextEncoder();
+  const data = te.encode(JSON.stringify(claim));
+  if (globalThis.crypto && globalThis.crypto.subtle) {
+    const hash = await globalThis.crypto.subtle.digest("SHA-512", data);
+    claim.jti = Base64Codec.encode(new Uint8Array(hash));
+  } else {
+    claim.jti = randomID();
+  }
+  const header = {
+    typ: "JWT",
+    alg: version4
+  };
+  const hstr = Base64UrlCodec.encode(JSON.stringify(header));
+  const bstr = Base64UrlCodec.encode(JSON.stringify(claim));
+  const payload = version4 === Algorithms.v2 ? `${hstr}.${bstr}` : bstr;
+  const sig = Base64UrlCodec.encode(kp.sign(te.encode(payload)));
+  return `${hstr}.${bstr}.${sig}`;
+}
+function fmtCreds(token, kp) {
+  const s = new TextDecoder().decode(kp.getSeed());
+  const creds = `-----BEGIN NATS USER JWT-----
+${token}
+------END NATS USER JWT------
+
+************************* IMPORTANT *************************
+NKEY Seed printed below can be used sign and prove identity.
+NKEYs are sensitive and should be treated as secrets.
+
+-----BEGIN USER NKEY SEED-----
+${s}
+------END USER NKEY SEED------
+`;
+  return new TextEncoder().encode(creds);
+}
+async function parseCreds(creds) {
+  const TD2 = new TextDecoder();
+  const CREDS = /\s*(?:(?:[-]{3,}[^\n]*[-]{3,}\n)(.+)(?:\n\s*[-]{3,}[^\n]*[-]{3,}\n))/ig;
+  const s = TD2.decode(creds);
+  let m = CREDS.exec(s);
+  if (!m) {
+    return Promise.reject(new Error("bad credentials"));
+  }
+  const jwt = m[1].trim();
+  const uc = await decode2(jwt);
+  const aid = uc.nats.issuer_account ? uc.nats.issuer_account : uc.iss;
+  m = CREDS.exec(s);
+  if (!m) {
+    return Promise.reject(new Error("bad credentials"));
+  }
+  const key = m[1].trim();
+  return Promise.resolve({ key, jwt, uc, aid });
+}
+
 // node_modules/@nats-io/nats-core/lib/esm/encoders.js
 var Empty = new Uint8Array(0);
 var TE = new TextEncoder();
@@ -4828,7 +6195,7 @@ function concat(...bufs) {
   }
   return out;
 }
-function encode(...a) {
+function encode3(...a) {
   const bufs = [];
   for (let i = 0; i < a.length; i++) {
     bufs.push(TE.encode(a[i]));
@@ -4841,7 +6208,7 @@ function encode(...a) {
   }
   return concat(...bufs);
 }
-function decode(a) {
+function decode3(a) {
   if (!a || a.length === 0) {
     return "";
   }
@@ -5032,7 +6399,7 @@ var errors = {
 };
 
 // node_modules/@nats-io/nats-core/lib/esm/util.js
-function extend(a, ...b) {
+function extend2(a, ...b) {
   for (let i = 0; i < b.length; i++) {
     const o = b[i];
     Object.keys(o).forEach(function(k) {
@@ -5722,12 +7089,12 @@ function hostPort(u) {
   const protocol = port === 80 ? "https" : "http";
   const url = new URL(`${protocol}://${u}`);
   url.port = `${port}`;
-  let hostname = url.hostname;
-  if (hostname.charAt(0) === "[") {
-    hostname = hostname.substring(1, hostname.length - 1);
+  let hostname2 = url.hostname;
+  if (hostname2.charAt(0) === "[") {
+    hostname2 = hostname2.substring(1, hostname2.length - 1);
   }
   const listen = url.host;
-  return { listen, hostname, port };
+  return { listen, hostname: hostname2, port };
 }
 function isBareHostPort(u) {
   return !/[/?#]/.test(u);
@@ -7543,811 +8910,6 @@ var Features = class {
   }
 };
 
-// node_modules/@nats-io/nkeys/lib/esm/mod.js
-var mod_exports = {};
-__export(mod_exports, {
-  NKeysError: () => NKeysError,
-  NKeysErrorCode: () => NKeysErrorCode,
-  Prefix: () => Prefix,
-  Prefixes: () => Prefixes,
-  createAccount: () => createAccount,
-  createCluster: () => createCluster,
-  createCurve: () => createCurve,
-  createOperator: () => createOperator,
-  createPair: () => createPair,
-  createServer: () => createServer,
-  createUser: () => createUser,
-  decode: () => decode2,
-  encode: () => encode2,
-  fromCurveSeed: () => fromCurveSeed,
-  fromPublic: () => fromPublic,
-  fromSeed: () => fromSeed,
-  version: () => version
-});
-
-// node_modules/@nats-io/nkeys/lib/esm/crc16.js
-var crc16tab = new Uint16Array([
-  0,
-  4129,
-  8258,
-  12387,
-  16516,
-  20645,
-  24774,
-  28903,
-  33032,
-  37161,
-  41290,
-  45419,
-  49548,
-  53677,
-  57806,
-  61935,
-  4657,
-  528,
-  12915,
-  8786,
-  21173,
-  17044,
-  29431,
-  25302,
-  37689,
-  33560,
-  45947,
-  41818,
-  54205,
-  50076,
-  62463,
-  58334,
-  9314,
-  13379,
-  1056,
-  5121,
-  25830,
-  29895,
-  17572,
-  21637,
-  42346,
-  46411,
-  34088,
-  38153,
-  58862,
-  62927,
-  50604,
-  54669,
-  13907,
-  9842,
-  5649,
-  1584,
-  30423,
-  26358,
-  22165,
-  18100,
-  46939,
-  42874,
-  38681,
-  34616,
-  63455,
-  59390,
-  55197,
-  51132,
-  18628,
-  22757,
-  26758,
-  30887,
-  2112,
-  6241,
-  10242,
-  14371,
-  51660,
-  55789,
-  59790,
-  63919,
-  35144,
-  39273,
-  43274,
-  47403,
-  23285,
-  19156,
-  31415,
-  27286,
-  6769,
-  2640,
-  14899,
-  10770,
-  56317,
-  52188,
-  64447,
-  60318,
-  39801,
-  35672,
-  47931,
-  43802,
-  27814,
-  31879,
-  19684,
-  23749,
-  11298,
-  15363,
-  3168,
-  7233,
-  60846,
-  64911,
-  52716,
-  56781,
-  44330,
-  48395,
-  36200,
-  40265,
-  32407,
-  28342,
-  24277,
-  20212,
-  15891,
-  11826,
-  7761,
-  3696,
-  65439,
-  61374,
-  57309,
-  53244,
-  48923,
-  44858,
-  40793,
-  36728,
-  37256,
-  33193,
-  45514,
-  41451,
-  53516,
-  49453,
-  61774,
-  57711,
-  4224,
-  161,
-  12482,
-  8419,
-  20484,
-  16421,
-  28742,
-  24679,
-  33721,
-  37784,
-  41979,
-  46042,
-  49981,
-  54044,
-  58239,
-  62302,
-  689,
-  4752,
-  8947,
-  13010,
-  16949,
-  21012,
-  25207,
-  29270,
-  46570,
-  42443,
-  38312,
-  34185,
-  62830,
-  58703,
-  54572,
-  50445,
-  13538,
-  9411,
-  5280,
-  1153,
-  29798,
-  25671,
-  21540,
-  17413,
-  42971,
-  47098,
-  34713,
-  38840,
-  59231,
-  63358,
-  50973,
-  55100,
-  9939,
-  14066,
-  1681,
-  5808,
-  26199,
-  30326,
-  17941,
-  22068,
-  55628,
-  51565,
-  63758,
-  59695,
-  39368,
-  35305,
-  47498,
-  43435,
-  22596,
-  18533,
-  30726,
-  26663,
-  6336,
-  2273,
-  14466,
-  10403,
-  52093,
-  56156,
-  60223,
-  64286,
-  35833,
-  39896,
-  43963,
-  48026,
-  19061,
-  23124,
-  27191,
-  31254,
-  2801,
-  6864,
-  10931,
-  14994,
-  64814,
-  60687,
-  56684,
-  52557,
-  48554,
-  44427,
-  40424,
-  36297,
-  31782,
-  27655,
-  23652,
-  19525,
-  15522,
-  11395,
-  7392,
-  3265,
-  61215,
-  65342,
-  53085,
-  57212,
-  44955,
-  49082,
-  36825,
-  40952,
-  28183,
-  32310,
-  20053,
-  24180,
-  11923,
-  16050,
-  3793,
-  7920
-]);
-var crc16 = class _crc16 {
-  // crc16 returns the crc for the data provided.
-  static checksum(data) {
-    let crc = 0;
-    for (let i = 0; i < data.byteLength; i++) {
-      const b = data[i];
-      crc = crc << 8 & 65535 ^ crc16tab[(crc >> 8 ^ b) & 255];
-    }
-    return crc;
-  }
-  // validate will check the calculated crc16 checksum for data against the expected.
-  static validate(data, expected) {
-    const ba = _crc16.checksum(data);
-    return ba == expected;
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/base32.js
-var b32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-var base32 = class {
-  static encode(src) {
-    let bits = 0;
-    let value = 0;
-    const a = new Uint8Array(src);
-    const buf = new Uint8Array(src.byteLength * 2);
-    let j = 0;
-    for (let i = 0; i < a.byteLength; i++) {
-      value = value << 8 | a[i];
-      bits += 8;
-      while (bits >= 5) {
-        const index = value >>> bits - 5 & 31;
-        buf[j++] = b32Alphabet.charAt(index).charCodeAt(0);
-        bits -= 5;
-      }
-    }
-    if (bits > 0) {
-      const index = value << 5 - bits & 31;
-      buf[j++] = b32Alphabet.charAt(index).charCodeAt(0);
-    }
-    return buf.slice(0, j);
-  }
-  static decode(src) {
-    let bits = 0;
-    let byte = 0;
-    let j = 0;
-    const a = new Uint8Array(src);
-    const out = new Uint8Array(a.byteLength * 5 / 8 | 0);
-    for (let i = 0; i < a.byteLength; i++) {
-      const v = String.fromCharCode(a[i]);
-      const vv = b32Alphabet.indexOf(v);
-      if (vv === -1) {
-        throw new Error("Illegal Base32 character: " + a[i]);
-      }
-      byte = byte << 5 | vv;
-      bits += 5;
-      if (bits >= 8) {
-        out[j++] = byte >>> bits - 8 & 255;
-        bits -= 8;
-      }
-    }
-    return out.slice(0, j);
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/codec.js
-var Codec = class _Codec {
-  static encode(prefix, src) {
-    if (!src || !(src instanceof Uint8Array)) {
-      throw new NKeysError(NKeysErrorCode.SerializationError);
-    }
-    if (!Prefixes.isValidPrefix(prefix)) {
-      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
-    }
-    return _Codec._encode(false, prefix, src);
-  }
-  static encodeSeed(role, src) {
-    if (!src) {
-      throw new NKeysError(NKeysErrorCode.ApiError);
-    }
-    if (!Prefixes.isValidPublicPrefix(role)) {
-      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
-    }
-    if (src.byteLength !== 32) {
-      throw new NKeysError(NKeysErrorCode.InvalidSeedLen);
-    }
-    return _Codec._encode(true, role, src);
-  }
-  static decode(expected, src) {
-    if (!Prefixes.isValidPrefix(expected)) {
-      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
-    }
-    const raw = _Codec._decode(src);
-    if (raw[0] !== expected) {
-      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
-    }
-    return raw.slice(1);
-  }
-  static decodeSeed(src) {
-    const raw = _Codec._decode(src);
-    const prefix = _Codec._decodePrefix(raw);
-    if (prefix[0] != Prefix.Seed) {
-      throw new NKeysError(NKeysErrorCode.InvalidSeed);
-    }
-    if (!Prefixes.isValidPublicPrefix(prefix[1])) {
-      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
-    }
-    return { buf: raw.slice(2), prefix: prefix[1] };
-  }
-  // unsafe encode no prefix/role validation
-  static _encode(seed, role, payload) {
-    const payloadOffset = seed ? 2 : 1;
-    const payloadLen = payload.byteLength;
-    const checkLen = 2;
-    const cap = payloadOffset + payloadLen + checkLen;
-    const checkOffset = payloadOffset + payloadLen;
-    const raw = new Uint8Array(cap);
-    if (seed) {
-      const encodedPrefix = _Codec._encodePrefix(Prefix.Seed, role);
-      raw.set(encodedPrefix);
-    } else {
-      raw[0] = role;
-    }
-    raw.set(payload, payloadOffset);
-    const checksum = crc16.checksum(raw.slice(0, checkOffset));
-    const dv = new DataView(raw.buffer);
-    dv.setUint16(checkOffset, checksum, true);
-    return base32.encode(raw);
-  }
-  // unsafe decode - no prefix/role validation
-  static _decode(src) {
-    if (src.byteLength < 4) {
-      throw new NKeysError(NKeysErrorCode.InvalidEncoding);
-    }
-    let raw;
-    try {
-      raw = base32.decode(src);
-    } catch (ex) {
-      throw new NKeysError(NKeysErrorCode.InvalidEncoding, { cause: ex });
-    }
-    const checkOffset = raw.byteLength - 2;
-    const dv = new DataView(raw.buffer);
-    const checksum = dv.getUint16(checkOffset, true);
-    const payload = raw.slice(0, checkOffset);
-    if (!crc16.validate(payload, checksum)) {
-      throw new NKeysError(NKeysErrorCode.InvalidChecksum);
-    }
-    return payload;
-  }
-  static _encodePrefix(kind, role) {
-    const b1 = kind | role >> 5;
-    const b2 = (role & 31) << 3;
-    return new Uint8Array([b1, b2]);
-  }
-  static _decodePrefix(raw) {
-    const b1 = raw[0] & 248;
-    const b2 = (raw[0] & 7) << 5 | (raw[1] & 248) >> 3;
-    return new Uint8Array([b1, b2]);
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/nacl.js
-var import_tweetnacl = __toESM(require_nacl_fast(), 1);
-var nacl_default = import_tweetnacl.default;
-
-// node_modules/@nats-io/nkeys/lib/esm/kp.js
-var KP = class {
-  seed;
-  constructor(seed) {
-    this.seed = seed;
-  }
-  getRawSeed() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const sd = Codec.decodeSeed(this.seed);
-    return sd.buf;
-  }
-  getSeed() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    return this.seed;
-  }
-  getPublicKey() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const sd = Codec.decodeSeed(this.seed);
-    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
-    const buf = Codec.encode(sd.prefix, kp.publicKey);
-    return new TextDecoder().decode(buf);
-  }
-  getPrivateKey() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
-    return Codec.encode(Prefix.Private, kp.secretKey);
-  }
-  sign(input) {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
-    return nacl_default.sign.detached(input, kp.secretKey);
-  }
-  verify(input, sig) {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
-    return nacl_default.sign.detached.verify(input, sig, kp.publicKey);
-  }
-  clear() {
-    if (!this.seed) {
-      return;
-    }
-    this.seed.fill(0);
-    this.seed = void 0;
-  }
-  seal(_, _recipient, _nonce) {
-    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
-  }
-  open(_, _sender) {
-    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/public.js
-var PublicKey = class {
-  publicKey;
-  constructor(publicKey) {
-    this.publicKey = publicKey;
-  }
-  getPublicKey() {
-    if (!this.publicKey) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    return new TextDecoder().decode(this.publicKey);
-  }
-  getPrivateKey() {
-    if (!this.publicKey) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    throw new NKeysError(NKeysErrorCode.PublicKeyOnly);
-  }
-  getSeed() {
-    if (!this.publicKey) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    throw new NKeysError(NKeysErrorCode.PublicKeyOnly);
-  }
-  sign(_) {
-    if (!this.publicKey) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    throw new NKeysError(NKeysErrorCode.CannotSign);
-  }
-  verify(input, sig) {
-    if (!this.publicKey) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const buf = Codec._decode(this.publicKey);
-    return nacl_default.sign.detached.verify(input, sig, buf.slice(1));
-  }
-  clear() {
-    if (!this.publicKey) {
-      return;
-    }
-    this.publicKey.fill(0);
-    this.publicKey = void 0;
-  }
-  seal(_, _recipient, _nonce) {
-    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
-  }
-  open(_, _sender) {
-    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/curve.js
-var curveKeyLen = 32;
-var curveDecodeLen = 35;
-var curveNonceLen = 24;
-var XKeyVersionV1 = [120, 107, 118, 49];
-var CurveKP = class {
-  seed;
-  constructor(seed) {
-    this.seed = seed;
-  }
-  clear() {
-    if (!this.seed) {
-      return;
-    }
-    this.seed.fill(0);
-    this.seed = void 0;
-  }
-  getPrivateKey() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    return Codec.encode(Prefix.Private, this.seed);
-  }
-  getPublicKey() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const pub = nacl_default.scalarMult.base(this.seed);
-    const buf = Codec.encode(Prefix.Curve, pub);
-    return new TextDecoder().decode(buf);
-  }
-  getSeed() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    return Codec.encodeSeed(Prefix.Curve, this.seed);
-  }
-  sign() {
-    throw new NKeysError(NKeysErrorCode.InvalidCurveOperation);
-  }
-  verify() {
-    throw new NKeysError(NKeysErrorCode.InvalidCurveOperation);
-  }
-  decodePubCurveKey(src) {
-    try {
-      const raw = base32.decode(new TextEncoder().encode(src));
-      if (raw.byteLength !== curveDecodeLen) {
-        throw new NKeysError(NKeysErrorCode.InvalidCurveKey);
-      }
-      if (raw[0] !== Prefix.Curve) {
-        throw new NKeysError(NKeysErrorCode.InvalidPublicKey);
-      }
-      const checkOffset = raw.byteLength - 2;
-      const dv = new DataView(raw.buffer);
-      const checksum = dv.getUint16(checkOffset, true);
-      const payload = raw.slice(0, checkOffset);
-      if (!crc16.validate(payload, checksum)) {
-        throw new NKeysError(NKeysErrorCode.InvalidChecksum);
-      }
-      return payload.slice(1);
-    } catch (ex) {
-      throw new NKeysError(NKeysErrorCode.InvalidRecipient, { cause: ex });
-    }
-  }
-  seal(message, recipient, nonce) {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    if (!nonce) {
-      nonce = nacl_default.randomBytes(curveNonceLen);
-    }
-    const pub = this.decodePubCurveKey(recipient);
-    const out = new Uint8Array(XKeyVersionV1.length + curveNonceLen);
-    out.set(XKeyVersionV1, 0);
-    out.set(nonce, XKeyVersionV1.length);
-    const encrypted = nacl_default.box(message, nonce, pub, this.seed);
-    const fullMessage = new Uint8Array(out.length + encrypted.length);
-    fullMessage.set(out);
-    fullMessage.set(encrypted, out.length);
-    return fullMessage;
-  }
-  open(message, sender) {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    if (message.length <= curveNonceLen + XKeyVersionV1.length) {
-      throw new NKeysError(NKeysErrorCode.InvalidEncrypted);
-    }
-    for (let i = 0; i < XKeyVersionV1.length; i++) {
-      if (message[i] !== XKeyVersionV1[i]) {
-        throw new NKeysError(NKeysErrorCode.InvalidEncrypted);
-      }
-    }
-    const pub = this.decodePubCurveKey(sender);
-    message = message.slice(XKeyVersionV1.length);
-    const nonce = message.slice(0, curveNonceLen);
-    message = message.slice(curveNonceLen);
-    return nacl_default.box.open(message, nonce, pub, this.seed);
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/nkeys.js
-function createPair(prefix) {
-  const len = prefix === Prefix.Curve ? curveKeyLen : 32;
-  const rawSeed = nacl_default.randomBytes(len);
-  const str = Codec.encodeSeed(prefix, new Uint8Array(rawSeed));
-  return prefix === Prefix.Curve ? new CurveKP(new Uint8Array(rawSeed)) : new KP(str);
-}
-function createOperator() {
-  return createPair(Prefix.Operator);
-}
-function createAccount() {
-  return createPair(Prefix.Account);
-}
-function createUser() {
-  return createPair(Prefix.User);
-}
-function createCluster() {
-  return createPair(Prefix.Cluster);
-}
-function createServer() {
-  return createPair(Prefix.Server);
-}
-function createCurve() {
-  return createPair(Prefix.Curve);
-}
-function fromPublic(src) {
-  const ba = new TextEncoder().encode(src);
-  const raw = Codec._decode(ba);
-  const prefix = Prefixes.parsePrefix(raw[0]);
-  if (Prefixes.isValidPublicPrefix(prefix)) {
-    return new PublicKey(ba);
-  }
-  throw new NKeysError(NKeysErrorCode.InvalidPublicKey);
-}
-function fromCurveSeed(src) {
-  const sd = Codec.decodeSeed(src);
-  if (sd.prefix !== Prefix.Curve) {
-    throw new NKeysError(NKeysErrorCode.InvalidCurveSeed);
-  }
-  if (sd.buf.byteLength !== curveKeyLen) {
-    throw new NKeysError(NKeysErrorCode.InvalidSeedLen);
-  }
-  return new CurveKP(sd.buf);
-}
-function fromSeed(src) {
-  const sd = Codec.decodeSeed(src);
-  if (sd.prefix === Prefix.Curve) {
-    return fromCurveSeed(src);
-  }
-  return new KP(src);
-}
-var Prefix;
-(function(Prefix2) {
-  Prefix2[Prefix2["Unknown"] = -1] = "Unknown";
-  Prefix2[Prefix2["Seed"] = 144] = "Seed";
-  Prefix2[Prefix2["Private"] = 120] = "Private";
-  Prefix2[Prefix2["Operator"] = 112] = "Operator";
-  Prefix2[Prefix2["Server"] = 104] = "Server";
-  Prefix2[Prefix2["Cluster"] = 16] = "Cluster";
-  Prefix2[Prefix2["Account"] = 0] = "Account";
-  Prefix2[Prefix2["User"] = 160] = "User";
-  Prefix2[Prefix2["Curve"] = 184] = "Curve";
-})(Prefix || (Prefix = {}));
-var Prefixes = class {
-  static isValidPublicPrefix(prefix) {
-    return prefix == Prefix.Server || prefix == Prefix.Operator || prefix == Prefix.Cluster || prefix == Prefix.Account || prefix == Prefix.User || prefix == Prefix.Curve;
-  }
-  static startsWithValidPrefix(s) {
-    const c = s[0];
-    return c == "S" || c == "P" || c == "O" || c == "N" || c == "C" || c == "A" || c == "U" || c == "X";
-  }
-  static isValidPrefix(prefix) {
-    const v = this.parsePrefix(prefix);
-    return v !== Prefix.Unknown;
-  }
-  static parsePrefix(v) {
-    switch (v) {
-      case Prefix.Seed:
-        return Prefix.Seed;
-      case Prefix.Private:
-        return Prefix.Private;
-      case Prefix.Operator:
-        return Prefix.Operator;
-      case Prefix.Server:
-        return Prefix.Server;
-      case Prefix.Cluster:
-        return Prefix.Cluster;
-      case Prefix.Account:
-        return Prefix.Account;
-      case Prefix.User:
-        return Prefix.User;
-      case Prefix.Curve:
-        return Prefix.Curve;
-      default:
-        return Prefix.Unknown;
-    }
-  }
-};
-var NKeysErrorCode;
-(function(NKeysErrorCode2) {
-  NKeysErrorCode2["InvalidPrefixByte"] = "nkeys: invalid prefix byte";
-  NKeysErrorCode2["InvalidKey"] = "nkeys: invalid key";
-  NKeysErrorCode2["InvalidPublicKey"] = "nkeys: invalid public key";
-  NKeysErrorCode2["InvalidSeedLen"] = "nkeys: invalid seed length";
-  NKeysErrorCode2["InvalidSeed"] = "nkeys: invalid seed";
-  NKeysErrorCode2["InvalidCurveSeed"] = "nkeys: invalid curve seed";
-  NKeysErrorCode2["InvalidCurveKey"] = "nkeys: not a valid curve key";
-  NKeysErrorCode2["InvalidCurveOperation"] = "nkeys: curve key is not valid for sign/verify";
-  NKeysErrorCode2["InvalidNKeyOperation"] = "keys: only curve key can seal/open";
-  NKeysErrorCode2["InvalidEncoding"] = "nkeys: invalid encoded key";
-  NKeysErrorCode2["InvalidRecipient"] = "nkeys: not a valid recipient public curve key";
-  NKeysErrorCode2["InvalidEncrypted"] = "nkeys: encrypted input is not valid";
-  NKeysErrorCode2["CannotSign"] = "nkeys: cannot sign, no private key available";
-  NKeysErrorCode2["PublicKeyOnly"] = "nkeys: no seed or private key available";
-  NKeysErrorCode2["InvalidChecksum"] = "nkeys: invalid checksum";
-  NKeysErrorCode2["SerializationError"] = "nkeys: serialization error";
-  NKeysErrorCode2["ApiError"] = "nkeys: api error";
-  NKeysErrorCode2["ClearedPair"] = "nkeys: pair is cleared";
-})(NKeysErrorCode || (NKeysErrorCode = {}));
-var NKeysError = class extends Error {
-  code;
-  constructor(code, options) {
-    super(code, options);
-    this.code = code;
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/util.js
-function encode2(bytes) {
-  return btoa(String.fromCharCode(...bytes));
-}
-function decode2(b64str) {
-  const bin = atob(b64str);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return bytes;
-}
-
-// node_modules/@nats-io/nkeys/lib/esm/version.js
-var version = "2.1.0";
-
 // node_modules/@nats-io/nats-core/lib/esm/authenticator.js
 function isAsyncAuth(a) {
   return typeof a?.then === "function";
@@ -8512,7 +9074,7 @@ function parseOptions(opts) {
   if (opts.servers && opts.servers.length === 0) {
     opts.servers = [dhp];
   }
-  const options = extend(defaultOptions(), opts);
+  const options = extend2(defaultOptions(), opts);
   if (options.timeout === void 0 || options.timeout === 0) {
     options.timeout = DEFAULT_CONNECT_TIMEOUT;
   }
@@ -8815,8 +9377,8 @@ var RequestOne = class extends BaseRequest {
 // node_modules/@nats-io/nats-core/lib/esm/protocol.js
 var FLUSH_THRESHOLD = 1024 * 32;
 var INFO = /^INFO\s+([^\r\n]+)\r\n/i;
-var PONG_CMD = encode("PONG\r\n");
-var PING_CMD = encode("PING\r\n");
+var PONG_CMD = encode3("PONG\r\n");
+var PING_CMD = encode3("PING\r\n");
 var DEFAULT_CLOSE_TIMEOUT = 2e3;
 var ERR_RECONNECT_HANDLER_FAILED = "client option reconnectToServer handler failed";
 var ERR_RECONNECT_HANDLER_NOT_IN_POOL = "returned server is not in the pool";
@@ -8849,7 +9411,7 @@ var Connect = class {
     this.pedantic = opts.pedantic;
     this.tls_required = opts.tls ? true : void 0;
     this.name = opts.name;
-    extend(this, auth || {});
+    extend2(this, auth || {});
   }
 };
 var SlowNotifier = class {
@@ -8888,7 +9450,7 @@ var SubscriptionImpl = class extends QueuedIteratorImpl {
   slow;
   constructor(protocol, subject, opts = {}) {
     super();
-    extend(this, opts);
+    extend2(this, opts);
     this.protocol = protocol;
     this.subject = subject;
     this.draining = false;
@@ -9102,7 +9664,7 @@ function traceHeaders(options) {
   return h;
 }
 function parseInfo(m, ignoreClusterUpdates) {
-  const info = JSON.parse(decode(m));
+  const info = JSON.parse(decode3(m));
   parseSemVer(info.version);
   if (ignoreClusterUpdates) {
     delete info.connect_urls;
@@ -9565,7 +10127,7 @@ var ProtocolHandler = class _ProtocolHandler {
     }
   }
   processError(m) {
-    let s = decode(m);
+    let s = decode3(m);
     if (s.startsWith("'") && s.endsWith("'")) {
       s = s.slice(1, s.length - 1);
     }
@@ -9681,7 +10243,7 @@ var ProtocolHandler = class _ProtocolHandler {
       c.no_responders = true;
     }
     const cs = JSON.stringify(c);
-    this.transport.send(encode(`CONNECT ${cs}${CR_LF}`));
+    this.transport.send(encode3(`CONNECT ${cs}${CR_LF}`));
     this.transport.send(PING_CMD);
   }
   push(e) {
@@ -9731,7 +10293,7 @@ var ProtocolHandler = class _ProtocolHandler {
     const len = this.outbound.length();
     let buf;
     if (typeof cmd === "string") {
-      buf = encode(cmd);
+      buf = encode3(cmd);
     } else {
       buf = cmd;
     }
@@ -9894,7 +10456,7 @@ var ProtocolHandler = class _ProtocolHandler {
       }
     });
     if (cmds.length) {
-      this.transport.send(encode(cmds.join("")));
+      this.transport.send(encode3(cmds.join("")));
     }
   }
   async close(err) {
@@ -10834,247 +11396,6 @@ function wsconnect(opts = {}) {
   return NatsConnectionImpl.connect(opts);
 }
 
-// node_modules/@nats-io/jwt/lib/esm/base64.js
-var Base64Codec = class {
-  static encode(bytes) {
-    if (typeof bytes === "string") {
-      return btoa(bytes);
-    }
-    const a = Array.from(bytes);
-    return btoa(String.fromCharCode(...a));
-  }
-  static decode(s, binary = false) {
-    const bin = atob(s);
-    if (!binary) {
-      return bin;
-    }
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) {
-      bytes[i] = bin.charCodeAt(i);
-    }
-    return bytes;
-  }
-};
-var Base64UrlCodec = class _Base64UrlCodec {
-  static encode(bytes) {
-    return _Base64UrlCodec.toB64URLEncoding(Base64Codec.encode(bytes));
-  }
-  static decode(s, binary = false) {
-    return Base64Codec.decode(_Base64UrlCodec.fromB64URLEncoding(s), binary);
-  }
-  static toB64URLEncoding(b64str) {
-    b64str = b64str.replace(/=/g, "");
-    b64str = b64str.replace(/\+/g, "-");
-    return b64str.replace(/\//g, "_");
-  }
-  static fromB64URLEncoding(b64str) {
-    b64str = b64str.replace(/_/g, "/");
-    b64str = b64str.replace(/-/g, "+");
-    return b64str;
-  }
-};
-
-// node_modules/@nats-io/jwt/lib/esm/types.js
-var Types;
-(function(Types2) {
-  Types2["Operator"] = "operator";
-  Types2["Account"] = "account";
-  Types2["User"] = "user";
-  Types2["Activation"] = "activation";
-  Types2["AuthorizationResponse"] = "authorization_response";
-})(Types || (Types = {}));
-
-// node_modules/@nats-io/jwt/lib/esm/util.js
-function defaultUser(d = {}) {
-  return extend2({ data: -1, payload: -1, subs: -1 }, d);
-}
-function extend2(a, ...b) {
-  for (let i = 0; i < b.length; i++) {
-    const o = b[i];
-    Object.assign(a, o);
-  }
-  return a;
-}
-function randomValues(array) {
-  for (let i = 0; i < array.length; i++) {
-    array[i] = Math.floor(Math.random() * 255);
-  }
-}
-function randomID() {
-  const buf = new Uint8Array(12);
-  randomValues(buf);
-  const a = Array.from(buf);
-  return btoa(String.fromCharCode(...a));
-}
-
-// node_modules/@nats-io/jwt/lib/esm/keys.js
-function parseKey(v) {
-  if (v instanceof Uint8Array) {
-    v = new TextDecoder().decode(v);
-  }
-  if (v.charAt(0) === "S") {
-    return fromSeed(new TextEncoder().encode(v));
-  }
-  return fromPublic(v);
-}
-function checkKey(v, type = "", seed = false) {
-  const kp = typeof v === "string" || v instanceof Uint8Array ? parseKey(v) : v;
-  const k = kp.getPublicKey();
-  const types = [];
-  if (!Array.isArray(type)) {
-    if (type !== "") {
-      types.push(type);
-    }
-  } else {
-    types.push(...type);
-  }
-  if (type.length > 0 && types.indexOf(k.charAt(0)) === -1) {
-    throw new Error(`unexpected type ${k.charAt(0)} - wanted ${types}`);
-  }
-  if (seed) {
-    kp.getPrivateKey();
-  }
-  return kp;
-}
-
-// node_modules/@nats-io/jwt/lib/esm/jwt.js
-var Algorithms;
-(function(Algorithms2) {
-  Algorithms2["v1"] = "ed25519";
-  Algorithms2["v2"] = "ed25519-nkey";
-})(Algorithms || (Algorithms = {}));
-function initClaim(opts) {
-  const { exp, nbf, aud } = opts;
-  return extend2({}, { exp, nbf, aud });
-}
-function initAlgorithm(opts = {}) {
-  if (!opts.algorithm) {
-    opts.algorithm = Algorithms.v2;
-  }
-  return opts;
-}
-async function encodeAccount(name, akp, account = {}, opts = {}) {
-  akp = checkKey(akp, "A", !opts.signer);
-  let signer = akp;
-  if (opts.signer) {
-    signer = checkKey(opts.signer, ["O", "A"], true);
-  }
-  const claim = initClaim(opts);
-  claim.name = name;
-  claim.sub = akp.getPublicKey();
-  claim.nats = account;
-  const o = initAlgorithm(opts);
-  setVersionType(o.algorithm, Types.Account, claim);
-  return await encode3(o.algorithm, claim, signer);
-}
-async function encodeUser(name, ukp, issuer, user = {}, opts = {}) {
-  issuer = checkKey(issuer, "A", !opts.signer);
-  let signer = issuer;
-  if (opts.signer) {
-    signer = checkKey(opts.signer, "A", true);
-  }
-  ukp = checkKey(ukp, "U");
-  const claim = initClaim(opts);
-  claim.name = name;
-  claim.sub = ukp.getPublicKey();
-  claim.nats = opts.scopedUser ? user : defaultUser(user);
-  if (opts.signer) {
-    claim.nats.issuer_account = issuer.getPublicKey();
-  }
-  const o = initAlgorithm(opts);
-  setVersionType(o.algorithm, Types.User, claim);
-  return await encode3(o.algorithm, claim, signer);
-}
-function setVersionType(version4, type, claim) {
-  claim.aud = claim.aud || "NATS";
-  if (version4 === Algorithms.v2) {
-    claim.nats.type = type;
-  } else {
-    claim.type = type;
-  }
-}
-function decode3(jwt) {
-  const chunks = jwt.split(".");
-  if (chunks.length !== 3) {
-    throw new Error(`invalid jwt - ${chunks.length} chunks`);
-  }
-  const h = JSON.parse(Base64UrlCodec.decode(chunks[0]));
-  if (h.typ !== "jwt" && h.typ !== "JWT") {
-    throw new Error(`not a nats jwt - typ ${h.type}`);
-  }
-  if (h.alg !== Algorithms.v1 && h.alg !== Algorithms.v2) {
-    throw new Error(`not a nats jwt - alg ${h.alg}`);
-  }
-  const b = JSON.parse(Base64UrlCodec.decode(chunks[1]));
-  const ipk = checkKey(b.iss);
-  const sig = Base64UrlCodec.decode(chunks[2], true);
-  const te = new TextEncoder();
-  const payload = h.alg === Algorithms.v2 ? `${chunks[0]}.${chunks[1]}` : chunks[1];
-  if (!ipk.verify(te.encode(payload), sig)) {
-    throw new Error("sig verification failed");
-  }
-  return b;
-}
-async function encode3(version4, claim, kp) {
-  claim.iss = kp.getPublicKey();
-  claim.iat = Math.floor(Date.now() / 1e3);
-  const gc = claim;
-  if (version4 === Algorithms.v2) {
-    gc.nats.version = 2;
-  }
-  const te = new TextEncoder();
-  const data = te.encode(JSON.stringify(claim));
-  if (globalThis.crypto && globalThis.crypto.subtle) {
-    const hash = await globalThis.crypto.subtle.digest("SHA-512", data);
-    claim.jti = Base64Codec.encode(new Uint8Array(hash));
-  } else {
-    claim.jti = randomID();
-  }
-  const header = {
-    typ: "JWT",
-    alg: version4
-  };
-  const hstr = Base64UrlCodec.encode(JSON.stringify(header));
-  const bstr = Base64UrlCodec.encode(JSON.stringify(claim));
-  const payload = version4 === Algorithms.v2 ? `${hstr}.${bstr}` : bstr;
-  const sig = Base64UrlCodec.encode(kp.sign(te.encode(payload)));
-  return `${hstr}.${bstr}.${sig}`;
-}
-function fmtCreds(token, kp) {
-  const s = new TextDecoder().decode(kp.getSeed());
-  const creds = `-----BEGIN NATS USER JWT-----
-${token}
-------END NATS USER JWT------
-
-************************* IMPORTANT *************************
-NKEY Seed printed below can be used sign and prove identity.
-NKEYs are sensitive and should be treated as secrets.
-
------BEGIN USER NKEY SEED-----
-${s}
-------END USER NKEY SEED------
-`;
-  return new TextEncoder().encode(creds);
-}
-async function parseCreds(creds) {
-  const TD2 = new TextDecoder();
-  const CREDS = /\s*(?:(?:[-]{3,}[^\n]*[-]{3,}\n)(.+)(?:\n\s*[-]{3,}[^\n]*[-]{3,}\n))/ig;
-  const s = TD2.decode(creds);
-  let m = CREDS.exec(s);
-  if (!m) {
-    return Promise.reject(new Error("bad credentials"));
-  }
-  const jwt = m[1].trim();
-  const uc = await decode3(jwt);
-  const aid = uc.nats.issuer_account ? uc.nats.issuer_account : uc.iss;
-  m = CREDS.exec(s);
-  if (!m) {
-    return Promise.reject(new Error("bad credentials"));
-  }
-  const key = m[1].trim();
-  return Promise.resolve({ key, jwt, uc, aid });
-}
-
 // node_modules/@nats-io/jetstream/lib/esm/types.js
 function isOrderedPushConsumerOptions(v) {
   if (v && typeof v === "object") {
@@ -11352,7 +11673,7 @@ function defaultJsOptions(opts) {
     opts.apiPrefix = `$JS.${opts.domain}.API`;
     delete opts.domain;
   }
-  return extend({ apiPrefix: defaultPrefix, timeout: defaultTimeout }, opts);
+  return extend2({ apiPrefix: defaultPrefix, timeout: defaultTimeout }, opts);
 }
 var BaseApiClientImpl = class {
   nc;
@@ -15185,7 +15506,7 @@ var KvJsMsgEntryImpl = class {
 import { createConnection, isIP as isIP2 } from "node:net";
 import { connect as tlsConnect, TLSSocket } from "node:tls";
 import { resolve } from "node:path";
-import { existsSync as existsSync3, readFile as readFile3 } from "node:fs";
+import { existsSync as existsSync3, readFile as readFile4 } from "node:fs";
 import dns from "node:dns";
 
 // node_modules/@nats-io/transport-node/lib/esm/version.js
@@ -15343,7 +15664,7 @@ var NodeTransport = class {
       if (!existsSync3(fn)) {
         d.reject(new Error(`${fn} doesn't exist`));
       }
-      readFile3(fn, (err, data) => {
+      readFile4(fn, (err, data) => {
         if (err) {
           return d.reject(err);
         }
@@ -15399,7 +15720,7 @@ var NodeTransport = class {
     if (this.options.tls && typeof this.options.tls === "object") {
       try {
         const certOpts = await this.loadClientCerts() || {};
-        tlsOpts = extend(tlsOpts, this.options.tls, certOpts);
+        tlsOpts = extend2(tlsOpts, this.options.tls, certOpts);
       } catch (err) {
         return Promise.reject(new errors.ConnectionError(err.message, { cause: err }));
       }
@@ -15450,7 +15771,7 @@ var NodeTransport = class {
     if (this.options.tls && typeof this.options.tls === "object") {
       try {
         const certOpts = await this.loadClientCerts() || {};
-        tlsOpts = extend(tlsOpts, this.options.tls, certOpts);
+        tlsOpts = extend2(tlsOpts, this.options.tls, certOpts);
       } catch (err) {
         return Promise.reject(new errors.ConnectionError(err.message, {
           cause: err
@@ -15824,7 +16145,7 @@ var STORE_REFUSED = 10077;
 var WRONG_LAST_SEQUENCE = 10071;
 async function connectBoard(config, keeper, timing) {
   if (keeper === void 0 || keeper === "") throw new BoardRefusal("no-credential", "the NATS board takes a member's credential from its keeper; start one with `board keep` and name its socket in BOARD_KEEPER");
-  const claims = decode3((await askKeeper(keeper)).jwt);
+  const claims = decode2((await askKeeper(keeper)).jwt);
   const member = MemberId.parse(claims.name);
   const authenticator = async (nonce) => askKeeper(keeper, { nonce });
   const client = await openClient(config, { authenticator, inboxPrefix: SUBJECTS.inboxPrefix(member), views: () => SUBJECTS.views(member) }, timing, transportFor(config.server));
@@ -16100,9 +16421,6 @@ function asRefusal2(error, server = "the NATS board") {
   return error;
 }
 
-// src/nats/forwarding.mjs
-import { randomBytes as randomBytes4 } from "node:crypto";
-
 // src/nats/permissions.mjs
 var API = "$JS.API";
 var DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
@@ -16119,9 +16437,9 @@ function permissionsFor(grants, member) {
   const views = SUBJECTS.views(member);
   const ownKeys = (bucket) => `$KV.${bucket}.${key}.=.>`;
   const records2 = [SUBJECTS.postsTo(member), SUBJECTS.factsTo(member), ...postsFrom, ...factsFrom];
-  const listed = mayPostAny(grants, member) ? postsFrom : records2;
+  const listed2 = mayPostAny(grants, member) ? postsFrom : records2;
   const listings = [
-    ...listed.map((filter) => [STREAM, filter]),
+    ...listed2.map((filter) => [STREAM, filter]),
     [`KV_${BUCKETS.unread}`, ownKeys(BUCKETS.unread)],
     [`KV_${BUCKETS.receivers}`, `$KV.${BUCKETS.receivers}.${key}`],
     [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`]
@@ -16186,6 +16504,27 @@ function gettable(permissions, prefix) {
   return permissions.pub.allow.filter((subject) => subject.startsWith(`${DIRECT}${prefix}`)).map((subject) => subject.slice(DIRECT.length));
 }
 
+// src/nats/history.mjs
+var RECORDS_PER_SOURCE2 = 500;
+async function readRecords2(client, after) {
+  const position = Position.parse(after);
+  if (grantedToPost2(client)) throw new BoardRefusal("not-granted", `${client.member} may post, and the board gives its records only to a member that posts nothing`);
+  const sources = [...postFilters(client.permissions), ...factFilters(client.permissions)];
+  const read = [];
+  for (const filter of sources) read.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE2 })]);
+  const moved = new Map(read.filter(([, stored2]) => stored2.length > 0).map(([filter, stored2]) => [filter, stored2.at(-1).seq]));
+  return {
+    records: read.flatMap(([, stored2]) => stored2.map((one) => parseRecord(one.string()))),
+    position: position.movedTo(moved).toString()
+  };
+}
+function grantedToPost2(client) {
+  return readableFilters(client.permissions, client.member).length > 0;
+}
+
+// src/nats/forwarding.mjs
+import { randomBytes as randomBytes4 } from "node:crypto";
+
 // src/nats/credential.mjs
 async function mintCredential({ account, signingSeed, grants, member }) {
   const permissions = permissionsFor(grants, member);
@@ -16205,7 +16544,7 @@ function refuseLongerThanALine(jwt, name) {
 async function credentialFrom(text2, { account }) {
   try {
     const { jwt, key, aid } = await parseCreds(new TextEncoder().encode(text2));
-    const claims = decode3(jwt);
+    const claims = decode2(jwt);
     const user = fromSeed(new TextEncoder().encode(key));
     if (aid !== account) throw new Error(`it is issued for the account ${aid}, not ${account}`);
     if (claims.sub !== user.getPublicKey()) throw new Error("its seed is not its user");
@@ -16404,223 +16743,7 @@ async function requestsOf2(client, owner) {
   return requests;
 }
 
-// src/nats/history.mjs
-var RECORDS_PER_SOURCE2 = 500;
-async function readRecords2(client, after) {
-  const position = Position.parse(after);
-  if (grantedToPost2(client)) throw new BoardRefusal("not-granted", `${client.member} may post, and the board gives its records only to a member that posts nothing`);
-  const sources = [...postFilters(client.permissions), ...factFilters(client.permissions)];
-  const read = [];
-  for (const filter of sources) read.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE2 })]);
-  const moved = new Map(read.filter(([, stored2]) => stored2.length > 0).map(([filter, stored2]) => [filter, stored2.at(-1).seq]));
-  return {
-    records: read.flatMap(([, stored2]) => stored2.map((one) => parseRecord(one.string()))),
-    position: position.movedTo(moved).toString()
-  };
-}
-function grantedToPost2(client) {
-  return readableFilters(client.permissions, client.member).length > 0;
-}
-
-// src/nats/unread.mjs
-function unreadOf(client, member, wakes, clock) {
-  const handedToRun = async (session) => handedTo((await wakes.read()).record, session);
-  async function next(session, deadline2, except) {
-    const entries = /* @__PURE__ */ new Map();
-    let changed = () => {
-    };
-    const prefix = `$KV.${BUCKETS.unread}.`;
-    const view = await client.follow(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, (entry) => {
-      const key = entry.subject.slice(prefix.length);
-      if (isLive3(entry)) entries.set(key, entry.seq);
-      else entries.delete(key);
-      changed();
-    }, deadline2);
-    if (view === void 0) return void 0;
-    try {
-      await view.caughtUp();
-      for (; ; ) {
-        const wake = new Promise((resolve2) => {
-          changed = resolve2;
-        });
-        const passing = /* @__PURE__ */ new Set([...await handedToRun(session), ...except]);
-        const found = await firstNotIn(passing, entries, deadline2);
-        if (found !== void 0) return found;
-        const left = deadline2 - clock.now();
-        if (left <= 0) return void 0;
-        await changedOrWaited(wake, left);
-      }
-    } finally {
-      await view.stop();
-    }
-  }
-  async function changedOrWaited(changed, left) {
-    if (left === Infinity) return changed;
-    const waiting = new AbortController();
-    try {
-      await Promise.race([changed, clock.sleep(left, { signal: waiting.signal })]);
-    } finally {
-      waiting.abort();
-    }
-  }
-  async function firstNotIn(passing, entries, deadline2) {
-    let worked = false;
-    for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
-      const address = addressOrUndefined(key);
-      if (address !== void 0 && passing.has(address.id.toString())) continue;
-      if (worked && clock.now() >= deadline2) return void 0;
-      worked = true;
-      const found = await unreadMessageOrRemove(key, address, entries);
-      if (found !== void 0) return found;
-    }
-    return void 0;
-  }
-  async function unreadMessageOrRemove(key, address, entries) {
-    if (address === void 0 || await client.get(STREAM, SUBJECTS.fact("read", address)) !== null) {
-      await client.removeKey(BUCKETS.unread, key);
-      entries.delete(key);
-      return void 0;
-    }
-    const stored2 = await client.get(STREAM, SUBJECTS.post(address));
-    return stored2 === null ? void 0 : handedMessage(parseRecord(stored2.string()));
-  }
-  async function count(session) {
-    const known = await handedToRun(session);
-    let waiting = 0;
-    for (const address of await liveAddresses()) {
-      if (known.has(address.id.toString())) continue;
-      if (await client.get(STREAM, SUBJECTS.fact("read", address)) === null) waiting += 1;
-    }
-    return waiting;
-  }
-  async function readAmong(ids) {
-    if (ids.length === 0) return /* @__PURE__ */ new Set();
-    const live = new Map((await liveAddresses()).map((address) => [address.id.toString(), address]));
-    const read = /* @__PURE__ */ new Set();
-    for (const id of ids) {
-      const address = live.get(id);
-      if (address === void 0 || await client.get(STREAM, SUBJECTS.fact("read", address)) !== null) read.add(id);
-    }
-    return read;
-  }
-  async function liveAddresses() {
-    const prefix = `$KV.${BUCKETS.unread}.`;
-    const listed = await client.list(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true });
-    return listed.filter(isLive3).map(({ subject }) => addressOrUndefined(subject.slice(prefix.length))).filter((address) => address !== void 0);
-  }
-  function addressOrUndefined(key) {
-    try {
-      return SUBJECTS.parseAddress(key);
-    } catch (error) {
-      if (error instanceof BoardRefusal) return void 0;
-      throw error;
-    }
-  }
-  return { next, count, readAmong };
-}
-
-// src/nats/wake-records.mjs
-function wakeRecordsOf(client, member, readAmong) {
-  const key = SUBJECTS.memberKey(member);
-  async function read() {
-    const [entry] = await client.list(`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`, { lastPerSubject: true });
-    if (entry === void 0) return { record: EMPTY_WAKE_RECORD, revision: 0 };
-    return { record: isLive3(entry) ? parseWakeRecord(new TextDecoder().decode(entry.data)) : EMPTY_WAKE_RECORD, revision: entry.seq };
-  }
-  async function change(changeOf) {
-    for (; ; ) {
-      const { record, revision } = await read();
-      const changed = changeOf(record, await readAmong(handedIds(record)));
-      if (changed === void 0) return false;
-      if (await committed(revision, serialiseWakeRecord(changed))) return true;
-    }
-  }
-  async function committed(revision, text2) {
-    const bucket = await client.bucket(BUCKETS.wakes);
-    try {
-      await bucket.put(key, text2, { previousSeq: revision });
-      return true;
-    } catch (error) {
-      if (isWrongLastSequence(error)) return false;
-      if (!isUnansweredInTime(error)) throw error;
-      return heldAfter(revision, text2);
-    }
-  }
-  async function heldAfter(revision, text2) {
-    const { record, revision: now } = await read();
-    return now > revision && serialiseWakeRecord(record) === text2;
-  }
-  return { read, change };
-}
-
-// src/nats/adapter.mjs
-var PULL_MS = 3e4;
-var json = (value) => JSON.stringify(value);
-function openNatsBoard(config, env, timing) {
-  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then((made) => withReceiversParts(made, timing.clock)), config.server);
-  const run = (operation, settled) => async (...args) => {
-    try {
-      const opened = await connection.open();
-      return await settled(opened, operation(opened, ...args));
-    } catch (error) {
-      throw asRefusal2(error, config.server);
-    }
-  };
-  const as = (operation) => run(operation, (opened, work) => opened.whileOpen(work));
-  const submitting = (operation) => run(operation, (_, work) => work);
-  const port = asPort({
-    post: submitting((client, message) => post2(client, connection, message, timing)),
-    take: as((client, member, options) => take2(client, member, options, timing)),
-    markRead: submitting((client, id, reader) => markRead2(client, connection, id, reader, timing)),
-    heartbeat: as((client, member, ttl) => heartbeat2(client, member, ttl, timing.clock)),
-    facts: as(facts3),
-    present: as((client, member) => present2(client, member, timing.clock)),
-    posts: as(posts2),
-    show: as(show2),
-    nextUnread: as((client, member, options) => nextUnread2(client, member, options, timing.clock)),
-    startRun: as(startRun),
-    commitWake: as(commitWake),
-    armReceiver: as(armReceiver2),
-    armedReceiver: as(armedReceiver2),
-    unreadCount: as(unreadCount2),
-    lastWake: as(lastWake),
-    records: as(records),
-    mayPost: as(mayPost2)
-  });
-  return { port, close: connection.close };
-}
-function withReceiversParts(made, clock) {
-  const unreadRef = {};
-  const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
-  unreadRef.unread = unreadOf(made, made.member, wakes, clock);
-  return { ...made, unread: unreadRef.unread, wakes };
-}
-function requireCaller(client, member) {
-  if (!requireMemberId(member).equals(client.member)) {
-    throw new BoardRefusal("not-granted", `this credential is ${client.member}'s, so it does not act as ${member}`);
-  }
-}
-async function post2(client, connection, { from, to, text: text2, replyTo, id }, timing) {
-  requireCaller(client, from);
-  const request = postRequest({ to, text: text2, replyTo });
-  const asked = { message: id ?? BoardId.fresh(timing.clock) };
-  const address = { to: request.to, id: asked.message, from };
-  refuseUnlessAddressable(client, address);
-  const door = requestsOf3(connection, timing.clock, {
-    held: async (now) => {
-      const stored2 = await now.get(STREAM, SUBJECTS.post(address));
-      return stored2 === null ? void 0 : parseRecord(stored2.string());
-    },
-    posted: (now) => readableMessage(now, asked.message)
-  });
-  const settled = await submitPost(door, asked, request, { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: timing.leases.connection });
-  return answerOfPost(asked.message.toString(), settled);
-}
-function refuseUnlessAddressable(client, address) {
-  const from = requireMemberId(address.from);
-  const filter = SUBJECTS.postsFrom(from, requireMemberId(address.to).segments.length);
-  if (!readableFilters(client.permissions, from).includes(filter)) throw new BoardRefusal("not-granted", `${address.from} may not post to ${address.to}`);
-}
+// src/nats/request-slots.mjs
 function requestsOf3(connection, clock, { held, posted }) {
   const step = (work) => async (...args) => {
     try {
@@ -16682,6 +16805,248 @@ function headed(name) {
   const named = headers();
   named.set(REQUEST_NAME_HEADER, name);
   return named;
+}
+
+// src/nats/unread.mjs
+function unreadOf(client, member, wakes, clock) {
+  const handedToRun = async (session) => handedTo((await wakes.read()).record, session);
+  async function next(session, deadline2, except) {
+    const entries = /* @__PURE__ */ new Map();
+    let changed2 = () => {
+    };
+    const prefix = `$KV.${BUCKETS.unread}.`;
+    const view = await client.follow(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, (entry) => {
+      const key = entry.subject.slice(prefix.length);
+      if (isLive3(entry)) entries.set(key, entry.seq);
+      else entries.delete(key);
+      changed2();
+    }, deadline2);
+    if (view === void 0) return void 0;
+    try {
+      await view.caughtUp();
+      for (; ; ) {
+        const wake = new Promise((resolve2) => {
+          changed2 = resolve2;
+        });
+        const passing = /* @__PURE__ */ new Set([...await handedToRun(session), ...except]);
+        const found = await firstNotIn(passing, entries, deadline2);
+        if (found !== void 0) return found;
+        const left = deadline2 - clock.now();
+        if (left <= 0) return void 0;
+        await changedOrWaited(wake, left);
+      }
+    } finally {
+      await view.stop();
+    }
+  }
+  async function changedOrWaited(changed2, left) {
+    if (left === Infinity) return changed2;
+    const waiting = new AbortController();
+    try {
+      await Promise.race([changed2, clock.sleep(left, { signal: waiting.signal })]);
+    } finally {
+      waiting.abort();
+    }
+  }
+  async function firstNotIn(passing, entries, deadline2) {
+    let worked = false;
+    for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
+      const address = addressOrUndefined(key);
+      if (address !== void 0 && passing.has(address.id.toString())) continue;
+      if (worked && clock.now() >= deadline2) return void 0;
+      worked = true;
+      const found = await unreadMessageOrRemove(key, address, entries);
+      if (found !== void 0) return found;
+    }
+    return void 0;
+  }
+  async function unreadMessageOrRemove(key, address, entries) {
+    if (address === void 0 || await client.get(STREAM, SUBJECTS.fact("read", address)) !== null) {
+      await client.removeKey(BUCKETS.unread, key);
+      entries.delete(key);
+      return void 0;
+    }
+    const stored2 = await client.get(STREAM, SUBJECTS.post(address));
+    return stored2 === null ? void 0 : handedMessage(parseRecord(stored2.string()));
+  }
+  async function count(session) {
+    const known = await handedToRun(session);
+    let waiting = 0;
+    for (const address of await liveAddresses()) {
+      if (known.has(address.id.toString())) continue;
+      if (await client.get(STREAM, SUBJECTS.fact("read", address)) === null) waiting += 1;
+    }
+    return waiting;
+  }
+  async function readAmong(ids) {
+    if (ids.length === 0) return /* @__PURE__ */ new Set();
+    const live = new Map((await liveAddresses()).map((address) => [address.id.toString(), address]));
+    const read = /* @__PURE__ */ new Set();
+    for (const id of ids) {
+      const address = live.get(id);
+      if (address === void 0 || await client.get(STREAM, SUBJECTS.fact("read", address)) !== null) read.add(id);
+    }
+    return read;
+  }
+  async function liveAddresses() {
+    const prefix = `$KV.${BUCKETS.unread}.`;
+    const listed2 = await client.list(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true });
+    return listed2.filter(isLive3).map(({ subject }) => addressOrUndefined(subject.slice(prefix.length))).filter((address) => address !== void 0);
+  }
+  function addressOrUndefined(key) {
+    try {
+      return SUBJECTS.parseAddress(key);
+    } catch (error) {
+      if (error instanceof BoardRefusal) return void 0;
+      throw error;
+    }
+  }
+  return { next, count, readAmong };
+}
+
+// src/nats/key-revisions.mjs
+async function writtenOnRevision(client, { bucket, key, revision, text: text2 }, readBack) {
+  try {
+    await (await client.bucket(bucket)).put(key, text2, { previousSeq: revision });
+    return true;
+  } catch (error) {
+    if (isWrongLastSequence(error)) return false;
+    if (!isUnansweredInTime(error)) throw error;
+    const now = await readBack();
+    return now.revision > revision && now.text === text2;
+  }
+}
+
+// src/nats/wake-records.mjs
+function wakeRecordsOf(client, member, readAmong) {
+  const key = SUBJECTS.memberKey(member);
+  async function read() {
+    const [entry] = await client.list(`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`, { lastPerSubject: true });
+    if (entry === void 0) return { record: EMPTY_WAKE_RECORD, revision: 0 };
+    return { record: isLive3(entry) ? parseWakeRecord(new TextDecoder().decode(entry.data)) : EMPTY_WAKE_RECORD, revision: entry.seq };
+  }
+  async function change(changeOf) {
+    for (; ; ) {
+      const { record, revision } = await read();
+      const changed2 = changeOf(record, await readAmong(handedIds(record)));
+      if (changed2 === void 0) return false;
+      if (await committed(revision, serialiseWakeRecord(changed2))) return true;
+    }
+  }
+  function committed(revision, text2) {
+    return writtenOnRevision(client, { bucket: BUCKETS.wakes, key, revision, text: text2 }, async () => {
+      const now = await read();
+      return { text: serialiseWakeRecord(now.record), revision: now.revision };
+    });
+  }
+  return { read, change };
+}
+
+// src/nats/member-records.mjs
+function natsMemberRecords(as) {
+  return {
+    read: as(async (client, member) => (await recordAt(client, requireMemberId(member))).record),
+    change: as((client, member, change) => changed(client, member, change))
+  };
+}
+async function changed(client, member, change) {
+  requireOwn(client, member);
+  const key = SUBJECTS.memberKey(member);
+  for (; ; ) {
+    const { record, revision } = await recordAt(client, member);
+    const next = await change(record);
+    if (next === void 0) return void 0;
+    const text2 = serialiseMemberRecord(next);
+    if (await writtenOnRevision(client, { bucket: BUCKETS.presence, key, revision, text: text2 }, () => textAt(client, member))) return next;
+  }
+}
+async function recordAt(client, member) {
+  const { text: text2, revision } = await textAt(client, member);
+  return { record: memberRecordOrNone(text2), revision };
+}
+async function textAt(client, member) {
+  const entry = await (await client.bucket(BUCKETS.presence)).get(SUBJECTS.memberKey(member));
+  if (entry === null) return { text: void 0, revision: 0 };
+  return { text: entry.operation === "PUT" ? entry.string() : void 0, revision: entry.revision };
+}
+function requireOwn(client, member) {
+  if (!requireMemberId(member).equals(client.member)) {
+    throw new BoardRefusal("not-granted", `this credential is ${client.member}'s, so it does not write the record of ${member}`);
+  }
+}
+
+// src/nats/adapter.mjs
+var PULL_MS = 3e4;
+var json = (value) => JSON.stringify(value);
+function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harnessLives } = {}) {
+  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then((made) => withReceiversParts(made, timing.clock)), config.server);
+  const run2 = (operation, settled) => async (...args) => {
+    try {
+      const opened = await connection.open();
+      return await settled(opened, operation(opened, ...args));
+    } catch (error) {
+      throw asRefusal2(error, config.server);
+    }
+  };
+  const as = (operation) => run2(operation, (opened, work) => opened.whileOpen(work));
+  const submitting = (operation) => run2(operation, (_, work) => work);
+  const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives: harnessLives2, armedReceiver: as(armedReceiver2) });
+  const port = asPort({
+    post: submitting((client, message) => post2(client, connection, message, timing)),
+    take: as((client, member, options) => take2(client, member, options, timing)),
+    markRead: submitting((client, id, reader) => markRead2(client, connection, id, reader, timing)),
+    heartbeat: members.heartbeat,
+    recordBaseline: members.recordBaseline,
+    recordLayer: members.recordLayer,
+    memberRecord: members.memberRecord,
+    memberState: members.memberState,
+    facts: as(facts3),
+    present: members.present,
+    posts: as(posts2),
+    show: as(show2),
+    nextUnread: as((client, member, options) => nextUnread2(client, member, options, timing.clock)),
+    startRun: as(startRun),
+    commitWake: as(commitWake),
+    armReceiver: as(armReceiver2),
+    armedReceiver: as(armedReceiver2),
+    unreadCount: as(unreadCount2),
+    lastWake: as(lastWake),
+    records: as(records),
+    mayPost: as(mayPost2)
+  });
+  return { port, close: connection.close };
+}
+function withReceiversParts(made, clock) {
+  const unreadRef = {};
+  const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
+  unreadRef.unread = unreadOf(made, made.member, wakes, clock);
+  return { ...made, unread: unreadRef.unread, wakes };
+}
+function requireCaller(client, member) {
+  if (!requireMemberId(member).equals(client.member)) {
+    throw new BoardRefusal("not-granted", `this credential is ${client.member}'s, so it does not act as ${member}`);
+  }
+}
+async function post2(client, connection, { from, to, text: text2, replyTo, id }, timing) {
+  requireCaller(client, from);
+  const request = postRequest({ to, text: text2, replyTo });
+  const asked = { message: id ?? BoardId.fresh(timing.clock) };
+  const address = { to: request.to, id: asked.message, from };
+  refuseUnlessAddressable(client, address);
+  const door = requestsOf3(connection, timing.clock, {
+    held: async (now) => {
+      const stored2 = await now.get(STREAM, SUBJECTS.post(address));
+      return stored2 === null ? void 0 : parseRecord(stored2.string());
+    },
+    posted: (now) => readableMessage(now, asked.message)
+  });
+  const settled = await submitPost(door, asked, request, { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: timing.leases.connection });
+  return answerOfPost(asked.message.toString(), settled);
+}
+function refuseUnlessAddressable(client, address) {
+  const from = requireMemberId(address.from);
+  const filter = SUBJECTS.postsFrom(from, requireMemberId(address.to).segments.length);
+  if (!readableFilters(client.permissions, from).includes(filter)) throw new BoardRefusal("not-granted", `${address.from} may not post to ${address.to}`);
 }
 async function readableMessage(client, id) {
   for (const filter of postFilters(client.permissions)) {
@@ -16756,16 +17121,6 @@ function taken2(client, pulled) {
     }
   };
 }
-async function heartbeat2(client, member, ttl, clock) {
-  requireCaller(client, member);
-  const until = leaseUntil(clock.now(), ttl);
-  await (await client.bucket(BUCKETS.presence)).put(SUBJECTS.memberKey(member), json({ until }));
-  return { until };
-}
-async function present2(client, member, clock) {
-  const entry = await (await client.bucket(BUCKETS.presence)).get(SUBJECTS.memberKey(requireMemberId(member)));
-  return entry?.operation === "PUT" && isLive(entry.json().until, clock.now());
-}
 async function armReceiver2(client, member, receiver) {
   requireCaller(client, member);
   await (await client.bucket(BUCKETS.receivers)).put(SUBJECTS.memberKey(member), json({ receiver: requireBoardId(receiver).toString() }));
@@ -16837,7 +17192,7 @@ async function signedAccount({ name, account, claims }, operatorSeed) {
 }
 function accountClaimsOf(jwt) {
   try {
-    const claims = decode3(jwt);
+    const claims = decode2(jwt);
     if (claims.nats?.type !== "account") throw new Error(`it is a ${claims.nats?.type} JWT`);
     return claims;
   } catch (error) {
@@ -16977,7 +17332,7 @@ function processIo() {
       await opened?.close().catch(() => {
       });
     },
-    readFile: (file) => readFile4(file, "utf8"),
+    readFile: (file) => readFile5(file, "utf8"),
     writeFile: async (file, text2) => {
       await mkdir2(path12.dirname(file), { recursive: true });
       await writeFile(file, text2);
@@ -17145,24 +17500,24 @@ var PROMPT_SOURCES = {
     if (event === void 0 || typeof text2 !== "string") throw new BoardRefusal("bad-invocation", `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
     return text2;
   },
-  transcript: async (prompt, input, { readFile: readFile5 }) => {
+  transcript: async (prompt, input, { readFile: readFile6 }) => {
     const { transcriptPath, initialNumSteps } = jsonObjectOrUndefined(input) ?? {};
     if (typeof transcriptPath !== "string") throw new BoardRefusal("bad-invocation", "the event's input is a JSON object with the transcriptPath of the conversation's transcript and the initialNumSteps of the model call");
-    return transcriptWindow({ initialNumSteps }, await transcriptText(readFile5, transcriptPath));
+    return transcriptWindow({ initialNumSteps }, await transcriptText(readFile6, transcriptPath));
   }
 };
 async function promptOf(harness, input, effects = {}) {
   return PROMPT_SOURCES[harness.prompt.by](harness.prompt, input, effects);
 }
-async function transcriptText(readFile5, path13) {
+async function transcriptText(readFile6, path13) {
   try {
-    return await readFile5(path13);
+    return await readFile6(path13);
   } catch (error) {
     throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path13)}, cannot be read: ${error.message}`);
   }
 }
-function row({ handOver, prompt, session, run, armedByEvents, maxBytes, lineEndBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, lineEndBytes, longestWait });
+function row({ handOver, prompt, session, run: run2, armedByEvents, maxBytes, lineEndBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, maxBytes, lineEndBytes, longestWait });
 }
 
 // src/receiver/frame.mjs
@@ -17231,9 +17586,9 @@ function startWithin(text2, bytes, lineEndBytes) {
 
 // src/receiver/read-door.mjs
 var REFUSALS_OF_A_MESSAGE = /* @__PURE__ */ new Set(["unknown-message", "not-granted"]);
-async function readFromPrompt({ port, member, harness, input, readFile: readFile5 }) {
+async function readFromPrompt({ port, member, harness, input, readFile: readFile6 }) {
   const outcome2 = { read: [], queued: [], refused: [] };
-  for (const id of framedIds(await promptOf(harness, input, { readFile: readFile5 }))) {
+  for (const id of framedIds(await promptOf(harness, input, { readFile: readFile6 }))) {
     try {
       const { recorded } = await port.markRead(id, member);
       outcome2[recorded ? "read" : "queued"].push(id.toString());

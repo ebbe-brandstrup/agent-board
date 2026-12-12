@@ -72,11 +72,13 @@ describe("a member's file that the forwarder or another member cannot read", () 
     assert.equal((await files.outboxFiles(critic)).length, 1);
   });
 
-  test("a member whose heartbeat cannot be read is answered as not present, to any member asking", async () => {
+  test("a member whose record cannot be read is answered as not present, and deaf, to any member asking", async () => {
     await board.start();
     assert.equal((await board.run(['heartbeat', '--as', MEMBERS.critic])).status, 0);
-    await lock(files.folder.heartbeat(critic));
+    assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: true } });
+    await lock(files.folder.memberRecord(critic));
     assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false } });
+    assert.deepEqual(await board.run(['state', MEMBERS.critic]), { status: 0, value: { state: 'deaf' } });
   });
 
   for (const [what, folderOf] of [['outbox', (member) => files.folder.outbox(member)], ['folder', (member) => path.dirname(files.folder.outbox(member))]]) {

@@ -10,7 +10,7 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  * The grants as one NATS user's permissions: what the server lets a member's credential publish and
  * subscribe to, closed by default.
  *
- * - **It writes only requests**, to its own slots, each named, and its own keys: its presence, armed
+ * - **It writes only requests**, to its own slots, each named, and its own keys: its record, armed
  *   receiver, wake record and unread entries. Every record of the board is the
  *   forwarder's to write.
  * - **It reads under its grants**, by direct get by subject: the records of messages to it, and of

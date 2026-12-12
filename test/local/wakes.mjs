@@ -106,8 +106,9 @@ export function wakeOncePerRun(name) {
 /** What a wake case watches the board and a session's events with, on the test's board and signal. */
 function wakeWatch(board, signal) {
   const heartbeatUntil = async () => {
-    const text = await readFile(boardFolder(board().folder).heartbeat(MemberId.parse(critic)), 'utf8').catch(() => undefined);
-    return text === undefined ? undefined : msOfTime(JSON.parse(text).until);
+    const text = await readFile(boardFolder(board().folder).memberRecord(MemberId.parse(critic)), 'utf8').catch(() => undefined);
+    const until = text === undefined ? undefined : JSON.parse(text).until;
+    return until === undefined ? undefined : msOfTime(until);
   };
   return {
     postNumbered: async (count) => {
@@ -117,7 +118,7 @@ function wakeWatch(board, signal) {
     },
     /**
      * Waits until the member's receiver has waited a whole heartbeat interval since the call, as the
-     * board's own times show it: a waiting receiver renews the member's heartbeat once an interval, a
+     * board's own times show it: a waiting receiver renews the member's waiter lease once an interval, a
      * presence lease over `HEARTBEATS_PER_LEASE`, each renewal lasting from the time it was written, so a
      * heartbeat lasting two intervals beyond the one there at the call was written at least an interval
      * after the call. A receiver that handed a message back would wake the session many times within it.

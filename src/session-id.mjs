@@ -57,6 +57,23 @@ export class SessionId {
 }
 
 /**
+ * The session a member's record holds where `board heartbeat` keeps it, for a member with no
+ * harness. It is text outside the grammar, so `parse` refuses it and no harness session is it, and
+ * not a `SessionId`, so `requireSessionId` refuses it as the session an event names.
+ */
+export const HEARTBEAT_SESSION = '_board-heartbeat';
+
+/**
+ * @param {unknown} text a session as a member's record holds it
+ * @returns {string} the text, where it is a session id's text or `HEARTBEAT_SESSION`
+ * @throws {BoardRefusal} `bad-invocation` for any other text, as `parse` refuses it
+ */
+export function requireRecordedSession(text) {
+  if (text !== HEARTBEAT_SESSION) SessionId.parse(text);
+  return text;
+}
+
+/**
  * @param {unknown} value
  * @returns {SessionId} the value itself, when it is a session id
  * @throws {BoardRefusal} `bad-record` for anything else, text included: parsing text is a door's job

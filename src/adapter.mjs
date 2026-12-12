@@ -72,10 +72,27 @@ import { requireWithinLimit } from './text-limit.mjs';
  * - `lastWake(member)` resolves to the time the member's session was last woken, as the last
  *   `commitWake` committed it, or undefined where none was. Like `armedReceiver`, it answers every
  *   reader after a commit with that time or a later one.
- * - `heartbeat(member, ttl)` resolves to `{ until }`, the time the member is present until.
+ * - `recordBaseline(member, event)` and `recordLayer(member, event)` resolve to the member's record
+ *   (`member-record.mjs`) once the event is applied to it (`member-events.mjs`), or undefined where a `waiter-armed` for a
+ *   receiver other than the one `armedReceiver` answers found no record; an arming is applied with
+ *   the board's armed receiver read when it is written. Each is a compare-and-set of the record made
+ *   again on the record as it then is where another write came between, so a write of the baseline
+ *   and one of the layer made at once both land. Each refuses `bad-record` for an event
+ *   `applyBaseline` or `applyLayer` refuses, and `not-granted` for a caller other than the member:
+ *   the local board writes the record only from a state folder that is the member's, and the
+ *   networked board only with the member's credential.
+ * - `memberRecord(member)` resolves to the member's record, or undefined where it has none, none
+ *   that parses, or none the member wrote.
+ * - `memberState(member)` resolves to `{ state, since? }`, the member's state now (`stateOf`), with the
+ *   recorded harness process checked on this host; `since` is absent where it is unknown.
+ * - `heartbeat(member, ttl)` renews a waiter lease for a member with no harness, `ttl` milliseconds
+ *   from now, as a `heartbeat` event (`applyBaseline`): it takes the member's record where the
+ *   member is not present, and leaves it where it is, as a receiver armed and still listening. It
+ *   resolves to the presence the record written gives then (`presenceOf`): `{ present: true, until }`,
+ *   or `{ present: false }` for a lease of no length.
  * - `facts(reader, id)` resolves to `{ delivered?, read?, answered? }`, and to `{}` for a message
  *   the board does not hold and for one the reader may not read, the same answer for both.
- * - `present(member)` resolves to whether the member's heartbeat has not lapsed.
+ * - `present(member)` resolves to whether the member's state is `working` or `listening`.
  * - `posts(reader, from)` resolves to the posts `from` sent, oldest first; refuses a reader not
  *   granted the traffic of `from`.
  * - `show(reader, id)` resolves to the post `id` whole; refuses `unknown-message` for a message the
@@ -106,11 +123,12 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   takes the member back.
  *
  * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, markRead: Function,
- *   heartbeat: Function, facts: Function, present: Function, posts: Function, show: Function,
+ *   heartbeat: Function, recordBaseline: Function, recordLayer: Function, memberRecord: Function,
+ *   memberState: Function, facts: Function, present: Function, posts: Function, show: Function,
  *   armReceiver: Function, armedReceiver: Function, unreadCount: Function, lastWake: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'markRead', 'heartbeat', 'facts', 'present', 'posts', 'show', 'armReceiver', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'markRead', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberRecord', 'memberState', 'facts', 'present', 'posts', 'show', 'armReceiver', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

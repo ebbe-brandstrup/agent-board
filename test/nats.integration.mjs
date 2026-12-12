@@ -6,6 +6,7 @@ import { a1Sender } from './contract/a1-sender.mjs';
 import { a2Reads } from './contract/a2-reads.mjs';
 import { a3Offline } from './contract/a3-offline.mjs';
 import { a7Presence } from './contract/a7-presence.mjs';
+import { a22State } from './contract/a22-state.mjs';
 import { a9Ids } from './contract/a9-ids.mjs';
 import { a13Delivered } from './contract/a13-delivered.mjs';
 import { tooLarge } from './contract/too-large.mjs';
@@ -40,7 +41,7 @@ import { timeText } from '../src/time-forms.mjs';
 /** The instant the cases' records and wakes are stamped with, taken from no clock. */
 const AT_MS = 1_700_000_000_000;
 
-for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newNatsBoard);
+for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread, a22State]) contractCase(newNatsBoard);
 
 const isRunning = (pid) => {
   try {

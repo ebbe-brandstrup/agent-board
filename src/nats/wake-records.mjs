@@ -1,5 +1,6 @@
 import { EMPTY_WAKE_RECORD, handedIds, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
-import { isLive, isUnansweredInTime, isWrongLastSequence } from './board-client.mjs';
+import { isLive } from './board-client.mjs';
+import { writtenOnRevision } from './key-revisions.mjs';
 import { BUCKETS } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
@@ -43,31 +44,12 @@ export function wakeRecordsOf(client, member, readAmong) {
     }
   }
 
-  /**
-   * Writes the record where the key's last entry is still `revision`, 0 meaning none. A first record
-   * is written this way too, rather than with the bucket's own create, which reads the key back
-   * where another write came first, with a request the member's credential does not grant.
-   *
-   * A write is conditional on the revision it names, so it is not asked again where its answer is
-   * late: the server may have taken it, and asking again would be refused as another writer's win.
-   * The answer is found by reading what the key holds: the text written is the commit's.
-   */
-  async function committed(revision, text) {
-    const bucket = await client.bucket(BUCKETS.wakes);
-    try {
-      await bucket.put(key, text, { previousSeq: revision });
-      return true;
-    } catch (error) {
-      if (isWrongLastSequence(error)) return false;
-      if (!isUnansweredInTime(error)) throw error;
-      return heldAfter(revision, text);
-    }
-  }
-
-  /** Whether the key holds `text` as a revision past `revision`: the write whose answer was lost was taken. */
-  async function heldAfter(revision, text) {
-    const { record, revision: now } = await read();
-    return now > revision && serialiseWakeRecord(record) === text;
+  /** Writes the record where the key's last entry is still `revision`, as `writtenOnRevision` says. */
+  function committed(revision, text) {
+    return writtenOnRevision(client, { bucket: BUCKETS.wakes, key, revision, text }, async () => {
+      const now = await read();
+      return { text: serialiseWakeRecord(now.record), revision: now.revision };
+    });
   }
 
   return { read, change };

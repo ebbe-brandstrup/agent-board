@@ -13,6 +13,11 @@ export function a17AgyStop(newBoard) {
     const present = async () => (await board().run(['present', critic])).value.present;
     const stopsOf = async (session) => (await session.events()).filter(({ event }) => event === 'Stop');
     const sentBack = async (session) => (await session.events()).filter(({ event }) => event === 'sent-back');
+    const fromTheModelShown = (events, text) => {
+      const shownAt = events.findIndex(({ event, content }) => event === 'injected' && content.includes(text));
+      return shownAt === -1 ? [] : events.slice(shownAt);
+    };
+    const stopAfterTheModelShown = async (session, text) => (await eventually(signal(), async () => fromTheModelShown(await session.events(), text), (events) => events.some(({ event }) => event === 'Stop'), 'the session runs Stop after the model is shown the wake')).find(({ event }) => event === 'Stop');
 
     test('after a wake, with another background command running, the next message still wakes the session', async () => {
       const session = sessions().agy(critic, { background: true });
@@ -23,9 +28,7 @@ export function a17AgyStop(newBoard) {
       const next = await post('two');
       const woken = await session.event('receiver-ended', 1);
       assert.deepEqual([woken.status, woken.stdout.includes(`Message ${next.id} `)], [0, true]);
-      const events = await session.events();
-      const wokenAt = events.findIndex(({ event }) => event === 'receiver-ended');
-      const afterWake = events.slice(wokenAt).find(({ event }) => event === 'Stop');
+      const afterWake = await stopAfterTheModelShown(session, `Message ${first.id} `);
       assert.deepEqual([afterWake.fields.fullyIdle, JSON.parse(afterWake.stdout).decision], [false, 'continue']);
     });
 
@@ -50,9 +53,7 @@ export function a17AgyStop(newBoard) {
       const posted = await post('lands in the same turn');
       assert.ok((await session.event('receiver-ended', 0)).stdout.includes(`Message ${posted.id} `));
       await session.event('receiver-started', 1);
-      const events = await session.events();
-      const wokenAt = events.findIndex(({ event }) => event === 'receiver-ended');
-      const afterWake = events.slice(wokenAt).find(({ event }) => event === 'Stop');
+      const afterWake = await stopAfterTheModelShown(session, `Message ${posted.id} `);
       assert.deepEqual([afterWake.fields.continuationActive, JSON.parse(afterWake.stdout).decision], [true, 'continue']);
       await eventually(signal(), async () => (await board().run(['facts', posted.id, '--as', critic])).value, ({ read }) => read !== undefined);
     });
@@ -71,7 +72,7 @@ export function a17AgyStop(newBoard) {
     test('a receiver that ends before it arms has the agent sent back once, not again in the turn its ending lands in', async () => {
       const session = sessions().agy(critic, { receiverFails: true });
       const ended = await session.event('receiver-ended');
-      const afterEnding = (events) => events.slice(events.findIndex(({ event }) => event === 'receiver-ended'));
+      const afterEnding = (events) => fromTheModelShown(events, `Task id "${ended.task}" finished`);
       const settled = await eventually(signal(), async () => afterEnding(await session.events()), (events) => events.some(({ event }) => event === 'turn-ended'), 'the turn the receiver\'s ending lands in ends');
       const answers = settled.filter(({ event }) => event === 'Stop').map(({ stdout }) => stdout);
       assert.deepEqual([ended.status === 0, answers, (await sentBack(session)).length], [false, ['{}'], 1]);

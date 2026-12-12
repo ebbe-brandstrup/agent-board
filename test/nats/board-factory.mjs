@@ -7,6 +7,11 @@ import { MemberId } from '../../src/member-id.mjs';
 import { credentialFrom } from '../../src/nats/credential.mjs';
 import { issue } from '../../src/nats/installation.mjs';
 import { keep } from '../../src/nats/keeper.mjs';
+import { openNatsBoard } from '../../src/nats/adapter.mjs';
+import { BUCKETS } from '../../src/nats/layout.mjs';
+import { SUBJECTS } from '../../src/nats/subjects.mjs';
+import { connect, credsAuthenticator } from '@nats-io/transport-node';
+import { Kvm } from '@nats-io/kv';
 import { systemTiming } from '../clock.mjs';
 import { afterAPass } from '../pass-marker.mjs';
 import { beganWith, CASE_WAKE_INTERVAL_MS } from '../local/board-factory.mjs';
@@ -26,6 +31,10 @@ import { startNatsServer } from './server.mjs';
  * - `run(args)` runs `board` as the member its `--from` or `--as` names, where the grants define that
  *   member, and otherwise as the first member they define.
  * - `envOf(member)` names that member's keeper in `BOARD_KEEPER`.
+ * - `portOf(member)` resolves to a port of the board opened in this process with that member's
+ *   keeper, closed with the board.
+ * - `placeRecordText(member, text)` puts `text` under the member's key in the `presence` bucket,
+ *   as the installation's administrator, as a board written by an earlier version holds it there.
  * - `grant(table, name?)` writes a table into the grants folder its forwarders read, and issues every
  *   member's credential again under the tables together; `writeGrantsText(name, text)` writes a
  *   table's text and `removeGrantsTable(name)` removes one, each issuing nothing, so each member
@@ -52,6 +61,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
   let keepers = new Map();
   let forwarders = [];
   let first;
+  const ports = [];
   const keeperOf = (member) => keepers.get(member) ?? keepers.get(first);
   const envOf = (member) => ({ ...process.env, BOARD_CONFIG: config, BOARD_KEEPER: keeperOf(member)?.socket ?? '' });
   const runAs = async (member, args, input) => valueOf(await runBoard(args, envOf(member), input));
@@ -71,6 +81,19 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     run: (args, input) => runAs(named(args), args, input),
     runText: (args, input) => runBoard(args, envOf(named(args)), input),
     as: (member) => ({ run: (args, input) => runAs(member, args, input) }),
+    placeRecordText: async (member, text) => {
+      const admin = await connect({ servers: server.url, authenticator: credsAuthenticator(new TextEncoder().encode(server.admin)) });
+      try {
+        await (await new Kvm(admin).open(BUCKETS.presence)).put(SUBJECTS.memberKey(MemberId.parse(member)), text);
+      } finally {
+        await admin.close();
+      }
+    },
+    portOf: async (member) => {
+      const opened = openNatsBoard(JSON.parse(await readFile(config, 'utf8')), { BOARD_KEEPER: keeperOf(member).socket }, systemTiming);
+      ports.push(opened);
+      return opened.port;
+    },
     grant: async (table, name = 'contract') => {
       tables.set(name, table);
       await writeFile(path.join(grantsFolder, `${name}.json`), JSON.stringify(table));
@@ -114,6 +137,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     holdDelivery: pauseForwarders,
     close: async () => {
       try {
+        for (const opened of ports) await opened.close();
         await board.stop();
       } finally {
         for (const keeper of keepers.values()) await keeper.close();

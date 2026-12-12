@@ -157,7 +157,7 @@ read, `board state <id>`, prints `{ state, since }`.
 **Each writer changes only its fields**, each write a compare-and-set of the record, retried on conflict, on both
 boards. **A session's events do not overwrite another session's record**: an event whose session is not the record's
 is ignored, except a receiver arming for a new session, which takes the record (the member's one waiter is the newest,
-as today). So a layer event from an old process cannot mark a newer session working or idle.
+as today), and `board heartbeat`, which takes a record that reads `deaf` or `offline`. So a layer event from an old process cannot mark a newer session working or idle.
 
 **Refusals.** Written only from the member's state folder on the local board and only with its credential on NATS,
 refused `not-granted` otherwise, as the heartbeat and the armed receiver are today. A record that does not parse is

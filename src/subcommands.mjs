@@ -31,10 +31,10 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   heartbeat: subcommand(
     '--as <id> [--ttl <ms>]',
-    'Marks <id> present for the time to live, the board\'s presence lease where --ttl is not given.',
+    'Keeps <id> listening for the time to live, the board\'s presence lease where --ttl is not given, as a member with no harness listens: it takes the member\'s record where the member is not present, and leaves a record whose receiver is listening or whose session is working to it. Prints whether the member is then present, and until when.',
     async ({ as, ttl }, io) => {
       const { port, timing } = await io.board();
-      return { present: true, ...(await port.heartbeat(as, ttl ?? timing.leases.presence)) };
+      return port.heartbeat(as, ttl ?? timing.leases.presence);
     },
   ),
   facts: subcommand(
@@ -46,6 +46,11 @@ export const SUBCOMMANDS = Object.freeze({
     '<id>',
     'Prints whether the member <id> is present.',
     async ({ id }, io) => ({ present: await (await io.port()).present(id) }),
+  ),
+  state: subcommand(
+    '<id>',
+    'Prints the state of the member <id> and since when: `working` in a turn, `listening` with a waiter attached, `deaf` with neither, `offline` once its harness has ended; `since` is left out where it is unknown.',
+    async ({ id }, io) => (await io.port()).memberState(id),
   ),
   posts: subcommand(
     '--as <id> --from <id>',

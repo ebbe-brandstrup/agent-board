@@ -19,7 +19,8 @@
  * (`PostInvocation`, `Stop`, `PreToolUse`) with the `fields` of its event beside the common ones, and
  * its `stdout` and `stderr`, `injected` with each step it injected, `sent-back` with the reason,
  * `allowed` or `not-allowed` with the command, `receiver-started` and `receiver-ended` for the
- * receiver, and `turn-ended` with whether the member was sent back in it.
+ * receiver, its ending with the `task` id its finished notice names, and `turn-ended` with whether
+ * the member was sent back in it.
  *
  * Usage: stand-in-agy.mjs <events file> <plugin folder>, with `BOARD_MEMBER` in its environment
  * as the plugin reads it. `STAND_IN_SESSION_ID` is the conversation's id, `stand-in-agy-<pid>` by
@@ -106,7 +107,7 @@ function startBackground(command, { receiver }) {
   append('MODEL', 'GENERIC', { status: 'RUNNING', content: `Tool is running as a background task with task id: ${CONVERSATION}/task-${task}\nTask Description: ${command}` });
   started.ended.then((ended) => {
     running.delete(started);
-    if (receiver) record({ event: 'receiver-ended', ...ended });
+    if (receiver) record({ event: 'receiver-ended', task: `${CONVERSATION}/task-${task}`, ...ended });
     inject(finishedNotice(task, ended));
   });
 }

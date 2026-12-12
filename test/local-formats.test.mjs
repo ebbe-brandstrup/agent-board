@@ -1,6 +1,5 @@
 import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
-import { heartbeatFor, isPresent, parseHeartbeat, serialiseHeartbeat } from '../src/local/heartbeat.mjs';
 import { forwarderRecord, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../src/local/forwarder-record.mjs';
 import { isStaleTemporary, temporaryNameFor } from '../src/local/files.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -9,20 +8,6 @@ import { msOfTime } from '../src/time-forms.mjs';
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 const NOW = msOfTime('2026-11-27T10:00:00.000Z');
 const STALE_AFTER_MS = 60_000;
-
-test('a heartbeat keeps its member present until its time to live lapses', () => {
-  const beat = parseHeartbeat(serialiseHeartbeat(heartbeatFor(NOW, 1000)));
-  assert.equal(beat.until, '2026-11-27T10:00:01.000Z');
-  assert.equal(isPresent(beat, NOW + 999), true);
-  assert.equal(isPresent(beat, NOW + 1000), false);
-  assert.equal(isPresent(undefined, NOW), false);
-});
-
-for (const text of ['', '{"until":7}', '{"until":"soon"}', '{"until":"2026-11-27T10:00:01.000Z","pid":1}']) {
-  test(`a heartbeat of any other shape is refused as bad-record: ${JSON.stringify(text)}`, () => {
-    assert.throws(() => parseHeartbeat(text), refusedAs('bad-record'));
-  });
-}
 
 test("a forwarder's record is live until its expiry, the length it was written with", () => {
   const record = parseForwarderRecord(serialiseForwarderRecord(forwarderRecord('holder-1', NOW, 3000)));

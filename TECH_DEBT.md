@@ -299,3 +299,19 @@ receiver armed between the two loses its presence until its own next heartbeat, 
 agy session the plugin may then send the agent back to start one more receiver, which retires the newer one and
 settles. Revisit if presence gates something costlier: the withdrawal would become a heartbeat the board applies only
 while the receiver that writes it is the armed one, on both boards.
+
+## A member's record orders its events by its writers' clocks
+
+A member's record applies each event other than an arming in the order of the time its writer stamped on it, and
+leaves out one older than the last event that changed its layer. An arming is applied by who made it, the receiver
+the board holds armed, so no clock decides it. The writers are one member's receiver and its harness's hooks, on one
+host. Where that host's clock steps back, the events stamped within the step are left out until the clock passes the
+last change again: for no longer than the step, a member can read deaf while its receiver listens, or working after
+its turn ended. Writers on hosts whose clocks disagree would be reordered the same way, by the size of the
+disagreement. Revisit when a member's record is written from more than one host, or when a clock step is seen to leave
+a member's state wrong for longer than its next event.
+
+A host that cannot read a process's start time records no harness process for a receiver, and ends it by an
+end that names none. A late end of the old process that arrives after the same session was resumed on such a host
+cannot be told from the new one's, so the member reads offline until its receiver arms again. Revisit when a member
+is seen reading offline after such a resume, or when every supported platform reads a process's start time.

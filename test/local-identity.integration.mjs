@@ -10,7 +10,8 @@ import { forwarderRecord, readForwarderRecords, serialiseForwarderRecord } from 
 import { temporaryNameFor } from '../src/local/files.mjs';
 import { writeInBoard } from '../src/local/board-folders.mjs';
 import { ASKS, acknowledgeRequest, postRequest, readRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
-import { heartbeatFor, serialiseHeartbeat } from '../src/local/heartbeat.mjs';
+import { serialiseMemberRecord } from '../src/member-record.mjs';
+import { timeText } from '../src/time-forms.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -197,13 +198,13 @@ describe('the local board, whose records carry the identities they were given', 
       assert.match(value.why, /"root"/);
     });
 
-    test("an acknowledgement in an outbox, and a heartbeat in a state folder, the member's user does not own are not heard, and the acknowledgement waits in its outbox unrefused", async () => {
+    test("an acknowledgement in an outbox, and a record in a state folder, the member's user does not own are not heard, and the acknowledgement waits in its outbox unrefused", async () => {
       await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'root' } } });
       await board.start();
       const { value } = await post('for the critic');
       await placedInFoldersNotTheMembers([
         [files.folder.outbox(critic), requestFileName({ message: BoardId.parse(value.id), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) }), serialiseRequest(acknowledgeRequest())],
-        [files.folder.state(critic), 'heartbeat.json', serialiseHeartbeat(heartbeatFor(FAR_AHEAD_MS, 60_000))],
+        [files.folder.state(critic), path.basename(files.folder.memberRecord(critic)), serialiseMemberRecord({ session: 'the-session', until: timeText(FAR_AHEAD_MS), turn: 'out' })],
       ]);
       assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false } });
       await board.afterAPass({ from: MEMBERS.builder, to: MEMBERS.orchestrator });

@@ -1,4 +1,3 @@
-import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { asPort } from '../adapter.mjs';
 import { mayRead, refuseUnlessDefined } from '../grants.mjs';
@@ -9,12 +8,14 @@ import { requireSessionId } from '../session-id.mjs';
 import { parseArmedReceiver, serialiseArmedReceiver } from './armed-receiver.mjs';
 import { boardFolder } from './board-folder.mjs';
 import { textIfPresent, unlessUnreadable } from './files.mjs';
-import { clearStaleInOwnFolders, ownFoldersOf, removeInOwnFolder, trustOf, writeInOwnFolder } from './board-folders.mjs';
-import { membersFolderRefusal } from './folder-owner.mjs';
+import { clearStaleInOwnFolders, ownFoldersOf, removeInOwnFolder, writeInOwnFolder } from './board-folders.mjs';
+import { stateFolderRefusal } from './state-folder.mjs';
+import { localMemberRecords } from './member-records.mjs';
+import { memberRecordOperations } from '../member-records.mjs';
+import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
 import { isDecided, isSettled, isShownTo, messageShownTo, refuseUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
 import { isForwarderLive } from './forwarder-record.mjs';
 import { readGrants } from './grants-folder.mjs';
-import { heartbeatFor, isPresent, parseHeartbeat, serialiseHeartbeat } from './heartbeat.mjs';
 import { handedIds, handedTo, lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
 import { commitWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { readOutbox, writeIntoOutbox } from './outbox.mjs';
@@ -46,8 +47,8 @@ const UNREAD_PAGE = 500;
  * that member's outbox whose outcome the record holds.
  *
  * Every operation that makes, writes or removes anything in a member's folders, or opens its wake
- * record, `post`, `take`, `markRead`, `heartbeat`, `posts`, `armReceiver`, `startRun`, `commitWake`,
- * `nextUnread`, `unreadCount` and `lastWake`, first asks the board's rule for them (`ownFoldersOf`)
+ * record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`,
+ * `armReceiver`, `startRun`, `commitWake`, `nextUnread`, `unreadCount` and `lastWake`, first asks the board's rule for them (`ownFoldersOf`)
  * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
  * does not allow.
  *
@@ -55,6 +56,10 @@ const UNREAD_PAGE = 500;
  * session, the ones the member's wake record says were handed to its current run. The wake record
  * is committed whole, a version at a time (`wake-records.mjs`); each change drops the messages
  * whose read the record holds.
+ *
+ * A member's record is kept as `local/member-records.mjs` says, and read and written through the
+ * operations `member-records.mjs` gives every board, with its harness process checked through
+ * `harnessLives`.
  *
  * @param {string} root the board folder
  * @param {import('../timing.mjs').Timing} timing the clock the port reads, and the length of the
@@ -71,16 +76,26 @@ const UNREAD_PAGE = 500;
  *   finishes it (a receiver's look, `nextUnread` and `unreadCount`, finds nothing yet instead). A
  *   post, a read or an acknowledgement is refused `outbox-full`, writing nothing, where the member's
  *   outbox holds `MAX_OUTBOX_ENTRIES` entries or more.
+ * @param {{ harnessLives?: (recorded: object | undefined) => Promise<'alive' | 'gone' | 'unknown'> }} [checks]
+ *   how a recorded harness process is checked; on this host, by default
  */
-export function openLocalBoard(root, timing) {
+export function openLocalBoard(root, timing, { harnessLives = harnessLivesHere } = {}) {
   const folder = boardFolder(root);
+  const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives, armedReceiver: (member) => armedReceiver(folder, member) });
   return asPort({
     post: (message) => post(folder, message, timing),
     take: (member, { timeout } = {}) => take(folder, member, timeout, timing),
     markRead: (id, reader) => markRead(folder, id, reader, timing),
-    heartbeat: (member, ttl) => heartbeat(folder, member, ttl, timing),
+    heartbeat: async (member, ttl) => {
+      await tidyOutbox(folder, await ownFoldersOf(folder, member), timing);
+      return members.heartbeat(member, ttl);
+    },
+    recordBaseline: members.recordBaseline,
+    recordLayer: members.recordLayer,
+    memberRecord: members.memberRecord,
+    memberState: members.memberState,
     facts: (reader, id) => facts(folder, reader, id, timing),
-    present: (member) => present(folder, member, timing),
+    present: members.present,
     posts: (reader, from) => posts(folder, reader, from, timing),
     nextUnread: (member, { session, timeout, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout, new Set(except.map(String)), timing),
     startRun: async (member, session) => {
@@ -294,23 +309,6 @@ function taken(folder, own, post, timing) {
   return { message: handedMessage(post), ack };
 }
 
-async function heartbeat(folder, member, ttl, timing) {
-  const own = await ownFoldersOf(folder, member);
-  await tidyOutbox(folder, own, timing);
-  const beat = heartbeatFor(timing.clock.now(), ttl);
-  await writeInOwnFolder(own, own.heartbeat, serialiseHeartbeat(beat), timing.clock.now);
-  return { until: beat.until };
-}
-
-/**
- * A member is present while its heartbeat has not lapsed, counting a heartbeat only from a state
- * folder that is the member's, and only one that can be read.
- */
-async function present(folder, member, { clock }) {
-  const text = await membersStateText(folder, member, folder.heartbeat(member));
-  return text !== undefined && isPresent(parseHeartbeat(text), clock.now());
-}
-
 /**
  * Arms a receiver by replacing the member's armed-receiver file whole, so the file system's renames
  * order receivers armed at once and every reader after sees the one renamed last.
@@ -332,22 +330,6 @@ async function armedReceiver(folder, member) {
   const refusal = await stateFolderRefusal(folder, member);
   if (refusal !== undefined) throw refusal;
   return parseArmedReceiver(text);
-}
-
-/**
- * @returns {Promise<string | undefined>} the text of a file in the member's state folder, where it
- *   can be read and the folder is the member's; undefined otherwise
- */
-async function membersStateText(folder, member, file) {
-  const text = await unlessUnreadable(() => textIfPresent(file), undefined);
-  if (text === undefined) return undefined;
-  return (await stateFolderRefusal(folder, member)) === undefined ? text : undefined;
-}
-
-/** @returns {Promise<BoardRefusal | undefined>} why the member's state folder is not the member's, or undefined where it is */
-async function stateFolderRefusal(folder, member) {
-  const uid = (await stat(folder.state(member))).uid;
-  return membersFolderRefusal({ ...(await trustOf(folder.root, member)), member, uid, what: 'the state folder' });
 }
 
 async function posts(folder, reader, from, timing) {

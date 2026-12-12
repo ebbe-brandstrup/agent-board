@@ -10,7 +10,8 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  *   and a second forwarder's batch for the same decision is refused whole.
  * - `REQUESTS`, over `req.>`: members' requests, one per slot, a second refused, so a member has at
  *   most `MAX_OUTBOX_ENTRIES` waiting; a forwarder removes each once the board holds its outcome.
- * - `presence`: each member's heartbeat, `{ until }`, under its key.
+ * - `presence`: each member's record (`member-record.mjs`) under its key, written against the
+ *   revision it was read at, so a write made on an older revision is refused.
  * - `receivers`: each member's armed receiver, `{ receiver }`, under its key; read through the
  *   stream's leader, never a replica, so a read after an arm sees that arm or a later one.
  * - `unread`: one entry per post, which the server copies from `BOARD` itself, keyed by the post's

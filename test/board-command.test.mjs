@@ -43,6 +43,7 @@ test('board --help prints one JSON value listing every subcommand with its argum
     heartbeat: '--as <id> [--ttl <ms>]',
     facts: '<msg> --as <id>',
     present: '<id>',
+    state: '<id>',
     posts: '--as <id> --from <id>',
     show: '<msg> --as <id>',
     forward: '[--watch <ms>] [--grants <name>]',
@@ -51,7 +52,7 @@ test('board --help prints one JSON value listing every subcommand with its argum
     revoke: '--as <id>',
     provision: '',
   });
-  assert.deepEqual(Object.keys(forms), ['post', 'listen', 'read', 'heartbeat', 'facts', 'present', 'posts', 'show', 'forward', 'keep', 'issue', 'revoke', 'provision']);
+  assert.deepEqual(Object.keys(forms), ['post', 'listen', 'read', 'heartbeat', 'facts', 'present', 'state', 'posts', 'show', 'forward', 'keep', 'issue', 'revoke', 'provision']);
   for (const [name, { does }] of Object.entries(value.subcommands)) assert.ok(does.length > 0, name);
   assert.match(value.subcommands.post.does, /`-`.*standard input/);
 });
@@ -84,6 +85,7 @@ for (const [args, missing] of [
   [['listen'], '--as'],
   [['read', '--as', 'run/critic'], '<msg>'],
   [['present'], '<id>'],
+  [['state'], '<id>'],
   [['posts', '--as', 'run/critic'], '--from'],
 ]) {
   test(`a subcommand missing an argument is a bad invocation naming it: ${args.join(' ')}`, () => {
@@ -145,8 +147,16 @@ test('a message id that is not a board id is a bad invocation, exit 2', () => {
   assert.deepEqual([status, value.refused], [2, 'bad-invocation']);
 });
 
-test('a member with no heartbeat is not present', () => {
+test('a member with no record is not present, and is deaf with no since', () => {
   assert.deepEqual(runBoard('present', 'run/critic'), { status: 0, value: { present: false } });
+  assert.deepEqual(runBoard('state', 'run/critic'), { status: 0, value: { state: 'deaf' } });
+});
+
+test("board state prints the member's state and since as the port gives them, for the member named", async () => {
+  const asked = [];
+  const port = { memberState: async (member) => { asked.push(String(member)); return { state: 'listening', since: '2026-12-01T10:00:00.000Z' }; } };
+  const { exitCode, value } = await runCommand(['state', 'run/critic'], { port: async () => port });
+  assert.deepEqual([exitCode, value, asked], [0, { state: 'listening', since: '2026-12-01T10:00:00.000Z' }, ['run/critic']]);
 });
 
 test('an error that is not a refusal is printed as one board-failed value with exit 1: a board folder that cannot be made', () => {
@@ -165,4 +175,11 @@ test("a heartbeat without --ttl keeps its member present for the board's presenc
   await runCommand(['heartbeat', '--as', 'run/critic'], io);
   await runCommand(['heartbeat', '--as', 'run/critic', '--ttl', '99'], io);
   assert.deepEqual(asked, [['run/critic', 4321], ['run/critic', 99]]);
+});
+
+test('board heartbeat prints the presence the port answers, whatever it is, and nothing it asked for', async () => {
+  for (const answered of [{ present: true, until: '2026-12-01T10:00:00.000Z' }, { present: false }]) {
+    const io = { board: async () => ({ port: { heartbeat: async () => answered }, timing: timingOf({}, virtualClock()) }) };
+    assert.deepEqual(await runCommand(['heartbeat', '--as', 'run/critic'], io), { exitCode: 0, value: answered }, JSON.stringify(answered));
+  }
 });
