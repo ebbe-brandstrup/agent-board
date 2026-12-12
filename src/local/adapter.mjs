@@ -11,13 +11,13 @@ import { boardFolder } from './board-folder.mjs';
 import { textIfPresent, unlessUnreadable } from './files.mjs';
 import { clearStaleInOwnFolders, ownFoldersOf, removeInOwnFolder, trustOf, writeInOwnFolder } from './board-folders.mjs';
 import { membersFolderRefusal } from './folder-owner.mjs';
-import { factsShownTo, isDecided, isSettled, isShownTo, messageShownTo, refuseMarkUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
+import { factsShownTo, isSettled, isShownTo, messageShownTo, refuseMarkUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
 import { forwarderStarter } from './forwarder-starter.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { heartbeatFor, isPresent, parseHeartbeat, serialiseHeartbeat } from './heartbeat.mjs';
 import { handedIds, handedTo, lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
 import { commitWakeRecord, readWakeRecord } from './wake-records.mjs';
-import { readOutbox, writeIntoOutbox } from './outbox.mjs';
+import { readOutbox, tidiedAway, writeIntoOutbox } from './outbox.mjs';
 import { answerFromRecord, pollRecord } from './record-reads.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
@@ -204,7 +204,7 @@ async function tidyOutbox(folder, own, { clock, leases }) {
   await clearStaleInOwnFolders(own, clock.now(), leases.staleWrite);
   const { names } = await readOutbox(own.outbox);
   if (names.length === 0) return;
-  const decided = await pollRecord(folder, (record) => names.filter((name) => isDecided(record, { owner: own.member, name })));
+  const decided = await pollRecord(folder, (record) => tidiedAway({ record, owner: own.member, names }));
   for (const name of decided ?? []) await removeInOwnFolder(own, path.join(own.outbox, name));
 }
 

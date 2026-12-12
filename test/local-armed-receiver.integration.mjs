@@ -10,7 +10,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { systemTiming } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
-import { withoutBoardEntry } from './support/places/local/fake-board-entry.mjs';
+import { withoutBoardEntry } from './support/values/local/without-board-entry.mjs';
 
 const critic = MemberId.parse('run/critic');
 const builder = MemberId.parse('run/builder');

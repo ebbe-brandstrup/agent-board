@@ -1,4 +1,4 @@
-import { decideRequest as decideByTheRule, kindAsking, requestOrUndefined } from '../forwarder/decisions.mjs';
+import { decideRequest as decideByTheRule, isDeferred as isDeferredByTheRule, kindAsking, requestOrUndefined } from '../forwarder/decisions.mjs';
 import { membersFolderRefusal, outboxOrigin } from './folder-owner.mjs';
 
 export { factsShownTo, isDecided, isSettled, isShownTo, messageShownTo, refuseMarkUnlessRecipient, requestOrUndefined } from '../forwarder/decisions.mjs';
@@ -14,8 +14,22 @@ export { factsShownTo, isDecided, isSettled, isShownTo, messageShownTo, refuseMa
  * @returns {import('../forwarder/decisions.mjs').Decision}
  */
 export function decideRequest({ record, grants, userIds, entry, now }) {
-  return decideByTheRule({ record, grants, entry, origin: outboxOrigin({ grants, userIds, member: entry.owner, uid: entry.uid }), now });
+  return decideByTheRule({ record, grants, entry, origin: originOf({ grants, userIds, entry }), now });
 }
+
+/**
+ * Whether a request from a local outbox waits for a later pass, as `decideRequest` defers it, by the
+ * board's one rule (`isDeferred` in `../forwarder/decisions.mjs`), judged without a time.
+ *
+ * @param {{ record: object, grants: import('../grants.mjs').Grants, userIds: Map<string, number>,
+ *   entry: { owner: import('../member-id.mjs').MemberId, uid: number, name: string, text?: string, unreadable?: string } }} input
+ * @returns {boolean}
+ */
+export function isDeferred({ record, grants, userIds, entry }) {
+  return isDeferredByTheRule({ record, grants, entry, origin: originOf({ grants, userIds, entry }) });
+}
+
+const originOf = ({ grants, userIds, entry }) => outboxOrigin({ grants, userIds, member: entry.owner, uid: entry.uid });
 
 /**
  * The names in a member's outbox that a pass decides. Where the outbox is the member's by the rule of
@@ -39,12 +53,12 @@ export function namesToDecide({ grants, userIds, owner, uid, names }) {
  * that is its name, whose file is only checked.
  *
  * @param {{ record: RecordLookUp, grants: import('../grants.mjs').Grants, userIds: Map<string, number>,
- *   entry: { owner: MemberId, uid: number, name: string }, now: string }} input
+ *   entry: { owner: MemberId, uid: number, name: string } }} input
  * @returns {'nothing' | 'file' | 'text'}
  */
-export function whatToTake({ record, grants, userIds, entry, now }) {
+export function whatToTake({ record, grants, userIds, entry }) {
   const kind = kindAsking(requestOrUndefined(entry.name)?.fact);
   if (kind?.bodied) return 'text';
-  if (kind !== undefined && decideRequest({ record, grants, userIds, entry, now }).outcome === 'deferred') return 'nothing';
+  if (isDeferred({ record, grants, userIds, entry })) return 'nothing';
   return 'file';
 }

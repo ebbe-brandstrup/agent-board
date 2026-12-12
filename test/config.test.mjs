@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readConfig } from '../src/config.mjs';
+import { configFoundFromAnyFolder, readConfig } from '../src/config.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
 /** An account's public key, as `nsc` writes one: the issuer of a NATS board's credentials. */
@@ -70,6 +70,18 @@ test('a BOARD_CONFIG naming no file is refused as bad-config, so a mistyped over
   const { readFile } = filesReader({});
   const env = { BOARD_CONFIG: '/elsewhere/missing.json' };
   assert.throws(() => readConfig(posix({ env, readFile })), refusedAs('bad-config'));
+});
+
+test('a BOARD_CONFIG named by a relative path is made to name its file from the root, resolved against the folder the process runs in, and the rest of the environment is kept', () => {
+  const env = { BOARD_CONFIG: '../boards/local.json', HOME: '/home/member' };
+  assert.deepEqual(configFoundFromAnyFolder(env, '/work/project'), { BOARD_CONFIG: '/work/boards/local.json', HOME: '/home/member' });
+  assert.deepEqual(env, { BOARD_CONFIG: '../boards/local.json', HOME: '/home/member' }, 'the environment given is left as it was');
+});
+
+test('an environment whose BOARD_CONFIG is absolute, empty or unset is given back as it is, wherever the process runs', () => {
+  for (const env of [{ BOARD_CONFIG: '/elsewhere/board.json' }, { BOARD_CONFIG: '' }, { HOME: '/home/member' }]) {
+    assert.equal(configFoundFromAnyFolder(env, '/work/project'), env, JSON.stringify(env));
+  }
 });
 
 test('the configuration is frozen', () => {

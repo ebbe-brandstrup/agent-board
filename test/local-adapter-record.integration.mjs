@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
@@ -16,7 +16,9 @@ import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { ASKS, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
-import { fakeBoardEntryIn, withoutBoardEntry } from './support/places/local/fake-board-entry.mjs';
+import { withoutBoardEntry } from './support/values/local/without-board-entry.mjs';
+import { commandPath } from './support/places/commands.mjs';
+import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { boundedClock, systemTiming } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
@@ -155,16 +157,20 @@ test("a taken message's acknowledgement is a request in its recipient's outbox, 
 
 test('a query over a record left mid-commit with no forwarder live has one started by the board, and answers once that forwarder is live', async () => {
   const { root, folder, scratch } = await boardHolding();
-  const fake = await fakeBoardEntryIn(scratch);
-  const lease = 3_600_000;
-  await fake.behave({ lease: { forwarders: folder.forwarders, holder: 'started', now: START, length: lease, pid: 'own' }, exit: 0 });
-  const timing = timingOf({ forwarder: lease }, boundedClock(2 * lease, START));
-  const starter = forwarderStarter(root, { timing, running: fake.running, env: {} });
-  const answer = await answerFromRecord(folder, () => {
-    if (!existsSync(path.join(folder.forwarders, 'started.json'))) throw leftUnfinished();
-    return 'answered';
-  }, { timing, starter });
-  assert.deepEqual([answer, (await fake.runs()).length], ['answered', 1]);
+  const config = path.join(scratch, 'config.json');
+  await writeFile(config, JSON.stringify({ folder: root }));
+  const timing = timingOf({ forwarder: 3_600_000 }, systemClock);
+  const starter = forwarderStarter(root, { timing, running: commandPath('board'), env: { ...process.env, BOARD_CONFIG: config } });
+  const aForwarderHoldsTheLease = () => existsSync(folder.forwarders) && readdirSync(folder.forwarders).some((name) => name.endsWith('.json'));
+  try {
+    const answer = await answerFromRecord(folder, () => {
+      if (!aForwarderHoldsTheLease()) throw leftUnfinished();
+      return 'answered';
+    }, { timing, starter });
+    assert.equal(answer, 'answered');
+  } finally {
+    await endBoardProcesses(root);
+  }
 });
 
 test("a board whose first ask for a forwarder fails, as where its forwarders can't be read, asks again at its next operation, which answers once the fault is gone", { skip: userInfo().uid === 0 && 'root reads every folder, whatever its mode' }, async () => {

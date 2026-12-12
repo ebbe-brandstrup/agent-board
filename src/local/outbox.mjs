@@ -1,5 +1,6 @@
 import { link, opendir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { isDecided } from '../forwarder/decisions.mjs';
 import { MAX_OUTBOX_ENTRIES } from '../forwarder/requests.mjs';
 import { wroteNothing } from '../forwarder/submission.mjs';
 import { BoardRefusal } from '../refusal.mjs';
@@ -110,6 +111,18 @@ export async function writeIntoOutbox(own, { name, text }, { now, openFolder = o
     },
   );
   return existing;
+}
+
+/**
+ * The requests a member's command tidies away from its outbox before it works: those whose outcome
+ * the record holds for that member, the fact a request asks for or a refusal of it.
+ *
+ * @param {{ record: import('../forwarder/decisions.mjs').RecordLookUp, owner: import('../member-id.mjs').MemberId, names: string[] }} input
+ *   `names`, the requests in the member's outbox
+ * @returns {string[]} the names to remove, in the order given
+ */
+export function tidiedAway({ record, owner, names }) {
+  return names.filter((name) => isDecided(record, { owner, name }));
 }
 
 /** The outbox's entries, as far as the first `most` of them; an outbox that is not there has none. */

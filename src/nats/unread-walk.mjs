@@ -15,7 +15,7 @@ export const ASKS = Object.freeze({ timeLeft: 'time-left', read: 'read', settle:
  * where none is, so a look overruns its deadline by one entry's work at most, and works the first
  * entry it does not pass however late it is.
  *
- * Each yielded ask is answered by the value passed back to `next`:
+ * Each yielded ask is answered by the value passed back to `next`, as `answeredWalk` runs it:
  * - `{ ask: ASKS.timeLeft }`: whether the look's deadline is still ahead.
  * - `{ ask: ASKS.read, address }`: whether the board holds the read of the message at `address`.
  * - `{ ask: ASKS.settle, key }`: nothing, once the entry `key` is removed.
@@ -44,22 +44,8 @@ export function* lookWalk(entries, passing) {
   return undefined;
 }
 
-/**
- * Runs a walk to its end, answering each of its asks with the answer `answers` holds for its kind.
- *
- * @param {Generator<object, object | undefined, unknown>} walk as `lookWalk` makes it
- * @param {Record<string, (ask: object) => unknown>} answers an answer for each kind of `ASKS`
- * @returns {Promise<object | undefined>} the walk's result
- * @throws {Error} where the walk asks for a kind `answers` holds no answer for
- */
-export async function walkAnswered(walk, answers) {
-  let step = walk.next();
-  while (!step.done) {
-    if (!Object.hasOwn(answers, step.value.ask)) throw new Error(`a look's walk asked for ${step.value.ask}, which nothing answers`);
-    step = walk.next(await answers[step.value.ask](step.value));
-  }
-  return step.value;
-}
+/** A look's walk, as an ask nothing answers names it (`answeredWalk`). */
+export const LOOK_WALK = "a look's walk";
 
 /** @returns {object | undefined} the address an unread entry's key names, or undefined where it names no message */
 export function addressOrUndefined(key) {

@@ -8,7 +8,8 @@ import { setTimeout as pause } from 'node:timers/promises';
  * own. Every wait for an outcome goes through `eventually`, which gives up after the watchdog,
  * `WATCHDOG_MS`, naming what it waited for and the last value it saw. Every case and hook is
  * declared through this module's `test`, `describe` and hooks, which end it at `CASE_LIMIT_MS`,
- * so a case that hangs outside any wait ends too, however its file is run. Neither is an assertion
+ * so a case that hangs outside any wait ends too, however its file is run, as long as it gives the
+ * event loop a turn: a loop that never does holds the process past any timer. Neither is an assertion
  * about the product: the watchdog is set well beyond any wait's normal length, and a loaded machine
  * raises it with the environment variable `BOARD_TEST_WATCHDOG_MS`.
  */

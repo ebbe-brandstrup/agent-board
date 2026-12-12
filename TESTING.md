@@ -81,8 +81,12 @@ timer, and refuses source code that reads any clock but the one it is given.
 
 **Every wait ends at one watchdog** (`test/support/values/watchdog.mjs`), five minutes by default, and fails naming
 what it waited for. No case carries a time limit of its own: every case and hook is declared through the watchdog,
-which ends it at four times the watchdog however its file is run. A loaded machine raises the watchdog with
-`BOARD_TEST_WATCHDOG_MS`.
+which ends it at four times the watchdog however its file is run, as long as the case gives the event loop a turn. A
+loop that never does, such as a core's walk answered without a timer, holds the process past any timer in it. A core's
+loop therefore runs over a value it was given, or stops at an answer its pass already had, or, across passes, ends at
+the door's own wait, so only a door that keeps giving something new, or a wait that is never stopped, keeps it going;
+a unit fixture that answers a loop whose end rests on its answers also bounds how many asks it answers. A loaded
+machine raises the watchdog with `BOARD_TEST_WATCHDOG_MS`.
 
 **Every process a test starts runs under the supervisor** (`test/support/places/supervisor.mjs`), started through
 `test/support/places/run-board.mjs`, which ends it with the test's file even when that file is killed from outside.
@@ -162,6 +166,8 @@ fixture that holds state across a file or a run says so.
 | `clock.mjs` | `virtualClock`, `boundedClock` and `steppedClock`, clocks a case moves; `systemTiming`, the machine's clock with default leases | free |
 | `members.mjs` | `MEMBERS` and `GRANTS`, the members the cases run with and who works with whom among them; `RECORDER` and `RECORDER_GRANTS`, the recorder's member and its grants | free |
 | `local/outbox-requests.mjs` | post and acknowledgement requests as a member's command writes them, and fresh message ids in the order the board decides them | free |
+| `local/without-board-entry.mjs` | what a board opened in a case's own process is given so that it starts no forwarder: a running command with no `board` entry beside it | free |
+| `record-lookup.mjs` | the board's record as a decision looks it up, over values, and a record that counts its lookups | free |
 | `nats/stub-connection.mjs` | a stand-in for a NATS connection's wire, for unit tests that count requests | free |
 | `receiver/memory-board.mjs` | an in-memory board for the receiver's unit tests | free |
 
@@ -174,10 +180,9 @@ fixture that holds state across a file or a run says so.
 | `pass-marker.mjs` | `afterAPass`: a post that answers delivered, proving a whole forwarder pass happened since | one command run per use |
 | `local/board-factory.mjs` | `newLocalBoard`: a local board in a fresh temporary folder, its configuration and grants; `start()` runs a forwarder supervised; `holdDelivery`, `pauseForwarders`, `killForwarders`; a forwarder runs only between `start()` or `allowForwarders()` and `stop()` | per case: a folder, plus a forwarder (two processes) when started |
 | `local/board-files.mjs` | reads and writes in a local board folder: outbox files as a member writes them, refusals and posts read through the record store | in-process SQLite; cheap |
-| `local/outbox-files.mjs` | `placeInOutbox`: requests placed in an outbox, many at once by staging and renaming | in-process; the bulk cases write 20,000 files |
+| `local/outbox-files.mjs` | `placeInOutbox`: requests placed in an outbox, many at once by staging and renaming | in-process; a full outbox is a few hundred files |
 | `local/forwarder-liveness.mjs` | the forwarder records live now on the machine's clock | in-process; cheap |
 | `local/started-forwarders.mjs` | the processes working in a board folder, the forwarders its commands started; ends them all | `/proc` on Linux, one `lsof` run per look elsewhere |
-| `local/fake-board-entry.mjs` | a stand-in `board` entry a forwarder starter runs, logging each run and behaving as the case tells it | per case: a folder; one Node start per run |
 | `local/held-at-release.mjs` | the real `board` entry, wrapped so a forwarder ending idle waits before it removes its lease record until the case lets it go | per case: a folder; command runs as through `run-board.mjs` |
 | `local/wakes.mjs` | the wake-matrix cases (one, two or three unread, by condition) with a stand-in session, each waiting until the member's presence is renewed | per case: a local board, a forwarder, a stand-in session and its receivers; the presence wait is real time |
 | `nats/server.mjs` | `startNatsServer`: operator, system and board accounts, a JWT resolver, JetStream in a temporary folder, `nats-server` on a port the system chooses, then the board's stream and buckets | one `nats-server` process and its provisioning per call |

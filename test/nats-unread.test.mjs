@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { clientOver } from '../src/nats/board-client.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { unreadOf } from '../src/nats/unread.mjs';
-import { ASKS, lookWalk, walkAnswered } from '../src/nats/unread-walk.mjs';
+import { ASKS, LOOK_WALK, lookWalk } from '../src/nats/unread-walk.mjs';
+import { answeredWalk } from '../src/walk.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
@@ -40,12 +41,12 @@ async function look(board, { passing = [], timeLeft = Infinity } = {}) {
     requests.push(`${ask.ask} ${ask.address?.id ?? ask.key}`);
     return answer(ask);
   };
-  const found = await walkAnswered(lookWalk(board.entries, new Set(passing.map(String))), {
+  const found = await answeredWalk(lookWalk(board.entries, new Set(passing.map(String))), {
     [ASKS.timeLeft]: () => (left -= 1) >= 0,
     [ASKS.read]: asked(({ address }) => board.read.has(address.id.toString())),
     [ASKS.settle]: asked(({ key }) => void board.entries.delete(key)),
     [ASKS.post]: asked(({ address }) => (board.posts.has(address.id.toString()) ? { id: address.id.toString() } : undefined)),
-  });
+  }, LOOK_WALK);
   return { found: found?.id, requests };
 }
 
@@ -129,7 +130,7 @@ test("a connection's first look, with no time to wait, finds the newest of a bac
 
 test('a walk whose ask has no answer is refused, naming the ask', async () => {
   const asking = (function* walk() { yield { ask: 'unheard' }; }());
-  await assert.rejects(walkAnswered(asking, { [ASKS.read]: () => false }), /a look's walk asked for unheard, which nothing answers/);
+  await assert.rejects(answeredWalk(asking, { [ASKS.read]: () => false }, LOOK_WALK), /a look's walk asked for unheard, which nothing answers/);
 });
 
 /** A post from the builder to the critic, and its read, as the board records them. */

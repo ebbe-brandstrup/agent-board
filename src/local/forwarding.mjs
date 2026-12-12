@@ -6,9 +6,9 @@ import { clearStaleTemporaries, takeMembersFile, unlessUnreadable } from './file
 import { makeBoard } from './board-folders.mjs';
 import { releaseForwarderRecord, renewForwarderRecord, takeForwarderRecord } from './forwarder-record.mjs';
 import { runForwarding } from '../forwarder/run.mjs';
-import { decideRequest, isDecided, namesToDecide, whatToTake } from './forwarder.mjs';
+import { PASS_ASKS, forwardingPass, requestsTaken } from './pass-plan.mjs';
+import { answeredWalk } from '../walk.mjs';
 import { readGrants } from './grants-folder.mjs';
-import { requesters } from '../grants.mjs';
 import { userIdCache } from './os-users.mjs';
 import { timeText } from '../time-forms.mjs';
 import { readOutbox } from './outbox.mjs';
@@ -147,8 +147,9 @@ async function forwardOnce(folder, run, progressed) {
 async function lookForRequests(folder, run) {
   try {
     run.record.available();
-    const judged = { ...(await grantsAndUsers(folder, run.userIds)), now: timeText(run.clock.now()) };
-    return (await requestsInEachOutbox(folder, run, judged, async () => {})).length > 0;
+    const judged = await grantsAndUsers(folder, run.userIds);
+    const taken = await answeredWalk(requestsTaken({ ...judged, record: run.record }), answersOf(folder, run, async () => {}), "a forwarder's last look");
+    return taken.length > 0;
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
     return true;
@@ -156,56 +157,34 @@ async function lookForRequests(folder, run) {
 }
 
 /**
- * Decides every request this pass takes, in one transaction, judged at one time.
+ * Makes one pass (`forwardingPass`), its requests decided in one transaction, judged at one time.
  *
  * @returns {Promise<number>} how many requests it took
  */
 async function decideRequests(folder, run, judged, pass, progressed) {
   const now = timeText(run.clock.now());
   run.record.available();
-  const entries = await requestsInEachOutbox(folder, run, { ...judged, now }, progressed);
-  if (entries.length === 0) return 0;
-  const decisions = await run.record.decideAll(entries.map((entry) => (held) => decideRequest({ record: held, grants: judged.grants, userIds: judged.userIds, entry, now })));
+  const { taken, decisions } = await answeredWalk(forwardingPass({ ...judged, record: run.record, now }), answersOf(folder, run, progressed), "a forwarder's pass");
   for (const { outcome } of decisions) if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
-  return entries.length;
-}
-
-/**
- * Takes every request waiting at `now` in the outbox of each member the grants define or left out
- * (`requesters`), for a pass to decide or for the last look to count, letting other work run between
- * one member and the next.
- */
-async function requestsInEachOutbox(folder, run, judged, progressed) {
-  const entries = [];
-  for (const owner of requesters(judged.grants)) {
-    await otherWorkFirst();
-    entries.push(...(await takenRequests(folder, run, { ...judged, owner })));
-    await progressed();
-  }
-  return entries;
-}
-
-/**
- * The member's requests this pass decides: those in its outbox, oldest first by their names, whose
- * outcome the record does not hold and that would not only wait, each taken from its file as far as
- * its decision needs. From an outbox that holds more than `MAX_SERVED_OUTBOX_ENTRIES`, which only
- * something other than the member's commands can make, none.
- */
-async function takenRequests(folder, { record }, { grants, userIds, owner, now }) {
-  const outbox = folder.outbox(owner);
-  const uid = await outboxOwner(outbox);
-  if (uid === undefined) return [];
-  const { names: listed, overfull } = await unlessUnreadable(() => readOutbox(outbox), { names: [], overfull: false });
-  if (overfull) return [];
-  const taken = [];
-  for (const name of namesToDecide({ grants, userIds, owner, uid, names: listed })) {
-    if (isDecided(record, { owner, name })) continue;
-    const take = whatToTake({ record, grants, userIds, entry: { owner, uid, name }, now });
-    if (take === 'nothing') continue;
-    const content = await takeMembersFile(path.join(outbox, name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body: take === 'text' });
-    if (content !== undefined) taken.push({ owner, uid, name, ...content });
-  }
   return taken;
+}
+
+/**
+ * The board folder and the record, as a pass's asks reach them: it lets other work run before each
+ * member's outbox is looked at, and takes a request only from a regular file the outbox's owner owns
+ * (`takeMembersFile`). An outbox that cannot be read holds nothing.
+ */
+function answersOf(folder, run, progressed) {
+  return {
+    [PASS_ASKS.owner]: async ({ owner }) => {
+      await otherWorkFirst();
+      return outboxOwner(folder.outbox(owner));
+    },
+    [PASS_ASKS.list]: ({ owner }) => unlessUnreadable(() => readOutbox(folder.outbox(owner)), { names: [], overfull: false }),
+    [PASS_ASKS.take]: ({ entry: { owner, uid, name }, body }) => takeMembersFile(path.join(folder.outbox(owner), name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body }),
+    [PASS_ASKS.progressed]: () => progressed(),
+    [PASS_ASKS.decide]: ({ choices }) => run.record.decideAll(choices),
+  };
 }
 
 /**

@@ -7,7 +7,8 @@ import { ASKS, parseRequest, parseRequestFileName } from './requests.mjs';
  * Each kind of outbox request, as one row:
  * - `asks`: what its file's name says it asks the board to hold about its message; none for a post.
  * - `settledBy`: the member whose outbox must hold it, and whether the board already holds what it asks for.
- * - `decide`: the decision it gets from its outbox's owner.
+ * - `check`: the refusals it gets from its outbox's owner, judged without a time.
+ * - `decide`: the decision it gets from its outbox's owner once `check` has passed, at a time.
  * - `name`: the name of its kind, which its file's text states.
  * - `bodied`: whether its file's text holds fields the decision needs; a request without is its
  *   file's name alone, decided without its text.
@@ -15,9 +16,9 @@ import { ASKS, parseRequest, parseRequestFileName } from './requests.mjs';
  *   since no one would hear of it: what would refuse it leaves it in its outbox for a later pass.
  */
 const KINDS = {
-  post: { name: 'post', bodied: true, asks: ASKS.post, settledBy: { member: 'from', holds: (view) => view.facts.delivered !== undefined }, decide: decidePost, awaited: true },
-  read: { name: 'read', bodied: false, asks: ASKS.read, settledBy: { member: 'to', holds: (view) => view.facts.read !== undefined }, decide: decideRead, awaited: true },
-  acknowledge: { name: 'acknowledge', bodied: false, asks: ASKS.acknowledge, settledBy: { member: 'to', holds: (view) => view.acknowledged === true }, decide: decideAcknowledgement, awaited: false },
+  post: { name: 'post', bodied: true, asks: ASKS.post, settledBy: { member: 'from', holds: (view) => view.facts.delivered !== undefined }, check: checkPost, decide: decidePost, awaited: true },
+  read: { name: 'read', bodied: false, asks: ASKS.read, settledBy: { member: 'to', holds: (view) => view.facts.read !== undefined }, check: checkMark, decide: decideRead, awaited: true },
+  acknowledge: { name: 'acknowledge', bodied: false, asks: ASKS.acknowledge, settledBy: { member: 'to', holds: (view) => view.acknowledged === true }, check: checkMark, decide: decideAcknowledgement, awaited: false },
 };
 
 /**
@@ -80,7 +81,40 @@ export function isSettled(view, owner, asked) {
  * @returns {Decision}
  */
 export function decideRequest({ record, grants, entry, origin, now }) {
-  if (isDecided(record, entry)) return samePostHeld(record, entry) ? { outcome: 'settled' } : { outcome: 'refused', owner: entry.owner, name: entry.name, refusal: idReused(parseRequestFileName(entry.name).message) };
+  if (isDecided(record, entry)) return samePostHeld(record, entry) ? { outcome: 'settled' } : refusedDecision(entry, idReused(parseRequestFileName(entry.name).message));
+  const judgement = judgementOf({ record, grants, entry, origin });
+  if (waitsForLaterPass(judgement)) return { outcome: 'deferred' };
+  if (judgement.refusal !== undefined) return refusedDecision(entry, judgement.refusal);
+  try {
+    return judgement.kind.decide({ ...judgement.judged, now });
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return refusedDecision(entry, error);
+  }
+}
+
+/**
+ * Whether a request waits in its outbox for a later pass, as `decideRequest` defers it: one the
+ * record does not hold the outcome of, of a kind nobody waits on, that its outbox's owner may not
+ * make. It is judged without a time, as is everything that decides it.
+ *
+ * @param {{ record: RecordLookUp, grants: import('../grants.mjs').Grants, entry: Entry,
+ *   origin: { refusal: BoardRefusal } | { verifiedBy: string } }} input as `decideRequest` takes them
+ * @returns {boolean}
+ */
+export function isDeferred({ record, grants, entry, origin }) {
+  return !isDecided(record, entry) && waitsForLaterPass(judgementOf({ record, grants, entry, origin }));
+}
+
+const waitsForLaterPass = ({ kind, refusal }) => refusal !== undefined && kind?.awaited === false;
+
+const refusedDecision = ({ owner, name }, refusal) => ({ outcome: 'refused', owner, name, refusal });
+
+/**
+ * A request judged without a time: its kind, where its name has one, and either the refusal of it
+ * or what its kind's `decide` is given besides the time.
+ */
+function judgementOf({ record, grants, entry, origin }) {
   let kind;
   try {
     const asked = parseRequestFileName(entry.name);
@@ -88,11 +122,12 @@ export function decideRequest({ record, grants, entry, origin, now }) {
     const request = requestIn(entry, kind);
     refuseUnlessDefined(grants, entry.owner);
     if (origin.refusal !== undefined) throw origin.refusal;
-    return kind.decide({ record, grants, owner: entry.owner, verifiedBy: origin.verifiedBy, id: asked.message, request, now });
+    const judged = { record, grants, owner: entry.owner, verifiedBy: origin.verifiedBy, id: asked.message, request };
+    kind.check(judged);
+    return { kind, judged };
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
-    if (kind?.awaited === false) return { outcome: 'deferred' };
-    return { outcome: 'refused', owner: entry.owner, name: entry.name, refusal: error };
+    return { kind, refusal: error };
   }
 }
 
@@ -250,10 +285,13 @@ export function kindAsking(asks) {
   return Object.values(KINDS).find((kind) => kind.asks === asks);
 }
 
-function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
+function checkPost({ record, grants, owner, id, request }) {
   if (!mayPost(grants, owner, request.to)) throw new BoardRefusal('not-granted', `${owner} may not post to ${request.to}`);
   const recorded = record.post(id);
   if (recorded !== undefined && !samePost(recorded, { from: owner, request })) throw idReused(id);
+}
+
+function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
   const threadOf = (parent) => parentShownTo(grants, owner, record.post(parent))?.thread;
   const post = newPost({ id, from: owner, to: request.to, text: request.text, verifiedBy, replyTo: request.replyTo, at: now, threadOf });
   return { outcome: 'recorded', records: [post, newFact({ fact: 'delivered', about: id, by: owner, at: now }), ...answeredBy(record, post)] };
@@ -289,13 +327,15 @@ function answeredBy(record, post) {
   return [newFact({ fact: 'answered', about: post.replyTo, by: post.from, at: post.at })];
 }
 
-function decideRead({ record, grants, owner, id, now }) {
+function checkMark({ record, grants, owner, id }) {
   refuseMarkUnlessRecipient(grants, owner, record.addressed(id), id);
+}
+
+function decideRead({ owner, id, now }) {
   return { outcome: 'recorded', records: [newFact({ fact: 'read', about: id, by: owner, at: now })] };
 }
 
-function decideAcknowledgement({ record, grants, owner, id }) {
-  refuseMarkUnlessRecipient(grants, owner, record.addressed(id), id);
+function decideAcknowledgement({ id }) {
   return { outcome: 'acknowledged', id };
 }
 

@@ -3,7 +3,8 @@ import { handedTo } from '../wake-record.mjs';
 import { isLive } from './board-client.mjs';
 import { BUCKETS, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
-import { addressOrUndefined, ASKS, lookWalk, walkAnswered } from './unread-walk.mjs';
+import { addressOrUndefined, ASKS, LOOK_WALK, lookWalk } from './unread-walk.mjs';
+import { answeredWalk } from '../walk.mjs';
 
 /**
  * A member's unread messages on the NATS board, as one connection looks for them.
@@ -71,7 +72,7 @@ export function unreadOf(client, member, wakes, clock) {
 
   /** The message a walk of the entries (`lookWalk`) finds by `deadline`, each of its asks answered from the server. */
   function firstNotIn(passing, entries, deadline) {
-    return walkAnswered(lookWalk(entries, passing), {
+    return answeredWalk(lookWalk(entries, passing), {
       [ASKS.timeLeft]: () => clock.now() < deadline,
       [ASKS.read]: async ({ address }) => (await client.get(STREAM, SUBJECTS.fact('read', address))) !== null,
       [ASKS.settle]: async ({ key }) => {
@@ -82,7 +83,7 @@ export function unreadOf(client, member, wakes, clock) {
         const stored = await client.get(STREAM, SUBJECTS.post(address));
         return stored === null ? undefined : handedMessage(parseRecord(stored.string()));
       },
-    });
+    }, LOOK_WALK);
   }
 
   /**
