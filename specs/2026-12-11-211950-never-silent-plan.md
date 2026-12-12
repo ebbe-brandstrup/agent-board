@@ -221,13 +221,15 @@ work.
 ### T9: One built door per harness (P-DOORS, A27, A28)
 
 **Files:** Create `plugins/claude/`, `plugins/pi/` (the extension, in the form pi loads, per M4), `plugins/codex/`
-(per M2). Modify `plugins/agy/hooks.json` (the mapped events), `scripts/build.mjs` (each door into `dist/`), the
-stand-ins in `test/harness/` to load the built doors, and a stand-in pi host that loads the extension. Tests:
-`test/build.test.mjs`, `test/contract/a6-rows.mjs`, a door test per harness.
+(per M2). Modify `plugins/agy/hooks.json` (the mapped events) and `scripts/build.mjs` (each door into `dist/`). Create
+`test/recordings/<harness>/<event>.json`, seeded from T1's dumps under `~/.cache/agent-board-never-silent/probe/`. The
+stand-ins in `test/harness/` are not extended: T11 removes them. Tests: `test/build.test.mjs`,
+`test/contract/a6-rows.mjs`, a door test per harness fed the recordings.
 
 - [ ] **Write the failing cases:** `check:dist fails where a door is stale`; for each door, `without BOARD_MEMBER it
-      touches no board` and `with a board refusal it answers its harness's valid shape`; `the stand-in pi host loading
-      the built extension is woken, marks read and writes its turn events`.
+      touches no board`, `with a board refusal it answers its harness's valid shape` and `each recorded event the row
+      maps writes its meaning`; `the built pi extension, loaded by a host that replays pi's recorded events, is woken,
+      marks read and writes its turn events`.
 - [ ] **Run**; see them fail. **Implement**; run green, then `node --run build` and `node --run check:dist`.
       **Commit.**
 
@@ -238,8 +240,11 @@ Dropped by the owner's ruling on M5's result; the journal holds the measurement 
 ### T11: The real-harness suite, at every ship (P-REAL, A29)
 
 **Files:** Create `test/real/claude.real.mjs`, `test/real/pi.real.mjs`, `test/real/agy.real.mjs`,
-`test/real/codex.real.mjs` and a shared driver beside them; add a `real-harnesses` script to `package.json` and run it
-from `full-gate`; add its row to `TESTING.md`'s gate table.
+`test/real/codex.real.mjs` and a shared driver beside them; add a `real-harnesses` script to `package.json`,
+outside `full-gate`, which stays hermetic (the ship gate runs `full-gate`, then this script); add its row to
+`TESTING.md`'s gate table. The driver writes each event JSON a harness sends the hooks to `test/recordings/`. Remove
+`test/harness/stand-in-*.mjs`, moving each case that used them onto the receiver driven with recorded events, or onto
+the real suite where only a real harness can prove it.
 
 - [ ] **Write the driver:** it installs a harness's built door into a scratch folder under `~/.cache/`, starts a real
       session in a terminal multiplexer pane against a board in a temporary folder with short leases, and gives the
@@ -251,6 +256,7 @@ from `full-gate`; add its row to `TESTING.md`'s gate table.
       the owner as the decision to declare that harness unsupported.
 - [ ] **Break pass:** for each harness, remove one mapped event from its door and see its layer case fail, and stop
       the receiver's arming and see its baseline case fail; restore each.
+- [ ] **The completion report names `real-harnesses`** as the script the ship gate runs after `full-gate`.
 - [ ] **Commit.**
 
 ### T12: Every command explains itself (P-SELF-EXPLAINING, A33)

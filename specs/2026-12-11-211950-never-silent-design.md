@@ -300,7 +300,8 @@ hold. `AGENTS.md` points to it.
 
 ### P-REAL: a lean real-harness suite, at every ship
 
-A suite, `test/real/*.real.mjs`, run by a script of its own and by `full-gate`, so it runs at every ship. For each
+A suite, `test/real/*.real.mjs`, run by a script of its own, `real-harnesses`, outside `full-gate`, which stays
+hermetic; the ship gate runs `full-gate` and then this script, so it runs at every ship. For each
 supported harness it runs real sessions with the built door installed against a board in a temporary folder, with
 short leases set in the board's configuration, in a scratch folder under `~/.cache/`. It covers the sunshine path of
 every event and hand-over the row uses, and one handling case important enough to need a real session:
@@ -318,6 +319,13 @@ where they can, use the cheapest model the harness offers and the shortest promp
 quick. A harness that is not installed or not signed in fails the suite with that reason; it never skips. All logic
 stays in pure cores with unit tests; this suite proves only that the real harness does what its row says.
 
+**Each run records the event JSON each harness sent the board's hooks**, one file per harness and event under
+`test/recordings/`, and the doors' tests are fed those recordings, so a harness release that changes its events shows
+in the next ship's run and in the recordings it leaves. The first recordings come from T1's measurements. **The
+stand-in harness sessions are removed in the change that lands this suite**: what they proved about a harness is
+proved by the suite, and what they proved about the receiver and the boards is proved by driving the receiver with the
+recorded events.
+
 ## 6. Reach
 
 - **`board present`** answers from the record instead of the heartbeat; its meaning is unchanged.
@@ -330,9 +338,11 @@ stays in pure cores with unit tests; this suite proves only that the real harnes
 - **A command row's failed hand-over** is handed again in its run.
 - **The agy plugin's `Stop` decision** reads `present`, now derived from the record.
 - **Every command's `--help` and bad invocation** answer with the command's contract; a caller that parsed the refusal of `board <subcommand> --help` meets an answer instead.
-- **Configuration** gains `leases.undeliverable`, `leases.turn` and the candidate `wake`.
-- **`full-gate`** gains the real-harness suite, so the machine that ships needs each harness installed and signed in;
-  `TESTING.md` gains one row naming it and nothing more.
+- **Configuration** gains `leases.undeliverable` and `leases.turn`.
+- **The ship gate** runs the real-harness suite after `full-gate`, so the machine that ships needs each harness
+  installed and signed in; `full-gate` stays hermetic; `TESTING.md` gains one row naming the suite and nothing more.
+- **The stand-in harness sessions** are removed; the receiver and boards' cases that used them are driven with the
+  recorded events.
 
 ## 7. Acceptance criteria
 
@@ -347,12 +357,12 @@ Ids continue the agy effort's. Each is a case in the package's suites; A29 is th
 | A25 | No message ends in neither fact while the board is in use. | A local forwarder that would end its idle spell with an unread message to a deaf member keeps forwarding until the fact is written. |
 | A26 | Each row's events mean what its map says. | For each row, each mapped event through its door writes its meaning, and an unmapped one writes nothing. |
 | A27 | Each door is built and fails open. | `check:dist` fails where a door is stale; each door without `BOARD_MEMBER` touches no board; with a board refusal each answers its harness's valid shape. |
-| A28 | pi's shipped extension keeps the `pi` row's contract. | A stand-in pi host loads the built extension and is woken, marks read and writes its turn events through it. |
-| A29 | Each supported harness does what its row says, against real sessions, at every ship. | The real-harness suite's cases (P-REAL) for each harness, run by `full-gate`; a case a harness cannot pass is fixed or the harness declared unsupported (§2). |
+| A28 | pi's shipped extension keeps the `pi` row's contract. | A host replaying pi's recorded events loads the built extension, and it is woken, marks read and writes its turn events through it. |
+| A29 | Each supported harness does what its row says, against real sessions, at every ship. | The real-harness suite's cases (P-REAL) for each harness, run by the `real-harnesses` script at every ship; a case a harness cannot pass is fixed or the harness declared unsupported (§2). |
 | A30 | The parity rule and the contract are the repository's instructions. | `AGENTS.md` states the rule and points to `HARNESSES.md`, `CLAUDE.md` is a symlink to it, and neither names another project; `check:docs` fails where `HARNESSES.md` and a row's map disagree. |
 | A32 | An answer carrying an undeliverable fact or a state says what it means and what to do. | `board facts` for an undeliverable message carries `means`, which names the state, says the message stays waiting for the member's next session, that a plain re-post is a second message and the same `--id` is the same message, and that a later read means it was read; `board state` carries `means` for each state. |
 | A33 | Every command explains itself. | For every command and subcommand in the table the commands print their help from: `--help` prints its usage, what it does, prints and refuses; run with no arguments it prints the same; an invocation missing a required argument is refused `bad-invocation` with the same contract beside `why`; a command added to the table with no contract fails the case. |
-| A31 | A command row's failed hand-over is handed again. | A Codex stand-in whose queue fails once is handed the message at the next look. |
+| A31 | A command row's failed hand-over is handed again. | A receiver of the codex row whose hand-over command fails once hands the message again at the next look. |
 
 ## 8. Left to the builder
 
