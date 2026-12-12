@@ -70,7 +70,7 @@ section 2. This plan restates none of them.
 
 ---
 
-### T1: Measure M1–M6, and write the contract's first draft (A30)
+### [x] T1: Measure M1–M6, and write the contract's first draft (A30)
 
 **Files:** Create `HARNESSES.md`, `AGENTS.md`, and `CLAUDE.md` as a symlink to `AGENTS.md`. Raw runs stay under
 `~/.cache/agent-board-never-silent/`; each result goes into the journal under a dated entry.

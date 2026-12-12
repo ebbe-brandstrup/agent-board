@@ -1,0 +1,135 @@
+# The harness contract
+
+A harness is the program an agent's session runs in. The board supports a harness when it can keep every guarantee
+for that harness's sessions: a message posted to a member reaches the member's session, idle or busy, without anything
+typed, and ends in one of two facts, read or could not be delivered. This document is what someone adding or
+maintaining a harness acts from. `AGENTS.md` states the rule it serves: every supported harness has the same
+guarantees, each seen working against a real session.
+
+## How the board meets a harness
+
+Every harness meets the board through the same parts. Only the data differs.
+
+- **A receiver**, one per member, waits beside the session as a child of the harness process and hands each message
+  over into the session. Its parent is the harness process, so the board sees the harness end when the parent goes.
+- **A hand-over** is the one way the harness takes text into its session without anything typed: the receiver exits
+  with the text, or runs a command that queues it.
+- **A session id and a run.** The session is the conversation the board records hand-overs under. A run is one process
+  of the harness holding that session; a new run starts with nothing handed, since what was handed to an earlier
+  process may have ended with it.
+- **A read** is written from the session's own prompt-side event: the text the model is about to be shown, matched
+  against what was handed over. The board never reads a transcript to decide a read except where the harness's event
+  names the part of it the model was just shown.
+- **Turn events** tell the board whether the session is in a turn. They are a layer over the board's own view and only
+  hold back a could-not-deliver fact while a turn runs; a harness release that breaks them makes a working session read
+  as idle, never a message silent.
+- **A door** is the built file the harness loads, from the package's `dist/` folder. It translates the harness's
+  events into board commands and fails open: a board refusal goes to standard error and the session goes on.
+
+## Claude Code
+
+| Event | Meaning |
+| --- | --- |
+| `SessionStart` | arms the receiver; `startup`, `resume` and `fork` start a new run |
+| `UserPromptSubmit` | turn-started; writes the read for what the prompt carries, then re-arms the receiver |
+| `PreToolUse` | in-turn |
+| `PostToolUse` | in-turn |
+| `Stop` | turn-ended |
+
+- **Hand-over:** the receiver runs as an `asyncRewake` hook and exits 2 with the message on standard error. An idle
+  session wakes; a busy one gets the message after its running tool returns, inside the same turn, where
+  `UserPromptSubmit` fires again with the turn's own id.
+- **Session and run:** `session_id` from the hook's input; `source` says whether a run starts. `compact` keeps the run.
+  `clear` gives a new id, and a wake pending across it is delivered into the new session, whose read is then true.
+- **Read:** the `prompt` field of `UserPromptSubmit`.
+- **Harness process:** the hook's parent is the claude process, even for a hook command wrapped in a shell.
+  `SessionEnd` fires on `/exit`, `/clear` and a closed window, never on `kill -9`, so the board relies on the parent.
+- **Door:** a plugin folder whose hooks run the receiver and the state door.
+- **Not offered:** a background wake in print mode (`claude -p`), where the hook would block the run; the door arms no
+  receiver there, and such a run's messages wait for the member's next session. No command outside the session wakes
+  it.
+
+## pi
+
+| Event | Meaning |
+| --- | --- |
+| `session_start` | arms the receiver, with its reason; `startup`, `new`, `resume` and `fork` start a new run |
+| `agent_start` | turn-started |
+| `turn_start` | in-turn |
+| `turn_end` | in-turn |
+| `agent_settled` | turn-ended |
+| `session_shutdown` | ends the receiver |
+
+- **Hand-over:** the extension runs the receiver as its child; the receiver exits 0 with the message as `text` in its
+  outcome, and the extension sends it with `sendUserMessage(text, { deliverAs: 'followUp' })`.
+- **Session and run:** the session id from the extension's session manager, given as `--session`; the reason from
+  `session_start`, given as `--session-start`. Every command-line start is `startup`; `new`, `resume`, `fork` and
+  `reload` come from in-session commands, and `reload` keeps the run.
+- **Read:** the text of a user message when it enters the conversation the model is shown, from the event's own
+  payload. Not `input`, which fires when a follow-up is typed, up to a turn before the model sees it.
+- **Harness process:** the extension's child has the pi process as its parent. pi never ends an extension's child, so
+  the door ends its receiver at `session_shutdown`, and the receiver watches its parent for a crash.
+- **Door:** one extension file, loaded by pi; it does nothing unless `BOARD_MEMBER` names the member.
+- **Not offered:** a command outside the session that wakes it.
+
+## agy
+
+| Event | Meaning |
+| --- | --- |
+| `PreInvocation` | turn-started |
+| `PostInvocation` | in-turn; writes the read for what the model call was newly shown |
+| `Stop` | turn-ended; starts a receiver where none is attached for this conversation |
+
+- **Hand-over:** the receiver runs as a background command and exits 0 having printed the message alone on standard
+  output; agy shows the model what its background command printed.
+- **Session and run:** the conversation id, given as `--session`. A conversation is one run, resumed or not.
+- **Read:** the part of the conversation's transcript the model call newly showed the model, which `PostInvocation`
+  names by the step count at the call's start.
+- **Harness process:** the background command's parent is the agy process; SIGHUP reaches the receiver on every
+  ending, `kill -9` included.
+- **Door:** the agy plugin's hooks.
+- **Fork and clear:** both start a new conversation in the same process. The door asks whether a waiter is attached for
+  its own conversation, so the new conversation starts its receiver and retires the old one.
+- **Not offered:** a session-start or session-end event; a command outside the session that wakes it.
+
+## Codex
+
+| Event | Meaning |
+| --- | --- |
+| `SessionStart` | starts the receiver |
+| `UserPromptSubmit` | turn-started; writes the read for what the prompt carries |
+| `PreToolUse` | in-turn |
+| `PostToolUse` | in-turn |
+| `Stop` | turn-ended |
+
+- **Hand-over:** the receiver runs `codex queue` on the session's thread. An idle session starts a turn with the
+  message; a busy one runs it as a new turn after `Stop`. `codex queue` exits 0 whether or not anything will consume
+  the message.
+- **Session and run:** the thread id, given as `--session`. A thread is one run: a queued message waits on the thread
+  until a process holding it runs it.
+- **Read:** the `prompt` field of `UserPromptSubmit`, which carries a queued message verbatim.
+- **Harness process:** a Codex member runs embedded, started with `--no-daemon`, so the hook's parent is the session's
+  own codex process and `/exit` ends it. In the default mode the sessions run in a shared daemon that outlives the
+  terminal, is every hook's parent, and ends a session only when it unloads the thread, so the board could not see the
+  session end.
+- **Hooks:** a hook runs only once Codex trusts it, and an untrusted one is skipped without a word. `SessionStart`
+  fires at the first prompt, not at launch.
+- **Door:** a hooks configuration that runs the receiver and the state door.
+- **Not offered:** a wake into a running turn.
+
+## What a new harness must offer
+
+Each requirement fills a field of the harness's row in the harness table.
+
+| Requirement | Row field |
+| --- | --- |
+| A way to take text into the session, idle or busy, without anything typed: the end of a process it started, or a command | `handOver` |
+| An event that gives the session's prompt-side text, or names the part of a transcript the model was just shown | `prompt` |
+| A session id the door can read, and a sign that a new process takes the session up | `session`, `run` |
+| A way to run a receiver beside the session as a child of the harness process, from its events or at its start | `armedByEvents` |
+| The most text one hand-over carries whole, counted with its line ends | `maxBytes`, `lineEndBytes` |
+| How long the harness lets the receiver wait | `longestWait` |
+| Events that mark a turn's start, its progress and its end | `events` |
+
+A harness that cannot offer one of these is not supported. One that offers them all gets a row, a door, a section here
+and a file of the real-harness suite.
