@@ -130,6 +130,10 @@ files whose LOGIC rows the map lists.
   per pass, oldest first, one decision call, passing over a broken member), counted with a fake record; the NATS
   unread rule and its request count against `test/nats/stub-connection.mjs`; outbox tidying; the recorder's default
   view path. Each adapter calls its core; its output does not change.
+- Group the moves by the mechanism that put each rule in a door: a rule decided in adapter or command code, or a
+  collaborator reached as a global (the clock, `process.stdout`, the environment). A move is closed when the rule is
+  in a core and the door only calls it, not when the case has a new home; a second case on the same mechanism is the
+  same move.
 - Each LOGIC row of the map whose claim a unit test already covers: the integration case is removed in the commit
   that cites the covering test's title. Each whose claim is not covered: the unit test is written first, seen red,
   then the case is removed.
@@ -189,7 +193,7 @@ remaining `*.integration.mjs` files, renamed for their door; the files emptied b
 ### T7: Measure, break pass, and the record of the time
 
 - [ ] Commit. Run the full gate once (S2); record its time, revision and load in `TESTING.md` (S11). A time over the
-  90 s aim is reported to the captain with the largest measured remaining cost.
+  90 s aim is reported to the owner with the largest measured remaining cost.
 - [ ] S10 under a CPU burner; record in the journal.
 - [ ] The break pass over every test written or changed and not seen red before its code: one break each, the
   assertion that failed recorded in the journal.

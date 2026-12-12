@@ -31,7 +31,7 @@ A fourth layer, real harness sessions, belongs to never-silent and runs at a shi
 a one-minute load below 16 on 16 cores**, and a quick gate of 15 s, each recorded with its load and revision; the plan
 measures after each step rather than predicting. The targets are aims, not acceptance criteria: the effort is done
 when the structure is in place and its time is measured and recorded. A finished run that misses 90 s is reported to
-the captain with its measured largest remaining cost, rather than met by trimming coverage, a concurrency trick or a
+the owner with its measured largest remaining cost, rather than met by trimming coverage, a concurrency trick or a
 case budget. CI is unchanged: it runs the quick gate, `check:docs` and `check:dist` on every push, and the purity
 lint rule holds on any platform since it reads imports only.
 
@@ -104,10 +104,15 @@ Each gate's last line is `quick gate wall time: <seconds> s` (and `full gate wal
 by the gate itself, and `TESTING.md` records each figure with its revision and the one-minute load at its start and
 end. A time taken on a busy machine measures the machine, so a figure without its load is not recorded.
 
+`TESTING.md` names the runner each tier uses: `node --test` runs each file in a process of its own, files in parallel,
+so a case that leaks state to another file's cases is not caught by the gate; a fixture that holds state for a run
+says so in the catalogue. No test sends a process a crash signal (`SIGQUIT`, `SIGABRT`, `SIGSEGV`), which the operating
+system answers with a crash report; a case that must kill a process uses `SIGKILL` or `SIGTERM`.
+
 **The real-harness suite.** never-silent's committed design runs its real sessions as a probe by hand, never by a gate,
 because each costs model turns; the brief for this effort says it runs at every ship. The strategy fits either: real
 harness sessions are a fourth kind outside `test/`'s three, with no gate of the full gate's, and stand-in harnesses
-keep proving the contract in the door and flow tiers. Whether a ship runs them is never-silent's call and the captain's.
+keep proving the contract in the door and flow tiers. Whether a ship runs them is never-silent's call and the owner's.
 
 ### 3.4 Integration tests by change
 
