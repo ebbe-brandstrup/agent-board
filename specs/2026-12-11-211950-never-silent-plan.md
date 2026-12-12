@@ -23,7 +23,7 @@ section 2. This plan restates none of them.
 
 ## Implementation handoff
 
-- **Branch:** `implement/never-silent`, merging into `main`.
+- **Branch:** `implement/never-silent`, merging into `main`. Merges into `main`, left at `cb853941c2ded48e8e814848e05a594d63946895`.
 - **Tests:** written and reviewed on the standard in `TESTING.md` and the fixtures it points to; give the same
   instruction, naming that file, to any subagent that writes or reviews tests. Logic lives in pure cores with unit
   tests; the real-harness suite proves only that each harness does what its row says, and stays small.
