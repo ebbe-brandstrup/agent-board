@@ -33,6 +33,7 @@ resume, continue or fork, in every harness the board supports: Claude Code, pi, 
 - A lean suite against real sessions of each harness runs at every ship, so a harness release that breaks what the
   board uses is found at the next ship.
 - The repository's own agent instructions state the parity rule and point to the contract document.
+- Every command and every answer explains itself, so an agent learns the board by using it (P-SELF-EXPLAINING).
 
 **Non-goals.** Closing each `TECH_DEBT.md` deafness entry: each becomes visible as a fact, which is the claim, and each
 entry is updated to say so. A history of a member's turns or presence. Retrying a failed hand-over within its run.
@@ -236,6 +237,26 @@ board a pass that holds one is not idle in the sense of `forwarder-on-demand`'s 
 finds no forwarder starts one, as that effort makes it. A NATS forwarder is supervised and does not end idle. Built
 once `forwarder-on-demand` is on `main`.
 
+### P-SELF-EXPLAINING: every command and every answer explains itself
+
+**An agent learns the board by using it, not by reading its documents.** That is a principle for any interface agents
+consume, stated in `AGENTS.md` for whoever builds here and in the README for whoever uses the board, and every command
+the package ships is brought to it:
+
+- **`--help` on every command and every subcommand** prints that command's whole contract: its usage, what it does,
+  what it prints, and what it refuses. `board post --help` answers as `board --help` already does for the whole
+  command, rather than being refused.
+- **An invocation missing what it needs** is refused as today, `bad-invocation`, and its answer carries the same
+  contract beside its `why`, so the first wrong try teaches the right one.
+- **An answer that carries a state or a fact the caller must act on** says what it means and what to do (`means`,
+  P-UNDELIVERABLE), as a refusal already says `why`.
+- **A door a harness runs** answers its harness's shape on its event, as it must; its `--help` and a bad invocation
+  still print its contract, on standard error where standard output belongs to the harness.
+
+The contract has one source per command, the table `--help` already prints from, so `--help`, a bad invocation's
+answer and the README's command forms (which `check:docs` already holds to `--help`) cannot differ. One test walks
+every command and subcommand in that table, so a command added later meets the principle without a case of its own.
+
 ### P-SECOND-WAKE: a candidate, tested, not required
 
 An installation may name a wake command in the configuration, `wake: { command: [...] }`, with `{member}`, `{session}`
@@ -301,6 +322,7 @@ stays in pure cores with unit tests; this suite proves only that the real harnes
   its run while a message waits for its outcome. On NATS it already holds the account and reads both.
 - **A command row's failed hand-over** is handed again in its run.
 - **The agy plugin's `Stop` decision** reads `present`, now derived from the record.
+- **Every command's `--help` and bad invocation** answer with the command's contract; a caller that parsed the refusal of `board <subcommand> --help` meets an answer instead.
 - **Configuration** gains `leases.undeliverable`, `leases.turn` and the candidate `wake`.
 - **`full-gate`** gains the real-harness suite, so the machine that ships needs each harness installed and signed in;
   `TESTING.md` gains one row naming it and nothing more.
@@ -322,6 +344,7 @@ Ids continue the agy effort's. Each is a case in the package's suites; A29 is th
 | A29 | Each supported harness does what its row says, against real sessions, at every ship. | The real-harness suite's cases (P-REAL) for each harness, run by `full-gate`; a case a harness cannot pass is fixed or the harness declared unsupported (§2). |
 | A30 | The parity rule and the contract are the repository's instructions. | `AGENTS.md` states the rule and points to `HARNESSES.md`, `CLAUDE.md` is a symlink to it, and neither names another project; `check:docs` fails where `HARNESSES.md` and a row's map disagree. |
 | A32 | An answer carrying an undeliverable fact or a state says what it means and what to do. | `board facts` for an undeliverable message carries `means`, which names the state, says the message stays waiting for the member's next session, that a plain re-post is a second message and the same `--id` is the same message, and that a later read means it was read; `board state` carries `means` for each state. |
+| A33 | Every command explains itself. | For every command and subcommand in the table the commands print their help from: `--help` prints its usage, what it does, prints and refuses; an invocation missing a required argument is refused `bad-invocation` with the same contract beside `why`; a command added to the table with no contract fails the case. |
 | A31 | A command row's failed hand-over is handed again. | A Codex stand-in whose queue fails once is handed the message at the next look. |
 
 ## 8. Left to the builder

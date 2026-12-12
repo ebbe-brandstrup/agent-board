@@ -16,7 +16,7 @@ built door in `dist/`, one section of `HARNESSES.md` and one file of the real-ha
 **Tech stack:** Node 24 ESM, `node --test`, esbuild for the one-file build. No new dependency.
 
 **Spec:** [`2026-12-11-211950-never-silent-design.md`](2026-12-11-211950-never-silent-design.md). Parts by id are in
-its section 5, criteria A21–A32 in section 7, facts F1–F5 and measurements M1–M6 in section 3, the parity rule in
+its section 5, criteria A21–A33 in section 7, facts F1–F5 and measurements M1–M6 in section 3, the parity rule in
 section 2. This plan restates none of them.
 
 **Journal:** [`.journals/2026-12-11-211950-never-silent.md`](../.journals/2026-12-11-211950-never-silent.md).
@@ -34,7 +34,7 @@ section 2. This plan restates none of them.
 - **Order:** T1 first: its measurements set values T4, T5, T9, T10 and T11 use, and one that contradicts the design
   stops the build and goes to the owner. T2 → T3 → T4; T5 needs T2; T6 is independent of T2–T5; T7 needs T3, T4 and
   T6; T8 needs T7 and `forwarder-on-demand` on `main` (merge `main` when it lands, never wait for it before then); T9
-  needs T4 and T5; T10 needs T1 and T7; T11 needs T9; T12 and T13 last.
+  needs T4 and T5; T10 needs T1 and T7; T11 needs T9; T12 needs T5; T13 and T14 last.
 - **Parity:** a case of the real-harness suite a harness cannot pass is fixed in this effort or goes to the owner as
   the decision to declare that harness unsupported (design §2). It is never recorded as a residual.
 
@@ -82,8 +82,8 @@ section 2. This plan restates none of them.
 - [ ] **Write `HARNESSES.md`** from the results, in the shape P-CONTRACT names: per harness, events and their meanings,
       hand-over, session and run, read, door, mechanisms not offered; then what a new harness must offer, each
       requirement naming its row field.
-- [ ] **Write `AGENTS.md`**: what the repository is in two sentences, the parity rule of design §2 in its own words, a
-      pointer to `HARNESSES.md`, and pointers to `TESTING.md`, `ROADMAP.md`, `EFFORTS.md` and `TECH_DEBT.md`. Then
+- [ ] **Write `AGENTS.md`**: what the repository is in two sentences, the parity rule of design §2 in its own words,
+      the principle that every command and answer explains itself (P-SELF-EXPLAINING), a pointer to `HARNESSES.md`, and pointers to `TESTING.md`, `ROADMAP.md`, `EFFORTS.md` and `TECH_DEBT.md`. Then
       `ln -s AGENTS.md CLAUDE.md`; confirm `readlink CLAUDE.md` prints `AGENTS.md`.
 - [ ] **Run** `node --run check:docs`; expect exit 0. **Commit.**
 
@@ -257,11 +257,29 @@ from `full-gate`; add its row to `TESTING.md`'s gate table.
       the receiver's arming and see its baseline case fail; restore each.
 - [ ] **Commit.**
 
-### T12: The documents
+### T12: Every command explains itself (P-SELF-EXPLAINING, A33)
+
+**Files:** Modify `src/subcommands.mjs` and `src/command.mjs` (the one contract table, `--help` per subcommand, a bad
+invocation's answer), `src/receiver/commands.mjs`, `src/recorder/command.mjs`, `src/agy/commands.mjs` and T5's
+`board-state` door to answer from the same table. Test: `test/self-explaining.test.mjs`, `test/forms.test.mjs`.
+
+**Interfaces:**
+- Produces: `contractOf(command, subcommand?) -> { usage, does, prints, refuses }` from the one table every command's
+  help is printed from; a `bad-invocation` answer `{ refused, why, contract }`.
+
+- [ ] **Write the failing case** that walks every command and subcommand in the table: `--help` prints its contract,
+      and an invocation missing a required argument is refused `bad-invocation` with that contract; `a table entry with
+      no contract fails`; `a door's --help and bad invocation print the contract on standard error, its standard output
+      left to its harness`.
+- [ ] **Run**; see it fail for `board post --help` and the terse refusals. **Implement**; run green with
+      `node --run check:docs`. **Commit.**
+
+### T13: The documents
 
 **Files:** `README.md`, `TECH_DEBT.md`, `HARNESSES.md`.
 
-- [ ] **README:** member state and `board state`; the undeliverable fact in `facts` and the view, with the principle
+- [ ] **README:** the principle that the board's commands and answers explain themselves, so an agent learns them by
+      using them; member state and `board state`; the undeliverable fact in `facts` and the view, with the principle
       that a could-not-deliver needs no resend, since the message waits for the member's next session, and that the
       board's answers say so themselves; `leases.undeliverable`
       and `leases.turn`; each harness's door and how it is installed, pi's in place of the extension the integrator
@@ -272,7 +290,7 @@ from `full-gate`; add its row to `TESTING.md`'s gate table.
 - [ ] **HARNESSES.md** brought to what T9 and T11 built.
 - [ ] **Run** `node --run check:docs`; expect exit 0. **Commit.**
 
-### T13: The record, last
+### T14: The record, last
 
 Follows the record half of the ship procedure the effort's brief names.
 
