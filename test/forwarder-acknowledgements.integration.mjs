@@ -1,6 +1,6 @@
 import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, rm } from 'node:fs/promises';
+import { chmod, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';

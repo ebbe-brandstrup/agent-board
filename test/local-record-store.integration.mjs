@@ -11,7 +11,6 @@ import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { boundedClock, systemTiming, virtualClock } from './support/values/clock.mjs';
-import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));

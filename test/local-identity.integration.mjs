@@ -1,6 +1,6 @@
 import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { access, chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';

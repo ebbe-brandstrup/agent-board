@@ -1,9 +1,9 @@
 import { handedMessage, parseRecord } from '../records.mjs';
-import { BoardRefusal } from '../refusal.mjs';
 import { handedTo } from '../wake-record.mjs';
 import { isLive } from './board-client.mjs';
 import { BUCKETS, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
+import { addressOrUndefined, ASKS, lookWalk, walkAnswered } from './unread-walk.mjs';
 
 /**
  * A member's unread messages on the NATS board, as one connection looks for them.
@@ -69,39 +69,20 @@ export function unreadOf(client, member, wakes, clock) {
     }
   }
 
-  /**
-   * The oldest entry's message that is not in `passing` and whose read the board does not hold,
-   * where the walk reaches one by `deadline`; the entries it passes on the way whose read the board
-   * holds, or whose key names no message, it removes as it passes them. Entries in `passing` cost
-   * the server nothing and are passed whatever the time; each other entry is one request or two, and
-   * none is begun past `deadline` but the walk's first, so every walk makes progress on the backlog.
-   */
-  async function firstNotIn(passing, entries, deadline) {
-    let worked = false;
-    for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
-      const address = addressOrUndefined(key);
-      if (address !== undefined && passing.has(address.id.toString())) continue;
-      if (worked && clock.now() >= deadline) return undefined;
-      worked = true;
-      const found = await unreadMessageOrRemove(key, address, entries);
-      if (found !== undefined) return found;
-    }
-    return undefined;
-  }
-
-  /**
-   * The message `key` names where its read is not held; undefined, having removed the entry, where
-   * its read is held or the key names no message; undefined, leaving it, where the board holds no
-   * such post.
-   */
-  async function unreadMessageOrRemove(key, address, entries) {
-    if (address === undefined || (await client.get(STREAM, SUBJECTS.fact('read', address))) !== null) {
-      await client.removeKey(BUCKETS.unread, key);
-      entries.delete(key);
-      return undefined;
-    }
-    const stored = await client.get(STREAM, SUBJECTS.post(address));
-    return stored === null ? undefined : handedMessage(parseRecord(stored.string()));
+  /** The message a walk of the entries (`lookWalk`) finds by `deadline`, each of its asks answered from the server. */
+  function firstNotIn(passing, entries, deadline) {
+    return walkAnswered(lookWalk(entries, passing), {
+      [ASKS.timeLeft]: () => clock.now() < deadline,
+      [ASKS.read]: async ({ address }) => (await client.get(STREAM, SUBJECTS.fact('read', address))) !== null,
+      [ASKS.settle]: async ({ key }) => {
+        await client.removeKey(BUCKETS.unread, key);
+        entries.delete(key);
+      },
+      [ASKS.post]: async ({ address }) => {
+        const stored = await client.get(STREAM, SUBJECTS.post(address));
+        return stored === null ? undefined : handedMessage(parseRecord(stored.string()));
+      },
+    });
   }
 
   /**
@@ -138,15 +119,6 @@ export function unreadOf(client, member, wakes, clock) {
     const prefix = `$KV.${BUCKETS.unread}.`;
     const listed = await client.list(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true });
     return listed.filter(isLive).map(({ subject }) => addressOrUndefined(subject.slice(prefix.length))).filter((address) => address !== undefined);
-  }
-
-  function addressOrUndefined(key) {
-    try {
-      return SUBJECTS.parseAddress(key);
-    } catch (error) {
-      if (error instanceof BoardRefusal) return undefined;
-      throw error;
-    }
   }
 
   return { next, count, readAmong };

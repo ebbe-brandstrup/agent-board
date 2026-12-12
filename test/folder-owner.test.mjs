@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { isMembersFolder, makingRefusal, membersFolderRefusal } from '../src/local/folder-owner.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const grants = grantsFrom({ members: { 'run/builder': { user: 'alice' }, 'run/critic': {} } });

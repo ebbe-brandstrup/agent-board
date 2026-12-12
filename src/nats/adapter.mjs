@@ -13,6 +13,7 @@ import { requireSessionId } from '../session-id.mjs';
 import { asRefusal, BUCKETS, connectBoard, isLive, reconnecting } from './board-client.mjs';
 import { hasForwarder } from './forwarding.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
+import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { REQUEST_NAME_HEADER, REQUESTS, SLOTS, STREAM } from './layout.mjs';
 import { postFilters, readableFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -276,7 +277,7 @@ async function show(client, reader, id) {
 async function posts(client, reader, from) {
   requireCaller(client, reader);
   const filters = readableFilters(client.permissions, requireMemberId(from));
-  if (filters.length === 0) throw new BoardRefusal('not-granted', `${reader} may not read the posts of ${from}`);
+  refuseUnlessMayListPosts(reader, from, filters.length > 0);
   const stored = (await Promise.all(filters.map((filter) => client.list(STREAM, filter)))).flat().sort((a, b) => a.seq - b.seq);
   return stored.map((one) => parseRecord(one.string()));
 }

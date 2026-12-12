@@ -71,9 +71,9 @@ const CASES = { name: 'node:test', message: 'Declare cases and hooks through `te
  * The test modules whose work is the time, so the rules on the time do not reach them: the watchdog,
  * which holds the bound on every wait; the in-memory board of the receiver's unit cases, which keeps
  * a virtual clock of its own; the programs that stand in for a harness, which keep running and move
- * a receiver's clock ahead; and the stand-in networks that delay or cut what passes through them.
+ * a receiver's clock ahead; and the stand-in network that cuts a client off a while after its write.
  */
-const TIME_BY_DESIGN = ['test/support/values/watchdog.mjs', 'test/support/values/receiver/memory-board.mjs', 'test/support/places/harness/**', 'test/support/places/nats/latency-proxy.mjs', 'test/support/places/nats/cutting-proxy.mjs'];
+const TIME_BY_DESIGN = ['test/support/values/watchdog.mjs', 'test/support/values/receiver/memory-board.mjs', 'test/support/places/harness/**', 'test/support/places/nats/cutting-proxy.mjs'];
 
 
 const STAYS_IN_PROCESS_FILES = 'A unit test, and a fixture under `test/support/values/` that one imports,';
@@ -192,7 +192,7 @@ export default [
   {
     files: ['**/*.mjs'],
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module', globals: globals.node },
-    rules: { 'no-undef': 'error' },
+    rules: { 'no-undef': 'error', 'no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', ignoreRestSiblings: true }] },
   },
   {
     files: ['src/**/*.mjs'],

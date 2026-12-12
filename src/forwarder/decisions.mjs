@@ -165,6 +165,20 @@ export function isShownTo(grants, reader, post) {
   return post !== undefined && mayShow(grants, reader, post);
 }
 
+/**
+ * The facts of a message as a reader is shown them: its facts, where the grants let the reader read
+ * it, and otherwise none, exactly as for a message the board does not hold.
+ *
+ * @param {Map<string, object>} grants
+ * @param {MemberId} reader
+ * @param {RecordLookUp} record
+ * @param {import('../ids.mjs').BoardId} id the message's id
+ * @returns {MessageView['facts']}
+ */
+export function factsShownTo(grants, reader, record, id) {
+  return isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {};
+}
+
 /** The answer about an id the board does not hold, or one the asker may not read. */
 export function noMessage(id) {
   return new BoardRefusal('unknown-message', `the board holds no message ${id}`);
@@ -183,6 +197,21 @@ export function noMessage(id) {
 export function refuseUnlessRecipient(post, reader, id) {
   if (post === undefined) throw noMessage(id);
   if (!post.to.equals(reader)) throw new BoardRefusal('not-granted', `${id} is not a message the board delivered to ${reader}`);
+}
+
+/**
+ * The rule for who may mark a message read, or acknowledge it, under the grants: its recipient
+ * alone, where the grants show it the message (`messageShownTo`).
+ *
+ * @param {Map<string, object>} grants
+ * @param {MemberId} reader
+ * @param {{ from: MemberId, to: MemberId } | undefined} post the message, or undefined where the board does not hold it
+ * @param {import('../ids.mjs').BoardId} id the message's id
+ * @throws {BoardRefusal} `unknown-message` where the board does not hold it or the reader may not
+ *   read it; `not-granted` where the reader may read it and it was sent to someone else
+ */
+export function refuseMarkUnlessRecipient(grants, reader, post, id) {
+  refuseUnlessRecipient(messageShownTo(grants, reader, post, id), reader, id);
 }
 
 /**
@@ -261,12 +290,12 @@ function answeredBy(record, post) {
 }
 
 function decideRead({ record, grants, owner, id, now }) {
-  refuseUnlessRecipient(messageShownTo(grants, owner, record.addressed(id), id), owner, id);
+  refuseMarkUnlessRecipient(grants, owner, record.addressed(id), id);
   return { outcome: 'recorded', records: [newFact({ fact: 'read', about: id, by: owner, at: now })] };
 }
 
 function decideAcknowledgement({ record, grants, owner, id }) {
-  refuseUnlessRecipient(messageShownTo(grants, owner, record.addressed(id), id), owner, id);
+  refuseMarkUnlessRecipient(grants, owner, record.addressed(id), id);
   return { outcome: 'acknowledged', id };
 }
 

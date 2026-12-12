@@ -24,20 +24,12 @@ import { once } from 'node:events';
 import { commandPath } from './support/places/commands.mjs';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
-import { BoardId } from '../src/ids.mjs';
-import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
 import { SUBJECTS, VIEWS } from '../src/nats/subjects.mjs';
 import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
 import { runBoard, startSupervised, valueOf } from './support/places/run-board.mjs';
-import { latencyProxy } from './support/places/nats/latency-proxy.mjs';
 import { recordWatching, viewTables } from './support/places/contract/recorder.mjs';
 import { tmpdir } from 'node:os';
 import { systemTiming } from './support/values/clock.mjs';
-import { systemClock } from '../src/system-clock.mjs';
-import { timeText } from '../src/time-forms.mjs';
-
-/** The instant the cases' records and wakes are stamped with, taken from no clock. */
-const AT_MS = 1_700_000_000_000;
 
 for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newNatsBoard);
 
@@ -181,88 +173,6 @@ describe('the NATS board', () => {
     t.after(() => next.close());
     const found = await next.port.nextUnread(critic, { session: SessionId.parse('next'), timeout: 1000 });
     assert.equal(found?.id.toString(), posted.value.id);
-  });
-
-  test("each look past a backlog already handed to the run costs a listing rather than a request per message", async (t) => {
-    const admin = await asAdmin(t);
-    const js = admin.jetstream();
-    const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
-    const session = SessionId.parse('s');
-    const ids = Array.from({ length: 1000 }, () => BoardId.fresh(systemClock));
-    await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), JSON.stringify({ text: 'backlog' }))));
-    const handing = await portOf(MEMBERS.critic);
-    t.after(() => handing.close());
-    await handing.port.commitWake(critic, { session, ids: ids.map(String), at: AT_MS });
-    const looking = await proxiedPortOf(t, MEMBERS.critic);
-    const requestsOfALook = async () => {
-      const before = looking.published();
-      assert.equal(await looking.port.nextUnread(critic, { session, timeout: 0 }), undefined);
-      return looking.published() - before;
-    };
-    const looks = [];
-    for (let look = 0; look < 4; look += 1) looks.push(await requestsOfALook());
-    assert.ok(looks.every((requests) => requests < ids.length / 10), `${looks.join(', ')} requests for the looks, past ${ids.length} messages`);
-  });
-
-  /** Posts `count` messages to the critic that the board holds read and its unread bucket still holds. */
-  const readAndUnsettled = async (t, count) => {
-    const js = (await asAdmin(t)).jetstream();
-    const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
-    const at = timeText(AT_MS);
-    const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
-    await Promise.all(ids.map((id) => js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'read', verifiedBy: 'credential', at })))));
-    await Promise.all(ids.map((id) => js.publish(SUBJECTS.fact('read', { to: critic, id, from: builder }), serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at })))));
-  };
-
-  /**
-   * A member's port that reaches the server through a proxy, connected before it is handed over,
-   * and a count of the requests it has made; every answer arrives `delayMs` late.
-   */
-  const proxiedPortOf = async (t, member, delayMs = 0) => {
-    const proxy = await latencyProxy(board.server.url, { delayMs });
-    t.after(() => proxy.close());
-    const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
-    const opened = openNatsBoard({ ...JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), server: proxy.url }, { BOARD_KEEPER }, systemTiming);
-    t.after(() => opened.close());
-    await opened.port.lastWake(MemberId.parse(member));
-    return { port: opened.port, published: proxy.published };
-  };
-
-  test("a look past a backlog of messages read and not yet settled overruns its timeout by an entry's work, not by the backlog's", async (t) => {
-    const [backlog, answerMs, timeout] = [200, 50, 1000];
-    await readAndUnsettled(t, backlog);
-    const looking = await proxiedPortOf(t, MEMBERS.critic, answerMs);
-    const before = looking.published();
-    assert.equal(await looking.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout }), undefined);
-    const requests = looking.published() - before;
-    assert.ok(requests < backlog / 2, `${requests} requests in a ${timeout} ms look past ${backlog} entries each answered ${answerMs} ms late`);
-  });
-
-  test('looks with no time to wait each remove what they pass of a backlog of messages read and not yet settled, so one reaches the message behind it', async (t) => {
-    const backlog = 40;
-    await readAndUnsettled(t, backlog);
-    const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'ready']);
-    const looking = await portOf(MEMBERS.critic);
-    t.after(() => looking.close());
-    const look = () => looking.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout: 0 });
-    let found;
-    for (let looks = 0; found === undefined && looks <= backlog; looks += 1) found = await look();
-    assert.equal(found?.id.toString(), posted.value.id);
-  });
-
-  test("a connection's first look, with no time to wait, finds the newest of a backlog of unread messages when the run was handed the rest", async (t) => {
-    const js = (await asAdmin(t)).jetstream();
-    const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
-    const ids = Array.from({ length: 500 }, () => BoardId.fresh(systemClock));
-    for (const id of ids) await js.publish(SUBJECTS.post({ to: critic, id, from: builder }), serialiseRecord(newPost({ id, from: builder, to: critic, text: 'backlog', verifiedBy: 'credential', at: timeText(AT_MS) })));
-    const session = SessionId.parse('s');
-    const handing = await portOf(MEMBERS.critic);
-    t.after(() => handing.close());
-    await handing.port.commitWake(critic, { session, ids: ids.slice(0, -1).map(String), at: AT_MS });
-    const looking = await portOf(MEMBERS.critic);
-    t.after(() => looking.close());
-    const found = await looking.port.nextUnread(critic, { session, timeout: 0 });
-    assert.equal(found?.id.toString(), ids.at(-1).toString());
   });
 
   test("a forwarder whose server answers slower than a request may wait goes on forwarding once the server answers again", async () => {

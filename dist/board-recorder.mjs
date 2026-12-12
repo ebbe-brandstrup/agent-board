@@ -3595,12 +3595,18 @@ function messageShownTo(grants, reader, post3, id) {
 function isShownTo(grants, reader, post3) {
   return post3 !== void 0 && mayShow(grants, reader, post3);
 }
+function factsShownTo(grants, reader, record, id) {
+  return isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {};
+}
 function noMessage(id) {
   return new BoardRefusal("unknown-message", `the board holds no message ${id}`);
 }
 function refuseUnlessRecipient(post3, reader, id) {
   if (post3 === void 0) throw noMessage(id);
   if (!post3.to.equals(reader)) throw new BoardRefusal("not-granted", `${id} is not a message the board delivered to ${reader}`);
+}
+function refuseMarkUnlessRecipient(grants, reader, post3, id) {
+  refuseUnlessRecipient(messageShownTo(grants, reader, post3, id), reader, id);
 }
 function isDecided(record, { owner, name }) {
   if (record.refusal(owner, name) !== void 0) return true;
@@ -3650,11 +3656,11 @@ function answeredBy(record, post3) {
   return [newFact({ fact: "answered", about: post3.replyTo, by: post3.from, at: post3.at })];
 }
 function decideRead({ record, grants, owner, id, now }) {
-  refuseUnlessRecipient(messageShownTo(grants, owner, record.addressed(id), id), owner, id);
+  refuseMarkUnlessRecipient(grants, owner, record.addressed(id), id);
   return { outcome: "recorded", records: [newFact({ fact: "read", about: id, by: owner, at: now })] };
 }
 function decideAcknowledgement({ record, grants, owner, id }) {
-  refuseUnlessRecipient(messageShownTo(grants, owner, record.addressed(id), id), owner, id);
+  refuseMarkUnlessRecipient(grants, owner, record.addressed(id), id);
   return { outcome: "acknowledged", id };
 }
 function requestOrUndefined(name) {
@@ -4563,13 +4569,21 @@ function notAPosition(text2) {
   return new BoardRefusal("bad-position", `${JSON.stringify(text2)} is not a position this board's records gave`);
 }
 
+// src/listing.mjs
+function refuseUnlessMayListPosts(reader, from, mayRead2) {
+  if (!mayRead2) throw new BoardRefusal("not-granted", `${reader} may not read the posts of ${from}`);
+}
+function refuseRecordsToAPoster(reader, mayPost3) {
+  if (mayPost3) throw new BoardRefusal("not-granted", `${reader} may post, and the board gives its records only to a member that posts nothing`);
+}
+
 // src/local/history.mjs
 var RECORDS_PER_SOURCE = 500;
 async function readRecords(folder, reader, after, timingAndStarter) {
   const position = Position.parse(after);
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, reader);
-  refuseWhereGrantedToPost(grants, reader);
+  refuseRecordsToAPoster(reader, mayPostAny(grants, reader));
   const sources = sourcesOf(grants, reader);
   const read = await answerFromRecord(folder, (record) => sources.map((source) => [source.key, record.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]), timingAndStarter);
   const moved = new Map(read.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
@@ -4577,9 +4591,6 @@ async function readRecords(folder, reader, after, timingAndStarter) {
     records: read.flatMap(([, rows]) => rows.map(({ record }) => record)),
     position: position.movedTo(moved).toString()
   };
-}
-function refuseWhereGrantedToPost(grants, reader) {
-  if (mayPostAny(grants, reader)) throw new BoardRefusal("not-granted", `${reader} may post, and the board gives its records only to a member that posts nothing`);
 }
 async function grantedToPost(folder, member) {
   return mayPostAny(await readGrants(folder.grants), member);
@@ -4647,7 +4658,7 @@ async function markRead(folder, id, reader, { timing, starter }) {
   const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
   const grants = await readGrants(folder.grants);
   const addressed = await pollRecord(folder, (record) => ({ post: record.addressed(id) }));
-  if (addressed !== void 0) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
+  if (addressed !== void 0) refuseMarkUnlessRecipient(grants, reader, addressed.post, id);
   refuseUnlessDefined(grants, reader);
   const held = () => pollRecord(folder, (record) => settledView(record, reader, asked));
   return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
@@ -4755,7 +4766,7 @@ async function changeWakeRecord(folder, member, change, timing) {
 }
 async function facts2(folder, reader, id, timingAndStarter) {
   const grants = await readGrants(folder.grants);
-  return answerFromRecord(folder, (record) => isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {}, timingAndStarter);
+  return answerFromRecord(folder, (record) => factsShownTo(grants, reader, record, id), timingAndStarter);
 }
 async function show(folder, reader, id, timingAndStarter) {
   const post3 = await answerFromRecord(folder, (record) => record.post(id), timingAndStarter);
@@ -4802,7 +4813,7 @@ async function stateFolderRefusal(folder, member) {
 }
 async function posts(folder, reader, from, timingAndStarter) {
   await tidyOutbox(folder, await ownFoldersOf(folder, reader), timingAndStarter.timing);
-  if (!mayRead(await readGrants(folder.grants), reader, from)) throw new BoardRefusal("not-granted", `${reader} may not read the posts of ${from}`);
+  refuseUnlessMayListPosts(reader, from, mayRead(await readGrants(folder.grants), reader, from));
   return answerFromRecord(folder, (record) => record.postsFrom(from), timingAndStarter);
 }
 
@@ -16609,7 +16620,7 @@ async function requestsOf2(client, owner) {
 var RECORDS_PER_SOURCE2 = 500;
 async function readRecords2(client, after) {
   const position = Position.parse(after);
-  if (grantedToPost2(client)) throw new BoardRefusal("not-granted", `${client.member} may post, and the board gives its records only to a member that posts nothing`);
+  refuseRecordsToAPoster(client.member, grantedToPost2(client));
   const sources = [...postFilters(client.permissions), ...factFilters(client.permissions)];
   const read = [];
   for (const filter of sources) read.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE2 })]);
@@ -16621,6 +16632,41 @@ async function readRecords2(client, after) {
 }
 function grantedToPost2(client) {
   return readableFilters(client.permissions, client.member).length > 0;
+}
+
+// src/nats/unread-walk.mjs
+var ASKS2 = Object.freeze({ timeLeft: "time-left", read: "read", settle: "settle", post: "post" });
+function* lookWalk(entries, passing) {
+  let worked = false;
+  for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
+    const address = addressOrUndefined(key);
+    if (address !== void 0 && passing.has(address.id.toString())) continue;
+    if (worked && !(yield { ask: ASKS2.timeLeft })) return void 0;
+    worked = true;
+    if (address === void 0 || (yield { ask: ASKS2.read, address })) {
+      yield { ask: ASKS2.settle, key };
+      continue;
+    }
+    const found = yield { ask: ASKS2.post, address };
+    if (found !== void 0) return found;
+  }
+  return void 0;
+}
+async function walkAnswered(walk, answers) {
+  let step = walk.next();
+  while (!step.done) {
+    if (!Object.hasOwn(answers, step.value.ask)) throw new Error(`a look's walk asked for ${step.value.ask}, which nothing answers`);
+    step = walk.next(await answers[step.value.ask](step.value));
+  }
+  return step.value;
+}
+function addressOrUndefined(key) {
+  try {
+    return SUBJECTS.parseAddress(key);
+  } catch (error) {
+    if (error instanceof BoardRefusal) return void 0;
+    throw error;
+  }
 }
 
 // src/nats/unread.mjs
@@ -16664,26 +16710,19 @@ function unreadOf(client, member, wakes, clock) {
       waiting.abort();
     }
   }
-  async function firstNotIn(passing, entries, deadline2) {
-    let worked = false;
-    for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
-      const address = addressOrUndefined(key);
-      if (address !== void 0 && passing.has(address.id.toString())) continue;
-      if (worked && clock.now() >= deadline2) return void 0;
-      worked = true;
-      const found = await unreadMessageOrRemove(key, address, entries);
-      if (found !== void 0) return found;
-    }
-    return void 0;
-  }
-  async function unreadMessageOrRemove(key, address, entries) {
-    if (address === void 0 || await client.get(STREAM, SUBJECTS.fact("read", address)) !== null) {
-      await client.removeKey(BUCKETS.unread, key);
-      entries.delete(key);
-      return void 0;
-    }
-    const stored2 = await client.get(STREAM, SUBJECTS.post(address));
-    return stored2 === null ? void 0 : handedMessage(parseRecord(stored2.string()));
+  function firstNotIn(passing, entries, deadline2) {
+    return walkAnswered(lookWalk(entries, passing), {
+      [ASKS2.timeLeft]: () => clock.now() < deadline2,
+      [ASKS2.read]: async ({ address }) => await client.get(STREAM, SUBJECTS.fact("read", address)) !== null,
+      [ASKS2.settle]: async ({ key }) => {
+        await client.removeKey(BUCKETS.unread, key);
+        entries.delete(key);
+      },
+      [ASKS2.post]: async ({ address }) => {
+        const stored2 = await client.get(STREAM, SUBJECTS.post(address));
+        return stored2 === null ? void 0 : handedMessage(parseRecord(stored2.string()));
+      }
+    });
   }
   async function count(session) {
     const known = await handedToRun(session);
@@ -16708,14 +16747,6 @@ function unreadOf(client, member, wakes, clock) {
     const prefix = `$KV.${BUCKETS.unread}.`;
     const listed = await client.list(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true });
     return listed.filter(isLive3).map(({ subject }) => addressOrUndefined(subject.slice(prefix.length))).filter((address) => address !== void 0);
-  }
-  function addressOrUndefined(key) {
-    try {
-      return SUBJECTS.parseAddress(key);
-    } catch (error) {
-      if (error instanceof BoardRefusal) return void 0;
-      throw error;
-    }
   }
   return { next, count, readAmong };
 }
@@ -16923,7 +16954,7 @@ async function show2(client, reader, id) {
 async function posts2(client, reader, from) {
   requireCaller(client, reader);
   const filters = readableFilters(client.permissions, requireMemberId(from));
-  if (filters.length === 0) throw new BoardRefusal("not-granted", `${reader} may not read the posts of ${from}`);
+  refuseUnlessMayListPosts(reader, from, filters.length > 0);
   const stored2 = (await Promise.all(filters.map((filter) => client.list(STREAM, filter)))).flat().sort((a, b) => a.seq - b.seq);
   return stored2.map((one) => parseRecord(one.string()));
 }

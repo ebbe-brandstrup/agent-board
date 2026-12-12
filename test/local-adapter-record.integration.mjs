@@ -17,7 +17,7 @@ import { newFact, newPost } from '../src/records.mjs';
 import { ASKS, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { fakeBoardEntryIn, withoutBoardEntry } from './support/places/local/fake-board-entry.mjs';
-import { boundedClock, systemTiming, virtualClock } from './support/values/clock.mjs';
+import { boundedClock, systemTiming } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime, timeText } from '../src/time-forms.mjs';

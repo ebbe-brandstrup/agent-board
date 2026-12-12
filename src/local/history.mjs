@@ -1,7 +1,7 @@
 import { mayPostAny, mayRead, refuseUnlessDefined } from '../grants.mjs';
 import { MemberId } from '../member-id.mjs';
 import { Position } from '../position.mjs';
-import { BoardRefusal } from '../refusal.mjs';
+import { refuseRecordsToAPoster } from '../listing.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { answerFromRecord } from './record-reads.mjs';
 
@@ -30,7 +30,7 @@ export async function readRecords(folder, reader, after, timingAndStarter) {
   const position = Position.parse(after);
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, reader);
-  refuseWhereGrantedToPost(grants, reader);
+  refuseRecordsToAPoster(reader, mayPostAny(grants, reader));
   const sources = sourcesOf(grants, reader);
   const read = await answerFromRecord(folder, (record) => sources.map((source) => [source.key, record.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]), timingAndStarter);
   const moved = new Map(read.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
@@ -38,10 +38,6 @@ export async function readRecords(folder, reader, after, timingAndStarter) {
     records: read.flatMap(([, rows]) => rows.map(({ record }) => record)),
     position: position.movedTo(moved).toString(),
   };
-}
-
-function refuseWhereGrantedToPost(grants, reader) {
-  if (mayPostAny(grants, reader)) throw new BoardRefusal('not-granted', `${reader} may post, and the board gives its records only to a member that posts nothing`);
 }
 
 /** @returns {Promise<boolean>} whether the grants let `member` post to any member */
