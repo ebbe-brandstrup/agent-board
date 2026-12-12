@@ -8,8 +8,9 @@ and each major flow by one end-to-end case run from `dist/`, with `TESTING.md` s
 measured time.
 
 **Architecture:** three layers marked by file suffix (`*.test.mjs` unit, `*.integration.mjs` door, `*.flow.mjs` flow);
-a lint boundary keeps the unit tier pure; one board port contract holds the memory, local and NATS boards to the same
-cases; the flows replace the dist re-run.
+a lint boundary keeps the unit tier pure; every rule is a pure core tested with values, with no stand-in board; one
+port suite runs on the local and the NATS board, each harness has door cases per event and scenario, and the flows,
+per board type, replace the dist re-run.
 
 **Tech stack:** Node 24 ESM, `node --test`, eslint, `nats-server`. No new dependency.
 
@@ -25,9 +26,9 @@ cases; the flows replace the dist re-run.
   instruction, naming that file, to any subagent that writes or reviews tests. From T1 on, that file states this
   design's strategy.
 - **Gates:** the quick gate on each task; the door and flow files a task touches, one at a time; the full gate once,
-  in T7.
-- **Order:** T0, then T1, then T2. T3 and T4 are independent of each other after T2. T5 needs T3 and T4. T6 needs T5.
-  T7 and T8 last.
+  in T8.
+- **Order:** T0, then T1, then T2. T3, T4 and T5 follow T2; T5's suite cases for wake commits come after T4. T6 needs
+  T3–T5. T7 needs T6. T8 and T9 last.
 - **Moving a case is not deleting it.** A case leaves an integration file only in the commit where the test that now
   proves its claim exists and has been seen failing for that claim; the commit message names both.
 
@@ -48,14 +49,15 @@ cases; the flows replace the dist re-run.
 
 1. **A unit file that reaches a process through a fixture**, not an import of its own: the lint boundary refuses it,
    because a values fixture may import nothing a places fixture may. Owned by T2.
-2. **The memory board accepting what a real board refuses**, such as a read of a message the member was not granted:
-   the port contract's refusal cases run on it too, so it cannot drift. Owned by T4.
+2. **A receiver decision handed an observation the real boards never produce**, such as a lost wake commit with no
+   newer wake: the decision's tests take their observations from what the port suite shows each board returning, and
+   the wake flow runs the real loop on each board. Owned by T4 and T5.
 3. **A flow passing from `bin/` while the vendored build is broken**: the full gate runs the flows from `dist/` only,
-   so a broken vendored command fails the gate. Owned by T5.
+   so a broken vendored command fails the gate. Owned by T6.
 4. **A NATS case leaking into another's account** once cases share one server per file: each case's subjects and
-   buckets are its account's, and a case reading another's sees nothing. Owned by T4.
+   buckets are its account's, and a case reading another's sees nothing. Owned by T5.
 5. **A receiver flow under heavy load**: no flow asserts a time, so a slow machine makes it slower, never red, up to
-   the watchdog. Owned by T5, measured in T7.
+   the watchdog. Owned by T6, measured in T8.
 
 ## Acceptance criteria
 
@@ -68,7 +70,8 @@ Each is run from the worktree's root. The baseline is at `cb85394` unless it say
 | S3 | A unit file cannot start a process, write a file or open a socket | a scratch `test/purity-probe.test.mjs` importing `node:child_process`, then one importing a places fixture; `npx eslint test/purity-probe.test.mjs` | exit 1 naming the rule, for each; file removed after | exit 0 (to be observed in T2) |
 | S4 | The unit tier is pure | `node --run quick-gate` | exit 0 with S3's rule on | — (the impure files listed in the map fail it) |
 | S5 | Every criterion id survives | ``grep -rhoE "(test\|describe)\(['\"`][A-Z]+[0-9]+[a-z]?\b" test \| sed -E "s/.*\(['\"`]//" \| sort -u`` at the base and at the end | the end's set contains the base's | `A1 A10 A11 A13 A14 A15 A17 A2 A3 A4 A5 A6 A7 A9` at `cb85394`; re-recorded in T0 |
-| S6 | Every board implementation passes the port contract | `node --test test/board-port.test.mjs` (memory), `node --test test/board-port-local.integration.mjs test/board-port-nats.integration.mjs` | exit 0, each running the same case titles | no such suite |
+| S6 | Each real board passes the one port suite | `node --test test/board-port-local.integration.mjs test/board-port-nats.integration.mjs` | exit 0, each running the same case titles | no such suite |
+| S12 | No stand-in board remains | `ls test/receiver/memory-board.mjs`; `grep -rln "memory-board" test` | no such file; no match | the file and three unit files importing it |
 | S7 | The flows run from `dist/` and fail on a broken vendored command | break the vendored `board` in `dist/` to exit 3, then `BOARD_COMMANDS_FROM=dist node --test "test/**/*.flow.mjs"` | exit non-zero, a flow naming the command; restored, exit 0 | no flows |
 | S8 | No re-run of suites from `dist/` and no receiver suite on NATS | read `package.json`'s `full-gate` | it runs `test/**/*.flow.mjs` from `dist/` and no `*.integration.mjs` from `dist/`; `test/nats-receiver.integration.mjs` is gone | both present |
 | S9 | No case judges a duration | `grep -rnE "\.at - |Date\.now\(\) - |performance\.now" test` | no match in a case | A15's `calls[1].at - calls[0].at` |
@@ -112,7 +115,7 @@ they build); every impure `*.test.mjs` file the map lists.
   to `values/`.
 - Each impure unit file is split as the map's unit table says: its rule, where it has one, becomes a unit test of a
   core (the map names `forwarder-record`'s liveness rule, `board-folder`'s path layout, the outbox's bound and order
-  over names, `recorder/recording.mjs` over an in-memory view, `os-users`' cache, the OTLP endpoint config, the
+  over names, the recorder's decisions in `recorder/recording.mjs` with values rather than over an in-memory view, `os-users`' cache, the OTLP endpoint config, the
   watchdog's refusal of a case's own timeout); the rest becomes a door file named for its door.
 - `receive-door.test.mjs` stops patching `process.stdout.write`: `finish` in `src/process-io.mjs` takes the writer.
 - [ ] Observe S3's baseline (exit 0), add the rule, observe S3 red-to-refusal (exit 1).
@@ -143,34 +146,56 @@ files whose LOGIC rows the map lists.
 - [ ] Run S9.
 - [ ] Commit per core.
 
-### T4: One board port contract over three boards, and a NATS server per file
+### T4: The receiver's decisions are pure, and its in-memory board retires
 
-**Files:** `test/support/values/memory-board.mjs` (grown from `test/receiver/memory-board.mjs`);
-`test/support/places/board-port-contract.mjs` (grown from `test/contract/wake-records.mjs`);
-`test/board-port.test.mjs`, `test/board-port-local.integration.mjs`, `test/board-port-nats.integration.mjs`;
-`test/nats/server.mjs` (a server per file, an account per case).
+**Files:** `src/receiver/receiver.mjs` (the loop); new pure modules beside it for its decisions;
+`test/receiver.test.mjs`, `test/receiver-wakes.test.mjs`, `test/receiver-presence.test.mjs`;
+`test/receiver/memory-board.mjs` (removed).
 
-- **Interfaces.** `boardPortContract(openBoard: () => Promise<{ portAs(member): Port, grant(table), close() }>)`
+- The decisions the design's §3.5 names leave the loop as pure functions of what the loop observed: which unread
+  messages a wake gathers within the row's bound and how many wait after it; whether the interval allows a wake now;
+  what a refused wake commit means (a newer receiver, or a wake committed elsewhere to read again); when presence is
+  renewed or withdrawn. Each takes values (the observations, the clock's reading, the row) and returns the next step.
+- The loop keeps its signature, `receive({ port, member, harness, session, newRun, timeout, interval, presence,
+  receiver, effects })`, and its outputs; it calls the decisions and the port, and decides nothing itself.
+- Each case of the three receiver unit files that runs over the memory board is rewritten as a case of the decision
+  that owns its claim, with the observations as values, criterion ids kept in titles; the races it scripted become
+  observations handed in.
+- [ ] Per decision: its test red, extract, the loop calls it, the receiver's door and the wake cases green.
+- [ ] Remove `test/receiver/memory-board.mjs` once nothing imports it (S12).
+- [ ] Commit per decision, then the removal.
+
+### T5: One port suite on the two real boards, and a NATS server per file
+
+**Files:** `test/support/places/board-port-suite.mjs` (grown from `test/contract/wake-records.mjs`);
+`test/board-port-local.integration.mjs`, `test/board-port-nats.integration.mjs`; `test/nats/server.mjs` (a server per
+file, an account per case).
+
+- **Interfaces.** `boardPortSuite(openBoard: () => Promise<{ portAs(member): Port, grant(table), close() }>)`
   registers the cases; each board file calls it with its factory. `Port` is `asPort`'s shape, `PORT_OPERATIONS`.
-- The contract's scope is the design's §3.5: storage and order over every port operation, and one case per kind of
-  refusal, not per rule. The memory board decides through `grants` and `forwarder/decisions`, as the local adapter
-  does, and holds no rule.
+- Its scope is the design's §3.5: storage and order over every port operation, the observations T4's decisions take
+  (a refused wake commit, a newer armed receiver), and one case per kind of refusal, not per rule.
 - Port cases from local-only and NATS-only files (take/ack order, `nextUnread` woken by a post, records only for a
   non-poster, the armed-receiver race, presence withdrawal) move in. A14's `verifiedBy` and A5's armed race stay as
   NATS door cases.
-- The receiver's unit tests run over the grown memory board.
-- [ ] Contract cases red on memory (not yet grown), then green; then green on local and NATS (S6).
+- [ ] Suite cases written, red on each board where the claim is new, green (S6).
 - [ ] Server per file: `nats-doors` and `nats-submission` move onto it; review-focus 4's isolation case written.
-- [ ] Commit: contract, then each board's file, then the server fixture.
+- [ ] Commit: the suite, then each board's file, then the server fixture.
 
-### T5: The flows, run from `dist/`, and the doors that remain
+### T6: The flows, run from `dist/`, the harness doors, and the doors that remain
 
-**Files:** `test/flows/*.flow.mjs` (one per flow in the design's §3.4 table); `package.json`'s `full-gate`; the
-remaining `*.integration.mjs` files, renamed for their door; the files emptied by T3 and T4 removed.
+**Files:** `test/flows/*.flow.mjs` (one per flow in the design's §3.4 table); `test/harness-<harness>.integration.mjs`
+(one per harness: claude, pi, codex, agy); `package.json`'s `full-gate`; the remaining `*.integration.mjs` files,
+renamed for their door; the files emptied by T3–T5 removed.
 
 - Each flow is one sunshine path through the commands, on each board where the design's §4 says so, asserting the
-  outcome only. The wake flow runs one wake per harness row (claude, pi, codex, agy) on the local board, with a
-  receiver killed mid-hand-over and a session that dies. A NATS flow file uses one server, a case per account.
+  outcome only, on each board type (local and NATS) unless the flow belongs to one, such as crash recovery (local) or
+  a server outage (NATS). The wake flow is one wake on each board. A NATS flow file uses one server, a case per
+  account.
+- Each harness's door file has one case per event and scenario the harness offers (a wake while idle, a wake while
+  busy, the read its prompt-side events mark, a receiver killed mid-hand-over, a session that dies; agy's Stop that
+  sends the agent back), against its stand-in session on the local board. The receiver suites' per-harness cases move
+  here; their rules are T4's.
 - `full-gate`: quick gate, `check:docs`, `check:dist`, `node --test "test/**/*.integration.mjs"`, then
   `BOARD_COMMANDS_FROM=dist node --test "test/**/*.flow.mjs"`.
 - Duplicates the map names are removed. Each remaining integration file is named for the one door it tests.
@@ -179,7 +204,7 @@ remaining `*.integration.mjs` files, renamed for their door; the files emptied b
 - [ ] S7, S8.
 - [ ] Commit per flow, then the gate change, then the removals.
 
-### T6: The fixtures' cost
+### T7: The fixtures' cost
 
 **Files:** `test/run-board.mjs`, `test/supervisor.mjs`, `test/watchdog.mjs`, the bulk-fixture builders.
 
@@ -190,7 +215,7 @@ remaining `*.integration.mjs` files, renamed for their door; the files emptied b
 - [ ] Time each door and flow file alone before and after, with load; record in the journal.
 - [ ] Commit.
 
-### T7: Measure, break pass, and the record of the time
+### T8: Measure, break pass, and the record of the time
 
 - [ ] Commit. Run the full gate once (S2); record its time, revision and load in `TESTING.md` (S11). A time over the
   90 s aim is reported to the owner with the largest measured remaining cost.
@@ -199,7 +224,7 @@ remaining `*.integration.mjs` files, renamed for their door; the files emptied b
   assertion that failed recorded in the journal.
 - [ ] Commit.
 
-### T8: The record
+### T9: The record
 
 - [ ] Follow the record half of shipping: bring the branch level with `main`, move this design, plan and map to
   `specs/done/`, write the `EFFORTS.md` entry for `test-strategy` in the shape its header describes, linking the

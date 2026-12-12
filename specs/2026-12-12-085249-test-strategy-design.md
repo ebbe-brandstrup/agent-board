@@ -21,8 +21,8 @@ open sockets.
 
 | Layer | Proves | Boundary | Runs in |
 | --- | --- | --- | --- |
-| Unit | every rule: value in, value out; and the cores over the in-memory board | none: no process, file, socket or real time | quick gate |
-| Door | each door's translation and wiring: a command's exits and JSON, a file adapter's files, the NATS adapter's subjects and permissions, a hook's output; and the board port contract on each real adapter | its own real boundary, one door at a time | full gate |
+| Unit | every rule: value in, value out, each core on its own | none: no process, file, socket or real time | quick gate |
+| Door | each door's translation and wiring: a command's exits and JSON; each real board through its port (local, NATS), one suite of cases run on each; each harness's events and scenarios through its hooks, against stand-in sessions | its own real boundary, one door at a time | full gate |
 | Flow | the sunshine path of each major flow, end to end, and the handling important enough to need one | the shipped commands, from `dist/`, against real boards and stand-in harnesses | full gate |
 
 A fourth layer, real harness sessions, belongs to never-silent and runs at a ship, outside the full gate (§3.3).
@@ -37,21 +37,27 @@ lint rule holds on any platform since it reads imports only.
 
 ## 2. Approaches
 
-1. **Three layers keyed on the board port (chosen).** The rules move down to unit tests of cores; the in-memory board
-   the receiver tests already use becomes a full implementation of the board port, held to the same port contract as
-   the local and NATS adapters, so a core can be tested over it in process and the fake cannot drift; commands are
-   tested as doors on one board; a small flows suite is the only place commands meet end to end, and it is what runs
-   against `dist/`.
-2. **Keep the contract-suite shape, trimmed.** Delete the duplicate and rule cases from the command-driven contract
+1. **Pure cores, then real boundaries only (chosen).** Every rule moves into a pure core and is unit-tested with values,
+   one core at a time. Nothing stands in for a board: each real board (local, NATS) is tested through its port by one
+   suite run on each, each harness by its events and scenarios against stand-in sessions, and each major flow end to
+   end per board type. A small flows suite is the only place commands meet end to end, and it is what runs against
+   `dist/`.
+2. **Pure cores over an in-memory board.** Grow the small in-memory board the receiver's tests use into a whole
+   implementation of the port, held to the same port suite as the real boards, and test the cores over it. Rejected by
+   the owner: it is a second board to build and keep in step with the real ones for as long as the port changes, and a
+   core that needs a board to be tested has a rule still mixed with its effects. Taking the rules out of the effects
+   removes the need for it.
+3. **Keep the contract-suite shape, trimmed.** Delete the duplicate and rule cases from the command-driven contract
    suites, run the receiver suites on one board, share a server per file, replace the dist re-run with a smoke run.
    Less churn and a real saving, but rules stay proven through processes, so each new rule still costs a board and a
    process per case, and the load-sensitivity stays where the real waits are.
-3. **Speed only.** Cap concurrency, share fixtures, raise the watchdog. Leaves every claim at the wrong tier and the
+4. **Speed only.** Cap concurrency, share fixtures, raise the watchdog. Leaves every claim at the wrong tier and the
    gate growing with every rule. Rejected.
 
-Approach 1 wins because it makes the expensive tier's size a function of the number of flows and doors, not of the
-number of rules, and because a fake held to the real adapters' contract removes the reason the rules were proven
-through real boards in the first place.
+Approach 1 wins because it makes the expensive tier's size a function of the number of boards, harnesses and flows,
+not of the number of rules, and it maintains no stand-in board. Its cost is in production code: where a rule is decided
+inside a loop of board calls, as in the receiver, the decisions are taken out into pure functions and the loop is left
+calling them.
 
 ## 3. The strategy, as `TESTING.md` states it
 
@@ -63,8 +69,9 @@ alone, so it links nothing outside the repository. It loads whenever a test file
 - **A rule is proven once, at the lowest layer that can decide it.** A rule decides from values, so it is a pure core
   and its unit tests hand it values. A door is tested for its translation, never for a second copy of the rules. A flow
   is tested for its outcome, never for a rule's cases.
-- **A fake is a real implementation of a port and passes the port's contract**, the same cases the real adapters pass.
-  A fake that is not held to the contract is not used.
+- **No stand-in for a board.** A core is tested with values, never over a fake board. Where a core seems to need a
+  board to be tested, its rule is still mixed with its effects, and the fix is to take the rule out. A stand-in is used
+  only for what the project does not own: a harness session, a NATS connection's wire.
 - **A case asserts outcomes, never durations.** Any rule about time (intervals, leases, bounds, pacing) is decided by a
   core on the clock it is given and proven with a virtual clock. A door or flow configures short intervals only so its
   outcome arrives soon, waits for the event, and never reads the machine's clock to judge it. One watchdog bounds every
@@ -84,8 +91,9 @@ A test's kind is its file's suffix, and nothing else.
   lint rule: a unit file, and every fixture a unit file may import, cannot import `node:child_process`, `node:net`,
   `node:http`, the writing calls of `node:fs`, or a fixture that builds a place. Fixtures are split by what they build:
   values (unit-safe) and places (door and flow only), so the rule is an import boundary, not a list of files.
-- **`*.integration.mjs`, door.** One door across its real boundary, named for the door. The board port contract runs
-  here, in process, on the local and NATS adapters; its memory run is a unit test.
+- **`*.integration.mjs`, door.** One door across its real boundary, named for the door: a command; a real board
+  through its port, the one port suite run on the local and the NATS board; a harness's hooks, one case per event and
+  scenario the harness offers, against its stand-in session.
 - **`*.flow.mjs`, flow.** One major flow end to end through the commands. Flows run the commands from `dist/` in the
   full gate, and from `bin/` while iterating, so the dist re-run disappears rather than being shrunk.
 - **Real harness sessions** are never-silent's, outside the gates above (§3.3).
@@ -120,7 +128,8 @@ A rule, plus one short table of flows.
 
 - A change to a core under `src/` runs its unit tests (the quick gate).
 - A change to a door runs that door's `*.integration.mjs` file, named for it.
-- A change to an adapter (`src/local/`, `src/nats/`) runs the port contract on that adapter and the adapter's door file.
+- A change to an adapter (`src/local/`, `src/nats/`) runs the port suite on that board and the adapter's door file.
+- A change to a harness row, a hook or a plugin runs that harness's door cases.
 - A change that alters what a flow observes runs that flow, from the table: post and listen, forwarder down and up,
   forwarder failover, crash recovery (local), server outage (NATS), grants change, a wake per harness, the recorder,
   NATS onboarding.
@@ -131,16 +140,20 @@ A rule, plus one short table of flows.
 The catalogue lists each fixture with what it builds and what it costs (the map's fixture table is the starting
 point). The changes the strategy makes to them:
 
-- **The board port contract** grows from `wake-records.mjs` into the one suite every board implementation passes: the
-  memory board, the local adapter and the NATS adapter. It covers what the port promises about storage and order over
+- **The board port suite** grows from `wake-records.mjs` into the one suite each real board passes: the local adapter
+  and the NATS adapter. It covers what the port promises about storage and order over
   the operations `PORT_OPERATIONS` lists: what a post leaves, what `take`, `nextUnread`, `markRead` and `commitWake`
   see and commit, presence, the armed receiver, facts and records. It does not re-prove grants or visibility: those
-  rules are the pure cores' (`grants`, `forwarder/decisions`), proven once in their unit tests. The contract carries
+  rules are the pure cores' (`grants`, `forwarder/decisions`), proven once in their unit tests. The suite carries
   one case per kind of refusal a port reports, to show the adapter wires the core in (on the local board by calling
-  it, on NATS through server permissions), never a case per rule. The memory board is built the way the local adapter
-  is: an in-memory record behind the port, deciding through the same pure cores, so it holds no rule of its own.
-  Cases scattered across local-only and NATS-only files that are about the port move into it. *(Builder check, settled
-  here: the contract's scope, and that the memory board composes the cores rather than copying them.)*
+  it, on NATS through server permissions), never a case per rule. Cases scattered across local-only and NATS-only files that are about the port
+  move into it.
+- **The receiver's in-memory board retires.** The receiver is a loop of board calls that decides as it goes; its
+  decisions (which unread messages a wake gathers within the row's bound, whether the interval allows a wake, what a
+  lost wake commit means, when presence is renewed or withdrawn) become pure functions of what the loop observed, and
+  their tests hand them those observations. The loop that is left only calls them, and is proven by the port suite,
+  the harness door cases and the wake flow on each board. The races the fake scripts today (a newer receiver, a wake
+  committed elsewhere) become values the decisions are handed; that the real boards produce them is the port suite's.
 - **One `nats-server` per file**, doors and flows alike, each case in an account of its own, as
   `nats-server-permissions` already does.
 - **One Node start per command run.** The supervisor's extra Node process per command is the largest per-case cost;
@@ -168,25 +181,25 @@ every door and flow file short, not from deleting the dist re-run alone.
 | Today | Measured | Goes to |
 | --- | --- | --- |
 | dist re-run of `local`, `local-receiver`, `nats`, `nats-receiver` | 159 s in the gate (372 s run alone) | removed; the flows run from `dist/` instead |
-| `nats-receiver` (A4, A5, A6, A14, A15, A17 on NATS) | 121 s at load 42 | removed: the claims are receiver-core rules; the port differences move to the port contract; A14's `verifiedBy` and A5's armed race stay as NATS door cases |
+| `nats-receiver` (A4, A5, A6, A14, A15, A17 on NATS) | 121 s at load 42 | removed: the claims are receiver-core rules; the port differences move to the port suite; A14's `verifiedBy` and A5's armed race stay as NATS door cases |
 | `local-receiver` (the same suites on local) | 211 s at load 48 | rules to unit tests of `src/receiver/*`, `frame`, `harness-rows`, `agy/stop`, most already covered; one wake per harness row stays as the wake flow; A15's duration case becomes a virtual-clock unit case |
-| `local`, `nats` (A1, A2, A3, A7, A9, A13, too-large, show, forwarders, grants-faults, A10, A11) | 161 s, 155 s | rules (grants, refusals, threads, ids, visibility) to unit tests; adapter claims to the port contract; post-and-listen, forwarder down and up, failover, grants change and the recorder stay as flows on each board |
+| `local`, `nats` (A1, A2, A3, A7, A9, A13, too-large, show, forwarders, grants-faults, A10, A11) | 161 s, 155 s | rules (grants, refusals, threads, ids, visibility) to unit tests; adapter claims to the port suite; post-and-listen, forwarder down and up, failover, grants change and the recorder stay as flows on each board |
 | `local-identity` | 91 s | ownership and id-reuse rules to unit tests; file modes, owners and links stay as the local adapter's door |
 | `local-record`, `local-outbox`, `local-backlog`, `local-members-input`, `local-unreadable` | 37, 22, 6, 8, 7 s | crash recovery stays a flow; the forwarder pass plan (bounded work, oldest first, skipping a broken member) becomes a core with a counted fake; file handling stays as local door cases |
-| `local-wake`, `local-wake-rewrite`, `local-unread`, `nats-wakes` | 33, 16, 16, 18 s | the 16 wake-matrix cases are frame and receiver rules already unit-tested; the port cases join the port contract |
+| `local-wake`, `local-wake-rewrite`, `local-unread`, `nats-wakes` | 33, 16, 16, 18 s | the 16 wake-matrix cases are frame and receiver rules already unit-tested; the port cases join the port suite |
 | `local-waiting-receivers` (one case, 30,000 records under contention) | 8 s | stays as a local adapter door case: the query's cost under SQLite contention is the adapter's, and only a real record shows it; its records are built once per run and copied |
 | the `nats` cost cases (the 1,000-publish listing count, the overrun bound, the catch-up) | inside `nats`' 155 s | to unit tests that count requests against the stub connection, where the rule is the NATS modules' (`unread`, `history`) |
 | `forwarder-acknowledgements`, `nats-submission`, `nats-doors`, `nats-member-operations`, `nats-server-permissions` | 16, 6, 17, 2, 0.7 s | stay as doors, with `nats-doors` and `nats-submission` on a server per file |
 | impure `*.test.mjs` files (process, file or socket) | 0.1–5.5 s each | to door files named for their door; the rule inside each, where there is one, to a unit test of a core (the map names them) |
 
-**Missing cores** the map found, each a pure function the rules move into: who may list whose posts (today in both
+**Missing cores** the map found, each a pure function the rules move into: the receiver's decisions (§3.5); who may list whose posts (today in both
 adapters' history readers); which facts a reader may see (inline in the local adapter); the forwarder's pass plan; the
 NATS unread rule (which entries a look settles); outbox tidying; the recorder's default view path.
 
 **Duplicates** removed outright: forwarder failover, queued-then-delivered, the server-gone `no-board` translation and
 the narrower-credential `not-granted` case each appear in more than one file.
 
-**Fixtures shared**: the board port contract over three boards; the NATS server per file; the stand-in harnesses,
+**Fixtures shared**: the board port suite over the two real boards; the NATS server per file; the stand-in harnesses,
 unchanged; the place fixtures behind the new lint boundary.
 
 ## 5. Constraints and non-goals
