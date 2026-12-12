@@ -6,7 +6,7 @@ const POLL_MS = 20;
 /** How long a submission waits before it tries to reach the board again after a failure. */
 const REACH_RETRY_MS = 500;
 
-/** Why a request waits queued: no forwarder's record is live to decide it. */
+/** Why a request waits queued: the board has no forwarder to decide it. */
 export const NO_FORWARDER = 'no-forwarder';
 /** Why a read waits queued where the wait for its outcome failed once its request was written. */
 export const UNREACHABLE = 'unreachable';
@@ -21,7 +21,9 @@ export const UNREACHABLE = 'unreachable';
  *   under its id wherever it is, at least among the posts its sender may read, looked for before the
  *   request is written, since the caller's own id may already be in use for another post.
  * - `refusal(name)`: the refusal the forwarder recorded for the request `name`, or undefined.
- * - `forwarderLive()`: whether a forwarder's record is live.
+ * - `hasForwarder()`: whether the board has a forwarder to decide the request. On a board whose
+ *   forwarder runs under a supervisor, whether its record is live; on one whose commands start their
+ *   forwarder, whether one is live or could be started now, which takes as long as the start.
  * - `write(name, request)`: puts the request where the forwarder takes it, never replacing a request
  *   already there under that name, and resolves to a `remove()` that takes it back once it is decided
  *   (where the forwarder does not remove it itself), and `existing`, the post that request asks for,
@@ -41,41 +43,42 @@ export const UNREACHABLE = 'unreachable';
  * as board refusals.
  *
  * @typedef {{ held: () => Promise<T | undefined>, posted?: () => Promise<T | undefined>, refusal: (name: string) => Promise<BoardRefusal | undefined>,
- *   forwarderLive: () => Promise<boolean>, write: (name: string, request: object) => Promise<{ remove: () => Promise<void>, existing?: object }> }} SubmissionDoor
+ *   hasForwarder: () => Promise<boolean>, write: (name: string, request: object) => Promise<{ remove: () => Promise<void>, existing?: object }> }} SubmissionDoor
  * @template T
  */
 
 /**
  * What one look at a request's state means for the waiting command. The state is what the board
  * holds for the request (`held`), the refusal the forwarder recorded for it (`refused`), and whether
- * a forwarder's record is live (`forwarderLive`), which is read only where the first two are not
- * there. A decision is taken as it is found, so a request decided just as its forwarder goes is
- * delivered; with neither and no live forwarder it is queued, for a forwarder that runs later to decide;
+ * the board has a forwarder to decide it (`hasForwarder`), which is asked only where the first two
+ * are not there. A decision is taken as it is found, so a request decided just as its forwarder goes
+ * is delivered; with neither and no forwarder it is queued, for a forwarder that runs later to decide;
  * otherwise the command waits, however long. Nothing here reads a clock.
  *
  * @template T
- * @param {{ held?: T, refused?: BoardRefusal, forwarderLive: boolean }} state
+ * @param {{ held?: T, refused?: BoardRefusal, hasForwarder: boolean }} state
  * @returns {{ step: 'delivered', held: T } | { step: 'refused', refused: BoardRefusal } | { step: 'queued', why: string } | { step: 'wait' }}
  */
-export function nextStep({ held, refused, forwarderLive }) {
+export function nextStep({ held, refused, hasForwarder }) {
   if (held !== undefined) return { step: 'delivered', held };
   if (refused !== undefined) return { step: 'refused', refused };
-  return forwarderLive ? { step: 'wait' } : { step: 'queued', why: NO_FORWARDER };
+  return hasForwarder ? { step: 'wait' } : { step: 'queued', why: NO_FORWARDER };
 }
 
 /**
  * Submits a post: settled at once, writing nothing, where the board already holds a post under its
  * id with the same sender, recipient, parent and text, and refused `id-reused`, writing nothing,
  * where it holds a different one. Otherwise written, and answered by what the forwarder decides. It
- * waits as long as a forwarder's record is live (`nextStep`); where none is, or the live one lapses,
- * the request stays on the board for a forwarder that runs later, and the post answers queued.
+ * waits as long as the board has a forwarder (`nextStep`); where it has none, or the one it had
+ * goes and none takes its place, the request stays on the board for a forwarder that runs later, and
+ * the post answers queued.
  *
  * @param {SubmissionDoor<import('../records.mjs').Post>} door
  * @param {{ message: import('../ids.mjs').BoardId }} asked
  * @param {import('./requests.mjs').PostRequest} request
- * @param {{ from: import('../member-id.mjs').MemberId, clock: import('../system-clock.mjs').Clock, livenessEvery: number, reachWithin: number }} context
- *   the sender, the clock the wait paces itself on, how often it asks whether a forwarder is
- *   live, a slice of the forwarder's lease (`leaseSlice`), and how long it tries to reach the board
+ * @param {{ from: import('../member-id.mjs').MemberId, clock: import('../system-clock.mjs').Clock, forwarderAskedEvery: number, reachWithin: number }} context
+ *   the sender, the clock the wait paces itself on, how often it asks whether the board has a
+ *   forwarder, a slice of the forwarder's lease (`leaseSlice`), and how long it tries to reach the board
  *   again after a failure
  * @returns {Promise<{ held: import('../records.mjs').Post } | { queued: string }>} the post the board holds for it,
  *   or why it waits queued: `unreachable` where its request is written and the board could not be
@@ -85,9 +88,9 @@ export function nextStep({ held, refused, forwarderLive }) {
  *   not be written and the board stayed out of reach; the door's refusal where it wrote nothing; the
  *   refusal the forwarder recorded
  */
-export async function submitPost(door, asked, request, { from, clock, livenessEvery, reachWithin }) {
+export async function submitPost(door, asked, request, { from, clock, forwarderAskedEvery, reachWithin }) {
   const clash = (held) => (samePost(held, { from, request }) ? undefined : idReused(asked.message));
-  const settled = await submitted(door, asked, request, { clock, livenessEvery, reachWithin }, clash);
+  const settled = await submitted(door, asked, request, { clock, forwarderAskedEvery, reachWithin }, clash);
   if (settled.unconfirmed !== undefined) throw unconfirmed(asked.message, settled.unconfirmed);
   return settled;
 }
@@ -105,22 +108,22 @@ export function answerOfPost(id, settled) {
 
 /**
  * Submits a read: recorded at once, writing nothing, where the board holds it; otherwise written,
- * whether or not a forwarder runs, and recorded where a forwarder decides it while one's record is
- * live, and answered queued, with why, otherwise. The caller has refused a reader who is not the
+ * whether or not a forwarder runs, and recorded where a forwarder decides it while the board has
+ * one, and answered queued, with why, otherwise. The caller has refused a reader who is not the
  * message's recipient.
  *
  * @param {SubmissionDoor<unknown>} door
  * @param {{ message: import('../ids.mjs').BoardId, fact: string, attempt: import('../ids.mjs').BoardId }} asked
  * @param {object} request
- * @param {{ clock: import('../system-clock.mjs').Clock, livenessEvery: number, reachWithin: number }} context the clock the wait
- *   paces itself on, how often it asks whether a forwarder is live, and how long it tries to reach the board again after a failure
+ * @param {{ clock: import('../system-clock.mjs').Clock, forwarderAskedEvery: number, reachWithin: number }} context the clock the wait
+ *   paces itself on, how often it asks whether the board has a forwarder, and how long it tries to reach the board again after a failure
  * @returns {Promise<{ recorded: true } | { recorded: false, queued: string }>} whether the board holds the read, or
  *   why it waits queued
  * @throws {BoardRefusal} the refusal the forwarder recorded; the board's failure where the read
  *   may or may not be written and the board stayed out of reach
  */
-export async function submitRead(door, asked, request, { clock, livenessEvery, reachWithin }) {
-  const settled = await submitted(door, asked, request, { clock, livenessEvery, reachWithin }, () => undefined);
+export async function submitRead(door, asked, request, { clock, forwarderAskedEvery, reachWithin }) {
+  const settled = await submitted(door, asked, request, { clock, forwarderAskedEvery, reachWithin }, () => undefined);
   if (settled.unconfirmed !== undefined) throw settled.unconfirmed;
   if (settled.held !== undefined) return { recorded: true };
   return { recorded: false, queued: settled.queued };
@@ -148,7 +151,7 @@ async function submitted(door, asked, request, pace, clash) {
  * may be on the board, so a failure the board reports from then on, the write's own included, is
  * met by reaching the board again, for `reachWithin` from a failure, one try after another. The
  * window starts afresh at the first failure after the write has landed, or after a whole poll
- * round has reached the board, its look and its check for a live forwarder alike; a round in which
+ * round has reached the board, its look and its question whether the board has a forwarder alike; a round in which
  * any step fails does not, and neither does a look that finds nothing before a write that keeps
  * failing, so a board that answers the look and never the check ends the wait as `unreachable`.
  * Each first looks at what the board holds for the request, a delivery or the forwarder's recorded
@@ -215,24 +218,24 @@ function isUnwritten(failure) {
 
 /**
  * Looks for the request's outcome at each poll, on the clock, until `nextStep` says to stop, and
- * asks whether a forwarder is live once each `livenessEvery`, so a forwarder that stops cleanly,
- * removing its record, is noticed by a waiting post at most that much later. `reached()` is called
+ * asks whether the board has a forwarder once each `forwarderAskedEvery`, so a forwarder that
+ * stops cleanly, removing its record, is noticed by a waiting post at most that much later. `reached()` is called
  * after each round whose steps all reached the board.
  *
  * @returns {Promise<{ held: unknown } | { refused: BoardRefusal } | { queued: string }>}
  */
-async function decided(door, name, { clock, livenessEvery }, clash, reached) {
-  let live;
+async function decided(door, name, { clock, forwarderAskedEvery }, clash, reached) {
+  let had;
   let askedAt = -Infinity;
   for (;;) {
     const looked = await lookedAt(door, name, clash);
     const settled = looked.held !== undefined || looked.refused !== undefined;
-    if (!settled && clock.now() - askedAt >= livenessEvery) {
-      live = await door.forwarderLive();
+    if (!settled && clock.now() - askedAt >= forwarderAskedEvery) {
+      had = await door.hasForwarder();
       askedAt = clock.now();
     }
     reached();
-    const step = nextStep({ ...looked, forwarderLive: settled || live });
+    const step = nextStep({ ...looked, hasForwarder: settled || had });
     if (step.step === 'delivered') return { held: step.held };
     if (step.step === 'refused') return { refused: step.refused };
     if (step.step === 'queued') return { queued: step.why };

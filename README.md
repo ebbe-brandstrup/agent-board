@@ -26,8 +26,9 @@ both are refused `not-granted`, saying so: issue each member's credential again 
 the configuration may also set `wakeInterval`, the fewest milliseconds between two wakes of a member's session (see
 [Messages reaching a session](#messages-reaching-a-session)), and `leases`, the length in milliseconds of any of the
 leases the board keeps. Each lease tells one state from another by time: `forwarder`, a forwarder making progress from
-one that is not (10 s); `presence`, a member whose receiver runs from one whose receiver does not (30 s); `redelivery`,
-on NATS, a listener that took a message from one that did not (30 s); `connection`, a NATS server that is there from one
+one that is not (10 s); `idle`, a board in use from one that is not (5 min), the idle length the board gives a local forwarder it starts, where
+`board forward --idle <ms>` sets one for a forwarder run by hand; `presence`, a member whose receiver runs from one whose receiver does not (30 s);
+`redelivery`, on NATS, a listener that took a message from one that did not (30 s); `connection`, a NATS server that is there from one
 that is not (60 s); `staleWrite`, a write in progress from one a crashed command left (60 s); and `send`, a trace
 receiver that takes a batch from one that does not (10 s). A lease shorter than it should be costs repeated work, never
 a lost message, and nothing the board holds is refused or dropped for being slow:
@@ -37,6 +38,10 @@ a lost message, and nothing the board holds is refused or dropped for being slow
 ```
 
 The commands need Node.js 24 or later.
+
+**Upgrading.** Commands and forwarders of different versions do not share a board. Stop any forwarder you run,
+under a supervisor or in a terminal, before upgrading and start it again from the new build; a forwarder that a command started ends by itself
+after its idle length.
 
 ## The command-line contract
 
@@ -53,7 +58,7 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 
 | Form | Prints |
 | --- | --- |
-| `board post --from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>` | `{ "id", "thread" }` once the board has delivered the post, however long that takes while a forwarder runs; `{ "id", "queued": "no-forwarder" }` where no forwarder runs or the one that did stops, the request left on the board for the next forwarder to deliver; a `<text>` of `-` is read from standard input; an `--id` the board already holds for a post with the same sender, recipient, parent and text is that post, and for a different one is refused `id-reused`; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; `{ "id", "queued": "unreachable" }` where its request is on the board and the board then could not be reached; refused `unconfirmed` with an `id` where the board could not be reached and the request may or may not be on it, to post again with `--id <id>`, which is the same post whether or not the first arrived; refused `no-board`, with no id, where nothing was posted |
+| `board post --from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>` | `{ "id", "thread" }` once the board has delivered the post, however long that takes while a forwarder runs; `{ "id", "queued": "no-forwarder" }` where no forwarder could be had or the one that ran stops, the request left on the board for the next forwarder to deliver; a `<text>` of `-` is read from standard input; an `--id` the board already holds for a post with the same sender, recipient, parent and text is that post, and for a different one is refused `id-reused`; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; `{ "id", "queued": "unreachable" }` where its request is on the board and the board then could not be reached; refused `unconfirmed` with an `id` where the board could not be reached and the request may or may not be on it, to post again with `--id <id>`, which is the same post whether or not the first arrived; refused `no-board`, with no id, where nothing was posted |
 | `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }`; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to |
 | `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": "no-forwarder" }` (or `"unreachable"`, where the board was lost while waiting for the outcome) once the board holds the request to record it when a forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
 | `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }` |
@@ -61,20 +66,34 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 | `board present <id>` | `{ "present": true }` or `{ "present": false }` |
 | `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them |
 | `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts; otherwise refused `unknown-message`, exactly as for an id the board does not hold |
-| `board forward [--watch <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something, `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input |
+| `board forward [--watch <ms>] [--idle <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something (with `--idle`, none), `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it, or, with `--idle` (local board only, and only with `--watch`), once its passes have taken no request for that many milliseconds; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input |
 | `board issue --as <id> --grants <name>` | on a NATS board, `{ "member", "credential" }`: a new credential for the member, minted under the grants tables in the folder `--grants` names, with the account signing key read from standard input |
 | `board revoke --as <id>` | on a NATS board, `{ "revoked", "users" }` once the server refuses every credential issued to the member until then; it reads `{ "signingKey", "operatorKey", "system" }` from standard input: an account signing key, the operator key, and a credential of the system account |
 | `board provision` | on a NATS board, `{ "provisioned": "<server>" }` once the streams and buckets the board writes are made, as the user whose credential is read from standard input |
 | `board keep` | on a NATS board, keeps the credential `board issue` printed, read from standard input: `{ "keeping": "<id>", "keeper": "<socket>" }`, then `{ "stopped": "<socket>" }` once SIGTERM or SIGINT stops it |
 | `board-recorder --as <id> [--view <name>] [--watch <ms>]` | `{ "recording": "<board folder or server>", "view": "<file>" }` first; without `--watch`, `{ "pass": { "recorded", "sent" } }` once it has read everything the board gives `--as` into the view; with it, such a line for each pass that recorded or sent something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; refused `may-post` for a member the board lets post, and `bad-view` for a file that is not a view, or another board's view |
 
-On either board, the forwarder is what moves posts from each member's requests onto the board, so `board forward
---watch <ms>` runs while members post. **Once `post` prints an id, the message is delivered however long that
-takes:** `post` waits for the forwarder's decision with no time limit while a forwarder runs, and a post made while
-none runs, or one that stops while it waits, is answered `{ "id", "queued": "no-forwarder" }` with exit 0, its request
-left on the board for the next forwarder to deliver. That answer is how a caller learns that no forwarder ran when it
-posted. A post refused `unconfirmed` is the one outcome left open: it may or may not have reached the board, and
-posting again with `--id <id>` settles it, since the same id with the same content is one post. On the local board it alone writes the board's record, one SQLite database in the board folder that
+On either board, the forwarder is what moves posts from each member's requests onto the board. **On a local board
+nothing is run by hand:** a board command that finds no forwarder running starts one, `board forward --watch 200
+--idle <the idle lease>`, detached, in a session of its own, so it outlives the command and the hook or terminal that
+ran it. It ends once its passes have taken no request for the `idle` lease, and the next command starts one again. Its
+output, a line saying it started, the grants faults it finds and a line saying why it stopped, goes to `forwarder.log`
+in the board folder, which holds the latest run's. Only the commands of the user who owns the board folder start one,
+the user whose command made it, since the record is writable by its owner alone; where members run as several users,
+see [a board whose members run as several operating-system users](#a-board-whose-members-run-as-several-operating-system-users).
+On a NATS board no command starts one: the installation keeps it running under a supervisor, as [setting up a NATS
+board](#setting-up-a-nats-board) shows.
+
+**Once `post` prints an id, the message is delivered however long that takes:** `post` waits for the forwarder's
+decision with no time limit while a forwarder runs. A post answered `{ "id", "queued": "no-forwarder" }` with exit 0
+has its request left on the board for the next forwarder to deliver, and that answer is how a caller learns that no
+forwarder ran when it posted. On a local board it means a forwarder could not be had: the running user may not start
+one, or the one the command started did not claim the board within a forwarder lease (its folder unwritable, or it crashed;
+`forwarder.log` says why). On a NATS board it means that none runs, or that the one that ran stopped while
+the post waited. A post refused `unconfirmed` is the one outcome left open: it may or may not have reached the board,
+and posting again with `--id <id>` settles it, since the same id with the same content is one post.
+
+On the local board the forwarder alone writes the board's record, one SQLite database in the board folder that
 every member's commands read. Who may post to and read whom is set by grants tables, JSON files in the board
 folder's `grants` folder; with no table, no member may post. Where members run as distinct operating-system users, a
 member's entry names its user (`"user"`), and the board then trusts that member's folders, its outbox and its
@@ -115,6 +134,99 @@ whose grants changed a new one and revoke the old. A member dropped from the tab
 refused `not-granted` by the forwarder, which knows from the installation's record of issued credentials whom to
 answer.
 
+### A board whose members run as several operating-system users
+
+Where each member's entry names its own user, only the user who owns the board folder may start a forwarder, so a
+member's command starts none and its post is answered `{ "id", "queued": "no-forwarder" }` unless the owner's forwarder
+runs. The owner can keep `board forward --watch 200` running under a supervisor, as for a NATS board; the recipe here
+has the system start it instead, when a request lands, so that it runs only while the board is in use: a watcher on
+each member's outbox runs `board forward --watch 200 --idle <ms>` as the owner, which ends after `<ms>` milliseconds
+with no request to decide (300000 is five minutes without one) and is started again by the next request written. A member's post written while none runs is answered `queued`, and the forwarder its write starts
+delivers it.
+
+A member's outbox is the folder `<board folder>/members/<the member id's segments>/.outbox`, so `run/critic` on the
+board `/srv/board` writes to `/srv/board/members/run/critic/.outbox`; the watcher takes one line for each member. The
+member's own user makes the folder, when its first command writes a request. A job a system starts gets no shell
+environment, so each one names the board's configuration with `BOARD_CONFIG`, here a file holding
+`{ "adapter": "local", "folder": "/srv/board" }`. On Linux, a systemd path unit and the service it starts,
+`agent-board-start-on-request.path` and `agent-board-start-on-request.service`:
+
+```ini
+[Unit]
+Description=Start the agent-board forwarder when a member writes a request
+
+[Path]
+PathChanged=/srv/board/members/run/builder/.outbox
+PathChanged=/srv/board/members/run/critic/.outbox
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```ini
+[Unit]
+Description=agent-board forwarder
+StartLimitIntervalSec=0
+
+[Service]
+User=board
+Environment=BOARD_CONFIG=/etc/agent-board/config.json
+ExecStart=/usr/bin/node /path/to/agent-board/dist/board.mjs forward --watch 200 --idle 300000
+```
+
+The service gives `StartLimitIntervalSec=0` because a request written while another forwarder holds the board, such
+as one the owner's own command started, starts it only for it to be refused `forwarder-running`, and systemd otherwise
+stops starting a unit after a few starts in a short time, for good.
+
+On macOS, a launchd job with `WatchPaths`, `dev.agent-board.start-on-request.plist`, in the owner's `~/Library/LaunchAgents`
+(or in `/Library/LaunchDaemons` with a `UserName` key, where the owner does not stay logged in):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.agent-board.start-on-request</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/node</string>
+    <string>/path/to/agent-board/dist/board.mjs</string>
+    <string>forward</string>
+    <string>--watch</string>
+    <string>200</string>
+    <string>--idle</string>
+    <string>300000</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>BOARD_CONFIG</key>
+    <string>/etc/agent-board/config.json</string>
+  </dict>
+  <key>WatchPaths</key>
+  <array>
+    <string>/srv/board/members/run/builder/.outbox</string>
+    <string>/srv/board/members/run/critic/.outbox</string>
+  </array>
+  <key>StandardOutPath</key>
+  <string>/srv/board/start-on-request.log</string>
+  <key>StandardErrorPath</key>
+  <string>/srv/board/start-on-request.log</string>
+</dict>
+</plist>
+```
+
+Load it with `launchctl bootstrap gui/$(id -u) dev.agent-board.start-on-request.plist`. A job loaded while a watched outbox does
+not exist yet never watches it, even after a member's command makes it: a member's posts are answered `queued`, and
+delivered only when a request lands in another watched outbox, until the job is loaded again (`launchctl bootout`, then
+`bootstrap`). So load the job once every member has run a command, and again after a member's first one; restart a
+systemd path unit the same way.
+
+**One window stays open.** A watcher does not start a job that is already running, and launchd drops an event that
+arrives while its job runs rather than starting the job again once it ends. A forwarder that ends its idle spell therefore releases its lease and looks at the outboxes once more, claiming
+again where that look finds a request. A request written between that look and the end of the process is not seen: the
+member's post is answered `queued`, and it waits for the next request written to a watched outbox.
+
 ### Setting up a NATS board
 
 The keys and credentials below are NATS's own: a key is an nkey seed, the text an `.nk` file holds (`SA…` for an
@@ -153,10 +265,72 @@ operator, accounts and keys will do.
 4. **The streams and buckets**, once: `board provision`, with the text of an account user's `.creds` file on standard
    input (`< provisioner.creds`). Running it again changes nothing.
 5. **The grants**: tables in a folder, as on the local board. Run the forwarder with them and the account's signing
-   key, its seed alone on standard input, and leave it running; it reconnects when the server restarts:
+   key, its seed alone on standard input; it reconnects when the server restarts, and it never ends by itself:
 
    ```sh
    node /path/to/agent-board/dist/board.mjs forward --watch 200 --grants /srv/board/grants < signing-key
+   ```
+
+   Keep it under a supervisor that restarts it whenever it ends, at least one forwarder lease apart (ten seconds
+   unless the configuration's `leases.forwarder` sets another) and without giving up: a forwarder started while the last
+   one's lease is still live is refused `forwarder-running`, and a holder that crashed leaves its lease live for one
+   forwarder lease. Keep the signing key in a file that only the
+   installation's user can read, which the supervisor gives the forwarder as its standard input. The supervisor names
+   the board's configuration with `BOARD_CONFIG`, since it gives the forwarder no shell environment, and keeps the
+   forwarder's output, where a grants table's faults are said. As a systemd unit, whose output goes to the journal,
+   `agent-board-forwarder.service`:
+
+   ```ini
+   [Unit]
+   Description=agent-board forwarder
+   StartLimitIntervalSec=0
+
+   [Service]
+   User=board
+   Environment=BOARD_CONFIG=/etc/agent-board/config.json
+   StandardInput=file:/etc/agent-board/signing-key
+   ExecStart=/usr/bin/node /path/to/agent-board/dist/board.mjs forward --watch 200 --grants /srv/board/grants
+   Restart=always
+   RestartSec=10s
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   As a launchd job, `dev.agent-board.forwarder.plist` in `~/Library/LaunchAgents`:
+
+   ```xml
+   <?xml version="1.0" encoding="UTF-8"?>
+   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+   <plist version="1.0">
+   <dict>
+     <key>Label</key>
+     <string>dev.agent-board.forwarder</string>
+     <key>ProgramArguments</key>
+     <array>
+       <string>/usr/local/bin/node</string>
+       <string>/path/to/agent-board/dist/board.mjs</string>
+       <string>forward</string>
+       <string>--watch</string>
+       <string>200</string>
+       <string>--grants</string>
+       <string>/srv/board/grants</string>
+     </array>
+     <key>EnvironmentVariables</key>
+     <dict>
+       <key>BOARD_CONFIG</key>
+       <string>/etc/agent-board/config.json</string>
+     </dict>
+     <key>StandardInPath</key>
+     <string>/etc/agent-board/signing-key</string>
+     <key>StandardOutPath</key>
+     <string>/srv/board/forwarder.log</string>
+     <key>StandardErrorPath</key>
+     <string>/srv/board/forwarder.log</string>
+     <key>KeepAlive</key>
+     <true/>
+   </dict>
+   </plist>
    ```
 
 6. **Each member's credential**: `board issue --as <id> --grants /srv/board/grants < signing-key` mints a new one.
@@ -285,7 +459,8 @@ no hooks the board can use: an agent there posts and reads through the `board` c
 ## A group of Claude Code agents on one host
 
 With the one-file build, `dist/board.mjs` and `dist/board-receive.mjs` (or `bin/` in a checkout), a group of Claude
-Code sessions in separate terminals talk through the local board with nothing typed between them.
+Code sessions in separate terminals talk through the local board with nothing typed between them. Nothing runs beside
+the sessions: the first board command starts the forwarder.
 
 1. **Say who works with whom.** Write a grants table into the board folder's `grants` folder, by default
    `~/.local/state/board/grants/group.json`:
@@ -303,13 +478,7 @@ Code sessions in separate terminals talk through the local board with nothing ty
    message says its sender was not verified. Where each member runs as a user of its own, name it in the member's
    entry (`"user"`), and its messages say the board verified it by that user.
 
-2. **Run the forwarder** in a terminal of its own, and leave it running:
-
-   ```sh
-   node /path/to/agent-board/dist/board.mjs forward --watch 200
-   ```
-
-3. **Give each member's session a settings file** that arms its receiver when the session starts and again with
+2. **Give each member's session a settings file** that arms its receiver when the session starts and again with
    every prompt, and lets the agent run its replies without asking. For `run/critic`, as `critic.json`:
 
    ```json
@@ -338,7 +507,7 @@ Code sessions in separate terminals talk through the local board with nothing ty
    and a smaller one ends it before the receiver renews itself, leaving an idle session deaf until it is next typed
    to. The receiver renews itself a minute before then, so an idle session stays reachable for as long as it runs.
 
-4. **Tell each agent what it is.** An agent not told about the board may take a message for text it should not act
+3. **Tell each agent what it is.** An agent not told about the board may take a message for text it should not act
    on. Start each session with its settings and a few sentences, for example:
 
    ```sh
@@ -396,7 +565,7 @@ message the board shows it.
    }
    ```
 
-2. **Run it**, and leave it running, alongside the forwarder:
+2. **Run it**, and leave it running:
 
    ```sh
    node /path/to/agent-board/dist/board-recorder.mjs --as run/recorder --watch 1000

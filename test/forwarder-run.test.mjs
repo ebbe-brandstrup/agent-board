@@ -1,6 +1,7 @@
 import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { runForwarding } from '../src/forwarder/run.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
 import { RENEWALS_PER_LEASE } from '../src/forwarder/liveness.mjs';
 import { leaseUntil, isLive } from '../src/lease.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -152,7 +153,7 @@ test('a pass that completes renews the record at once where a renewal is due, be
   assert.equal(record.renewals, 1);
 });
 
-test('passes that always stop short, as on a record that stays held or a server that does not answer, let the record lapse, however many are made', async () => {
+test('passes that always stop short, as on a server that does not answer, let the record lapse, however many are made', async () => {
   const clock = virtualClock();
   const timing = timingOn(clock);
   const { door, record, live } = leasedDoor(timing);
@@ -220,6 +221,12 @@ test('a run refused its record lets the store go and takes no pass', async () =>
   assert.deepEqual(asked, ['take', 'close']);
 });
 
+test('a run given an idle length and no watch is refused as bad-invocation, and asks nothing of the store', async () => {
+  const { door, asked } = doorOf();
+  await assert.rejects(runForwarding(door, optionsOf({ watch: undefined, idle: 1000 })), (error) => error instanceof BoardRefusal && error.code === 'bad-invocation');
+  assert.deepEqual(asked, []);
+});
+
 test('a pass waiting on the store ends with the abort of the stop signal, and the run stops cleanly, letting its record go', async () => {
   const { door, asked } = doorOf();
   const stopping = new AbortController();
@@ -233,9 +240,135 @@ test('a pass waiting on the store ends with the abort of the stop signal, and th
   assert.deepEqual(asked.filter((step) => step !== 'renew'), ['take', 'open', 'release', 'close']);
 });
 
+test('a take waiting for the record that ends with the abort of the stop signal is a stop, the store let go and no pass taken', async () => {
+  const { door, asked } = doorOf();
+  const stopping = new AbortController();
+  door.take = async () => {
+    asked.push('take');
+    stopping.abort();
+    throw stopping.signal.reason;
+  };
+  const lines = [];
+  const ended = await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
+  assert.deepEqual([lines, ended, asked], [[], { stopped: 'the-board' }, ['take', 'close']]);
+});
+
 test('an abort of something other than the stop signal is a failure of the run', async () => {
   const { door } = doorOf();
   const abort = new DOMException('not ours', 'AbortError');
   door.pass = async () => { throw abort; };
   await assert.rejects(runForwarding(door, optionsOf({ signal: new AbortController().signal })), (error) => error === abort);
+});
+
+test("a renewal that finds another forwarder's record live ends the run with that refusal, its own record let go, and no pass after", async () => {
+  const taken = new BoardRefusal('forwarder-running', 'a successor holds the board');
+  let passesWhenRefused;
+  let passes = 0;
+  const { door, asked } = doorOf({ renew: async () => { passesWhenRefused = passes; throw taken; } });
+  door.pass = async (progressed) => {
+    passes += 1;
+    await progressed();
+    return idle;
+  };
+  await assert.rejects(runForwarding(door, { watch: 20, emit: () => {}, timing: timingOn(virtualClock()) }), (error) => error === taken);
+  assert.deepEqual([passes, asked.slice(-2)], [passesWhenRefused, ['release', 'close']]);
+});
+
+const IDLE_MS = 1000;
+const quietPass = { ...idle, quiet: true };
+
+/** A store whose passes are quiet unless `busyAt` names the pass, counted from 1, that took a request; it asks `look` and `take` of the test. */
+function idleDoorOf({ busyAt = [], looks = false, takes = async () => {} } = {}) {
+  const { door, asked } = doorOf();
+  const run = { passes: 0, takes: 0 };
+  door.pass = async () => {
+    run.passes += 1;
+    return busyAt.includes(run.passes) ? idle : quietPass;
+  };
+  door.look = async () => { asked.push('look'); return looks; };
+  door.take = async () => {
+    run.takes += 1;
+    asked.push('take');
+    if (run.takes > 1) await takes(run);
+  };
+  return { door, asked, run };
+}
+
+const idleOptions = (more = {}) => ({ watch: 20, idle: IDLE_MS, emit: () => {}, timing: timingOn(virtualClock()), ...more });
+
+test('a run with an idle length ends once its passes have taken no request for that long, letting its record go and looking once more', async () => {
+  const { door, asked } = idleDoorOf();
+  const lines = [];
+  const ended = await runForwarding(door, idleOptions({ emit: (line) => lines.push(line) }));
+  assert.deepEqual([ended, lines, asked.filter((step) => step !== 'renew')], [{ stopped: 'the-board' }, [{ forwarding: 'the-board' }], ['take', 'open', 'release', 'look', 'release', 'close']]);
+});
+
+test('a pass that took a request begins the idle length again', async () => {
+  const quietOnly = idleDoorOf();
+  await runForwarding(quietOnly.door, idleOptions());
+  const withARequest = idleDoorOf({ busyAt: [10] });
+  await runForwarding(withARequest.door, idleOptions());
+  assert.ok(withARequest.run.passes >= quietOnly.run.passes + 9, `${withARequest.run.passes} passes, against ${quietOnly.run.passes} with none`);
+});
+
+test('a pass that does not say it was quiet counts as one that took a request', async () => {
+  const { door, run } = idleDoorOf({ busyAt: Array.from({ length: 200 }, (_, index) => index + 1) });
+  const stopping = new AbortController();
+  const pass = door.pass;
+  door.pass = async (...args) => {
+    if (run.passes === 150) stopping.abort();
+    return pass(...args);
+  };
+  assert.deepEqual(await runForwarding(door, idleOptions({ signal: stopping.signal })), { stopped: 'the-board' });
+  assert.equal(run.passes, 151);
+});
+
+test('a run without an idle length never ends by itself, however many quiet passes it makes', async () => {
+  const { door, asked, run } = idleDoorOf();
+  const stopping = new AbortController();
+  const pass = door.pass;
+  door.pass = async (...args) => {
+    if (run.passes === 500) stopping.abort();
+    return pass(...args);
+  };
+  await runForwarding(door, idleOptions({ idle: undefined, signal: stopping.signal }));
+  assert.deepEqual([run.passes, asked.includes('look')], [501, false]);
+});
+
+test('a run that finds a request in its last look takes its record again and carries on', async () => {
+  const stopping = new AbortController();
+  let passesBeforeRetake;
+  const { door, asked, run } = idleDoorOf({ looks: true, takes: async ({ passes }) => { passesBeforeRetake = passes; } });
+  const pass = door.pass;
+  door.pass = async (...args) => {
+    if (passesBeforeRetake !== undefined) stopping.abort();
+    return pass(...args);
+  };
+  const ended = await runForwarding(door, idleOptions({ signal: stopping.signal }));
+  assert.deepEqual([ended, asked.filter((step) => step !== 'renew')], [{ stopped: 'the-board' }, ['take', 'open', 'release', 'look', 'take', 'release', 'close']]);
+  assert.equal(run.passes, passesBeforeRetake + 1, 'a pass after the record was taken again');
+});
+
+test('a run that finds a request in its last look and is refused its record, as another forwarder holds it, ends', async () => {
+  const refused = new BoardRefusal('forwarder-running', 'another forwarder runs');
+  const { door, asked } = idleDoorOf({ looks: true, takes: async () => { throw refused; } });
+  const ended = await runForwarding(door, idleOptions());
+  assert.deepEqual([ended, asked.filter((step) => step !== 'renew')], [{ stopped: 'the-board' }, ['take', 'open', 'release', 'look', 'take', 'release', 'close']]);
+});
+
+test('a run whose last look fails for another reason than a held board ends with that failure', async () => {
+  const failing = new Error('the record cannot be written');
+  const { door } = idleDoorOf({ looks: true, takes: async () => { throw failing; } });
+  await assert.rejects(runForwarding(door, idleOptions()), failing);
+});
+
+test('a run with an idle length says where it forwards, what the grants leave out and that it stopped, and no line for a pass', async () => {
+  const left = [{ table: 'lead.json', why: 'the board refused the grants table lead.json, so it grants nothing: it is not JSON' }];
+  const busy = { pass: { recorded: 1, acknowledged: 0, refused: 0 } };
+  const { door } = idleDoorOf({ busyAt: [1, 2, 3] });
+  const pass = door.pass;
+  door.pass = async (...args) => ({ ...(await pass(...args)), ...busy, faults: left });
+  const lines = [];
+  const ended = await runForwarding(door, idleOptions({ emit: (line) => lines.push(line) }));
+  assert.deepEqual([ended, lines], [{ stopped: 'the-board' }, [{ forwarding: 'the-board' }, { grants: { faults: left } }]]);
 });

@@ -14,7 +14,8 @@ import { COMMANDS } from './commands.mjs';
 import { argumentsFor } from '../src/forms.mjs';
 import { RECEIVE } from '../src/receiver/commands.mjs';
 import { CLAUDE_HOOK_TIMEOUT_LIMIT_S } from '../src/receiver/harness-rows.mjs';
-import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings } from './docs-check.mjs';
+import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings, supervisedForwarderFindings } from './docs-check.mjs';
+import { DEFAULT_LEASES } from '../src/timing.mjs';
 
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
 const ROOT = path.resolve(process.argv[2] ?? PACKAGE);
@@ -28,7 +29,7 @@ const commandDocument = markdown.find(({ path: file }) => file === COMMAND_DOCUM
 
 const findings = [
   ...commandFormFindings(documentedCommandForms(commandDocument, COMMANDS), helpCommandForms(Object.values(helps))),
-  ...markdown.flatMap(({ path: file, text }) => [...invocationFindings(text, helps), ...jsonBlockFindings(text, (table) => grantsFrom(table).faults.map(({ why }) => why)), ...claudeHookFindings(text, CLAUDE_RECEIVER)].map((finding) => `${file}: ${finding}`)),
+  ...markdown.flatMap(({ path: file, text }) => [...invocationFindings(text, helps), ...supervisedForwarderFindings(text, { forwarderLease: DEFAULT_LEASES.forwarder }), ...jsonBlockFindings(text, (table) => grantsFrom(table).faults.map(({ why }) => why)), ...claudeHookFindings(text, CLAUDE_RECEIVER)].map((finding) => `${file}: ${finding}`)),
   ...brokenLinks(markdown, (file) => existsSync(path.join(ROOT, file))),
 ];
 for (const finding of findings) console.error(finding);

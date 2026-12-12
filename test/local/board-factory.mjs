@@ -1,15 +1,18 @@
-import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { boardFolder } from '../../src/local/board-folder.mjs';
 import { writeInBoard } from '../../src/local/board-folders.mjs';
+import { openLocalBoard } from '../../src/local/adapter.mjs';
+import { FORWARDER_LOG } from '../../src/local/forwarder-starter.mjs';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
 import { afterAPass } from '../pass-marker.mjs';
 import { runBoard, startSupervised, stopAll, valueOf } from '../run-board.mjs';
 import { commandPath } from '../commands.mjs';
 import { eventually } from '../watchdog.mjs';
 import { systemTiming } from '../clock.mjs';
+import { allEnded, boardProcesses, endBoardProcesses, signalAll } from './started-forwarders.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 
@@ -18,6 +21,9 @@ export const CASE_WAKE_INTERVAL_MS = 250;
 
 /** Why the local board, run by one operating-system user, cannot refuse one member's caller posting as another. */
 const ONE_USER = 'the local board refuses a caller posting as another member only where members run as distinct operating-system users, and this suite runs as one';
+
+/** Why the cases of the local board do not run as root. */
+const NOT_AS_ROOT = "the local board's cases keep a board's commands from starting forwarders by making its forwarders folder unwritable, and root writes in every folder whatever its mode, so they run as a user other than root";
 
 /**
  * A board factory for the contract cases: a local board in a fresh temporary folder, reached
@@ -42,23 +48,59 @@ const ONE_USER = 'the local board refuses a caller posting as another member onl
  * - `pauseForwarders()` stops every forwarder's process, so each stops deciding and stops renewing
  *   its forwarder record, and resolves to a function that resumes them.
  * - `start()` starts a forwarder (another one where one runs), `stop()` stops every one, and
- *   `killForwarders()` kills every one, leaving their records to lapse.
+ *   `killForwarders()` kills every one, leaving their records to lapse. Each of these, and
+ *   `pauseForwarders()` and `forwarderPids()`, takes the forwarders a command started
+ *   (`forwarderStarter`) as well as the ones `start()` did: those run in the board folder
+ *   (`boardProcesses`), whether or not they hold the lease.
+ * - `port(timing)` opens the board's port in this process, as a command run from `bin` opens it.
+ *
+ * A forwarder cannot run on this board, nor can a command start one, except between `start()` and
+ * `stop()` or `killForwarders()`: the board's `forwarders` folder is not writable by its user at any
+ * other time, so a forwarder is refused the lease and ends, as it does on a board whose folder its
+ * user cannot write. A board's commands otherwise start a forwarder of their own, which these
+ * cases would not tell from a lapsed one. Root writes in a folder whatever its mode, so the factory
+ * refuses to make a board for root.
+ *
+ * `allowForwarders()` lets one run until the next `stop()`, for a case that runs `board forward` itself
+ * or has a command start one.
+ *
+ * `close()` ends every process that runs in the board folder before it removes the folder, so none
+ * is left running and none writes in it as it goes. A command still running then, such as a hook a
+ * stand-in session ran, may ask for a forwarder at any point, so `close()` first removes the board's
+ * configuration, which a forwarder started later reads and does not find, and closes the board
+ * folder and its `forwarders` folder to writes, so no command can start a forwarder and none started
+ * can take the lease; it ends the processes once a look finds none left, and only then opens the
+ * folders to remove them.
  *
  * `leases` sets the board's lengths of time (`leases` in the configuration), such as `{ forwarder: 300 }`;
  * absent, the board's defaults.
  *
  * @returns {Promise<object>}
+ * @throws {Error} run as root
  */
 export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leases } = {}) {
+  if (userInfo().uid === 0) throw new Error(NOT_AS_ROOT);
   const home = await mkdtemp(path.join(tmpdir(), 'board-contract-'));
   const folder = path.join(home, 'board');
   const config = path.join(home, 'config.json');
   await writeFile(config, JSON.stringify({ adapter: 'local', folder, wakeInterval, leases }));
   const env = { ...process.env, BOARD_CONFIG: config };
   let forwarders = [];
+  const startedOutput = path.join(folder, FORWARDER_LOG);
   const holders = new Set();
   const closing = new AbortController();
   const run = async (args, input) => valueOf(await runBoard(args, env, input));
+  const forwardersFolder = boardFolder(folder).forwarders;
+  const letForwardersRun = async (allowed) => {
+    await mkdir(forwardersFolder, { recursive: true, mode: 0o755 });
+    await chmod(forwardersFolder, allowed ? 0o755 : 0o555);
+  };
+  /** Keeps a command from starting a forwarder, which needs a file of its output in the board folder, and one already started from taking the lease. */
+  const closeToNewForwarders = async () => {
+    await letForwardersRun(false);
+    await chmod(folder, 0o555);
+  };
+  await letForwardersRun(false);
   const board = {
     folder,
     envOf: () => env,
@@ -68,18 +110,21 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     grant: (table, name = 'contract') => writeGrants(folder, name, table),
     writeGrantsText: (name, text) => writeInBoard(folder, path.join(folder, 'grants', `${name}.json`), text, systemTiming.clock.now),
     removeGrantsTable: (name) => rm(path.join(folder, 'grants', `${name}.json`)),
+    allowForwarders: () => letForwardersRun(true),
     afterAPass: (marker) => afterAPass(board, marker),
+    port: (timing = systemTiming) => openLocalBoard(folder, timing, { running: commandPath('board'), env }),
     start: async () => {
+      await letForwardersRun(true);
       forwarders.push(await startForwarder(env, home, folder, closing.signal));
     },
-    forwarderPids: () => forwarders.map(({ pid }) => pid),
-    forwarderLines: () => linesOf(forwarders[0].output),
+    forwarderPids: async () => [...new Set([...forwarders.map(({ pid }) => pid), ...(await boardProcesses(folder))])],
+    forwarderLines: () => linesOf(forwarders[0]?.output ?? startedOutput),
     forwarderLinesReader: () => {
-      const { output } = forwarders[0];
+      const output = forwarders[0]?.output ?? startedOutput;
       return () => linesOf(output);
     },
     holdDelivery: async () => {
-      if (forwarders.length === 0) throw new Error('holdDelivery needs a forwarder started, which makes the record');
+      if ((await board.forwarderPids()).length === 0) throw new Error('holdDelivery needs a forwarder started, which makes the record');
       const holder = await recordHeldForWriting(boardFolder(folder).record, closing.signal);
       holders.add(holder);
       return async () => {
@@ -87,31 +132,49 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
       };
     },
     killForwarders: async () => {
+      const started = await boardProcesses(folder);
       for (const forwarder of forwarders) {
         forwarder.kill('SIGKILL');
         await forwarder.stop();
       }
       forwarders = [];
+      signalAll(started, 'SIGKILL');
+      await allEnded(started);
+      await letForwardersRun(false);
     },
     pauseForwarders: async () => {
       const paused = [...forwarders];
       for (const forwarder of paused) forwarder.kill('SIGSTOP');
+      const started = await boardProcesses(folder);
+      signalAll(started, 'SIGSTOP');
       return async () => {
         for (const forwarder of paused) forwarder.kill('SIGCONT');
+        signalAll(started, 'SIGCONT');
       };
     },
     stop: async () => {
       const stopping = forwarders;
       forwarders = [];
+      const started = await boardProcesses(folder);
       await stopAll(stopping);
+      signalAll(started, 'SIGCONT');
+      signalAll(started, 'SIGTERM');
+      await allEnded(started);
+      await letForwardersRun(false);
     },
     close: async () => {
       closing.abort();
       for (const holder of holders) letGo(holder);
       holders.clear();
       try {
-        await board.stop();
+        await rm(config, { force: true });
+        await closeToNewForwarders();
+        await stopAll(forwarders);
+        forwarders = [];
+        await endBoardProcesses(folder);
       } finally {
+        await chmod(folder, 0o755);
+        await letForwardersRun(true);
         await rm(home, { recursive: true, force: true });
       }
     },

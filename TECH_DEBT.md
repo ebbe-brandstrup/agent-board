@@ -299,3 +299,26 @@ receiver armed between the two loses its presence until its own next heartbeat, 
 agy session the plugin may then send the agent back to start one more receiver, which retires the newer one and
 settles. Revisit if presence gates something costlier: the withdrawal would become a heartbeat the board applies only
 while the receiver that writes it is the armed one, on both boards.
+
+## Where a path watcher starts the forwarder, a request written in its last instant waits for the next one
+
+On a board whose members run as several operating-system users, the README starts the owner's forwarder with a
+watcher on each member's outbox, a systemd path unit or a launchd job. A watcher does not start a job that is running,
+and launchd drops an event that arrives while its job runs: seen on macOS, a file written 2 seconds into a
+6-second run of a watching job started nothing when the run ended, and only a file written after it did. A forwarder that ends its idle spell therefore releases its
+lease and looks at the outboxes once more, claiming again where it finds a request. A request written between that last
+look and the process's exit is not seen: the member's post is answered `queued: "no-forwarder"` and waits for the next
+request written to a watched outbox. The window is the time between a look and an exit, not measured but expected to be short, once per
+idle spell of a forwarder, and only where a member posts in it. Revisit if a post is seen waiting for it, or if a watcher
+that checks again once its job has ended becomes available on either platform: the job would then be started again for
+the request it missed.
+
+## A launchd watcher does not see a member's outbox made after it was loaded
+
+launchd watches only the paths that exist when a job is loaded, so on macOS a member whose outbox did not exist then is
+not watched: a request it writes starts nothing until another watched outbox is written to, and its post is answered
+`queued: "no-forwarder"` meanwhile. Seen on macOS: a job loaded before any outbox existed ran no forwarder for two
+requests written into a newly made outbox, and ran one after it was loaded again. The README tells the owner to load the
+job again after a new member's first command. A member cannot have its outbox made for it, since its outbox must be its
+own user's. Likely to matter on every board that adds a member after setup. Revisit if launchd gains a watch on a path
+that does not exist yet, or by watching a folder every member's first command changes, should the board gain one.

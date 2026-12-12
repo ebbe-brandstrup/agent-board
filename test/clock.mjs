@@ -47,3 +47,37 @@ export function boundedClock(limit = 600_000, start = msOfTime('2026-12-08T10:00
 
 /** The machine's own clock with every lease at its default, for cases that run real processes' code in this one. */
 export const systemTiming = timingOf(undefined, systemClock);
+
+/**
+ * A clock whose time moves only when the case moves it: `sleep(ms)` resolves once `advance` has
+ * moved the time to the sleep's end, and not before. Code waiting on it for something another
+ * process does sees that happen first, however long the process takes, and sees time pass only
+ * where the case says so.
+ *
+ * @param {number} [start] the time it starts at, milliseconds since the epoch
+ * @returns {import('../src/system-clock.mjs').Clock & { advance: (ms: number) => void }}
+ */
+export function steppedClock(start = msOfTime('2026-12-08T10:00:00.000Z')) {
+  let time = start;
+  const sleeping = new Set();
+  return {
+    now: () => time,
+    advance: (ms) => {
+      time += ms;
+      for (const sleeper of sleeping) {
+        if (sleeper.until > time) continue;
+        sleeping.delete(sleeper);
+        sleeper.wake();
+      }
+    },
+    sleep: (ms, { signal } = {}) => new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
+      const sleeper = { until: time + ms, wake: resolve };
+      sleeping.add(sleeper);
+      signal?.addEventListener('abort', () => {
+        sleeping.delete(sleeper);
+        reject(signal.reason);
+      }, { once: true });
+    }),
+  };
+}

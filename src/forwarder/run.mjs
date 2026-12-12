@@ -1,76 +1,123 @@
+import { BoardRefusal } from '../refusal.mjs';
 import { leaseSlice } from './liveness.mjs';
 
 /**
  * Runs a board's forwarder through its store, the same on every board: it takes a forwarder record
  * of its own, keeps it renewed as its work progresses, says where it forwards, makes a pass every
  * `watch` milliseconds until `signal` aborts (one pass without `watch`), says each pass that did
- * something, and lets its record go when it stops.
+ * something unless it has an idle length, and lets its record go when it stops.
  *
  * Where a pass's grants leave out something other than what the run last said, starting from
  * nothing, it says what they leave out, `{ grants: { faults } }` with each fault's table and why,
- * before that pass's own line, so whoever runs the forwarder learns of a refused table or a grant
+ * before that pass's own line where it says one, so whoever runs the forwarder learns of a refused table or a grant
  * left out, and of their repair.
  *
  * The record is a lease on the forwarder's progress, not on its process. It is renewed at each step
  * a pass reports (`progressed`), when a pass finishes, and while the run waits after a pass that
  * finished, each at most once per `RENEWALS_PER_LEASE`th of the lease, and never from a timer that
- * runs whatever the passes do. A pass that hangs, or that keeps stopping short on a record that stays
- * held or a server that never answers, lets the lease lapse: waiting posts answer `queued` and
- * another forwarder may take over, which the board's records, written once per identity, make
- * harmless.
+ * runs whatever the passes do. A pass that hangs, or that keeps stopping short on a server that
+ * never answers, lets the lease lapse: waiting posts answer `queued` and another forwarder may take
+ * over, which the board's records, written once per identity, make harmless.
+ *
+ * With `idle`, the run ends once its passes have taken no request for a decision for that long
+ * (`quiet` passes, measured from the last pass that was not, or the start): it lets its record go,
+ * has the store look at where requests are made once more (`look()`), and where that look takes a
+ * request takes its record again and carries on, ending where the take is refused because another
+ * forwarder's is live. So a request written as the forwarder ends is decided by it or by the
+ * forwarder that holds the record, not left unseen. Without `idle` the run ends only as `signal`
+ * aborts.
+ *
+ * A run with `idle` says no line for a pass: one that ends by itself is one nobody watches, such
+ * as a forwarder a command started, whose output is kept in a file. What it says is where it
+ * forwards and what the grants leave out, each said again only where it changed, so its output
+ * stays as short as that.
  *
  * The store is a door:
  * - `where`: the board folder or server, named in the first and last lines.
  * - `take()`: makes what the store needs and takes the record, refusing while another forwarder's
- *   is live. `open()`: readies the store for passes, before the first line.
+ *   is live, and waiting where the store makes it wait, until `signal` aborts. `open(progressed)`: readies the store for passes, before the first line, and calls
+ *   `progressed()` while it waits on something another connection holds.
  * - `pass(progressed)`: one pass, calling `progressed()` after each step of work that shows it is
- *   not hung, and resolving to `{ pass: { recorded, acknowledged, refused }, faults?, stoppedShort? }`,
- *   with `faults` what the grants it decided by left out (`GrantsFault`), where it read them, and
- *   `stoppedShort` where it ended before it was done, as the record or the server was not available.
+ *   not hung, and resolving to `{ pass: { recorded, acknowledged, refused }, faults?, stoppedShort?,
+ *   quiet? }`, with `faults` what the grants it decided by left out (`GrantsFault`), where it read
+ *   them, `stoppedShort` where it ended before it was done, as the server was not available, and
+ *   `quiet` where it looked everywhere and took no request for a decision.
+ * - `look()`: only for a run with `idle`: whether requests are waiting to be taken, looked at
+ *   without deciding any.
  * - `renew()`, `release()`: renews and removes the record. A renewal that fails ends the run, with
- *   its error, unless the store `outlives` it. `close()`: lets the store go, last, whether or not
- *   the record was taken.
+ *   its error, unless the store `outlives` it; a store whose renewal finds another forwarder's
+ *   record live fails it with `forwarder-running`, which ends the run, the forwarder's own record
+ *   let go by `release()`. `close()`: lets the store go, last, whether or not the record was taken.
  * - `outlives(error)`: whether a renewal's failure leaves the forwarder running, to renew again at
  *   the next step, as a failure the store recovers from does.
  *
  * @param {object} door
- * @param {{ watch?: number, emit: (value: unknown) => void, signal?: AbortSignal,
+ * @param {{ watch?: number, idle?: number, emit: (value: unknown) => void, signal?: AbortSignal,
  *   timing: Pick<import('../timing.mjs').Timing, 'clock'> & { leases: { forwarder: number } } }} options
- *   `timing` gives the clock and the length of the forwarder's lease
+ *   `timing` gives the clock and the length of the forwarder's lease; `idle` is the milliseconds of
+ *   quiet after which the run ends, and needs `watch`
  * @returns {Promise<{ pass: object } | { stopped: string }>} without `watch`, what the one pass did;
- *   with it, `{ stopped: <where> }` once `signal` aborts
- * @throws the refusal `take()` throws; and a renewal's failure the forwarder does not outlive. The
- *   abort of `signal` ending a wait inside `open()` or a pass is a stop, not a failure.
+ *   with it, `{ stopped: <where> }` once `signal` aborts or it ends idle
+ * @throws {BoardRefusal} `bad-invocation` for `idle` without `watch`, before anything is asked of
+ *   the store. The refusal `take()` throws; and a renewal's failure the forwarder does not outlive.
+ *   The abort of `signal` ending a wait inside `take()`, `open()` or a pass is a stop, not a failure.
  */
-export async function runForwarding(door, { watch, emit, signal, timing }) {
+export async function runForwarding(door, { watch, idle, emit, signal, timing }) {
+  if (idle !== undefined && watch === undefined) throw new BoardRefusal('bad-invocation', 'an idle length ends a forwarder between the passes it watches for, so it needs a watch interval');
   try {
     await door.take();
-    return await forwardWhileHeld(door, { watch, emit, signal, timing });
+    return await forwardWhileHeld(door, { watch, idle, emit, signal, timing });
+  } catch (error) {
+    if (signal?.aborted && error?.name === 'AbortError') return { stopped: door.where };
+    throw error;
   } finally {
     await door.close();
   }
 }
 
-async function forwardWhileHeld(door, { watch, emit, signal, timing }) {
+async function forwardWhileHeld(door, { watch, idle, emit, signal, timing }) {
   const renewal = renewalOf(door, timing);
   const said = { faults: [] };
+  const { clock } = timing;
+  let busyAt = clock.now();
   try {
-    await door.open();
+    await door.open(renewal.progressed);
     emit({ forwarding: door.where });
     for (;;) {
-      const { faults, stoppedShort, ...line } = await door.pass(renewal.progressed);
+      const { faults, stoppedShort, quiet, ...line } = await door.pass(renewal.progressed);
       if (!stoppedShort) await renewal.progressed();
       sayFaultsWhereChanged(said, faults, emit);
       if (watch === undefined) return line;
-      if (didSomething(line)) emit(line);
+      if (idle === undefined && didSomething(line)) emit(line);
+      if (quiet !== true) busyAt = clock.now();
+      if (idle !== undefined && clock.now() - busyAt >= idle) {
+        if (!(await carriedOnAfterLastLook(door))) return { stopped: door.where };
+        busyAt = clock.now();
+      }
       if (!(await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: !stoppedShort }))) return { stopped: door.where };
     }
-  } catch (error) {
-    if (signal?.aborted && error?.name === 'AbortError') return { stopped: door.where };
-    throw error;
   } finally {
     await door.release();
   }
+}
+
+/**
+ * Lets the record go and looks once more for requests, as a forwarder that has been idle ends: a
+ * request written while it ended is then seen, and the record is taken again to decide it.
+ *
+ * @returns {Promise<boolean>} whether the run carries on: a request is waiting and the record was
+ *   taken again; false where none is, or another forwarder's record is live and decides it
+ */
+async function carriedOnAfterLastLook(door) {
+  await door.release();
+  if (!(await door.look())) return false;
+  try {
+    await door.take();
+  } catch (error) {
+    if (error instanceof BoardRefusal && error.code === 'forwarder-running') return false;
+    throw error;
+  }
+  return true;
 }
 
 function sayFaultsWhereChanged(said, faults, emit) {

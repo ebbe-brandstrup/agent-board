@@ -1,9 +1,12 @@
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { BoardRefusal } from '../refusal.mjs';
 import { forwarderRecord, hasLiveForwarder, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 
-import { jsonNamesIn, removeIfPresent, textIfPresent } from './files.mjs';
-import { writeInBoard } from './board-folders.mjs';
+import { jsonNamesIn, removeIfPresent, textIfPresent, writeAtomically } from './files.mjs';
+import { underClaimLock } from './claim-lock.mjs';
+
+/** @typedef {{ holder: string, length: number, pid?: string }} ForwarderLease a forwarder's token, how long its record stays live, and the id of its process */
 
 export { forwarderRecord, hasLiveForwarder, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 
@@ -18,46 +21,80 @@ export async function readForwarderRecords(folder) {
 }
 
 /**
- * @param {string} folder the board's forwarders folder
- * @param {number} now milliseconds since the epoch
- * @returns {Promise<boolean>} whether any forwarder's record there is live
- */
-export async function isForwarderLive(folder, now) {
-  return hasLiveForwarder(await readForwarderRecords(folder), now);
-}
-
-/**
  * Starts a forwarder's hold on the board: refuses while another forwarder's record is live, removes
- * the expired records it finds, and writes the forwarder's own. Two forwarders that start at once
- * both run, which the board's given identities make harmless.
+ * the lapsed records it finds, and writes the forwarder's own, all while holding the claim lock, so
+ * of forwarders that start at once one holds the board and the others are refused.
  *
- * @param {string} folder the board's forwarders folder
- * @param {ForwarderRecord} record the starting forwarder's
- * @param {number} now milliseconds since the epoch
- * @throws {BoardRefusal} `forwarder-running` while another forwarder's record is live
+ * @param {string} folder the board's forwarders folder, which is there (`makeBoard`)
+ * @param {ForwarderLease} lease the starting forwarder's
+ * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock
+ *   the wait for the claim lock runs on, and the signal that ends it
+ * @throws {BoardRefusal} `forwarder-running` while another forwarder's record is live, and nothing
+ *   is written; an `AbortError` once `signal` aborts while the claim lock is waited for
  */
-export async function takeForwarderRecord(folder, record, now) {
-  const found = await readForwarderRecords(folder);
-  if (hasLiveForwarder(found, now)) throw new BoardRefusal('forwarder-running', `a forwarder already runs for this board; its record in ${folder} is live`);
-  for (const { holder } of found) await removeIfPresent(fileOf(folder, holder));
-  await writeInBoard(path.dirname(folder), fileOf(folder, record.holder), serialiseForwarderRecord(record), () => now);
+export async function takeForwarderRecord(folder, lease, { clock, signal }) {
+  await underClaimLock(folder, { clock, signal }, async () => {
+    await removeLapsedWhereNoOtherIsLive(folder, lease, clock);
+    await writeAtomically(fileOf(folder, lease.holder), recordText(lease, clock), clock.now);
+  });
 }
 
 /**
- * Writes a running forwarder's own record again, which renews it. Each forwarder writes only its
- * own record, so a renewal that comes late leaves every other forwarder's as it was.
+ * Writes a running forwarder's own record again, which renews it, while holding the claim lock and
+ * where no other forwarder's record is live, removing the lapsed records it finds. It renews only a
+ * record that is there: it makes no folder, so a forwarder whose board folder was removed, or whose
+ * record was removed while it ran, does not make the board again, and ends.
  *
  * @param {string} folder the board's forwarders folder
- * @param {ForwarderRecord} record the forwarder's, made for the time it is written
- * @param {() => number} now milliseconds since the epoch, for the write's temporary file
+ * @param {ForwarderLease} lease the forwarder's
+ * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock
+ *   the wait for the claim lock runs on, and the signal that ends it
+ * @throws {BoardRefusal} `forwarder-running` where another forwarder's record is live, which has
+ *   taken over from this one; `no-board` where the forwarder's own record, or the forwarders folder
+ *   holding it, is not there; and in either case nothing is written. An `AbortError` once `signal`
+ *   aborts while the claim lock is waited for
  */
-export async function renewForwarderRecord(folder, record, now) {
-  await writeInBoard(path.dirname(folder), fileOf(folder, record.holder), serialiseForwarderRecord(record), now);
+export async function renewForwarderRecord(folder, lease, { clock, signal }) {
+  if (!(await isThere(folder))) throw goneRefusal(folder);
+  await underClaimLock(folder, { clock, signal }, async () => {
+    await removeLapsedWhereNoOtherIsLive(folder, lease, clock);
+    if (!(await isThere(fileOf(folder, lease.holder)))) throw goneRefusal(folder);
+    await writeAtomically(fileOf(folder, lease.holder), recordText(lease, clock), clock.now);
+  });
+}
+
+/** Removes the other forwarders' records, all lapsed, where none of them is live; run holding the claim lock. */
+async function removeLapsedWhereNoOtherIsLive(folder, lease, clock) {
+  const others = (await readForwarderRecords(folder)).filter(({ holder }) => holder !== lease.holder);
+  if (hasLiveForwarder(others, clock.now())) throw runningRefusal(folder);
+  for (const { holder } of others) await removeIfPresent(fileOf(folder, holder));
+}
+
+async function isThere(file) {
+  try {
+    await stat(file);
+    return true;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 /** Removes a stopping forwarder's own record. */
 export async function releaseForwarderRecord(folder, holder) {
   await removeIfPresent(fileOf(folder, holder));
+}
+
+function recordText({ holder, length, pid }, clock) {
+  return serialiseForwarderRecord(forwarderRecord(holder, clock.now(), length, pid));
+}
+
+function runningRefusal(folder) {
+  return new BoardRefusal('forwarder-running', `a forwarder already runs for this board; its record in ${folder} is live`);
+}
+
+function goneRefusal(folder) {
+  return new BoardRefusal('no-board', `this forwarder's record in ${folder} is not there, as where the board folder was removed, so it ends rather than make the board again`);
 }
 
 function fileOf(folder, holder) {

@@ -6,13 +6,6 @@ What this project builds next, soonest first. A shipped entry is removed rather 
 
 ## Next
 
-### The forwarder starts on demand
-
-A local board needs nothing installed or supervised. Any board command that finds no forwarder running starts one, a
-lock keeps it to one per board, and it ends after an idle spell, so a post on a local board is never answered `queued: "no-forwarder"`.
-A NATS board's forwarder holds the account's signing key, which members must never see, so the installation keeps
-running it under a supervisor of its own. The README shows how.
-
 ### A session the board cannot wake is never silent
 
 A message is never lost, but a member's session can stop hearing the board while the member still looks reachable:

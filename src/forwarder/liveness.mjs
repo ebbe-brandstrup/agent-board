@@ -13,12 +13,13 @@ export const RENEWALS_PER_LEASE = 4;
 export function leaseSlice(length) {
   return Math.max(1, Math.floor(length / RENEWALS_PER_LEASE));
 }
-const RECORD = { holder: 'text', until: 'time' };
+const RECORD = { holder: 'text', until: 'time', pid: 'text?' };
 const REFUSAL = { code: 'bad-record', what: "a forwarder's record" };
 
 /**
- * @typedef {Readonly<{ holder: string, until: string }>} ForwarderRecord a running forwarder, by a
- *   token of its own, and the time its record lapses unless a later pass renews it
+ * @typedef {Readonly<{ holder: string, until: string, pid?: string }>} ForwarderRecord a running forwarder, by a
+ *   token of its own, and the time its record lapses unless a later pass renews it, and the id of its
+ *   process, as text, where its board's store says it
  */
 
 /**
@@ -31,10 +32,11 @@ const REFUSAL = { code: 'bad-record', what: "a forwarder's record" };
  * @param {string} holder the forwarder's token
  * @param {number} now milliseconds since the epoch
  * @param {number} length milliseconds the record stays live, the board's forwarder lease
+ * @param {string} [pid] the id of the forwarder's process, which whoever started it may use to find it
  * @returns {ForwarderRecord}
  */
-export function forwarderRecord(holder, now, length) {
-  return Object.freeze({ holder, until: leaseUntil(now, length) });
+export function forwarderRecord(holder, now, length, pid) {
+  return Object.freeze({ holder, until: leaseUntil(now, length), ...(pid === undefined ? {} : { pid }) });
 }
 
 /** @param {ForwarderRecord} record @returns {string} the text of the forwarder's record file */

@@ -62,6 +62,7 @@ describe("one member's outbox, full of any kind of request, costs a pass a bound
   const onePassWithOthersPost = async () => {
     await files.writeToOutbox(critic, postTo(builder, 'from another member').asked, postTo(builder, 'from another member').text);
     const counts = { lookups: 0, decisions: 0 };
+    await board.allowForwarders();
     await runForwarder(board.folder, { emit: () => {}, timing: systemTiming, openRecord: countingRecord(counts) });
     const othersPostRecorded = (await files.recordedPosts()).some(({ from }) => from.equals(critic));
     return { ...counts, othersPostRecorded };
