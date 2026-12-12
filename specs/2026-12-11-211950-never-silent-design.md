@@ -17,306 +17,308 @@ resume, continue or fork, in every harness the board supports: Claude Code, pi, 
 
 **Goals.**
 
-- A member's state, working, listening, deaf or offline, and since when, is one current record per member that its
-  harness's events overwrite. `board present` and a new read of the state answer from it.
-- A message that stays unread while its member has had no receiver able to hand it over for a bound gets a
-  could-not-deliver fact carrying the member's state and since when at that moment, shown by `board facts`, kept in the
-  lasting record and in the recorder's view.
+- Whether a post ends could-not-deliver is decided from what the board sees alone: whether a waiter is attached for
+  the member, whether the harness process lives, whether the message was handed over, and whether it was read. No
+  harness event is needed for it, so a broken or changed harness hook never leaves a post in silence.
+- What a session is doing, working or idle, comes from its harness's hooks or extension, layered on top. It can only
+  hold the decision back while it is fresh, never make it.
+- A member's state, working, listening, deaf or offline, and since when, is one current record per member that the
+  board's own processes and the harness's events overwrite. `board present` and a new read of the state answer from it.
+- A could-not-deliver fact carries the member's state and since when at that moment, shown by `board facts`, kept in
+  the lasting record and in the recorder's view.
 - Every supported harness ships its door as a built artifact in `dist/`: Claude Code's hooks, pi's extension, agy's
   plugin, Codex's hooks. pi stops relying on an extension the integrator writes.
-- Every claim above is seen working against a real session of each harness, each scenario run once with its result
-  recorded, not only against a stand-in.
-- The repository's own agent instructions state the parity rule.
+- A harness contract document says which events and hand-over mechanisms the board uses from each supported harness
+  and how, and what a new harness must offer to reach parity.
+- A lean suite against real sessions of each harness runs at every ship, so a harness release that breaks what the
+  board uses is found at the next ship.
+- The repository's own agent instructions state the parity rule and point to the contract document.
 
 **Non-goals.** Closing each `TECH_DEBT.md` deafness entry: each becomes visible as a fact, which is the claim, and each
-entry is updated to say so. A history of a member's turns or presence: the state keeps no history. Retrying a failed
-hand-over within its run.
+entry is updated to say so. A history of a member's turns or presence. Retrying a failed hand-over within its run.
+Rewriting `TESTING.md` or rebalancing the existing suites, which another effort does; this effort adds its own tests in
+the shape that effort works toward, logic in pure cores with unit tests and a small real-harness suite.
 
-**Anti-goals.** A could-not-deliver fact for a session that was reachable throughout, such as one in a long turn with
-its receiver armed. A post that ends in neither fact because the forwarder that would have written it stopped. A
-supported harness whose guarantees rest on a stand-in alone. A state record that grows with use.
+**Anti-goals.** A post that ends in neither fact, because a hook broke, a harness changed, or the forwarder that would
+have written the fact stopped. A could-not-deliver fact for a session whose harness's layer works and says it is in a
+turn. A supported harness whose guarantees rest on a stand-in alone. A state record that grows with use. A
+real-harness suite that grows into a second copy of the unit tests.
 
 ## 2. The parity rule
 
-**Every harness the board supports has the same guarantees, delivered by the same parts, each seen working against a
-real session of that harness.** A harness is one row of data and one built door; the core has no branch per harness. A
-scenario a harness does not offer (a harness with no fork has no fork to test) is recorded as not offered, which is not
-a gap. A scenario a harness offers and the board cannot meet there is either met in this effort or the harness is
-declared unsupported, its row and door removed and the README saying why; it is never left supported with a caveat.
-The rule goes into a new `AGENTS.md` at the repository's root, with `CLAUDE.md` a symlink to it, naming no other
-project.
+**Every harness the board supports has the same guarantees, delivered by the same parts, and is exercised against a
+real session of that harness at every ship.** A harness is one row of data and one built door; the core has no branch
+per harness. A mechanism a harness does not offer (a harness with no fork has no fork to test) is recorded in the
+contract document as not offered, which is not a gap. A guarantee a harness cannot be brought to is met in this effort
+or the harness is declared unsupported, its row and door removed and the README saying why; it is never left supported
+with a caveat. The rule is stated in a new `AGENTS.md` at the repository's root, with `CLAUDE.md` a symlink to it,
+which points to the contract document and names no other project.
 
 ## 3. What the harnesses offer
 
 Known from the code, its journals and the installed harnesses (Claude Code; pi 1.8.0; agy 1.5.29; Codex 0.170.0):
 
 - **F1. Claude Code** has `SessionStart` (source `startup`, `resume`, `fork`, `compact`, `clear`), `UserPromptSubmit`,
-  `Stop`, `PreCompact` and `SessionEnd` hooks; `asyncRewake` wakes a session idle or busy.
+  `PreToolUse`, `PostToolUse`, `Stop`, `PreCompact` and `SessionEnd` hooks; `asyncRewake` wakes a session idle or busy.
 - **F2. pi** runs an extension inside its own process. Its events include `session_start` (reason `startup`, `reload`,
-  `new`, `resume`, `fork`), `input`, `agent_start`, `agent_settled`, `session_compact` and `session_shutdown`, which
-  fires on Ctrl+C, Ctrl+D, SIGHUP and SIGTERM. `sendUserMessage(text, { deliverAs: 'followUp' })` delivers a message
-  into the session, after the current run where one is running.
+  `new`, `resume`, `fork`), `input`, `agent_start`, `agent_settled`, `turn_start`, `turn_end`, `session_compact` and
+  `session_shutdown`, which fires on Ctrl+C, Ctrl+D, SIGHUP and SIGTERM. `sendUserMessage(text, { deliverAs:
+  'followUp' })` delivers a message into the session, after the current run where one is running.
 - **F3. agy** has `PreInvocation`, `PostInvocation`, `Stop`, `PreToolUse` and `SessionStart` hooks, all synchronous;
   `SessionStart` does not fire on resume and no session-end hook is known. Its receiver is a background command the
   agent starts at the plugin's request.
-- **F4. Codex** names `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `Stop`, `PreCompact` and `PostCompact` hooks in
-  its binary, has `resume` and `fork`, and `codex queue --thread <id> --message <text>` queues a message on a thread.
-- **F5. A receiver detects its own session's end** when its parent process goes, for every row whose receiver is the
+- **F4. Codex** names `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `Stop`, `PreToolUse`, `PostToolUse`,
+  `PreCompact` and `PostCompact` hooks in its binary, has `resume` and `fork`, and `codex queue --thread <id> --message
+  <text>` queues a message on a thread.
+- **F5. A receiver sees its harness process end** when its parent process goes, for every row whose receiver is the
   harness's child.
 
-Not yet measured, and measured first by the plan; each part resting on one names it:
+Not yet measured, and measured first by the plan; each part resting on one names it. The results become the first
+content of the contract document (P-CONTRACT).
 
-- **M1.** Which `SessionStart` source `claude --continue` and `claude --resume` give from the command line, and whether
-  `SessionEnd` fires when the terminal is closed (SIGHUP) and when the process is killed; whether the turn an
-  `asyncRewake` wake starts runs `UserPromptSubmit`, idle and busy; and whether a `Stop` hook can run with
-  `asyncRewake`.
-- **M2.** For Codex: how hooks are configured for one user or session, what each hook's input carries (session id,
-  prompt), whether `UserPromptSubmit` carries text queued by `codex queue`, and whether a queued message reaches an
-  idle interactive session without anything typed.
-- **M3.** For agy: whether a conversation's compaction, resume and closed terminal end the receiver with a signal it
-  handles, whether a fork exists, and how long a turn runs with no hook event in ordinary use.
-- **M4.** For pi: that an extension loaded from a package path keeps a receiver as its child across `agent_start`,
-  `agent_settled`, compaction and `session_shutdown`, and which events fire on `--continue`, `--resume` and `--fork`.
-- **M5.** For the candidate second wake path (P-SECOND-WAKE): whether, for each harness, a command the installation
-  names can wake a session that its receiver cannot reach, sharing nothing with the receiver.
+- **M1. Claude Code:** which `SessionStart` source `claude --continue` and `claude --resume` give from the command line;
+  whether `SessionEnd` fires on a closed terminal and on `kill -9`; whether the turn an `asyncRewake` wake starts, idle
+  and busy, runs `UserPromptSubmit`.
+- **M2. Codex:** how hooks are configured for one user or session; what each hook's input carries; whether
+  `UserPromptSubmit` carries text `codex queue` queued; whether a queued message reaches an idle interactive session
+  with nothing typed.
+- **M3. agy:** the signal a background receiver gets on compaction, resume and a closed terminal; whether a fork
+  exists.
+- **M4. pi:** that an extension loaded from a file keeps a receiver as its child across a turn, compaction and
+  `session_shutdown`, and which events fire on `--continue`, `--resume` and `--fork`.
+- **M5. A second wake path (P-SECOND-WAKE):** whether, for each harness, a command naming the session from outside it
+  can wake a session its receiver cannot reach.
+- **M6. The harness process:** that the receiver's parent process is the harness for each row, and that a process
+  identity (its id and start time) is readable on macOS and Linux by another process of the same user.
 
 A measurement that contradicts a part stops the build and goes to the owner before any code rests on it.
 
 ## 4. Approaches
 
-**Where the could-not-deliver decision is made.**
+**What decides could-not-deliver** (the owner's ruling, see the journal).
 
-1. **Chosen: the forwarder, from the member's current state.** The forwarder is the only writer of the lasting record
-   and already reads every member's requests each pass. A message to a member that has had no live receiver for the
-   bound, while the message is unread, gets the fact. One pure rule over values the forwarder reads.
-2. **A deadline per message from its post.** Rejected: a session in a long turn with its receiver armed is reachable
-   throughout, and a deadline from the post would call that silence. The bound counts time unreachable.
-3. **Derived when `facts` is asked.** Rejected: the roadmap wants the fact in the lasting record carrying the state at
-   that moment; a derived answer would change with the state, and a later reader could not trust it.
+1. **Chosen: a hybrid.** A baseline from what the board's own processes see decides the fact; the harness's events
+   add whether a session is in a turn, which only holds the decision back while it is fresh. A harness release that
+   breaks the layer costs, at worst, a working session shown as idle and, after the bound, a could-not-deliver that a
+   later read follows. No work is interrupted or lost, and no post is left silent.
+2. **The state from harness events, with a lease.** The first draft. Rejected: the decision then rests on each
+   harness's hooks firing as measured, and a harness release that changed them could leave a member looking reachable
+   with nothing behind it.
+3. **The baseline alone.** Rejected: a long turn after a wake that left no receiver would read as unreachable in
+   every harness every time, a could-not-deliver on a session doing its work.
 
-**How "deaf" is known.** A state written only by events cannot see a receiver killed outright, or a harness that
-crashed taking its receiver with it: no event would come. So the state record keeps the receiver's lease, renewed as
-the heartbeat is today, and a lapsed lease reads as deaf from the moment it lapsed. Rejected: events alone, which leave
-exactly the silent cases the effort exists for.
+**Who writes the fact.** The forwarder, the only writer of the lasting record, which already reads every member's
+requests each pass. Rejected: a deadline per message from its post (a session in a long turn with a waiter is
+reachable throughout), and deriving the fact when `facts` is asked (the roadmap wants it in the lasting record with
+the state at that moment).
 
-**How a harness reaches the board.** Chosen: one built door per harness in `dist/`, the probe installing exactly that
-door. Rejected: shipping pi's extension alone, which leaves Claude Code and Codex supported by a paragraph of the
+**How a harness reaches the board.** One built door per harness in `dist/`, the real-harness suite installing exactly
+that door. Rejected: shipping pi's extension alone, which leaves Claude Code and Codex supported by a paragraph of the
 README, the gap the parity rule names.
 
 ## 5. The parts
 
 The board's shape stands: a pure core behind one port, two boards, a forwarder that alone appends to the lasting
-record, receivers that settle nothing, and a harness as a row of data. This effort adds one member record, one fact
-kind, one forwarder rule and one door per harness, and replaces the heartbeat with the state record's lease.
+record, receivers that settle nothing, and a harness as a row of data. This effort adds one member record with two
+layers, one fact kind, one forwarder rule, one door per harness, a contract document and a real-harness suite, and
+replaces the heartbeat with the record's waiter lease.
 
-### P-STATE: a member's state, one current record
+### P-STATE: a member's state, one current record in two layers
 
-One record per member, written only by the member's own processes, overwritten and never appended. It holds what the
-member's events last said:
+One record per member, overwritten and never appended, written only by the member's own processes. Each field has one
+kind of writer:
 
-| Field | Written by | Meaning |
-| --- | --- | --- |
-| `session` | every event | the session the record is about |
-| `turn`, `turnSince` | turn started, turn ended | whether the session is in a turn, and since when |
-| `receiver` | receiver armed, receiver ended | the armed receiver, or none once it ended while armed |
-| `until` | receiver armed, each renewal, a turn's events, receiver ended | the time the session's lease lapses: renewed by the receiver and by the events within a turn (P-DECIDE); a receiver that ends while armed and outside a turn sets it to its end, as presence is withdrawn today |
-| `ended` | session ended | the time the session ended |
+| Layer | Field | Written by | Meaning |
+| --- | --- | --- | --- |
+| baseline | `session` | the receiver as it arms | the session the record is about |
+| baseline | `waiter`, `until` | the receiver: armed, each renewal, ended | the attached waiter and when its lease lapses; one that ends while attached sets `until` to its end, as presence is withdrawn today |
+| baseline | `harness` | the receiver as it arms | the harness process: the receiver's parent, by host, process id and start time |
+| baseline | `ended` | the receiver, seeing its parent go | when the harness process ended |
+| layer | `turn`, `turnSince`, `turnUntil` | the harness's events through its door | in a turn or not, since when, and the time the turn claim lapses unless an event within the turn renews it |
 
-**The state is a pure function of the record and the reader's clock**, never stored:
+The baseline is written by board code alone: the receiver is the board's process, whatever started it. The layer is
+written only by the harness's door.
+
+**The state is a pure function of the record, the reader's clock, and whether the recorded harness process lives**,
+never stored. Whether it lives is `alive`, `gone` or `unknown`: a reader on the recorded host checks the process id and
+its start time; a reader elsewhere answers `unknown`.
 
 | State | When | Since |
 | --- | --- | --- |
-| `offline` | `ended` is set | `ended` |
-| `deaf` | not offline, and the lease is lapsed, or not in a turn with no receiver armed | the lease's lapse, the receiver's end, or the session's first event |
-| `working` | a live lease, in a turn | `turnSince` |
-| `listening` | a live lease, not in a turn, a receiver armed | the later of the turn's end and the receiver's arming |
+| `offline` | `ended` is set, or the harness process is `gone` | `ended`, or the waiter's end where `gone` is found by a check |
+| `working` | not offline, and a turn claim not lapsed (`turnUntil` ahead) | `turnSince` |
+| `listening` | not offline or working, and a waiter attached (`until` ahead) | the later of the turn's end and the waiter's arming |
+| `deaf` | otherwise | the waiter's end, the turn claim's lapse, or unknown where the record holds neither |
 
-`present` is `working` or `listening`: a receiver runs, or a live turn will arm one by its end. A new read, `board state <id>`,
-prints `{ state, since }`.
+A turn claim from a harness process known to be gone does not count. `present` is `working` or `listening`. A new
+read, `board state <id>`, prints `{ state, since }`.
 
-**Each event changes only the fields it is about**, so a renewal never overwrites a turn's end and a turn's end never
-extends a lease: each write is a compare-and-set of the record, retried on conflict, on both boards.
+**Each writer changes only its fields**, each write a compare-and-set of the record, retried on conflict, on both
+boards. **A session's events do not overwrite another session's record**: an event whose session is not the record's
+is ignored, except a receiver arming for a new session, which takes the record (the member's one waiter is the newest,
+as today). So a layer event from an old process cannot mark a newer session working or idle.
 
-**A session's events do not overwrite another session's record.** An event whose session is not the record's
-`session` is ignored, except the two that take the member up: a receiver armed (the member's one receiver is the
-newest, as today) and a turn started. So a `SessionEnd` from an old process cannot mark a newer session offline.
+**Refusals.** Written only from the member's state folder on the local board and only with its credential on NATS,
+refused `not-granted` otherwise, as the heartbeat and the armed receiver are today. A record that does not parse is
+read as no record: `deaf`, since unknown.
 
-**Refusals.** The record is the member's: written only from the member's state folder on the local board and only
-with its credential on NATS, refused `not-granted` otherwise, as the heartbeat and the armed receiver are today. A
-record that does not parse is read as no record (deaf, since unknown).
+It replaces the heartbeat file and key; `board heartbeat` remains as a renewal of the waiter lease, for a member with
+no harness. A board written before this effort has no records, so every member reads `deaf` until its next receiver
+arms.
 
-It replaces the heartbeat file and the heartbeat key; `board heartbeat` remains as a renewal of the lease, for a member
-with no harness. A board written before this effort has no state records, so every member reads deaf until its next
-event, which costs nothing but a could-not-deliver for a message already waiting to a member that never returns.
+### P-LAYER: each row says which of its harness's events mean what
 
-### P-EVENTS: each row says which of its harness's events mean what
+A row gains `events`, a map from the harness's own event names to one of three meanings: `turn-started`, `in-turn`
+(renews the turn claim), `turn-ended`. One door, `board-state --as <id> --harness <name> [--session <id>] [--event
+<name>]`, reads the event on standard input as the row's other doors do, takes its meaning from the row, and writes
+it. A harness whose event already runs a door, as Claude Code's `UserPromptSubmit` runs the receiver, has that door
+write the meaning too, so no event runs two commands. Kinds are data: a new harness is a new row and a new map.
 
-A row gains `events`, a map from the harness's own event names to one of four meanings: `turn-started`, `turn-ended`,
-`session-ended`, or none. One door, `board-state --as <id> --harness <name> [--session <id>]`, reads the event on
-standard input as the row's other doors do, takes its meaning from the row, and writes it. A harness whose event
-already runs a door, as Claude Code's `UserPromptSubmit` runs the receiver, has that door write the meaning too, so no
-event runs two commands. Kinds are data: a new harness is a new row and a new map.
-
-| Row | turn-started | turn-ended | session-ended |
+| Row | turn-started | in-turn | turn-ended |
 | --- | --- | --- | --- |
-| `claude` | `UserPromptSubmit` | `Stop` | `SessionEnd`; the receiver seeing its parent go |
-| `pi` | `agent_start` | `agent_settled` | `session_shutdown`; the receiver seeing its parent go |
-| `codex` | `UserPromptSubmit` | `Stop` | `SessionEnd` (M2) |
-| `agy` | `PreInvocation` of a turn's first call | `Stop` that sends nothing back | the receiver seeing its parent go (M3) |
+| `claude` | `UserPromptSubmit` | `PreToolUse`, `PostToolUse` | `Stop` |
+| `pi` | `agent_start` | `turn_start`, `turn_end` | `agent_settled` |
+| `codex` | `UserPromptSubmit` | `PreToolUse`, `PostToolUse` (M2) | `Stop` |
+| `agy` | `PreInvocation` | `PostInvocation` | `Stop` |
 
-Compaction is not an event of its own: it happens inside a turn (`working`) or between turns (`listening`), and a run
-it keeps keeps its receiver (Claude Code's `compact` source, pi's `session_compact`).
+The turn claim lasts `leases.turn`, default 600,000 ms, from its last event. A turn with no event for longer, as one
+long tool call, or a layer a harness release broke, falls back to the baseline: that is the worst case the owner
+accepted. Session end is not a layer event: the baseline sees it.
 
 ### P-UNDELIVERABLE: the could-not-deliver fact
 
-A fourth fact kind, `undeliverable`, beside `delivered`, `read` and `answered`. Its record carries two more fields than
-the others, `state` and `since`, the member's state at the moment it was written; the record's shape is per kind, so
-no other fact gains them. A message has at most one, like every other kind. `board facts` shows it as
-`{ "undeliverable": { "at", "state", "since" } }`, and the recorder's view and spans carry the same.
+A fourth fact kind, `undeliverable`, beside `delivered`, `read` and `answered`. Its record carries two more fields,
+`state` and `since`, the member's state at the moment it was written; the record's shape is per kind, so no other fact
+gains them. A message has at most one. `board facts` shows it as `{ "undeliverable": { "at", "state", "since" } }`,
+and the recorder's view and spans carry the same.
 
 **A post's outcome** is `read` where its read is held, otherwise `undeliverable` where that is held, otherwise none
-yet. A read after an undeliverable is recorded as any read is: the fact said no session could be handed the message at
-that moment, and the read says it was read after all, as a resumed session does. Both stay true.
+yet. A read after an undeliverable is recorded as any read is: the fact said nothing could hand the message to a live
+session for the bound, and the read says it was read after all, as a resumed session does. Both stay true.
 
 ### P-DECIDE: when the forwarder writes it
 
-**A message is in reach** while something will hand it to a live session or that session will read it:
+**The baseline decides.** A message to a member is **out of reach** while it is unread and either no waiter is
+attached, or a waiter is attached and the message was already handed to the run that waiter serves: a session holding
+a message it was handed and did not read has dropped it (a hand-over that failed, a wake whose receiver was killed
+between its commit and its exit, a wake an earlier process's receiver committed into a new run). The four baseline
+observations decide it. A waiter counts as attached only while its lease is live and its harness process is not known
+to be gone, so a receiver that outlives a crashed session behind a shell no longer makes the member look reachable.
 
-- its member is `working`: a turn is running with a receiver armed, and that turn reads what reached it; or
-- its member is `listening` and the message has not been handed to the current run of the member's session: the live
-  receiver will hand it over.
+**The layer only holds it back.** While the member is `working`, the clock does not run: a turn in progress reads what
+reached it. A lapsed or absent claim holds nothing back.
 
-**It is out of reach** otherwise: its member is `deaf` or `offline`, or its member is `listening` while the message was
-handed to the session's current run and is still unread. A listening session holding a message it was handed and did
-not read has dropped it: a hand-over that failed, a wake whose receiver was killed between its commit and its exit, a
-wake an earlier process's receiver committed into the new run. Those are the `TECH_DEBT.md` cases where the member
-looks reachable and one message is not, and they fall under the same rule as a deaf member rather than a rule of
-their own.
-
-A pure rule, `undeliverableNow(message, its hand-over, member state, now, bound)`: the message has neither a read nor
-an undeliverable fact, it is out of reach, and `now` is at least `bound` past the moment it went out of reach: the
-latest of its delivery, the state's since, and, for a dropped message, its hand-over. The forwarder applies it each
-pass to each member's unread messages, reading the member's state record and wake record, and appends a fact for each
-that holds, with the state and since it read; a dropped message's state is written as `listening`, and its fact says
-it was handed over.
-
-**A session in a turn keeps its lease and arms a receiver no later than its turn's end.** That is the invariant every
-row keeps, so `working` is in reach for as long as the turn runs, however long, and a session that crashes in a turn
-lapses to `deaf` within one lease. The lease of a turn is renewed by the receiver where one runs, and otherwise by the
-session's own events within the turn; each row's mechanism is set by measurement:
-
-| Row | Lease within a turn | Receiver by the turn's end |
-| --- | --- | --- |
-| `claude` | the receiver armed by `UserPromptSubmit`; after a wake that lands mid-turn, `PreToolUse` and `PostToolUse` renew it (M1) | the turn a wake starts runs `UserPromptSubmit` where it does (M1); otherwise `Stop` arms one with `asyncRewake` |
-| `pi` | the extension, which lives in pi's process, renews it for as long as the session runs | the extension arms the next receiver as soon as it has sent a wake |
-| `agy` | `PreInvocation` and `PostInvocation` renew it | `Stop` sends the agent back to start one, as today |
-| `codex` | the receiver runs for the session's life and never exits to hand over | the same |
-
-A turn with no event for longer than a lease, as one long tool call under agy with no receiver, reads `deaf` until its
-next event; M3 measures whether that is reached in practice, and a candidate, a closing line of the board's in agy's
-wake asking the agent to start its next receiver first, is tried there. A row that cannot keep the invariant leaves its
-long turns out of reach, which §2 treats as a scenario the board cannot meet.
+A pure rule, `undeliverableNow({ message, handedAt?, state, now, bound })`: the message has neither a read nor an
+undeliverable fact, it is out of reach, the member is not `working`, and `now` is at least `bound` past the moment it
+was last in reach or held back: the latest of its delivery, the state's since, and its hand-over. The forwarder
+applies it each pass to each member's unread messages, reading the member's record and wake record, and appends a fact
+for each that holds, with the state and since it computed.
 
 **A failed hand-over is not left handed.** A command row whose hand-over fails removes the message from the run's
-hand-overs, so the run's receiver hands it again at its next look; only a hand-over that may have reached the session
-stays committed. That removes the Codex case by construction; the rule above still covers the windows that cannot be
-removed.
+hand-overs, so the run's receiver hands it again at its next look. That removes the Codex case by construction; the
+rule still covers the windows that cannot be removed.
 
-The bound is a lease of the board's, `undeliverable` under `leases`, "a member briefly out of reach from one that
-cannot be reached", default 300,000 ms. It is longer than the gap an exit row leaves between a wake and the turn that
-re-arms, and long enough that a person typing to a held Claude Code wake usually comes first.
+The bound is a lease of the board's, `undeliverable` under `leases`, default 300,000 ms. It is longer than the gap an
+exit row leaves between a wake and the turn that re-arms, and long enough that a person typing to a held Claude Code
+wake usually comes first.
 
-**The forwarder stays while a message waits for its outcome.** A forwarder that ends while an unread message has
-neither fact would leave it in neither. So a message without its outcome is work for the forwarder: on the local
-board, a pass that holds such a message is not idle in the sense of `forwarder-on-demand`'s idle spell, and a board
-command that finds no forwarder starts one, as that effort makes it. A NATS forwarder is supervised and does not end
-idle. This part is built once `forwarder-on-demand` is on `main`.
+**The forwarder stays while a message waits for its outcome.** A message without its outcome is work: on the local
+board a pass that holds one is not idle in the sense of `forwarder-on-demand`'s idle spell, and a board command that
+finds no forwarder starts one, as that effort makes it. A NATS forwarder is supervised and does not end idle. Built
+once `forwarder-on-demand` is on `main`.
 
 ### P-SECOND-WAKE: a candidate, tested, not required
 
-An installation may name a wake command in the configuration, `wake: { command: [...] }`, with `{member}`,
-`{session}` and `{harness}` standing for their values. Before writing an undeliverable fact the forwarder runs it once
-for that member and session; it shares nothing with the receiver. Whether it is built is decided by M5: it is built
-only if a real session shows it reaching a state the receiver cannot, and otherwise the journal records what was tried
-and the part is dropped.
+An installation may name a wake command in the configuration, `wake: { command: [...] }`, with `{member}`, `{session}`
+and `{harness}` standing for their values, which the forwarder runs once before writing an undeliverable fact,
+sharing nothing with the receiver. It is built only if M5 shows it reaching a session the receiver cannot; otherwise
+the journal records what was tried and the part is dropped.
 
 ### P-DOORS: one built door per harness
 
-Each door is built into `dist/` beside the commands, checked by `check:dist`, and is what the probe installs.
+Each door is built into `dist/` beside the commands, checked by `check:dist`, and is what the real-harness suite
+installs. A door translates and does nothing else, and fails open: a board refusal is reported on standard error, and
+the session goes on.
 
-- **Claude Code:** a plugin folder whose hooks run the receiver on `SessionStart` and `UserPromptSubmit` (as the
-  README's settings do today) and `board-state` on `Stop` and `SessionEnd`. The README's settings example stays, built
-  from the same hook list.
+- **Claude Code:** a plugin folder whose hooks run the receiver on `SessionStart` and `UserPromptSubmit`, as the
+  README's settings do today, and `board-state` on the row's other mapped events.
 - **pi:** an extension file. On `session_start` it runs the receiver with `--session-start <reason>` as its child; on
-  `input` it runs the receiver with the text, as the row says; when a receiver exits 0 with `text` it calls
-  `sendUserMessage(text, { deliverAs: 'followUp' })`; on `agent_start`, `agent_settled` and `session_shutdown` it writes
-  the meaning through `board-state`; on `session_shutdown` it ends its receiver. The member comes from `BOARD_MEMBER`,
-  as for agy; without it the extension does nothing.
-- **agy:** the existing plugin, gaining the turn events.
+  `input` it runs the receiver with the text; when a receiver exits 0 with `text` it calls `sendUserMessage(text, {
+  deliverAs: 'followUp' })`; on the row's mapped events it writes their meaning; on `session_shutdown` it ends its
+  receiver. The member comes from `BOARD_MEMBER`, as for agy; without it the extension does nothing.
+- **agy:** the existing plugin, gaining the mapped events.
 - **Codex:** a hooks configuration that runs `board-read` and `board-state` on its events and starts the long-running
-  receiver at `SessionStart` (M2 decides how a Codex receiver is started and kept).
+  receiver at `SessionStart`, as M2 settles.
 
-A door translates and does nothing else, and fails open: a board refusal is reported on standard error, and the
-harness's session goes on.
+### P-CONTRACT: the harness contract document
 
-### P-REAL: seen against real sessions
+A document at the repository's root, `HARNESSES.md`, that someone adding or maintaining a harness acts from. For each
+supported harness: the events the board uses and the meaning it takes from each, the hand-over mechanism, where the
+session and a new run come from, where read comes from, the door and how it is installed, and each mechanism the
+harness does not offer. Then what a new harness must offer to reach parity: a way to keep a waiter beside the session
+that is the harness's child, a hand-over that reaches the session idle and busy, a session id, a prompt-side text or
+transcript that read can come from, and turn events for the layer. Each requirement names the row field it fills.
+`check:docs` checks that the document names each row and each event in each row's map, and nothing a row does not
+hold. `AGENTS.md` points to it.
 
-A probe, `probes/sessions.mjs <harness> <scenario>`, outside the gates, runs a real session of the harness in a
-terminal multiplexer with its built door installed against a board in a temporary folder, posts to it, drives the
-scenario, and waits for the post's outcome fact. It prints what it saw and exits 0 where the outcome is the one the
-scenario expects. The scenarios, each run once per harness that offers it, with each result recorded in the journal:
+### P-REAL: a lean real-harness suite, at every ship
 
-| Scenario | Driven by | Expected outcome |
-| --- | --- | --- |
-| idle | post while the session waits for input | read |
-| mid-turn | post while the session is in a long turn | read |
-| compacting | post, then compact the session | read |
-| held | post while the session cannot be woken (the row's known deaf case, as a hook timeout shorter than the renewal) | undeliverable, state deaf |
-| crashed | post, then kill the harness outright | undeliverable; then read once resumed |
-| terminal closed | post, then close its terminal | undeliverable, state offline; then read once resumed |
-| resume, continue, fork | end the session, post, take it up again by each | read |
+A suite, `test/real/*.real.mjs`, run by a script of its own and by `full-gate`, so it runs at every ship. For each
+supported harness it runs real sessions with the built door installed against a board in a temporary folder, with
+short leases set in the board's configuration, in a scratch folder under `~/.cache/`. It covers the sunshine path of
+every event and hand-over the row uses, and one handling case important enough to need a real session:
 
-Each harness's real sessions cost model turns, so the probe is run by hand, never by a gate. The stand-ins stay, and
-the suites keep proving the contract against them.
+| Case | Covers |
+| --- | --- |
+| a session starts, is woken idle, reads and replies | the start event, the waiter, the hand-over idle, the read |
+| a message posted mid-turn is read | the hand-over busy, the turn events |
+| compaction keeps the run (where offered) | the run rule on compaction |
+| resume, continue and fork each take up the session and are handed what it had not read (where offered) | the run rule on each |
+| the harness process killed outright: the post ends undeliverable `offline`, then the resumed session reads it | the baseline, end to end |
+
+Each case asserts board facts and the member's state, never a model's wording. Each harness's cases share sessions
+where they can, use the cheapest model the harness offers and the shortest prompts, so the suite stays small and
+quick. A harness that is not installed or not signed in fails the suite with that reason; it never skips. All logic
+stays in pure cores with unit tests; this suite proves only that the real harness does what its row says.
 
 ## 6. Reach
 
-What this changes that other code and callers rely on:
-
-- **`board present`** answers from the state record instead of the heartbeat; its meaning is unchanged.
-- **`board heartbeat`** renews the record's lease instead of writing a heartbeat.
-- **`board facts`** and the record's fact shape gain the `undeliverable` kind; a consumer that listed the three kinds
-  meets a fourth. The recorder's view gains `state` and `since` on the facts table, and a view made before this effort
-  is refused as another board's (`bad-view`) or migrated, the builder's call, said in the README.
-- **The forwarder's pass** reads every member's state record and wake record, and holds its run while a message waits for its outcome. On NATS the forwarder already holds the account and reads both.
-- **Each door gains the events that renew a turn's lease** (§ P-DECIDE's table); the frame format is unchanged.
-- **A command row's failed hand-over** is handed again in its run, which `TECH_DEBT.md`'s entry on failed hand-overs then no longer describes for it.
+- **`board present`** answers from the record instead of the heartbeat; its meaning is unchanged.
+- **`board heartbeat`** renews the waiter lease instead of writing a heartbeat.
+- **`board facts`** and the fact record gain `undeliverable`; a consumer that listed the three kinds meets a fourth. The
+  recorder's view gains `state` and `since` on the facts table; a view made before this effort is refused (`bad-view`)
+  or migrated, the builder's call, stated in the README.
+- **The forwarder's pass** reads every member's record and wake record, checks harness processes on its host, and holds
+  its run while a message waits for its outcome. On NATS it already holds the account and reads both.
+- **A command row's failed hand-over** is handed again in its run.
 - **The agy plugin's `Stop` decision** reads `present`, now derived from the record.
-- **Configuration** gains `leases.undeliverable` and the candidate `wake`.
+- **Configuration** gains `leases.undeliverable`, `leases.turn` and the candidate `wake`.
+- **`full-gate`** gains the real-harness suite, so the machine that ships needs each harness installed and signed in;
+  `TESTING.md` gains one row naming it and nothing more.
 
 ## 7. Acceptance criteria
 
-Ids continue the agy effort's. Each is a case in the package's suites, run by the full gate, unless it says probe.
+Ids continue the agy effort's. Each is a case in the package's suites; A29 is the real-harness suite.
 
 | Id | Claim | Scenario |
 | --- | --- | --- |
-| A21 | A member's state is the pure function of its record and the clock. | Each row of the state table from a hand-written record; a lapsed lease is deaf from its lapse; an ended session is offline whatever its lease says. |
-| A22 | Each event changes only its fields, and only for its session. | A renewal racing a turn's end keeps both, on both boards; an old session's session-ended leaves a newer session's record as it was; a turn started by a new session takes the record. |
-| A23 | The state record is the member's alone. | Another member's process writing it is refused `not-granted`, on both boards. |
-| A24 | A message out of reach for the bound gets one undeliverable fact with the state and since at that moment. | Deaf and offline each write it; working never does, however long; listening does only for a message handed to the current run and unread; a read before the bound means none; a second pass writes no second; a read after it is recorded and both show in `facts`. |
-| A31 | A session in a turn keeps its lease and has a receiver armed by the turn's end. | For each row's stand-in, a wake landing mid-turn leaves the member `working` until the turn ends and `listening` after; a turn whose session dies lapses to `deaf`; a Codex hand-over that fails is handed again at the next look. Probe: the mid-turn scenario in a real session of each harness. |
-| A25 | No message ends in neither fact while the board is in use. | A local board whose forwarder would end its idle spell with an unread message to a deaf member keeps forwarding until the fact is written. |
+| A21 | A member's state is the pure function of its record, the clock and the harness process. | Each row of the state table from a hand-written record; a lapsed waiter is `deaf` from its lapse; a `gone` process is `offline` whatever the leases say; a turn claim from a `gone` process counts for nothing; a lapsed turn claim falls back to the baseline. |
+| A22 | Each writer changes only its fields, and only for its session. | A renewal racing a turn's end keeps both, on both boards; an old session's layer event leaves a newer session's record; a receiver arming for a new session takes the record. |
+| A23 | The record is the member's alone. | Another member's process writing it is refused `not-granted`, on both boards. |
+| A24 | A message out of reach for the bound gets one undeliverable fact with the state and since at that moment, and the layer only holds it back. | No waiter writes it; a dropped hand-over with a waiter writes it; `working` holds it back, and a lapsed claim does not; with the layer absent altogether every out-of-reach message still gets it; a read before the bound means none; a second pass writes no second; a read after it is recorded and both show. |
+| A25 | No message ends in neither fact while the board is in use. | A local forwarder that would end its idle spell with an unread message to a deaf member keeps forwarding until the fact is written. |
 | A26 | Each row's events mean what its map says. | For each row, each mapped event through its door writes its meaning, and an unmapped one writes nothing. |
 | A27 | Each door is built and fails open. | `check:dist` fails where a door is stale; each door without `BOARD_MEMBER` touches no board; with a board refusal each answers its harness's valid shape. |
 | A28 | pi's shipped extension keeps the `pi` row's contract. | A stand-in pi host loads the built extension and is woken, marks read and writes its turn events through it. |
-| A29 | The guarantees hold against real sessions. | Probe: every scenario of P-REAL each harness offers, run once, its result recorded in the journal; a scenario that fails is fixed or the harness declared unsupported (§2). |
-| A30 | The parity rule is the repository's instruction. | `AGENTS.md` states it, `CLAUDE.md` is a symlink to it, and neither names another project. |
+| A29 | Each supported harness does what its row says, against real sessions, at every ship. | The real-harness suite's cases (P-REAL) for each harness, run by `full-gate`; a case a harness cannot pass is fixed or the harness declared unsupported (§2). |
+| A30 | The parity rule and the contract are the repository's instructions. | `AGENTS.md` states the rule and points to `HARNESSES.md`, `CLAUDE.md` is a symlink to it, and neither names another project; `check:docs` fails where `HARNESSES.md` and a row's map disagree. |
+| A31 | A command row's failed hand-over is handed again. | A Codex stand-in whose queue fails once is handed the message at the next look. |
 
 ## 8. Left to the builder
 
-- How the state record is stored on each board, its compare-and-set, and whether the wake record's file holds it on the
-  local board.
+- How the record is stored on each board, its compare-and-set, and whether the wake record's file holds it locally.
+- How a process's start time is read on each platform, within M6's result.
 - The name and output of the state read, within `board <subcommand>`.
 - How the recorder's view takes the new columns.
-- Each door's file layout and install instructions in the README.
-- The probe's terminal driver and how it drives each scenario per harness.
+- Each door's file layout and install instructions, in the README and `HARNESSES.md`.
+- The real-harness suite's terminal driver, and how its cases share sessions.
