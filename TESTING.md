@@ -169,7 +169,7 @@ fixture that holds state across a file or a run says so.
 | `local/without-board-entry.mjs` | what a board opened in a case's own process is given so that it starts no forwarder: a running command with no `board` entry beside it | free |
 | `record-lookup.mjs` | the board's record as a decision looks it up, over values, and a record that counts its lookups | free |
 | `nats/stub-connection.mjs` | a stand-in for a NATS connection's wire, for unit tests that count requests | free |
-| `receiver/memory-board.mjs` | an in-memory board for the receiver's unit tests | free |
+| `receiver/walked.mjs` | one receiver's walk with its asks answered from values: the unread messages a look gives, the time a sleep or an empty look moves on, and each other observation as a function of what the walk has done so far; every ask but the time's logged with the time it was made at; `askBound` and `eachCallCounted`, the bound on how many asks a walk is answered, for a door case's port and effects too | free |
 
 | Fixture under `test/support/places/` | What it builds | Cost |
 | --- | --- | --- |

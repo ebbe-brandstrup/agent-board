@@ -17571,143 +17571,194 @@ async function readForReceiver(input) {
   }
 }
 
-// src/receiver/receiver.mjs
+// src/receiver/receiver-walk.mjs
+var ASKS3 = Object.freeze({
+  process: "process",
+  time: "time",
+  arm: "arm",
+  armed: "armed",
+  startRun: "start-run",
+  lastWake: "last-wake",
+  heartbeat: "heartbeat",
+  wait: "wait",
+  next: "next",
+  count: "count",
+  commit: "commit",
+  facts: "facts",
+  run: "run"
+});
+var RECEIVER_WALK = "a receiver's walk";
 var HEARTBEATS_PER_LEASE = 3;
 var WAIT_SLICE_MS = 500;
-async function receive({ port, member, harness, session, newRun = false, timeout: timeout2 = Infinity, interval, presence, receiver, effects }) {
+var NOW = Object.freeze({ ask: ASKS3.time });
+function* receiverWalk({ member, harness, session, newRun = false, timeout: timeout2 = Infinity, interval, presence, receiver }) {
   requireSessionId(session);
   const outcome2 = { handedOver: [], failed: [] };
-  const endedFirst = endedInItsProcess(effects);
+  const endedFirst = endedInItsProcess(yield { ask: ASKS3.process });
   if (endedFirst !== void 0) return { ...outcome2, ended: endedFirst };
-  await port.armReceiver(member, receiver);
+  yield { ask: ASKS3.arm, receiver };
   let ended;
   try {
-    ended = await served({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, effects, outcome: outcome2 });
+    ended = yield* served({ member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, outcome: outcome2 });
   } catch (error) {
-    await withdrawnQuietly(port, member, receiver);
+    yield* withdrawnQuietly(receiver);
     throw error;
   }
-  await withdrawnWhileArmed(port, member, receiver);
+  yield* withdrawnWhileArmed(receiver);
   return ended;
 }
-async function withdrawnWhileArmed(port, member, receiver) {
-  if (receiver.equals(await port.armedReceiver(member))) await port.heartbeat(member, 0);
+function* withdrawnWhileArmed(receiver) {
+  if (receiver.equals(yield { ask: ASKS3.armed })) yield { ask: ASKS3.heartbeat, lease: 0 };
 }
-async function withdrawnQuietly(port, member, receiver) {
+function* withdrawnQuietly(receiver) {
   try {
-    await withdrawnWhileArmed(port, member, receiver);
+    yield* withdrawnWhileArmed(receiver);
   } catch {
   }
 }
-async function served({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, effects, outcome: outcome2 }) {
-  if (newRun) await port.startRun(member, session);
+function* served({ member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, outcome: outcome2 }) {
+  if (newRun) yield { ask: ASKS3.startRun, session };
   const handOver = HAND_OVERS[harness.handOver.by];
-  const { deadline: deadline2, atDeadline } = endOf(harness, handOver, effects.now(), timeout2);
-  let lastWake2 = await port.lastWake(member);
-  let wakeFrom = nextWakeFrom(lastWake2, interval, effects.now());
+  const { deadline: deadline2, renews } = endOf(harness.longestWait, yield NOW, timeout2);
+  let lastWake2 = yield { ask: ASKS3.lastWake };
+  let wakeFrom = nextWakeFrom(lastWake2, interval, yield NOW);
   let heartbeatDue = -Infinity;
   for (; ; ) {
-    const ended = await whyItMustEnd({ port, member, receiver, effects });
+    const ended = yield* whyItMustEnd(receiver);
     if (ended !== void 0) return { ...outcome2, ended };
-    if (effects.now() >= deadline2) return { ...outcome2, ...await atDeadline({ port, member, harness, session, lastWake: lastWake2, effects }) };
-    if (effects.now() >= heartbeatDue) heartbeatDue = await keepHeartbeat(port, member, effects.now(), presence);
-    const wait2 = Math.min(WAIT_SLICE_MS, deadline2 - effects.now(), heartbeatDue - effects.now());
-    if (effects.now() < wakeFrom) {
-      await effects.sleep(Math.min(wait2, wakeFrom - effects.now()));
+    let now = yield NOW;
+    if (now >= deadline2) return { ...outcome2, ...renews ? yield* handOver.atLongestWait({ harness, session, lastWake: lastWake2 }) : { ended: "timeout" } };
+    if (now >= heartbeatDue) {
+      heartbeatDue = yield* keptHeartbeat(now, presence);
+      now = yield NOW;
+    }
+    const { sleep, look } = pauseBefore({ now, deadline: deadline2, heartbeatDue, wakeFrom });
+    if (sleep !== void 0) {
+      yield { ask: ASKS3.wait, ms: sleep };
       continue;
     }
-    const first = await port.nextUnread(member, { session, timeout: wait2 });
+    const first = yield { ask: ASKS3.next, session, timeout: look };
     if (first === void 0) continue;
-    const gathered = await gatheredWake({ port, member, harness, session, first });
-    const endedWhileGathering = await whyItMustEnd({ port, member, receiver, effects });
+    const gathered = yield* gatheredWake({ member, harness, session, first });
+    const endedWhileGathering = yield* whyItMustEnd(receiver);
     if (endedWhileGathering !== void 0) return { ...outcome2, ended: endedWhileGathering };
-    const waitingAfter = Math.max(0, await port.unreadCount(member, session) - gathered.length);
-    const at = effects.now();
-    if (!await port.commitWake(member, { session, ids: gathered.map(({ id }) => id.toString()), at, follows: lastWake2 })) {
-      lastWake2 = await port.lastWake(member);
-      wakeFrom = nextWakeFrom(lastWake2, interval, effects.now());
+    const waitingAfter = Math.max(0, (yield { ask: ASKS3.count, session }) - gathered.length);
+    const at = yield NOW;
+    if (!(yield { ask: ASKS3.commit, session, ids: gathered.map(({ id }) => id.toString()), at, follows: lastWake2 })) {
+      ({ lastWake: lastWake2, wakeFrom } = yield* afterRefusedCommit({ followed: lastWake2, at, interval }));
       continue;
     }
     lastWake2 = at;
     wakeFrom = at + interval;
-    const wake = await committedWake({ port, member, gathered, waitingAfter });
+    const wake = yield* committedWake({ member, gathered, waitingAfter });
     if (wake.ids.length === 0) continue;
-    const handedOver = await handOver.wake({ harness, session, wake, effects, outcome: outcome2 });
+    const handedOver = yield* handOver.wake({ harness, session, wake, outcome: outcome2 });
     if (handedOver !== void 0) return { ...outcome2, ...handedOver };
   }
 }
-function endOf(harness, handOver, now, timeout2) {
-  const renewsAt = now + harness.longestWait;
-  if (renewsAt <= now + timeout2) return { deadline: renewsAt, atDeadline: handOver.atLongestWait };
-  return { deadline: now + timeout2, atDeadline: async () => ({ ended: "timeout" }) };
+function* keptHeartbeat(now, presence) {
+  yield { ask: ASKS3.heartbeat, lease: presence };
+  return now + presence / HEARTBEATS_PER_LEASE;
 }
-async function gatheredWake({ port, member, harness, session, first }) {
+function* afterRefusedCommit({ followed, at, interval }) {
+  const lastWake2 = yield { ask: ASKS3.lastWake };
+  const wokenAt = lastWake2 === followed ? at : lastWake2;
+  return { lastWake: lastWake2, wakeFrom: nextWakeFrom(wokenAt, interval, yield NOW) };
+}
+function endOf(longestWait, now, timeout2) {
+  const renewsAt = now + longestWait;
+  if (renewsAt <= now + timeout2) return { deadline: renewsAt, renews: true };
+  return { deadline: now + timeout2, renews: false };
+}
+function nextWakeFrom(lastWake2, interval, now) {
+  return lastWake2 === void 0 ? -Infinity : Math.min(lastWake2, now) + interval;
+}
+function pauseBefore({ now, deadline: deadline2, heartbeatDue, wakeFrom }) {
+  const wait2 = Math.min(WAIT_SLICE_MS, deadline2 - now, heartbeatDue - now);
+  return now < wakeFrom ? { sleep: Math.min(wait2, wakeFrom - now) } : { look: wait2 };
+}
+function* gatheredWake({ member, harness, session, first }) {
   const gathered = [];
-  for (let message = first; message !== void 0; message = await port.nextUnread(member, { session, timeout: 0, except: gathered.map(({ id }) => id) })) {
-    const { maxBytes, lineEndBytes } = harness;
+  const { maxBytes, lineEndBytes } = harness;
+  for (let message = first; message !== void 0; message = yield { ask: ASKS3.next, session, timeout: 0, except: gathered.map(({ id }) => id) }) {
     const frame = framed(message, { reader: member, maxBytes: wakeRoom(maxBytes, lineEndBytes), lineEndBytes });
     if (!fitsWake([...gathered.map((each) => each.frame), frame], maxBytes, lineEndBytes)) break;
     gathered.push({ id: message.id, frame });
   }
   return gathered;
 }
-async function committedWake({ port, member, gathered, waitingAfter }) {
+function* committedWake({ member, gathered, waitingAfter }) {
   const unread = [];
-  for (const each of gathered) if (!await isReadAsFarAsKnown(port, member, each.id)) unread.push(each);
+  for (const each of gathered) if (!(yield* isReadAsFarAsKnown(member, each.id))) unread.push(each);
   if (unread.length === 0) return { ids: [], text: "" };
   return { ids: unread.map(({ id }) => id.toString()), text: wakeText(unread.map(({ frame }) => frame), waitingAfter) };
 }
 var HAND_OVERS = {
   exit: {
-    wake: async ({ harness, wake, outcome: outcome2 }) => {
+    *wake({ harness, wake, outcome: outcome2 }) {
       outcome2.handedOver.push(...wake.ids);
       return { ended: "handed-over", exit: exitOf(harness, wake.text) };
     },
-    atLongestWait: async ({ port, member, harness, session, lastWake: lastWake2, effects }) => {
-      if (!await port.commitWake(member, { session, ids: [], at: effects.now(), follows: lastWake2 })) return { ended: "newer-receiver" };
+    *atLongestWait({ harness, session, lastWake: lastWake2 }) {
+      const at = yield NOW;
+      if (!(yield { ask: ASKS3.commit, session, ids: [], at, follows: lastWake2 })) return { ended: "newer-receiver" };
       return { ended: "renewed", exit: exitOf(harness, RENEWAL_NOTE) };
     }
   },
   command: {
-    wake: async ({ harness, session, wake, effects, outcome: outcome2 }) => {
-      const { status } = await effects.run(handOverCommand(harness, { session, text: wake.text }));
+    *wake({ harness, session, wake, outcome: outcome2 }) {
+      const { status } = yield { ask: ASKS3.run, argv: handOverCommand(harness, { session, text: wake.text }) };
       if (status === 0) outcome2.handedOver.push(...wake.ids);
       else outcome2.failed.push(...wake.ids.map((id) => ({ id, status })));
       return void 0;
     },
-    atLongestWait: async () => ({ ended: "timeout" })
+    *atLongestWait() {
+      return { ended: "timeout" };
+    }
   }
 };
 function exitOf(harness, text2) {
   return { stream: harness.handOver.stream, status: harness.handOver.status, text: text2 };
 }
-function nextWakeFrom(lastWake2, interval, now) {
-  return lastWake2 === void 0 ? -Infinity : Math.min(lastWake2, now) + interval;
-}
-function endedInItsProcess(effects) {
-  if (effects.stopped()) return "stopped";
-  if (effects.sessionEnded()) return "session-ended";
+function endedInItsProcess({ stopped, sessionEnded: sessionEnded2 }) {
+  if (stopped) return "stopped";
+  if (sessionEnded2) return "session-ended";
   return void 0;
 }
-async function whyItMustEnd({ port, member, receiver, effects }) {
-  const ended = endedInItsProcess(effects);
+function* whyItMustEnd(receiver) {
+  const ended = endedInItsProcess(yield { ask: ASKS3.process });
   if (ended !== void 0) return ended;
-  const armed = await port.armedReceiver(member);
+  const armed = yield { ask: ASKS3.armed };
   if (armed === void 0) return "not-armed";
   if (!receiver.equals(armed)) return "newer-receiver";
   return void 0;
 }
-async function isReadAsFarAsKnown(port, member, id) {
+function* isReadAsFarAsKnown(member, id) {
   try {
-    return (await port.facts(member, id)).read !== void 0;
+    return (yield { ask: ASKS3.facts, reader: member, id }).read !== void 0;
   } catch (error) {
     if (error instanceof BoardRefusal) return false;
     throw error;
   }
 }
-async function keepHeartbeat(port, member, now, presence) {
-  await port.heartbeat(member, presence);
-  return now + presence / HEARTBEATS_PER_LEASE;
+
+// src/receiver/receiver.mjs
+function receive({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, effects }) {
+  return answeredWalk(receiverWalk({ member, harness, session, newRun, timeout: timeout2, interval, presence, receiver }), {
+    [ASKS3.process]: () => ({ stopped: effects.stopped(), sessionEnded: effects.sessionEnded() }),
+    [ASKS3.time]: () => effects.now(),
+    [ASKS3.arm]: (ask) => port.armReceiver(member, ask.receiver),
+    [ASKS3.armed]: () => port.armedReceiver(member),
+    [ASKS3.startRun]: (ask) => port.startRun(member, ask.session),
+    [ASKS3.lastWake]: () => port.lastWake(member),
+    [ASKS3.heartbeat]: ({ lease }) => port.heartbeat(member, lease),
+    [ASKS3.wait]: ({ ms }) => effects.sleep(ms),
+    [ASKS3.next]: ({ session: run, timeout: wait2, except }) => port.nextUnread(member, { session: run, timeout: wait2, except }),
+    [ASKS3.count]: (ask) => port.unreadCount(member, ask.session),
+    [ASKS3.commit]: ({ session: run, ids, at, follows }) => port.commitWake(member, { session: run, ids, at, follows }),
+    [ASKS3.facts]: ({ reader, id }) => port.facts(reader, id),
+    [ASKS3.run]: ({ argv }) => effects.run(argv)
+  }, RECEIVER_WALK);
 }
 
 // src/receiver/commands.mjs

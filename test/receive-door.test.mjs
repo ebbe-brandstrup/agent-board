@@ -8,6 +8,7 @@ import { framed, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { finish } from '../src/process-io.mjs';
 import { otherWorkFirst, virtualClock } from './support/values/clock.mjs';
+import { askBound, eachCallCounted } from './support/values/receiver/walked.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { timeText } from '../src/time-forms.mjs';
 import { systemClock } from '../src/system-clock.mjs';
@@ -19,22 +20,35 @@ const messageSaying = (text) => {
 };
 
 const SESSION = 'claude-session-1';
+const TIMING = timingOf(undefined, virtualClock());
 
 /**
  * What `board-receive` reaches, around a board in memory whose reads fail with an error that is not
  * a refusal, so none is read, and whose record shows the messages in `handed` handed to the session `SESSION`.
+ * The facts of a message in `readByTheCritic` show it read to the critic, its recipient, alone.
+ * `effects` replaces the receiver's process effects it names; a command it runs exits 0 unless they
+ * say otherwise. Every call of the port and the effects counts against the bound a receiver's walk
+ * is answered within (`askBound`). `heartbeats` holds the lease of each heartbeat, in order.
  */
-function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION }, wakeInterval = 1000, wokenAt }) {
+function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION }, wakeInterval = 1000, wokenAt, readByTheCritic = [], effects = {} }) {
   const armed = [];
   const wakes = [];
+  const heartbeats = [];
+  const counted = askBound();
   const recorded = new Set(handed.map((message) => `${SESSION}/${message.id}`));
   let time = 0;
   const port = {
     markRead: async () => { throw new Error('disk on fire'); },
-    facts: async () => ({ delivered: timeText(time) }),
+    facts: async (reader, id) => {
+      const read = reader.equals(critic) && readByTheCritic.some((message) => message.id.equals(id));
+      return read ? { delivered: timeText(time), read: timeText(time) } : { delivered: timeText(time) };
+    },
     armReceiver: async (member, receiver) => { armed.push(receiver); },
     armedReceiver: async () => armed.at(-1),
-    heartbeat: async () => ({ until: timeText(time) }),
+    heartbeat: async (member, lease) => {
+      heartbeats.push(lease);
+      return { until: timeText(time + lease) };
+    },
     startRun: async (member, session) => {
       for (const key of [...recorded]) if (key.startsWith(`${session}/`)) recorded.delete(key);
     },
@@ -55,13 +69,14 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     unreadCount: async (member, session) => unread.filter(({ id }) => !recorded.has(`${session}/${id}`)).length,
     lastWake: async () => wakes.at(-1) ?? wokenAt,
   };
+  const counting = eachCallCounted(port, counted);
   const io = {
-    board: async () => ({ port, wakeInterval, timing: timingOf(undefined, virtualClock()) }),
-    port: async () => port,
+    board: async () => ({ port: counting, wakeInterval, timing: TIMING }),
+    port: async () => counting,
     readStdin: async () => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...event }),
-    receiverEffects: () => ({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, sessionEnded: () => false, stopped: () => false }),
+    receiverEffects: () => eachCallCounted({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, sessionEnded: () => false, stopped: () => false, run: async () => ({ status: 0 }), ...effects }, counted),
   };
-  return { io, armed, wakes };
+  return { io, armed, wakes, heartbeats };
 }
 
 test('a receiver whose read step fails with an error that is not a refusal still arms, hands over only what its session was not handed, and reports the error', async () => {
@@ -72,6 +87,40 @@ test('a receiver whose read step fails with an error that is not a refusal still
   assert.deepEqual([exitCode, value.handedOver, value.ended], [2, [after.id.toString()], 'handed-over']);
   assert.deepEqual([value.read, value.queued, value.refused, value.readFailed], [[], [], [], 'disk on fire']);
   assert.ok(stderr.includes(`Message ${after.id} `));
+});
+
+test("a receiver's wake leaves out a message the board shows its member read, and says how many more wait as the board counts them", async () => {
+  const [readMeanwhile, next, tooLarge] = [messageSaying('read as the wake was committed'), messageSaying('next'), messageSaying('x'.repeat(60_000))];
+  const { io } = ioWhoseReadsFail([readMeanwhile, next, tooLarge], { prompt: '', readByTheCritic: [readMeanwhile] });
+  const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  assert.deepEqual([exitCode, value.handedOver, stderr], [2, [next.id.toString()], wakeText([framed(next, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.claude.maxBytes) })], 1)]);
+});
+
+test('a receiver asked to stop, or whose session has ended, before it arms ends saying which, arming nothing', async () => {
+  for (const [ending, ended] of [['stopped', 'stopped'], ['sessionEnded', 'session-ended']]) {
+    const { io, armed } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '', effects: { [ending]: () => true } });
+    const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+    assert.deepEqual([exitCode, value.ended, armed.length], [0, ended, 0], ending);
+  }
+});
+
+test("a receiver keeps its member present for the board's presence lease from before it looks, and withdraws the presence as it ends", async () => {
+  const { io, heartbeats } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '' });
+  const { exitCode } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  assert.deepEqual([exitCode, heartbeats], [2, [TIMING.leases.presence, 0]]);
+});
+
+test('a codex receiver queues the wake on its session with codex queue, and reports a queue that does not exit 0 as failed for each message the wake held', async () => {
+  const waiting = messageSaying('for the codex thread');
+  const ran = [];
+  const run = async (argv) => {
+    ran.push(argv);
+    return { status: 3 };
+  };
+  const { io } = ioWhoseReadsFail([waiting], { prompt: '', effects: { run } });
+  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'codex', '--session', 'codex-thread', '--timeout', '1000'], io, { forHarness: true });
+  assert.deepEqual([exitCode, value.handedOver, value.failed, value.ended], [0, [], [{ id: waiting.id.toString(), status: 3 }], 'timeout']);
+  assert.deepEqual(ran, [['codex', 'queue', '--thread', 'codex-thread', '--message', wakeText([framed(waiting, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.codex.maxBytes) })], 0)]]);
 });
 
 test("a claude receiver whose event carries no session id fails as a hook does, arming nothing", async () => {

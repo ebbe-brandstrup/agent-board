@@ -7,7 +7,7 @@ import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { makeOwnFolder, ownFoldersOf } from '../src/local/board-folders.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { HEARTBEATS_PER_LEASE } from '../src/receiver/receiver.mjs';
+import { HEARTBEATS_PER_LEASE } from '../src/receiver/receiver-walk.mjs';
 import { DEFAULT_LEASES } from '../src/timing.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 

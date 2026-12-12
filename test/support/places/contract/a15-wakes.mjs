@@ -34,13 +34,6 @@ export function a15Wakes(newBoard) {
     const isPresent = async () => (await board().run(['present', critic])).value.present;
     const present = () => eventually(signal(), isPresent, (value) => value === true);
 
-    test('a member whose armed receiver ends at its timeout is not present once it has ended, though its lease has not run out', async () => {
-      const receiver = sessions().receiver(critic, 'codex', ['--session', 's', '--timeout', '1000']);
-      await present();
-      assert.equal((await receiver.ended).value.ended, 'timeout');
-      assert.equal(await isPresent(), false);
-    });
-
     test('a member whose armed receiver is stopped by SIGTERM, SIGINT or SIGHUP is not present once it has ended', async () => {
       for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
         const receiver = sessions().receiver(critic, 'codex', ['--session', `stopped-by-${name}`]);

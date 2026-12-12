@@ -150,7 +150,7 @@ files whose LOGIC rows the map lists.
 - [ ] Run S9.
 - [ ] Commit per core.
 
-### T4: The receiver's decisions are pure, and its in-memory board retires
+### [x] T4: The receiver's decisions are pure, and its in-memory board retires
 
 **Files:** `src/receiver/receiver.mjs` (the loop); new pure modules beside it for its decisions;
 `test/receiver.test.mjs`, `test/receiver-wakes.test.mjs`, `test/receiver-presence.test.mjs`;
