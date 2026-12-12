@@ -81,7 +81,7 @@ Each is run from the worktree's root. The baseline is at `cb85394` unless it say
 
 ## Tasks
 
-### T0: Re-map against main
+### [x] T0: Re-map against main
 
 - [ ] Merge `main` into the branch (`git merge main`); forwarder-on-demand changes many test files and may have merged.
 - [ ] For each test file the merge changed, re-read its cases against the map and update the map's rows in
@@ -133,7 +133,10 @@ files whose LOGIC rows the map lists.
   `local/adapter.mjs`, beside `messageShownTo`, which gains tests of its own); the forwarder's pass plan (bounded work
   per pass, oldest first, one decision call, passing over a broken member), counted with a fake record; the NATS
   unread rule and its request count against `test/nats/stub-connection.mjs`; outbox tidying; the recorder's default
-  view path. Each adapter calls its core; its output does not change.
+  view path. From the re-map at `a95e96f`: the forwarder starter's decisions in `src/local/forwarder-starter.mjs`
+  (whether to start, the retry interval, when to give up, whose output becomes `forwarder.log`), so
+  `test/local/fake-board-entry.mjs`, a stand-in for the package's own `board` entry, retires; and the relative
+  `BOARD_CONFIG` resolution in `src/config.mjs`, given a unit test. Each adapter calls its core; its output does not change.
 - Group the moves by the mechanism that put each rule in a door: a rule decided in adapter or command code, or a
   collaborator reached as a global (the clock, `process.stdout`, the environment). A move is closed when the rule is
   in a core and the door only calls it, not when the case has a new home; a second case on the same mechanism is the
