@@ -21,7 +21,9 @@ per board type, replace the dist re-run.
 
 ## Implementation handoff
 
-- **Branch:** `implement/test-strategy`, merging into `main`.
+- **Branch:** `implement/test-strategy`.
+- **Merges into:** `main`; the branch's base for review is `a95e96f` (main, forwarder-on-demand included, merged in
+  after planning).
 - **Tests:** written and reviewed on the standard in `TESTING.md` and the fixtures it points to; give the same
   instruction, naming that file, to any subagent that writes or reviews tests. From T1 on, that file states this
   design's strategy.

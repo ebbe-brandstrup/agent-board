@@ -110,7 +110,10 @@ A test's kind is its file's suffix, and nothing else.
 | `check:docs` | as today | — | on every push, in CI; documents-only changes; inside the full gate |
 | `check:dist` | as today | — | on every push, in CI; inside the full gate |
 | `full-gate` | quick gate, `check:docs`, `check:dist`, the door tier from `bin/`, the flows from `dist/` | 90 s at load < 16 | once, when the work is done; its last run is on the merge's result |
-| ship | the harness suite: real sessions of each installed harness against the built doors | outside the 90 s | at every ship |
+| ship | `full-gate`, then the harness suite, never-silent's own npm script: real sessions of each installed harness against the built doors | outside the 90 s | at every ship |
+
+`full-gate` stays hermetic: no network, no model turns, nothing installed but Node and `nats-server`. The harness suite
+is never part of it.
 
 Each gate's last line is `quick gate wall time: <seconds> s` (and `full gate wall time: …`), to the hundredth, printed
 by the gate itself, and `TESTING.md` records each figure with its revision and the one-minute load at its start and
