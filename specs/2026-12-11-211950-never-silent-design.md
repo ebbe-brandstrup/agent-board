@@ -246,6 +246,8 @@ the package ships is brought to it:
 - **`--help` on every command and every subcommand** prints that command's whole contract: its usage, what it does,
   what it prints, and what it refuses. `board post --help` answers as `board --help` already does for the whole
   command, rather than being refused.
+- **A command or subcommand run with no arguments at all** prints its contract, as `--help` does, whatever level it
+  sits at, exiting as a bad invocation does, so a script that forgot its arguments is not told it succeeded.
 - **An invocation missing what it needs** is refused as today, `bad-invocation`, and its answer carries the same
   contract beside its `why`, so the first wrong try teaches the right one.
 - **An answer that carries a state or a fact the caller must act on** says what it means and what to do (`means`,
@@ -344,7 +346,7 @@ Ids continue the agy effort's. Each is a case in the package's suites; A29 is th
 | A29 | Each supported harness does what its row says, against real sessions, at every ship. | The real-harness suite's cases (P-REAL) for each harness, run by `full-gate`; a case a harness cannot pass is fixed or the harness declared unsupported (§2). |
 | A30 | The parity rule and the contract are the repository's instructions. | `AGENTS.md` states the rule and points to `HARNESSES.md`, `CLAUDE.md` is a symlink to it, and neither names another project; `check:docs` fails where `HARNESSES.md` and a row's map disagree. |
 | A32 | An answer carrying an undeliverable fact or a state says what it means and what to do. | `board facts` for an undeliverable message carries `means`, which names the state, says the message stays waiting for the member's next session, that a plain re-post is a second message and the same `--id` is the same message, and that a later read means it was read; `board state` carries `means` for each state. |
-| A33 | Every command explains itself. | For every command and subcommand in the table the commands print their help from: `--help` prints its usage, what it does, prints and refuses; an invocation missing a required argument is refused `bad-invocation` with the same contract beside `why`; a command added to the table with no contract fails the case. |
+| A33 | Every command explains itself. | For every command and subcommand in the table the commands print their help from: `--help` prints its usage, what it does, prints and refuses; run with no arguments it prints the same; an invocation missing a required argument is refused `bad-invocation` with the same contract beside `why`; a command added to the table with no contract fails the case. |
 | A31 | A command row's failed hand-over is handed again. | A Codex stand-in whose queue fails once is handed the message at the next look. |
 
 ## 8. Left to the builder

@@ -267,8 +267,8 @@ invocation's answer), `src/receiver/commands.mjs`, `src/recorder/command.mjs`, `
 - Produces: `contractOf(command, subcommand?) -> { usage, does, prints, refuses }` from the one table every command's
   help is printed from; a `bad-invocation` answer `{ refused, why, contract }`.
 
-- [ ] **Write the failing case** that walks every command and subcommand in the table: `--help` prints its contract,
-      and an invocation missing a required argument is refused `bad-invocation` with that contract; `a table entry with
+- [ ] **Write the failing case** that walks every command and subcommand in the table: `--help` prints its contract, so does
+      running it with no arguments, and an invocation missing a required argument is refused `bad-invocation` with that contract; `a table entry with
       no contract fails`; `a door's --help and bad invocation print the contract on standard error, its standard output
       left to its harness`.
 - [ ] **Run**; see it fail for `board post --help` and the terse refusals. **Implement**; run green with
