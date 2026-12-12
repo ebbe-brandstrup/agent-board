@@ -152,6 +152,26 @@ adapters' wake records. Tests: `test/receiver.test.mjs`, `test/receiver-presence
 - [ ] **Run**; see them fail. **Implement**; run the receiver unit tests and both boards' receiver suites green.
       **Commit.**
 
+### T4b: The member's record holds its armed receiver (P-STATE, A5)
+
+A refactor that T4's reviews asked for. The board keeps the armed receiver apart from the member's record (a file on
+the local board, the `receivers` bucket on NATS), so the core's rule that only the armed receiver may arm, renew or end
+the waiter reads one store and commits to another: an arming that lands between the read and the commit lets a retired
+receiver's end in, and the member reads deaf until the newer arming is recorded. Arming becomes a change of the
+member's record, so one commit decides who is armed and what the waiter is.
+
+**Files:** `src/member-events.mjs`, `src/member-records.mjs`, both adapters and their record stores, `src/nats/layout.mjs`
+and `src/nats/permissions.mjs` where the `receivers` bucket goes, `src/receiver/waiter-record.mjs`. Tests: the core's,
+A5 on both boards, the receiver-presence cases.
+
+**Interfaces:**
+- Produces: `armReceiver(member, receiver)` arms by recording it in the member's record; `armedReceiver(member)` reads
+  it from there. A5 (one receiver per member, the newest) holds as before.
+
+- [ ] **Write the failing case:** `an arming that lands while a retired receiver writes its end leaves the member
+      listening`, on both boards. **Run**; see it fail. **Implement**; A5, A15 and A17 green on both boards.
+      **Commit.**
+
 ### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
 
 **Files:** Modify `src/receiver/harness-rows.mjs` (`events` on each row, from the design's table and T1),
