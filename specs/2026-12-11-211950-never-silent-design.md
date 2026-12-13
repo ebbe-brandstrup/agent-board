@@ -246,24 +246,29 @@ open (Ctrl-Z, a sleeping machine) stops every commit, so nothing is delivered an
 logging was measured and does not serve: once a forwarder closes cleanly, a member without write access to the board
 folder cannot read until a forwarder runs again.
 
-**The primitive.** The forwarder alone opens the record. Every view a member reads is derived from a numbered commit of
-the record, and a view is only replaced by one derived from a later commit. A member's read is then a plain file read
-that takes nothing another process waits on.
+**The primitive.** The forwarder alone opens the record. The record stamps every change it holds with the numbered
+commit that made it, and every view is a function of one commit alone, so any forwarder publishing that commit writes
+the same text. Members read the board as of one commit, the one the publication mark names. A member's read is then a
+plain file read that takes nothing another process waits on.
 
 **The parts.**
 
-- **A pure views core.** It takes the rows a commit changed and returns the files to write, each stamped with its
-  commit. It touches no file, process, socket or clock.
+- **A pure views core.** It takes one commit's rows and returns the files that commit publishes. It touches no file,
+  process, socket or clock.
 - **Commit files.** One file per commit holds the posts and facts that commit recorded, written once, whole, with one
   sync, and never changed. A publication then costs a fixed number of syncs whatever the commit holds.
-- **A member's head.** The member's unread and unacknowledged messages and its refusals, replaced only by a head from a
-  later commit. It is bounded by what is outstanding, not by history.
-- **Source pages.** Pointers in record order, each naming the commit file that holds its message, for the sender and recipient histories that `board posts` and the
-  recorder read.
-- **The publication mark.** It names the commit the last whole publication covers.
-- **The publication step**, a door of the forwarder's. After each commit it writes the commit file, then pages, then
-  heads, then the mark. A forwarder's first pass republishes from the mark.
-- **The local adapter's reads.** These answer from the views and apply the grants as they do today.
+- **A member's heads.** One per commit that touched the member, written once: its unread and unacknowledged messages
+  as of that commit. It is bounded by what is outstanding, not by history. Heads older than the member's head at the
+  mark are removed once the mark has passed them.
+- **Refusals.** A refusal of a member's request is its own view, written once.
+- **Source pages.** Pointers in record order, each naming the commit file that holds its message, for the sender and
+  recipient histories that `board posts` and the recorder read.
+- **The publication mark.** It names the last commit whose views are all written, and is what members read at.
+- **The publication step**, a door of the forwarder's. It publishes each commit after the mark in turn: the commit
+  file, then pages, heads and refusals, then, once every folder that gained an entry is synced, the mark.
+- **One reader of views.** Every local read goes through it. It binds the read to one mark, takes the member's newest
+  head at or before it, and refuses damage after a bounded number of tries. The local adapter's reads answer from it and
+  apply the grants as they do today.
 
 The views live in a folder the board's owner owns. Who may read what is unchanged: every board user can read the record
 today and each command applies the grants, and the views keep that model.
@@ -271,6 +276,8 @@ today and each command applies the grants, and the views keep that model.
 **What it guarantees.**
 
 - **A view holds nothing uncommitted.**
+- **A member never sees part of a commit.** It sees a commit whole once the mark covers it, and nothing of it
+  before.
 - **A view names no message whose commit file is absent.**
 - **A forwarder's lease outlasts its pass.** It renews the lease between the steps of a long pass, so a starter never
   takes a forwarder still at work for a dead one.
