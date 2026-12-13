@@ -1,4 +1,5 @@
 import { after as nodeAfter, afterEach as nodeAfterEach, before as nodeBefore, beforeEach as nodeBeforeEach, describe as nodeDescribe, it as nodeIt, test as nodeTest } from 'node:test';
+import { setTimeout as later } from 'node:timers';
 import { setTimeout as pause } from 'node:timers/promises';
 
 /**
@@ -8,10 +9,13 @@ import { setTimeout as pause } from 'node:timers/promises';
  * own. Every wait for an outcome goes through `eventually`, which gives up after the watchdog,
  * `WATCHDOG_MS`, naming what it waited for and the last value it saw. Every case and hook is
  * declared through this module's `test`, `describe` and hooks, which end it at `CASE_LIMIT_MS`,
- * so a case that hangs outside any wait ends too, however its file is run, as long as it gives the
- * event loop a turn: a loop that never does holds the process past any timer. Neither is an assertion
- * about the product: the watchdog is set well beyond any wait's normal length, and a loaded machine
- * raises it with the environment variable `BOARD_TEST_WATCHDOG_MS`.
+ * so a case that hangs outside any wait ends too, however its file is run. Once a file's cases have
+ * ended, its process ends within the watchdog, whatever a case or a failed cleanup left holding it,
+ * and every process it supervises ends with it. Each of these bounds holds as long as the event loop
+ * gets a turn: a loop that never gives it one holds the process past any timer, and only whoever
+ * runs the file can end it. None is an assertion about the product: the watchdog is set well beyond
+ * any wait's normal length, and a loaded machine raises it with the environment variable
+ * `BOARD_TEST_WATCHDOG_MS`.
  */
 export const WATCHDOG_MS = watchdogFrom(process.env.BOARD_TEST_WATCHDOG_MS);
 
@@ -22,6 +26,28 @@ export const WATCHDOG_MS = watchdogFrom(process.env.BOARD_TEST_WATCHDOG_MS);
 const CASE_LIMIT_MS = 4 * WATCHDOG_MS;
 
 const PROBE_EVERY_MS = 20;
+
+let casesEnded = false;
+
+/**
+ * Ends the test file's process, failing and naming what still holds it, where it is still running
+ * `WATCHDOG_MS` after its cases have ended: a timer, a socket or a child process a case or a failed
+ * cleanup left behind. The file's own top-level `after` hooks run within that time, so they are
+ * ended at the watchdog together rather than each at `CASE_LIMIT_MS`.
+ * Its cases have ended where `node:test` says they have, at its first top-level `after` hook, which
+ * this module registers as it is loaded, before any file's own; `node --test-force-exit` ends a run
+ * at the same point. Ending the process closes the lifeline of every process it supervises
+ * (`test/support/places/supervisor.mjs`), so those end too.
+ */
+nodeAfter(() => {
+  casesEnded = true;
+  later(endHeldProcess, WATCHDOG_MS).unref();
+});
+
+function endHeldProcess() {
+  const holders = process.getActiveResourcesInfo().join(', ');
+  process.stderr.write(`the watchdog ended this test file's process, still held ${WATCHDOG_MS} ms after its cases ended, by: ${holders}\n`, () => process.exit(1));
+}
 
 /** The signal of a wait that belongs to no one case, such as a fixture's start or its teardown; the watchdog alone ends it. */
 export const NO_CASE = new AbortController().signal;
@@ -111,7 +137,10 @@ async function settledBefore(signal, value) {
 
 /**
  * `node:test`'s case or hook function `declare`, with every case or hook it declares ended at
- * `CASE_LIMIT_MS`. A case does not set its own `timeout`: the limit is this module's alone.
+ * `CASE_LIMIT_MS`. A case does not set its own `timeout`: the limit is this module's alone. A case
+ * or hook declared after the file's cases have ended, as one is that a top-level `await` puts after
+ * a case already declared, would run while the watchdog ends the file, so it is refused. A top-level
+ * `await` before the file's first case is fine.
  */
 function limited(declare, partsOf) {
   const declared = (...args) => declare(...withCaseLimit(args, partsOf));
@@ -122,6 +151,7 @@ function limited(declare, partsOf) {
 }
 
 function withCaseLimit(args, partsOf) {
+  if (casesEnded) throw new Error("a case or hook was declared after the file's cases had ended; declare every case before any top-level `await` that follows one");
   const { leading, given, trailing } = partsOf(args);
   if (Object.hasOwn(given, 'timeout')) throw new Error("a case or hook takes the watchdog's limit; it does not set a `timeout` of its own");
   return [...leading, { ...given, timeout: CASE_LIMIT_MS }, ...trailing];

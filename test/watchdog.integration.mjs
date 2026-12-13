@@ -32,6 +32,23 @@ test('a hang outside any wait', async () => {
 `;
 
 /**
+ * A file of cases, as `node --test` runs one, that declares one more case after its cases have
+ * ended, as a top-level `await` that follows a case already declared lets a file do.
+ */
+const LATE = `
+import { after, test } from ${JSON.stringify(WATCHDOG)};
+
+let ended;
+const casesEnded = new Promise((resolve) => { ended = resolve; });
+after(() => ended());
+
+test('a case declared before the first await', () => {});
+
+await casesEnded;
+test('a case declared once the cases have ended', () => {});
+`;
+
+/**
  * The file's run by `node --test` with no flag beside the reporter, as one file is run by hand, with
  * the watchdog lowered to `ms`. The runner marks the processes it starts as its own; the run is made
  * without that mark, so it runs as a runner of its own. The run is killed after `FIXTURE_RUN_MS`, a
@@ -59,5 +76,14 @@ describe('the watchdog', () => {
     assert.equal(code, 1, stdout);
     assert.match(stdout, /not ok \d+ - an outcome that never comes[\s\S]*this did not happen within the watchdog's 300 ms: the marker appears; the last value probed was "not yet"/);
     assert.match(stdout, /not ok \d+ - a hang outside any wait[\s\S]*test timed out after 1200ms/);
+  });
+
+  test("a case declared once the file's cases have ended is refused, failing the file", async () => {
+    const file = path.join(folder, 'late.test.mjs');
+    await writeFile(file, LATE);
+    const { code, stdout } = await runAlone(file, 300);
+    assert.equal(code, 1, stdout);
+    assert.match(stdout, /a case or hook was declared after the file's cases had ended; declare every case before any top-level `await` that follows one/);
+    assert.doesNotMatch(stdout, /ok \d+ - a case declared once the cases have ended/);
   });
 });

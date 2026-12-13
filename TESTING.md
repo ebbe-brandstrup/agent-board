@@ -81,12 +81,18 @@ timer, and refuses source code that reads any clock but the one it is given.
 
 **Every wait ends at one watchdog** (`test/support/values/watchdog.mjs`), five minutes by default, and fails naming
 what it waited for. No case carries a time limit of its own: every case and hook is declared through the watchdog,
-which ends it at four times the watchdog however its file is run, as long as the case gives the event loop a turn. A
-loop that never does, such as a core's walk answered without a timer, holds the process past any timer in it. A core's
-loop therefore runs over a value it was given, or stops at an answer its pass already had, or, across passes, ends at
-the door's own wait, so only a door that keeps giving something new, or a wait that is never stopped, keeps it going;
-a unit fixture that answers a loop whose end rests on its answers also bounds how many asks it answers. A loaded
-machine raises the watchdog with `BOARD_TEST_WATCHDOG_MS`.
+which ends it at four times the watchdog however its file is run. Once a file's cases have ended, its process ends
+within the watchdog, failing and naming what still held it, whatever a case or a failed cleanup left behind: a timer, a
+socket, a supervised process, whose supervisor ends it with the file. The file's own top-level `after` hooks, its
+file-wide teardown, run within that same watchdog, together rather than each at four times it. A case declared after
+the cases have ended is refused, so every case is declared before any top-level `await` that follows one; a top-level
+`await` before the first case is fine. Each of these bounds holds as long as the event loop gets
+a turn. A loop that never gives it one, such as a core's walk answered without a timer, holds the process past any
+timer in it, and only whoever runs the file can end it. A core's loop therefore runs over a value it was given, or
+stops at an answer its pass already had, or, across passes, ends at the door's own wait, so only a door that keeps
+giving something new, or a wait that is never stopped, keeps it going; a unit fixture that answers a loop whose end
+rests on its answers also bounds how many asks it answers. A loaded machine raises the watchdog with
+`BOARD_TEST_WATCHDOG_MS`.
 
 **Every process a test starts runs under the supervisor** (`test/support/places/supervisor.mjs`), started through
 `test/support/places/run-board.mjs`, which ends it with the test's file even when that file is killed from outside.
@@ -162,7 +168,7 @@ fixture that holds state across a file or a run says so.
 
 | Fixture under `test/support/values/` | What it builds | Cost |
 | --- | --- | --- |
-| `watchdog.mjs` | `test`, `describe` and the hooks with the case limit; `eventually` and `settles`, the waits bounded by the watchdog | free; a wait that probes through a command run pays that run on every probe |
+| `watchdog.mjs` | `test`, `describe` and the hooks with the case limit; `eventually` and `settles`, the waits bounded by the watchdog; ending a file's process, failing, when something still holds it one watchdog after its cases have ended | free; a wait that probes through a command run pays that run on every probe; a file that holds its process fails after one watchdog |
 | `clock.mjs` | `virtualClock`, `boundedClock` and `steppedClock`, clocks a case moves; `systemTiming`, the machine's clock with default leases | free |
 | `members.mjs` | `MEMBERS` and `GRANTS`, the members the cases run with and who works with whom among them; `RECORDER` and `RECORDER_GRANTS`, the recorder's member and its grants | free |
 | `local/outbox-requests.mjs` | post and acknowledgement requests as a member's command writes them, and fresh message ids in the order the board decides them | free |
@@ -190,6 +196,7 @@ fixture that holds state across a file or a run says so.
 | `contract/fresh-board.mjs` | `freshBoardForEachTest`, a board with the members' grants and a running forwarder for each case | per case: a whole board; on NATS, a whole `nats-server` |
 | `contract/sessions.mjs` | stand-in claude, pi and agy sessions, bare `board-receive` processes and a logging `codex`, all supervised | per case: a board and forwarder, and per session a supervisor, a stand-in, a shell and a `board-receive` per hook run; looking for nothing unread costs three seconds of real time |
 | `contract/recorder.mjs` | `recordOnce` and `recordWatching` run `board-recorder`; readers of its view; an in-process OTLP sink | one recorder process per call |
+| `held-test-file.mjs` | a file of cases, not run by the gates, whose case leaves a timer and a supervised child holding its process and whose cleanup fails before stopping the child; `test-file-ends.integration.mjs` runs it to show the watchdog ends the file's process and the supervisor then ends the child | one `node --test` run, a supervisor and its child |
 | `board-port-suite.mjs` | `boardPortSuite`: the board port suite, a fresh board for each case reached through ports that act as its members, run on the local board by `board-port-local.integration.mjs` and on the NATS board by `board-port-nats.integration.mjs` | per case: a board and its forwarder (two processes); on NATS, an account on the file's server rather than a server |
 | `contract/*.mjs` suites | the contract suites, run on each board by the `local`, `nats`, `local-receiver` and `nats-receiver` door files | as the board fixtures they build |
 | `harness/` | stand-in claude, pi and agy sessions that run the real hook commands and record each event; `codex`, which logs its arguments; `clock-ahead.mjs`, which moves a receiver's clock ahead | each hook run is a shell and a `board-receive` Node start; agy runs its plugin's hooks |
@@ -203,3 +210,6 @@ Traps:
   members all run as one user, is skipped with its reason on that board.
 - Never run two full gates at once on one machine: each measures the other's load.
 - Never break a file for a test's one-time break pass while a gate runs.
+- A file whose cases have ended but whose process something still holds fails one watchdog later, five minutes by
+  default, naming what held it, such as `Timeout` or `ProcessWrap`. A loop that never yields is not ended that way:
+  run a file whose case may spin under an outer bound, such as `timeout`.
