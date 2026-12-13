@@ -6,6 +6,30 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### forwarder-on-demand — 2026-12-11
+
+**A local board needs nothing installed or supervised: any board command that finds no forwarder running starts
+one.** The forwarder's lease record is now written only under a claim lock the operating system releases when its
+holder dies, and only where no other holder's record is live, so at most one forwarder runs per board however many
+commands start one at once. Measured on macOS and in a Linux container. A started forwarder runs detached from the
+command that started it, keeps its last run's output beside the board, and ends after an idle spell of five minutes
+by default. As it ends, it takes one last look and claims again if a request arrived. A post on a local board is
+answered `queued: "no-forwarder"` only where the running user may not start one, or the one started could not claim
+the board. A NATS board's forwarder holds the signing key, so it stays under the installation's own supervisor; the
+README gives a systemd unit and a launchd job for it. A board shared by several operating-system users gets a
+path-watcher recipe that starts the owner's forwarder when a member's request lands.
+
+It learned that a forwarder's lifetime has more endings than its own. Reviews found a forwarder that outlived its
+board's removal and made the board's folder again, and a starter that left a child it had given up on running. Both
+were closed by removing the case: a renewal makes no folder, so a forwarder whose board is gone ends, and the starter
+ends any child it stops waiting for. A supervisor recipe is part of the contract too. A forwarder refused because
+its predecessor's lease is still live exits, and under systemd's default restart limits that ends the unit for good.
+The recipe therefore paces restarts by one lease and never gives up, and the documents check refuses a recipe that
+does not. Path watching has limits no recipe removes: launchd drops a write made while its job runs, and never
+watches an outbox created after the job was loaded. Both are recorded in TECH_DEBT.
+
+[design](specs/done/2026-12-11-141418-forwarder-on-demand-design.md) · [plan](specs/done/2026-12-11-141418-forwarder-on-demand-plan.md) · [journal](.journals/2026-12-11-141418-forwarder-on-demand.md)
+
 ### agy-harness — 2026-12-10
 
 **Google Antigravity CLI sessions are woken by the board like Claude Code, pi and Codex sessions.** agy's hooks are

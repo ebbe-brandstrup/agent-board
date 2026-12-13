@@ -3,7 +3,7 @@ import { userInfo } from 'node:os';
 import path from 'node:path';
 import { userOf } from '../grants.mjs';
 import { MemberId } from '../member-id.mjs';
-import { modeOf } from './board-folder.mjs';
+import { boardFolder, modeOf } from './board-folder.mjs';
 import { makingRefusal } from './folder-owner.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { clearStaleTemporaries, removeIfPresent, writeAtomically } from './files.mjs';
@@ -133,6 +133,19 @@ export async function makeBoardFolder(root, folder) {
   const member = memberWhoseFolderIs(parts);
   if (member !== undefined) throw new TypeError(`${folder} is inside the folders of ${member}, which are made only from ownFoldersOf`);
   await makeFolders(root, parts);
+}
+
+/**
+ * Makes a board: the board folder and the folders in it that are no member's own, its forwarders,
+ * grants and members folders, each as `makeBoardFolder` makes it. A folder that exists already is
+ * left as it is, so a board is made by whichever of its forwarder and the command starting one comes
+ * to it first.
+ *
+ * @param {string} root the board folder
+ */
+export async function makeBoard(root) {
+  const folder = boardFolder(root);
+  for (const made of [folder.root, folder.members, folder.grants, folder.forwarders]) await makeBoardFolder(root, made);
 }
 
 /** Writes a file atomically inside a board folder that is no member's own, making its folders with their modes first; `now` is as `writeAtomically` takes it. */

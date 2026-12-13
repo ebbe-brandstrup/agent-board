@@ -5,13 +5,11 @@ import { newLocalBoard } from './local/board-factory.mjs';
 import { readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { wakeRecordContract } from './contract/wake-records.mjs';
-import { openLocalBoard } from '../src/local/adapter.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { makeOwnFolder, ownFoldersOf } from '../src/local/board-folders.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SessionId } from '../src/session-id.mjs';
-import { systemTiming } from './clock.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 /** The instant a wake the cases commit is stamped with, taken from no clock. */
@@ -19,7 +17,7 @@ const WAKE_AT_MS = 1_700_000_000_000;
 const critic = MemberId.parse(MEMBERS.critic);
 const [session, otherSession] = [SessionId.parse('session-one'), SessionId.parse('session-two')];
 
-wakeRecordContract(newLocalBoard, async (board) => ({ port: openLocalBoard(board.folder, systemTiming), close: async () => {} }));
+wakeRecordContract(newLocalBoard, async (board) => ({ port: board.port(), close: async () => {} }));
 
 describe("the local board's unread posts to a member", () => {
   let board;
@@ -28,7 +26,7 @@ describe("the local board's unread posts to a member", () => {
     board = await newLocalBoard();
     await board.grant(GRANTS);
     await board.start();
-    port = openLocalBoard(board.folder, systemTiming);
+    port = board.port();
   });
   afterEach(() => board.close());
   const post = async (text) => (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value;

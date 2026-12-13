@@ -46,6 +46,7 @@ describe("a member's outbox holds at most a bounded number of requests, and a pa
   test('one pass of `board forward` decides every request of a full outbox', async () => {
     const ids = idsInOrder(MAX_OUTBOX_ENTRIES);
     await placeInOutbox(files.folder, builder, fullOutboxOfPosts(ids));
+    await board.allowForwarders();
     assert.equal((await board.runText(['forward'])).status, 0);
     assert.deepEqual(await sentIds(), ids.map(String));
   });
@@ -117,6 +118,7 @@ describe('one pass decides the requests of every member in one transaction', () 
     const between = [[builder, critic], [builder, critic], [critic, builder]];
     for (const [from, to] of between) await files.writeToOutbox(from, { message: BoardId.fresh(systemClock) }, serialiseRequest(postRequest({ to, text: 'together' })));
     const calls = [];
+    await board.allowForwarders();
     const line = await runForwarder(board.folder, { emit: () => {}, timing: systemTiming, openRecord: recordNotingDecisions(calls) });
     assert.deepEqual(line, { pass: { recorded: between.length, acknowledged: 0, refused: 0 } });
     assert.deepEqual(calls, [{ decideAll: between.length }]);

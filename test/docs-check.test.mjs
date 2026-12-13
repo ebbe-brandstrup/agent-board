@@ -2,12 +2,12 @@ import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { argumentsFor } from '../src/forms.mjs';
 import { RECEIVE } from '../src/receiver/commands.mjs';
-import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings } from '../scripts/docs-check.mjs';
+import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings, supervisedForwarderFindings } from '../scripts/docs-check.mjs';
 
 const COMMANDS = ['board', 'board-receive', 'board-read'];
 const BOARD_HELP = {
   usage: 'board <subcommand> [arguments]',
-  subcommands: { post: { arguments: '--from <id> --to <id> [--reply-to <msg>] <text>' }, facts: { arguments: '<msg>' }, forward: { arguments: '[--watch <ms>]' } },
+  subcommands: { post: { arguments: '--from <id> --to <id> [--reply-to <msg>] <text>' }, facts: { arguments: '<msg>' }, forward: { arguments: '[--watch <ms>] [--idle <ms>]' } },
 };
 const RECEIVE_HELP = { usage: 'board-receive --as <id> --harness <name> [--timeout <ms>]' };
 const READ_HELP = { usage: 'board-read --as <id> --harness <name>' };
@@ -17,7 +17,7 @@ test("the forms a command's help gives are its usage and each subcommand with it
   assert.deepEqual(helpCommandForms([BOARD_HELP, READ_HELP]).sort(), [
     'board <subcommand> [arguments]',
     'board facts <msg>',
-    'board forward [--watch <ms>]',
+    'board forward [--watch <ms>] [--idle <ms>]',
     'board post --from <id> --to <id> [--reply-to <msg>] <text>',
     'board-read --as <id> --harness <name>',
   ]);
@@ -63,6 +63,180 @@ test('a command a document runs, in a code line or inside a JSON string, must na
     "runs board post with --reply, which it does not take: node /path/to/agent-board/dist/board.mjs post --from run/a --to run/b --reply <id> 'hi'",
     'runs board-receive with --harnes, which it does not take: node /path/to/agent-board/dist/board-receive.mjs --as run/a --harnes claude',
   ]);
+});
+
+test("a systemd unit's ExecStart and a launchd job's ProgramArguments must run a subcommand and flags their command gives", () => {
+  const plist = (...words) => ['```xml', '<key>ProgramArguments</key>', '<array>', ...words.map((word) => `  <string>${word}</string>`), '</array>', '```'];
+  const readme = [
+    '```ini',
+    'ExecStart=/usr/bin/node /opt/agent-board/dist/board.mjs forwad --watch 200',
+    'ExecStart=/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 --idle 300000',
+    '```',
+    ...plist('/usr/bin/node', '/opt/agent-board/dist/board.mjs', 'forwad', '--watch', '200'),
+    ...plist('/usr/bin/node', '/opt/agent-board/dist/board.mjs', 'forward', '--watch', '200', '--idel', '300000'),
+    ...plist('/usr/bin/node', '/opt/agent-board/dist/board.mjs', 'forward', '--watch', '200', '--idle', '300000'),
+  ].join('\n');
+  assert.deepEqual(invocationFindings(readme, HELPS), [
+    'runs board with forwad, which is not one of its subcommands: node /opt/agent-board/dist/board.mjs forwad --watch 200',
+    'runs board with forwad, which is not one of its subcommands: node /opt/agent-board/dist/board.mjs forwad --watch 200',
+    'runs board forward with --idel, which it does not take: node /opt/agent-board/dist/board.mjs forward --watch 200 --idel 300000',
+  ]);
+});
+
+test('an ExecStart or a ProgramArguments that runs no command of the package is a finding, and a launchd EnvironmentVariables dict or WatchPaths list is not one', () => {
+  const readme = [
+    '```ini',
+    'ExecStart=/usr/bin/node /opt/agent-board/dist/bord.mjs forward --watch 200',
+    '```',
+    '```xml',
+    '<key>ProgramArguments</key>',
+    '<array>',
+    '  <string>/usr/bin/true</string>',
+    '</array>',
+    '<key>EnvironmentVariables</key>',
+    '<dict>',
+    '  <key>BOARD_CONFIG</key>',
+    '  <string>/etc/agent-board/config.json</string>',
+    '</dict>',
+    '<key>WatchPaths</key>',
+    '<array>',
+    '  <string>/srv/board/members/run/a/.outbox</string>',
+    '</array>',
+    '```',
+  ].join('\n');
+  assert.deepEqual(invocationFindings(readme, HELPS), [
+    'runs no command of this package: ExecStart=/usr/bin/node /opt/agent-board/dist/bord.mjs forward --watch 200',
+    'runs no command of this package: /usr/bin/true',
+  ]);
+});
+
+test('an ExecStart is read with or without spaces around its =, and one continued onto the next line is a finding that its command cannot be read', () => {
+  const readme = [
+    '```ini',
+    'ExecStart = /usr/bin/true',
+    'ExecStart =/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 --idle 300000',
+    'ExecStart=/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 \\',
+    '  --idel 300000',
+    '```',
+  ].join('\n');
+  assert.deepEqual(invocationFindings(readme, HELPS), [
+    'cannot read the command an ExecStart runs, which continues onto the next line: ExecStart=/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 \\',
+    'runs no command of this package: ExecStart = /usr/bin/true',
+  ]);
+});
+
+test('a launchd job whose command cannot be read whole is a finding that says why, and its arguments are not taken from what can be read', () => {
+  const node = '<string>/usr/bin/node</string>';
+  const board = '<string>/opt/agent-board/dist/board.mjs</string>';
+  const forward = '<string>forward</string>';
+  const idle = '<string>300000</string>';
+  const jobs = [
+    {
+      shape: 'an array with no </array>',
+      lines: ['<key>ProgramArguments</key>', '<array>', node, board, forward, '<string>--idel</string>', idle],
+      finding: 'cannot read the command of a launchd job: its array has no </array>',
+    },
+    {
+      shape: 'a comment beside a string',
+      lines: ['<key>ProgramArguments</key>', '<array>', node, board, forward, '<string>--idel</string> <!-- typo -->', idle, '</array>'],
+      finding: 'cannot read the command of a launchd job: a line of its array is not one <string>…</string>: <string>--idel</string> <!-- typo -->',
+    },
+    {
+      shape: 'two strings on one line',
+      lines: ['<key>ProgramArguments</key>', '<array>', node, board, forward, '<string>--idel</string><string>300000</string>', '</array>'],
+      finding: 'cannot read the command of a launchd job: a line of its array is not one <string>…</string>: <string>--idel</string><string>300000</string>',
+    },
+    {
+      shape: 'a string split across lines',
+      lines: ['<key>ProgramArguments</key>', '<array>', node, board, forward, '<string>--idel', '</string>', idle, '</array>'],
+      finding: 'cannot read the command of a launchd job: a line of its array is not one <string>…</string>: <string>--idel',
+    },
+    {
+      shape: 'the key and <array> on one line',
+      lines: ['<key>ProgramArguments</key><array>', node, board, forward, '<string>--idel</string>', idle, '</array>'],
+      finding: 'cannot read the command of a launchd job: its key shares a line with other text: <key>ProgramArguments</key><array>',
+    },
+    {
+      shape: 'a blank line between the key and <array>',
+      lines: ['<key>ProgramArguments</key>', '', '<array>', node, board, forward, '<string>--idel</string>', idle, '</array>'],
+      finding: 'cannot read the command of a launchd job: <key>ProgramArguments</key> is not followed on the next line by <array>',
+    },
+    {
+      shape: 'a Program key',
+      lines: ['<key>Program</key>', '<string>/opt/agent-board/bin/forward --idel 300000</string>'],
+      finding: 'cannot read the command of a launchd job: it has a Program key, which this check does not read; give the whole command in ProgramArguments',
+    },
+  ];
+  for (const { shape, lines, finding } of jobs) {
+    const readme = ['```xml', ...lines, '```'].join('\n');
+    assert.deepEqual(invocationFindings(readme, HELPS), [finding], shape);
+  }
+});
+
+const FORWARDER_LEASE_MS = 10_000;
+const KEPT = '/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 --grants /srv/board/grants';
+const supervisedFindings = (...blocks) => supervisedForwarderFindings(blocks.flat().join('\n'), { forwarderLease: FORWARDER_LEASE_MS });
+
+/** A systemd unit as a code block: `unit` and `service` are the lines of its [Unit] and [Service] sections, after which its ExecStart runs `command`. */
+const systemdUnit = ({ unit = ['StartLimitIntervalSec=0'], service = ['Restart=always', 'RestartSec=10s'], command = KEPT } = {}) => [
+  '```ini', '[Unit]', 'Description=agent-board forwarder', ...unit, '', '[Service]', `ExecStart=${command}`, ...service, '', '[Install]', 'WantedBy=multi-user.target', '```',
+];
+
+/** A launchd job as a code block, running `command`, with `more` lines after its ProgramArguments. */
+const launchdJob = ({ command = KEPT, more = ['<key>KeepAlive</key>', '<true/>'] } = {}) => [
+  '```xml', '<dict>', '<key>ProgramArguments</key>', '<array>', ...command.split(' ').map((word) => `<string>${word}</string>`), '</array>', ...more, '</dict>', '```',
+];
+
+test('a supervisor that restarts a kept forwarder at least one forwarder lease apart and never gives up is no finding, in any spelling of its pacing the check reads', () => {
+  assert.deepEqual(supervisedFindings(systemdUnit(), launchdJob()), []);
+  for (const restartSec of ['10', '10000ms', '1min', '1m 30s', '10 s', '2h']) assert.deepEqual(supervisedFindings(systemdUnit({ service: ['Restart=on-failure', `RestartSec = ${restartSec}`] })), [], restartSec);
+  assert.deepEqual(supervisedFindings(launchdJob({ more: ['<key>KeepAlive</key>', '<true/>', '<key>ThrottleInterval</key>', '<integer>10</integer>'] })), []);
+});
+
+test('a systemd unit that keeps a forwarder running, whose restarts could give up or come sooner than a forwarder lease, is a finding that says what to give', () => {
+  const units = [
+    { shape: 'no StartLimitIntervalSec', unit: [], finding: 'gives up on it once systemd\'s start limit is hit, as by starts refused forwarder-running while another forwarder\'s lease is live; give StartLimitIntervalSec=0 in its [Unit] section' },
+    { shape: 'a StartLimitIntervalSec other than 0', unit: ['StartLimitIntervalSec=10'], finding: 'gives up on it once systemd\'s start limit is hit, as by starts refused forwarder-running while another forwarder\'s lease is live; give StartLimitIntervalSec=0 in its [Unit] section' },
+    { shape: 'StartLimitIntervalSec=0 in [Service], where systemd does not take it', unit: [], service: ['Restart=always', 'RestartSec=10s', 'StartLimitIntervalSec=0'], finding: 'gives up on it once systemd\'s start limit is hit, as by starts refused forwarder-running while another forwarder\'s lease is live; give StartLimitIntervalSec=0 in its [Unit] section' },
+    { shape: 'no Restart', service: ['RestartSec=10s'], finding: 'does not start it again when it ends; give Restart=always or Restart=on-failure' },
+    { shape: 'a Restart that leaves out an exit with a failure code', service: ['Restart=on-abnormal', 'RestartSec=10s'], finding: 'does not start it again when it ends; give Restart=always or Restart=on-failure' },
+    { shape: 'no RestartSec', service: ['Restart=always'], finding: `restarts it sooner than a forwarder lease (${FORWARDER_LEASE_MS} ms), after systemd's default of 100 ms, so each start is refused forwarder-running while the last one's lease is live; give RestartSec= of at least that` },
+    { shape: 'a RestartSec under the lease', service: ['Restart=always', 'RestartSec=5s'], finding: `restarts it sooner than a forwarder lease (${FORWARDER_LEASE_MS} ms), after 5000 ms, so each start is refused forwarder-running while the last one's lease is live; give RestartSec= of at least that` },
+    { shape: 'a RestartSec the check cannot read', service: ['Restart=always', 'RestartSec=soon'], finding: 'has a RestartSec= this check cannot read, soon; give it as a number of seconds, or with a unit such as 10s' },
+  ];
+  for (const { shape, unit, service, finding } of units) {
+    assert.deepEqual(supervisedFindings(systemdUnit({ unit, service })), [`a systemd unit that keeps a forwarder running ${finding}: ExecStart=${KEPT}`], shape);
+  }
+});
+
+test('a launchd job that keeps a forwarder running, whose restarts could stop or come sooner than a forwarder lease, is a finding that says what to give', () => {
+  const jobs = [
+    { shape: 'no KeepAlive', more: [], finding: 'does not start it again when it ends; give KeepAlive as <true/>' },
+    { shape: 'a KeepAlive false', more: ['<key>KeepAlive</key>', '<false/>'], finding: 'does not start it again when it ends; give KeepAlive as <true/>' },
+    { shape: 'a KeepAlive dict, which starts it again only on the conditions it names', more: ['<key>KeepAlive</key>', '<dict>', '<key>SuccessfulExit</key>', '<false/>', '</dict>'], finding: 'does not start it again when it ends; give KeepAlive as <true/>' },
+    { shape: 'a ThrottleInterval under the lease', more: ['<key>KeepAlive</key>', '<true/>', '<key>ThrottleInterval</key>', '<integer>5</integer>'], finding: `restarts it sooner than a forwarder lease (${FORWARDER_LEASE_MS} ms), after 5000 ms, so each start is refused forwarder-running while the last one's lease is live; give no ThrottleInterval, or one of at least that` },
+    { shape: 'a ThrottleInterval the check cannot read', more: ['<key>KeepAlive</key>', '<true/>', '<key>ThrottleInterval</key>', '<string>10</string>'], finding: 'has a ThrottleInterval this check cannot read, <string>10</string>; give it as one <integer> line of seconds' },
+  ];
+  for (const { shape, more, finding } of jobs) {
+    assert.deepEqual(supervisedFindings(launchdJob({ more })), [`a launchd job that keeps a forwarder running ${finding}: ${KEPT}`], shape);
+  }
+});
+
+const IDLE = '/usr/bin/node /opt/agent-board/dist/board.mjs forward --watch 200 --idle 300000';
+
+test('a supervisor whose forwarder ends idle need not restart it, and one that runs another command is not judged', () => {
+  const other = '/usr/bin/node /opt/agent-board/dist/board.mjs keep';
+  assert.deepEqual(supervisedFindings(systemdUnit({ service: [], command: IDLE }), launchdJob({ command: IDLE, more: [] })), []);
+  assert.deepEqual(supervisedFindings(systemdUnit({ unit: [], service: [], command: other }), launchdJob({ command: other, more: [] })), []);
+});
+
+test('a systemd unit started on a path, whose forwarder ends idle, gives up on starting it once its start limit is hit unless it gives StartLimitIntervalSec=0 in [Unit]', () => {
+  for (const { shape, unit, service = [] } of [
+    { shape: 'no StartLimitIntervalSec', unit: [] },
+    { shape: 'StartLimitIntervalSec=0 in [Service]', unit: [], service: ['StartLimitIntervalSec=0'] },
+  ]) {
+    assert.deepEqual(supervisedFindings(systemdUnit({ unit, service, command: IDLE })), [`a systemd unit that starts a forwarder gives up on it once systemd's start limit is hit, as by starts refused forwarder-running while another forwarder's lease is live; give StartLimitIntervalSec=0 in its [Unit] section: ExecStart=${IDLE}`], shape);
+  }
 });
 
 test('a JSON code block must parse, and one holding a grants table must be a table the board takes whole', () => {

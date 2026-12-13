@@ -39,7 +39,7 @@ export function requestsOf(connection, clock, { held, posted }) {
       const { code, why } = refused.json();
       return new BoardRefusal(code, why);
     }),
-    forwarderLive: step((client) => hasForwarder(client, clock.now())),
+    hasForwarder: step((client) => hasForwarder(client, clock.now())),
     write: async (name, request) => {
       let client;
       try {

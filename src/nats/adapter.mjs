@@ -130,7 +130,7 @@ async function post(client, connection, { from, to, text, replyTo, id }, timing)
     },
     posted: (now) => readableMessage(now, asked.message),
   });
-  const settled = await submitPost(door, asked, request, { from, clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: timing.leases.connection });
+  const settled = await submitPost(door, asked, request, { from, clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: timing.leases.connection });
   return answerOfPost(asked.message.toString(), settled);
 }
 
@@ -174,7 +174,7 @@ async function markRead(client, connection, id, reader, timing) {
   refuseUnlessRecipient(found, reader, message);
   const asked = { message, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
   const door = requestsOf(connection, timing.clock, { held: (now) => now.get(STREAM, SUBJECTS.fact('read', found)) });
-  return submitRead(door, asked, readRequest(), { clock: timing.clock, livenessEvery: leaseSlice(timing.leases.forwarder), reachWithin: timing.leases.connection });
+  return submitRead(door, asked, readRequest(), { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: timing.leases.connection });
 }
 
 async function facts(client, reader, id) {

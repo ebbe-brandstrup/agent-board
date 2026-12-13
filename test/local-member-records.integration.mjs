@@ -3,10 +3,8 @@ import assert from 'node:assert/strict';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
-import { systemTiming } from './clock.mjs';
 import { readOwnedRecord } from '../src/local/owned-record.mjs';
 import { BoardId } from '../src/ids.mjs';
-import { openLocalBoard } from '../src/local/adapter.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SessionId } from '../src/session-id.mjs';
 
@@ -29,12 +27,12 @@ describe("the local board's writes of a member's record and the member's outbox"
   test("the receiver's and the turn's writes of the record leave the outbox's decided requests alone, and a heartbeat removes them", async ({ signal }) => {
     const files = boardFiles(board.folder, signal);
     const id = (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'to acknowledge'])).value.id;
-    await (await openLocalBoard(board.folder, systemTiming).take(critic)).ack();
+    await (await board.port().take(critic)).ack();
     await eventually(signal, () => files.unacknowledgedTo(critic), (waiting) => !waiting.includes(id), 'the forwarder records the acknowledgement');
     const decided = await files.outboxFiles(critic);
     assert.notDeepEqual(decided, [], 'the acknowledgement waits in the outbox, decided');
 
-    const port = openLocalBoard(board.folder, systemTiming);
+    const port = board.port();
     const receiver = BoardId.parse('01JF0000000000000000000000');
     await port.armReceiver(critic, receiver);
     await port.recordBaseline(critic, { kind: 'waiter-armed', session, at: AT_MS, waiter: receiver, until: FAR_AHEAD_MS });
@@ -47,7 +45,7 @@ describe("the local board's writes of a member's record and the member's outbox"
   });
 
   test("an event the record leaves out leaves the record at the version it was, unwritten", async ({ signal }) => {
-    const port = openLocalBoard(board.folder, systemTiming);
+    const port = board.port();
     const receiver = BoardId.parse('01JF0000000000000000000000');
     await port.armReceiver(critic, receiver);
     await port.recordBaseline(critic, { kind: 'waiter-armed', session, at: AT_MS, waiter: receiver, until: FAR_AHEAD_MS });

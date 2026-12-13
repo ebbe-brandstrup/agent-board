@@ -1,6 +1,6 @@
 import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
 import assert from 'node:assert/strict';
-import { access, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './contract/members.mjs';
@@ -15,7 +15,6 @@ import { serialiseMemberRecord } from '../src/member-record.mjs';
 import { timeText } from '../src/time-forms.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { openLocalBoard } from '../src/local/adapter.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { runCommand } from './run-board.mjs';
@@ -143,7 +142,9 @@ describe('the local board, whose records carry the identities they were given', 
   });
 
   test('a forwarder record past its expiry counts as no forwarder, and a forwarder starting then removes it', async () => {
+    await chmod(files.folder.forwarders, 0o755);
     await writeInBoard(files.folder.root, path.join(files.folder.forwarders, 'gone.json'), serialiseForwarderRecord(forwarderRecord('gone', LONG_AGO_MS, DEFAULT_LEASES.forwarder)), systemTiming.clock.now);
+    await chmod(files.folder.forwarders, 0o555);
     const waiting = await post('anyone?');
     assert.deepEqual([waiting.status, waiting.value.queued], [0, 'no-forwarder']);
     assert.equal((await files.outboxFiles(builder)).length, 1);
@@ -227,7 +228,7 @@ describe('the local board, whose records carry the identities they were given', 
 
     test("a member's wake record is changed only by a process of the user its entry names: a wake, a release of hand-overs and a new run are refused as not-granted", async () => {
       await board.grant(withBuilderUser('root'));
-      const port = openLocalBoard(board.folder, systemTiming);
+      const port = board.port();
       const refused = (error) => error instanceof BoardRefusal && error.code === 'not-granted';
       await assert.rejects(port.commitWake(builder, { session, ids: [], at: FAR_AHEAD_MS }), refused);
       await assert.rejects(port.releaseHandOver(builder, { session, ids: [BoardId.fresh(systemClock)] }), refused);

@@ -23,14 +23,14 @@ export function commandPath(name) {
 }
 
 /** The files of the agy plugin's folder that its sources hold; the commands it runs are built or, from `bin`, imported. */
-const AGY_PLUGIN_COMMANDS = ['board-agy-hook', 'board-receive'];
+const AGY_PLUGIN_COMMANDS = ['board', 'board-agy-hook', 'board-receive'];
 
 let agyPlugin;
 
 /**
  * @returns {string} the agy plugin's folder, as the suites run it: from `dist`, the build's
  *   `agy-plugin` folder copied to a temporary folder outside the package with nothing beside it;
- *   from `bin`, a folder holding the plugin's sources, whose two commands run the files of `bin`
+ *   from `bin`, a folder holding the plugin's sources, whose commands run the files of `bin`
  */
 export function agyPluginPath() {
   agyPlugin ??= FROM === 'dist' ? vendoredAgyPlugin() : agyPluginOverBin();

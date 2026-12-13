@@ -89,6 +89,18 @@ export function readConfig({ env, platform, readFile, homedir }) {
   });
 }
 
+/**
+ * @param {Record<string, string | undefined>} env a process's environment
+ * @param {string} cwd the folder that process runs in
+ * @returns {Record<string, string | undefined>} the environment a process started in another folder
+ *   reads the same configuration from: `env`, with a `BOARD_CONFIG` that names its file by a path
+ *   relative to `cwd` made to name it from the root
+ */
+export function configFoundFromAnyFolder(env, cwd) {
+  if (!env.BOARD_CONFIG || path.isAbsolute(env.BOARD_CONFIG)) return env;
+  return { ...env, BOARD_CONFIG: path.resolve(cwd, env.BOARD_CONFIG) };
+}
+
 function userFolders(env, platform, homedir) {
   const folder = ([variable, underHome]) => {
     const named = env[variable];
