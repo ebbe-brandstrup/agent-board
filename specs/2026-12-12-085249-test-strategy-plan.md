@@ -169,7 +169,7 @@ files whose LOGIC rows the map lists.
 - [ ] Remove `test/support/values/receiver/memory-board.mjs`; a test still importing it fails to load, so the quick gate shows it.
 - [ ] Commit per decision, then the removal.
 
-### T5: One port suite on the two real boards, and a NATS server per file
+### [x] T5: One port suite on the two real boards, and a NATS server per file
 
 **Files:** `test/support/places/board-port-suite.mjs` (grown from `test/support/places/contract/wake-records.mjs`);
 `test/board-port-local.integration.mjs`, `test/board-port-nats.integration.mjs`; `test/support/places/nats/server.mjs` (a server per

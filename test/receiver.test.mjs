@@ -55,13 +55,6 @@ test('a receiver whose commit the board refuses while it still holds the last wa
   assert.deepEqual(commits(asks).map(({ at, follows }) => [at, follows]), [[INTERVAL, 0], [2 * INTERVAL, 0], [3 * INTERVAL, 0]]);
 });
 
-test('a receiver of a member never woken whose commit the board refuses while it still holds no last wake waits an interval before it looks again', async () => {
-  const asks = [];
-  const outcome = await walked({ harness: HARNESS_ROWS.claude, timeout: 2500 }, { unread: [messageSaying('never committed')], commit: () => false }, asks);
-  assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'timeout' });
-  assert.deepEqual(commits(asks).map(({ at, follows }) => [at, follows]), [[0, undefined], [INTERVAL, undefined], [2 * INTERVAL, undefined]]);
-});
-
 test('a wake each of whose messages the board holds read once it is committed hands nothing over, and the receiver goes on waiting', async () => {
   const message = messageSaying('read by its session as this receiver took it');
   const asks = [];

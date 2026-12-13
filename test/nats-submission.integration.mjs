@@ -6,8 +6,11 @@ import { openNatsBoard } from '../src/nats/adapter.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { cuttingProxy } from './support/places/nats/cutting-proxy.mjs';
+import { natsServerPerFile } from './support/places/nats/server.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+
+const natsServer = natsServerPerFile();
 
 /** Long enough for the server to have stored a request the proxy passed on. */
 const STORED_WITHIN_MS = 300;
@@ -25,7 +28,7 @@ async function postingThrough(t, board, proxy, { leases, text }) {
 }
 
 test('a post whose connection closes after its request reached the board, before the board said so, and which cannot reach the board again, is refused unconfirmed with its id, and is delivered once', async (t) => {
-  const board = await newNatsBoard();
+  const board = await newNatsBoard({ account: await natsServer.account() });
   t.after(() => board.close());
   await board.grant(GRANTS);
   await board.start();

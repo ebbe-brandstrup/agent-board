@@ -323,6 +323,16 @@ job again after a new member's first command. A member cannot have its outbox ma
 own user's. Likely to matter on every board that adds a member after setup. Revisit if launchd gains a watch on a path
 that does not exist yet, or by watching a folder every member's first command changes, should the board gain one.
 
+## A NATS server's permission refusal tells a member to have its credential issued again, whatever the cause
+
+When the board's server refuses a request because the member's credential does not permit it, the NATS client answers
+`not-granted` with one fixed reason: the installation issues the credential again with `board issue`. That fits a
+credential issued under older grants. It does not fit a request the grants never allow, such as a member that may post
+asking for the board's records; there the adapter's own refusal names the rule, and a new credential changes nothing.
+A member only meets the server's wording where the adapter's check is missing, so it is unlikely to be seen.
+Revisit if a refusal is reported that sent someone to `board issue` for a request their grants forbid: the client
+would then answer with the rule the server applied, or the adapter's check would be made the only door to it.
+
 ## Tests written before `TESTING.md`'s layers do not follow them
 
 `TESTING.md` states three layers of tests: unit tests of pure cores with values, door tests across one real boundary,

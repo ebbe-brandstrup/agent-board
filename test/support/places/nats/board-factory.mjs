@@ -7,25 +7,29 @@ import { MemberId } from '../../../../src/member-id.mjs';
 import { credentialFrom } from '../../../../src/nats/credential.mjs';
 import { issue } from '../../../../src/nats/installation.mjs';
 import { keep } from '../../../../src/nats/keeper.mjs';
+import { openNatsBoard } from '../../../../src/nats/adapter.mjs';
 import { systemTiming } from '../../values/clock.mjs';
 import { afterAPass } from '../pass-marker.mjs';
 import { beganWith, CASE_WAKE_INTERVAL_MS } from '../local/board-factory.mjs';
 import { commandPath } from '../commands.mjs';
 import { NO_CASE } from '../../values/watchdog.mjs';
-import { runBoard, startSupervised, stopAll, valueOf } from '../run-board.mjs';
+import { allInTurn, runBoard, startSupervised, stopAll, valueOf } from '../run-board.mjs';
 import { startNatsServer } from './server.mjs';
 
 /**
  * A board factory for the contract cases: a NATS board on a server of its own (`startNatsServer`),
- * reached through the `board` command with `BOARD_CONFIG` naming it. Each member the grants define
- * has its credential issued as `board issue` issues it, recorded in the `issued` bucket, and kept by
- * a keeper in this process, so
- * each member's commands reach the board as that member and no other. The factory's board has the
+ * or in an account it is given, reached through the `board` command with `BOARD_CONFIG` naming it.
+ * Each member the grants define has its credential issued as `board issue` issues it, recorded in
+ * the `issued` bucket, and kept by a keeper in this process, so each member's commands reach the
+ * board as that member and no other. The factory's board has the
  * local factory's shape, its wake interval included, with these differences:
  *
  * - `run(args)` runs `board` as the member its `--from` or `--as` names, where the grants define that
  *   member, and otherwise as the first member they define.
  * - `envOf(member)` names that member's keeper in `BOARD_KEEPER`.
+ * - `port(member, timing)` opens the board's port in this process as `member`, under the credential
+ *   its keeper holds now, so a port is opened after every grant it acts under; `close()` closes it.
+ * - `server` is the server's keys, or the account's where the board is made in one it is given.
  * - `grant(table, name?)` writes a table into the grants folder its forwarders read, and issues every
  *   member's credential again under the tables together; `writeGrantsText(name, text)` writes a
  *   table's text and `removeGrantsTable(name)` removes one, each issuing nothing, so each member
@@ -37,17 +41,20 @@ import { startNatsServer } from './server.mjs';
  *   `forwarderLines()` reads the lines the first forwarder printed.
  *
  * `leases` sets the board's lengths of time (`leases` in the configuration), such as `{ forwarder: 300 }`;
- * absent, the board's defaults.
+ * absent, the board's defaults. `account` is the board account the board is made in, such as an
+ * account on the file's server (`natsServerPerFile`); absent, the board has a server of its own.
  *
  * @returns {Promise<object>}
  */
-export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leases } = {}) {
-  const server = await startNatsServer();
+export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leases, account } = {}) {
+  const server = account ?? await startNatsServer();
   const home = await mkdtemp(path.join(tmpdir(), 'board-nats-contract-'));
   const config = path.join(home, 'config.json');
   const grantsFolder = path.join(home, 'grants');
   await mkdir(grantsFolder);
-  await writeFile(config, JSON.stringify({ adapter: 'nats', server: server.url, issuer: server.account, wakeInterval, leases }));
+  const configured = { adapter: 'nats', server: server.url, issuer: server.account, wakeInterval, leases };
+  await writeFile(config, JSON.stringify(configured));
+  const ports = [];
   const tables = new Map();
   let keepers = new Map();
   let forwarders = [];
@@ -68,6 +75,11 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     config,
     grantsFolder,
     envOf,
+    port: (member, timing = systemTiming) => {
+      const opened = openNatsBoard(configured, { BOARD_KEEPER: keeperOf(member.toString())?.socket ?? '' }, timing);
+      ports.push(opened);
+      return opened.port;
+    },
     run: (args, input) => runAs(named(args), args, input),
     runText: (args, input) => runBoard(args, envOf(named(args)), input),
     as: (member) => ({ run: (args, input) => runAs(member, args, input) }),
@@ -112,20 +124,18 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     },
     pauseForwarders,
     holdDelivery: pauseForwarders,
-    close: async () => {
-      try {
-        await board.stop();
-      } finally {
-        for (const keeper of keepers.values()) await keeper.close();
-        await server.stop();
-        await rm(home, { recursive: true, force: true });
-      }
-    },
+    close: () => allInTurn([
+      ...ports.splice(0).map((opened) => () => opened.close()),
+      () => board.stop(),
+      ...[...keepers.values()].map((keeper) => () => keeper.close()),
+      () => server.stop(),
+      () => rm(home, { recursive: true, force: true }),
+    ]),
   };
   return board;
 }
 
-newNatsBoard.capabilities = Object.freeze({ refusesImpersonation: true, queuesReads: true });
+newNatsBoard.capabilities = Object.freeze({ refusesImpersonation: true });
 
 /** What this board verifies a sender by, where its grants entry names an operating-system user and where it does not. */
 newNatsBoard.verifiesSenders = Object.freeze({ withUser: 'credential', withoutUser: 'credential' });

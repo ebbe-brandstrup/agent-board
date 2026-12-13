@@ -1,10 +1,9 @@
-import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { wakeRecordContract } from './support/places/contract/wake-records.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { makeOwnFolder, ownFoldersOf } from '../src/local/board-folders.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
@@ -17,8 +16,6 @@ const WAKE_AT_MS = 1_700_000_000_000;
 const critic = MemberId.parse(MEMBERS.critic);
 const [session, otherSession] = [SessionId.parse('session-one'), SessionId.parse('session-two')];
 
-wakeRecordContract(newLocalBoard, async (board) => ({ port: board.port(), close: async () => {} }));
-
 describe("the local board's unread posts to a member", () => {
   let board;
   let port;
@@ -30,7 +27,6 @@ describe("the local board's unread posts to a member", () => {
   });
   afterEach(() => board.close());
   const post = async (text) => (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value;
-  const nextId = async (options) => (await port.nextUnread(critic, { session, timeout: 300, ...options }))?.id.toString();
 
   test("a wake record the board did not write, or a file in its place that is no database, is refused as bad-record", async () => {
     await port.commitWake(critic, { session, ids: [], at: WAKE_AT_MS });
@@ -53,29 +49,5 @@ describe("the local board's unread posts to a member", () => {
     const state = path.dirname(boardFolder(board.folder).wakes(critic));
     const besideTheRecord = (await readdir(state)).filter((name) => name.startsWith('wakes') && !['wakes.sqlite', 'wakes.sqlite-wal', 'wakes.sqlite-shm'].includes(name));
     assert.deepEqual([besideTheRecord, (await readdir(state)).filter((name) => name.endsWith('.tmp'))], [[], []]);
-  });
-
-  test('a read the member has asked for while no forwarder runs is answered queued, leaves the message unread until it is recorded, and is recorded once one runs', async ({ signal }) => {
-    const posted = await post('read while the board is down');
-    await board.stop();
-    assert.deepEqual(await board.run(['read', posted.id, '--as', MEMBERS.critic]), { status: 0, value: { read: posted.id, queued: 'no-forwarder' } });
-    assert.equal(await nextId(), posted.id);
-    await board.start();
-    const facts = await eventually(signal, async () => (await board.run(['facts', posted.id, '--as', MEMBERS.critic])).value, ({ read }) => read !== undefined);
-    assert.equal(typeof facts.read, 'string');
-    assert.equal(await nextId(), undefined);
-  });
-
-  test('acknowledging a post through listen does not settle it as read', async () => {
-    const posted = await post('listened to');
-    assert.equal((await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '2000'])).value.id, posted.id);
-    assert.equal(await nextId(), posted.id);
-  });
-
-  test('a wait with nothing unread ends with none at its timeout, and a post made during it ends it', async () => {
-    assert.equal(await nextId({ timeout: 400 }), undefined);
-    const waiting = port.nextUnread(critic, { session, timeout: 20_000 });
-    const posted = await post('during the wait');
-    assert.equal((await waiting).id.toString(), posted.id);
   });
 });

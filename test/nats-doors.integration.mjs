@@ -7,19 +7,17 @@ import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { commandPath } from './support/places/commands.mjs';
 import { runBoard, startSupervised, valueOf } from './support/places/run-board.mjs';
-import { startNatsServer } from './support/places/nats/server.mjs';
+import { natsServerPerFile } from './support/places/nats/server.mjs';
 import { startForwarder } from './support/places/nats/board-factory.mjs';
 
 const { builder, critic } = MEMBERS;
+const natsServer = natsServerPerFile();
 
-/** A NATS installation as its operator sees it: a server, its configuration, and a grants folder. */
+/** A NATS installation as its operator sees it: a board account on the file's server, its configuration, and a grants folder. */
 async function installation(t, options) {
-  const server = await startNatsServer(options);
+  const server = await natsServer.account(options);
   const home = await mkdtemp(path.join(tmpdir(), 'board-nats-doors-'));
-  t.after(async () => {
-    await server.stop();
-    await rm(home, { recursive: true, force: true });
-  });
+  t.after(() => rm(home, { recursive: true, force: true }));
   const config = path.join(home, 'config.json');
   await writeFile(config, JSON.stringify({ adapter: 'nats', server: server.url, issuer: server.account }));
   const grants = path.join(home, 'grants');

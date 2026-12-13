@@ -7,19 +7,19 @@ import { a2Reads } from './support/places/contract/a2-reads.mjs';
 import { a3Offline } from './support/places/contract/a3-offline.mjs';
 import { a7Presence } from './support/places/contract/a7-presence.mjs';
 import { a9Ids } from './support/places/contract/a9-ids.mjs';
-import { a13Delivered } from './support/places/contract/a13-delivered.mjs';
+import { a13Delivered, answerWithoutId, readByOneWhoMayNotReadItIsAnsweredAsAnAbsentId } from './support/places/contract/a13-delivered.mjs';
+import { freshBoardForEachTest } from './support/places/contract/fresh-board.mjs';
 import { tooLarge } from './support/places/contract/too-large.mjs';
-import { showMessage } from './support/places/contract/show.mjs';
 import { forwarders } from './support/places/contract/forwarders.mjs';
 import { grantsFaults } from './support/places/contract/grants-faults.mjs';
 import { a10Recorder } from './support/places/contract/a10-recorder.mjs';
 import { a11Thread } from './support/places/contract/a11-thread.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
-import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/members.mjs';
+import { GRANTS, MEMBERS, RECORDER_GRANTS } from './support/values/members.mjs';
+import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { openNatsBoard } from '../src/nats/adapter.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { SUBJECTS, VIEWS } from '../src/nats/subjects.mjs';
@@ -28,8 +28,9 @@ import { runBoard, valueOf } from './support/places/run-board.mjs';
 import { recordWatching, viewTables } from './support/places/contract/recorder.mjs';
 import { tmpdir } from 'node:os';
 import { systemTiming } from './support/values/clock.mjs';
+import { systemClock } from '../src/system-clock.mjs';
 
-for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newNatsBoard);
+for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newNatsBoard);
 
 const isRunning = (pid) => {
   try {
@@ -53,38 +54,6 @@ describe('the NATS board', () => {
     const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member);
     return openNatsBoard(JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), { BOARD_KEEPER }, systemTiming);
   };
-
-  test('a message taken and not acknowledged holds back the later ones, and is the one taken next', async (t) => {
-    const posted = [];
-    for (const text of ['first', 'second']) posted.push((await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value.id);
-    const critic = await portOf(MEMBERS.critic);
-    t.after(critic.close);
-    const taken = await critic.port.take(MemberId.parse(MEMBERS.critic), { timeout: 2000 });
-    assert.equal(taken.message.id.toString(), posted[0]);
-    assert.equal(await critic.port.take(MemberId.parse(MEMBERS.critic), { timeout: 500 }), undefined);
-    await taken.ack();
-    assert.equal((await critic.port.take(MemberId.parse(MEMBERS.critic), { timeout: 2000 })).message.id.toString(), posted[1]);
-  });
-
-  test("a post is unread for its recipient's sessions at once, with no member writing the view", async (t) => {
-    const posted = (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'unread'])).value;
-    const critic = await portOf(MEMBERS.critic);
-    t.after(critic.close);
-    const next = await critic.port.nextUnread(MemberId.parse(MEMBERS.critic), { session: SessionId.parse('s'), timeout: 2000 });
-    assert.deepEqual([next?.id.toString(), next?.text], [posted.id, 'unread']);
-  });
-
-  test('the board gives its records only to a member that posts nothing, and refuses one that may post as not-granted', async (t) => {
-    await board.grant(RECORDER_GRANTS, 'recorder');
-    const posted = (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'in the history'])).value;
-    const recorder = await portOf(RECORDER);
-    t.after(recorder.close);
-    const given = await recorder.port.records(MemberId.parse(RECORDER), {});
-    assert.ok(given.records.some((record) => record.id?.toString() === posted.id), JSON.stringify(given.records));
-    const builder = await portOf(MEMBERS.builder);
-    t.after(builder.close);
-    await assert.rejects(builder.port.records(MemberId.parse(MEMBERS.builder), {}), (error) => error instanceof BoardRefusal && error.code === 'not-granted');
-  });
 
   test('a listen waiting on the board settles as no-board, exit 1, once its server goes', async () => {
     const listening = runBoard(['listen', '--as', MEMBERS.critic, '--timeout', '60000'], board.envOf(MEMBERS.critic));
@@ -228,5 +197,63 @@ describe('the NATS board', () => {
     await eventually(t.signal, () => board.run(['facts', value.id, '--as', MEMBERS.critic]), (shown) => shown.value.delivered !== undefined);
     const { posts } = (await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value;
     assert.deepEqual(posts.map(({ id }) => id), [value.id]);
+  });
+});
+
+/**
+ * What a member's credential answers about a message it may not read, on the NATS board, where the
+ * server's permissions refuse it. On the local board the same answers are the visibility core's
+ * (`test/message-shown.test.mjs`).
+ */
+describe('board show: one message by its id, under the reader’s grants', () => {
+  const board = freshBoardForEachTest({ beforeEach, afterEach }, newNatsBoard);
+  const { orchestrator, builder, critic, outsider } = MEMBERS;
+
+  test('its recipient, its sender and a reader granted the sender’s traffic are shown the whole message', async () => {
+    const { value: posted } = await board().run(['post', '--from', builder, '--to', orchestrator, 'the whole text']);
+    for (const reader of [orchestrator, builder, critic]) {
+      const { status, value } = await board().run(['show', posted.id, '--as', reader]);
+      assert.equal(status, 0, reader);
+      assert.deepEqual([value.id, value.from, value.to, value.thread, value.text], [posted.id, builder, orchestrator, posted.thread, 'the whole text'], reader);
+    }
+  });
+
+  test('a member neither party to the message nor granted its sender’s traffic is answered exactly as for an id the board does not hold', async () => {
+    const { value: posted } = await board().run(['post', '--from', critic, '--to', builder, 'between us']);
+    const absent = BoardId.fresh(systemClock).toString();
+    for (const reader of [outsider, orchestrator.replace('orchestrator', 'nobody')]) {
+      const unreadable = await board().run(['show', posted.id, '--as', reader]);
+      const missing = await board().run(['show', absent, '--as', reader]);
+      assert.equal(unreadable.status, 1, reader);
+      assert.equal(unreadable.value.text, undefined, reader);
+      assert.deepEqual(answerWithoutId(unreadable, posted.id), answerWithoutId(missing, absent), reader);
+    }
+    assert.equal((await board().run(['show', posted.id, '--as', outsider])).value.refused, 'unknown-message');
+  });
+});
+
+describe('A13 delivered and read are facts on the board', () => {
+  const board = freshBoardForEachTest({ beforeEach, afterEach }, newNatsBoard);
+  const { orchestrator, builder, critic, outsider } = MEMBERS;
+
+  test('a read by anyone but its recipient, or of a message the board does not hold, is refused while the board can record nothing', async () => {
+    const { id } = (await board().run(['post', '--from', builder, '--to', critic, 'read me later'])).value;
+    await board().stop();
+    const sender = await board().run(['read', id, '--as', builder]);
+    const unknown = await board().run(['read', BoardId.fresh(systemClock).toString(), '--as', critic]);
+    assert.deepEqual([sender.status, sender.value.refused, unknown.status, unknown.value.refused], [1, 'not-granted', 1, 'unknown-message']);
+    await readByOneWhoMayNotReadItIsAnsweredAsAnAbsentId(board(), id);
+    assert.deepEqual(await board().run(['read', id, '--as', critic]), { status: 0, value: { read: id, queued: 'no-forwarder' } });
+  });
+
+  test('the facts of a message its reader may not read are answered exactly as those of a message the board does not hold', async () => {
+    const { id } = (await board().run(['post', '--from', orchestrator, '--to', critic, 'between us'])).value;
+    await board().run(['read', id, '--as', critic]);
+    const absent = BoardId.fresh(systemClock).toString();
+    for (const reader of [builder, outsider]) {
+      const unreadable = await board().run(['facts', id, '--as', reader]);
+      assert.deepEqual(answerWithoutId(unreadable, id), answerWithoutId(await board().run(['facts', absent, '--as', reader]), absent), reader);
+    }
+    assert.deepEqual(Object.keys((await board().run(['facts', id, '--as', orchestrator])).value).sort(), ['delivered', 'read']);
   });
 });

@@ -9,19 +9,16 @@ import { a7Presence } from './support/places/contract/a7-presence.mjs';
 import { a9Ids } from './support/places/contract/a9-ids.mjs';
 import { a13Delivered } from './support/places/contract/a13-delivered.mjs';
 import { tooLarge } from './support/places/contract/too-large.mjs';
-import { showMessage } from './support/places/contract/show.mjs';
 import { forwarders } from './support/places/contract/forwarders.mjs';
 import { grantsFaults } from './support/places/contract/grants-faults.mjs';
 import { a10Recorder } from './support/places/contract/a10-recorder.mjs';
 import { a11Thread } from './support/places/contract/a11-thread.mjs';
-import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/members.mjs';
+import { GRANTS, MEMBERS, RECORDER_GRANTS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
-import { MemberId } from '../src/member-id.mjs';
 import { recordOnce, viewTables } from './support/places/contract/recorder.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
 
-for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newLocalBoard);
+for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, forwarders, grantsFaults, a10Recorder, a11Thread]) contractCase(newLocalBoard);
 
 describe('the local board', () => {
   let board;
@@ -93,16 +90,6 @@ describe('the local board', () => {
       assert.equal(await modeAt(...parts), 0o755, parts.join('/'));
     }
     assert.equal(await modeAt('record.sqlite') & 0o444, 0o444, 'the record is readable by every user');
-  });
-
-  test("the board gives its records only to a member that posts nothing, and refuses one that may post as not-granted", async () => {
-    await board.grant(RECORDER_GRANTS, 'recorder');
-    await board.start();
-    const { value } = await post('in the history');
-    const port = board.port();
-    const given = await port.records(MemberId.parse(RECORDER), {});
-    assert.ok(given.records.some((record) => record.id?.toString() === value.id), JSON.stringify(given.records));
-    await assert.rejects(port.records(MemberId.parse(MEMBERS.builder), {}), (error) => error instanceof BoardRefusal && error.code === 'not-granted');
   });
 
   test("a recorder given no view keeps it as board.sqlite beside the board's folder, not inside it", async () => {

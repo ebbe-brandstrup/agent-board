@@ -8,31 +8,79 @@ import { createAccount, createOperator, createUser } from '@nats-io/nkeys';
 import { MAX_CONTROL_LINE_BYTES, MAX_PAYLOAD_BYTES } from '../../../../src/nats/layout.mjs';
 import { provisionBoard } from '../../../../src/nats/provision.mjs';
 import { startSupervised } from '../run-board.mjs';
-import { eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
+import { after, eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
 
 const UNLIMITED = { conn: -1, subs: -1, data: -1, payload: -1, imports: -1, exports: -1, wildcards: true, leaf: -1, mem_storage: -1, disk_storage: -1, streams: -1, consumer: -1 };
 const seedOf = (key) => new TextDecoder().decode(key.getSeed());
 
 /**
- * A NATS server of its own for one test, run by `nats-server` from the path: decentralised accounts
- * under an operator made for it, one account for the board with a signing key, JetStream in a
- * temporary folder, listening on a port the system chooses, and, unless `provisioned` is false, the
- * board's stream and buckets made in it. It gives the keys of an installation: the account's public
- * key and a signing key's seed, the operator's seed, and the credentials of a system-account user
- * and of a board-account user with no limits. `stop()` kills the server by its process id and
- * removes the folder; `pause()` stops the server's process and resolves to a function that resumes it;
- * `restart()` kills the server and starts it again on the same port and store, as an operator's
- * restart does.
+ * A NATS server of its own for one test, run by `nats-server` from the path, with one board account
+ * on it (`account()` of `startedServer`). It gives that account's keys, and `pid`; `stop()` kills
+ * the server by its process id and removes its folder; `pause()` stops the server's process and
+ * resolves to a function that resumes it; `restart()` kills the server and starts it again on the
+ * same port and store, as an operator's restart does.
  *
  * @param {{ provisioned?: boolean }} [options]
  * @returns {Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, pid: number, pause: Function, restart: Function, stop: Function }>}
  */
 export async function startNatsServer({ provisioned = true } = {}) {
+  const server = await startedServer();
+  let board;
+  try {
+    board = await server.account({ provisioned });
+  } catch (error) {
+    await server.stop();
+    throw error;
+  }
+  return {
+    ...board,
+    get pid() {
+      return server.pid;
+    },
+    pause: server.pause,
+    restart: server.restart,
+    stop: server.stop,
+  };
+}
+
+/**
+ * One NATS server for the test file that calls it, started at the first `account()` and stopped once
+ * the file's tests have run; call it at the top level of a test file, where `after` belongs to the
+ * file. Each `account()` is a board account of its own on that server, so a case given one shares no
+ * stream, bucket or subject with another case's: the accounts' JetStream and subjects are kept apart
+ * by the server.
+ *
+ * @returns {{ account: (options?: { provisioned?: boolean }) => Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, stop: () => Promise<void> }> }}
+ *   whose `stop()` leaves the file's server running
+ */
+export function natsServerPerFile() {
+  let starting;
+  after(async () => {
+    const started = await starting?.catch(() => undefined);
+    await started?.stop();
+  });
+  return {
+    account: async (options) => {
+      const server = await (starting ??= startedServer());
+      return { ...(await server.account(options)), stop: async () => {} };
+    },
+  };
+}
+
+/**
+ * A NATS server run by `nats-server` from the path: decentralised accounts under an operator made
+ * for it, a system account, JetStream in a temporary folder, listening on a port the system chooses.
+ * `account({ provisioned })` makes a board account on it, with a signing key and no limits, given to
+ * the server through its system account, and, unless `provisioned` is false, the board's stream and
+ * buckets made in it; it resolves to the keys of an installation: the account's public key and a
+ * signing key's seed, the operator's seed, and the credentials of a system-account user and of a
+ * board-account user with no limits.
+ */
+async function startedServer() {
   const folder = await mkdtemp(path.join(tmpdir(), 'board-nats-'));
-  const [operator, system, account, signer] = [createOperator(), createAccount(), createAccount(), createAccount()];
+  const [operator, system] = [createOperator(), createAccount()];
   const operatorJwt = await encodeOperator('board-test', operator, { system_account: system.getPublicKey() });
   const systemJwt = await encodeAccount('SYS', system, { limits: { conn: -1, subs: -1, data: -1, payload: -1, imports: -1, exports: -1, wildcards: true } }, { signer: operator });
-  const accountJwt = await encodeAccount('BOARD', account, { signing_keys: [signer.getPublicKey()], limits: UNLIMITED }, { signer: operator });
   await writeFile(path.join(folder, 'operator.jwt'), operatorJwt);
   await writeFile(path.join(folder, 'server.conf'), [
     'listen: 127.0.0.1:-1',
@@ -42,19 +90,31 @@ export async function startNatsServer({ provisioned = true } = {}) {
     `operator: ${JSON.stringify(path.join(folder, 'operator.jwt'))}`,
     `system_account: ${system.getPublicKey()}`,
     `resolver: { type: full, dir: ${JSON.stringify(path.join(folder, 'accounts'))} }`,
-    `resolver_preload: { ${system.getPublicKey()}: ${JSON.stringify(systemJwt)}, ${account.getPublicKey()}: ${JSON.stringify(accountJwt)} }`,
+    `resolver_preload: { ${system.getPublicKey()}: ${JSON.stringify(systemJwt)} }`,
   ].join('\n'));
   let server = await launched(folder);
   const url = server.url;
-  const running = {
-    url,
-    account: account.getPublicKey(),
-    signingSeed: seedOf(signer),
-    operatorSeed: seedOf(operator),
-    system: await credentialOf('system', system, system),
-    admin: await credentialOf('admin', account, signer),
+  const systemCredential = await credentialOf('system', system, system);
+  let accounts = 0;
+  return {
     get pid() {
       return server.started.pid;
+    },
+    account: async ({ provisioned = true } = {}) => {
+      accounts += 1;
+      const [account, signer] = [createAccount(), createAccount()];
+      const accountJwt = await encodeAccount(`BOARD-${accounts}`, account, { signing_keys: [signer.getPublicKey()], limits: UNLIMITED }, { signer: operator });
+      await givenToTheServer(url, systemCredential, accountJwt);
+      const keys = {
+        url,
+        account: account.getPublicKey(),
+        signingSeed: seedOf(signer),
+        operatorSeed: seedOf(operator),
+        system: systemCredential,
+        admin: await credentialOf('admin', account, signer),
+      };
+      if (provisioned) await provisionedAs(url, keys.admin);
+      return keys;
     },
     pause: async () => {
       server.started.kill('SIGSTOP');
@@ -72,14 +132,17 @@ export async function startNatsServer({ provisioned = true } = {}) {
       await rm(folder, { recursive: true, force: true });
     },
   };
-  if (!provisioned) return running;
+}
+
+/** Gives the server an account's JWT through its system account, as an operator pushes one to a full resolver. */
+async function givenToTheServer(url, systemCredential, accountJwt) {
+  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(systemCredential)) });
   try {
-    await provisionedAs(url, running.admin);
-  } catch (error) {
-    await running.stop();
-    throw error;
+    const answer = (await nc.request('$SYS.REQ.CLAIMS.UPDATE', accountJwt)).json();
+    if (answer.error !== undefined) throw new Error(`the server did not take the account: ${answer.error.description}`);
+  } finally {
+    await nc.close();
   }
-  return running;
 }
 
 async function launched(folder) {

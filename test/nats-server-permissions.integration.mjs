@@ -10,11 +10,14 @@ import { mintCredential } from '../src/nats/credential.mjs';
 import { REQUESTS, SLOTS, STREAM } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
-import { startNatsServer } from './support/places/nats/server.mjs';
+import { natsServerPerFile } from './support/places/nats/server.mjs';
+import { newNatsBoard } from './support/places/nats/board-factory.mjs';
+import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic, outsider] = [MEMBERS.builder, MEMBERS.critic, MEMBERS.outsider].map((id) => MemberId.parse(id));
 const grants = grantsFrom(GRANTS);
+const natsServer = natsServerPerFile();
 let server;
 let admin;
 
@@ -24,14 +27,11 @@ let admin;
  * the server keeps, so they hold only while the member's permissions refuse.
  */
 before(async () => {
-  server = await startNatsServer();
+  server = await natsServer.account();
   admin = await connected(server.admin);
 });
 
-after(async () => {
-  await admin?.close();
-  await server?.stop();
-});
+after(() => admin?.close());
 
 async function connected(credential, member) {
   return connect({
@@ -158,4 +158,30 @@ test("a member's credential reads the last request in each of its own slots, and
   await js.publish(othersSlot, 'theirs');
   assert.equal((await builders.direct.getMessage(REQUESTS, { last_by_subj: ownSlot })).string(), 'mine');
   await assert.rejects(builders.direct.getMessage(REQUESTS, { last_by_subj: othersSlot }), othersSlot);
+});
+
+/** A board in an account of its own on the file's server, with the members' grants. */
+async function boardInAnAccount(t) {
+  const board = await newNatsBoard({ account: await natsServer.account() });
+  t.after(() => board.close());
+  await board.grant(GRANTS);
+  return board;
+}
+
+test("boards in two accounts on one server share nothing: a member of one sees none of the other's posts, unread messages, armed receiver or wake record", async (t) => {
+  const [one, other] = [await boardInAnAccount(t), await boardInAnAccount(t)];
+  assert.equal(one.server.url, other.server.url, 'the two accounts are on one server');
+  await one.start();
+  const session = SessionId.parse('isolated');
+  const posted = (await one.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'in the first account'])).value;
+  const ones = one.port(critic);
+  await ones.armReceiver(critic, BoardId.fresh(systemClock));
+  assert.equal(await ones.commitWake(critic, { session, ids: [posted.id], at: 1, follows: undefined }), true);
+  const others = other.port(critic);
+  assert.deepEqual([await others.nextUnread(critic, { session: SessionId.parse('other'), timeout: 300 }), await others.posts(critic, builder)], [undefined, []]);
+  assert.deepEqual([await others.armedReceiver(critic), await others.lastWake(critic)], [undefined, undefined]);
+  const othersAdmin = await jetstreamManager(await connected(other.server.admin), { checkAPI: false });
+  t.after(() => othersAdmin.nc.close());
+  const address = { to: critic, id: BoardId.parse(posted.id), from: builder };
+  assert.equal(await othersAdmin.streams.getMessage(STREAM, { last_by_subj: SUBJECTS.post(address) }).catch(() => null), null);
 });

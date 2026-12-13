@@ -8,7 +8,7 @@ import { openLocalBoard } from '../../../../src/local/adapter.mjs';
 import { FORWARDER_LOG } from '../../../../src/local/forwarder-starter.mjs';
 import { loadSqlite } from '../../../../src/local/sqlite.mjs';
 import { afterAPass } from '../pass-marker.mjs';
-import { runBoard, startSupervised, stopAll, valueOf } from '../run-board.mjs';
+import { allInTurn, runBoard, startSupervised, stopAll, valueOf } from '../run-board.mjs';
 import { commandPath } from '../commands.mjs';
 import { eventually } from '../../values/watchdog.mjs';
 import { systemTiming } from '../../values/clock.mjs';
@@ -19,8 +19,8 @@ const { DatabaseSync } = await loadSqlite();
 /** The wake interval of a case's board where the case gives none: short, so cases with several wakes stay quick. */
 export const CASE_WAKE_INTERVAL_MS = 250;
 
-/** Why the local board, run by one operating-system user, cannot refuse one member's caller posting as another. */
-const ONE_USER = 'the local board refuses a caller posting as another member only where members run as distinct operating-system users, and this suite runs as one';
+/** Why the local board, run by one operating-system user, cannot refuse one member's caller acting as another. */
+const ONE_USER = "the local board refuses a member's caller acting as another member, whether posting as it or committing or reading its wake, only where members run as distinct operating-system users, and these cases run as one";
 
 /** Why the cases of the local board do not run as root. */
 const NOT_AS_ROOT = "the local board's cases keep a board's commands from starting forwarders by making its forwarders folder unwritable, and root writes in every folder whatever its mode, so they run as a user other than root";
@@ -39,9 +39,8 @@ const NOT_AS_ROOT = "the local board's cases keep a board's commands from starti
  *   such as its receiver and its read door; on the local board, every member's is the same.
  * - `as(member)` is the caller of that member: its `run` runs `board` as that member's caller.
  * - The factory's `capabilities` name what only some boards do, each `true` where its boards do it
- *   and otherwise the reason they do not: `refusesImpersonation`, refusing a member's caller posting
- *   as another member, and `queuesReads`, taking a read while the board can record nothing and
- *   recording it later.
+ *   and otherwise the reason they do not: `refusesImpersonation`, refusing a member's caller acting
+ *   as another member, such as posting as it or committing or reading its wake.
  * - `holdDelivery()` keeps the board from deciding anything while its forwarders keep running and
  *   counting as running, by holding the record for writing, and resolves to a function that lets
  *   the board go on. It needs a forwarder started, which makes the record.
@@ -166,23 +165,21 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
       closing.abort();
       for (const holder of holders) letGo(holder);
       holders.clear();
-      try {
-        await rm(config, { force: true });
-        await closeToNewForwarders();
-        await stopAll(forwarders);
-        forwarders = [];
-        await endBoardProcesses(folder);
-      } finally {
-        await chmod(folder, 0o755);
-        await letForwardersRun(true);
-        await rm(home, { recursive: true, force: true });
-      }
+      await allInTurn([
+        () => rm(config, { force: true }),
+        closeToNewForwarders,
+        () => stopAll(forwarders.splice(0)),
+        () => endBoardProcesses(folder),
+        () => chmod(folder, 0o755),
+        () => letForwardersRun(true),
+        () => rm(home, { recursive: true, force: true }),
+      ]);
     },
   };
   return board;
 }
 
-newLocalBoard.capabilities = Object.freeze({ refusesImpersonation: ONE_USER, queuesReads: true });
+newLocalBoard.capabilities = Object.freeze({ refusesImpersonation: ONE_USER });
 
 /** What this board verifies a sender by, where its grants entry names an operating-system user and where it does not. */
 newLocalBoard.verifiesSenders = Object.freeze({ withUser: 'os-user', withoutUser: 'grants-alone' });
