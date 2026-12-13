@@ -54,6 +54,27 @@ section 2. This plan restates none of them.
 - The record never grows with use: one record per member, overwritten.
 - `TESTING.md` gains one row for the real-harness suite and nothing more.
 
+## Test layout
+
+The tests of T4b onwards follow the testing standard the test-strategy effort writes into `TESTING.md`
+(`specs/2026-12-12-085249-test-strategy-design.md` on its branch), agreed for this effort by mail
+agent-board-2026-12-13-9. Where a task below names a test file or a board suite, this section decides its kind:
+
+- **Every new decision is a pure core with unit cases over values** (`*.test.mjs`, touching no file, process, socket or
+  clock): T4b's arming admission, T4c's store decisions, T5's `meaningOf`, T6's fact and its `means`, T7's
+  `undeliverableNow`.
+- **A board case only where it proves the port's storage or order**, written as a case of the board port suite run on
+  both boards: the member record holding its armed receiver (T4b), the wake record's first hand-over moment (T4c), the
+  undeliverable fact as stored (T6). No case goes into the receiver's contract suites, and none into a NATS receiver
+  suite.
+- **The could-not-deliver outcome is one sunshine flow per board** (`*.flow.mjs`, local and NATS, from `dist/`), in place
+  of T7's contract cases; T8's idle case is a door case of the local forwarder's starter.
+- **The doors' tests are fed the recordings** the real-harness suite (T11) writes, as door tests (`*.integration.mjs`).
+- **A test that writes files is a door file** (`*.integration.mjs`): T4's `local-owned-record` and
+  `local-member-record-store` move there when the layout is adopted.
+- **test-strategy is merged into this branch as soon as it is on `main`, before T5.** Until then, new cases are written
+  in these shapes so they move without rework.
+
 ## Review focus
 
 1. **Every harness's layer broken at once** (no door writes a turn event): every out-of-reach message still gets its
@@ -229,8 +250,8 @@ on the local board, a case pausing a receiver inside its wake commit.
 ### T7: The forwarder writes it (P-DECIDE, A24)
 
 **Files:** Create `src/forwarder/undeliverable.mjs`; modify `src/forwarder/run.mjs`, each board's forwarding pass,
-`src/config.mjs` (`leases.undeliverable`, default 300000). Tests: `test/undeliverable.test.mjs`,
-`test/contract/a24-undeliverable.mjs` on both boards.
+`src/config.mjs` (`leases.undeliverable`, default 300000). Tests: `test/undeliverable.test.mjs`, a could-not-deliver
+flow per board, port-suite cases.
 
 **Interfaces:**
 - Consumes: T3's `memberRecord` and `harnessLives`, T2's `stateOf`, the wake record's hand-overs, T6's fact.
@@ -240,16 +261,16 @@ on the local board, a case pausing a receiver inside its wake commit.
       hand-over with a waiter writes it; `working` holds it back and a lapsed claim does not; `with no layer event ever
       written, every out-of-reach message still gets it`; the bound counts from the latest of delivery, the state's
       since and the hand-over; a read or an earlier undeliverable means none.
-- [ ] **Write the failing contract cases**, on both boards: `a message to a member whose receiver ended gets one
-      undeliverable after the bound`; `a message read before the bound gets none`; `a second pass writes no second`; `a
-      message read between the forwarder's record read and its append gets none`; `a waiter whose harness process is
-      gone does not hold the fact back` (local).
+- [ ] **Write the failing flow and port cases** (see Test layout): the flow, on each board, `a message to a member
+      whose receiver ended gets one undeliverable after the bound, and a later read is recorded as well`; port-suite
+      cases for what the store guarantees: `a second pass writes no second`, `a message read between the forwarder's
+      record read and its append gets none`. `a waiter whose harness process is gone does not hold the fact back` and
+      `a message read before the bound gets none` are unit cases of `undeliverableNow`.
 - [ ] **Run**; see them fail. **Implement**; run the unit file and both boards' suites green. **Commit.**
 
 ### T8: The forwarder stays while a message waits for its outcome (A25)
 
-**Needs** `forwarder-on-demand` on `main`. Merge `main` into the branch first, resolving conflicts as ordinary merge
-work.
+**Needs** `forwarder-on-demand` on `main`: merged into the branch at `e117540`.
 
 - [ ] **Write the failing integration case:** `a local forwarder past its idle spell with an unread message to a deaf
       member keeps forwarding until the undeliverable fact is written, then ends`.
