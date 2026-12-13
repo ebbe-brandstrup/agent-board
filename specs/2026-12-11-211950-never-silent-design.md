@@ -254,13 +254,14 @@ that takes nothing another process waits on.
 
 - **A pure views core.** It takes the rows a commit changed and returns the files to write, each stamped with its
   commit. It touches no file, process, socket or clock.
-- **Message files.** A message's post and each of its facts are written once each, whole, and never changed.
+- **Commit files.** One file per commit holds the posts and facts that commit recorded, written once, whole, with one
+  sync, and never changed. A publication then costs a fixed number of syncs whatever the commit holds.
 - **A member's head.** The member's unread and unacknowledged messages and its refusals, replaced only by a head from a
   later commit. It is bounded by what is outstanding, not by history.
-- **Source pages.** Pointers in record order, for the sender and recipient histories that `board posts` and the
+- **Source pages.** Pointers in record order, each naming the commit file that holds its message, for the sender and recipient histories that `board posts` and the
   recorder read.
 - **The publication mark.** It names the commit the last whole publication covers.
-- **The publication step**, a door of the forwarder's. After each commit it writes message files, then pages, then
+- **The publication step**, a door of the forwarder's. After each commit it writes the commit file, then pages, then
   heads, then the mark. A forwarder's first pass republishes from the mark.
 - **The local adapter's reads.** These answer from the views and apply the grants as they do today.
 
@@ -270,7 +271,9 @@ today and each command applies the grants, and the views keep that model.
 **What it guarantees.**
 
 - **A view holds nothing uncommitted.**
-- **A view names no message whose file is absent.**
+- **A view names no message whose commit file is absent.**
+- **A forwarder's lease outlasts its pass.** It renews the lease between the steps of a long pass, so a starter never
+  takes a forwarder still at work for a dead one.
 - **No view regresses.**
 - **A member's own post or read is answered recorded only once the mark covers it**, so every member's views show it.
   This is the read-after-write the port suite asserts on both boards.
