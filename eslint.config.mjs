@@ -245,7 +245,7 @@ export default [
   },
   {
     files: ['test/**/*.mjs'],
-    ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', 'test/**/*.flow.mjs', ...TIME_BY_DESIGN, 'test/support/places/run-board.mjs', 'test/support/places/supervisor.mjs', 'test/support/places/local/forwarder-liveness.mjs'],
+    ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', 'test/**/*.flow.mjs', ...TIME_BY_DESIGN, 'test/support/places/run-board.mjs', 'test/support/places/local/forwarder-liveness.mjs'],
     rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
   {
@@ -271,7 +271,7 @@ export default [
   },
   {
     /*
-     * The watchdog's own cases start a run of `node --test` that the supervisor does not hold: that
+     * The watchdog's own cases start a run of `node --test` that `startSupervised` does not start: that
      * run shows whether the limits hold, so it ends by a bound of its own rather than by those limits.
      */
     files: ['test/watchdog.integration.mjs'],
@@ -282,7 +282,7 @@ export default [
     rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES)),
   },
   {
-    files: ['test/support/places/run-board.mjs', 'test/support/places/supervisor.mjs'],
+    files: ['test/support/places/run-board.mjs'],
     rules: joinedRules(IN_TESTS, importing(CASES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
 ];

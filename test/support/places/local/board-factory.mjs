@@ -7,6 +7,7 @@ import { writeInBoard } from '../../../../src/local/board-folders.mjs';
 import { openLocalBoard } from '../../../../src/local/adapter.mjs';
 import { FORWARDER_LOG } from '../../../../src/local/forwarder-starter.mjs';
 import { loadSqlite } from '../../../../src/local/sqlite.mjs';
+import { MemberId } from '../../../../src/member-id.mjs';
 import { afterAPass } from '../pass-marker.mjs';
 import { allInTurn, runBoard, startSupervised, stopAll, valueOf } from '../run-board.mjs';
 import { commandPath } from '../commands.mjs';
@@ -52,6 +53,12 @@ const NOT_AS_ROOT = "the local board's cases keep a board's commands from starti
  *   (`forwarderStarter`) as well as the ones `start()` did: those run in the board folder
  *   (`boardProcesses`), whether or not they hold the lease.
  * - `port(timing)` opens the board's port in this process, as a command run from `bin` opens it.
+ * - `present(member)` resolves to whether `member` is present, as the board's port answers it: one
+ *   port the board opens in this process once and asks for every member, as every member's
+ *   commands on this board run as one.
+ *   A case waits for a member's presence by asking this again, since the board signals no change of
+ *   presence, and a watch on the folder that holds it, on macOS's FSEvents, starts late enough to
+ *   miss the write; each ask goes through the port in this process, so it starts no process.
  *
  * A forwarder cannot run on this board, nor can a command start one, except between `start()` and
  * `stop()` or `killForwarders()`: the board's `forwarders` folder is not writable by its user at any
@@ -90,6 +97,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
   const closing = new AbortController();
   const run = async (args, input) => valueOf(await runBoard(args, env, input));
   const forwardersFolder = boardFolder(folder).forwarders;
+  let presencePort;
   const letForwardersRun = async (allowed) => {
     await mkdir(forwardersFolder, { recursive: true, mode: 0o755 });
     await chmod(forwardersFolder, allowed ? 0o755 : 0o555);
@@ -112,6 +120,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     allowForwarders: () => letForwardersRun(true),
     afterAPass: (marker) => afterAPass(board, marker),
     port: (timing = systemTiming) => openLocalBoard(folder, timing, { running: commandPath('board'), env }),
+    present: (member) => (presencePort ??= board.port()).present(MemberId.parse(member)),
     start: async () => {
       await letForwardersRun(true);
       forwarders.push(await startForwarder(env, home, folder, closing.signal));
@@ -238,9 +247,9 @@ async function startForwarder(env, home, folder, signal) {
 
 /** Waits for the forwarder's first whole line, or for it to exit, and throws unless that line is `expected`. */
 export async function beganWith(output, started, expected, signal) {
-  const ended = () => started.supervisor.exitCode !== null || started.supervisor.signalCode !== null;
+  const ended = () => started.child.exitCode !== null || started.child.signalCode !== null;
   const text = await eventually(signal, () => readFile(output, 'utf8'), (written) => written.includes('\n') || ended(), 'the forwarder says what it forwards, or exits');
-  if (!text.includes('\n')) throw new Error(`board forward exited ${started.supervisor.exitCode ?? started.supervisor.signalCode} before it started: ${text}`);
+  if (!text.includes('\n')) throw new Error(`board forward exited ${started.child.exitCode ?? started.child.signalCode} before it started: ${text}`);
   const [line] = text.split('\n');
   if (line !== JSON.stringify(expected)) throw new Error(`the forwarder began with ${line}, not ${JSON.stringify(expected)}`);
 }

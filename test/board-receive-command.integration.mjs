@@ -41,7 +41,7 @@ const frameOf = (posted, text) => frameShown(posted, { from: builder, text, veri
 /** Starts an agy-row receiver of the critic on `session`, which runs until it ends or the case does; `stdout` resolves to what it printed. */
 async function agyReceiver(env, session) {
   const receiver = await startSupervised(process.execPath, [RECEIVE, '--as', critic, '--harness', 'agy', '--session', session], { env, stdio: ['ignore', 'pipe', 'ignore'] });
-  return { ...receiver, stdout: textOf(receiver.supervisor.stdout) };
+  return { ...receiver, stdout: textOf(receiver.child.stdout) };
 }
 
 /**
@@ -72,7 +72,7 @@ describe('board-receive on a local board', () => {
 
   const env = () => board.envOf(critic);
   const post = async (text) => (await board.run(['post', '--from', builder, '--to', critic, text])).value;
-  const isPresent = async () => (await board.run(['present', critic])).value.present;
+  const isPresent = () => board.present(critic);
   const receive = (args, stdin = '') => runCommand('board-receive', ['--as', critic, ...args], env(), { stdin });
   const waitingReceiver = async (receiverSession) => {
     const receiver = await agyReceiver(env(), receiverSession);
@@ -83,7 +83,7 @@ describe('board-receive on a local board', () => {
   const session = async (command) => {
     const sessionProcess = await startSupervised(process.execPath, ['-e', SESSION, command], { env: env(), stdio: ['ignore', 'pipe', 'ignore'] });
     started.push(sessionProcess);
-    const [pid] = await once(sessionProcess.supervisor.stdout, 'data');
+    const [pid] = await once(sessionProcess.child.stdout, 'data');
     receivers.push(Number(pid));
     return sessionProcess;
   };
@@ -164,7 +164,7 @@ for (const [kind, { open, verifiedBy }] of Object.entries(BOARDS)) {
       started.push(receiver);
       return receiver;
     };
-    const isPresent = async () => (await board.run(['present', critic])).value.present;
+    const isPresent = () => board.present(critic);
 
     test('a receiver armed after another retires it: the earlier one ends as displaced by a newer receiver, handing nothing over, and the newer one alone hands the next message over', async ({ signal }) => {
       const earlier = await receiving('the-earlier-session');

@@ -117,7 +117,7 @@ describe("the agy plugin's hooks on a local board", () => {
 describe('A17 an agy session is sent back to start a receiver exactly where none runs, as the stand-in agy session shows', () => {
   const { board, sessions, signal } = agySessionsForEachTest({ beforeEach, afterEach }, newLocalBoard);
   const post = async (text) => (await board().run(['post', '--from', builder, '--to', critic, text])).value;
-  const present = async () => (await board().run(['present', critic])).value.present;
+  const present = () => board().present(critic);
   const stopsOf = async (session) => (await session.events()).filter(({ event }) => event === 'Stop');
   const sentBack = async (session) => (await session.events()).filter(({ event }) => event === 'sent-back');
   /**

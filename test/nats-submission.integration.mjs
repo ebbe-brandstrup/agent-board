@@ -1,4 +1,4 @@
-import { test, eventually } from './support/values/watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { MemberId } from '../src/member-id.mjs';
@@ -41,7 +41,7 @@ test('a post whose connection closes after its request reached the board, before
   assert.deepEqual([answer.refused?.code, typeof answer.refused?.details?.id], ['unconfirmed', 'string'], String(answer.refused ?? JSON.stringify(answer)));
   const { id } = answer.refused.details;
   assert.match(answer.refused.message, new RegExp(`--id ${id}`));
-  await eventually(t.signal, () => board.run(['facts', id, '--as', MEMBERS.critic]), (shown) => shown.value.delivered !== undefined);
+  assert.equal((await board.run(['listen', '--as', MEMBERS.critic])).value.id, id);
   const { posts } = (await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value;
   assert.deepEqual(posts.map((one) => one.id), [id]);
 });

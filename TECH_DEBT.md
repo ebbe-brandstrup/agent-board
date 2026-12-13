@@ -257,14 +257,27 @@ outside the board's guarantee, and the lease is a setting a person with a slow r
 receiver is seen stuck this way: sends would then run on a loop of their own beside the passes, with no lease on a
 send, or the batch would halve after each lapse.
 
-## A test's supervisor killed with SIGKILL leaves its command running
+## A started command's watcher killed with SIGKILL leaves the command running
 
-Every process a test starts runs under a supervisor that kills it when the test's file ends or is killed, however it
-is killed, with one exception: a supervisor killed with SIGKILL cannot run its handler, and macOS has no signal that
-tells a process its parent has died, so its command goes on running. `nats-server` is not a node process and has no
-exit on a closed input, so the command cannot hold the lifeline itself. Nothing in the tests or the runner kills a
-supervisor with SIGKILL, and an interrupt from a terminal reaches the whole process group. Revisit if a runner is seen
-to kill with SIGKILL, or on a system that gives a process a parent-death signal, where the supervisor would ask for it.
+Every process a test starts is killed by a watcher, a shell beside it, once the test's file has ended, however it
+ended. The watcher ignores SIGHUP, SIGINT, SIGTERM and SIGQUIT, so a terminal that hangs up or interrupts the test's
+process group, or a SIGTERM to it, ends the file and leaves the watcher to kill the command. A watcher killed with
+SIGKILL before the file ends leaves its command to run on, and macOS has no signal that tells a process its parent
+has died, which would let the command end by itself. No case knows a watcher's process id, so only a SIGKILL to a
+whole process group, or to every shell by name, reaches one. Revisit if a runner or a tool is seen to kill a test's
+process group with SIGKILL, or on a system that gives a process a parent-death signal, where the command could be
+started with one.
+
+## A started command's watcher may signal a process id given to another process
+
+Once its lifeline closes without the test's word that the command ended, a watcher kills the command's process id
+only while `ps` shows the watcher's parent is still that command, so a command that has ended, whose id the system may
+have given to another process, is not signalled. Where `ps` cannot be run, the watcher kills the id regardless, so a
+command never outlives its file for want of `ps`; it then signals a reused id only where the test's process ended in
+the instant between the command's exit and the test's word, and the id was given out again in that instant. The same
+holds where `ps` runs and the command exits by itself between that check and the kill. No test
+pins the check: it shows only once the system reuses an id, which no case can bring about. Revisit if a test is seen
+to end an unrelated process, or on a system without `ps` where tests run.
 
 ## That the record's reads and writes never use node:sqlite's own busy wait is not pinned by a test
 

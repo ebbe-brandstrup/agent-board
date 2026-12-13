@@ -164,7 +164,7 @@ function holdingTheLock(folder) {
 test('a forwarder killed while it holds the claim lock does not stop the next claim once its record lapses', async (t) => {
   const folder = await newFolder();
   const holder = await holdingTheLock(folder);
-  await settles(t.signal, once(holder.supervisor.stdout, 'data'), 'the forwarder holds the claim lock');
+  await settles(t.signal, once(holder.child.stdout, 'data'), 'the forwarder holds the claim lock');
   holder.kill('SIGKILL');
   await settles(t.signal, holder.exited, 'the killed forwarder ends');
   await assert.rejects(takeForwarderRecord(folder, leaseOf('next'), { clock: clockAt(NOW + 1000) }), isRunning);

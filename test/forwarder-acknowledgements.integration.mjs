@@ -92,7 +92,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
 /** A post between members the grants let, neither the critic whose acknowledgements the cases watch. */
 const MARKER = { from: MEMBERS.builder, to: MEMBERS.orchestrator };
 
-/** A board whose record holds a backlog of posts to the critic, none acknowledged in the record. */
+/** A board whose record holds a backlog of posts to the critic, none acknowledged in the record, decided in one transaction. */
 async function boardWithBacklog(count) {
   const folder = boardFolder(path.join(await newScratch(), 'board'));
   await mkdir(folder.root);
@@ -100,10 +100,11 @@ async function boardWithBacklog(count) {
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
   const at = AT;
-  for (const id of ids) {
-    await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
+  try {
+    await record.decideAll(ids.map((id) => () => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] })));
+  } finally {
+    record.close();
   }
-  record.close();
   return { folder, ids };
 }
 

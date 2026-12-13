@@ -75,8 +75,8 @@ for (const [kind, openBoard] of Object.entries(boards)) {
       const codex = codexCalls(scratch);
       const receiver = await startSupervised(process.execPath, [commandPath('board-receive'), '--as', critic, '--harness', 'codex', '--session', 'a-codex-thread'], { env: codex.envOver(on.envOf(critic)), stdio: ['ignore', 'pipe', 'pipe'] });
       try {
-        const stdout = textOf(receiver.supervisor.stdout);
-        const closed = once(receiver.supervisor, 'close');
+        const stdout = textOf(receiver.child.stdout);
+        const closed = once(receiver.child, 'close');
         const posted = await post(on);
         const calls = await eventually(signal, codex.calls, (list) => list.length > 0, 'the receiver runs codex queue');
         assert.deepEqual(calls.map(({ argv }) => argv), [['queue', '--thread', 'a-codex-thread', '--message', frameOf(kind, posted)]]);

@@ -93,7 +93,7 @@ timer, and refuses source code that reads any clock but the one it is given.
 what it waited for. No case carries a time limit of its own: every case and hook is declared through the watchdog,
 which ends it at four times the watchdog however its file is run. Once a file's cases have ended, its process ends
 within the watchdog, failing and naming what still held it, whatever a case or a failed cleanup left behind: a timer, a
-socket, a supervised process, whose supervisor ends it with the file. The file's own top-level `after` hooks, its
+socket, a started process, which then ends with the file. The file's own top-level `after` hooks, its
 file-wide teardown, run within that same watchdog, together rather than each at four times it. A case declared after
 the cases have ended is refused, so every case is declared before any top-level `await` that follows one; a top-level
 `await` before the first case is fine. Each of these bounds holds as long as the event loop gets
@@ -104,8 +104,10 @@ giving something new, or a wait that is never stopped, keeps it going; a unit fi
 rests on its answers also bounds how many asks it answers. A loaded machine raises the watchdog with
 `BOARD_TEST_WATCHDOG_MS`.
 
-**Every process a test starts runs under the supervisor** (`test/support/places/supervisor.mjs`), started through
-`test/support/places/run-board.mjs`, which ends it with the test's file even when that file is killed from outside.
+**Every process a test starts ends with its file**, started through `test/support/places/run-board.mjs` as the file's
+own child, with a shell watcher beside it that kills it once the file's process has ended, even when that file is
+killed from outside with SIGKILL or its process group is hung up, and the process ignores SIGTERM and SIGHUP, is
+stopped or never yields. The process is one start of its program, not a second Node process beside it.
 
 ## Gates
 
@@ -192,28 +194,27 @@ fixture that holds state across a file or a run says so.
 
 | Fixture under `test/support/places/` | What it builds | Cost |
 | --- | --- | --- |
-| `supervisor.mjs` | a Node process that runs one command and kills it when the test file's lifeline closes | one extra Node start for every process a test starts |
-| `run-board.mjs` | `runBoard`, `runCommand` and `runProcess` run a command to its end under the supervisor; `startSupervised` for a long-lived one; `valueOf` reads the one JSON value a command printed; `textOf` reads a stream to its end as text; `stopAll` and `allInTurn` run every step of a cleanup whatever one of them does; `killIfRunning` kills a process a case's command started outside the supervisor | each command run is two Node starts, the supervisor and the command, plus whatever the command opens; the unit of cost in most door cases |
+| `run-board.mjs` | `runBoard`, `runCommand` and `runProcess` run a command to its end, started as `startSupervised` starts a long-lived one: as the file's own child, run by `/bin/sh`, which starts a watcher that kills it once the file's process has ended and then becomes the command; `valueOf` reads the one JSON value a command printed; `textOf` reads a stream to its end as text; `stopAll` and `allInTurn` run every step of a cleanup whatever one of them does; `killIfRunning` kills a process a case's command started rather than the case | each command run is one start of its program, plus a shell's start and a watcher shell that sleeps until the command ends, and whatever the command opens; the unit of cost in most door cases |
 | `commands.mjs` | the path of each command, from `bin/`, or with `BOARD_COMMANDS_FROM=dist` from a copy of `dist/` in a temporary folder; the agy plugin's folder | one copy per file, held for the file's run |
 | `scratch.mjs` | temporary folders for one file, removed after its tests | cheap |
 | `pass-marker.mjs` | `afterAWholePass`, and `afterAPass` through the `post` command: two posts in turn that each answer delivered, proving every member's requests placed before were looked at by a forwarder pass, whatever the members' order | two command runs per use |
-| `local/board-factory.mjs` | `newLocalBoard`: a local board in a fresh temporary folder, its configuration and grants; `start()` runs a forwarder supervised; `holdDelivery`, `pauseForwarders`, `killForwarders`; a forwarder runs only between `start()` or `allowForwarders()` and `stop()` | per case: a folder, plus a forwarder (two processes) when started |
+| `local/board-factory.mjs` | `newLocalBoard`: a local board in a fresh temporary folder, its configuration and grants; `start()` runs a forwarder started through `run-board.mjs`; `holdDelivery`, `pauseForwarders`, `killForwarders`; `present(member)`, a member's presence as a port in the case's process answers it; a forwarder runs only between `start()` or `allowForwarders()` and `stop()` | per case: a folder, plus a forwarder process when started |
 | `local/board-files.mjs` | reads and writes in a local board folder: outbox files as a member writes them, refusals and posts read through the record store | in-process SQLite; cheap |
 | `local/outbox-files.mjs` | `placeInOutbox`: requests placed in an outbox, many at once by staging and renaming | in-process; a full outbox is a few hundred files |
 | `local/forwarder-liveness.mjs` | the forwarder records live now on the machine's clock | in-process; cheap |
 | `local/started-forwarders.mjs` | the processes working in a board folder, the forwarders its commands started; ends them all | `/proc` on Linux, one `lsof` run per look elsewhere |
 | `local/held-at-release.mjs` | the real `board` entry, wrapped so a forwarder ending idle waits before it removes its lease record until the case lets it go | per case: a folder; command runs as through `run-board.mjs` |
 | `nats/server.mjs` | `natsServerPerFile`: one `nats-server` for the file that calls it, with an operator, a system account, a JWT resolver and JetStream in a temporary folder, on a port the system chooses; its `account()` is a board account of its own on that server, given to the server through the system account, with the board's stream and buckets. `startNatsServer`: a server of its own with one board account, for a case that stops, pauses or restarts its server | `natsServerPerFile`: one `nats-server` process per file, held for the file's run, and an account and its provisioning per case; `startNatsServer`: a process and its provisioning per call |
-| `nats/board-factory.mjs` | `newNatsBoard`: a board in the account it is given, or on a server of its own; a grants folder, a credential and an in-process keeper per member granted; `port(member)` opens the board's port as that member, and `openPort(member)` opens one a case closes itself; `start()` runs a forwarder supervised | per board: its account and provisioning, and a server where it is given no account, a credential issue and keeper per member, a forwarder (two processes) when started; the most expensive fixture |
+| `nats/board-factory.mjs` | `newNatsBoard`: a board in the account it is given, or on a server of its own; a grants folder, a credential and an in-process keeper per member granted; `port(member)` opens the board's port as that member, and `openPort(member)` opens one a case closes itself; `present(member)`, a member's presence as a port in the case's process answers it; `start()` runs a forwarder started through `run-board.mjs` | per board: its account and provisioning, and a server where it is given no account, a credential issue and keeper per member, a forwarder process when started; the most expensive fixture |
 | `nats/cutting-proxy.mjs` | a TCP proxy that forwards one publish, then withholds replies and cuts the client | in-process; cheap |
 | `codex-calls.mjs` | `codexCalls`: a stand-in for the `codex` command, first on a receiver's path, which records each command line it is given and exits 0 | a Node start per call |
 | `contract/recorder.mjs` | `recordOnce` and `recordWatching` run `board-recorder`; readers of its view; an in-process OTLP sink | one recorder process per call |
-| `held-test-file.mjs` | a file of cases, not run by the gates, whose case leaves a timer and a supervised child holding its process and whose cleanup fails before stopping the child; `test-file-ends.integration.mjs` runs it to show the watchdog ends the file's process and the supervisor then ends the child | one `node --test` run, a supervisor and its child |
-| `board-port-suite.mjs` | `boardPortSuite`: the board port suite, a fresh board for each case reached through ports that act as its members, run on the local board by `board-port-local.integration.mjs` and on the NATS board by `board-port-nats.integration.mjs` | per case: a board and its forwarder (two processes); on NATS, an account on the file's server rather than a server |
+| `held-test-file.mjs` | a file of cases, not run by the gates, whose case leaves a timer and a started child holding its process and whose cleanup fails before stopping the child; `test-file-ends.integration.mjs` runs it to show the watchdog ends the file's process and the child then ends with it | one `node --test` run and its child |
+| `board-port-suite.mjs` | `boardPortSuite`: the board port suite, a fresh board for each case reached through ports that act as its members, run on the local board by `board-port-local.integration.mjs` and on the NATS board by `board-port-nats.integration.mjs` | per case: a board and its forwarder process; on NATS, an account on the file's server rather than a server |
 | `flow-boards.mjs` | `flowBoards`: the boards a flow runs on, a local board in a folder of its own and a NATS board in an account of its own on the file's one server | as the board factories; the file's `nats-server` is started at its first NATS board and held for the file's run |
 | `local/killed-mid-decision.mjs` | a local board's record as a forwarder killed mid-commit leaves it, its rollback journal hot | one Node process, which writes 8 MiB into the record before it is killed |
 | `nats/installation.mjs` | `natsInstallations`: NATS installations as an operator sees them, each an account of its own on the file's one server with a configuration and a grants folder, which runs `board forward` and `board keep` on it and stops them, newest first, once the case ends | one `nats-server` per file, an account per installation, a process per keeper and per forwarder |
-| `harness/` | a stand-in agy session that runs the agy plugin's hooks and records each event; `agy-sessions.mjs`, which starts such sessions on a case's board, all supervised, and ends them and what they started; a stand-in Claude Code session, which the release probe drives | per case: a board and forwarder, and per session a supervisor, a stand-in, and a shell and a Node start per hook and per receiver it runs |
+| `harness/` | a stand-in agy session that runs the agy plugin's hooks and records each event; `agy-sessions.mjs`, which starts such sessions on a case's board, each through `run-board.mjs`, and ends them and what they started; a stand-in Claude Code session, which the release probe drives | per case: a board and forwarder, and per session a stand-in, and a shell and a Node start per hook and per receiver it runs |
 
 Traps:
 
@@ -224,6 +225,13 @@ Traps:
   members all run as one user, is skipped with its reason on that board.
 - Never run two full gates at once on one machine: each measures the other's load.
 - Never break a file for a test's one-time break pass while a gate runs.
+- A process a test starts is run by `/bin/sh`, which becomes the command, so its process id is the command's own and a
+  case signals it directly. The shell may set `PWD` to the folder it runs in, and other shell variables, in the
+  command's environment; the package reads none of them.
+- A forwarder a board's command started is a process no case holds a handle to, and one that waits for the claim lock
+  has written nothing yet, so the only way to see it is to list the processes working in the board folder, which takes
+  a process of its own on every look but Linux's. A case waits first for the event it can see, a live lease record or
+  the start's output file, and lists the processes only then, looking again only while the listing lags that event.
 - A file whose cases have ended but whose process something still holds fails one watchdog later, five minutes by
   default, naming what held it, such as `Timeout` or `ProcessWrap`. A loop that never yields is not ended that way:
   run a file whose case may spin under an outer bound, such as `timeout`.

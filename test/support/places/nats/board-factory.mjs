@@ -31,6 +31,12 @@ import { startNatsServer } from './server.mjs';
  *   its keeper holds now, so a port is opened after every grant it acts under; `close()` closes it.
  *   `openPort(member, timing)` opens one the same way and returns `{ port, close }` at once, for a case
  *   that closes a port of its own before the board.
+ * - `present(member)` resolves to whether `member` is present, as the board's port answers it: a
+ *   port the board opens in this process as that member, once for each member asked about, under
+ *   the credential its keeper holds then.
+ *   A case waits for a member's presence by asking this again, since the board signals no change of
+ *   presence, and a watch on the folder the local board holds it in, on macOS's FSEvents, starts
+ *   late enough to miss the write; each ask goes through the port in this process, so it starts no process.
  * - `server` is the server's keys, or the account's where the board is made in one it is given.
  * - `grant(table, name?)` writes a table into the grants folder its forwarders read, and issues every
  *   member's credential again under the tables together; `writeGrantsText(name, text)` writes a
@@ -57,6 +63,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
   const configured = { adapter: 'nats', server: server.url, issuer: server.account, wakeInterval, leases };
   await writeFile(config, JSON.stringify(configured));
   const ports = [];
+  const presencePorts = new Map();
   const tables = new Map();
   let keepers = new Map();
   let forwarders = [];
@@ -83,6 +90,10 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
       return opened;
     },
     port: (member, timing) => board.openPort(member, timing).port,
+    present: (member) => {
+      if (!presencePorts.has(member)) presencePorts.set(member, board.port(member));
+      return presencePorts.get(member).present(MemberId.parse(member));
+    },
     run: (args, input) => runAs(named(args), args, input),
     runText: (args, input) => runBoard(args, envOf(named(args)), input),
     as: (member) => ({ run: (args, input) => runAs(member, args, input) }),
@@ -152,7 +163,7 @@ export async function startForwarder(env, home, { grantsFolder, signingSeed, url
   const file = await open(output, 'w');
   const started = await startSupervised(process.execPath, [commandPath('board'), 'forward', '--watch', '20', '--grants', grantsFolder], { env, stdio: ['pipe', file.fd, file.fd] });
   await file.close();
-  started.supervisor.stdin.end(signingSeed);
+  started.child.stdin.end(signingSeed);
   try {
     await beganWith(output, started, { forwarding: url }, signal);
   } catch (error) {

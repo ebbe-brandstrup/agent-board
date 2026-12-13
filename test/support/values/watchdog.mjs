@@ -37,7 +37,7 @@ let casesEnded = false;
  * Its cases have ended where `node:test` says they have, at its first top-level `after` hook, which
  * this module registers as it is loaded, before any file's own; `node --test-force-exit` ends a run
  * at the same point. Ending the process closes the lifeline of every process it supervises
- * (`test/support/places/supervisor.mjs`), so those end too.
+ * (`startSupervised` in `test/support/places/run-board.mjs`), so those end too.
  */
 nodeAfter(() => {
   casesEnded = true;

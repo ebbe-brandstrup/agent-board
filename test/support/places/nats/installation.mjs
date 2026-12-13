@@ -65,14 +65,14 @@ export function natsInstallations() {
  */
 async function keeper(env, credential) {
   const started = await startSupervised(process.execPath, [commandPath('board'), 'keep'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-  const { supervisor } = started;
-  supervisor.stdin.end(credential);
+  const { child } = started;
+  child.stdin.end(credential);
   const output = { stdout: '', stderr: '' };
   for (const stream of ['stdout', 'stderr']) {
-    supervisor[stream].setEncoding('utf8');
-    supervisor[stream].on('data', (chunk) => { output[stream] += chunk; });
+    child[stream].setEncoding('utf8');
+    child[stream].on('data', (chunk) => { output[stream] += chunk; });
   }
-  const closed = once(supervisor, 'close');
+  const closed = once(child, 'close');
   const first = await socketNamed(started, output, closed).catch(async (error) => {
     await started.stop();
     throw error;
@@ -87,10 +87,10 @@ async function keeper(env, credential) {
 }
 
 /** The keeper's first line, once it has written it; throws, naming its exit status and what it wrote, where it ends first. */
-async function socketNamed({ pid, supervisor }, output, closed) {
-  const ended = () => supervisor.exitCode !== null || supervisor.signalCode !== null;
+async function socketNamed({ pid, child }, output, closed) {
+  const ended = () => child.exitCode !== null || child.signalCode !== null;
   await eventually(NO_CASE, () => output.stdout, (written) => written.includes('\n') || ended(), 'the keeper names its socket, or exits');
   if (output.stdout.includes('\n')) return JSON.parse(output.stdout.split('\n')[0]);
   await settles(NO_CASE, closed, `the keeper ${pid} has ended`);
-  throw new Error(`board keep exited ${supervisor.exitCode ?? supervisor.signalCode} before it named its socket: ${output.stdout}${output.stderr}`);
+  throw new Error(`board keep exited ${child.exitCode ?? child.signalCode} before it named its socket: ${output.stdout}${output.stderr}`);
 }

@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allInTurn, runProcess } from './support/places/run-board.mjs';
+import { allInTurn, runProcess, startSupervised } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { afterEach, beforeEach, describe, eventually, test, WATCHDOG_MS } from './support/values/watchdog.mjs';
 
 const WATCHDOG = new URL('./support/values/watchdog.mjs', import.meta.url).href;
+const RUN_BOARD = new URL('./support/places/run-board.mjs', import.meta.url).href;
 const HELD_TEST_FILE = fileURLToPath(new URL('./support/places/held-test-file.mjs', import.meta.url));
 const CHILD_WATCHDOG_MS = 1_000;
 const ENDED_BY_THE_WATCHDOG = /the watchdog ended this test file's process, still held \d+ ms after its cases ended, by: .*Timeout/;
@@ -32,6 +34,26 @@ test('a case that passes and leaves a timer behind', () => {
 });
 `;
 
+/** What each command `STARTING_THREE` starts runs first: it ignores SIGTERM and SIGHUP, as `board forward` and `nats-server` do not end on them. */
+const IGNORING_TERM_AND_HUP = "process.on('SIGTERM', () => {}); process.on('SIGHUP', () => {});";
+
+/**
+ * A file whose one case starts three commands that ignore SIGTERM and SIGHUP, one waiting, one it
+ * stops with SIGSTOP and one whose loop never yields, writes their process ids beside its own, and
+ * then waits for ever, so the case that runs it can end it from outside.
+ */
+const STARTING_THREE = `${RECORDING_ITS_PID}
+import { startSupervised } from ${JSON.stringify(RUN_BOARD)};
+
+test('a case that starts three commands and waits for ever', async () => {
+  const started = (code) => startSupervised(process.execPath, ['-e', ${JSON.stringify(IGNORING_TERM_AND_HUP)} + code], { env: process.env, stdio: ['ignore', 'ignore', 'ignore'] });
+  const [waiting, stopped, spinning] = [await started('setInterval(() => {}, 1 << 30)'), await started('setInterval(() => {}, 1 << 30)'), await started('for (;;);')];
+  stopped.kill('SIGSTOP');
+  writeFileSync(process.env.HELD_TEST_FILE_PIDS, JSON.stringify({ file: process.pid, waiting: waiting.pid, stopped: stopped.pid, spinning: spinning.pid }));
+  await new Promise(() => {});
+});
+`;
+
 /**
  * Runs `file` by `node --test` with no flag beside the reporter, as one file is run by hand, with
  * the watchdog set to `watchdogMs`. The runner marks the processes it starts as its own; the run is
@@ -40,6 +62,36 @@ test('a case that passes and leaves a timer behind', () => {
 function runAlone(file, pidsFile, watchdogMs = CHILD_WATCHDOG_MS) {
   const { NODE_TEST_CONTEXT: _runnersMark, ...env } = process.env;
   return runProcess(process.execPath, ['--test', '--test-reporter=tap', file], { env: { ...env, BOARD_TEST_WATCHDOG_MS: String(watchdogMs), HELD_TEST_FILE_PIDS: pidsFile } });
+}
+
+/**
+ * Starts `file` by `node --test` as `runAlone` runs it, but in a process group of its own, as a shell
+ * with job control starts a job; stops the run once the case `t` ends; and returns once the file has
+ * written the process ids of the commands it started, with them and the run's process group.
+ */
+async function startedAlone(t, file, pidsFile) {
+  const { NODE_TEST_CONTEXT: _runnersMark, ...env } = process.env;
+  const run = await startSupervised('/bin/sh', ['-c', 'set -m; "$@" & wait $!', 'sh', process.execPath, '--test', '--test-reporter=tap', file], { env: { ...env, HELD_TEST_FILE_PIDS: pidsFile }, stdio: ['ignore', 'ignore', 'ignore'] });
+  t.after(() => run.stop());
+  const pids = await eventually(t.signal, () => pidsIn(pidsFile).catch(() => ({})), (written) => written.spinning !== undefined, 'the file writes the process ids of the commands it started');
+  const [group, own] = [await groupOf(pids.file), await groupOf(process.pid)];
+  if (group === own) throw new Error(`the run's process group ${group} is this test's own, so hanging it up would end this test too`);
+  return { pids, group };
+}
+
+/** @returns {Promise<number>} the process group of process `pid`, as `ps` lists it */
+async function groupOf(pid) {
+  const { status, stdout } = await runProcess('ps', ['-o', 'pgid=', '-p', String(pid)], { env: process.env });
+  const group = Number(stdout);
+  if (status !== 0 || !Number.isInteger(group) || group <= 0) throw new Error(`ps gave no process group for ${pid} (exit ${status}): ${JSON.stringify(stdout)}`);
+  return group;
+}
+
+/** Resolves once each command `STARTING_THREE` started has ended. */
+async function everyCommandEnded(signal, pids) {
+  for (const name of ['waiting', 'stopped', 'spinning']) {
+    await eventually(signal, () => runs(pids[name]), (running) => !running, `the ${name} command ${pids[name]} has ended`);
+  }
 }
 
 async function written(folder, name, text) {
@@ -87,6 +139,18 @@ describe('a test file run by `node --test`', () => {
     await eventually(t.signal, () => runs(child), (running) => !running, `the supervised child ${child} has ended`);
   });
 
+  test('killed from outside with SIGKILL, ends every command its case started with it, each ignoring SIGTERM, one stopped with SIGSTOP and one whose loop never yields among them', async (t) => {
+    const { pids } = await startedAlone(t, await written(folder, 'starting-three.mjs', STARTING_THREE), pidsFile);
+    process.kill(pids.file, 'SIGKILL');
+    await everyCommandEnded(t.signal, pids);
+  });
+
+  test('hung up with its whole process group, as a terminal that closes hangs up its job, ends every command its case started, each ignoring SIGHUP', async (t) => {
+    const { pids, group } = await startedAlone(t, await written(folder, 'starting-three.mjs', STARTING_THREE), pidsFile);
+    process.kill(-group, 'SIGHUP');
+    await everyCommandEnded(t.signal, pids);
+  });
+
   test('fails, ended at the watchdog, when its cases all pass but something they left still holds it', async () => {
     const { status, stdout, stderr } = await runAlone(await written(folder, 'held.mjs', HELD_AFTER_PASSING), pidsFile);
     assert.match(stdout, /^ok \d+ - a case that passes and leaves a timer behind$/m);
@@ -103,5 +167,35 @@ describe('a test file run by `node --test`', () => {
     assert.equal(status, 0, `${stdout}${stderr}`);
     assert.match(stdout, /^ok \d+ - a case that leaves nothing behind$/m);
     assert.doesNotMatch(`${stdout}${stderr}`, /the watchdog ended/);
+  });
+});
+
+describe('a command a test starts', () => {
+  test("runs as the test's own child, with no process between them, under the process id it was started with", async () => {
+    const started = await startSupervised(process.execPath, ['-e', 'process.stdout.write(`${process.pid} ${process.ppid}\\n`); setInterval(() => {}, 1 << 30)'], { env: process.env, stdio: ['ignore', 'pipe', 'ignore'] });
+    try {
+      const [said] = await once(started.child.stdout, 'data');
+      assert.deepEqual(String(said).trim().split(' ').map(Number), [started.pid, process.pid]);
+    } finally {
+      await started.stop();
+    }
+  });
+
+  test('that cannot be run, not found or not executable, ends with the exit status 126 or 127 a shell gives it, with the reason on standard error', async () => {
+    const notRunnable = await written(await scratch(), 'not-runnable', 'echo never\n');
+    const [missing, refused] = [await runProcess(path.join(await scratch(), 'missing'), [], { env: process.env }), await runProcess(notRunnable, [], { env: process.env })];
+    const cannotRun = ({ status, stderr }) => [126, 127].includes(status) && stderr !== '';
+    assert.deepEqual([cannotRun(missing), cannotRun(refused)], [true, true], JSON.stringify([missing, refused]));
+  });
+
+  test('run to its end, answers with its own exit status, or with the signal that ended it', async () => {
+    const ended = (code) => runProcess(process.execPath, ['-e', code], { env: process.env });
+    const [exited, killed] = [await ended('process.exitCode = 3'), await ended("process.kill(process.pid, 'SIGTERM')")];
+    assert.deepEqual([exited.status, exited.signal, killed.status, killed.signal], [3, null, null, 'SIGTERM']);
+  });
+
+  test('run to its end, answers with all it printed, though it ends before its watcher has said it runs', async () => {
+    const printed = await Promise.all(Array.from({ length: 10 }, () => runProcess('/bin/echo', ['printed'], { env: process.env })));
+    assert.deepEqual(printed.map(({ stdout }) => stdout), Array(10).fill('printed\n'));
   });
 });

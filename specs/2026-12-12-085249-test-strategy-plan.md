@@ -218,7 +218,7 @@ renamed for their door; the files emptied by T3–T5 removed.
 - [ ] S7, S8.
 - [ ] Commit per flow, then the gate change, then the removals.
 
-### T7: The fixtures' cost
+### [x] T7: The fixtures' cost
 
 **Files:** `test/support/places/run-board.mjs`, `test/support/places/supervisor.mjs`, `test/support/values/watchdog.mjs`, the bulk-fixture builders.
 

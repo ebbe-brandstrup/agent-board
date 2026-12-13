@@ -134,7 +134,7 @@ test('a forwarder that neither takes the lease nor ends within one forwarder lea
   try {
     const asked = starter.ensure();
     await startBegun(signal, root);
-    const [pid] = await eventually(signal, () => boardProcesses(root), (pids) => pids.length > 0, 'the started forwarder runs');
+    const [pid] = await eventually(signal, () => boardProcesses(root), (pids) => pids.length > 0, 'the started forwarder, whose output file is made, runs');
     assert.equal(await settles(signal, asked, 'the starter answers once one forwarder lease has passed'), false);
     await eventually(signal, () => isRunning(pid), (running) => !running, 'the forwarder given up on is ended, though the claim lock is still held');
   } finally {

@@ -20,9 +20,14 @@ const newScratch = scratchFolders('board-started-');
 /** The pids the live lease records of a board name. */
 const leasedPids = async (board) => (await liveForwarderRecords(boardFolder(board.folder).forwarders)).map(({ pid }) => Number(pid));
 
-/** Waits until the board folder has exactly one process running in it; resolves to its pid. */
+/**
+ * Waits until the board folder has exactly one process running in it; resolves to its pid. It waits
+ * first, in this process, for the event, one live lease record, and only then lists the processes,
+ * which takes a process of its own, again only while a forwarder that lost the lease is still ending.
+ */
 async function theOneProcess(signal, board) {
-  const [running] = await eventually(signal, () => boardProcesses(board.folder), (pids) => pids.length === 1, 'one forwarder process runs in the board folder');
+  const [leased] = await eventually(signal, () => leasedPids(board), (pids) => pids.length === 1, 'one live lease record names a forwarder');
+  const [running] = await eventually(signal, () => boardProcesses(board.folder), (pids) => pids.length === 1, `one forwarder process runs in the board folder, the lease's ${leased} or another`);
   return running;
 }
 
@@ -85,7 +90,7 @@ process.stdin.resume();`;
     const standIn = await startSupervised(process.execPath, ['-e', hook, path.join(agyPluginPath(), 'board-receive.mjs'), MEMBERS.critic], { env: board.envOf(), stdio: ['pipe', 'pipe', 'inherit'] });
     let group;
     try {
-      group = Number(await firstLine(standIn.supervisor.stdout));
+      group = Number(await firstLine(standIn.child.stdout));
       const forwarder = await theOneForwarder(signal, board);
       assert.ok(isRunning(group), 'the receiver the hook started still runs');
       process.kill(-group, 'SIGKILL');
@@ -172,7 +177,7 @@ describe('where no forwarder may be had', () => {
     await board.allowForwarders();
     assert.equal((await board.run(['present', MEMBERS.critic])).status, 0);
     await theOneForwarder(signal, board);
-    await eventually(signal, () => board.run(['facts', queued.value.id, '--as', MEMBERS.critic]), ({ value }) => typeof value.delivered === 'string');
+    assert.equal((await board.run(['listen', '--as', MEMBERS.critic])).value.id, queued.value.id);
   });
 });
 

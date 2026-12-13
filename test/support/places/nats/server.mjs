@@ -148,7 +148,7 @@ async function givenToTheServer(url, systemCredential, accountJwt) {
 async function launched(folder) {
   const started = await startSupervised('nats-server', ['-c', path.join(folder, 'server.conf'), '--ports_file_dir', folder], { env: process.env, stdio: ['ignore', 'ignore', 'pipe'] });
   let log = '';
-  started.supervisor.stderr.on('data', (chunk) => { log = (log + chunk).slice(-4000); });
+  started.child.stderr.on('data', (chunk) => { log = (log + chunk).slice(-4000); });
   const ports = await portsOf(folder, started, () => log);
   return { started, url: ports.nats[0] };
 }
@@ -177,7 +177,7 @@ async function provisionedAs(url, credential) {
 
 async function portsOf(folder, started, log) {
   const file = path.join(folder, `nats-server_${started.pid}.ports`);
-  const ended = () => started.supervisor.exitCode !== null || started.supervisor.signalCode !== null;
+  const ended = () => started.child.exitCode !== null || started.child.signalCode !== null;
   const ports = await eventually(NO_CASE, () => portsIn(file), (written) => written.nats?.length > 0 || ended(), 'nats-server writes the ports it listens on, or exits');
   if (!(ports.nats?.length > 0)) throw new Error(`nats-server exited before it listened: ${log()}`);
   return ports;

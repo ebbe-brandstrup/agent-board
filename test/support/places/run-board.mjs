@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { fileURLToPath } from 'node:url';
 import { commandPath } from './commands.mjs';
 import { NO_CASE, settles } from '../values/watchdog.mjs';
 
@@ -23,26 +22,32 @@ export async function runCommand(name, args, env, { stdin } = {}) {
 }
 
 /**
- * Runs `command` with `args` in `env`, with `stdin` on its standard input, to its end, under the
- * supervisor as `startSupervised` starts a command, so a run the test's file leaves behind, killed
- * mid-case, ends with it. It runs in the folder `cwd`, the test's own where not given.
+ * Runs `command` with `args` in `env`, with `stdin` on its standard input, to its end, started as
+ * `startSupervised` starts a command, so a run the test's file leaves behind, killed mid-case, ends
+ * with it. It runs in the folder `cwd`, the test's own where not given.
  *
  * @returns {Promise<{ status: number | null, signal: string | null, stdout: string, stderr: string }>}
+ *   the command's own exit status, or the signal that ended it, and what it printed
  * @throws {Error} where it has not ended within the watchdog; it is then killed
  */
 export async function runProcess(command, args, { env, stdin, cwd }) {
-  const started = await startSupervised(command, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
-  const { supervisor } = started;
-  const [stdout, stderr] = [textOf(supervisor.stdout), textOf(supervisor.stderr)];
-  const closed = once(supervisor, 'close');
-  supervisor.stdin.end(stdin ?? '');
+  const { child, ready } = startedWatched(command, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  const [stdout, stderr] = [textOf(child.stdout), textOf(child.stderr)];
+  const closed = once(child, 'close');
+  child.stdin.on('error', ignoringAnEndedReader);
+  child.stdin.end(stdin ?? '');
   try {
+    await ready;
     const [status, signal] = await settles(NO_CASE, closed, `${command} ${args.join(' ')} ends`);
     return { status, signal, stdout: await stdout, stderr: await stderr };
   } finally {
-    started.kill('SIGKILL');
-    supervisor.stdio[3].destroy();
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   }
+}
+
+/** A command that ends without reading all of its standard input leaves the rest unread, as it would in a pipeline. */
+function ignoringAnEndedReader(error) {
+  if (error.code !== 'EPIPE') throw error;
 }
 
 /** @returns {{ status: number, value: unknown }} the run's exit status and the one JSON value it printed */
@@ -62,47 +67,117 @@ export async function textOf(stream) {
 }
 
 /**
- * Starts `command` with `args` under `supervisor.mjs`, which ends it when this process closes the
- * lifeline: at `stop()`, and as well when the test's file ends, crashes or is killed from outside,
- * so the command, even one a case stopped with SIGSTOP, does not outlive them. Every process a test
- * runs past the call that started it is started here, and `runProcess` runs every other one through it.
+ * Starts `command` with `args`, as the test's own child, so that it ends with the test's file: when
+ * the file ends, crashes or is killed from outside, even with SIGKILL, or its process group is hung
+ * up, the command is killed with SIGKILL, which ends it even where it ignores SIGTERM and SIGHUP, a
+ * case has stopped it with SIGSTOP, or its loop never yields. Every process a test runs past the call
+ * that started it is started here, and `runProcess` runs every other one through it.
+ *
+ * The command is run by `/bin/sh`, which first starts a watcher in the background and then replaces
+ * itself with the command, so the command keeps the shell's process id and is the test's child, with
+ * no process between them. The watcher ignores the signals a terminal sends a process group, holds
+ * the other end of a lifeline, the started process's file descriptor 3, which the command does not
+ * get, and says `watching` on it once it runs; this resolves only then, so no case can stop or signal
+ * the shell before a watcher is beside it. When the command ends, the test writes `ended` on the
+ * lifeline and closes it, and the watcher ends without signalling anything. When the lifeline closes
+ * with nothing written, as it does when the test's process ends however it ends, the watcher kills
+ * the command, unless `ps` shows the watcher's parent is no longer the command, as it is not once the
+ * command has ended, so a process id the system has given to another process since is not signalled.
+ *
+ * A supervisor that is a Node process does the same at the cost of a second Node start per command,
+ * the largest cost of a case that runs commands; a lifeline the command itself watches, loaded into
+ * its own process, does not end a command that is stopped or whose loop never yields. The shell may
+ * set `PWD` to the folder it runs in, and other shell variables, in the command's environment; the
+ * package reads none of them.
  *
  * @param {string} command a program on the path, or a path to one
  * @param {string[]} args
  * @param {{ env: object, stdio: [unknown, unknown, unknown], cwd?: string }} options the command's environment,
  *   its standard input and outputs as `spawn` takes them, and the folder it runs in, the test's own
  *   where not given
- * @returns {Promise<{ pid: number, supervisor: import('node:child_process').ChildProcess, exited: Promise<unknown>,
- *   kill: (signal: string) => boolean, stop: () => Promise<void> }>} `pid` is the command's own, and
- *   `kill` signals the command alone, while its supervisor runs and so while the id is still the
- *   command's, so a case can stop, resume or end it; `supervisor` carries the
- *   command's standard streams and ends as the command did, with its exit status or by its signal,
- *   which `exited` resolves with
- * @throws {Error} where the command could not be started
+ * @returns {Promise<{ pid: number, child: import('node:child_process').ChildProcess, exited: Promise<unknown>,
+ *   kill: (signal: string) => boolean, stop: () => Promise<void> }>} `pid` is the command's own;
+ *   `kill` signals it while it runs, so a case can stop, resume or end it; `child` is the command,
+ *   with its standard streams, and `exited` resolves with its exit status or the signal that ended
+ *   it. A program the shell cannot run, one not found or a file that is not executable, ends with
+ *   the shell's exit status for it, 126 or 127, and its reason on standard error.
+ * @throws {Error} where `/bin/sh` could not be started, or its watcher did not say it runs within the
+ *   watchdog; what was started is then killed
  */
 export async function startSupervised(command, args, { env, stdio, cwd }) {
-  const supervisor = spawn(process.execPath, [SUPERVISOR, command, ...args], { env, cwd, stdio: [...stdio, 'pipe'] });
-  const exited = once(supervisor, 'exit');
-  const ended = () => supervisor.exitCode !== null || supervisor.signalCode !== null;
-  const reported = once(supervisor.stdio[3], 'data').then(String);
-  const pid = Number.parseInt(await settles(NO_CASE, Promise.race([reported, exited.then(() => '')]), `the supervisor of ${command} reports the process it runs`), 10);
-  if (!Number.isInteger(pid)) throw new Error(`the supervisor of ${command} exited before it reported the process it runs`);
-  const kill = (signal) => !ended() && signalled(pid, signal);
-  const stop = async () => {
-    try {
-      await stopped({ kill, ended, exited }, `${command} ${pid}`);
-    } finally {
-      supervisor.stdio[3].destroy();
-    }
-  };
-  return { pid, supervisor, exited, kill, stop };
+  const { child, exited, ready } = startedWatched(command, args, { env, cwd, stdio });
+  await ready;
+  const ended = () => child.exitCode !== null || child.signalCode !== null;
+  const kill = (signal) => !ended() && child.kill(signal);
+  const stop = () => stopped({ kill, ended, exited }, `${command} ${child.pid}`);
+  return { pid: child.pid, child, exited, kill, stop };
 }
 
-const SUPERVISOR = fileURLToPath(new URL('./supervisor.mjs', import.meta.url));
+/**
+ * Spawns `command` as `startSupervised` describes, and returns at once, so a caller can take its
+ * output before it can end: a stream nothing reads when its process exits is drained and lost.
+ *
+ * @returns {{ child: import('node:child_process').ChildProcess, exited: Promise<unknown>, ready: Promise<void> }}
+ *   `ready` resolves once the watcher runs, and rejects, with what was started killed, where it does
+ *   not within the watchdog or `/bin/sh` could not be started
+ */
+function startedWatched(command, args, { env, stdio, cwd }) {
+  const child = spawn('/bin/sh', ['-c', STARTS_THE_COMMAND, 'sh', WATCHER, command, ...args], { env, cwd, stdio: [...stdio, 'pipe'] });
+  const exited = once(child, 'exit');
+  const lifeline = child.stdio[3];
+  lifeline.on('error', ignoringAnEndedReader);
+  child.once('exit', () => lifeline.end(`${ENDED}\n`));
+  const ready = (async () => {
+    try {
+      await settles(NO_CASE, once(child, 'spawn'), `the shell that runs ${command} starts`);
+      await settles(NO_CASE, watcherRuns(lifeline, exited), `the watcher of ${command} runs`);
+    } catch (error) {
+      child.kill('SIGKILL');
+      throw error;
+    }
+  })();
+  ready.catch(() => {});
+  return { child, exited, ready };
+}
+
+/**
+ * Resolves once the watcher has said `WATCHING` on the lifeline, or the command has ended first.
+ *
+ * @throws {Error} where the watcher said anything else
+ */
+async function watcherRuns(lifeline, exited) {
+  const said = await Promise.race([once(lifeline, 'data').then(String), exited.then(() => undefined)]);
+  if (said !== undefined && said !== `${WATCHING}\n`) throw new Error(`the watcher said ${JSON.stringify(said)}, not ${WATCHING}`);
+}
+
+/** What the watcher says on a command's lifeline once it runs. */
+const WATCHING = 'watching';
+
+/** What the test writes on a command's lifeline once the command has ended, so its watcher ends without killing anything. */
+const ENDED = 'ended';
+
+/**
+ * The watcher's script, run by a shell of its own with the command's process id as `$1`, as
+ * `startSupervised` describes it.
+ */
+const WATCHER = [
+  "trap '' HUP INT TERM QUIT",
+  `echo ${WATCHING} >&3`,
+  'IFS= read -r said <&3',
+  `[ "$said" = ${ENDED} ] && exit 0`,
+  'parent=$(ps -o ppid= -p $$ 2>/dev/null)',
+  '[ -n "$parent" ] && [ $((parent)) -ne "$1" ] || kill -KILL "$1"',
+].join('\n');
+
+/**
+ * The started shell's script: the watcher, `$1`, in the background with no standard streams of the
+ * test's, then the command in the shell's place, without the lifeline.
+ */
+const STARTS_THE_COMMAND = 'watcher=$1; shift; /bin/sh -c "$watcher" watcher $$ </dev/null >/dev/null 2>&1 & exec "$@" 3<&-';
 
 /**
  * Kills process `pid` with SIGKILL where it still runs, for a process a case's command started
- * outside the supervisor, such as the receiver a stand-in session's hook ran.
+ * rather than the case, such as the receiver a stand-in session's hook ran.
  *
  * @param {number} pid
  * @throws {Error} any failure to signal it but its having ended
@@ -122,7 +197,7 @@ function signalled(pid, signal) {
 }
 
 /**
- * Asks a supervised command to stop: SIGCONT, so a paused one hears it, then SIGTERM. Resolves once
+ * Asks a started command to stop: SIGCONT, so a paused one hears it, then SIGTERM. Resolves once
  * it has exited.
  *
  * @throws {Error} where it has not exited within the watchdog; it is then killed first, so the test

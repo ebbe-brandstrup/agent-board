@@ -1,6 +1,6 @@
 import { readdir, readlink, realpath } from 'node:fs/promises';
 import { runProcess } from '../run-board.mjs';
-import { eventually, NO_CASE } from '../../values/watchdog.mjs';
+import { eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
 
 /**
  * The processes that run in a board folder: the forwarders the board's commands started, which no
@@ -39,11 +39,15 @@ async function listedAsWorkingIn(where) {
  * resolves once none is left.
  */
 export async function endBoardProcesses(folder) {
-  await eventually(NO_CASE, async () => {
-    const running = await boardProcesses(folder);
+  await settles(NO_CASE, endedEveryOne(folder), `every process a command started in ${folder} has ended`);
+}
+
+/** Kills the processes a look finds, waits in this process for each to end, and looks again, until a look finds none. */
+async function endedEveryOne(folder) {
+  for (let running = await boardProcesses(folder); running.length > 0; running = await boardProcesses(folder)) {
     signalAll(running, 'SIGKILL');
-    return running;
-  }, (running) => running.length === 0, `every process a command started in ${folder} has ended`);
+    await allEnded(running);
+  }
 }
 
 /** Sends `signal` to each process of `pids`, leaving out any that has ended. */

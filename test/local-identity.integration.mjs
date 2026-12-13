@@ -1,4 +1,4 @@
-import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { access, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
@@ -43,7 +43,7 @@ describe('the local board, whose records carry the identities they were given', 
       await files.writeToOutbox(builder, delivered, serialiseRequest(postRequest({ to: critic, text: 'left behind' })));
       await files.writeToOutbox(builder, refused, JSON.stringify({ kind: 'post', to: MEMBERS.outsider, text: 'not granted' }));
       await board.start();
-      await eventually(signal, async () => (await board.run(['facts', delivered.message.toString(), '--as', MEMBERS.critic])).value.delivered, Boolean);
+      assert.equal((await board.run(['listen', '--as', MEMBERS.critic])).value.id, delivered.message.toString());
       assert.equal((await files.refusalOf(builder, refused))?.code, 'not-granted');
       assert.equal((await files.outboxFiles(builder)).length, 2);
       assert.equal((await board.run([command, '--as', MEMBERS.builder, ...args])).status, 0);

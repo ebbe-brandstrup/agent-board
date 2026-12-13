@@ -59,9 +59,9 @@ test('receivers waiting on a member with thousands of handed, unread messages do
     await Promise.all(waiters.map((waiter) => settles(NO_CASE, waiter.exited, `the waiting receiver ${waiter.pid} exits on SIGKILL`)));
   };
   await Promise.all(starting.map(async (started) => {
-    const { supervisor } = await started;
-    supervisor.stdout.resume();
-    await settles(t.signal, once(supervisor.stdout, 'data'), 'a waiting receiver has waited once');
+    const { child } = await started;
+    child.stdout.resume();
+    await settles(t.signal, once(child.stdout, 'data'), 'a waiting receiver has waited once');
   }));
 
   const probes = [];
