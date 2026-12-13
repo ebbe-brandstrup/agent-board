@@ -333,6 +333,13 @@ A member only meets the server's wording where the adapter's check is missing, s
 Revisit if a refusal is reported that sent someone to `board issue` for a request their grants forbid: the client
 would then answer with the rule the server applied, or the adapter's check would be made the only door to it.
 
+## One NATS door file opens its ports by hand
+
+`nats-member-operations.integration.mjs` opens member ports with its own `portWith`, not with the NATS board
+factory's `port`. Ports the factory opens are closed with its board; these are closed by the file. A port the file
+fails to close holds the file's process until the watchdog ends it, so the cost is a slow failure, not a hung run.
+Unlikely to matter. It is worth moving when that file is next changed.
+
 ## Tests written before `TESTING.md`'s layers do not follow them
 
 `TESTING.md` states three layers of tests: unit tests of pure cores with values, door tests across one real boundary,

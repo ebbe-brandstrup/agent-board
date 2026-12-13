@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, settles, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
@@ -13,6 +14,7 @@ import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/mem
 import { systemTiming, virtualClock } from './support/values/clock.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
+import { recordOnce, viewTables } from './support/places/contract/recorder.mjs';
 
 const [builder, critic, recorder] = [MEMBERS.builder, MEMBERS.critic, RECORDER].map((id) => MemberId.parse(id));
 const newScratch = scratchFolders('board-recorder-');
@@ -76,4 +78,20 @@ test("each new message's span is sent once, in order, and a send that fails is s
   } finally {
     view.close();
   }
+});
+
+test("a recorder given no view keeps it as board.sqlite beside the board's folder, not inside it", async () => {
+  await board.start();
+  const { value } = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'kept beside']);
+  const recorded = await recordOnce(board, {});
+  const beside = path.join(path.dirname(board.folder), 'board.sqlite');
+  assert.deepEqual([recorded.status, recorded.lines[0]], [0, { recording: board.folder, view: beside }]);
+  assert.deepEqual(viewTables(beside).messages.map(({ id }) => id), [value.id]);
+});
+
+test('a recorder whose member the board lets post is refused may-post, and makes no view', async () => {
+  const view = path.join(await newScratch(), 'board.sqlite');
+  const refused = await recordOnce(board, { member: MEMBERS.builder, view });
+  assert.deepEqual([refused.status, refused.lines.at(-1).refused], [1, 'may-post'], JSON.stringify(refused.lines));
+  await assert.rejects(stat(view), { code: 'ENOENT' });
 });

@@ -225,7 +225,7 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.deepEqual([await portAs(builder).mayPost(builder), await portAs(outsider).mayPost(outsider)], [true, false]);
     });
 
-    test('a heartbeat makes its member present to every reader until its time to live lapses, and a heartbeat of no time to live withdraws it at once', async ({ signal }) => {
+    test('A7 a heartbeat makes its member present to every reader until its time to live lapses, and a heartbeat of no time to live withdraws it at once', async ({ signal }) => {
       const readers = [portAs(builder), portAs(outsider)];
       const presentTo = () => Promise.all(readers.map((reader) => reader.present(critic)));
       assert.deepEqual(await presentTo(), [false, false]);
@@ -282,6 +282,21 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       await assert.rejects(port.records(recorder, { after: 'not a position' }), refusedAs('bad-position'));
     });
 
+    test("records read while the grants no longer let the reader read a sender leave that sender out, and once they let it again give what the sender posted meanwhile, and nothing it gave before", async () => {
+      await board.grant(RECORDER_GRANTS, 'recorder');
+      const before = await post('before the narrowing', { from: orchestrator });
+      const first = await drained(portAs(recorder));
+      assert.ok(first.ids.has(before.id), [...first.ids].join(' '));
+      await board.grant({ members: { [recorder]: { read: [builder, critic] } } }, 'recorder');
+      const during = await post('while not readable', { from: orchestrator });
+      const kept = await post('still readable');
+      const narrowed = await drained(portAs(recorder), first.position);
+      assert.deepEqual([narrowed.ids.has(kept.id), narrowed.ids.has(during.id)], [true, false], [...narrowed.ids].join(' '));
+      await board.grant(RECORDER_GRANTS, 'recorder');
+      const widened = await drained(portAs(recorder), narrowed.position);
+      assert.deepEqual([...widened.ids].sort(), [during.id, `${during.id}.delivered`]);
+    });
+
     test('an operation the grants do not allow is refused not-granted: a post to a member its sender may not address, writing nothing, and, while no forwarder runs, a listing of a member its reader may not read and a read by a reader that may read the message and is not its recipient', async () => {
       await assert.rejects(portAs(critic).post({ from: critic, to: outsider, text: 'not for you' }), refusedAs('not-granted'));
       assert.deepEqual(await portAs(orchestrator).posts(orchestrator, critic), []);
@@ -311,6 +326,17 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
     test('a reply to a message the board does not hold is refused unknown-parent, writing nothing', async () => {
       await assert.rejects(portAs(builder).post({ from: builder, to: critic, text: 'in reply', replyTo: absentId() }), refusedAs('unknown-parent'));
       assert.deepEqual(await portAs(builder).posts(builder, builder), []);
+    });
+
+    test('a post made again under its own id with other text while no forwarder runs is refused id-reused, and the first text is the one delivered once one runs', async () => {
+      const id = absentId();
+      const port = portAs(builder);
+      await board.stop();
+      assert.equal((await port.post({ from: builder, to: critic, text: 'the first text', id })).queued, 'no-forwarder');
+      await assert.rejects(port.post({ from: builder, to: critic, text: 'other text', id }), refusedAs('id-reused'));
+      await board.start();
+      const message = await portAs(critic).nextUnread(critic, { session });
+      assert.deepEqual([idOf(message), message.text], [id.toString(), 'the first text']);
     });
 
     test('a post made again under its own id is that post, and one under the same id with other text is refused id-reused', async () => {

@@ -174,6 +174,15 @@ function joinedSetting(name, earlier, later) {
   return later;
 }
 
+/**
+ * A flow runs the board through its shipped commands, from `bin/` or the build in `dist/`, and so
+ * loads none of the source itself: a flow that called the source would pass with the build broken.
+ */
+const RUNS_THE_SHIPPED_COMMANDS = {
+  'no-restricted-imports': ['error', { patterns: [{ regex: '(^|/)src/', message: 'A flow runs the shipped commands through the fixtures under `test/support/places/`, and imports nothing under `src/`.' }] }],
+  'no-restricted-syntax': ['error', { selector: "ImportExpression[source.value=/(^|\\u002F)src\\u002F/]", message: 'A flow runs the shipped commands through the fixtures under `test/support/places/`, and imports nothing under `src/`.' }],
+};
+
 const importing = (...paths) => ({ 'no-restricted-imports': ['error', { paths }] });
 const refusingSyntax = (...selectors) => ({ 'no-restricted-syntax': ['error', ...selectors] });
 
@@ -229,7 +238,7 @@ export default [
   },
   {
     files: ['test/**/*.mjs'],
-    ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', ...TIME_BY_DESIGN, 'test/support/places/run-board.mjs', 'test/support/places/supervisor.mjs', 'test/support/places/local/forwarder-liveness.mjs'],
+    ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', 'test/**/*.flow.mjs', ...TIME_BY_DESIGN, 'test/support/places/run-board.mjs', 'test/support/places/supervisor.mjs', 'test/support/places/local/forwarder-liveness.mjs'],
     rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
   {
@@ -248,6 +257,10 @@ export default [
   {
     files: ['test/**/*.integration.mjs'],
     rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS)),
+  },
+  {
+    files: ['test/**/*.flow.mjs'],
+    rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS), RUNS_THE_SHIPPED_COMMANDS),
   },
   {
     /*

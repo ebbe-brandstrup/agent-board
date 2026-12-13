@@ -1,4 +1,4 @@
-import { after, eventually, test } from './support/values/watchdog.mjs';
+import { after, afterEach, beforeEach, describe, eventually, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { openBoard } from '../src/open-board.mjs';
 import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
@@ -14,8 +14,11 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { framed } from '../src/receiver/frame.mjs';
 import { commandPath } from './support/places/commands.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { msOfTime } from '../src/time-forms.mjs';
 
 const board = commandPath('board');
 const scratch = mkdtempSync(path.join(tmpdir(), 'board-command-'));
@@ -168,4 +171,46 @@ test('an error that is not a refusal is printed as one board-failed value with e
   const { status, value } = runBoardWith({ BOARD_CONFIG: config }, 'heartbeat', '--as', 'run/critic');
   assert.deepEqual([status, value?.refused], [1, 'board-failed']);
   assert.match(value.why, /a-file/);
+});
+
+describe('the board command on a board with members', () => {
+  let onBoard;
+  beforeEach(async () => {
+    onBoard = await newLocalBoard();
+    await onBoard.grant(GRANTS);
+  });
+  afterEach(() => onBoard.close());
+
+  test('the forwarder prints the board folder it forwards for first, then one line per pass', async () => {
+    await onBoard.allowForwarders();
+    const { status, stdout } = await onBoard.runText(['forward']);
+    assert.equal(status, 0);
+    const lines = stdout.trimEnd().split('\n').map((line) => JSON.parse(line));
+    assert.deepEqual(lines[0], { forwarding: onBoard.folder });
+    assert.equal(lines.length, 2);
+  });
+
+  test('each command reading or writing the record prints one JSON value, its answer, and nothing on standard error', async () => {
+    await onBoard.start();
+    const posted = await onBoard.runText(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'quiet']);
+    const { id } = JSON.parse(posted.stdout);
+    const answers = [
+      [['facts', id, '--as', MEMBERS.critic], (value) => typeof value.delivered === 'string'],
+      [['listen', '--as', MEMBERS.critic], (value) => value.id === id],
+      [['read', id, '--as', MEMBERS.critic], (value) => value.read === id],
+      [['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder], (value) => value.posts.some((one) => one.id === id)],
+    ];
+    for (const [args, answered] of answers) {
+      const { status, stdout, stderr } = await onBoard.runText(args);
+      const lines = stdout.trimEnd().split('\n');
+      assert.deepEqual([status, lines.length, stderr, answered(JSON.parse(lines[0]))], [0, 1, '', true], `${args.join(' ')}: ${stdout}`);
+    }
+    assert.deepEqual([posted.status, posted.stderr], [0, '']);
+  });
+
+  test('A7 a heartbeat answers its member present until a time, and the board then shows the member present', async () => {
+    const beat = await onBoard.run(['heartbeat', '--as', MEMBERS.critic, '--ttl', '3600000']);
+    assert.deepEqual([beat.status, beat.value.present, Number.isNaN(msOfTime(beat.value.until))], [0, true, false], JSON.stringify(beat.value));
+    assert.deepEqual(await onBoard.run(['present', MEMBERS.critic]), { status: 0, value: { present: true } });
+  });
 });

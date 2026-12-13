@@ -240,7 +240,7 @@ async function startForwarder(env, home, folder, signal) {
 export async function beganWith(output, started, expected, signal) {
   const ended = () => started.supervisor.exitCode !== null || started.supervisor.signalCode !== null;
   const text = await eventually(signal, () => readFile(output, 'utf8'), (written) => written.includes('\n') || ended(), 'the forwarder says what it forwards, or exits');
-  if (!text.includes('\n')) throw new Error(`the forwarder exited before it started: ${text}`);
+  if (!text.includes('\n')) throw new Error(`board forward exited ${started.supervisor.exitCode ?? started.supervisor.signalCode} before it started: ${text}`);
   const [line] = text.split('\n');
   if (line !== JSON.stringify(expected)) throw new Error(`the forwarder began with ${line}, not ${JSON.stringify(expected)}`);
 }

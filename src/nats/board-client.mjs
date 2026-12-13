@@ -11,11 +11,6 @@ import { BUCKETS, bucketOptions, MARKER_TTL, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { dateAt } from '../time-forms.mjs';
 
-/**
- * How long a request to the server waits for its answer before it is asked again. This paces the
- * asking: a request unanswered in time while its connection is open is asked again, never refused.
- */
-const REQUEST_MS = 5000;
 /** How many of the connection's pings may go unanswered before the connection is taken as gone. */
 const PINGS_OUTSTANDING = 2;
 /** How many pings a connection sends in the length of its lease, so a lapse is noticed within it. */
@@ -38,7 +33,8 @@ const WRONG_LAST_SEQUENCE = 10071;
  *
  * @param {{ server: string, ca?: string }} config
  * @param {string | undefined} keeper the keeper's socket, from `BOARD_KEEPER`
- * @param {import('../timing.mjs').Timing} timing the clock the client waits on, and the connection lease
+ * @param {import('../timing.mjs').Timing} timing the clock the client waits on, the connection lease,
+ *   and how long a request waits for its answer before it is asked again
  * @returns {Promise<object>} the client, as `openClient` makes it, with `member` and `permissions`
  *   its credential names
  * @throws {BoardRefusal} `no-credential` with no keeper; `no-board` where the server cannot be reached
@@ -58,7 +54,8 @@ export async function connectBoard(config, keeper, timing) {
  *
  * @param {{ server: string, ca?: string }} config
  * @param {string} credential a credentials file's text
- * @param {import('../timing.mjs').Timing} timing the clock the client waits on, and the connection lease
+ * @param {import('../timing.mjs').Timing} timing the clock the client waits on, the connection lease,
+ *   and how long a request waits for its answer before it is asked again
  * @param {(options: object) => Promise<object>} [transport] what makes the connection, the library's own unless a case gives one
  * @returns {Promise<object>} the client, as `openClient` makes it
  * @throws {BoardRefusal} `no-board` where the server cannot be reached; `not-granted` where it refuses the credential
@@ -126,9 +123,9 @@ export function reconnecting(connect, where) {
  * that cannot be reached. `whileOpen(work)` settles as `no-board` once the connection closes,
  * whatever `work` was waiting on, so no wait outlives its connection.
  */
-async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, { clock, leases }, transport) {
-  const nc = await reaching(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(leases.connection), reconnect: false, ...tlsFor(server, ca) }));
-  return clientOver(nc, { server, inboxPrefix, views }, clock);
+async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, timing, transport) {
+  const nc = await reaching(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(timing.leases.connection), reconnect: false, ...tlsFor(server, ca) }));
+  return clientOver(nc, { server, inboxPrefix, views }, timing);
 }
 
 /**
@@ -138,16 +135,17 @@ async function openClient({ server, ca }, { authenticator, inboxPrefix, views },
  *
  * @param {object} nc
  * @param {{ server: string, inboxPrefix: string, views?: () => string[] }} where
- * @param {import('../system-clock.mjs').Clock} clock
+ * @param {{ clock: import('../system-clock.mjs').Clock, requestWait: number }} timing the clock the
+ *   client waits on, and how long a request waits for its answer before it is asked again
  */
-export async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid.next()}`] }, clock) {
+export async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid.next()}`] }, { clock, requestWait }) {
   const closed = nc.closed().then((error) => {
     throw new BoardRefusal('no-board', `the connection to the NATS board at ${server} closed${error ? `: ${error.message}` : ''}`);
   });
   closed.catch(() => {});
   const asking = reasking(nc);
-  const js = jetstream(asking, { timeout: REQUEST_MS });
-  const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: REQUEST_MS });
+  const js = jetstream(asking, { timeout: requestWait });
+  const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: requestWait });
   const kvm = new Kvm(js);
   const buckets = {};
   const bucket = async (name) => (buckets[name] ??= await kvm.open(name, { allow_direct: bucketOptions()[name].allow_direct }));
@@ -168,8 +166,8 @@ export async function clientOver(nc, { server, inboxPrefix, views = () => [`view
       }
     },
     lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(jsm, stream, filter)),
-    batch: (messages) => atomicBatch(nc, messages, (subject) => jsm.direct.getMessage(STREAM, { last_by_subj: subject })),
-    pullOne: (stream, consumer, wait) => pullOne(asking, stream, consumer, wait),
+    batch: (messages) => atomicBatch(nc, messages, (subject) => jsm.direct.getMessage(STREAM, { last_by_subj: subject }), requestWait),
+    pullOne: (stream, consumer, wait) => pullOne(asking, stream, consumer, wait, requestWait),
     bucket,
     removeKey: async (name, key) => (await bucket(name)).purge(key, { ttl: MARKER_TTL }),
     isClosed: () => nc.isClosed(),
@@ -272,13 +270,14 @@ function transportFor(server) {
  * @param {object} nc
  * @param {{ subject: string, payload: string }[]} messages
  * @param {(subject: string) => Promise<{ string: () => string } | null>} readLast the message last stored at a subject
+ * @param {number} requestWait how long the commit waits for its answer before the board is read
  * @throws {Error} with `code` JetStream's error code where the stream refuses the batch
  */
-export async function atomicBatch(nc, messages, readLast) {
+export async function atomicBatch(nc, messages, readLast, requestWait) {
   const last = messages.at(-1);
   for (;;) {
     try {
-      return await batched(nc, messages);
+      return await batched(nc, messages, requestWait);
     } catch (error) {
       if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
     }
@@ -292,7 +291,7 @@ export async function atomicBatch(nc, messages, readLast) {
  * committed, so `atomicBatch` reads the last message before sending the batch again; a batch sent
  * again whole after one that landed is refused for its records written once.
  */
-async function batched(nc, messages) {
+async function batched(nc, messages, requestWait) {
   const id = nuid.next();
   const headed = (index) => {
     const h = headers();
@@ -303,7 +302,7 @@ async function batched(nc, messages) {
   };
   messages.slice(0, -1).forEach(({ subject, payload }, index) => nc.publish(subject, payload, { headers: headed(index) }));
   const last = messages.at(-1);
-  const answer = (await nc.request(last.subject, last.payload, { headers: headed(messages.length - 1), timeout: REQUEST_MS })).json();
+  const answer = (await nc.request(last.subject, last.payload, { headers: headed(messages.length - 1), timeout: requestWait })).json();
   if (answer.error !== undefined) throw Object.assign(new Error(answer.error.description), { code: answer.error.err_code });
 }
 
@@ -317,9 +316,9 @@ async function batched(nc, messages) {
  * @returns {Promise<object | undefined>} the message, its `reply` the subject that acknowledges it;
  *   `undefined` where the wait ends with none
  */
-async function pullOne(nc, stream, consumer, wait) {
+async function pullOne(nc, stream, consumer, wait, requestWait) {
   const expires = Math.max(Math.ceil(wait), 1);
-  const answer = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + REQUEST_MS, noMux: true });
+  const answer = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + requestWait, noMux: true });
   return answer.headers?.code > 0 ? undefined : answer;
 }
 

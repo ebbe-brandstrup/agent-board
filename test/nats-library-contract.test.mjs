@@ -15,7 +15,7 @@ import { apiReply, connectionToSlowServer, notFound } from './support/values/nat
  */
 const clientToSlowServer = (answer, manyAnswer) => {
   const nc = connectionToSlowServer({ answer, manyAnswer });
-  return clientOver(nc, { server: 'nats://stub', inboxPrefix: '_INBOX' }, systemClock).then((client) => ({ client, nc }));
+  return clientOver(nc, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, systemClock)).then((client) => ({ client, nc }));
 };
 
 const INFO = { type: 'io.nats.jetstream.api.v1.consumer_info_response', stream_name: 'S', name: 'c', created: '2026-12-08T10:00:00Z', config: {}, delivered: { consumer_seq: 0, stream_seq: 0 }, ack_floor: { consumer_seq: 0, stream_seq: 0 }, num_ack_pending: 0, num_redelivered: 0, num_waiting: 0, num_pending: 7 };

@@ -21,25 +21,34 @@ export const DEFAULT_LEASES = Object.freeze({
   send: 10_000,
 });
 
+/**
+ * How long a NATS request waits for its answer before the client asks again. It paces the asking:
+ * a request left unanswered in time while its connection is open is asked again, never refused. It
+ * is not a lease, and a configuration does not set it.
+ */
+export const REQUEST_WAIT_MS = 5000;
+
 /** The shape of a configuration's `leases`: each lease an optional whole number of milliseconds. */
 const LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, 'milliseconds?'])));
 
 const REFUSAL = { code: 'bad-config', what: "the board's leases" };
 
 /**
- * @typedef {Readonly<{ clock: import('./system-clock.mjs').Clock, leases: Readonly<Record<keyof typeof DEFAULT_LEASES, number>> }>} Timing
- *   the clock everything reads, and the length of each lease
+ * @typedef {Readonly<{ clock: import('./system-clock.mjs').Clock, leases: Readonly<Record<keyof typeof DEFAULT_LEASES, number>>, requestWait: number }>} Timing
+ *   the clock everything reads, the length of each lease, and how long a NATS request waits for its
+ *   answer before it is asked again (`REQUEST_WAIT_MS`)
  */
 
 /**
  * @param {Record<string, number> | undefined} settings the lengths a configuration sets, `leases`
  * @param {import('./system-clock.mjs').Clock} clock
- * @returns {Timing} each lease at its setting, or its default where none is set
+ * @returns {Timing} each lease at its setting, or its default where none is set, and the request
+ *   wait at `REQUEST_WAIT_MS`
  * @throws {BoardRefusal} `bad-config` for a lease that is unknown or not a whole number of
  *   milliseconds above 0
  */
 export function timingOf(settings, clock) {
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }) });
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS });
 }
 
 /**

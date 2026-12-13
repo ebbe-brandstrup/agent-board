@@ -29,6 +29,8 @@ import { startNatsServer } from './server.mjs';
  * - `envOf(member)` names that member's keeper in `BOARD_KEEPER`.
  * - `port(member, timing)` opens the board's port in this process as `member`, under the credential
  *   its keeper holds now, so a port is opened after every grant it acts under; `close()` closes it.
+ *   `openPort(member, timing)` opens one the same way and returns `{ port, close }` at once, for a case
+ *   that closes a port of its own before the board.
  * - `server` is the server's keys, or the account's where the board is made in one it is given.
  * - `grant(table, name?)` writes a table into the grants folder its forwarders read, and issues every
  *   member's credential again under the tables together; `writeGrantsText(name, text)` writes a
@@ -75,11 +77,12 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     config,
     grantsFolder,
     envOf,
-    port: (member, timing = systemTiming) => {
+    openPort: (member, timing = systemTiming) => {
       const opened = openNatsBoard(configured, { BOARD_KEEPER: keeperOf(member.toString())?.socket ?? '' }, timing);
       ports.push(opened);
-      return opened.port;
+      return opened;
     },
+    port: (member, timing) => board.openPort(member, timing).port,
     run: (args, input) => runAs(named(args), args, input),
     runText: (args, input) => runBoard(args, envOf(named(args)), input),
     as: (member) => ({ run: (args, input) => runAs(member, args, input) }),

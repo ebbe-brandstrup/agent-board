@@ -16,3 +16,11 @@ test('the package declares a quick gate and a full gate', () => {
   assert.equal(typeof manifest.scripts['quick-gate'], 'string');
   assert.equal(typeof manifest.scripts['full-gate'], 'string');
 });
+
+test('the full gate runs the flows from the build in dist/, and runs no door file from it', () => {
+  const steps = manifest.scripts['full-gate'].split('&&');
+  const fromDist = steps.filter((step) => step.includes('BOARD_COMMANDS_FROM=dist'));
+  assert.equal(fromDist.length, 1, manifest.scripts['full-gate']);
+  assert.match(fromDist[0], /node --test "test\/\*\*\/\*\.flow\.mjs"/);
+  assert.doesNotMatch(fromDist[0], /integration/);
+});

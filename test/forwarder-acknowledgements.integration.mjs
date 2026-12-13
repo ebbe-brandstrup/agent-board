@@ -40,11 +40,28 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
   const post = async (text) => (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value.id;
   const recordedAcknowledged = (id) => eventually(signal, () => files.unacknowledgedTo(critic), (waiting) => !waiting.includes(id));
 
+  const listen = (timeout) => board.run(['listen', '--as', MEMBERS.critic, ...(timeout === undefined ? [] : ['--timeout', String(timeout)])]);
+
+  test('an acknowledged message is not handed over again, before the forwarder records the acknowledgement, after it, or by a restarted forwarder', async () => {
+    await board.start();
+    const id = await post('once');
+    const release = await board.holdDelivery();
+    assert.equal((await listen()).value.id, id);
+    assert.deepEqual((await listen(100)).value, { none: true });
+    await release();
+    assert.deepEqual(await recordedAcknowledged(id), []);
+    assert.deepEqual((await listen(100)).value, { none: true });
+    await board.stop();
+    await board.start();
+    assert.deepEqual((await listen(300)).value, { none: true });
+    assert.deepEqual((await files.recordedPosts()).map((recorded) => recorded.id.toString()), [id]);
+  });
+
   for (const [hold, how] of [['BEGIN IMMEDIATE', 'for writing'], ['BEGIN EXCLUSIVE', 'for reading and writing']]) {
     test(`made while another connection holds the record ${how}, is recorded once the record is let go, by the same forwarder`, async () => {
       await board.start();
       const id = await post('held');
-      const taken = await board.port().take(critic, { timeout: 2000 });
+      const taken = await board.port().take(critic);
       assert.equal(taken.message.id.toString(), id);
       const holder = new DatabaseSync(files.folder.record);
       holder.exec(hold);

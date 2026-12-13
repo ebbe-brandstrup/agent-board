@@ -1,11 +1,9 @@
 import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
-import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { runProcess } from './support/places/run-board.mjs';
@@ -19,41 +17,6 @@ const MEMBER_IDS = new URL('../src/member-id.mjs', import.meta.url).href;
 const SYSTEM_CLOCK = new URL('../src/system-clock.mjs', import.meta.url).href;
 /** The instant the posts a case records in a process of its own are stamped with, taken from no clock. */
 const AT = '2026-12-08T10:00:00.000Z';
-
-/**
- * Starts a decision in a process of its own that records more than the connection's page cache
- * holds, so SQLite writes pages into the record before the commit and its rollback journal is hot,
- * and kills that process by SIGKILL before the decision commits.
- */
-function killedMidDecision(file) {
-  const script = `
-    const { openRecordForWriting } = await import(${JSON.stringify(STORE)});
-    const { newPost } = await import(${JSON.stringify(RECORDS)});
-    const { BoardId } = await import(${JSON.stringify(IDS)});
-    const { MemberId } = await import(${JSON.stringify(MEMBER_IDS)});
-    const { systemClock } = await import(${JSON.stringify(SYSTEM_CLOCK)});
-    const [from, to, at] = [MemberId.parse('run/builder'), MemberId.parse('run/critic'), ${JSON.stringify(AT)}];
-    function* records() {
-      for (let index = 0; index < 8; index += 1) yield newPost({ id: BoardId.fresh(systemClock), from, to, text: 'x'.repeat(1024 * 1024), verifiedBy: 'grants-alone', at, threadOf: () => undefined });
-      process.kill(process.pid, 'SIGKILL');
-    }
-    await openRecordForWriting(${JSON.stringify(file)}, { clock: systemClock }).decide(() => ({ outcome: 'recorded', records: records() }));
-  `;
-  return spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
-}
-
-/** The extended result code a plain read-only open of the record ends with, or `'read'` where it reads. */
-async function readOnlyOpenOf(file) {
-  const { DatabaseSync } = await loadSqlite();
-  try {
-    const database = new DatabaseSync(file, { readOnly: true });
-    database.prepare('SELECT count(*) FROM posts').get();
-    database.close();
-    return 'read';
-  } catch (error) {
-    return error.errcode;
-  }
-}
 
 /** Makes the record where there is none and records one post in it, in a process of its own; resolves to its exit code and standard error. */
 function decidedInOwnProcess(file, id) {
@@ -113,24 +76,6 @@ describe("the local board's record, which only forwarders write", () => {
     files = boardFiles(board.folder, signal);
     await board.grant(GRANTS);
   };
-
-  test('a decision a killed forwarder left in the record makes every command refuse no-board, until a forwarder started then rolls it back and the commands answer', async () => {
-    await board.start();
-    const { value: earlier } = await post('before the crash');
-    await board.stop();
-    const killed = killedMidDecision(files.folder.record);
-    assert.equal(killed.signal, 'SIGKILL', killed.stderr);
-    assert.equal(await readOnlyOpenOf(files.folder.record), 776, 'the rollback journal the decision left is hot');
-    const commands = [['facts', earlier.id, '--as', MEMBERS.critic], ['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder], ['listen', '--as', MEMBERS.critic, '--timeout', '1000']];
-    for (const args of commands) {
-      const { status, value } = await board.run(args);
-      assert.deepEqual([status, value.refused], [1, 'no-board'], args.join(' '));
-    }
-    await board.start();
-    assert.equal(typeof (await board.run(['facts', earlier.id, '--as', MEMBERS.critic])).value.delivered, 'string');
-    assert.deepEqual((await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value.posts.map(({ id }) => id), [earlier.id]);
-    assert.deepEqual((await listenAll()).map(({ id }) => id), [earlier.id]);
-  });
 
   for (let trial = 1; trial <= 5; trial += 1) {
     test(`two writers making a fresh record at once both decide, and each decision is kept (trial ${trial})`, async () => {

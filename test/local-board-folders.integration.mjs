@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { access, mkdir } from 'node:fs/promises';
+import { access, mkdir, stat } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
@@ -13,6 +13,8 @@ import { ASKS, requestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { longestMemberId, MemberId } from '../src/member-id.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { systemTiming, virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
@@ -120,4 +122,21 @@ test("the folders that are no member's, the forwarders' and the members' shared 
   const { root, folder } = await boardGranting('no-such-user-here-x9');
   for (const made of [folder.forwarders, path.dirname(folder.outbox(member))]) await makeBoardFolder(root, made);
   assert.deepEqual([await exists(folder.forwarders), await exists(path.dirname(folder.outbox(member)))], [true, true]);
+});
+
+test('folders are made with the modes that let the file system refuse one member writing as another (modes asserted; one OS user cannot exercise the refusal)', async (t) => {
+  const board = await newLocalBoard();
+  t.after(() => board.close());
+  await board.grant(GRANTS);
+  await board.start();
+  await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'modes']);
+  await board.run(['listen', '--as', MEMBERS.critic]);
+  await board.run(['heartbeat', '--as', MEMBERS.critic]);
+  const modeAt = async (...parts) => (await stat(path.join(board.folder, ...parts))).mode & 0o7777;
+  assert.equal(await modeAt(), 0o755);
+  for (const parts of [['members'], ['members', 'run'], ['members', 'run', 'builder']]) assert.equal(await modeAt(...parts), 0o1777, parts.join('/'));
+  for (const parts of [['members', 'run', 'builder', '.outbox'], ['members', 'run', 'critic', '.outbox'], ['members', 'run', 'critic', '.state']]) {
+    assert.equal(await modeAt(...parts), 0o755, parts.join('/'));
+  }
+  assert.equal(await modeAt('record.sqlite') & 0o444, 0o444, 'the record is readable by every user');
 });

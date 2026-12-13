@@ -11,6 +11,7 @@ import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { EMPTY_WAKE_RECORD, withWake } from '../src/wake-record.mjs';
 import { virtualClock } from './support/values/clock.mjs';
+import { timingOf } from '../src/timing.mjs';
 import { MEMBERS } from './support/values/members.mjs';
 import { connectionToUnreadBucket } from './support/values/nats/stub-connection.mjs';
 
@@ -100,7 +101,7 @@ test('looks with no time to wait each remove what they pass of a backlog of mess
 const entriesOf = (ids) => ids.map((id, index) => ({ subject: `$KV.unread.${keyOf(id)}`, seq: index + 1 }));
 /** The critic's unread messages, looked for over `connection`, with `handed` the run's hand-over. */
 const unreadOver = async (connection, handed, clock) => {
-  const client = await clientOver(connection, { server: 'nats://stub', inboxPrefix: '_INBOX' }, clock);
+  const client = await clientOver(connection, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, clock));
   const record = withWake(EMPTY_WAKE_RECORD, { session, ids: handed.map(String), at: 0 }, new Set());
   return unreadOf(client, critic, { read: async () => ({ record }) }, clock);
 };

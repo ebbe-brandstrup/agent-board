@@ -2817,10 +2817,11 @@ var DEFAULT_LEASES = Object.freeze({
   /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
   send: 1e4
 });
+var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
 var REFUSAL = { code: "bad-config", what: "the board's leases" };
 function timingOf(settings, clock) {
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }) });
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS });
 }
 function checkedLeases(settings) {
   return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL);
@@ -16114,7 +16115,6 @@ function notA(what, text2) {
 }
 
 // src/nats/board-client.mjs
-var REQUEST_MS = 5e3;
 var PINGS_OUTSTANDING = 2;
 var PINGS_PER_LEASE = 3;
 var LAPSE_MS = 5e3;
@@ -16168,19 +16168,19 @@ function reconnecting(connect2, where) {
     }
   };
 }
-async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, { clock, leases }, transport) {
-  const nc = await reaching(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(leases.connection), reconnect: false, ...tlsFor(server, ca) }));
-  return clientOver(nc, { server, inboxPrefix, views }, clock);
+async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, timing, transport) {
+  const nc = await reaching(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(timing.leases.connection), reconnect: false, ...tlsFor(server, ca) }));
+  return clientOver(nc, { server, inboxPrefix, views }, timing);
 }
-async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid2.next()}`] }, clock) {
+async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid2.next()}`] }, { clock, requestWait }) {
   const closed = nc.closed().then((error) => {
     throw new BoardRefusal("no-board", `the connection to the NATS board at ${server} closed${error ? `: ${error.message}` : ""}`);
   });
   closed.catch(() => {
   });
   const asking = reasking(nc);
-  const js = jetstream(asking, { timeout: REQUEST_MS });
-  const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: REQUEST_MS });
+  const js = jetstream(asking, { timeout: requestWait });
+  const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: requestWait });
   const kvm = new Kvm(js);
   const buckets = {};
   const bucket = async (name) => buckets[name] ??= await kvm.open(name, { allow_direct: bucketOptions()[name].allow_direct });
@@ -16201,8 +16201,8 @@ async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid
       }
     },
     lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(jsm, stream, filter)),
-    batch: (messages) => atomicBatch(nc, messages, (subject) => jsm.direct.getMessage(STREAM, { last_by_subj: subject })),
-    pullOne: (stream, consumer, wait2) => pullOne(asking, stream, consumer, wait2),
+    batch: (messages) => atomicBatch(nc, messages, (subject) => jsm.direct.getMessage(STREAM, { last_by_subj: subject }), requestWait),
+    pullOne: (stream, consumer, wait2) => pullOne(asking, stream, consumer, wait2, requestWait),
     bucket,
     removeKey: async (name, key) => (await bucket(name)).purge(key, { ttl: MARKER_TTL }),
     isClosed: () => nc.isClosed(),
@@ -16250,11 +16250,11 @@ function tlsFor(server, ca) {
 function transportFor(server) {
   return /^wss?:\/\//.test(server) ? wsconnect : connect;
 }
-async function atomicBatch(nc, messages, readLast) {
+async function atomicBatch(nc, messages, readLast, requestWait) {
   const last = messages.at(-1);
   for (; ; ) {
     try {
-      return await batched(nc, messages);
+      return await batched(nc, messages, requestWait);
     } catch (error) {
       if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
     }
@@ -16262,7 +16262,7 @@ async function atomicBatch(nc, messages, readLast) {
     if (held !== null && held.string() === last.payload) return;
   }
 }
-async function batched(nc, messages) {
+async function batched(nc, messages, requestWait) {
   const id = nuid2.next();
   const headed2 = (index) => {
     const h = headers();
@@ -16273,12 +16273,12 @@ async function batched(nc, messages) {
   };
   messages.slice(0, -1).forEach(({ subject, payload }, index) => nc.publish(subject, payload, { headers: headed2(index) }));
   const last = messages.at(-1);
-  const answer2 = (await nc.request(last.subject, last.payload, { headers: headed2(messages.length - 1), timeout: REQUEST_MS })).json();
+  const answer2 = (await nc.request(last.subject, last.payload, { headers: headed2(messages.length - 1), timeout: requestWait })).json();
   if (answer2.error !== void 0) throw Object.assign(new Error(answer2.error.description), { code: answer2.error.err_code });
 }
-async function pullOne(nc, stream, consumer, wait2) {
+async function pullOne(nc, stream, consumer, wait2, requestWait) {
   const expires = Math.max(Math.ceil(wait2), 1);
-  const answer2 = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + REQUEST_MS, noMux: true });
+  const answer2 = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + requestWait, noMux: true });
   return answer2.headers?.code > 0 ? void 0 : answer2;
 }
 function isLive3(message) {

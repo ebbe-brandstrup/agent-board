@@ -68,6 +68,16 @@ visibility.
 `BOARD_COMMANDS_FROM=dist` runs any suite against the one-file build instead of `bin/`, copied into a temporary folder
 with nothing beside it, which shows the vendored files keep the same contract with nothing installed.
 
+**A flow acts on the board through the shipped commands alone.** It runs them through the place fixtures and imports
+nothing under `src/`, which eslint refuses, so a broken build cannot pass a flow that called the source. What sets a
+board up is the fixtures', such as the NATS fixture issuing and keeping each member's credential in the test's own
+process; the onboarding flow runs `board issue` and `board keep` themselves. Each flow is a file of its own under
+`test/flows/`, named for its flow, with a case for each board the table below names. A flow waits on the event: a listen
+with no timeout for a message it expects, a pass marker, a file the board writes. A look given a timeout is one expected
+to end without a message. A flow asserts what a member or an operator sees, a command's answer or a message handed over,
+and leaves each rule's cases to the unit that owns it. A NATS flow's cases share one server, each in an account of its
+own, but a case that stops or restarts its server, which has a server of its own.
+
 **The runner is `node --test`** for every tier. It runs each file in a process of its own and runs files in parallel.
 A case that leaks state into another file's cases is therefore not caught by the gate, and a fixture that holds state
 for a whole run says so in the catalogue below.
@@ -108,7 +118,7 @@ gate is a sequence of two such runs.
 | `quick-gate` | eslint, which checks that every name the code and the tests use is defined, that nothing reads or waits on a clock but the one it is given, and the imports of a unit test and of the fixtures it may import, and the globals they name; then the unit tests, `test/**/*.test.mjs` | 15 s | while iterating; on every push, in CI |
 | `check:docs` | the checks on the documents: every command form the README gives is one a command's `--help` gives, and the other way round; every command a document shows being run names a subcommand and flags its command gives; every supervisor recipe that keeps a forwarder running starts it again at least one forwarder lease apart and never gives up, and every systemd unit that runs a forwarder sets no start limit; every JSON example parses, and a grants table in one is a table the board takes; every relative link in a Markdown file names a file or folder that exists | — | on every push, in CI; alone, for a change that touches only documents; inside the full gate |
 | `check:dist` | that `dist/` holds exactly what the source builds to now; `node --run build` rebuilds it | — | on every push, in CI; inside the full gate |
-| `full-gate` | `quick-gate`, `check:docs`, the door tests `test/**/*.integration.mjs` from `bin/`, `check:dist`, then the `local`, `local-receiver`, `nats` and `nats-receiver` door suites again from `dist/` | 90 s at a one-minute load below 16 on 16 cores | once, when an effort's work is done; its last run is on the merge's result |
+| `full-gate` | `quick-gate`, `check:docs`, `check:dist`, the door tests `test/**/*.integration.mjs` from `bin/`, then the flows `test/**/*.flow.mjs` from `dist/` | 90 s at a one-minute load below 16 on 16 cores | once, when an effort's work is done; its last run is on the merge's result |
 | ship | `full-gate`, then the harness suite: real sessions of each installed harness against the built doors, run as an npm script of its own | outside the 90 s | at every ship |
 
 **`full-gate` is hermetic.** It needs no network, no model turns, and nothing installed but Node and `nats-server`.
@@ -191,14 +201,16 @@ fixture that holds state across a file or a run says so.
 | `local/started-forwarders.mjs` | the processes working in a board folder, the forwarders its commands started; ends them all | `/proc` on Linux, one `lsof` run per look elsewhere |
 | `local/held-at-release.mjs` | the real `board` entry, wrapped so a forwarder ending idle waits before it removes its lease record until the case lets it go | per case: a folder; command runs as through `run-board.mjs` |
 | `nats/server.mjs` | `natsServerPerFile`: one `nats-server` for the file that calls it, with an operator, a system account, a JWT resolver and JetStream in a temporary folder, on a port the system chooses; its `account()` is a board account of its own on that server, given to the server through the system account, with the board's stream and buckets. `startNatsServer`: a server of its own with one board account, for a case that stops, pauses or restarts its server | `natsServerPerFile`: one `nats-server` process per file, held for the file's run, and an account and its provisioning per case; `startNatsServer`: a process and its provisioning per call |
-| `nats/board-factory.mjs` | `newNatsBoard`: a board in the account it is given, or on a server of its own; a grants folder, a credential and an in-process keeper per member granted; `port(member)` opens the board's port as that member; `start()` runs a forwarder supervised | per board: its account and provisioning, and a server where it is given no account, a credential issue and keeper per member, a forwarder (two processes) when started; the most expensive fixture |
+| `nats/board-factory.mjs` | `newNatsBoard`: a board in the account it is given, or on a server of its own; a grants folder, a credential and an in-process keeper per member granted; `port(member)` opens the board's port as that member, and `openPort(member)` opens one a case closes itself; `start()` runs a forwarder supervised | per board: its account and provisioning, and a server where it is given no account, a credential issue and keeper per member, a forwarder (two processes) when started; the most expensive fixture |
 | `nats/cutting-proxy.mjs` | a TCP proxy that forwards one publish, then withholds replies and cuts the client | in-process; cheap |
-| `contract/fresh-board.mjs` | `freshBoardForEachTest`, a board with the members' grants and a running forwarder for each case | per case: a whole board; on NATS, a whole `nats-server` |
 | `contract/sessions.mjs` | stand-in claude, pi and agy sessions, bare `board-receive` processes and a logging `codex`, all supervised | per case: a board and forwarder, and per session a supervisor, a stand-in, a shell and a `board-receive` per hook run; looking for nothing unread costs three seconds of real time |
 | `contract/recorder.mjs` | `recordOnce` and `recordWatching` run `board-recorder`; readers of its view; an in-process OTLP sink | one recorder process per call |
 | `held-test-file.mjs` | a file of cases, not run by the gates, whose case leaves a timer and a supervised child holding its process and whose cleanup fails before stopping the child; `test-file-ends.integration.mjs` runs it to show the watchdog ends the file's process and the supervisor then ends the child | one `node --test` run, a supervisor and its child |
 | `board-port-suite.mjs` | `boardPortSuite`: the board port suite, a fresh board for each case reached through ports that act as its members, run on the local board by `board-port-local.integration.mjs` and on the NATS board by `board-port-nats.integration.mjs` | per case: a board and its forwarder (two processes); on NATS, an account on the file's server rather than a server |
-| `contract/*.mjs` suites | the contract suites, run on each board by the `local`, `nats`, `local-receiver` and `nats-receiver` door files | as the board fixtures they build |
+| `contract/*.mjs` suites | the receiver's contract suites, run on each board by the `local-receiver` and `nats-receiver` door files | as the board fixtures they build |
+| `flow-boards.mjs` | `flowBoards`: the boards a flow runs on, a local board in a folder of its own and a NATS board in an account of its own on the file's one server | as the board factories; the file's `nats-server` is started at its first NATS board and held for the file's run |
+| `local/killed-mid-decision.mjs` | a local board's record as a forwarder killed mid-commit leaves it, its rollback journal hot | one Node process, which writes 8 MiB into the record before it is killed |
+| `nats/installation.mjs` | `natsInstallations`: NATS installations as an operator sees them, each an account of its own on the file's one server with a configuration and a grants folder, which runs `board forward` and `board keep` on it and stops them, newest first, once the case ends | one `nats-server` per file, an account per installation, a process per keeper and per forwarder |
 | `harness/` | stand-in claude, pi and agy sessions that run the real hook commands and record each event; `codex`, which logs its arguments; `clock-ahead.mjs`, which moves a receiver's clock ahead | each hook run is a shell and a `board-receive` Node start; agy runs its plugin's hooks |
 
 Traps:
