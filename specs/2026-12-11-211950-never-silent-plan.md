@@ -172,6 +172,21 @@ A5 on both boards, the receiver-presence cases.
       listening`, on both boards. **Run**; see it fail. **Implement**; A5, A15 and A17 green on both boards.
       **Commit.**
 
+### T4c: The local wake record holds nothing while a writer is paused (P-DECIDE, A5)
+
+T4 found that a process paused inside a write that holds the member's other writers silences the member, and replaced
+the member record's writer lock with a store that holds nothing (`src/local/owned-record.mjs`). The local wake record
+has the same class, narrower: a process paused inside one SQLite commit holds the member's other wake writers, so a
+newer receiver cannot commit its wake. The wake record moves to the same store, so both member-owned records rest on
+one primitive. A released board's `wakes.sqlite` (live hand-overs and the last wake) is read once on upgrade.
+
+**Files:** the local wake record's store and its upgrade read, `src/local/adapter.mjs`. Tests: the wake-record contract
+on the local board, a case pausing a receiver inside its wake commit.
+
+- [ ] **Write the failing case:** `a receiver paused inside its wake commit does not hold a newer receiver's wake`, on
+      the local board; and `a board upgraded from wakes.sqlite keeps its live hand-overs and last wake`. **Run**; see
+      them fail. **Implement**; the wake suites green on both boards. **Commit.**
+
 ### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
 
 **Files:** Modify `src/receiver/harness-rows.mjs` (`events` on each row, from the design's table and T1),
