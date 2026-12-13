@@ -8,12 +8,15 @@ import { newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { forwarderRecord, readForwarderRecords, serialiseForwarderRecord } from '../src/local/forwarder-record.mjs';
 import { temporaryNameFor } from '../src/local/files.mjs';
+import { firstRecordFile } from '../src/local/owned-record.mjs';
 import { writeInBoard } from '../src/local/board-folders.mjs';
 import { ASKS, acknowledgeRequest, postRequest, readRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { serialiseMemberRecord } from '../src/member-record.mjs';
 import { timeText } from '../src/time-forms.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { openLocalBoard } from '../src/local/adapter.mjs';
+import { SessionId } from '../src/session-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { runCommand } from './run-board.mjs';
 import { systemTiming } from './clock.mjs';
@@ -33,6 +36,7 @@ async function runReceiver(env, args) {
 
 const builder = MemberId.parse(MEMBERS.builder);
 const critic = MemberId.parse(MEMBERS.critic);
+const session = SessionId.parse('s');
 
 describe('the local board, whose records carry the identities they were given', () => {
   let board;
@@ -204,7 +208,7 @@ describe('the local board, whose records carry the identities they were given', 
       const { value } = await post('for the critic');
       await placedInFoldersNotTheMembers([
         [files.folder.outbox(critic), requestFileName({ message: BoardId.parse(value.id), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) }), serialiseRequest(acknowledgeRequest())],
-        [files.folder.state(critic), path.basename(files.folder.memberRecord(critic)), serialiseMemberRecord({ session: 'the-session', until: timeText(FAR_AHEAD_MS), turn: 'out' })],
+        [path.dirname(firstRecordFile(files.folder.memberRecord(critic))), path.basename(firstRecordFile(files.folder.memberRecord(critic))), serialiseMemberRecord({ session: 'the-session', until: timeText(FAR_AHEAD_MS), turn: 'out' })],
       ]);
       assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false } });
       await board.afterAPass({ from: MEMBERS.builder, to: MEMBERS.orchestrator });
@@ -219,6 +223,15 @@ describe('the local board, whose records carry the identities they were given', 
       await board.start();
       const { status, value } = await runReceiver(board.envOf(MEMBERS.critic), ['--as', MEMBERS.critic, '--harness', 'codex', '--session', 's', '--timeout', '2000']);
       assert.deepEqual([status, value.refused], [1, 'not-granted']);
+    });
+
+    test("a member's wake record is changed only by a process of the user its entry names: a wake, a release of hand-overs and a new run are refused as not-granted", async () => {
+      await board.grant(withBuilderUser('root'));
+      const port = openLocalBoard(board.folder, systemTiming);
+      const refused = (error) => error instanceof BoardRefusal && error.code === 'not-granted';
+      await assert.rejects(port.commitWake(builder, { session, ids: [], at: FAR_AHEAD_MS }), refused);
+      await assert.rejects(port.releaseHandOver(builder, { session, ids: [BoardId.fresh(systemClock)] }), refused);
+      await assert.rejects(port.startRun(builder, session), refused);
     });
 
     const exists = (folder) => access(folder).then(() => true, () => false);

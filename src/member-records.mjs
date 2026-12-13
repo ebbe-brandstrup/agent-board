@@ -19,18 +19,21 @@ import { BoardRefusal } from './refusal.mjs';
  *   for a caller that is not the member, and whatever `change` throws, writing nothing. Where the
  *   answer to a write is lost and another write followed it, a store may apply `change` again to
  *   that write's record. An event other than an arming that is earlier than the last change of its
- *   layer of that record leaves it as it is, and an arming applies only for the receiver the board
- *   then holds armed (`member-events.mjs`), so the retry does not undo a newer event.
+ *   layer of that record leaves it as it is, and an arming, a renewal and a waiter's end apply only
+ *   for the receiver the board then holds armed (`member-events.mjs`), so the retry does not undo a
+ *   newer event.
  */
 
 /**
  * A member's record and state, the same on every board, over that board's store of records.
  *
  * - `recordBaseline(member, event)` and `recordLayer(member, event)` resolve to the record once the
- *   event is applied to it (`applyBaseline`, `applyLayer`), or undefined where an arming that is not
- *   let in found no record, refusing `bad-record` for an event those refuse and `not-granted` as the
- *   store does. An event whose kind reads the armed receiver (`readsTheArmedReceiver`) is given the
- *   one `armedReceiver` answers when the change is made, in place of any it names.
+ *   event is applied to it (`applyBaseline`, `applyLayer`), or undefined where an arming, a renewal
+ *   or a waiter's end that is not let in found no record, refusing `bad-record` for an event those
+ *   refuse and `not-granted` as the store does. An event whose kind reads the armed receiver
+ *   (`readsTheArmedReceiver`) is given the one `armedReceiver` answers when the change is made, in
+ *   place of any it names. The store's compare-and-set covers the record alone, so an arming made
+ *   between that read and the commit is not seen by the change.
  * - `memberRecord(member)` resolves to the record, or undefined.
  * - `memberState(member)` resolves to `{ state, since }` at the clock's now, with the recorded harness
  *   process checked through `harnessLives` (`stateOf`); `since` is absent where it is unknown.

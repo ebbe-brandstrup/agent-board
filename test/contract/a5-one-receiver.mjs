@@ -1,7 +1,8 @@
 import { describe, test, beforeEach, afterEach, eventually } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
 import { MEMBERS } from './members.mjs';
-import { isRunning, sessionsForEachTest } from './sessions.mjs';
+import { sessionsForEachTest } from './sessions.mjs';
+import { isRunning, isStopped, signalled } from '../run-board.mjs';
 
 const { builder, critic, orchestrator } = MEMBERS;
 
@@ -12,7 +13,7 @@ export function a5OneReceiver(newBoard) {
     const post = async (text) => (await board().run(['post', '--from', builder, '--to', critic, text])).value;
     const presentNow = async () => (await board().run(['present', critic])).value.present;
     const retiredByANewer = (ended) => ended.status === 0 && ended.value.ended === 'newer-receiver' && ended.value.handedOver.length === 0;
-    const gone = (pid) => eventually(signal(), async () => isRunning(pid), (running) => !running);
+    const gone = (pid) => eventually(signal(), () => isRunning(pid), (running) => !running, `process ${pid} is no longer running`);
 
     test('three arms in a row leave one live receiver, the newest, which alone hands the next message over', async () => {
       const first = sessions().claude(critic);
@@ -51,13 +52,14 @@ export function a5OneReceiver(newBoard) {
         assert.ok(retiredByANewer(await stale.event('receiver-ended')));
         assert.deepEqual((await newer.event('receiver-ended', 1)).value.handedOver, [waiting.id]);
       } finally {
-        if (isRunning(pid)) process.kill(pid, 'SIGCONT');
+        signalled(pid, 'SIGCONT');
       }
     });
 
     test('a receiver stopped before it armed, resuming after its session died, does not arm, so the live session keeps its receiver', async () => {
       const dead = sessions().claude(critic, { stoppedBeforeStart: true });
       const { pid } = await dead.event('receiver-started');
+      await eventually(signal(), () => isStopped(pid), Boolean, 'the receiver stops itself before it starts');
       await dead.crash();
       const live = sessions().claude(critic);
       await eventually(signal(), presentNow, (present) => present);

@@ -4,7 +4,7 @@ import { GRANTS, MEMBERS } from './contract/members.mjs';
 import { newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { systemTiming } from './clock.mjs';
-import { stat } from 'node:fs/promises';
+import { readOwnedRecord } from '../src/local/owned-record.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { openLocalBoard } from '../src/local/adapter.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -46,18 +46,18 @@ describe("the local board's writes of a member's record and the member's outbox"
     assert.deepEqual(await files.outboxFiles(critic), []);
   });
 
-  test("an event the record leaves out leaves the record's file as it was, unwritten", async ({ signal }) => {
+  test("an event the record leaves out leaves the record at the version it was, unwritten", async ({ signal }) => {
     const port = openLocalBoard(board.folder, systemTiming);
     const receiver = BoardId.parse('01JF0000000000000000000000');
     await port.armReceiver(critic, receiver);
     await port.recordBaseline(critic, { kind: 'waiter-armed', session, at: AT_MS, waiter: receiver, until: FAR_AHEAD_MS });
     await port.recordLayer(critic, { kind: 'turn-started', session, at: AT_MS + 2, turnLease: TURN_LEASE_MS });
-    const file = boardFiles(board.folder, signal).folder.memberRecord(critic);
-    const before = await stat(file);
+    const place = boardFiles(board.folder, signal).folder.memberRecord(critic);
+    const before = await readOwnedRecord(place);
     const retired = BoardId.parse('01JF0000000000000000000001');
     await port.recordBaseline(critic, { kind: 'renewed', session, at: AT_MS + 1, waiter: retired, until: FAR_AHEAD_MS + 1 });
     await port.recordLayer(critic, { kind: 'turn-ended', session, at: AT_MS + 1 });
-    assert.equal((await stat(file)).ino, before.ino);
+    assert.deepEqual(await readOwnedRecord(place), before);
     assert.equal((await port.memberRecord(critic)).turn, 'in');
   });
 });

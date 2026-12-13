@@ -1,16 +1,54 @@
 import { describe, test, beforeEach, afterEach, eventually } from '../watchdog.mjs';
 import assert from 'node:assert/strict';
+import { hostname } from 'node:os';
+import { readFile } from 'node:fs/promises';
+import { MemberId } from '../../src/member-id.mjs';
 import { RENEWAL_NOTE } from '../../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../../src/receiver/harness-rows.mjs';
+import { msOfTime } from '../../src/time-forms.mjs';
 import { MEMBERS } from './members.mjs';
+import { runProcess } from '../run-board.mjs';
 import { sessionsForEachTest } from './sessions.mjs';
 
 const { builder, critic } = MEMBERS;
+const criticId = MemberId.parse(critic);
+/** Opens one port of the board as the critic, and resolves to a reader of the critic's record through it. */
+const criticsRecord = async (board) => {
+  const port = await board.portOf(critic);
+  return () => port.memberRecord(criticId);
+};
+
+/**
+ * The start of process `pid` as its host reports it outside the board, for comparing with a recorded
+ * harness process's start time (`theRecordedStart`): on macOS the second `ps` gives, as its text, on
+ * Linux the boot and the ticks `/proc` gives.
+ */
+async function theHostsStartOf(pid) {
+  if (process.platform === 'linux') {
+    const [stat, boot] = await Promise.all([readFile(`/proc/${pid}/stat`, 'utf8'), readFile('/proc/sys/kernel/random/boot_id', 'utf8')]);
+    return `${boot.trim()}:${stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]}`;
+  }
+  return asOneSpaced((await runProcess('ps', ['-o', 'lstart=', '-p', String(pid)], { env: process.env })).stdout);
+}
+
+/** A recorded start time in the form `theHostsStartOf` gives: on macOS its whole seconds as `date` writes them as `ps` does, on Linux as it is. */
+async function theRecordedStart(startedAt) {
+  if (process.platform === 'linux') return startedAt;
+  return asOneSpaced((await runProcess('date', ['-r', startedAt.split('.')[0], '+%a %b %e %T %Y'], { env: process.env })).stdout);
+}
+
+const asOneSpaced = (text) => text.trim().split(/\s+/).join(' ');
+
+/**
+ * How long after its arming's longest wait a renewal may be recorded and still be at that wait: far
+ * more than a receiver's wait between looks under load, far less than the minute claude's row leaves
+ * before its harness ends the hook.
+ */
+const RENEWED_WITHIN_MS = 30_000;
+
 const framedIn = (text) => [...text.matchAll(/^Message (\w+) on thread /gm)].map(([, id]) => id);
 const waitingIn = (text) => text.match(/^\[(\d+) more messages? (?:is|are) waiting/m)?.[1];
 
-/** How long into its process a case's receiver runs before its clock reaches its row's longest wait. */
-const LONGEST_WAIT_REACHED_AFTER_MS = 1500;
 /** How many messages of `BACKLOG_TEXT` one claude wake carries: four frames of it fit in 50,000 bytes and five do not. */
 const PER_WAKE = 4;
 const BACKLOG_TEXT = 'x'.repeat(11_000);
@@ -32,9 +70,15 @@ export function a15Wakes(newBoard) {
     const readOf = (id) => eventually(signal(), async () => (await board().run(['facts', id, '--as', critic])).value, ({ read }) => read !== undefined);
 
     test("a receiver at its row's longest wait renews itself with a note that needs no action, and the receiver that note arms hands over a message posted afterwards", async () => {
-      const session = sessions().claude(critic, { clockAhead: { after: LONGEST_WAIT_REACHED_AFTER_MS, by: HARNESS_ROWS.claude.longestWait } });
+      const port = await board().portOf(critic);
+      const session = sessions().claude(critic, { movableClock: true });
+      const armed = await eventually(signal(), () => port.memberRecord(criticId), (record) => record?.waiterSince !== undefined, "the receiver's arming is recorded");
+      const due = msOfTime(armed.waiterSince) + HARNESS_ROWS.claude.longestWait;
+      await session.moveClockTo(due);
       const renewal = await session.event('receiver-ended');
       assert.deepEqual([renewal.status, renewal.value.ended, renewal.value.handedOver, renewal.stderr], [2, 'renewed', [], RENEWAL_NOTE]);
+      const renewedAt = await port.lastWake(criticId);
+      assert.ok(renewedAt >= due && renewedAt - due < RENEWED_WITHIN_MS, `the renewal is recorded ${renewedAt - due} ms after its arming's longest wait`);
       const posted = await post('after the renewal');
       const ends = await eventually(signal(), session.events, (events) => events.some(({ event, value }) => event === 'receiver-ended' && value.handedOver.length > 0));
       const handing = ends.filter(({ event, value }) => event === 'receiver-ended' && value.handedOver.length > 0);
@@ -64,12 +108,6 @@ export function a15Wakes(newBoard) {
       assert.deepEqual(ended.map(({ stderr }) => waitingIn(stderr)), ['14', '10', '6', '2', undefined]);
     });
 
-    test('a member whose receiver no longer runs stops being present', async () => {
-      const receiver = sessions().receiver(critic, 'codex', ['--session', 's', '--timeout', '1000']);
-      await eventually(signal(), () => board().run(['present', critic]), ({ value }) => value.present === true);
-      assert.equal((await receiver.ended).value.ended, 'timeout');
-      await eventually(signal(), () => board().run(['present', critic]), ({ value }) => value.present === false);
-    });
   });
 
   describe('A15 a receiver that ends withdraws its member\'s presence', () => {
@@ -77,10 +115,12 @@ export function a15Wakes(newBoard) {
     const isPresent = async () => (await board().run(['present', critic])).value.present;
     const present = () => eventually(signal(), isPresent, (value) => value === true);
 
-    test('a member whose armed receiver ends at its timeout is not present once it has ended, though its lease has not run out', async () => {
+    test('a member whose armed receiver ends at its timeout is not present once it has ended, as the receiver ends its waiter rather than leaving its lease to run out', async () => {
       const receiver = sessions().receiver(critic, 'codex', ['--session', 's', '--timeout', '1000']);
-      await present();
       assert.equal((await receiver.ended).value.ended, 'timeout');
+      const record = await (await criticsRecord(board()))();
+      assert.ok(record?.harness !== undefined && record.ended === undefined, `only the receiver's arming records its harness process with no end: ${JSON.stringify(record)}`);
+      assert.deepEqual([record.session, record.waiter, record.until], ['s', undefined, record.baselineChangedAt], JSON.stringify(record));
       assert.equal(await isPresent(), false);
     });
 
@@ -101,6 +141,32 @@ export function a15Wakes(newBoard) {
       const ended = await retired.ended;
       assert.deepEqual([ended.value.ended, ended.value.handedOver], ['newer-receiver', []]);
       assert.equal(await isPresent(), true);
+    });
+  });
+
+  describe("A15 a receiver records the harness process it serves in its member's record", () => {
+    const { board, sessions, signal } = sessionsForEachTest({ beforeEach, afterEach }, newBoard);
+
+    test('a receiver records its parent as the harness process', async () => {
+      const recordOf = await criticsRecord(board());
+      const receiver = sessions().receiver(critic, 'codex', ['--session', 'recorded']);
+      const { harness } = await eventually(signal(), recordOf, (record) => record?.harness !== undefined, "the receiver's arming is recorded");
+      const parent = await receiver.parent();
+      assert.deepEqual([harness.host, harness.pid], [hostname(), parent]);
+      assert.equal(await theRecordedStart(harness.startedAt), await theHostsStartOf(parent), harness.startedAt);
+      await receiver.kill('SIGTERM');
+      await receiver.ended;
+    });
+
+    test('a receiver that sees its parent go records its harness process ended', async () => {
+      const recordOf = await criticsRecord(board());
+      const session = sessions().claude(critic);
+      await session.event('receiver-started');
+      const armed = await eventually(signal(), recordOf, (record) => record?.harness !== undefined, "the receiver's arming is recorded");
+      assert.equal(armed.ended, undefined);
+      await session.crash();
+      const ended = await eventually(signal(), recordOf, (record) => record.ended !== undefined, 'the receiver records its harness process ended');
+      assert.deepEqual(ended.harness, armed.harness);
     });
   });
 

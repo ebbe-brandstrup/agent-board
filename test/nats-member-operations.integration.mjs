@@ -82,6 +82,8 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
     assert.equal(await critics.commitWake(critic, { session, ids: [first.id], at: AT_MS, follows: undefined }), true);
     assert.equal(await critics.lastWake(critic), AT_MS);
+    await critics.releaseHandOver(critic, { session, ids: [first.id] });
+    assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
     await critics.recordBaseline(critic, { kind: 'waiter-armed', session, at: RECORD_AT_MS, waiter: receiver, until: RECORD_AT_MS + RECORD_LEASE_MS });
     await critics.recordLayer(critic, { kind: 'turn-started', session, at: RECORD_AT_MS, turnLease: RECORD_LEASE_MS });
     assert.deepEqual([(await builders.memberRecord(critic)).session, (await builders.memberRecord(critic)).turn], ['composition', 'in']);

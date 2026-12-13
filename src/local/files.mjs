@@ -29,8 +29,9 @@ export function isStaleTemporary(name, now, staleAfter) {
 }
 
 /**
- * Removes the stale temporary files in each folder, as the folder's owner does when it starts. A
- * write that is slower than the lease finds its temporary gone, and writes again (`writeAtomically`).
+ * Removes the stale temporary files in each folder, and the stale temporary folders a record's first
+ * commit stages (`owned-record.mjs`), as the folder's owner does when it starts. A write that is
+ * slower than the lease finds its temporary gone, and writes again.
  *
  * @param {string[]} folders
  * @param {number} now milliseconds since the epoch
@@ -39,7 +40,7 @@ export function isStaleTemporary(name, now, staleAfter) {
 export async function clearStaleTemporaries(folders, now, staleAfter) {
   for (const folder of folders) {
     const names = await ifPresent(() => readdir(folder), []);
-    for (const name of names.filter((each) => isStaleTemporary(each, now, staleAfter))) await removeIfPresent(path.join(folder, name));
+    for (const name of names.filter((each) => isStaleTemporary(each, now, staleAfter))) await rm(path.join(folder, name), { recursive: true, force: true });
   }
 }
 

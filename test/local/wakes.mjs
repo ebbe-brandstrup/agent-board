@@ -7,10 +7,11 @@ import { newLocalBoard } from './board-factory.mjs';
 import { boardFiles } from './board-files.mjs';
 import { BoardId } from '../../src/ids.mjs';
 import { boardFolder } from '../../src/local/board-folder.mjs';
+import { readOwnedRecord } from '../../src/local/owned-record.mjs';
 import { MAX_OUTBOX_ENTRIES } from '../../src/local/outbox.mjs';
 import { readRequest, serialiseRequest } from '../../src/forwarder/requests.mjs';
 import { MemberId } from '../../src/member-id.mjs';
-import { HEARTBEATS_PER_LEASE } from '../../src/receiver/receiver.mjs';
+import { RENEWALS_PER_LEASE } from '../../src/receiver/waiter-record.mjs';
 import { DEFAULT_LEASES } from '../../src/timing.mjs';
 import { systemClock } from '../../src/system-clock.mjs';
 import { msOfTime } from '../../src/time-forms.mjs';
@@ -105,8 +106,8 @@ export function wakeOncePerRun(name) {
 
 /** What a wake case watches the board and a session's events with, on the test's board and signal. */
 function wakeWatch(board, signal) {
-  const heartbeatUntil = async () => {
-    const text = await readFile(boardFolder(board().folder).memberRecord(MemberId.parse(critic)), 'utf8').catch(() => undefined);
+  const leaseUntil = async () => {
+    const { text } = await readOwnedRecord(boardFolder(board().folder).memberRecord(MemberId.parse(critic)));
     const until = text === undefined ? undefined : JSON.parse(text).until;
     return until === undefined ? undefined : msOfTime(until);
   };
@@ -117,16 +118,16 @@ function wakeWatch(board, signal) {
       return posted;
     },
     /**
-     * Waits until the member's receiver has waited a whole heartbeat interval since the call, as the
+     * Waits until the member's receiver has waited a whole renewal interval since the call, as the
      * board's own times show it: a waiting receiver renews the member's waiter lease once an interval, a
-     * presence lease over `HEARTBEATS_PER_LEASE`, each renewal lasting from the time it was written, so a
-     * heartbeat lasting two intervals beyond the one there at the call was written at least an interval
+     * presence lease over `RENEWALS_PER_LEASE`, each renewal lasting from the time it was written, so a
+     * lease lasting two intervals beyond the one there at the call was written at least an interval
      * after the call. A receiver that handed a message back would wake the session many times within it.
      */
     aReceiverWaitsAWholeInterval: async () => {
-      const interval = DEFAULT_LEASES.presence / HEARTBEATS_PER_LEASE;
-      const atTheCall = await eventually(signal(), heartbeatUntil, (until) => until !== undefined, "the member's heartbeat is written");
-      await eventually(signal(), heartbeatUntil, (until) => until >= atTheCall + 2 * interval, "the member's heartbeat is renewed a whole interval after the call");
+      const interval = DEFAULT_LEASES.presence / RENEWALS_PER_LEASE;
+      const atTheCall = await eventually(signal(), leaseUntil, (until) => until !== undefined, "the member's waiter lease is written");
+      await eventually(signal(), leaseUntil, (until) => until >= atTheCall + 2 * interval, "the member's waiter lease is renewed a whole interval after the call");
     },
     wakesBy: (events, id) => events.filter(({ event, prompt }) => event === 'prompt' && prompt.includes(`Message ${id} `)),
   };

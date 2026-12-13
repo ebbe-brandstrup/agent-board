@@ -4,9 +4,11 @@ import { BoardId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { systemClock } from '../src/system-clock.mjs';
-import { boardHolding, critic, messageSaying, receiveWith } from './receiver/memory-board.mjs';
+import { stateOf } from '../src/member-state.mjs';
+import { boardHolding, critic, HARNESS, messageSaying, receiveWith, session } from './receiver/memory-board.mjs';
 
-const withdrawals = (board) => board.calls.filter(([name, , ttl]) => name === 'heartbeat' && ttl === 0);
+const withdrawals = (board) => board.calls.filter(([name, kind]) => name === 'recordBaseline' && kind === 'waiter-ended');
+const withdrawn = (record) => record.waiter === undefined && record.until === record.baselineChangedAt;
 const succeeding = { run: async () => ({ status: 0 }) };
 const asATerminalWritesIt = (text) => Buffer.byteLength(text.replaceAll('\n', '\r\n'));
 
@@ -39,8 +41,9 @@ test('a receiver that ends as its member\'s armed one withdraws the member\'s pr
     ending = false;
     const board = boardHolding(messages, wait === undefined ? {} : { duringWait: wait });
     await receiveWith(board, input);
-    assert.deepEqual(withdrawals(board).map(([, member]) => member), [critic.toString()], name);
-    assert.equal(board.calls.at(-1)[0], 'heartbeat', name);
+    assert.equal(withdrawals(board).length, 1, name);
+    assert.deepEqual(board.calls.at(-1).slice(0, 2), ['recordBaseline', 'waiter-ended'], name);
+    assert.ok(withdrawn(board.record()), `${name}: ${JSON.stringify(board.record())}`);
   }
 });
 
@@ -48,7 +51,8 @@ test('a receiver that ends by a thrown error, as its member\'s armed one, withdr
   const refusal = new BoardRefusal('no-board', 'the board refused mid-wait');
   const board = boardHolding([], { duringWait: () => { throw refusal; } });
   await assert.rejects(receiveWith(board, { harness: HARNESS_ROWS.claude }), (error) => error === refusal);
-  assert.deepEqual(withdrawals(board).map(([, member]) => member), [critic.toString()]);
+  assert.equal(withdrawals(board).length, 1);
+  assert.ok(withdrawn(board.record()), JSON.stringify(board.record()));
 });
 
 test('a withdrawal that fails after a thrown error does not hide the error', async () => {
@@ -58,17 +62,56 @@ test('a withdrawal that fails after a thrown error does not hide the error', asy
   assert.equal(withdrawals(board).length, 1);
 });
 
-test('a receiver a newer one retired, then ended by a thrown error, leaves the member present', async () => {
+test("a receiver retired by a newer one changes nothing of the newer one's record, whichever way a retired receiver ends, whether or not the two name their harness processes", async () => {
+  const newer = BoardId.fresh(systemClock);
   const refusal = new BoardRefusal('no-board', 'the board refused mid-wait');
-  const board = boardHolding([], { duringWait: ({ arm }) => { arm(BoardId.fresh(systemClock)); throw refusal; } });
-  await assert.rejects(receiveWith(board, { harness: HARNESS_ROWS.claude }), (error) => error === refusal);
-  assert.deepEqual(withdrawals(board), []);
+  const harnessesOf = {
+    'each naming its harness process': { its: HARNESS, newers: { ...HARNESS, pid: HARNESS.pid + 1 } },
+    'neither naming one, as where start times cannot be read': { its: undefined, newers: undefined },
+  };
+  const endings = {
+    'once it sees the newer one': { ended: 'newer-receiver' },
+    'as its session ends': { effects: { sessionEnded: true }, ended: 'session-ended' },
+    'asked to stop': { effects: { stopped: true }, ended: 'stopped' },
+    'by a thrown error once its session has ended': { effects: { sessionEnded: true }, throws: refusal },
+  };
+  for (const [harnessesNamed, { its, newers }] of Object.entries(harnessesOf)) {
+    for (const [endingNamed, ending] of Object.entries(endings)) {
+      const name = `${harnessesNamed}, ${endingNamed}`;
+      let newerArmed = false;
+      const newersRecord = [];
+      const board = boardHolding([], {
+        duringWait: async ({ arm, recordBaseline }) => {
+          if (newerArmed) return;
+          newerArmed = true;
+          arm(newer);
+          const at = board.now();
+          newersRecord.push(await recordBaseline(critic, { kind: 'waiter-armed', session, waiter: newer, at, until: at + 60_000, harness: newers }));
+          if (ending.throws !== undefined) throw ending.throws;
+        },
+      });
+      const seenAfterTheNewerArms = (flag) => () => newerArmed && ending.effects?.[flag] === true;
+      const effects = { sessionEnded: seenAfterTheNewerArms('sessionEnded'), stopped: seenAfterTheNewerArms('stopped'), harnessProcess: async () => its };
+      const receiving = receiveWith(board, { harness: HARNESS_ROWS.claude, effects });
+      if (ending.throws === undefined) assert.equal((await receiving).ended, ending.ended, name);
+      else await assert.rejects(receiving, (error) => error === ending.throws, name);
+      assert.deepEqual(board.record(), newersRecord[0], name);
+    }
+  }
 });
 
-test('a receiver that a newer one retired leaves the member present, as the newer one keeps it', async () => {
-  const board = boardHolding([messageSaying('for the newer one')], { duringWait: ({ arm }) => arm(BoardId.fresh(systemClock)) });
-  assert.equal((await receiveWith(board, { harness: HARNESS_ROWS.claude })).ended, 'newer-receiver');
-  assert.deepEqual(withdrawals(board), []);
+test("a receiver retired by a newer one that is armed and has not yet recorded its arming leaves the member listening, and the newer one's arming then takes the record", async () => {
+  const newer = BoardId.fresh(systemClock);
+  let newerArmed = false;
+  for (const [name, effects] of Object.entries({ 'once it sees the newer one': {}, 'asked to stop': { stopped: () => newerArmed } })) {
+    newerArmed = false;
+    const retired = boardHolding([], { duringWait: ({ arm }) => { if (!newerArmed) arm(newer); newerArmed = true; } });
+    await receiveWith(retired, { harness: HARNESS_ROWS.claude, effects });
+    assert.equal(stateOf(retired.record(), { now: retired.now(), harnessLives: 'alive' }).state, 'listening', `${name}: ${JSON.stringify(retired.record())}`);
+    const at = retired.now();
+    const newers = await retired.port.recordBaseline(critic, { kind: 'waiter-armed', session, waiter: newer, at, until: at + 60_000, harness: { ...HARNESS, pid: HARNESS.pid + 1 } });
+    assert.equal(newers.waiter, newer.toString(), name);
+  }
 });
 
 test('a receiver that never armed, as its session had ended, withdraws nothing', async () => {

@@ -2,7 +2,7 @@ import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
 import { framedIds, RENEWAL_NOTE, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
-import { boardHolding, frameFor, INTERVAL, messageSaying, PRESENCE_MS, receiveWith, session } from './receiver/memory-board.mjs';
+import { boardHolding, frameFor, HARNESS, INTERVAL, messageSaying, PRESENCE_MS, receiveWith, session } from './receiver/memory-board.mjs';
 
 const renewed = (stream, status) => ({ handedOver: [], failed: [], ended: 'renewed', exit: { stream, status, text: RENEWAL_NOTE } });
 
@@ -22,6 +22,13 @@ test("a receiver at its row's longest wait commits a wake of no message and hand
     assert.deepEqual(await receiveWith(board, { harness: claudeWaitingAtMost(5000), timeout }), renewed('stderr', 2), String(timeout));
     assert.deepEqual([board.wakes, board.handedTo(session)], [[5000], []], String(timeout));
   }
+});
+
+test("a receiver counts its row's longest wait from its start, before it reads its harness process and arms, as the harness counts the hook's time from the hook's start", async () => {
+  const board = boardHolding([]);
+  const slowToReadItsHarness = { harnessProcess: async () => { await board.sleep(4000); return HARNESS; } };
+  assert.deepEqual(await receiveWith(board, { harness: claudeWaitingAtMost(5000), effects: slowToReadItsHarness }), renewed('stderr', 2));
+  assert.deepEqual(board.wakes, [5000]);
 });
 
 test("a timeout before the row's longest wait ends the receiver quietly, waking nothing, whatever its row", async () => {
@@ -78,14 +85,14 @@ test('a backlog larger than a wake holds reaches the session in as many wakes as
   assert.ok(apart.every((gap) => gap >= INTERVAL), JSON.stringify(board.wakes));
 });
 
-test('a receiver does not wake its session before the interval since its last wake has passed, whichever receiver made it, and keeps its heartbeat meanwhile', async () => {
+test('a receiver does not wake its session before the interval since its last wake has passed, whichever receiver made it, and keeps its waiter lease renewed meanwhile', async () => {
   const message = messageSaying('arrived just after a wake');
   const board = boardHolding([message], { wokenAt: 0 });
   const interval = 3 * PRESENCE_MS;
   const outcome = await receiveWith(board, { harness: HARNESS_ROWS.claude, interval });
   assert.deepEqual(outcome.handedOver, [message.id.toString()]);
   assert.deepEqual(board.wakes, [interval]);
-  const beats = board.calls.filter(([name]) => name === 'heartbeat').map(([, , , at]) => at);
+  const beats = board.calls.filter(([name, kind]) => name === 'recordBaseline' && ['waiter-armed', 'renewed'].includes(kind)).map(([, , at]) => at);
   assert.ok(beats.length >= 3 && beats.slice(1).every((at, index) => at - beats[index] < PRESENCE_MS), JSON.stringify(beats));
 });
 

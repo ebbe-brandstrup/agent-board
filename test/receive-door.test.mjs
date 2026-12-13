@@ -34,7 +34,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     facts: async () => ({ delivered: timeText(time) }),
     armReceiver: async (member, receiver) => { armed.push(receiver); },
     armedReceiver: async () => armed.at(-1),
-    heartbeat: async () => ({ until: timeText(time) }),
+    recordBaseline: async () => undefined,
     startRun: async (member, session) => {
       for (const key of [...recorded]) if (key.startsWith(`${session}/`)) recorded.delete(key);
     },
@@ -59,7 +59,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     board: async () => ({ port, wakeInterval, timing: timingOf(undefined, virtualClock()) }),
     port: async () => port,
     readStdin: async () => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...event }),
-    receiverEffects: () => ({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, sessionEnded: () => false, stopped: () => false }),
+    receiverEffects: () => ({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, sessionEnded: () => false, stopped: () => false, harnessProcess: async () => undefined }),
   };
   return { io, armed, wakes };
 }

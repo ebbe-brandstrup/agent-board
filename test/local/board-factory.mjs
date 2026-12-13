@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { openLocalBoard } from '../../src/local/adapter.mjs';
 import { boardFolder } from '../../src/local/board-folder.mjs';
+import { ownFoldersOf } from '../../src/local/board-folders.mjs';
+import { commitOwnedRecord, readOwnedRecord } from '../../src/local/owned-record.mjs';
 import { MemberId } from '../../src/member-id.mjs';
 import { writeInBoard } from '../../src/local/board-folders.mjs';
 import { loadSqlite } from '../../src/local/sqlite.mjs';
@@ -72,11 +74,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     runText: (args, input) => runBoard(args, env, input),
     as: () => ({ run }),
     portOf: async () => openLocalBoard(folder, systemTiming),
-    placeRecordText: async (member, text) => {
-      const file = boardFolder(folder).memberRecord(MemberId.parse(member));
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, text);
-    },
+    placeRecordText: (member, text) => placedRecordText(folder, member, text),
     grant: (table, name = 'contract') => writeGrants(folder, name, table),
     writeGrantsText: (name, text) => writeInBoard(folder, path.join(folder, 'grants', `${name}.json`), text, systemTiming.clock.now),
     removeGrantsTable: (name) => rm(path.join(folder, 'grants', `${name}.json`)),
@@ -195,4 +193,11 @@ export async function beganWith(output, started, expected, signal) {
   if (!text.includes('\n')) throw new Error(`the forwarder exited before it started: ${text}`);
   const [line] = text.split('\n');
   if (line !== JSON.stringify(expected)) throw new Error(`the forwarder began with ${line}, not ${JSON.stringify(expected)}`);
+}
+
+/** Commits `text` as the member's record on the version it is at, as one of the member's writers would. */
+async function placedRecordText(folder, member, text) {
+  const own = await ownFoldersOf(boardFolder(folder), MemberId.parse(member));
+  const { version } = await readOwnedRecord(own.memberRecord);
+  if (!(await commitOwnedRecord(own, own.memberRecord, version, text, systemTiming.clock.now))) throw new Error(`another write of ${member}'s record landed while its text was placed`);
 }

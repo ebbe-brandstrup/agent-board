@@ -17,6 +17,17 @@ export function a17AgyStop(newBoard) {
       const shownAt = events.findIndex(({ event, content }) => event === 'injected' && content.includes(text));
       return shownAt === -1 ? [] : events.slice(shownAt);
     };
+    /**
+     * The Stop that sent the agent back to start the session's second receiver: the last that sent it
+     * back before that receiver started. A Stop's event is written once its hook has finished, so
+     * where a Stop falls among the receivers' events does not say what it saw; which Stop sent the
+     * agent back does.
+     */
+    const stopThatStartedTheSecondReceiver = async (session) => {
+      const events = await session.events();
+      const secondStarted = events.map(({ event }, index) => (event === 'receiver-started' ? index : -1)).filter((index) => index >= 0)[1];
+      return events.slice(0, secondStarted).filter((each) => each.event === 'Stop' && each.stdout.includes('"decision":"continue"')).at(-1);
+    };
     const stopAfterTheModelShown = async (session, text) => (await eventually(signal(), async () => fromTheModelShown(await session.events(), text), (events) => events.some(({ event }) => event === 'Stop'), 'the session runs Stop after the model is shown the wake')).find(({ event }) => event === 'Stop');
 
     test('after a wake, with another background command running, the next message still wakes the session', async () => {
@@ -28,8 +39,8 @@ export function a17AgyStop(newBoard) {
       const next = await post('two');
       const woken = await session.event('receiver-ended', 1);
       assert.deepEqual([woken.status, woken.stdout.includes(`Message ${next.id} `)], [0, true]);
-      const afterWake = await stopAfterTheModelShown(session, `Message ${first.id} `);
-      assert.deepEqual([afterWake.fields.fullyIdle, JSON.parse(afterWake.stdout).decision], [false, 'continue']);
+      const sendingBack = await stopThatStartedTheSecondReceiver(session);
+      assert.equal(sendingBack?.fields.fullyIdle, false, JSON.stringify(sendingBack));
     });
 
     test('two sessions given one member keep one receiver between them, and neither takes it from the other', async () => {

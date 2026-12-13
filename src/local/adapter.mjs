@@ -16,7 +16,7 @@ import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
 import { isDecided, isSettled, isShownTo, messageShownTo, refuseUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
 import { isForwarderLive } from './forwarder-record.mjs';
 import { readGrants } from './grants-folder.mjs';
-import { handedIds, handedTo, lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
+import { handedIds, handedTo, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
 import { commitWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { readOutbox, writeIntoOutbox } from './outbox.mjs';
 import { answerFromRecord, pollRecord } from './record-reads.mjs';
@@ -48,7 +48,7 @@ const UNREAD_PAGE = 500;
  *
  * Every operation that makes, writes or removes anything in a member's folders, or opens its wake
  * record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`,
- * `armReceiver`, `startRun`, `commitWake`, `nextUnread`, `unreadCount` and `lastWake`, first asks the board's rule for them (`ownFoldersOf`)
+ * `armReceiver`, `startRun`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount` and `lastWake`, first asks the board's rule for them (`ownFoldersOf`)
  * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
  * does not allow.
  *
@@ -99,9 +99,12 @@ export function openLocalBoard(root, timing, { harnessLives = harnessLivesHere }
     posts: (reader, from) => posts(folder, reader, from, timing),
     nextUnread: (member, { session, timeout, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout, new Set(except.map(String)), timing),
     startRun: async (member, session) => {
-      await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, requireSessionId(session), read), timing);
+      await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session }, read), timing);
     },
-    commitWake: (member, { session, ids, at, follows }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session: requireSessionId(session), ids: ids.map((id) => BoardId.parse(String(id)).toString()), at, follows }, read), timing),
+    commitWake: (member, { session, ids, at, follows }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session, ids, at, follows }, read), timing),
+    releaseHandOver: async (member, { session, ids }) => {
+      await changeWakeRecord(folder, member, (record, read) => withHandOverReleased(record, { session, ids }, read), timing);
+    },
     show: (reader, id) => show(folder, reader, id, timing),
     armReceiver: (member, receiver) => armReceiver(folder, member, receiver, timing.clock.now),
     armedReceiver: (member) => armedReceiver(folder, member),

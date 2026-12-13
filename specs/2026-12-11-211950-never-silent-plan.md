@@ -145,11 +145,11 @@ adapters' wake records. Tests: `test/receiver.test.mjs`, `test/receiver-presence
   A released message is handed again, and the wake record keeps the moment of its first hand-over to the run, which a
   retry does not move: T7 reads it as `handedAt`.
 
-- [ ] **Write the failing cases:** `a receiver records its parent as the harness process`; `a receiver that sees its
+- [x] **Write the failing cases:** `a receiver records its parent as the harness process`; `a receiver that sees its
       parent go writes harness-ended`; `a codex hand-over that fails is handed again at the next look`; `a retried
       hand-over keeps the moment of its first`; `a receiver
       retired by a newer one writes nothing that ends the newer one's waiter`.
-- [ ] **Run**; see them fail. **Implement**; run the receiver unit tests and both boards' receiver suites green.
+- [x] **Run**; see them fail. **Implement**; run the receiver unit tests and both boards' receiver suites green.
       **Commit.**
 
 ### T4b: The member's record holds its armed receiver (P-STATE, A5)

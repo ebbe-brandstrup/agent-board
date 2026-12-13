@@ -4,10 +4,12 @@ import { BoardId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { wakeRoom, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
-import { HEARTBEATS_PER_LEASE } from '../src/receiver/receiver.mjs';
-import { boardHolding, critic, frameFor, laterSession, messageSaying, receiveWith, session } from './receiver/memory-board.mjs';
+import { RENEWALS_PER_LEASE } from '../src/receiver/waiter-record.mjs';
+import { boardHolding, critic, frameFor, HARNESS, laterSession, messageSaying, PRESENCE_MS, receiveWith, session } from './receiver/memory-board.mjs';
 import { SessionId } from '../src/session-id.mjs';
+import { stateOf } from '../src/member-state.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { timeText } from '../src/time-forms.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
@@ -50,7 +52,7 @@ test('a receiver that starts a new run of its session is handed again what its e
 test('a receiver starting a new run arms itself before it starts the run, and starts it before it waits for anything', async () => {
   const board = boardHolding([messageSaying('hi')]);
   await receiveWith(board, { harness: HARNESS_ROWS.claude, newRun: true });
-  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'startRun', 'lastWake', 'heartbeat', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts', 'heartbeat']);
+  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'recordBaseline', 'startRun', 'lastWake', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts', 'recordBaseline']);
 });
 
 test('a receiver asks whether a message is read as its member, its recipient', async () => {
@@ -94,10 +96,61 @@ test("a fault in the receiver's own code while it asks after a committed wake's 
   await assert.rejects(receiveWith(board, { harness: HARNESS_ROWS.claude }), TypeError);
 });
 
-test('a receiver arms itself, and keeps its heartbeat, before it waits for anything, writes nothing while it gathers a wake, and commits the wake before it makes it', async () => {
+test('a receiver arms itself, and records its arming, before it waits for anything, writes nothing while it gathers a wake, and commits the wake before it makes it', async () => {
   const board = boardHolding([messageSaying('hi')]);
   await receiveWith(board, { harness: HARNESS_ROWS.pi });
-  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'lastWake', 'heartbeat', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts', 'heartbeat']);
+  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'recordBaseline', 'lastWake', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts', 'recordBaseline']);
+});
+
+test("a receiver records its arming at once after it arms: itself as the member's waiter, the harness process it serves, and a lease of the board's presence lease", async () => {
+  const receiver = BoardId.fresh(systemClock);
+  const recorded = [];
+  const board = boardHolding([], { duringWait: () => { recorded.push(board.record()); } });
+  const armedAt = board.now();
+  await receiveWith(board, { harness: HARNESS_ROWS.codex, receiver, timeout: 1000, effects: { run: async () => ({ status: 0 }) } });
+  assert.deepEqual(board.calls.slice(0, 2), [['arm', critic.toString()], ['recordBaseline', 'waiter-armed', 0, PRESENCE_MS]]);
+  assert.deepEqual(recorded[0], { session: session.toString(), waiter: receiver.toString(), until: timeText(armedAt + PRESENCE_MS), waiterSince: timeText(armedAt), harness: HARNESS, turn: 'out', baselineChangedAt: timeText(armedAt) });
+});
+
+test('a receiver whose harness process cannot be read records its arming naming no harness process', async () => {
+  const recorded = [];
+  const board = boardHolding([], { duringWait: () => { recorded.push(board.record()); } });
+  await receiveWith(board, { harness: HARNESS_ROWS.codex, timeout: 1000, effects: { run: async () => ({ status: 0 }), harnessProcess: async () => undefined } });
+  assert.deepEqual([recorded[0].waiter !== undefined, 'harness' in recorded[0]], [true, false]);
+});
+
+test('a receiver whose session ends records its harness process ended, naming the process its arming recorded', async () => {
+  let ended = false;
+  const harnesses = [HARNESS, { ...HARNESS, pid: HARNESS.pid + 1 }];
+  const board = boardHolding([], { duringWait: () => { ended = true; } });
+  const outcome = await receiveWith(board, { harness: HARNESS_ROWS.claude, effects: { sessionEnded: () => ended, harnessProcess: async () => harnesses.shift() } });
+  assert.equal(outcome.ended, 'session-ended');
+  assert.deepEqual([board.record().harness, board.record().ended], [HARNESS, timeText(board.now())]);
+});
+
+test('a receiver whose harness process cannot be read records its harness ended when its session ends, so the member reads offline', async () => {
+  let ended = false;
+  const board = boardHolding([], { duringWait: () => { ended = true; } });
+  const outcome = await receiveWith(board, { harness: HARNESS_ROWS.claude, effects: { sessionEnded: () => ended, harnessProcess: async () => undefined } });
+  assert.equal(outcome.ended, 'session-ended');
+  assert.deepEqual([board.record().harness, board.record().ended], [undefined, timeText(board.now())]);
+  assert.equal(stateOf(board.record(), { now: board.now(), harnessLives: 'unknown' }).state, 'offline');
+});
+
+test('a receiver asked to stop in the same wait as its session ends records its harness process ended, as its session has ended whatever it saw first', async () => {
+  let ended = false;
+  const board = boardHolding([], { duringWait: () => { ended = true; } });
+  const outcome = await receiveWith(board, { harness: HARNESS_ROWS.claude, effects: { stopped: () => ended, sessionEnded: () => ended } });
+  assert.equal(outcome.ended, 'stopped');
+  assert.deepEqual([board.record().harness, board.record().ended], [HARNESS, timeText(board.now())]);
+});
+
+test('a receiver ended by a thrown error once its session has ended records its harness process ended, and throws its error', async () => {
+  const broken = new BoardRefusal('unreachable', 'the board went away');
+  const board = boardHolding([messageSaying('hi')], { commitFails: broken });
+  const endsAsTheWakeIsCommitted = { sessionEnded: () => board.calls.some(([operation]) => operation === 'commitWake') };
+  await assert.rejects(receiveWith(board, { harness: HARNESS_ROWS.claude, effects: endsAsTheWakeIsCommitted }), (error) => error === broken);
+  assert.deepEqual([board.record().harness, board.record().ended], [HARNESS, timeText(board.now())]);
 });
 
 test('a receiver whose session has ended before it arms does not arm, so it retires no one', async () => {
@@ -126,17 +179,21 @@ test('a command row hands the unread messages over in one wake, committed for it
   assert.deepEqual(recordedWhenRun, [[first.id.toString(), second.id.toString()]]);
 });
 
-test('a wake whose command does not exit 0 is reported failed for each message it held, is not tried on that session again, and the receiver goes on to what comes next', async () => {
-  const [stuck, next] = [messageSaying('one'), messageSaying('two')];
-  const messages = [stuck];
+test('a codex hand-over that fails is reported failed for each message it held, and is handed again at the next look, with what came meanwhile', async () => {
+  const [failedOnce, next] = [messageSaying('one'), messageSaying('two')];
+  const messages = [failedOnce];
   const board = boardHolding(messages);
+  const ran = [];
   const run = async (argv) => {
-    if (argv.at(-1) !== wakeText([frameFor(stuck)], 0)) return { status: 0 };
+    ran.push(argv.at(-1));
+    if (ran.length > 1) return { status: 0 };
     messages.push(next);
-    return { status: 'E2BIG' };
+    return { status: 1 };
   };
   const outcome = await receiveWith(board, { harness: HARNESS_ROWS.codex, timeout: 5000, effects: { run } });
-  assert.deepEqual(outcome, { handedOver: [next.id.toString()], failed: [{ id: stuck.id.toString(), status: 'E2BIG' }], ended: 'timeout' });
+  assert.deepEqual(outcome, { handedOver: [failedOnce.id.toString(), next.id.toString()], failed: [{ id: failedOnce.id.toString(), status: 1 }], ended: 'timeout' });
+  assert.deepEqual(ran, [wakeText([frameFor(failedOnce)], 0), wakeText([frameFor(failedOnce), frameFor(next)], 0)]);
+  assert.deepEqual(board.handedTo(session), [failedOnce.id.toString(), next.id.toString()]);
 });
 
 test("a message larger than its row carries is handed over bounded, within the row's limit", async () => {
@@ -177,17 +234,17 @@ test('a receiver whose session has ended, or that is asked to stop, while it wai
   }
 });
 
-test("a receiver with nothing unread keeps its heartbeat while it waits, for the board's presence lease and renewed a third of it apart, until its timeout", async () => {
+test("a receiver with nothing unread renews its waiter lease while it waits, for the board's presence lease and a third of it apart from its arming, until its timeout", async () => {
   const board = boardHolding([]);
   const presence = 9000;
   const outcome = await receiveWith(board, { harness: HARNESS_ROWS.codex, presence, timeout: 3 * presence, effects: { run: async () => ({ status: 0 }) } });
   assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'timeout' });
-  const [withdrawal, ...kept] = board.calls.filter(([name]) => name === 'heartbeat').map(([, , ttl, at]) => ({ ttl, at })).reverse();
-  assert.equal(withdrawal.ttl, 0);
-  const beats = kept.reverse();
-  assert.ok(beats.every(({ ttl }) => ttl === presence), JSON.stringify(beats));
-  const gaps = beats.slice(1).map(({ at }, index) => at - beats[index].at);
-  assert.ok(beats.length >= 3 * HEARTBEATS_PER_LEASE && gaps.every((gap) => gap === presence / HEARTBEATS_PER_LEASE), JSON.stringify(beats));
+  const written = board.calls.filter(([name]) => name === 'recordBaseline').map(([, kind, at, lease]) => ({ kind, at, lease }));
+  assert.deepEqual([written[0].kind, written.at(-1).kind], ['waiter-armed', 'waiter-ended']);
+  const leases = written.slice(0, -1);
+  assert.ok(leases.slice(1).every(({ kind }) => kind === 'renewed') && leases.every(({ lease }) => lease === presence), JSON.stringify(written));
+  const gaps = leases.slice(1).map(({ at }, index) => at - leases[index].at);
+  assert.ok(leases.length >= 3 * RENEWALS_PER_LEASE && gaps.every((gap) => gap === presence / RENEWALS_PER_LEASE), JSON.stringify(written));
 });
 
 test('a receiver with nothing unread waits out its whole timeout, and no longer, before it ends', async () => {

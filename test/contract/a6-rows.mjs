@@ -69,15 +69,20 @@ export function a6Rows(newBoard) {
       assert.equal((await sessions().codexCalls()).length, 2);
     });
 
-    test('codex: a queue that fails is reported and not tried on that thread again, the messages after it still go, and the message stays unread for the next session', async () => {
-      const failing = sessions().receiver(critic, 'codex', ['--session', 's', '--timeout', '3000'], { STAND_IN_CODEX_STATUS: '1' });
-      const [stuck, after] = [await post('fails'), await post('fails too')];
-      await eventually(signal(), sessions().codexCalls, (calls) => calls.length === 2);
+    test('codex: a queue that fails is reported and the message is handed again at the next look, so a queue that then succeeds takes it, and it stays unread for the next session', async () => {
+      const failing = sessions().receiver(critic, 'codex', ['--session', 's'], { STAND_IN_CODEX_STATUS: '1' });
+      const stuck = await post('fails');
+      const calls = await eventually(signal(), sessions().codexCalls, (list) => list.length >= 2);
+      await failing.kill('SIGTERM');
       const { status, value } = await failing.ended;
-      assert.deepEqual([status, value], [0, { read: [], queued: [], refused: [], handedOver: [], failed: [{ id: stuck.id, status: 1 }, { id: after.id, status: 1 }], ended: 'timeout' }]);
-      const again = sessions().receiver(critic, 'codex', ['--session', 's', '--timeout', '1000']);
-      assert.deepEqual((await again.ended).value.handedOver, []);
-      assert.equal((await sessions().codexCalls()).length, 2);
+      assert.ok(calls.every(({ argv }) => argv.at(-1) === frameOf(stuck, 'fails')), JSON.stringify(calls.map(({ argv }) => argv.at(-1))));
+      assert.deepEqual([status, value.handedOver, value.ended], [0, [], 'stopped']);
+      assert.ok(value.failed.length >= 2 && value.failed.every((failed) => failed.id === stuck.id && failed.status === 1), JSON.stringify(value.failed));
+      const failedCalls = (await sessions().codexCalls()).length;
+      const again = sessions().receiver(critic, 'codex', ['--session', 's']);
+      await eventually(signal(), sessions().codexCalls, (list) => list.length > failedCalls);
+      await again.kill('SIGTERM');
+      assert.deepEqual((await again.ended).value.handedOver, [stuck.id]);
       assert.equal((await sessions().nextHandedOver(critic))[0], stuck.id);
     });
 

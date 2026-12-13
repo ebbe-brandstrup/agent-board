@@ -15,7 +15,7 @@ import { requestsOf } from './request-slots.mjs';
 import { postFilters, readableFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { unreadOf } from './unread.mjs';
-import { lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
+import { lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
 import { wakeRecordsOf } from './wake-records.mjs';
 import { natsMemberRecords } from './member-records.mjs';
 import { memberRecordOperations } from '../member-records.mjs';
@@ -91,6 +91,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     nextUnread: as((client, member, options) => nextUnread(client, member, options, timing.clock)),
     startRun: as(startRun),
     commitWake: as(commitWake),
+    releaseHandOver: as(releaseHandOver),
     armReceiver: as(armReceiver),
     armedReceiver: as(armedReceiver),
     unreadCount: as(unreadCount),
@@ -280,8 +281,12 @@ async function unreadCount(client, member, session) {
 
 async function commitWake(client, member, { session, ids, at, follows }) {
   requireCaller(client, member);
-  const wake = { session: requireSessionId(session), ids: ids.map((id) => BoardId.parse(String(id)).toString()), at, follows };
-  return client.wakes.change((record, read) => withWake(record, wake, read));
+  return client.wakes.change((record, read) => withWake(record, { session, ids, at, follows }, read));
+}
+
+async function releaseHandOver(client, member, { session, ids }) {
+  requireCaller(client, member);
+  await client.wakes.change((record, read) => withHandOverReleased(record, { session, ids }, read));
 }
 
 async function lastWake(client, member) {
@@ -291,8 +296,7 @@ async function lastWake(client, member) {
 
 async function startRun(client, member, session) {
   requireCaller(client, member);
-  const started = requireSessionId(session);
-  await client.wakes.change((record, read) => withRunStarted(record, started, read));
+  await client.wakes.change((record, read) => withRunStarted(record, { session }, read));
 }
 
 async function records(client, reader, { after } = {}) {

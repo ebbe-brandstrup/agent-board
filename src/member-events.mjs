@@ -62,43 +62,62 @@ const TAKES = {
 };
 
 /**
- * Which records of its own session an event applies to: any, the one whose waiter is the one the
- * event names (where it names one), or the one whose harness process is the one the event names, or
- * that names none where the event names none. An event of the session applies to no other record,
- * as one of another session that does not take it.
+ * Which records of its own session an event applies to: any; the one whose waiter is the one the
+ * event names; or the one whose harness process is the one the event names,
+ * and, where the event names none, the one that names none either and whose waiter is the one the
+ * event names, since a harness-less record of the session armed by another waiter is another run's.
+ * An event of the session applies to no other record, as one of another session that does not take
+ * it.
  */
 const APPLIES_TO = {
   any: () => true,
-  itsWaiter: (record, { waiter }) => waiter === undefined || record.waiter === waiter,
-  itsHarness: (record, { harness }) => (record.harness === undefined && harness === undefined) || isSameProcess(record.harness, harness),
+  itsWaiter: (record, { waiter }) => record.waiter === waiter,
+  itsHarness: (record, { harness, waiter }) => (harness === undefined ? record.harness === undefined && record.waiter === waiter : isSameProcess(record.harness, harness)),
+};
+
+/** What a record the event starts, where there is none, holds besides its session: the event's waiter, or no waiter. */
+const STARTS = {
+  withItsWaiter: ({ waiter }) => ({ waiter }),
+  withNoWaiter: () => ({}),
+};
+
+/** What an event must name beyond its times and session, where its kind needs more, and why. */
+const NEEDS = {
+  nothing: { holds: () => true },
+  itsHarnessOrWaiter: { holds: ({ harness, waiter }) => harness !== undefined || waiter !== undefined, what: 'a harness end names the harness process that ended or, where it cannot name one, the waiter that saw it end' },
 };
 
 /**
  * Whether an event is let in at all, before its kind's rules about which record it is about: in the
- * order of its time, so one earlier than its layer's last change is left out; or, for an arming, by
- * being the arming of the receiver the board holds armed for the member, whatever its time.
+ * order of its time, so one earlier than its layer's last change is left out; for an arming, by
+ * being the arming of the receiver the board holds armed for the member, whatever its time; and for
+ * a waiter's renewal or end, by both. The board's armed receiver can be newer than the record's
+ * waiter, between a newer receiver's arming on the board and the recording of it, so a retired
+ * receiver's renewal or end is left out in that window too.
  */
 const ADMITS = {
   inTimeOrder: (record, { at }, { changedAt }) => record?.[changedAt] === undefined || at >= msOfTime(record[changedAt]),
   fromTheArmedReceiver: (record, { waiter, armedReceiver }) => armedReceiver !== undefined && waiter === armedReceiver,
+  fromTheArmedReceiverInTimeOrder: (record, given, events) => ADMITS.fromTheArmedReceiver(record, given) && ADMITS.inTimeOrder(record, given, events),
 };
 
 /**
  * Each event kind as data: the times it needs, the other values it reads from the event (no layer
- * kind reads a waiter or a harness), whether it is let in (`ADMITS`), when it takes a record of
- * another session (`TAKES`), which records of its session it applies to (`APPLIES_TO`), its change
- * to a record it applies to, and, for a kind that names no session, the session it is about. Each
- * table names the field its layer's last change is kept in.
+ * kind reads a waiter or a harness) and which of them it must name (`NEEDS`), whether it is let in
+ * (`ADMITS`), when it takes a record of another session (`TAKES`), which records of its session it
+ * applies to (`APPLIES_TO`), what a record it starts holds (`STARTS`), its change to a record it
+ * applies to, and, for a kind that names no session, the session it is about. Each table names the
+ * field its layer's last change is kept in.
  */
 const BASELINE = {
   name: "a member's record's baseline",
   changedAt: 'baselineChangedAt',
   kinds: {
-    'waiter-armed': { times: AT_UNTIL, reads: ['waiter', 'harness', 'armedReceiver'], admits: ADMITS.fromTheArmedReceiver, takesTheRecord: TAKES.always, appliesTo: APPLIES_TO.any, change: withWaiterArmed },
-    renewed: { times: AT_UNTIL, reads: ['waiter'], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, change: withLeaseRenewed },
-    'waiter-ended': { times: AT, reads: ['waiter'], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, change: withWaiterEnded },
-    'harness-ended': { times: AT, reads: ['harness'], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsHarness, change: withHarnessEnded },
-    heartbeat: { times: AT_UNTIL, reads: ['harnessLives'], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.unlessPresent, appliesTo: APPLIES_TO.any, change: withLeaseRenewed, session: HEARTBEAT_SESSION },
+    'waiter-armed': { times: AT_UNTIL, reads: ['waiter', 'harness', 'armedReceiver'], needs: NEEDS.nothing, admits: ADMITS.fromTheArmedReceiver, takesTheRecord: TAKES.always, appliesTo: APPLIES_TO.any, starts: STARTS.withItsWaiter, change: withWaiterArmed },
+    renewed: { times: AT_UNTIL, reads: ['waiter', 'armedReceiver'], needs: NEEDS.nothing, admits: ADMITS.fromTheArmedReceiverInTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, starts: STARTS.withItsWaiter, change: withLeaseRenewed },
+    'waiter-ended': { times: AT, reads: ['waiter', 'armedReceiver'], needs: NEEDS.nothing, admits: ADMITS.fromTheArmedReceiverInTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, starts: STARTS.withItsWaiter, change: withWaiterEnded },
+    'harness-ended': { times: AT, reads: ['harness', 'waiter'], needs: NEEDS.itsHarnessOrWaiter, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsHarness, starts: STARTS.withNoWaiter, change: withHarnessEnded },
+    heartbeat: { times: AT_UNTIL, reads: ['harnessLives'], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.unlessPresent, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withLeaseRenewed, session: HEARTBEAT_SESSION },
   },
 };
 
@@ -106,9 +125,9 @@ const LAYER = {
   name: "a member's record's layer",
   changedAt: 'layerChangedAt',
   kinds: {
-    'turn-started': { times: AT_TURN_LEASE, reads: [], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, change: withTurnStarted },
-    'in-turn': { times: AT_TURN_LEASE, reads: [], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, change: withTurnRenewed },
-    'turn-ended': { times: AT, reads: [], admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, change: withTurnEnded },
+    'turn-started': { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnStarted },
+    'in-turn': { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnRenewed },
+    'turn-ended': { times: AT, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnEnded },
   },
 };
 
@@ -116,23 +135,28 @@ const LAYER = {
  * The record once a baseline event is applied: `waiter-armed` (a receiver armed, with its lease's
  * end `until` and the harness process it serves), `renewed` (the waiter's lease moved to `until`),
  * `waiter-ended` (the waiter ended while attached, so its lease ends at `at` or at its lapse, the
- * earlier), `harness-ended` (the harness process `harness` ended at `at`) or `heartbeat` (a member
- * with no harness renewed its lease to `until`, as `board heartbeat` does). An event other than an
- * arming that is earlier than the baseline's last change leaves the record as it is, and an arming
- * whose waiter is not `armedReceiver` leaves it as it is; one that changes the record makes `at` the
- * baseline's last change.
+ * earlier), `harness-ended` (the harness process `harness`, or where it names none, the harness the
+ * `waiter` served, ended at `at`) or `heartbeat` (a member with no harness renewed its lease to
+ * `until`, as `board heartbeat` does). An event other than an arming that is earlier than the
+ * baseline's last change leaves the record as it is; an arming, a renewal or a waiter's end whose
+ * waiter is not `armedReceiver`, the receiver the board holds armed when the event is written,
+ * leaves it as it is; one that changes the record makes `at` the baseline's last change.
  *
  * An event of a session other than the record's leaves the record as it is, except `waiter-armed`,
  * which takes the record for its session and keeps nothing of the old one. A waiter armed again for
  * the record's own session keeps the turn, and keeps `ended` only where the harness is the same
- * process. A `renewed` or `waiter-ended` that names a `waiter` other than the record's, as from a
- * receiver a newer one retired, also leaves the record as it is; one that names no waiter applies.
- * A `harness-ended` applies only to a record whose harness process is the one it names, or, where it
- * names none, as a receiver that cannot read its harness's start time writes it, to a record that
- * names none; so one that arrives after the session was armed for another process leaves the record
- * as it is. With no record, the event starts one for its session, out of a turn, whose waiter is the
- * one the event names, and a `harness-ended` one holding the harness it names; an arming that is
- * not let in starts none, and the answer is then undefined.
+ * process. A `renewed` or `waiter-ended` from a receiver a newer one retired leaves the record as it
+ * is, whether the newer one has recorded its arming yet or not: before, the board's armed receiver
+ * is not its waiter; after, the record's waiter is not either.
+ * A `harness-ended` that names a harness process applies only to a record whose harness process is
+ * that one, whichever waiter it names, so one that arrives after the session was armed for another
+ * process leaves the record as it is. One that names none, as a receiver that cannot read its
+ * harness's start time writes it, applies only to a record that names none either and whose waiter
+ * is the one it names, so one from a receiver a newer one retired leaves the newer one's record as
+ * it is. With no record, the event starts one for its session, out of a turn, whose waiter is the
+ * one the event names, and a `harness-ended` one holding the harness it names and no waiter; an
+ * arming, a renewal or a waiter's end that is not let in starts none, and the answer is then
+ * undefined.
  *
  * A `heartbeat` names no session: it is about `HEARTBEAT_SESSION`, which no harness session is. On a
  * record of that session it renews the lease as `renewed` does. It takes a record of any other
@@ -145,16 +169,18 @@ const LAYER = {
  *   until?: number, harness?: HarnessProcess, harnessLives?: string,
  *   armedReceiver?: import('./ids.mjs').BoardId }} event times in milliseconds since the epoch;
  *   `until` is needed by `waiter-armed`, `renewed` and `heartbeat`; `waiter` is the waiter the event
- *   speaks for; `armedReceiver` is read by `waiter-armed` alone, the receiver the board holds armed
- *   for the member, absent where it holds none; `session` is needed by every kind but `heartbeat`;
+ *   speaks for, needed by a `harness-ended` that names no `harness`; `armedReceiver`, the receiver
+ *   the board holds armed for the member, absent where it holds none, is read by `waiter-armed`,
+ *   `renewed` and `waiter-ended` (`readsTheArmedReceiver`); `session` is needed by every kind but `heartbeat`;
  *   `harnessLives` (`alive`, `gone` or `unknown`, for the record's harness process) by `heartbeat`
  *   alone
- * @returns {MemberRecord | undefined} undefined only for an arming not let in, with no record
+ * @returns {MemberRecord | undefined} undefined only for an arming, a renewal or a waiter's end not
+ *   let in, with no record
  * @throws {BoardRefusal} `bad-record` for a kind not named here, a session that is not a
  *   `SessionId` (`HEARTBEAT_SESSION` is not one), a waiter or an armed receiver that is not a
  *   `BoardId`, a time the kind needs that is not a whole number above 0, a harness that is not a
- *   host, a process id above 0 and a start time, or a harness check that is not one of its three
- *   answers
+ *   host, a process id above 0 and a start time, a harness check that is not one of its three
+ *   answers, or a `harness-ended` that names neither a harness nor a waiter
  */
 export function applyBaseline(record, event) {
   return applied(record, event, BASELINE);
@@ -195,7 +221,7 @@ function applied(record, event, events) {
   const kind = kindOf(events, event.kind);
   const given = givenOf(event, kind);
   if (!kind.admits(record, given, events) || (record !== undefined && leavesTheRecord(record, given, kind))) return record;
-  const base = record?.session === given.session ? record : { session: given.session, waiter: given.waiter, turn: 'out' };
+  const base = record?.session === given.session ? record : { session: given.session, ...kind.starts(given), turn: 'out' };
   return recordOf({ ...kind.change(base, given), [events.changedAt]: timeText(given.at) });
 }
 
@@ -209,12 +235,13 @@ function kindOf({ name, kinds }, kind) {
 /**
  * The values the event's kind reads: its session and, where the kind reads them, its waiter and the
  * armed receiver, checked and as text; its harness process, where the kind reads one and the event
- * names one, checked; and the times the kind needs, checked.
+ * names one, checked; and the times the kind needs, checked. An event lacking what its kind needs
+ * (`NEEDS`) is refused.
  */
-function givenOf(event, { times, reads, session }) {
+function givenOf(event, { times, reads, needs, session }) {
   const timesGiven = Object.fromEntries(Object.keys(times).map((name) => [name, event[name]]));
   const idRead = (name) => (reads.includes(name) && event[name] !== undefined ? requireBoardId(event[name]).toString() : undefined);
-  return {
+  const given = {
     session: session ?? requireSessionId(event.session).toString(),
     waiter: idRead('waiter'),
     armedReceiver: idRead('armedReceiver'),
@@ -222,6 +249,8 @@ function givenOf(event, { times, reads, session }) {
     harnessLives: reads.includes('harnessLives') ? checkedHarnessLives(event.harnessLives) : undefined,
     ...shaped(timesGiven, times, EVENT_REFUSAL),
   };
+  if (!needs.holds(given)) throw new BoardRefusal('bad-record', `${EVENT_REFUSAL.what}: ${needs.what}`);
+  return given;
 }
 
 function checkedHarnessLives(harnessLives) {

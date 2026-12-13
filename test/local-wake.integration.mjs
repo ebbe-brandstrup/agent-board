@@ -22,7 +22,7 @@ describe('a receiver whose wake the local board cannot commit', () => {
     const own = await ownFoldersOf(boardFolder(board().folder), MemberId.parse(critic));
     const wakeRecord = own.wakes;
     await makeOwnFolder(own, wakeRecord);
-    const { status, value } = await sessions().receiver(critic, 'codex', ['--session', 'thread', '--timeout', '2000']).ended;
+    const { status, value } = await sessions().receiver(critic, 'codex', ['--session', 'thread']).ended;
     assert.deepEqual([status, value.refused], [1, 'board-failed']);
     assert.deepEqual(await sessions().codexCalls(), []);
     await rmdir(wakeRecord);

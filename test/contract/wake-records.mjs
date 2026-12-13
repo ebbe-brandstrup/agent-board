@@ -134,6 +134,16 @@ export function wakeRecordContract(newBoard, openPort) {
       assert.equal(await port.lastWake(critic), first);
     });
 
+    test("a hand-over released from a run is given to it again, and the member's last wake, the run's other hand-overs and other sessions' runs stay", async () => {
+      const port = await portAs();
+      const [one, two] = [await post('one'), await post('two')];
+      await commit(port, [one.id], otherSession);
+      await commit(port, [one.id, two.id], session, second);
+      await port.releaseHandOver(critic, { session, ids: [one.id] });
+      assert.deepEqual([await nextId(port), await nextId(port, { except: [one.id] }), await nextId(port, { session: otherSession })], [one.id, undefined, two.id]);
+      assert.equal(await port.lastWake(critic), second);
+    });
+
     test("a run's hand-over of a message goes once the board holds its read, so the record keeps only what is handed and unread", async (t) => {
       const port = await portAs();
       const one = await post('one');

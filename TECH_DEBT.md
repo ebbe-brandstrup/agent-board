@@ -94,8 +94,11 @@ session's receiver has been retired for longer than any run lasts.
 The local wake record is a SQLite file, and its commit is one statement holding the file's write lock. A process of
 the member stopped, as by a debugger or a terminal's suspend, in the middle of that statement holds every other commit
 of the member until it resumes; they wait for it without a time limit, which a harness shows as a hook that does not
-return. Reads never wait, and a process stopped anywhere else holds nothing. Revisit if a member is seen stopped this way, or if a file
-system offers a compare-and-swap that needs no lock.
+return. Reads never wait, and a process stopped anywhere else holds nothing. The member's record is kept by a
+commit that holds nothing at any point (`src/local/owned-record.mjs`), whose read and commit on a version are the shape
+the wake record's are, and the wake record can move to it. What the move needs beyond the store is reading a board's
+existing wake record file once, on upgrade, since a released board keeps its live hand-overs and its last wake there.
+Revisit if a member is seen stopped this way, or with the next change to the local wake record.
 
 ## A receiver arms only once the reads its event asked for are answered
 

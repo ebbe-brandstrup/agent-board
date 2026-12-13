@@ -29,7 +29,7 @@ import { BoardId } from '../src/ids.mjs';
 import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
 import { SUBJECTS, VIEWS } from '../src/nats/subjects.mjs';
 import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
-import { runBoard, startSupervised, valueOf } from './run-board.mjs';
+import { isRunning, runBoard, startSupervised, valueOf } from './run-board.mjs';
 import { latencyProxy } from './nats/latency-proxy.mjs';
 import { RECORDER, RECORDER_GRANTS, recordWatching, viewTables } from './contract/recorder.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -42,15 +42,6 @@ import { timeText } from '../src/time-forms.mjs';
 const AT_MS = 1_700_000_000_000;
 
 for (const contractCase of [a1Sender, a2Reads, a3Offline, a7Presence, a9Ids, a13Delivered, tooLarge, showMessage, forwarders, grantsFaults, a10Recorder, a11Thread, a22State]) contractCase(newNatsBoard);
-
-const isRunning = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 describe('the NATS board', () => {
   let board;
@@ -297,7 +288,7 @@ describe('the NATS board', () => {
     await jsm.streams.update(STREAM, { ...config, max_msgs: state.messages });
     const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'kept']);
     assert.deepEqual([posted.status, posted.value.queued], [0, 'no-forwarder'], JSON.stringify(posted.value));
-    await eventually(t.signal, async () => isRunning(forwarder), (running) => !running);
+    await eventually(t.signal, () => isRunning(forwarder), (running) => !running);
     const last = (await board.forwarderLines()).at(-1);
     assert.deepEqual([last.refused, /maximum messages/.test(last.why)], ['board-failed', true], JSON.stringify(last));
     const request = await jsm.streams.getMessage(REQUESTS, { next_by_subj: SUBJECTS.requestsOf(builder), seq: 1 }).catch(() => null);
@@ -315,7 +306,7 @@ describe('the NATS board', () => {
     const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'after the restart']);
     assert.equal(typeof posted.value.id, 'string', JSON.stringify(posted.value));
     await eventually(t.signal, () => board.run(['facts', posted.value.id, '--as', MEMBERS.critic]), (shown) => shown.value.delivered !== undefined);
-    assert.ok(isRunning(forwarder), 'the same forwarder still runs');
+    assert.ok(await isRunning(forwarder), 'the same forwarder still runs');
   });
 
   test('a watching recorder goes on recording once its server is back', async (t) => {

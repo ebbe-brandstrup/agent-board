@@ -53,12 +53,17 @@ describe("the NATS board's wake record and looks, beyond what every board does",
   };
   const post = async (text) => (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value;
 
-  test("a member may not commit another member's wake, nor read its wake record", async (t) => {
+  test("a member may not commit another member's wake, release its hand-overs, nor read its wake record", async (t) => {
     const port = await portOf(t, MEMBERS.builder);
+    const criticsPort = await portOf(t, MEMBERS.critic);
+    const handed = await post('handed to the critic');
+    assert.equal(await criticsPort.commitWake(critic, { session, ids: [handed.id], at: AT_MS }), true);
     const refused = (error) => error instanceof BoardRefusal && error.code === 'not-granted';
-    await assert.rejects(port.commitWake(critic, { session, ids: [], at: AT_MS }), refused);
+    await assert.rejects(port.commitWake(critic, { session, ids: [], at: AT_MS + 1, follows: AT_MS }), refused);
+    await assert.rejects(port.releaseHandOver(critic, { session, ids: [handed.id] }), refused);
     await assert.rejects(port.lastWake(critic), refused);
-    assert.equal(await (await portOf(t, MEMBERS.critic)).lastWake(critic), undefined);
+    assert.equal(await criticsPort.lastWake(critic), AT_MS);
+    assert.equal(await criticsPort.nextUnread(critic, { session, timeout: 0 }), undefined, 'the hand-over stays');
   });
 
   test('a look that finds a message to hand over has removed every read message it passed over', async (t) => {

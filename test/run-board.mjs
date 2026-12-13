@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { commandPath } from './commands.mjs';
 import { NO_CASE, settles } from './watchdog.mjs';
+import { processIdentity } from '../src/harness-process.mjs';
 
 /**
  * Runs `board` with `args` in `env`, with `stdin` on its standard input.
@@ -25,19 +26,23 @@ export async function runCommand(name, args, env, { stdin } = {}) {
 /**
  * Runs `command` with `args` in `env`, with `stdin` on its standard input, to its end, under the
  * supervisor as `startSupervised` starts a command, so a run the test's file leaves behind, killed
- * mid-case, ends with it.
+ * mid-case, ends with it. A command that ends without reading all of `stdin` is answered as any
+ * other: what it did not read is not a failure of the run.
  *
  * @returns {Promise<{ status: number | null, signal: string | null, stdout: string, stderr: string }>}
- * @throws {Error} where it has not ended within the watchdog; it is then killed
+ * @throws {Error} where it has not ended within the watchdog, it is then killed; or where writing its
+ *   standard input failed other than by the command not reading it
  */
 export async function runProcess(command, args, { env, stdin }) {
   const started = await startSupervised(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const { supervisor } = started;
   const [stdout, stderr] = [collect(supervisor.stdout), collect(supervisor.stderr)];
   const closed = once(supervisor, 'close');
+  const writing = inputWritten(supervisor.stdin);
   supervisor.stdin.end(stdin ?? '');
   try {
     const [status, signal] = await settles(NO_CASE, closed, `${command} ${args.join(' ')} ends`);
+    writing.check();
     return { status, signal, stdout: await stdout, stderr: await stderr };
   } finally {
     started.kill('SIGKILL');
@@ -98,8 +103,31 @@ export async function startSupervised(command, args, { env, stdio }) {
 
 const SUPERVISOR = fileURLToPath(new URL('./supervisor.mjs', import.meta.url));
 
-/** Sends `signal` to process `pid`, where it still runs, as `ChildProcess#kill` does. @returns {boolean} whether it was sent */
-function signalled(pid, signal) {
+/**
+ * Sends `signal` to the process a case recorded starting, where its id is still held by that
+ * process: one whose start, as `processIdentity` reads it, is the start recorded. An id the system
+ * has given to another process since is left alone, and so is a record without its start.
+ *
+ * The check and the signal are two system calls, and no platform offers one that does both. A
+ * process that exits between them, with its id given at once to another, would receive the signal.
+ *
+ * @param {{ pid: number, startedAt?: string }} started the process's id and its start, as recorded when it started
+ * @param {NodeJS.Signals} signal
+ * @returns {Promise<boolean>} whether it was sent
+ */
+export async function signalledIfStill({ pid, startedAt }, signal) {
+  if (startedAt === undefined || (await processIdentity(pid))?.startedAt !== startedAt) return false;
+  return signalled(pid, signal);
+}
+
+/**
+ * Sends `signal` to process `pid`, where it still runs, as `ChildProcess#kill` does. A process that
+ * has already exited is gone, not an error, so a caller never checks before it signals.
+ *
+ * @param {number} pid @param {NodeJS.Signals | 0} signal
+ * @returns {boolean} whether it was sent; signal 0 sends nothing and answers whether the process runs
+ */
+export function signalled(pid, signal) {
   try {
     return process.kill(pid, signal);
   } catch (error) {
@@ -107,6 +135,24 @@ function signalled(pid, signal) {
     throw error;
   }
 }
+
+/** The state the system reports for process `pid`, as `ps -o stat=` prints it, or `''` where it holds no such process. */
+async function stateOf(pid) {
+  return (await runProcess('ps', ['-o', 'stat=', '-p', String(pid)], { env: process.env })).stdout.trim();
+}
+
+/**
+ * @param {number} pid
+ * @returns {Promise<boolean>} whether the process runs: the system holds it and it has not exited, so
+ *   a zombie, one that has exited and is not yet reaped, does not run
+ */
+export const isRunning = async (pid) => {
+  const state = await stateOf(pid);
+  return state !== '' && !state.startsWith('Z');
+};
+
+/** @param {number} pid @returns {Promise<boolean>} whether the process is stopped, as the system reports its state */
+export const isStopped = async (pid) => (await stateOf(pid)).startsWith('T');
 
 /**
  * Asks a supervised command to stop: SIGCONT, so a paused one hears it, then SIGTERM. Resolves once
@@ -139,4 +185,17 @@ async function stopped({ kill, ended, exited }, what) {
 export async function stopAll(stoppable) {
   const failed = (await Promise.allSettled(stoppable.map((one) => one.stop()))).find(({ status }) => status === 'rejected');
   if (failed !== undefined) throw failed.reason;
+}
+
+/** Watches the writing of a run's standard input: `check()` throws where it failed other than by the reader having gone (`EPIPE`). */
+function inputWritten(stdin) {
+  let failed;
+  stdin.on('error', (error) => {
+    if (error.code !== 'EPIPE') failed = error;
+  });
+  return {
+    check: () => {
+      if (failed !== undefined) throw failed;
+    },
+  };
 }

@@ -26,7 +26,6 @@ export class OwnFolders {
     this.outbox = folder.outbox(member);
     this.state = folder.state(member);
     this.memberRecord = folder.memberRecord(member);
-    this.writerLock = folder.writerLock(member);
     this.receiver = folder.receiver(member);
     this.wakes = folder.wakes(member);
     Object.freeze(this);

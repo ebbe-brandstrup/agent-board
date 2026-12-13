@@ -28,6 +28,7 @@ function recordingPort({ taken } = {}) {
     nextUnread: async () => undefined,
     startRun: async () => {},
     commitWake: async () => true,
+    releaseHandOver: async () => {},
     show: async () => ({}),
     armReceiver: async () => {},
     armedReceiver: async () => undefined,

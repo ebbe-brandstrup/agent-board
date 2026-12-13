@@ -62,6 +62,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   exactly one is answered `true`. A wake of no ids, as a renewal, is under the same rule. Only the
  *   member commits its wakes; what a run was handed goes once the board holds the message's read or
  *   a new run of the session starts.
+ * - `releaseHandOver(member, { session, ids })` resolves once the messages `ids` are no longer handed
+ *   to the current run of `session`, as where handing them over failed, so `nextUnread` gives them to
+ *   the run again; the member's last wake, the run's other hand-overs and other sessions' runs stay.
+ *   Only the member releases its hand-overs.
  * - `markRead(id, reader)` resolves to `{ recorded: true }` once the board holds a read of the
  *   message, or to `{ recorded: false, queued }` once the board has the reader's request for it and
  *   will record it later, `queued` saying why it waits (`no-forwarder`, or `unreachable` where
@@ -73,9 +77,12 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   `commitWake` committed it, or undefined where none was. Like `armedReceiver`, it answers every
  *   reader after a commit with that time or a later one.
  * - `recordBaseline(member, event)` and `recordLayer(member, event)` resolve to the member's record
- *   (`member-record.mjs`) once the event is applied to it (`member-events.mjs`), or undefined where a `waiter-armed` for a
- *   receiver other than the one `armedReceiver` answers found no record; an arming is applied with
- *   the board's armed receiver read when it is written. Each is a compare-and-set of the record made
+ *   (`member-record.mjs`) once the event is applied to it (`member-events.mjs`), or undefined where a
+ *   `waiter-armed`, `renewed` or `waiter-ended` for a receiver other than the one `armedReceiver`
+ *   answers found no record; each of those is applied with the board's armed receiver read when it
+ *   is written, so a receiver retired by an arming made before that read renews or ends nothing,
+ *   while one made between that read and the write's commit is not seen by it. Each is a
+ *   compare-and-set of the record made
  *   again on the record as it then is where another write came between, so a write of the baseline
  *   and one of the layer made at once both land. Each refuses `bad-record` for an event
  *   `applyBaseline` or `applyLayer` refuses, and `not-granted` for a caller other than the member:
@@ -122,13 +129,13 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   member. It answers the same after that receiver has ended, so a receiver armed earlier never
  *   takes the member back.
  *
- * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, markRead: Function,
+ * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, releaseHandOver: Function, markRead: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function, memberRecord: Function,
  *   memberState: Function, facts: Function, present: Function, posts: Function, show: Function,
  *   armReceiver: Function, armedReceiver: Function, unreadCount: Function, lastWake: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'markRead', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberRecord', 'memberState', 'facts', 'present', 'posts', 'show', 'armReceiver', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberRecord', 'memberState', 'facts', 'present', 'posts', 'show', 'armReceiver', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations
