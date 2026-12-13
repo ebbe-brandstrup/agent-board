@@ -1,0 +1,14 @@
+{
+  "claude": {
+    "SessionStart": { "session_id": "a-claude-session", "hook_event_name": "SessionStart", "source": "startup" },
+    "UserPromptSubmit": { "session_id": "a-claude-session", "hook_event_name": "UserPromptSubmit", "prompt": "" }
+  },
+  "codex": {
+    "UserPromptSubmit": { "hook_event_name": "UserPromptSubmit", "prompt": "" }
+  },
+  "agy": {
+    "PostInvocation": { "conversationId": "an-agy-conversation", "rootConversationId": "an-agy-conversation", "transcriptPath": "", "artifactDirectoryPath": "", "hookEventName": "PostInvocation", "initialNumSteps": 0 },
+    "Stop": { "conversationId": "an-agy-conversation", "rootConversationId": "an-agy-conversation", "transcriptPath": "", "artifactDirectoryPath": "", "hookEventName": "Stop", "executionNum": 0, "continuationActive": false, "fullyIdle": true },
+    "PreToolUse": { "conversationId": "an-agy-conversation", "rootConversationId": "an-agy-conversation", "transcriptPath": "", "artifactDirectoryPath": "", "hookEventName": "PreToolUse", "toolCall": { "name": "run_command", "args": { "CommandLine": "" } } }
+  }
+}

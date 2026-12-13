@@ -33,7 +33,7 @@ export async function runCommand(name, args, env, { stdin } = {}) {
 export async function runProcess(command, args, { env, stdin, cwd }) {
   const started = await startSupervised(command, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   const { supervisor } = started;
-  const [stdout, stderr] = [collect(supervisor.stdout), collect(supervisor.stderr)];
+  const [stdout, stderr] = [textOf(supervisor.stdout), textOf(supervisor.stderr)];
   const closed = once(supervisor, 'close');
   supervisor.stdin.end(stdin ?? '');
   try {
@@ -54,7 +54,8 @@ export function valueOf({ status, stdout, stderr }) {
   }
 }
 
-async function collect(stream) {
+/** @param {import('node:stream').Readable} stream @returns {Promise<string>} everything the stream gives until it ends, as UTF-8 text */
+export async function textOf(stream) {
   const chunks = [];
   for await (const chunk of stream) chunks.push(chunk);
   return Buffer.concat(chunks).toString('utf8');
@@ -98,6 +99,17 @@ export async function startSupervised(command, args, { env, stdio, cwd }) {
 }
 
 const SUPERVISOR = fileURLToPath(new URL('./supervisor.mjs', import.meta.url));
+
+/**
+ * Kills process `pid` with SIGKILL where it still runs, for a process a case's command started
+ * outside the supervisor, such as the receiver a stand-in session's hook ran.
+ *
+ * @param {number} pid
+ * @throws {Error} any failure to signal it but its having ended
+ */
+export function killIfRunning(pid) {
+  signalled(pid, 'SIGKILL');
+}
 
 /** Sends `signal` to process `pid`, where it still runs, as `ChildProcess#kill` does. @returns {boolean} whether it was sent */
 function signalled(pid, signal) {

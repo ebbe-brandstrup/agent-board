@@ -6,25 +6,18 @@
  * prompt of the shape Claude Code gives it, and runs the receive command again as that prompt's
  * UserPromptSubmit hook, with the prompt in the event. Once it has done what a receiver's end has
  * it do, it records `receiver-handled`, saying whether it woke the session, so a case can tell a
- * session not woken from one not woken yet. On SIGUSR1 it takes a prompt typed by hand,
- * holding no message, and runs the receive command for it the same way. On SIGTERM it sends SIGTERM
- * to the receiver it ran last, as Claude Code does when its session ends, and exits once that
- * receiver has.
+ * session not woken from one not woken yet. On SIGTERM it sends SIGTERM to the receiver it ran
+ * last, as Claude Code does when its session ends, and exits once that receiver has.
  *
  * Every event carries the session's id, as Claude Code's do: `stand-in-<pid>`, so each stand-in is
- * a session of its own. Its SessionStart's `source` is `startup`. On SIGUSR2 it compacts its
- * conversation, running the receive command as a SessionStart hook whose `source` is `compact`, in
- * the same process, as Claude Code does.
+ * a session of its own. Its SessionStart's `source` is `startup`.
  *
- * Usage: stand-in-claude.mjs <events file> <receive command>. With
- * `STAND_IN_STOPPED_BEFORE_START=1` the SessionStart hook's shell stops itself before it starts the
- * receive command.
+ * Usage: stand-in-claude.mjs <events file> <receive command>.
  */
-import { STOPPED_BEFORE_START, standIn } from './hook.mjs';
+import { standIn } from './hook.mjs';
 
 const [events, receiveCommand] = process.argv.slice(2);
 const { record, hook } = standIn(events);
-const firstPrefix = process.env.STAND_IN_STOPPED_BEFORE_START === '1' ? STOPPED_BEFORE_START : '';
 const SESSION_ID = `stand-in-${process.pid}`;
 const sessionStart = (source) => JSON.stringify({ session_id: SESSION_ID, hook_event_name: 'SessionStart', source });
 const promptEvent = (prompt) => JSON.stringify({ session_id: SESSION_ID, hook_event_name: 'UserPromptSubmit', prompt });
@@ -33,8 +26,8 @@ const wakePrompt = (stderr) => `<task-notification>\n<summary>Stop hook feedback
 let latest;
 let stopping = false;
 
-function arm(input, prefix = '') {
-  const receiver = hook(`${prefix}${receiveCommand}`, input);
+function arm(input) {
+  const receiver = hook(receiveCommand, input);
   latest = receiver;
   receiver.ended.then((ended) => {
     record({ event: 'receiver-ended', ...ended });
@@ -46,15 +39,7 @@ function arm(input, prefix = '') {
   });
 }
 
-arm(sessionStart('startup'), firstPrefix);
-process.on('SIGUSR1', () => {
-  record({ event: 'typed' });
-  arm(promptEvent('a prompt typed by hand'));
-});
-process.on('SIGUSR2', () => {
-  record({ event: 'compacted' });
-  arm(sessionStart('compact'));
-});
+arm(sessionStart('startup'));
 process.once('SIGTERM', async () => {
   stopping = true;
   latest.child.kill('SIGTERM');

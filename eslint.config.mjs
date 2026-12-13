@@ -69,12 +69,19 @@ const CASES = { name: 'node:test', message: 'Declare cases and hooks through `te
 
 /**
  * The test modules whose work is the time, so the rules on the time do not reach them: the watchdog,
- * which holds the bound on every wait; the programs that stand in for a harness, which keep running
- * and move a receiver's clock ahead; the stand-in network that cuts a client off a while after
- * its write; and the file of cases that leaves a timer holding its process, to show the watchdog
- * ends it.
+ * which holds the bound on every wait; the programs that stand in for a harness and the hook runner
+ * they share, which keep running, each named so a fixture placed beside them gets the rules;
+ * the stand-in network that cuts a client off a while after its write; and the file of cases that
+ * leaves a timer holding its process, to show the watchdog ends it.
  */
-const TIME_BY_DESIGN = ['test/support/values/watchdog.mjs', 'test/support/places/harness/**', 'test/support/places/nats/cutting-proxy.mjs', 'test/support/places/held-test-file.mjs'];
+const TIME_BY_DESIGN = [
+  'test/support/values/watchdog.mjs',
+  'test/support/places/harness/stand-in-agy.mjs',
+  'test/support/places/harness/stand-in-claude.mjs',
+  'test/support/places/harness/hook.mjs',
+  'test/support/places/nats/cutting-proxy.mjs',
+  'test/support/places/held-test-file.mjs',
+];
 
 
 const STAYS_IN_PROCESS_FILES = 'A unit test, and a fixture under `test/support/values/` that one imports,';

@@ -37,6 +37,3 @@ function jsonOrUndefined(text) {
     return undefined;
   }
 }
-
-/** The prefix that has a hook's shell stop itself before it starts its command, for a case to resume it. */
-export const STOPPED_BEFORE_START = 'kill -STOP $$; exec ';

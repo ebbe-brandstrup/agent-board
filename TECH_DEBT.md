@@ -340,14 +340,31 @@ factory's `port`. Ports the factory opens are closed with its board; these are c
 fails to close holds the file's process until the watchdog ends it, so the cost is a slow failure, not a hung run.
 Unlikely to matter. It is worth moving when that file is next changed.
 
-## Tests written before `TESTING.md`'s layers do not follow them
+## Stand-ins for the harnesses remain until the harness suite runs real sessions
 
-`TESTING.md` states three layers of tests: unit tests of pure cores with values, door tests across one real boundary,
-and flows end to end through the shipped commands. Tests written before it was stated do not all follow it: some unit
-files start processes, write files or open sockets; many rules are proven through processes against whole boards
-rather than with values; the receiver's unit tests run over an in-memory board, and the contract suites run stand-in
-harness sessions; and the full gate re-runs four door suites from `dist/` in place of flows. The cost is a slow full
-gate that is sensitive to the machine's load, and a rule whose cases are spread across processes. The test-strategy
-plan under `specs/` moves each of these to its layer except the stand-in harness sessions, which go in the change that
-lands the harness suite, real sessions of each installed harness, since removing them before it would leave the hooks'
-wiring unproven. The entry closes when no test is left that does not follow the layers.
+`TESTING.md` proves each harness by real sessions of its installed version, in the harness suite, which this package
+does not have. Until it does, these stand in for the harnesses, each proving the package against a model of a harness
+rather than the harness itself, so a harness release that changes what it does, or what it sends, passes them all:
+
+- **A stand-in agy session** (`test/support/places/harness/stand-in-agy.mjs`, started by `agy-sessions.mjs` beside
+  it), which runs the agy plugin's hooks as agy was observed to run them. The cases on it hold what only a session
+  shows: that a session is sent back to start a receiver after a wake while another background command runs, and
+  that two sessions given one member keep one receiver between them.
+- **A stand-in `codex` command** (`test/support/places/codex/`), which the wake flow's codex row puts on the receiver's
+  path. It models `codex queue` as a command that takes the message and exits 0, and records the command line it was
+  given.
+- **The events the hook commands' door files are fed** (`test/support/values/harness-events.json`), written in the
+  shapes the harnesses were observed to send rather than recorded from them, with the agy transcript the
+  PostInvocation case writes in agy's step shape.
+- **A stand-in Claude Code session** (`test/support/places/harness/stand-in-claude.mjs`), which the release probe
+  drives.
+
+Revisit when the harness suite lands: the change that adds it removes the stand-in sessions, the `codex` command and
+the cases on them, and its recordings replace the events file and the transcript.
+
+## No gate checks the paths the probes under `probes/` run
+
+The probes are run by hand, never by a gate, so a test fixture a probe runs by its path can be moved or removed with
+every gate green, and the probe fails only when someone next runs it. The release probe runs a fixture under `test/`
+by its path. Likely to matter at a release, not before. Revisit if a probe is found broken that way: `check:docs` or
+a lint rule could resolve every path a probe names.

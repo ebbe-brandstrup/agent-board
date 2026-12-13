@@ -186,7 +186,7 @@ file, an account per case).
 - [ ] Server per file: `nats-doors` and `nats-submission` move onto it; review-focus 4's isolation case written.
 - [ ] Commit: the suite, then each board's file, then the server fixture.
 
-### T6: The flows, run from `dist/`, the harness doors, and the doors that remain
+### [x] T6: The flows, run from `dist/`, the harness doors, and the doors that remain
 
 **Files:** `test/flows/*.flow.mjs` (one per flow in the design's §3.4 table); `test/harness-<harness>.integration.mjs`
 (one per hook command, fed the harness suite's recorded events); `test/support/places/harness/` (the stand-ins, removed once the

@@ -4,7 +4,7 @@ import { runSingleCommand } from '../src/command.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { RECEIVE } from '../src/receiver/commands.mjs';
-import { framed, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
+import { framed, RENEWAL_NOTE, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { finish } from '../src/process-io.mjs';
 import { otherWorkFirst, virtualClock } from './support/values/clock.mjs';
@@ -28,15 +28,18 @@ const TIMING = timingOf(undefined, virtualClock());
  * The facts of a message in `readByTheCritic` show it read to the critic, its recipient, alone.
  * `effects` replaces the receiver's process effects it names; a command it runs exits 0 unless they
  * say otherwise. Every call of the port and the effects counts against the bound a receiver's walk
- * is answered within (`askBound`). `heartbeats` holds the lease of each heartbeat, in order.
+ * is answered within (`askBound`). `heartbeats` holds the lease of each heartbeat, in order. A
+ * look that finds nothing moves the time on by its wait, and the first such look moves it on to
+ * `firstEmptyLookEndsAt` at least, as a receiver left waiting for days finds it.
  */
-function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION }, wakeInterval = 1000, wokenAt, readByTheCritic = [], effects = {} }) {
+function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION }, wakeInterval = 1000, wokenAt, readByTheCritic = [], effects = {}, firstEmptyLookEndsAt = 0 }) {
   const armed = [];
   const wakes = [];
   const heartbeats = [];
   const counted = askBound();
   const recorded = new Set(handed.map((message) => `${SESSION}/${message.id}`));
   let time = 0;
+  let emptyLooks = 0;
   const port = {
     markRead: async () => { throw new Error('disk on fire'); },
     facts: async (reader, id) => {
@@ -61,7 +64,8 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     nextUnread: async (member, { session, timeout, except = [] }) => {
       const next = unread.find(({ id }) => !recorded.has(`${session}/${id}`) && !except.map(String).includes(id.toString()));
       if (next === undefined) {
-        time += timeout;
+        time = emptyLooks === 0 ? Math.max(time + timeout, firstEmptyLookEndsAt) : time + timeout;
+        emptyLooks += 1;
         await otherWorkFirst();
       }
       return next;
@@ -161,6 +165,13 @@ test('a receiver given --session-start where its row reads the run from its even
   const { exitCode, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--session-start', 'startup'], io, { forHarness: true });
   assert.deepEqual([exitCode, armed.length], [1, 0]);
   assert.match(stderr, /takes no --session-start/);
+});
+
+test("a claude receiver left waiting to its row's longest wait renews itself then, and not before, exiting 2 with the note that needs no action on standard error", async () => {
+  const { longestWait } = HARNESS_ROWS.claude;
+  const { io, wakes } = ioWhoseReadsFail([], { prompt: '', event: { session_id: SESSION, hook_event_name: 'SessionStart', source: 'startup' }, firstEmptyLookEndsAt: longestWait - 1 });
+  const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  assert.deepEqual([exitCode, value.ended, value.handedOver, stderr, wakes], [2, 'renewed', [], RENEWAL_NOTE, [longestWait]]);
 });
 
 test("a receiver keeps the board's configured wake interval since the member's last wake before it wakes its session", async () => {

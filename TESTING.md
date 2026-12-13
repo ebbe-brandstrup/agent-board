@@ -150,7 +150,8 @@ A change runs the tests at the layer it touches, one file at a time while iterat
 - A change to a door runs that door's `*.integration.mjs` file, named for it.
 - A change to an adapter (`src/local/`, `src/nats/`) runs the board port suite on that board and the adapter's door
   file.
-- A change to a harness row, a hook or a plugin runs that harness's door cases.
+- A change to a harness row, a hook or a plugin runs the door file of each hook command it touches, named for the
+  command (`board-receive`, `board-read`, `board-agy-hook`), and the wake flow.
 - A change that alters what a flow observes runs that flow, from the table below.
 - A change to a fixture runs every file that imports it.
 
@@ -185,12 +186,14 @@ fixture that holds state across a file or a run says so.
 | `local/without-board-entry.mjs` | what a board opened in a case's own process is given so that it starts no forwarder: a running command with no `board` entry beside it | free |
 | `record-lookup.mjs` | the board's record as a decision looks it up, over values, and a record that counts its lookups | free |
 | `nats/stub-connection.mjs` | a stand-in for a NATS connection's wire, for unit tests that count requests | free |
+| `harness-events.mjs` | `harnessEvent`: the event JSON a harness gives one of the hook commands on standard input, read from `harness-events.json`, which holds one event object per harness and event name, with a case's own values set over it | free; reads the file once per run |
+| `frames.mjs` | `frameShown`: a message of one line as a session is shown it, its header's wording for what the board verified the sender by written out by hand, with the line end its harness carries; a wording the board has none of is refused | free |
 | `receiver/walked.mjs` | one receiver's walk with its asks answered from values: the unread messages a look gives, the time a sleep or an empty look moves on, and each other observation as a function of what the walk has done so far; every ask but the time's logged with the time it was made at; `askBound` and `eachCallCounted`, the bound on how many asks a walk is answered, for a door case's port and effects too | free |
 
 | Fixture under `test/support/places/` | What it builds | Cost |
 | --- | --- | --- |
 | `supervisor.mjs` | a Node process that runs one command and kills it when the test file's lifeline closes | one extra Node start for every process a test starts |
-| `run-board.mjs` | `runBoard`, `runCommand` and `runProcess` run a command to its end under the supervisor; `startSupervised` for a long-lived one; `valueOf` reads the one JSON value a command printed; `stopAll` and `allInTurn` run every step of a cleanup whatever one of them does | each command run is two Node starts, the supervisor and the command, plus whatever the command opens; the unit of cost in most door cases |
+| `run-board.mjs` | `runBoard`, `runCommand` and `runProcess` run a command to its end under the supervisor; `startSupervised` for a long-lived one; `valueOf` reads the one JSON value a command printed; `textOf` reads a stream to its end as text; `stopAll` and `allInTurn` run every step of a cleanup whatever one of them does; `killIfRunning` kills a process a case's command started outside the supervisor | each command run is two Node starts, the supervisor and the command, plus whatever the command opens; the unit of cost in most door cases |
 | `commands.mjs` | the path of each command, from `bin/`, or with `BOARD_COMMANDS_FROM=dist` from a copy of `dist/` in a temporary folder; the agy plugin's folder | one copy per file, held for the file's run |
 | `scratch.mjs` | temporary folders for one file, removed after its tests | cheap |
 | `pass-marker.mjs` | `afterAWholePass`, and `afterAPass` through the `post` command: two posts in turn that each answer delivered, proving every member's requests placed before were looked at by a forwarder pass, whatever the members' order | two command runs per use |
@@ -203,15 +206,14 @@ fixture that holds state across a file or a run says so.
 | `nats/server.mjs` | `natsServerPerFile`: one `nats-server` for the file that calls it, with an operator, a system account, a JWT resolver and JetStream in a temporary folder, on a port the system chooses; its `account()` is a board account of its own on that server, given to the server through the system account, with the board's stream and buckets. `startNatsServer`: a server of its own with one board account, for a case that stops, pauses or restarts its server | `natsServerPerFile`: one `nats-server` process per file, held for the file's run, and an account and its provisioning per case; `startNatsServer`: a process and its provisioning per call |
 | `nats/board-factory.mjs` | `newNatsBoard`: a board in the account it is given, or on a server of its own; a grants folder, a credential and an in-process keeper per member granted; `port(member)` opens the board's port as that member, and `openPort(member)` opens one a case closes itself; `start()` runs a forwarder supervised | per board: its account and provisioning, and a server where it is given no account, a credential issue and keeper per member, a forwarder (two processes) when started; the most expensive fixture |
 | `nats/cutting-proxy.mjs` | a TCP proxy that forwards one publish, then withholds replies and cuts the client | in-process; cheap |
-| `contract/sessions.mjs` | stand-in claude, pi and agy sessions, bare `board-receive` processes and a logging `codex`, all supervised | per case: a board and forwarder, and per session a supervisor, a stand-in, a shell and a `board-receive` per hook run; looking for nothing unread costs three seconds of real time |
+| `codex-calls.mjs` | `codexCalls`: a stand-in for the `codex` command, first on a receiver's path, which records each command line it is given and exits 0 | a Node start per call |
 | `contract/recorder.mjs` | `recordOnce` and `recordWatching` run `board-recorder`; readers of its view; an in-process OTLP sink | one recorder process per call |
 | `held-test-file.mjs` | a file of cases, not run by the gates, whose case leaves a timer and a supervised child holding its process and whose cleanup fails before stopping the child; `test-file-ends.integration.mjs` runs it to show the watchdog ends the file's process and the supervisor then ends the child | one `node --test` run, a supervisor and its child |
 | `board-port-suite.mjs` | `boardPortSuite`: the board port suite, a fresh board for each case reached through ports that act as its members, run on the local board by `board-port-local.integration.mjs` and on the NATS board by `board-port-nats.integration.mjs` | per case: a board and its forwarder (two processes); on NATS, an account on the file's server rather than a server |
-| `contract/*.mjs` suites | the receiver's contract suites, run on each board by the `local-receiver` and `nats-receiver` door files | as the board fixtures they build |
 | `flow-boards.mjs` | `flowBoards`: the boards a flow runs on, a local board in a folder of its own and a NATS board in an account of its own on the file's one server | as the board factories; the file's `nats-server` is started at its first NATS board and held for the file's run |
 | `local/killed-mid-decision.mjs` | a local board's record as a forwarder killed mid-commit leaves it, its rollback journal hot | one Node process, which writes 8 MiB into the record before it is killed |
 | `nats/installation.mjs` | `natsInstallations`: NATS installations as an operator sees them, each an account of its own on the file's one server with a configuration and a grants folder, which runs `board forward` and `board keep` on it and stops them, newest first, once the case ends | one `nats-server` per file, an account per installation, a process per keeper and per forwarder |
-| `harness/` | stand-in claude, pi and agy sessions that run the real hook commands and record each event; `codex`, which logs its arguments; `clock-ahead.mjs`, which moves a receiver's clock ahead | each hook run is a shell and a `board-receive` Node start; agy runs its plugin's hooks |
+| `harness/` | a stand-in agy session that runs the agy plugin's hooks and records each event; `agy-sessions.mjs`, which starts such sessions on a case's board, all supervised, and ends them and what they started; a stand-in Claude Code session, which the release probe drives | per case: a board and forwarder, and per session a supervisor, a stand-in, and a shell and a Node start per hook and per receiver it runs |
 
 Traps:
 
