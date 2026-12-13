@@ -173,30 +173,25 @@ adapters' wake records. Tests: `test/receiver.test.mjs`, `test/receiver-presence
 - [x] **Run**; see them fail. **Implement**; run the receiver unit tests and both boards' receiver suites green.
       **Commit.**
 
-### T4a: Members read their own views; a paused reader holds back nothing (P-DECIDE, A5)
+### T4a: Members read published views; a paused reader holds back nothing (P-VIEWS, A5)
 
-The owner's rulings. A receiver paused (Ctrl-Z, a sleeping machine) while it holds a read of the local record open
-stops the forwarder's commits under the rollback journal; since forwarder-on-demand a forwarder waiting on a held
-record keeps its lease, so every post waits with no answer. Write-ahead logging was measured and does not serve: when
-the forwarder closes cleanly SQLite removes the `-wal` and `-shm` files, and a member with no write access to the
-board folder cannot read until a forwarder runs, which an idle board's normal state denies it. So members stop
-reading the record: the forwarder alone opens it, and publishes what each member reads (its unread messages, the facts
-and posts it may see, what `show` and `board posts` answer) to files of that member's, written by the store that holds
-nothing while a writer is paused (`src/local/owned-record.mjs`). A paused member then holds nothing any other process
-waits on, on every board, single-user and multi-user alike.
+The owner's rulings: members stop reading the record; a read the record cannot serve answers from the last views; a
+member's own post or read is answered recorded once every view shows it; no backwards compatibility. P-VIEWS is what
+must hold; the journal's entry on the design note records the shapes, write order and measured cost.
 
-**First a design note** (the builder's, reviewed before any code): which views, their shapes and sizes, when the
-forwarder writes them, how each local read answers from them (a waiting look included), what a read does on a board
-with no forwarder, upgrade from a board whose members read the record, what forwarder-on-demand's starter and claim
-lock assume about members' reads, and the NATS board (unchanged). It goes into the design as a part of its own.
+**Files:** `src/local/owned-record.mjs` (generalised from a member's own folders to any writer's, a refactor landed
+first as its own step), a pure views core, the forwarder's publication step, the local adapter's reads (the record's
+reading module goes), `TECH_DEBT.md` (the held-read entry closes; the stopped-forwarder residual is filed). Tests, in
+the Test layout: unit cases for the views core and the adapter's answers over hand-written views; a door file for the
+publication step against a real record; the port suite on both boards unchanged; the hot-journal cases of the local
+adapter replaced by one pinning the answer from the last views.
 
-**Files:** the local adapter's reads, the forwarder's pass, `TECH_DEBT.md`'s held-read entry. Tests: unit cases for
-each view's derivation; a door case pausing a member inside a read while a post is delivered; the port suite on the
-local board.
-
-- [ ] **Design note**, reviewed.
-- [ ] **Write the failing case:** `a member paused while it reads holds back no delivery`. **Run**; see it fail.
-      **Implement**; the port suite and A5 on the local board green in the whole set twice. **Commit.**
+- [x] **Design note**, reviewed and ruled by the owner.
+- [ ] **Refactor** `owned-record.mjs` to any writer's folders; its suites green. **Commit.**
+- [ ] **Write the failing cases:** `a member paused while it reads holds back no delivery`; `a read whose record a
+      killed forwarder left mid-decision answers from the last views`; `a post is answered recorded only once every
+      member's views show it`. **Run**; see them fail. **Implement**; the port suite and A5 on the local board green
+      in the whole set twice. **Commit.**
 
 ### T4b: The member's record holds its armed receiver (P-STATE, A5)
 
@@ -224,14 +219,13 @@ T4 found that a process paused inside a write that holds the member's other writ
 the member record's writer lock with a store that holds nothing (`src/local/owned-record.mjs`). The local wake record
 has the same class, narrower: a process paused inside one SQLite commit holds the member's other wake writers, so a
 newer receiver cannot commit its wake. The wake record moves to the same store, so both member-owned records rest on
-one primitive. A released board's `wakes.sqlite` (live hand-overs and the last wake) is read once on upgrade.
+one primitive. Nothing reads a `wakes.sqlite` an earlier board left (the owner's ruling: no backwards compatibility).
 
-**Files:** the local wake record's store and its upgrade read, `src/local/adapter.mjs`. Tests: the wake-record contract
+**Files:** the local wake record's store, `src/local/adapter.mjs`. Tests: the wake-record contract
 on the local board, a case pausing a receiver inside its wake commit.
 
 - [ ] **Write the failing case:** `a receiver paused inside its wake commit does not hold a newer receiver's wake`, on
-      the local board; and `a board upgraded from wakes.sqlite keeps its live hand-overs and last wake`. **Run**; see
-      them fail. **Implement**; the wake suites green on both boards. **Commit.**
+      the local board. **Run**; see it fail. **Implement**; the wake suites green on both boards. **Commit.**
 
 ### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
 

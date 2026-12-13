@@ -239,6 +239,53 @@ board a pass that holds one is not idle in the sense of `forwarder-on-demand`'s 
 finds no forwarder starts one, as that effort makes it. A NATS forwarder is supervised and does not end idle. Built
 once `forwarder-on-demand` is on `main`.
 
+### P-VIEWS: on the local board, members read published views, never the record
+
+**The problem.** Under SQLite's rollback journal, a member's process paused while it holds a read of the local record
+open (Ctrl-Z, a sleeping machine) stops every commit, so nothing is delivered and no post is answered. Write-ahead
+logging was measured and does not serve: once a forwarder closes cleanly, a member without write access to the board
+folder cannot read until a forwarder runs again.
+
+**The primitive.** The forwarder alone opens the record. Every view a member reads is derived from a numbered commit of
+the record, and a view is only replaced by one derived from a later commit. A member's read is then a plain file read
+that takes nothing another process waits on.
+
+**The parts.**
+
+- **A pure views core.** It takes the rows a commit changed and returns the files to write, each stamped with its
+  commit. It touches no file, process, socket or clock.
+- **Message files.** A message's post and each of its facts are written once each, whole, and never changed.
+- **A member's head.** The member's unread and unacknowledged messages and its refusals, replaced only by a head from a
+  later commit. It is bounded by what is outstanding, not by history.
+- **Source pages.** Pointers in record order, for the sender and recipient histories that `board posts` and the
+  recorder read.
+- **The publication mark.** It names the commit the last whole publication covers.
+- **The publication step**, a door of the forwarder's. After each commit it writes message files, then pages, then
+  heads, then the mark. A forwarder's first pass republishes from the mark.
+- **The local adapter's reads.** These answer from the views and apply the grants as they do today.
+
+The views live in a folder the board's owner owns. Who may read what is unchanged: every board user can read the record
+today and each command applies the grants, and the views keep that model.
+
+**What it guarantees.**
+
+- **A view holds nothing uncommitted.**
+- **A view names no message whose file is absent.**
+- **No view regresses.**
+- **A member's own post or read is answered recorded only once the mark covers it**, so every member's views show it.
+  This is the read-after-write the port suite asserts on both boards.
+
+**What a read answers when the record cannot be reached.** It answers from the last views. A read whose board has a
+killed forwarder's half-made decision in its record, with no forwarder to be had, answers the last published state.
+That state never held the half-made decision. Posts and reads still queue and wait as they do today.
+
+**No backwards compatibility.** Only test boards predate this part. A board written before it is not read through the
+views, and nothing migrates it.
+
+**Residuals.** A forwarder stopped mid-commit still holds later forwarders. That predates this part, does not involve a
+member, and is recorded in `TECH_DEBT.md`. The NATS board is unchanged: a stopped client holds nothing its server waits
+on.
+
 ### P-SELF-EXPLAINING: every command and every answer explains itself
 
 **An agent learns the board by using it, not by reading its documents.** That is a principle for any interface agents
