@@ -61,6 +61,13 @@ describe('a command that finds no forwarder starts one', () => {
     assert.deepEqual(lines.find((line) => line.grants !== undefined).grants.faults.map(({ table }) => table), ['broken.json']);
   });
 
+  test("a board's first operation on a member's record starts a forwarder, as every other operation does", async ({ signal }) => {
+    assert.deepEqual(await boardProcesses(board.folder), [], 'no forwarder runs before the operation');
+    await board.port().memberState(MemberId.parse(MEMBERS.critic));
+    assert.equal((await leasedPids(board)).length, 1, 'a forwarder holds the lease once the operation has answered');
+    await theOneForwarder(signal, board);
+  });
+
   test('a forwarder that ends idle is started again by the next command, which is delivered and not queued', async ({ signal }) => {
     const idle = await newLocalBoard({ leases: { idle: 3000 } });
     try {

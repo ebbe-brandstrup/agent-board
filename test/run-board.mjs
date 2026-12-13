@@ -189,11 +189,23 @@ export async function stopAll(stoppable) {
   if (failed !== undefined) throw failed.reason;
 }
 
-/** Watches the writing of a run's standard input: `check()` throws where it failed other than by the reader having gone (`EPIPE`). */
-function inputWritten(stdin) {
+/**
+ * The ways a platform says that a write or an end of a stream failed because the other end is
+ * closed: `EPIPE` for a write, `ENOTCONN` for the end of a socket pair, which is what a child's
+ * standard input is on macOS, and `ECONNRESET` for a socket the other end reset. A command that ends
+ * without reading its input closes its end, and the error it gives is one of these.
+ */
+const READER_GONE = new Set(['EPIPE', 'ENOTCONN', 'ECONNRESET']);
+
+/**
+ * Watches the writing of a run's standard input: `check()` throws where it failed while the command's
+ * end was open, and not where the command had closed it first (`READER_GONE`), since a command may end
+ * without reading its input.
+ */
+export function inputWritten(stdin) {
   let failed;
   stdin.on('error', (error) => {
-    if (error.code !== 'EPIPE') failed = error;
+    if (!READER_GONE.has(error.code)) failed = error;
   });
   return {
     check: () => {

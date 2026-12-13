@@ -1,7 +1,8 @@
 import { eventually, test } from './watchdog.mjs';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { isRunning, runProcess, signalled, signalledIfStill, startSupervised } from './run-board.mjs';
+import { inputWritten, isRunning, runProcess, signalled, signalledIfStill, startSupervised } from './run-board.mjs';
+import { EventEmitter } from 'node:events';
 import { processIdentity } from '../src/harness-process.mjs';
 
 /** Far more than a pipe holds, so writing it to a command that has ended fails rather than waiting in the pipe. */
@@ -12,6 +13,22 @@ test('a command that ends without reading its standard input is run to its end, 
     const ran = await runProcess('/bin/sh', ['-c', 'echo done; exit 3'], { env: process.env, stdin });
     assert.deepEqual([ran.status, ran.stdout], [3, 'done\n'], name);
   }
+});
+
+/** A standard input whose writing fails with `code`, as the platform reports a failed write or end. */
+const inputFailingWith = (code) => {
+  const stdin = new EventEmitter();
+  const writing = inputWritten(stdin);
+  stdin.emit('error', Object.assign(new Error(`write ${code}`), { code }));
+  return writing;
+};
+
+test("writing to a command's standard input is not failed by the command having closed its end first, whichever way the platform says so", () => {
+  for (const code of ['EPIPE', 'ENOTCONN', 'ECONNRESET']) assert.doesNotThrow(() => inputFailingWith(code).check(), code);
+});
+
+test("writing to a command's standard input that fails while the command's end is open fails the run", () => {
+  assert.throws(() => inputFailingWith('EIO').check(), /write EIO/);
 });
 
 test('signalling a process that has already exited answers that nothing was sent, rather than throwing, whatever the signal', async () => {
