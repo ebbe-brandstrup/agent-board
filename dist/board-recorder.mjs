@@ -3454,6 +3454,22 @@ async function writeInOwnFolder(own, file, text2, now) {
   await makeOwnFolder(own, path5.dirname(file));
   await writeAtomically(file, text2, now);
 }
+var RecordWriter = class {
+  constructor(token, staging, makeFolder) {
+    if (token !== ALLOWED) throw new TypeError("a record writer is had only from writerInOwnFolders or writerInBoard");
+    this.staging = staging;
+    this.makeFolder = makeFolder;
+    Object.freeze(this);
+  }
+};
+function writerInOwnFolders(own) {
+  requireOwnFolders(own);
+  return new RecordWriter(ALLOWED, own.state, (folder) => makeOwnFolder(own, folder));
+}
+function requireRecordWriter(writer) {
+  if (!(writer instanceof RecordWriter)) throw new TypeError("a record writer is had only from writerInOwnFolders or writerInBoard");
+  return writer;
+}
 async function removeInOwnFolder(own, file) {
   requireInside(own, path5.dirname(file));
   await removeIfPresent(file);
@@ -3774,14 +3790,15 @@ async function readOwnedRecord(place, { afterListingThePlace = async () => {
     unsettled = seen.state;
   }
 }
-async function commitOwnedRecord(own, place, version4, text2, now, { beforeMakingThePlace = async () => {
+async function commitOwnedRecord(writer, place, version4, text2, now, { beforeMakingThePlace = async () => {
 }, beforeLanding = async () => {
 }, afterLanding = async () => {
 } } = {}) {
-  requireOwnFolders(own);
-  await makeOwnFolder(own, own.state);
-  if (version4 === NO_VERSION_YET) await placeMade(own, place, now, beforeMakingThePlace);
-  const landed = await landedOn(own, place, version4, text2, now, beforeLanding);
+  requireRecordWriter(writer);
+  await writer.makeFolder(path6.dirname(place));
+  await writer.makeFolder(writer.staging);
+  if (version4 === NO_VERSION_YET) await placeMade(writer, place, now, beforeMakingThePlace);
+  const landed = await landedOn(writer, place, version4, text2, now, beforeLanding);
   if (!landed) return false;
   await afterLanding();
   await movedOn(place, version4 + 1);
@@ -3800,12 +3817,12 @@ async function recordIn(place, afterListingThePlace) {
   const text2 = await textIfPresent(recordFile(place, folder, version4));
   return text2 === void 0 ? { state: `version ${version4} gone from folder ${folder}` } : { found: { text: text2, version: version4 } };
 }
-async function placeMade(own, place, now, beforeMakingThePlace) {
+async function placeMade(writer, place, now, beforeMakingThePlace) {
   for (; ; ) {
     const held = await namesIn(place);
     if (held !== void 0 && held.length > 0) return;
-    const staged = path6.join(own.state, temporaryNameFor(path6.basename(place), now()));
-    await makeOwnFolder(own, path6.join(staged, String(NO_VERSION_YET)));
+    const staged = path6.join(writer.staging, temporaryNameFor(path6.basename(place), now()));
+    await writer.makeFolder(path6.join(staged, String(NO_VERSION_YET)));
     await beforeMakingThePlace();
     try {
       await rename2(staged, place);
@@ -3815,10 +3832,10 @@ async function placeMade(own, place, now, beforeMakingThePlace) {
     }
   }
 }
-async function landedOn(own, place, version4, text2, now, beforeLanding) {
+async function landedOn(writer, place, version4, text2, now, beforeLanding) {
   await movedTo(place, version4);
   for (; ; ) {
-    const temporary = path6.join(own.state, temporaryNameFor(path6.basename(place), now()));
+    const temporary = path6.join(writer.staging, temporaryNameFor(path6.basename(place), now()));
     await writeSynced(temporary, text2);
     await beforeLanding();
     try {
@@ -3883,7 +3900,7 @@ function localMemberRecords(folder, { clock }) {
         const found = memberRecordOrNone(text2);
         const changed2 = await change2(found);
         if (changed2 === void 0) return void 0;
-        const kept = changed2 === found ? await stillAt(own.memberRecord, version4) : await commitOwnedRecord(own, own.memberRecord, version4, serialiseMemberRecord(changed2), clock.now);
+        const kept = changed2 === found ? await stillAt(own.memberRecord, version4) : await commitOwnedRecord(writerInOwnFolders(own), own.memberRecord, version4, serialiseMemberRecord(changed2), clock.now);
         if (kept) return changed2;
       }
     }

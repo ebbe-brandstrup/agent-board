@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
-import { ownFoldersOf } from '../src/local/board-folders.mjs';
+import { ownFoldersOf, writerInOwnFolders } from '../src/local/board-folders.mjs';
 import { localMemberRecords } from '../src/local/member-records.mjs';
 import { commitOwnedRecord } from '../src/local/owned-record.mjs';
 import { BoardId } from '../src/ids.mjs';
@@ -63,7 +63,7 @@ test('a place whose first writer died once it had made it, before its first vers
   const store = localMemberRecords(folder, { clock: virtualClock() });
   const own = await ownFoldersOf(folder, critic);
   const died = new Error('the first writer died before its first version landed');
-  await assert.rejects(commitOwnedRecord(own, own.memberRecord, -1, 'never landed', () => AT_MS, { beforeLanding: () => { throw died; } }), died);
+  await assert.rejects(commitOwnedRecord(writerInOwnFolders(own), own.memberRecord, -1, 'never landed', () => AT_MS, { beforeLanding: () => { throw died; } }), died);
   assert.deepEqual(await readdir(folder.memberRecord(critic)), ['-1']);
   assert.equal(await store.read(critic), undefined);
   const armed = await store.change(critic, (record) => applyBaseline(record, arming));

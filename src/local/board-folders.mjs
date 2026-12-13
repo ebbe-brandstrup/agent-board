@@ -95,6 +95,47 @@ export async function writeInOwnFolder(own, file, text, now) {
 }
 
 /**
+ * Who writes a record kept as `owned-record.mjs` keeps it: the folder its writes are staged in, and
+ * how it makes the folders its record needs. Either a member, in its own folders (`writerInOwnFolders`),
+ * or the board's owner, in a board folder that is no member's own (`writerInBoard`). A commit takes
+ * one of these rather than a path, so a record is written only by the rule for the folders it is in.
+ */
+export class RecordWriter {
+  constructor(token, staging, makeFolder) {
+    if (token !== ALLOWED) throw new TypeError('a record writer is had only from writerInOwnFolders or writerInBoard');
+    this.staging = staging;
+    this.makeFolder = makeFolder;
+    Object.freeze(this);
+  }
+}
+
+/** @param {OwnFolders} own @returns {RecordWriter} the member's writer, staging in its state folder and making folders as `makeOwnFolder` does */
+export function writerInOwnFolders(own) {
+  requireOwnFolders(own);
+  return new RecordWriter(ALLOWED, own.state, (folder) => makeOwnFolder(own, folder));
+}
+
+/**
+ * @param {string} root the board folder
+ * @param {string} staging a folder inside it that is no member's own, where the writes are staged
+ * @returns {RecordWriter} the board owner's writer, making folders as `makeBoardFolder` does, so it
+ *   refuses a record inside a member's own folders
+ */
+export function writerInBoard(root, staging) {
+  return new RecordWriter(ALLOWED, staging, (folder) => makeBoardFolder(root, folder));
+}
+
+/**
+ * @param {unknown} writer
+ * @returns {RecordWriter} `writer`, where `writerInOwnFolders` or `writerInBoard` gave it
+ * @throws {TypeError} for anything else
+ */
+export function requireRecordWriter(writer) {
+  if (!(writer instanceof RecordWriter)) throw new TypeError('a record writer is had only from writerInOwnFolders or writerInBoard');
+  return writer;
+}
+
+/**
  * Removes a file inside the member's own folders, where there is one.
  *
  * @param {OwnFolders} own

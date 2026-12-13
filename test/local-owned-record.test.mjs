@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
-import { ownFoldersOf } from '../src/local/board-folders.mjs';
+import { ownFoldersOf, writerInBoard, writerInOwnFolders } from '../src/local/board-folders.mjs';
 import { clearStaleTemporaries } from '../src/local/files.mjs';
 import { commitOwnedRecord, readOwnedRecord } from '../src/local/owned-record.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -19,7 +19,7 @@ const newRecord = async () => {
   const own = await ownFoldersOf(boardFolder(await newFolder()), MemberId.parse('run/critic'));
   return { own, place: own.memberRecord };
 };
-const commit = (own, place, version, text, options) => commitOwnedRecord(own, place, version, text, now, options);
+const commit = (own, place, version, text, options) => commitOwnedRecord(writerInOwnFolders(own), place, version, text, now, options);
 
 test('a place no write has reached holds no record, and the first commit lands as version 0, read whole', async () => {
   const { own, place } = await newRecord();
@@ -186,4 +186,25 @@ test('a first commit whose place another writer made, and landed its own first v
   assert.equal(await commit(own, place, -1, 'the waiting one', { beforeMakingThePlace }), false);
   assert.equal(other, true);
   assert.deepEqual(await readOwnedRecord(place), { text: 'the other', version: 0 });
+});
+
+test("a record the board's owner keeps in a board folder that is no member's commits and reads as a member's does, staging its writes in the folder it is given", async () => {
+  const root = await newFolder();
+  const staging = path.join(root, 'kept', '.staging');
+  const writer = writerInBoard(root, staging);
+  const place = path.join(root, 'kept', 'by', 'the-owner');
+  assert.equal(await commitOwnedRecord(writer, place, -1, 'v0', now), true);
+  let staged;
+  assert.equal(await commitOwnedRecord(writer, place, 0, 'v1', now, { beforeLanding: async () => { staged = await readdir(staging); } }), true);
+  assert.deepEqual(staged.map((name) => name.endsWith('.tmp')), [true], 'the write is staged in the folder given');
+  assert.equal(await commitOwnedRecord(writer, place, 0, 'on a passed-over version', now), false);
+  assert.deepEqual(await readOwnedRecord(place), { text: 'v1', version: 1 });
+  assert.deepEqual(await readdir(staging), [], 'no temporary is left behind');
+});
+
+test("a board writer refuses a place inside a member's own folders, which only that member's writer makes", async () => {
+  const root = await newFolder();
+  const writer = writerInBoard(root, path.join(root, 'kept', '.staging'));
+  const place = boardFolder(root).memberRecord(MemberId.parse('run/critic'));
+  await assert.rejects(commitOwnedRecord(writer, place, -1, 'not the member', now), TypeError);
 });

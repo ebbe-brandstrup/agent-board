@@ -4,7 +4,7 @@ import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { openLocalBoard } from '../../src/local/adapter.mjs';
 import { boardFolder } from '../../src/local/board-folder.mjs';
-import { ownFoldersOf } from '../../src/local/board-folders.mjs';
+import { ownFoldersOf, writerInOwnFolders } from '../../src/local/board-folders.mjs';
 import { commitOwnedRecord, readOwnedRecord } from '../../src/local/owned-record.mjs';
 import { MemberId } from '../../src/member-id.mjs';
 import { writeInBoard } from '../../src/local/board-folders.mjs';
@@ -261,5 +261,5 @@ export async function beganWith(output, started, expected, signal) {
 async function placedRecordText(folder, member, text) {
   const own = await ownFoldersOf(boardFolder(folder), MemberId.parse(member));
   const { version } = await readOwnedRecord(own.memberRecord);
-  if (!(await commitOwnedRecord(own, own.memberRecord, version, text, systemTiming.clock.now))) throw new Error(`another write of ${member}'s record landed while its text was placed`);
+  if (!(await commitOwnedRecord(writerInOwnFolders(own), own.memberRecord, version, text, systemTiming.clock.now))) throw new Error(`another write of ${member}'s record landed while its text was placed`);
 }

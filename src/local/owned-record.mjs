@@ -1,6 +1,6 @@
 import { link, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { makeOwnFolder, requireOwnFolders } from './board-folders.mjs';
+import { requireRecordWriter } from './board-folders.mjs';
 import { temporaryNameFor, textIfPresent, unlessUnreadable, writeSynced } from './files.mjs';
 
 /** The version folder of a place no commit has landed in: the folder the first version lands in. */
@@ -11,8 +11,9 @@ const VERSION_FILE = /^(?<version>\d+)\.json$/;
 const NONE = Object.freeze({ text: undefined, version: -1 });
 
 /**
- * A record one member's processes write and any process may read, kept at a place in the member's
- * state folder, with each write a commit on the version it was changed from. No writer holds
+ * A record one writer's processes write and any process may read, kept at a place in the writer's
+ * folders (a member's state folder, or a board folder the board's owner writes), with each write a
+ * commit on the version it was changed from. No writer holds
  * anything another process waits on, so a process stopped at any point of a write holds back no
  * reader and no other writer.
  *
@@ -32,7 +33,7 @@ const NONE = Object.freeze({ text: undefined, version: -1 });
  */
 
 /**
- * @param {string} place where the record is kept, as `OwnFolders` names it
+ * @param {string} place where the record is kept
  * @param {{ afterListingThePlace?: () => Promise<void> }} [options] `afterListingThePlace` runs once
  *   the place is listed, before the version folder is read; a caller passes one only to act as
  *   another process would there
@@ -55,8 +56,10 @@ export async function readOwnedRecord(place, { afterListingThePlace = async () =
 /**
  * Commits `text` as the version after `version`, where the record is still at `version`.
  *
- * @param {import('./board-folders.mjs').OwnFolders} own the member's own folders, as `ownFoldersOf` gives them
- * @param {string} place where the record is kept, inside the member's state folder
+ * @param {import('./board-folders.mjs').RecordWriter} writer who writes the record, as
+ *   `writerInOwnFolders` or `writerInBoard` gives it: where its writes are staged, and how the
+ *   folders the record needs are made
+ * @param {string} place where the record is kept, in a folder the writer may make
  * @param {number} version the version `text` was changed from, as `readOwnedRecord` read it; -1 for none
  * @param {string} text
  * @param {() => number} now milliseconds since the epoch, which stamps the write's temporary files
@@ -67,13 +70,14 @@ export async function readOwnedRecord(place, { afterListingThePlace = async () =
  *   passes one only to act as another process would there.
  * @returns {Promise<boolean>} true once the commit has landed; false, leaving the record as it was,
  *   where the record is no longer at `version`, or never was
- * @throws {TypeError} where `own` is not from `ownFoldersOf`
+ * @throws {TypeError} where `writer` is not a record writer, or the writer may not make the place's folder
  */
-export async function commitOwnedRecord(own, place, version, text, now, { beforeMakingThePlace = async () => {}, beforeLanding = async () => {}, afterLanding = async () => {} } = {}) {
-  requireOwnFolders(own);
-  await makeOwnFolder(own, own.state);
-  if (version === NO_VERSION_YET) await placeMade(own, place, now, beforeMakingThePlace);
-  const landed = await landedOn(own, place, version, text, now, beforeLanding);
+export async function commitOwnedRecord(writer, place, version, text, now, { beforeMakingThePlace = async () => {}, beforeLanding = async () => {}, afterLanding = async () => {} } = {}) {
+  requireRecordWriter(writer);
+  await writer.makeFolder(path.dirname(place));
+  await writer.makeFolder(writer.staging);
+  if (version === NO_VERSION_YET) await placeMade(writer, place, now, beforeMakingThePlace);
+  const landed = await landedOn(writer, place, version, text, now, beforeLanding);
   if (!landed) return false;
   await afterLanding();
   await movedOn(place, version + 1);
@@ -104,12 +108,12 @@ async function recordIn(place, afterListingThePlace) {
  * A stage swept before the rename is staged again, and a stage emptied before it leaves an empty
  * place, which is made again.
  */
-async function placeMade(own, place, now, beforeMakingThePlace) {
+async function placeMade(writer, place, now, beforeMakingThePlace) {
   for (;;) {
     const held = await namesIn(place);
     if (held !== undefined && held.length > 0) return;
-    const staged = path.join(own.state, temporaryNameFor(path.basename(place), now()));
-    await makeOwnFolder(own, path.join(staged, String(NO_VERSION_YET)));
+    const staged = path.join(writer.staging, temporaryNameFor(path.basename(place), now()));
+    await writer.makeFolder(path.join(staged, String(NO_VERSION_YET)));
     await beforeMakingThePlace();
     try {
       await rename(staged, place);
@@ -125,10 +129,10 @@ async function placeMade(own, place, now, beforeMakingThePlace) {
  * `version` under its own name. A temporary removed as a crashed write's before the link is written
  * again.
  */
-async function landedOn(own, place, version, text, now, beforeLanding) {
+async function landedOn(writer, place, version, text, now, beforeLanding) {
   await movedTo(place, version);
   for (;;) {
-    const temporary = path.join(own.state, temporaryNameFor(path.basename(place), now()));
+    const temporary = path.join(writer.staging, temporaryNameFor(path.basename(place), now()));
     await writeSynced(temporary, text);
     await beforeLanding();
     try {
@@ -172,7 +176,7 @@ async function movedTo(place, version) {
 /**
  * @param {string} place where a record is kept
  * @returns {string} the file a first commit lands the record in, for a case that places a record by
- *   hand where the member's own folders cannot be had
+ *   hand where its writer cannot be had
  */
 export function firstRecordFile(place) {
   return recordFile(place, 0, 0);

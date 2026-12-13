@@ -1,6 +1,6 @@
 import { serialiseMemberRecord } from '../member-record.mjs';
 import { memberRecordOrNone } from '../member-records.mjs';
-import { ownFoldersOf } from './board-folders.mjs';
+import { ownFoldersOf, writerInOwnFolders } from './board-folders.mjs';
 import { commitOwnedRecord, readOwnedRecord } from './owned-record.mjs';
 import { stateFolderRefusal } from './state-folder.mjs';
 import { BoardRefusal } from '../refusal.mjs';
@@ -37,7 +37,7 @@ export function localMemberRecords(folder, { clock }) {
         const found = memberRecordOrNone(text);
         const changed = await change(found);
         if (changed === undefined) return undefined;
-        const kept = changed === found ? await stillAt(own.memberRecord, version) : await commitOwnedRecord(own, own.memberRecord, version, serialiseMemberRecord(changed), clock.now);
+        const kept = changed === found ? await stillAt(own.memberRecord, version) : await commitOwnedRecord(writerInOwnFolders(own), own.memberRecord, version, serialiseMemberRecord(changed), clock.now);
         if (kept) return changed;
       }
     },
