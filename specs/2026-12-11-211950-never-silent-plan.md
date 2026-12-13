@@ -173,20 +173,30 @@ adapters' wake records. Tests: `test/receiver.test.mjs`, `test/receiver-presence
 - [x] **Run**; see them fail. **Implement**; run the receiver unit tests and both boards' receiver suites green.
       **Commit.**
 
-### T4a: A paused reader holds back nothing on the local board (P-DECIDE, A5)
+### T4a: Members read their own views; a paused reader holds back nothing (P-DECIDE, A5)
 
-The owner's ruling. A receiver paused (Ctrl-Z, a sleeping machine) while it holds a read of the local record open
+The owner's rulings. A receiver paused (Ctrl-Z, a sleeping machine) while it holds a read of the local record open
 stops the forwarder's commits under the rollback journal; since forwarder-on-demand a forwarder waiting on a held
-record keeps its lease, so every post waits with no answer. The record moves to write-ahead logging, whose readers
-never block the writer, first measured to work for read-only readers under another operating-system user, including
-across a forwarder's restart; if the measurement fails, back to the owner before anything larger.
+record keeps its lease, so every post waits with no answer. Write-ahead logging was measured and does not serve: when
+the forwarder closes cleanly SQLite removes the `-wal` and `-shm` files, and a member with no write access to the
+board folder cannot read until a forwarder runs, which an idle board's normal state denies it. So members stop
+reading the record: the forwarder alone opens it, and publishes what each member reads (its unread messages, the facts
+and posts it may see, what `show` and `board posts` answer) to files of that member's, written by the store that holds
+nothing while a writer is paused (`src/local/owned-record.mjs`). A paused member then holds nothing any other process
+waits on, on every board, single-user and multi-user alike.
 
-**Files:** the local record's open (`src/local/`), `TECH_DEBT.md`'s held-read entry. Tests: a door case pausing a
-reader inside a read while a post is delivered; the multi-user measurement recorded in the journal.
+**First a design note** (the builder's, reviewed before any code): which views, their shapes and sizes, when the
+forwarder writes them, how each local read answers from them (a waiting look included), what a read does on a board
+with no forwarder, upgrade from a board whose members read the record, what forwarder-on-demand's starter and claim
+lock assume about members' reads, and the NATS board (unchanged). It goes into the design as a part of its own.
 
-- [ ] **Measure** read-only readers under another user with write-ahead logging, across a forwarder restart.
-- [ ] **Write the failing case:** `a member paused while it holds a read of the record holds back no delivery`. **Run**;
-      see it fail. **Implement**; A5 on the local board green in the whole set twice. **Commit.**
+**Files:** the local adapter's reads, the forwarder's pass, `TECH_DEBT.md`'s held-read entry. Tests: unit cases for
+each view's derivation; a door case pausing a member inside a read while a post is delivered; the port suite on the
+local board.
+
+- [ ] **Design note**, reviewed.
+- [ ] **Write the failing case:** `a member paused while it reads holds back no delivery`. **Run**; see it fail.
+      **Implement**; the port suite and A5 on the local board green in the whole set twice. **Commit.**
 
 ### T4b: The member's record holds its armed receiver (P-STATE, A5)
 
