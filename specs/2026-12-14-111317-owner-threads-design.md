@@ -209,8 +209,14 @@ reply (F4). This is a pure rule over those values, `filing(turn)`:
 Every post the door makes has an id minted in the turn record, so a retried hook posts the same posts. A door fails
 open as never-silent's doors do: a board refusal is reported on standard error and the session goes on.
 
-**What a door cannot know (F6).** A program that types into a terminal pane types as the owner. An installation that
-wakes agents that way, rather than through the board, has those prompts recorded as his; the README says so.
+**Text a program types is declared (the owner's ruling; F6).** A program that types into a terminal pane types as
+the owner to every harness. Before typing, such a program runs `board typed --as <member> <text>` (or the text on
+standard input), which adds the text to the member's turn record as not the owner's. Rule 1 of `filing` leaves out a
+prompt that matches a declared text, and the declaration is consumed by that match. What the owner types into the same
+pane is still his. Rejected: recording all typed text as his and documenting it, which files every brief and relayed
+mail among his threads; and leaving the doors off in sessions a program starts, which loses what he types there.
+A launch prompt given on a harness's command line is measured before the doors are built, and treated as declared or
+as typed by what the measurement shows.
 
 ### P-READ: the reads a reader needs
 
