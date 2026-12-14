@@ -2,14 +2,12 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { allInTurn, runProcess, startSupervised } from './support/places/run-board.mjs';
+import { allInTurn, isRunning, killIfRunning, runProcess, startWatched } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { afterEach, beforeEach, describe, eventually, test, WATCHDOG_MS } from './support/values/watchdog.mjs';
 
 const WATCHDOG = new URL('./support/values/watchdog.mjs', import.meta.url).href;
 const RUN_BOARD = new URL('./support/places/run-board.mjs', import.meta.url).href;
-const HELD_TEST_FILE = fileURLToPath(new URL('./support/places/held-test-file.mjs', import.meta.url));
 const CHILD_WATCHDOG_MS = 1_000;
 const ENDED_BY_THE_WATCHDOG = /the watchdog ended this test file's process, still held \d+ ms after its cases ended, by: .*Timeout/;
 const scratch = scratchFolders('board-test-file-ends-');
@@ -34,6 +32,34 @@ test('a case that passes and leaves a timer behind', () => {
 });
 `;
 
+/**
+ * A file whose case leaves behind two things that hold its process: a timer that never fires, and
+ * a started child that its cleanup never stops, because the cleanup throws first. It writes its own
+ * process id and the child's.
+ */
+const HELD_WITH_FAILED_CLEANUP = `
+import { writeFile } from 'node:fs/promises';
+import { startWatched } from ${JSON.stringify(RUN_BOARD)};
+import { afterEach, test } from ${JSON.stringify(WATCHDOG)};
+
+let child;
+
+afterEach(async () => {
+  failBeforeStopping();
+  await child.stop();
+});
+
+test('a case that starts a child and a timer that never fires', async () => {
+  child = await startWatched(process.execPath, ['-e', 'setInterval(() => {}, 1 << 30)'], { env: process.env, stdio: ['ignore', 'ignore', 'ignore'] });
+  await writeFile(process.env.HELD_TEST_FILE_PIDS, JSON.stringify({ file: process.pid, child: child.pid }));
+  setTimeout(() => {}, 2 ** 31 - 1);
+});
+
+function failBeforeStopping() {
+  throw new Error('this cleanup fails before it stops the child its case started');
+}
+`;
+
 /** What each command `STARTING_THREE` starts runs first: it ignores SIGTERM and SIGHUP, as `board forward` and `nats-server` do not end on them. */
 const IGNORING_TERM_AND_HUP = "process.on('SIGTERM', () => {}); process.on('SIGHUP', () => {});";
 
@@ -43,10 +69,10 @@ const IGNORING_TERM_AND_HUP = "process.on('SIGTERM', () => {}); process.on('SIGH
  * then waits for ever, so the case that runs it can end it from outside.
  */
 const STARTING_THREE = `${RECORDING_ITS_PID}
-import { startSupervised } from ${JSON.stringify(RUN_BOARD)};
+import { startWatched } from ${JSON.stringify(RUN_BOARD)};
 
 test('a case that starts three commands and waits for ever', async () => {
-  const started = (code) => startSupervised(process.execPath, ['-e', ${JSON.stringify(IGNORING_TERM_AND_HUP)} + code], { env: process.env, stdio: ['ignore', 'ignore', 'ignore'] });
+  const started = (code) => startWatched(process.execPath, ['-e', ${JSON.stringify(IGNORING_TERM_AND_HUP)} + code], { env: process.env, stdio: ['ignore', 'ignore', 'ignore'] });
   const [waiting, stopped, spinning] = [await started('setInterval(() => {}, 1 << 30)'), await started('setInterval(() => {}, 1 << 30)'), await started('for (;;);')];
   stopped.kill('SIGSTOP');
   writeFileSync(process.env.HELD_TEST_FILE_PIDS, JSON.stringify({ file: process.pid, waiting: waiting.pid, stopped: stopped.pid, spinning: spinning.pid }));
@@ -71,7 +97,7 @@ function runAlone(file, pidsFile, watchdogMs = CHILD_WATCHDOG_MS) {
  */
 async function startedAlone(t, file, pidsFile) {
   const { NODE_TEST_CONTEXT: _runnersMark, ...env } = process.env;
-  const run = await startSupervised('/bin/sh', ['-c', 'set -m; "$@" & wait $!', 'sh', process.execPath, '--test', '--test-reporter=tap', file], { env: { ...env, HELD_TEST_FILE_PIDS: pidsFile }, stdio: ['ignore', 'ignore', 'ignore'] });
+  const run = await startWatched('/bin/sh', ['-c', 'set -m; "$@" & wait $!', 'sh', process.execPath, '--test', '--test-reporter=tap', file], { env: { ...env, HELD_TEST_FILE_PIDS: pidsFile }, stdio: ['ignore', 'ignore', 'ignore'] });
   t.after(() => run.stop());
   const pids = await eventually(t.signal, () => pidsIn(pidsFile).catch(() => ({})), (written) => written.spinning !== undefined, 'the file writes the process ids of the commands it started');
   const [group, own] = [await groupOf(pids.file), await groupOf(process.pid)];
@@ -90,7 +116,7 @@ async function groupOf(pid) {
 /** Resolves once each command `STARTING_THREE` started has ended. */
 async function everyCommandEnded(signal, pids) {
   for (const name of ['waiting', 'stopped', 'spinning']) {
-    await eventually(signal, () => runs(pids[name]), (running) => !running, `the ${name} command ${pids[name]} has ended`);
+    await eventually(signal, () => isRunning(pids[name]), (running) => !running, `the ${name} command ${pids[name]} has ended`);
   }
 }
 
@@ -102,20 +128,6 @@ async function written(folder, name, text) {
 
 async function pidsIn(file) {
   return JSON.parse(await readFile(file, 'utf8'));
-}
-
-/** Whether process `pid` still runs, as a signal 0 to it tells. */
-function runs(pid) {
-  try {
-    return process.kill(pid, 0);
-  } catch (error) {
-    if (error.code === 'ESRCH') return false;
-    throw error;
-  }
-}
-
-function killIfRunning(pid) {
-  if (runs(pid)) process.kill(pid, 'SIGKILL');
 }
 
 describe('a test file run by `node --test`', () => {
@@ -130,13 +142,13 @@ describe('a test file run by `node --test`', () => {
     await allInTurn(Object.values(left).map((pid) => () => killIfRunning(pid)));
   });
 
-  test('ends at the watchdog when a timer and a supervised child its failed cleanup never stopped still hold it, and the child ends with it', async (t) => {
-    const { status, stdout, stderr } = await runAlone(HELD_TEST_FILE, pidsFile);
+  test('ends at the watchdog when a timer and a started child its failed cleanup never stopped still hold it, and the child ends with it', async (t) => {
+    const { status, stdout, stderr } = await runAlone(await written(folder, 'held-with-failed-cleanup.mjs', HELD_WITH_FAILED_CLEANUP), pidsFile);
     const { child } = await pidsIn(pidsFile);
     assert.equal(status, 1, stdout);
     assert.match(stdout, /this cleanup fails before it stops the child its case started/);
     assert.match(`${stdout}${stderr}`, ENDED_BY_THE_WATCHDOG);
-    await eventually(t.signal, () => runs(child), (running) => !running, `the supervised child ${child} has ended`);
+    await eventually(t.signal, () => isRunning(child), (running) => !running, `the started child ${child} has ended`);
   });
 
   test('killed from outside with SIGKILL, ends every command its case started with it, each ignoring SIGTERM, one stopped with SIGSTOP and one whose loop never yields among them', async (t) => {
@@ -172,7 +184,7 @@ describe('a test file run by `node --test`', () => {
 
 describe('a command a test starts', () => {
   test("runs as the test's own child, with no process between them, under the process id it was started with", async () => {
-    const started = await startSupervised(process.execPath, ['-e', 'process.stdout.write(`${process.pid} ${process.ppid}\\n`); setInterval(() => {}, 1 << 30)'], { env: process.env, stdio: ['ignore', 'pipe', 'ignore'] });
+    const started = await startWatched(process.execPath, ['-e', 'process.stdout.write(`${process.pid} ${process.ppid}\\n`); setInterval(() => {}, 1 << 30)'], { env: process.env, stdio: ['ignore', 'pipe', 'ignore'] });
     try {
       const [said] = await once(started.child.stdout, 'data');
       assert.deepEqual(String(said).trim().split(' ').map(Number), [started.pid, process.pid]);

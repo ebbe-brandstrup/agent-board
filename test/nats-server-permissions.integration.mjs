@@ -54,7 +54,7 @@ async function storedOn(stream, subject) {
   return jsm.streams.getMessage(stream, { last_by_subj: subject }).then((message) => message?.string() ?? null, () => null);
 }
 
-test("A1: a member's credential writes no request in another member's slots, and no record of the board", async (t) => {
+test("A1 a member's credential writes no request in another member's slots, and no record of the board", async (t) => {
   const critics = await asMember(t, critic);
   const forged = { to: builder, id: BoardId.fresh(systemClock), from: critic };
   const asBuilder = { to: critic, id: BoardId.fresh(systemClock), from: builder };
@@ -69,7 +69,7 @@ test("A1: a member's credential writes no request in another member's slots, and
   for (const [stream, subject] of subjects) assert.equal(await storedOn(stream, subject), null, subject);
 });
 
-test("A2: a member's credential reads no record of a message it is neither party to nor granted, by a get or a listing", async (t) => {
+test("A2 a member's credential reads no record of a message it is neither party to nor granted, by a get or a listing", async (t) => {
   const address = { to: critic, id: BoardId.fresh(systemClock), from: builder };
   await (await jetstreamManager(admin)).jetstream().publish(SUBJECTS.post(address), JSON.stringify({ text: 'between the builder and the critic' }));
   const outsiders = await jetstreamManager(await asMember(t, outsider), { checkAPI: false });

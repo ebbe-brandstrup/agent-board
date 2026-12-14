@@ -7,7 +7,7 @@ import { credsAuthenticator } from '@nats-io/nats-core';
 import { createAccount, createOperator, createUser } from '@nats-io/nkeys';
 import { MAX_CONTROL_LINE_BYTES, MAX_PAYLOAD_BYTES } from '../../../../src/nats/layout.mjs';
 import { provisionBoard } from '../../../../src/nats/provision.mjs';
-import { startSupervised } from '../run-board.mjs';
+import { startWatched } from '../run-board.mjs';
 import { after, eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
 
 const UNLIMITED = { conn: -1, subs: -1, data: -1, payload: -1, imports: -1, exports: -1, wildcards: true, leaf: -1, mem_storage: -1, disk_storage: -1, streams: -1, consumer: -1 };
@@ -146,7 +146,7 @@ async function givenToTheServer(url, systemCredential, accountJwt) {
 }
 
 async function launched(folder) {
-  const started = await startSupervised('nats-server', ['-c', path.join(folder, 'server.conf'), '--ports_file_dir', folder], { env: process.env, stdio: ['ignore', 'ignore', 'pipe'] });
+  const started = await startWatched('nats-server', ['-c', path.join(folder, 'server.conf'), '--ports_file_dir', folder], { env: process.env, stdio: ['ignore', 'ignore', 'pipe'] });
   let log = '';
   started.child.stderr.on('data', (chunk) => { log = (log + chunk).slice(-4000); });
   const ports = await portsOf(folder, started, () => log);

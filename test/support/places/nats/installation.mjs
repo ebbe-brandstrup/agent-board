@@ -5,7 +5,7 @@ import path from 'node:path';
 import { GRANTS } from '../../values/members.mjs';
 import { eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
 import { commandPath } from '../commands.mjs';
-import { allInTurn, runBoard, startSupervised, valueOf } from '../run-board.mjs';
+import { allInTurn, runBoard, startWatched, valueOf } from '../run-board.mjs';
 import { startForwarder } from './board-factory.mjs';
 import { natsServerPerFile } from './server.mjs';
 
@@ -38,7 +38,7 @@ export function natsInstallations() {
     await writeFile(config, JSON.stringify({ adapter: 'nats', server: server.url, issuer: server.account }));
     const grants = path.join(home, 'grants');
     await mkdir(grants);
-    await writeFile(path.join(grants, 'contract.json'), JSON.stringify(GRANTS));
+    await writeFile(path.join(grants, 'members.json'), JSON.stringify(GRANTS));
     const env = { ...process.env, BOARD_CONFIG: config, BOARD_KEEPER: '' };
     const run = async (args, input, extra = {}) => valueOf(await runBoard(args, { ...env, ...extra }, { stdin: input }));
     const forward = async () => {
@@ -64,7 +64,7 @@ export function natsInstallations() {
  *   wrote, or does not name it within the watchdog's time; either way it has ended by then
  */
 async function keeper(env, credential) {
-  const started = await startSupervised(process.execPath, [commandPath('board'), 'keep'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const started = await startWatched(process.execPath, [commandPath('board'), 'keep'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const { child } = started;
   child.stdin.end(credential);
   const output = { stdout: '', stderr: '' };

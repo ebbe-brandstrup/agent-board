@@ -11,11 +11,11 @@ import { setTimeout as pause } from 'node:timers/promises';
  * declared through this module's `test`, `describe` and hooks, which end it at `CASE_LIMIT_MS`,
  * so a case that hangs outside any wait ends too, however its file is run. Once a file's cases have
  * ended, its process ends within the watchdog, whatever a case or a failed cleanup left holding it,
- * and every process it supervises ends with it. Each of these bounds holds as long as the event loop
- * gets a turn: a loop that never gives it one holds the process past any timer, and only whoever
- * runs the file can end it. None is an assertion about the product: the watchdog is set well beyond
- * any wait's normal length, and a loaded machine raises it with the environment variable
- * `BOARD_TEST_WATCHDOG_MS`.
+ * and every process it started through `startWatched` ends with it. Each of these bounds holds as
+ * long as the event loop gets a turn: a loop that never gives it one holds the process past any
+ * timer, and only whoever runs the file can end it. None is an assertion about the product: the
+ * watchdog is set well beyond any wait's normal length, and a loaded machine raises it with the
+ * environment variable `BOARD_TEST_WATCHDOG_MS`.
  */
 export const WATCHDOG_MS = watchdogFrom(process.env.BOARD_TEST_WATCHDOG_MS);
 
@@ -36,8 +36,8 @@ let casesEnded = false;
  * ended at the watchdog together rather than each at `CASE_LIMIT_MS`.
  * Its cases have ended where `node:test` says they have, at its first top-level `after` hook, which
  * this module registers as it is loaded, before any file's own; `node --test-force-exit` ends a run
- * at the same point. Ending the process closes the lifeline of every process it supervises
- * (`startSupervised` in `test/support/places/run-board.mjs`), so those end too.
+ * at the same point. Ending the process closes the lifeline of every process it started
+ * (`startWatched` in `test/support/places/run-board.mjs`), so those end too.
  */
 nodeAfter(() => {
   casesEnded = true;

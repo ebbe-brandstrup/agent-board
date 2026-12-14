@@ -9,16 +9,14 @@ import { FORWARDER_LOG } from '../../../../src/local/forwarder-starter.mjs';
 import { loadSqlite } from '../../../../src/local/sqlite.mjs';
 import { MemberId } from '../../../../src/member-id.mjs';
 import { afterAPass } from '../pass-marker.mjs';
-import { allInTurn, runBoard, startSupervised, stopAll, valueOf } from '../run-board.mjs';
+import { beganWith, CASE_WAKE_INTERVAL_MS } from '../case-boards.mjs';
+import { allInTurn, runBoard, startWatched, stopAll, valueOf } from '../run-board.mjs';
 import { commandPath } from '../commands.mjs';
 import { eventually } from '../../values/watchdog.mjs';
 import { systemTiming } from '../../values/clock.mjs';
 import { allEnded, boardProcesses, endBoardProcesses, signalAll } from './started-forwarders.mjs';
 
 const { DatabaseSync } = await loadSqlite();
-
-/** The wake interval of a case's board where the case gives none: short, so cases with several wakes stay quick. */
-export const CASE_WAKE_INTERVAL_MS = 250;
 
 /** Why the local board, run by one operating-system user, cannot refuse one member's caller acting as another. */
 const ONE_USER = "the local board refuses a member's caller acting as another member, whether posting as it or committing or reading its wake, only where members run as distinct operating-system users, and these cases run as one";
@@ -27,11 +25,10 @@ const ONE_USER = "the local board refuses a member's caller acting as another me
 const NOT_AS_ROOT = "the local board's cases keep a board's commands from starting forwarders by making its forwarders folder unwritable, and root writes in every folder whatever its mode, so they run as a user other than root";
 
 /**
- * A board factory for the contract cases: a local board in a fresh temporary folder, reached
- * through the `board` command with `BOARD_CONFIG` naming that folder, so no case touches the
- * machine's own board. Its configuration sets the wake interval a case gives, and
- * `CASE_WAKE_INTERVAL_MS` otherwise, so a case's sessions are woken one after another without waiting
- * out the board's default.
+ * A local board for a case, in a fresh temporary folder, reached through the `board` command with
+ * `BOARD_CONFIG` naming that folder, so no case touches the machine's own board. Its configuration
+ * sets the wake interval a case gives, and `CASE_WAKE_INTERVAL_MS` otherwise, so a case's sessions
+ * are woken one after another without waiting out the board's default.
  *
  * - `run(args, { stdin })` runs `board` with no particular caller identity.
  * - `grant(table, name?)` writes a grants table as JSON, `writeGrantsText(name, text)` writes a
@@ -86,7 +83,7 @@ const NOT_AS_ROOT = "the local board's cases keep a board's commands from starti
  */
 export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leases } = {}) {
   if (userInfo().uid === 0) throw new Error(NOT_AS_ROOT);
-  const home = await mkdtemp(path.join(tmpdir(), 'board-contract-'));
+  const home = await mkdtemp(path.join(tmpdir(), 'board-local-'));
   const folder = path.join(home, 'board');
   const config = path.join(home, 'config.json');
   await writeFile(config, JSON.stringify({ adapter: 'local', folder, wakeInterval, leases }));
@@ -114,7 +111,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     run,
     runText: (args, input) => runBoard(args, env, input),
     as: () => ({ run }),
-    grant: (table, name = 'contract') => writeGrants(folder, name, table),
+    grant: (table, name = 'members') => writeGrants(folder, name, table),
     writeGrantsText: (name, text) => writeInBoard(folder, path.join(folder, 'grants', `${name}.json`), text, systemTiming.clock.now),
     removeGrantsTable: (name) => rm(path.join(folder, 'grants', `${name}.json`)),
     allowForwarders: () => letForwardersRun(true),
@@ -234,7 +231,7 @@ async function writeGrants(folder, name, table) {
 async function startForwarder(env, home, folder, signal) {
   const output = path.join(home, `forwarder-${randomUUID()}.out`);
   const file = await open(output, 'w');
-  const started = await startSupervised(process.execPath, [commandPath('board'), 'forward', '--watch', '20'], { env, stdio: ['ignore', file.fd, file.fd] });
+  const started = await startWatched(process.execPath, [commandPath('board'), 'forward', '--watch', '20'], { env, stdio: ['ignore', file.fd, file.fd] });
   await file.close();
   try {
     await beganWith(output, started, { forwarding: folder }, signal);
@@ -243,13 +240,4 @@ async function startForwarder(env, home, folder, signal) {
     throw error;
   }
   return { output, pid: started.pid, kill: started.kill, stop: started.stop };
-}
-
-/** Waits for the forwarder's first whole line, or for it to exit, and throws unless that line is `expected`. */
-export async function beganWith(output, started, expected, signal) {
-  const ended = () => started.child.exitCode !== null || started.child.signalCode !== null;
-  const text = await eventually(signal, () => readFile(output, 'utf8'), (written) => written.includes('\n') || ended(), 'the forwarder says what it forwards, or exits');
-  if (!text.includes('\n')) throw new Error(`board forward exited ${started.child.exitCode ?? started.child.signalCode} before it started: ${text}`);
-  const [line] = text.split('\n');
-  if (line !== JSON.stringify(expected)) throw new Error(`the forwarder began with ${line}, not ${JSON.stringify(expected)}`);
 }

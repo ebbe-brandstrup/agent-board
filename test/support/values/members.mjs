@@ -1,4 +1,4 @@
-/** The members every contract case runs with, and who works with whom among them. */
+/** The members the cases run with, and who works with whom among them. */
 export const MEMBERS = Object.freeze({
   orchestrator: 'run/orchestrator',
   builder: 'run/builder',
@@ -19,7 +19,7 @@ export const GRANTS = Object.freeze({
   },
 });
 
-/** The recorder's member, granted to read every member of the contract's grants and to address no one. */
+/** The recorder's member, granted to read every member of `GRANTS` and to address no one. */
 export const RECORDER = 'run/recorder';
 
 export const RECORDER_GRANTS = Object.freeze({ members: { [RECORDER]: { read: Object.values(MEMBERS) } } });

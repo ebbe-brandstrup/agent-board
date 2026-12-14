@@ -262,14 +262,6 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.equal(await portAs(critic).lastWake(critic), undefined);
     });
 
-    test('the board gives its records only to a member that posts nothing, and refuses one that may post as not-granted', async () => {
-      await board.grant(RECORDER_GRANTS, 'recorder');
-      const posted = await post('in the history');
-      const given = await portAs(recorder).records(recorder, {});
-      assert.ok(given.records.some((record) => record.id?.toString() === posted.id), JSON.stringify(given.records));
-      await assert.rejects(portAs(builder).records(builder, {}), (error) => refusedAs('not-granted')(error) && error.message === `${builder} may post, and the board gives its records only to a member that posts nothing`);
-    });
-
     test('records read from the position a read gave go on to what the board recorded since, and a position the board never gave is refused bad-position', async () => {
       await board.grant(RECORDER_GRANTS, 'recorder');
       const port = portAs(recorder);
@@ -297,8 +289,9 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.deepEqual([...widened.ids].sort(), [during.id, `${during.id}.delivered`]);
     });
 
-    test('an operation the grants do not allow is refused not-granted: a post to a member its sender may not address, writing nothing, and, while no forwarder runs, a listing of a member its reader may not read and a read by a reader that may read the message and is not its recipient', async () => {
+    test("an operation the grants do not allow is refused not-granted: a post to a member its sender may not address, writing nothing, the board's records to a member that may post, and, while no forwarder runs, a listing of a member its reader may not read and a read by a reader that may read the message and is not its recipient", async () => {
       await assert.rejects(portAs(critic).post({ from: critic, to: outsider, text: 'not for you' }), refusedAs('not-granted'));
+      await assert.rejects(portAs(builder).records(builder, {}), (error) => refusedAs('not-granted')(error) && error.message === `${builder} may post, and the board gives its records only to a member that posts nothing`);
       assert.deepEqual(await portAs(orchestrator).posts(orchestrator, critic), []);
       const posted = await post('to the critic');
       await board.stop();

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * A stand-in for an agy session with the agent-board plugin, doing what agy was observed to do
- * (the journal's "T1: what agy does, measured"). It keeps a transcript in agy's step shape, one JSON
- * object per line, and runs the plugin's hook commands from the plugin's own `hooks.json`, through
- * `sh -c` in the plugin's folder with `PLUGIN_ROOT` set, each with agy's event on standard input.
+ * (`.journals/2026-12-10-163946-agy-harness.md`, "T1: what agy does, measured"). It keeps a
+ * transcript in agy's step shape, one JSON object per line, and runs the plugin's hook commands from
+ * the plugin's own `hooks.json`, through `sh -c` in the plugin's folder with `PLUGIN_ROOT` set, each
+ * with agy's event on standard input.
  *
  * A turn is a model call, which appends a `PLANNER_RESPONSE` step and runs `PostInvocation`, and then
  * `Stop`. A `Stop` answer that continues injects its reason as a system message, and the stand-in,

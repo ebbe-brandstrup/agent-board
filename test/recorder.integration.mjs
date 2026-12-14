@@ -14,7 +14,7 @@ import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/mem
 import { systemTiming, virtualClock } from './support/values/clock.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
-import { recordOnce, viewTables } from './support/places/contract/recorder.mjs';
+import { recordOnce, viewTables } from './support/places/recorder.mjs';
 
 const [builder, critic, recorder] = [MEMBERS.builder, MEMBERS.critic, RECORDER].map((id) => MemberId.parse(id));
 const newScratch = scratchFolders('board-recorder-');

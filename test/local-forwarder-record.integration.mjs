@@ -14,7 +14,7 @@ import { scratchFolders } from './support/places/scratch.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 import { boundedClock, virtualClock } from './support/values/clock.mjs';
 import { makeBoardFolder } from '../src/local/board-folders.mjs';
-import { startSupervised } from './support/places/run-board.mjs';
+import { startWatched } from './support/places/run-board.mjs';
 
 const NOW = msOfTime('2026-11-27T10:00:00.000Z');
 const LEASE_MS = 2000;
@@ -32,7 +32,7 @@ const liveAt = async (folder, now) => hasLiveForwarder(await readForwarderRecord
 const leaseOf = (holder) => ({ holder, length: LEASE_MS });
 /** A clock at `time`, which a case moves. */
 const clockAt = (time) => virtualClock(time);
-const isRunning = (error) => error instanceof BoardRefusal && error.code === 'forwarder-running';
+const refusedAsRunning = (error) => error instanceof BoardRefusal && error.code === 'forwarder-running';
 const holdersIn = async (folder) => (await readForwarderRecords(folder)).map(({ holder }) => holder).sort();
 
 /** A stop signal that aborts once `clock` has been slept three times, so a wait on it is stopped while it waits. */
@@ -49,7 +49,7 @@ function abortedAfterThreeSleeps(clock) {
 test("a renewal that finds another forwarder's record live is refused, writes nothing, and leaves that record live", async () => {
   const folder = await newFolder();
   await takeForwarderRecord(folder, leaseOf('running'), { clock: clockAt(NOW) });
-  await assert.rejects(renewForwarderRecord(folder, leaseOf('resumed'), { clock: clockAt(NOW + 1000) }), isRunning);
+  await assert.rejects(renewForwarderRecord(folder, leaseOf('resumed'), { clock: clockAt(NOW + 1000) }), refusedAsRunning);
   assert.deepEqual(await holdersIn(folder), ['running']);
   assert.equal(await liveAt(folder, NOW + 1000), true);
 });
@@ -84,7 +84,7 @@ for (const { gone, folderOf } of [
 test("a forwarder starts only while no other's record is live, and removes the expired ones it finds", async () => {
   const folder = await newFolder();
   await takeForwarderRecord(folder, leaseOf('first'), { clock: clockAt(NOW) });
-  await assert.rejects(takeForwarderRecord(folder, leaseOf('second'), { clock: clockAt(NOW + 1000) }), isRunning);
+  await assert.rejects(takeForwarderRecord(folder, leaseOf('second'), { clock: clockAt(NOW + 1000) }), refusedAsRunning);
   await takeForwarderRecord(folder, leaseOf('second'), { clock: clockAt(NOW + 3000) });
   assert.deepEqual(await holdersIn(folder), ['second']);
 });
@@ -108,7 +108,7 @@ test('eight claims made at once in one process leave one holder, the others refu
   const folder = await newFolder();
   const holders = Array.from({ length: 8 }, (_, index) => `holder-${index}`);
   const outcomes = await Promise.allSettled(holders.map((holder) => takeForwarderRecord(folder, leaseOf(holder), { clock: clockAt(NOW) })));
-  assert.deepEqual(outcomes.filter(({ status }) => status === 'rejected').map(({ reason }) => isRunning(reason)), Array(7).fill(true));
+  assert.deepEqual(outcomes.filter(({ status }) => status === 'rejected').map(({ reason }) => refusedAsRunning(reason)), Array(7).fill(true));
   assert.equal((await holdersIn(folder)).length, 1);
 });
 
@@ -158,7 +158,7 @@ function holdingTheLock(folder) {
       return new Promise(() => {});
     });
   `;
-  return startSupervised(process.execPath, ['--input-type=module', '-e', script], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] });
+  return startWatched(process.execPath, ['--input-type=module', '-e', script], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] });
 }
 
 test('a forwarder killed while it holds the claim lock does not stop the next claim once its record lapses', async (t) => {
@@ -167,7 +167,7 @@ test('a forwarder killed while it holds the claim lock does not stop the next cl
   await settles(t.signal, once(holder.child.stdout, 'data'), 'the forwarder holds the claim lock');
   holder.kill('SIGKILL');
   await settles(t.signal, holder.exited, 'the killed forwarder ends');
-  await assert.rejects(takeForwarderRecord(folder, leaseOf('next'), { clock: clockAt(NOW + 1000) }), isRunning);
+  await assert.rejects(takeForwarderRecord(folder, leaseOf('next'), { clock: clockAt(NOW + 1000) }), refusedAsRunning);
   await takeForwarderRecord(folder, leaseOf('next'), { clock: clockAt(NOW + 3000) });
   assert.deepEqual(await holdersIn(folder), ['next']);
   await holder.stop();

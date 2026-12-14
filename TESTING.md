@@ -6,8 +6,8 @@ shipped commands. A fourth layer, the **harness suite**, is real sessions of eac
 after `full-gate`. Each claim is proven once, at the cheapest layer that can show it, so the expensive layers grow with
 the number of boards, harnesses and flows rather than with the number of rules.
 
-This file is the standard every test written or changed follows. A test written before a convention was stated here
-may not follow it; [`TECH_DEBT.md`](TECH_DEBT.md) records which kinds of test, and what moves them.
+This file is the standard every test written or changed follows. A test or gate that does not follow a rule stated
+here is recorded in [`TECH_DEBT.md`](TECH_DEBT.md), with what moves it to the rule.
 
 ## Principles
 
@@ -56,13 +56,14 @@ and `eval`, and no more: a deliberate way around them is for review to hold. Eac
 why, and, where the case belongs in another kind of file, which kind. A fixture belongs with the values it builds
 (unit-safe) or with the places it builds (door and flow only), so the boundary is a rule over imports rather than a
 list of files. The rule reads a file's own imports only: a unit test may still reach a process through the code it
-tests, as the test of a command's output reaches `src/process-io.mjs`, and it calls only the part that takes its
-collaborators as values.
+tests, as the test of a command's output reaches the module that writes to the process's streams, and it calls only
+the part that takes its collaborators as values.
 
 **A board port suite** is one suite of cases each real board passes through its port: the local board and the NATS
 board. It covers what the port promises about storage and order, and carries one case per kind of refusal a port
-reports, to show the adapter wires the core in; it does not re-prove the rules the cores decide, such as grants and
-visibility.
+reports. Where a core decides a rule from what an adapter gives it, such as the grants and what a reader may see, the
+suite holds one case per rule on each board, to show the adapter gives the core what it decides from; the rule's own
+cases are the core's unit tests.
 
 **A flow runs the commands from `dist/`** in the full gate, and from `bin/` while iterating. Setting
 `BOARD_COMMANDS_FROM=dist` runs any suite against the one-file build instead of `bin/`, copied into a temporary folder
@@ -83,7 +84,8 @@ A case that leaks state into another file's cases is therefore not caught by the
 for a whole run says so in the catalogue below.
 
 **No test sends a process a crash signal** (`SIGQUIT`, `SIGABRT`, `SIGSEGV`), which the operating system answers with
-a crash report. A case that must kill a process uses `SIGKILL` or `SIGTERM`.
+a crash report, and eslint refuses one named in a test file's strings. A case that must kill a process uses `SIGKILL`
+or `SIGTERM`.
 
 **The clock is given, never read.** The code under test reads and waits only on the clock it is given. A unit case
 moves a virtual clock (`test/support/values/clock.mjs`); eslint refuses a test that reads the machine's clock or a
@@ -137,9 +139,9 @@ quick gate wall time: <seconds> s
 full gate wall time: <seconds> s
 ```
 
-`quick-gate` and `full-gate` run their commands through `scripts/timed.mjs`, which prints the line and exits with the
-command's status. The aims are aims, not pass marks: a gate that runs longer still passes, and its time is reported
-with its largest remaining cost rather than met by trimming coverage.
+`quick-gate` and `full-gate` each print that line after their commands, and exit with the commands' status. The aims
+are aims, not pass marks: a gate that runs longer still passes, and its time is reported with its largest remaining
+cost rather than met by trimming coverage.
 
 **A recorded time carries its revision and the one-minute load at its start and at its end.** A time taken on a busy
 machine measures the machine, so a figure without its load is not recorded.
@@ -184,7 +186,7 @@ fixture that holds state across a file or a run says so.
 | `watchdog.mjs` | `test`, `describe` and the hooks with the case limit; `eventually` and `settles`, the waits bounded by the watchdog; ending a file's process, failing, when something still holds it one watchdog after its cases have ended | free; a wait that probes through a command run pays that run on every probe; a file that holds its process fails after one watchdog |
 | `clock.mjs` | `virtualClock`, `boundedClock` and `steppedClock`, clocks a case moves; `systemTiming`, the machine's clock with default leases | free |
 | `members.mjs` | `MEMBERS` and `GRANTS`, the members the cases run with and who works with whom among them; `RECORDER` and `RECORDER_GRANTS`, the recorder's member and its grants | free |
-| `local/outbox-requests.mjs` | post and acknowledgement requests as a member's command writes them, and fresh message ids in the order the board decides them | free |
+| `local/outbox-requests.mjs` | post and acknowledgement requests as a member's command writes them | free |
 | `local/without-board-entry.mjs` | what a board opened in a case's own process is given so that it starts no forwarder: a running command with no `board` entry beside it | free |
 | `record-lookup.mjs` | the board's record as a decision looks it up, over values, and a record that counts its lookups | free |
 | `nats/stub-connection.mjs` | a stand-in for a NATS connection's wire, for unit tests that count requests | free |
@@ -194,23 +196,23 @@ fixture that holds state across a file or a run says so.
 
 | Fixture under `test/support/places/` | What it builds | Cost |
 | --- | --- | --- |
-| `run-board.mjs` | `runBoard`, `runCommand` and `runProcess` run a command to its end, started as `startSupervised` starts a long-lived one: as the file's own child, run by `/bin/sh`, which starts a watcher that kills it once the file's process has ended and then becomes the command; `valueOf` reads the one JSON value a command printed; `textOf` reads a stream to its end as text; `stopAll` and `allInTurn` run every step of a cleanup whatever one of them does; `killIfRunning` kills a process a case's command started rather than the case | each command run is one start of its program, plus a shell's start and a watcher shell that sleeps until the command ends, and whatever the command opens; the unit of cost in most door cases |
+| `run-board.mjs` | `runBoard`, `runCommand` and `runProcess` run a command to its end, started as `startWatched` starts a long-lived one: as the file's own child, run by `/bin/sh`, which starts a watcher that kills it once the file's process has ended and then becomes the command; `valueOf` reads the one JSON value a command printed; `textOf` reads a stream to its end as text; `stopAll` and `allInTurn` run every step of a cleanup whatever one of them does; `killIfRunning` kills a process a case's command started rather than the case, and `isRunning` says whether a process runs | each command run is one start of its program, plus a shell's start and a watcher shell that sleeps until the command ends, and whatever the command opens; the unit of cost in most door cases |
 | `commands.mjs` | the path of each command, from `bin/`, or with `BOARD_COMMANDS_FROM=dist` from a copy of `dist/` in a temporary folder; the agy plugin's folder | one copy per file, held for the file's run |
 | `scratch.mjs` | temporary folders for one file, removed after its tests | cheap |
 | `pass-marker.mjs` | `afterAWholePass`, and `afterAPass` through the `post` command: two posts in turn that each answer delivered, proving every member's requests placed before were looked at by a forwarder pass, whatever the members' order | two command runs per use |
 | `local/board-factory.mjs` | `newLocalBoard`: a local board in a fresh temporary folder, its configuration and grants; `start()` runs a forwarder started through `run-board.mjs`; `holdDelivery`, `pauseForwarders`, `killForwarders`; `present(member)`, a member's presence as a port in the case's process answers it; a forwarder runs only between `start()` or `allowForwarders()` and `stop()` | per case: a folder, plus a forwarder process when started |
-| `local/board-files.mjs` | reads and writes in a local board folder: outbox files as a member writes them, refusals and posts read through the record store | in-process SQLite; cheap |
+| `local/board-files.mjs` | reads and writes in a local board folder: outbox files as a member writes them, and, for a case whose subject is the record itself, the posts it holds and those not yet acknowledged, read through the record store | in-process SQLite; cheap |
 | `local/outbox-files.mjs` | `placeInOutbox`: requests placed in an outbox, many at once by staging and renaming | in-process; a full outbox is a few hundred files |
 | `local/forwarder-liveness.mjs` | the forwarder records live now on the machine's clock | in-process; cheap |
 | `local/started-forwarders.mjs` | the processes working in a board folder, the forwarders its commands started; ends them all | `/proc` on Linux, one `lsof` run per look elsewhere |
 | `local/held-at-release.mjs` | the real `board` entry, wrapped so a forwarder ending idle waits before it removes its lease record until the case lets it go | per case: a folder; command runs as through `run-board.mjs` |
 | `nats/server.mjs` | `natsServerPerFile`: one `nats-server` for the file that calls it, with an operator, a system account, a JWT resolver and JetStream in a temporary folder, on a port the system chooses; its `account()` is a board account of its own on that server, given to the server through the system account, with the board's stream and buckets. `startNatsServer`: a server of its own with one board account, for a case that stops, pauses or restarts its server | `natsServerPerFile`: one `nats-server` process per file, held for the file's run, and an account and its provisioning per case; `startNatsServer`: a process and its provisioning per call |
-| `nats/board-factory.mjs` | `newNatsBoard`: a board in the account it is given, or on a server of its own; a grants folder, a credential and an in-process keeper per member granted; `port(member)` opens the board's port as that member, and `openPort(member)` opens one a case closes itself; `present(member)`, a member's presence as a port in the case's process answers it; `start()` runs a forwarder started through `run-board.mjs` | per board: its account and provisioning, and a server where it is given no account, a credential issue and keeper per member, a forwarder process when started; the most expensive fixture |
+| `nats/board-factory.mjs` | `newNatsBoard`: a board in the account it is given, or on a server of its own; a grants folder, a credential and an in-process keeper per member granted; `port(member)` opens the board's port as that member, under its own keeper or one the case gives, and `openPort(member)` opens one a case closes itself; `present(member)`, a member's presence as a port in the case's process answers it; `start()` runs a forwarder started through `run-board.mjs` | per board: its account and provisioning, and a server where it is given no account, a credential issue and keeper per member, a forwarder process when started; the most expensive fixture |
 | `nats/cutting-proxy.mjs` | a TCP proxy that forwards one publish, then withholds replies and cuts the client | in-process; cheap |
 | `codex-calls.mjs` | `codexCalls`: a stand-in for the `codex` command, first on a receiver's path, which records each command line it is given and exits 0 | a Node start per call |
-| `contract/recorder.mjs` | `recordOnce` and `recordWatching` run `board-recorder`; readers of its view; an in-process OTLP sink | one recorder process per call |
-| `held-test-file.mjs` | a file of cases, not run by the gates, whose case leaves a timer and a started child holding its process and whose cleanup fails before stopping the child; `test-file-ends.integration.mjs` runs it to show the watchdog ends the file's process and the child then ends with it | one `node --test` run and its child |
+| `recorder.mjs` | `recordOnce` and `recordWatching` run `board-recorder`; readers of its view; an in-process OTLP sink | one recorder process per call |
 | `board-port-suite.mjs` | `boardPortSuite`: the board port suite, a fresh board for each case reached through ports that act as its members, run on the local board by `board-port-local.integration.mjs` and on the NATS board by `board-port-nats.integration.mjs` | per case: a board and its forwarder process; on NATS, an account on the file's server rather than a server |
+| `case-boards.mjs` | what both board factories share: the wake interval a case's board has where the case gives none, and `beganWith`, the wait for a started forwarder's first line | free; a wait on a file per started forwarder |
 | `flow-boards.mjs` | `flowBoards`: the boards a flow runs on, a local board in a folder of its own and a NATS board in an account of its own on the file's one server | as the board factories; the file's `nats-server` is started at its first NATS board and held for the file's run |
 | `local/killed-mid-decision.mjs` | a local board's record as a forwarder killed mid-commit leaves it, its rollback journal hot | one Node process, which writes 8 MiB into the record before it is killed |
 | `nats/installation.mjs` | `natsInstallations`: NATS installations as an operator sees them, each an account of its own on the file's one server with a configuration and a grants folder, which runs `board forward` and `board keep` on it and stops them, newest first, once the case ends | one `nats-server` per file, an account per installation, a process per keeper and per forwarder |
@@ -220,6 +222,9 @@ fixture that holds state across a file or a run says so.
 Traps:
 
 - A new worktree needs `npm ci` before any gate runs.
+- `node --test` with no file named runs every module under `test/`, by Node's own patterns: every unit, door and flow
+  file, the flows from `bin/`, and each fixture as a file of its own, the stand-in harness sessions among them, which
+  fail when run that way. Run a gate, or name the files.
 - `nats-server` must be on the path for the NATS doors and flows; each file starts its own servers, with JetStream in a
   temporary folder, on ports the system chooses, and stops them. The integration tests need no network.
 - A case whose claim one board cannot make, such as a member refused when it posts as another where the local suite's

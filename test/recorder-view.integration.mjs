@@ -5,7 +5,7 @@ import path from 'node:path';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { openView } from '../src/recorder/view.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { viewTablesIfBuilt } from './support/places/contract/recorder.mjs';
+import { viewTablesIfBuilt } from './support/places/recorder.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { boundedClock, virtualClock } from './support/values/clock.mjs';
 

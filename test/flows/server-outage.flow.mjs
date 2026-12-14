@@ -2,7 +2,7 @@ import { describe, test, afterEach, eventually } from '../support/values/watchdo
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { newNatsBoard } from '../support/places/nats/board-factory.mjs';
-import { recordWatching, viewTablesIfBuilt } from '../support/places/contract/recorder.mjs';
+import { recordWatching, viewTablesIfBuilt } from '../support/places/recorder.mjs';
 import { scratchFolders } from '../support/places/scratch.mjs';
 import { GRANTS, MEMBERS, RECORDER_GRANTS } from '../support/values/members.mjs';
 

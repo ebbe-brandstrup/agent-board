@@ -13,9 +13,9 @@ import { apiReply, connectionToSlowServer, notFound } from './support/values/nat
  * unanswered, and fails where the library's call does not come back with its answer, as it would
  * where a library change made that call another way.
  */
-const clientToSlowServer = (answer, manyAnswer) => {
+const clientToSlowServer = (answer, manyAnswer, timing = timingOf(undefined, systemClock)) => {
   const nc = connectionToSlowServer({ answer, manyAnswer });
-  return clientOver(nc, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, systemClock)).then((client) => ({ client, nc }));
+  return clientOver(nc, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timing).then((client) => ({ client, nc }));
 };
 
 const INFO = { type: 'io.nats.jetstream.api.v1.consumer_info_response', stream_name: 'S', name: 'c', created: '2026-12-08T10:00:00Z', config: {}, delivered: { consumer_seq: 0, stream_seq: 0 }, ack_floor: { consumer_seq: 0, stream_seq: 0 }, num_ack_pending: 0, num_redelivered: 0, num_waiting: 0, num_pending: 7 };
@@ -64,4 +64,21 @@ test('a client is connected with the connection lease as its connect limit and i
   await connectWith({ server: 'nats://stub' }, 'a credential', timingOf({ connection: 9000 }, systemClock), async (given) => { options.push(given); return nc; });
   const { timeout, pingInterval, maxPingOut, reconnect, servers } = options[0];
   assert.deepEqual({ timeout, pingInterval, maxPingOut, reconnect, servers }, { timeout: 9000, pingInterval: 3000, maxPingOut: 2, reconnect: false, servers: 'nats://stub' });
+});
+
+test('every request the client makes waits for its answer as long as its timing says, and a pull that long past the pull\'s own wait', async () => {
+  const requestWait = 250;
+  const answer = (subject) => {
+    if (subject.includes('DIRECT.GET')) return notFound();
+    return apiReply(subject.includes('CONSUMER.INFO') ? INFO : { stream: 'BOARD', seq: 4 });
+  };
+  const { client, nc } = await clientToSlowServer(answer, undefined, { ...timingOf(undefined, systemClock), requestWait });
+  await client.writeOnce('board.post.x', 'text');
+  await client.jsm.consumers.info('S', 'c');
+  await client.batch([{ subject: 'board.post.a', payload: '1' }, { subject: 'board.post.b', payload: '2' }]);
+  await client.pullOne('S', 'c', 100);
+  assert.deepEqual(
+    Object.fromEntries(['board.post.x', '$JS.API.CONSUMER.INFO.S.c', 'board.post.b', '$JS.API.CONSUMER.MSG.NEXT.S.c'].map((subject) => [subject, nc.waited.get(subject)])),
+    { 'board.post.x': 250, '$JS.API.CONSUMER.INFO.S.c': 250, 'board.post.b': 250, '$JS.API.CONSUMER.MSG.NEXT.S.c': 350 },
+  );
 });

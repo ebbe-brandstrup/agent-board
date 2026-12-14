@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
-import { startSupervised } from './support/places/run-board.mjs';
+import { startWatched } from './support/places/run-board.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { commandPath } from './support/places/commands.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
@@ -52,7 +52,7 @@ test('receivers waiting on a member with thousands of handed, unread messages do
   const ids = await recordPostsTo(folder.record, critic, HANDED_UNREAD);
   await board.port().commitWake(critic, { session: SessionId.parse(SESSION), ids: ids.map(String), at: AT_MS });
 
-  const starting = Array.from({ length: WAITING_RECEIVERS }, () => startSupervised(process.execPath, ['--input-type=module', '-e', WAITER, board.folder, MEMBERS.critic, SESSION, commandPath('board')], { env: board.envOf(), stdio: ['ignore', 'pipe', 'inherit'] }));
+  const starting = Array.from({ length: WAITING_RECEIVERS }, () => startWatched(process.execPath, ['--input-type=module', '-e', WAITER, board.folder, MEMBERS.critic, SESSION, commandPath('board')], { env: board.envOf(), stdio: ['ignore', 'pipe', 'inherit'] }));
   waitersFirst = async () => {
     const waiters = (await Promise.allSettled(starting)).filter(({ status }) => status === 'fulfilled').map(({ value }) => value);
     for (const waiter of waiters) waiter.kill('SIGKILL');

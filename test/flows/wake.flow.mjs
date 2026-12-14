@@ -1,13 +1,13 @@
 import { describe, test, afterEach, eventually, settles } from '../support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir, userInfo } from 'node:os';
+import { userInfo } from 'node:os';
 import path from 'node:path';
 import { agyPluginPath, commandPath } from '../support/places/commands.mjs';
 import { codexCalls } from '../support/places/codex-calls.mjs';
 import { flowBoards } from '../support/places/flow-boards.mjs';
-import { allInTurn, runProcess, startSupervised, textOf } from '../support/places/run-board.mjs';
+import { scratchFolders } from '../support/places/scratch.mjs';
+import { runProcess, startWatched, textOf } from '../support/places/run-board.mjs';
 import { frameShown } from '../support/values/frames.mjs';
 import { harnessEvent } from '../support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from '../support/values/members.mjs';
@@ -28,17 +28,18 @@ const frameOf = (kind, posted) => frameShown(posted, { from: builder, text: TEXT
 const handedOver = (id, ended) => ({ read: [], queued: [], refused: [], handedOver: [id], failed: [], ended });
 
 const boards = flowBoards();
+const newScratch = scratchFolders('board-wake-flow-');
 
 for (const [kind, openBoard] of Object.entries(boards)) {
   describe(`A14 a wake hands a message over framed with its sender and what the ${kind} board verified it by`, () => {
     let board;
     let scratch;
-    afterEach(() => allInTurn([() => board?.close(), () => scratch && rm(scratch, { recursive: true, force: true })]));
+    afterEach(() => board?.close());
     const opened = async () => {
       board = await openBoard();
       await board.grant(BUILDER_NAMES_ITS_USER);
       await board.start();
-      scratch = await mkdtemp(path.join(tmpdir(), 'board-wake-flow-'));
+      scratch = await newScratch();
       return board;
     };
     const post = async (on) => (await on.run(['post', '--from', builder, '--to', critic, TEXT])).value;
@@ -73,7 +74,7 @@ for (const [kind, openBoard] of Object.entries(boards)) {
     test('A6 codex: a receiver started on a thread queues the message on it with codex queue, and goes on until it is stopped', async ({ signal }) => {
       const on = await opened();
       const codex = codexCalls(scratch);
-      const receiver = await startSupervised(process.execPath, [commandPath('board-receive'), '--as', critic, '--harness', 'codex', '--session', 'a-codex-thread'], { env: codex.envOver(on.envOf(critic)), stdio: ['ignore', 'pipe', 'pipe'] });
+      const receiver = await startWatched(process.execPath, [commandPath('board-receive'), '--as', critic, '--harness', 'codex', '--session', 'a-codex-thread'], { env: codex.envOver(on.envOf(critic)), stdio: ['ignore', 'pipe', 'pipe'] });
       try {
         const stdout = textOf(receiver.child.stdout);
         const closed = once(receiver.child, 'close');

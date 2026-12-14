@@ -4,7 +4,7 @@ import { readFile, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
-import { boardProcesses, isRunning, signalAll } from './support/places/local/started-forwarders.mjs';
+import { boardProcesses, signalAll } from './support/places/local/started-forwarders.mjs';
 import { entryHeldAtRelease } from './support/places/local/held-at-release.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
@@ -12,7 +12,7 @@ import { readOutbox } from '../src/local/outbox.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
 import { agyPluginPath, commandPath } from './support/places/commands.mjs';
-import { runProcess, startSupervised, valueOf } from './support/places/run-board.mjs';
+import { isRunning, runProcess, startWatched, valueOf } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
 const newScratch = scratchFolders('board-started-');
@@ -87,7 +87,7 @@ describe('a command that finds no forwarder starts one', () => {
 const child = spawn(process.execPath, [process.argv[1], '--as', process.argv[2], '--harness', 'pi', '--session', 's', '--timeout', '600000'], { detached: true, stdio: 'ignore' });
 console.log(child.pid);
 process.stdin.resume();`;
-    const standIn = await startSupervised(process.execPath, ['-e', hook, path.join(agyPluginPath(), 'board-receive.mjs'), MEMBERS.critic], { env: board.envOf(), stdio: ['pipe', 'pipe', 'inherit'] });
+    const standIn = await startWatched(process.execPath, ['-e', hook, path.join(agyPluginPath(), 'board-receive.mjs'), MEMBERS.critic], { env: board.envOf(), stdio: ['pipe', 'pipe', 'inherit'] });
     let group;
     try {
       group = Number(await firstLine(standIn.child.stdout));

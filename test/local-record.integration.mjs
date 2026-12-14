@@ -6,7 +6,7 @@ import { boardFiles } from './support/places/local/board-files.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { systemClock } from '../src/system-clock.mjs';
-import { runProcess } from './support/places/run-board.mjs';
+import { isRunning, runProcess } from './support/places/run-board.mjs';
 
 /** A forwarder lease short enough to lapse while a case's forwarder is stopped. */
 const SHORT_FORWARDER_LEASE_MS = 1000;
@@ -78,7 +78,7 @@ describe("the local board's record, which only forwarders write", () => {
   };
 
   for (let trial = 1; trial <= 5; trial += 1) {
-    test(`two writers making a fresh record at once both decide, and each decision is kept (trial ${trial})`, async () => {
+    test(`two writers making a fresh record at once both decide, and the record keeps each decision (trial ${trial})`, async () => {
       const ids = [BoardId.fresh(systemClock), BoardId.fresh(systemClock)];
       const outcomes = await Promise.all(ids.map((id) => decidedInOwnProcess(files.folder.record, id)));
       assert.deepEqual(outcomes.map(({ code, stderr }) => [code, stderr]), [[0, ''], [0, '']]);
@@ -86,15 +86,6 @@ describe("the local board's record, which only forwarders write", () => {
     });
   }
 
-  const isRunning = (pid) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (error) {
-      if (error.code === 'ESRCH') return false;
-      throw error;
-    }
-  };
   const hasEnded = (pid) => eventually(signal, () => isRunning(pid), (running) => !running, `forwarder ${pid} has ended`);
 
   test("a forwarder resumed after another took over ends, leaving the successor's record, and the successor hands a post over; killed, its record lapses and a forwarder started then does too", async () => {

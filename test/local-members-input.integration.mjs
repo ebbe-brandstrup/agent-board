@@ -31,6 +31,11 @@ describe('what one member writes costs the others nothing', () => {
     const { value } = await board.run(['post', '--from', from, '--to', to, text]);
     return typeof (await board.run(['facts', value.id, '--as', to])).value.delivered === 'string';
   };
+  /** What the member is told when it posts again under the id of the request it placed, once a forwarder pass has looked at that request. */
+  const toldWhenAskedAgain = async (asked) => {
+    await board.afterAPass({ from: MEMBERS.critic, to: MEMBERS.orchestrator });
+    return (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, '--id', asked.message.toString(), 'asked again'])).value;
+  };
   const postText = (text) => serialiseRequest(postRequest({ to: critic, text }));
   const outboxFile = (member, asked) => path.join(files.folder.outbox(member), requestFileName(asked));
 
@@ -42,7 +47,7 @@ describe('what one member writes costs the others nothing', () => {
     await symlink(elsewhere, outboxFile(builder, asked));
     await board.start();
     assert.ok(await delivered(MEMBERS.critic, MEMBERS.builder, 'past the link'));
-    assert.deepEqual((await files.recordedPosts()).map(({ text }) => text), ['past the link']);
+    assert.deepEqual((await board.run(['posts', '--from', MEMBERS.builder, '--as', MEMBERS.orchestrator])).value.posts, []);
   });
 
   test('a request hard-linked to a file another user owns is refused as bad-record, without quoting it', async (context) => {
@@ -51,10 +56,10 @@ describe('what one member writes costs the others nothing', () => {
     const linked = await link(OTHERS_FILE, outboxFile(builder, asked)).then(() => true, () => false);
     if (!linked || (await stat(OTHERS_FILE)).uid === process.getuid()) return context.skip(`${OTHERS_FILE} cannot be hard-linked here, or this user owns it`);
     await board.start();
-    const refusal = await files.refusalOf(builder, asked);
-    assert.equal(refusal.code, 'bad-record');
-    assert.match(refusal.message, /owned by another user/);
-    assert.doesNotMatch(refusal.message, /shells|List/);
+    const told = await toldWhenAskedAgain(asked);
+    assert.equal(told.refused, 'bad-record');
+    assert.match(told.why, /owned by another user/);
+    assert.doesNotMatch(told.why, /shells|List/);
   });
 });
 

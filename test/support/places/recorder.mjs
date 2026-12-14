@@ -1,10 +1,10 @@
 import { rm } from 'node:fs/promises';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { loadSqlite } from '../../../../src/local/sqlite.mjs';
-import { commandPath } from '../commands.mjs';
-import { runCommand, startSupervised } from '../run-board.mjs';
-import { RECORDER } from '../../values/members.mjs';
+import { loadSqlite } from '../../../src/local/sqlite.mjs';
+import { commandPath } from './commands.mjs';
+import { runCommand, startWatched } from './run-board.mjs';
+import { RECORDER } from '../values/members.mjs';
 
 const { DatabaseSync } = await loadSqlite();
 
@@ -22,10 +22,10 @@ export async function recordOnce(board, { member = RECORDER, view, env = {} }) {
 
 /**
  * Starts `board-recorder --watch` as the recorder's member against `board`, and resolves to a
- * function that stops it, as a supervised command's `stop` does.
+ * function that stops it, as a watched command's `stop` does.
  */
 export async function recordWatching(board, view) {
-  const started = await startSupervised(process.execPath, [commandPath('board-recorder'), '--as', RECORDER, '--view', view, '--watch', '50'], { env: board.envOf(RECORDER), stdio: ['ignore', 'ignore', 'ignore'] });
+  const started = await startWatched(process.execPath, [commandPath('board-recorder'), '--as', RECORDER, '--view', view, '--watch', '50'], { env: board.envOf(RECORDER), stdio: ['ignore', 'ignore', 'ignore'] });
   return started.stop;
 }
 

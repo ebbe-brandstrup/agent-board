@@ -37,7 +37,7 @@ for (const [kind, openBoard] of Object.entries(boards)) {
 
       await board.writeGrantsText('lead', LEAD_REFUSED);
       const refused = await faultyTablesOnceSaid(signal, board, (tables) => tables.includes('lead.json'), "the forwarder says it refused the lead's table");
-      assert.deepEqual(refused, ['contract.json', 'lead.json']);
+      assert.deepEqual(refused, ['lead.json', 'members.json']);
       const fromLead = await board.run(['post', '--from', lead, '--to', builder, 'after the slip']);
       assert.deepEqual([fromLead.status, fromLead.value.refused], [1, 'not-granted']);
       assert.match(fromLead.value.why, /lead\.json/);

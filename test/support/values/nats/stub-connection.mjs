@@ -6,7 +6,7 @@ export const apiReply = (body) => ({ data: new TextEncoder().encode(JSON.stringi
 export const notFound = () => ({ data: new Uint8Array(), headers: { code: 404, description: 'Message Not Found', get: () => undefined, has: () => false, keys: () => [] }, json: () => undefined, string: () => '' });
 
 /** The reply that ends a batch of many with nothing in it, as a direct get gives it. */
-export const noResults = () => ({ data: new Uint8Array(), headers: { code: 404, description: 'No Results', get: () => undefined, has: () => false, keys: () => [] }, string: () => '' });
+const noResults = () => ({ data: new Uint8Array(), headers: { code: 404, description: 'No Results', get: () => undefined, has: () => false, keys: () => [] }, string: () => '' });
 
 /**
  * A connection to a server that leaves the first ask of each request, and of each reply batch,
@@ -19,6 +19,7 @@ export const noResults = () => ({ data: new Uint8Array(), headers: { code: 404, 
  */
 export function connectionToSlowServer({ answer, manyAnswer = () => [noResults()] }) {
   const asked = new Map();
+  const waited = new Map();
   const askedOf = (key) => asked.get(key) ?? 0;
   const note = (key) => {
     asked.set(key, askedOf(key) + 1);
@@ -27,6 +28,7 @@ export function connectionToSlowServer({ answer, manyAnswer = () => [noResults()
   const MOST_ASKS = 20;
   return {
     asked,
+    waited,
     options: { inboxPrefix: '_INBOX' },
     features: { get: () => ({ min: '0', ok: true }) },
     isClosed: () => false,
@@ -34,6 +36,8 @@ export function connectionToSlowServer({ answer, manyAnswer = () => [noResults()
     close: async () => {},
     publish: () => {},
     request: async (subject, data, options) => {
+      const { timeout: wait } = options ?? {};
+      waited.set(subject, wait);
       const attempts = note(subject);
       if (attempts > MOST_ASKS) throw new Error(`${subject} asked again without end`);
       if (attempts === 1) throw new TimeoutError();

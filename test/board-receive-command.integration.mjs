@@ -7,7 +7,7 @@ import { commandPath } from './support/places/commands.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
-import { allInTurn, killIfRunning, runCommand, startSupervised, stopAll, textOf } from './support/places/run-board.mjs';
+import { allInTurn, killIfRunning, runCommand, startWatched, stopAll, textOf } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { frameShown } from './support/values/frames.mjs';
 import { harnessEvent } from './support/values/harness-events.mjs';
@@ -40,7 +40,7 @@ const frameOf = (posted, text) => frameShown(posted, { from: builder, text, veri
 
 /** Starts an agy-row receiver of the critic on `session`, which runs until it ends or the case does; `stdout` resolves to what it printed. */
 async function agyReceiver(env, session) {
-  const receiver = await startSupervised(process.execPath, [RECEIVE, '--as', critic, '--harness', 'agy', '--session', session], { env, stdio: ['ignore', 'pipe', 'ignore'] });
+  const receiver = await startWatched(process.execPath, [RECEIVE, '--as', critic, '--harness', 'agy', '--session', session], { env, stdio: ['ignore', 'pipe', 'ignore'] });
   return { ...receiver, stdout: textOf(receiver.child.stdout) };
 }
 
@@ -81,7 +81,7 @@ describe('board-receive on a local board', () => {
   };
   /** Starts a session process whose child runs `command`; resolves to the session and its child's id. */
   const session = async (command) => {
-    const sessionProcess = await startSupervised(process.execPath, ['-e', SESSION, command], { env: env(), stdio: ['ignore', 'pipe', 'ignore'] });
+    const sessionProcess = await startWatched(process.execPath, ['-e', SESSION, command], { env: env(), stdio: ['ignore', 'pipe', 'ignore'] });
     started.push(sessionProcess);
     const [pid] = await once(sessionProcess.child.stdout, 'data');
     receivers.push(Number(pid));

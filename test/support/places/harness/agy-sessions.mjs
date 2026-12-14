@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
-import { allInTurn, killIfRunning, startSupervised } from '../run-board.mjs';
+import { allInTurn, killIfRunning, startWatched } from '../run-board.mjs';
 import { GRANTS } from '../../values/members.mjs';
 import { agyPluginPath } from '../commands.mjs';
 
@@ -24,7 +24,7 @@ const STAND_IN_AGY = fileURLToPath(new URL('./stand-in-agy.mjs', import.meta.url
  * @param {object} board a board factory's board
  * @param {AbortSignal} signal the test's signal, which ends every wait
  */
-export async function agySessionsOn(board, signal) {
+async function agySessionsOn(board, signal) {
   const scratch = await mkdtemp(path.join(tmpdir(), 'board-agy-sessions-'));
   const started = [];
   const eventFiles = [];
@@ -33,7 +33,7 @@ export async function agySessionsOn(board, signal) {
     const events = path.join(scratch, `session-${eventFiles.length + 1}.jsonl`);
     eventFiles.push(events);
     const env = { ...board.envOf(member), BOARD_MEMBER: member, ...(id === undefined ? {} : { STAND_IN_SESSION_ID: id }), ...(background ? { STAND_IN_BACKGROUND: '1' } : {}) };
-    started.push(startSupervised(process.execPath, [STAND_IN_AGY, events, agyPluginPath()], { env, stdio: ['ignore', 'ignore', 'ignore'] }));
+    started.push(startWatched(process.execPath, [STAND_IN_AGY, events, agyPluginPath()], { env, stdio: ['ignore', 'ignore', 'ignore'] }));
     const named = (list, name) => list.filter(({ event }) => event === name);
     const session = {
       events: () => linesIn(events),

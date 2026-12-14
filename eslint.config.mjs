@@ -57,11 +57,11 @@ const MACHINE_CLOCK_IN_UNIT_TESTS = [
   { selector: "CallExpression > MemberExpression.callee[object.object.name='systemTiming'][object.property.name='clock'][property.name=/^(now|sleep)$/]", message: IN_A_TEST },
 ];
 
-/** A process a test starts runs to its end through `runProcess`, or past the call under `startSupervised`, which ends it with its test. */
+/** A process a test starts runs to its end through `runProcess`, or past the call under `startWatched`, which ends it with its test. */
 const STARTED_PROCESSES = {
   name: 'node:child_process',
   importNames: ['spawn', 'fork', 'exec', 'execFile'],
-  message: 'Start a process through `test/support/places/run-board.mjs`: `runProcess` to its end, or `startSupervised` past the call, which ends it with its test.',
+  message: 'Start a process through `test/support/places/run-board.mjs`: `runProcess` to its end, or `startWatched` past the call, which ends it with its test.',
 };
 
 /** Cases are declared through the watchdog, which ends every case and hook at its limit however the file is run. */
@@ -71,8 +71,7 @@ const CASES = { name: 'node:test', message: 'Declare cases and hooks through `te
  * The test modules whose work is the time, so the rules on the time do not reach them: the watchdog,
  * which holds the bound on every wait; the programs that stand in for a harness and the hook runner
  * they share, which keep running, each named so a fixture placed beside them gets the rules;
- * the stand-in network that cuts a client off a while after its write; and the file of cases that
- * leaves a timer holding its process, to show the watchdog ends it.
+ * and the stand-in network that cuts a client off a while after its write.
  */
 const TIME_BY_DESIGN = [
   'test/support/values/watchdog.mjs',
@@ -80,7 +79,6 @@ const TIME_BY_DESIGN = [
   'test/support/places/harness/stand-in-claude.mjs',
   'test/support/places/harness/hook.mjs',
   'test/support/places/nats/cutting-proxy.mjs',
-  'test/support/places/held-test-file.mjs',
 ];
 
 
@@ -193,6 +191,17 @@ const RUNS_THE_SHIPPED_COMMANDS = {
 const importing = (...paths) => ({ 'no-restricted-imports': ['error', { paths }] });
 const refusingSyntax = (...selectors) => ({ 'no-restricted-syntax': ['error', ...selectors] });
 
+const CRASH_SIGNAL = 'A test sends no process a crash signal, which the operating system answers with a crash report; kill a process with `SIGKILL` or `SIGTERM`.';
+
+/** A crash signal named in a string, written as a literal or as the text of a template. */
+const SENDS_NO_CRASH_SIGNAL = refusingSyntax(
+  { selector: 'Literal[value=/\\bSIG(QUIT|ABRT|SEGV)\\b/]', message: CRASH_SIGNAL },
+  { selector: 'TemplateElement[value.cooked=/\\bSIG(QUIT|ABRT|SEGV)\\b/]', message: CRASH_SIGNAL },
+);
+
+/** The rules of a block of test files: `ruleSets` joined, and the refusal of a crash signal, which every test file shares. */
+const testRules = (...ruleSets) => joinedRules(...ruleSets, SENDS_NO_CRASH_SIGNAL);
+
 /**
  * Three checks. Every name the code and the tests use is defined: a name left behind by a removed
  * function, or a missing import, fails here rather than when the line first runs. What a unit test,
@@ -241,48 +250,48 @@ export default [
   {
     files: ['test/**/*.mjs'],
     ignores: ['test/support/values/watchdog.mjs'],
-    rules: importing(CASES),
+    rules: testRules(importing(CASES)),
   },
   {
     files: ['test/**/*.mjs'],
     ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', 'test/**/*.flow.mjs', ...TIME_BY_DESIGN, 'test/support/places/run-board.mjs', 'test/support/places/local/forwarder-liveness.mjs'],
-    rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
+    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
   {
     files: ['test/support/values/**/*.mjs'],
     ignores: TIME_BY_DESIGN,
-    rules: joinedRules(IN_TESTS, importing(CASES), refusingSyntax(...CLOCK_METHODS_IN_TESTS), STAYS_IN_PROCESS_RULES),
+    rules: testRules(IN_TESTS, importing(CASES), refusingSyntax(...CLOCK_METHODS_IN_TESTS), STAYS_IN_PROCESS_RULES),
   },
   {
     files: ['test/support/values/watchdog.mjs'],
-    rules: WATCHDOG_STAYS_IN_PROCESS_RULES,
+    rules: testRules(WATCHDOG_STAYS_IN_PROCESS_RULES),
   },
   {
     files: ['test/**/*.test.mjs'],
-    rules: joinedRules(IN_TESTS, importing(CASES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS), STAYS_IN_PROCESS_RULES),
+    rules: testRules(IN_TESTS, importing(CASES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS), STAYS_IN_PROCESS_RULES),
   },
   {
     files: ['test/**/*.integration.mjs'],
-    rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS)),
+    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS)),
   },
   {
     files: ['test/**/*.flow.mjs'],
-    rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS), RUNS_THE_SHIPPED_COMMANDS),
+    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS), RUNS_THE_SHIPPED_COMMANDS),
   },
   {
     /*
-     * The watchdog's own cases start a run of `node --test` that `startSupervised` does not start: that
+     * The watchdog's own cases start a run of `node --test` that `startWatched` does not start: that
      * run shows whether the limits hold, so it ends by a bound of its own rather than by those limits.
      */
     files: ['test/watchdog.integration.mjs'],
-    rules: joinedRules(IN_TESTS, importing(CASES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS)),
+    rules: testRules(IN_TESTS, importing(CASES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS)),
   },
   {
     files: ['test/support/places/local/forwarder-liveness.mjs'],
-    rules: joinedRules(IN_TESTS, importing(CASES, STARTED_PROCESSES)),
+    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES)),
   },
   {
     files: ['test/support/places/run-board.mjs'],
-    rules: joinedRules(IN_TESTS, importing(CASES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
+    rules: testRules(IN_TESTS, importing(CASES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
 ];

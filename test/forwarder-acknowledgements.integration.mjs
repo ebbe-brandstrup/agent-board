@@ -38,7 +38,8 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
   afterEach(() => board.close());
 
   const post = async (text) => (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value.id;
-  const recordedAcknowledged = (id) => eventually(signal, () => files.unacknowledgedTo(critic), (waiting) => !waiting.includes(id));
+  const acknowledgedByForwarder = () => eventually(signal, async () => (await board.forwarderLines()).reduce((sum, { pass }) => sum + (pass?.acknowledged ?? 0), 0), (count) => count === 1, 'the forwarder reports the acknowledgement recorded');
+  const recordedAcknowledged = (id) => eventually(signal, () => files.unacknowledgedTo(critic), (waiting) => !waiting.includes(id), 'the record holds the acknowledgement');
 
   const listen = (timeout) => board.run(['listen', '--as', MEMBERS.critic, ...(timeout === undefined ? [] : ['--timeout', String(timeout)])]);
 
@@ -49,16 +50,16 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     assert.equal((await listen()).value.id, id);
     assert.deepEqual((await listen(100)).value, { none: true });
     await release();
-    assert.deepEqual(await recordedAcknowledged(id), []);
+    await acknowledgedByForwarder();
     assert.deepEqual((await listen(100)).value, { none: true });
     await board.stop();
     await board.start();
     assert.deepEqual((await listen(300)).value, { none: true });
-    assert.deepEqual((await files.recordedPosts()).map((recorded) => recorded.id.toString()), [id]);
+    assert.equal(typeof (await board.run(['facts', id, '--as', MEMBERS.critic])).value.delivered, 'string', 'the board still holds the message');
   });
 
   for (const [hold, how] of [['BEGIN IMMEDIATE', 'for writing'], ['BEGIN EXCLUSIVE', 'for reading and writing']]) {
-    test(`made while another connection holds the record ${how}, is recorded once the record is let go, by the same forwarder`, async () => {
+    test(`made while another connection holds the record ${how}, is written to the record once the record is let go, by the same forwarder`, async () => {
       await board.start();
       const id = await post('held');
       const taken = await board.port().take(critic);

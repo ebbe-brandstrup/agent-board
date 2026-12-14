@@ -346,18 +346,12 @@ A member only meets the server's wording where the adapter's check is missing, s
 Revisit if a refusal is reported that sent someone to `board issue` for a request their grants forbid: the client
 would then answer with the rule the server applied, or the adapter's check would be made the only door to it.
 
-## One NATS door file opens its ports by hand
-
-`nats-member-operations.integration.mjs` opens member ports with its own `portWith`, not with the NATS board
-factory's `port`. Ports the factory opens are closed with its board; these are closed by the file. A port the file
-fails to close holds the file's process until the watchdog ends it, so the cost is a slow failure, not a hung run.
-Unlikely to matter. It is worth moving when that file is next changed.
-
 ## Stand-ins for the harnesses remain until the harness suite runs real sessions
 
 `TESTING.md` proves each harness by real sessions of its installed version, in the harness suite, which this package
-does not have. Until it does, these stand in for the harnesses, each proving the package against a model of a harness
-rather than the harness itself, so a harness release that changes what it does, or what it sends, passes them all:
+does not have: no npm script runs it, so the ship gate's second run has nothing to run. Until the package has one,
+these stand in for the harnesses, each proving the package against a model of a harness rather than the harness
+itself, so a harness release that changes what it does, or what it sends, passes them all:
 
 - **A stand-in agy session** (`test/support/places/harness/stand-in-agy.mjs`, started by `agy-sessions.mjs` beside
   it), which runs the agy plugin's hooks as agy was observed to run them. The cases on it hold what only a session

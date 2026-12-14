@@ -44,10 +44,12 @@ describe('the local board, whose records carry the identities they were given', 
       await files.writeToOutbox(builder, refused, JSON.stringify({ kind: 'post', to: MEMBERS.outsider, text: 'not granted' }));
       await board.start();
       assert.equal((await board.run(['listen', '--as', MEMBERS.critic])).value.id, delivered.message.toString());
-      assert.equal((await files.refusalOf(builder, refused))?.code, 'not-granted');
+      await board.afterAPass({ from: MEMBERS.critic, to: MEMBERS.orchestrator });
       assert.equal((await files.outboxFiles(builder)).length, 2);
       assert.equal((await board.run([command, '--as', MEMBERS.builder, ...args])).status, 0);
       assert.deepEqual(await files.outboxFiles(builder), []);
+      const askedAgain = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, '--id', refused.message.toString(), 'asked again']);
+      assert.equal(askedAgain.value.refused, 'not-granted');
     });
   }
 
@@ -105,7 +107,6 @@ describe('the local board, whose records carry the identities they were given', 
       assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false } });
       await board.afterAPass({ from: MEMBERS.builder, to: MEMBERS.orchestrator });
       assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
-      assert.deepEqual(await files.unacknowledgedTo(critic), [value.id]);
       assert.equal((await listen(300)).value.refused, 'not-granted');
       assert.equal((await files.outboxFiles(critic)).length, 1);
     });

@@ -13,8 +13,8 @@ import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 import { steppedClock } from './support/values/clock.mjs';
 import { commandPath } from './support/places/commands.mjs';
-import { runProcess } from './support/places/run-board.mjs';
-import { boardProcesses, endBoardProcesses, isRunning } from './support/places/local/started-forwarders.mjs';
+import { isRunning, runProcess } from './support/places/run-board.mjs';
+import { boardProcesses, endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
 const newScratch = scratchFolders('board-starter-');

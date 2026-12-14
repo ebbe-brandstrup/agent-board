@@ -1,5 +1,5 @@
 import { readdir, readlink, realpath } from 'node:fs/promises';
-import { runProcess } from '../run-board.mjs';
+import { isRunning, runProcess } from '../run-board.mjs';
 import { eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
 
 /**
@@ -64,15 +64,4 @@ export function signalAll(pids, signal) {
 /** Resolves once no process of `pids` runs. */
 export async function allEnded(pids) {
   await eventually(NO_CASE, () => pids.filter(isRunning), (running) => running.length === 0, 'every forwarder a command started has ended');
-}
-
-/** Whether process `pid` runs, as a signal to it would reach it. */
-export function isRunning(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error?.code === 'ESRCH') return false;
-    throw error;
-  }
 }

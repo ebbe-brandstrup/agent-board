@@ -40,6 +40,11 @@ describe("a member's file that the forwarder or another member cannot read", () 
     const { value } = await board.run(['post', '--from', from, '--to', to, `from ${from}`]);
     return typeof (await board.run(['facts', value.id, '--as', to])).value.delivered === 'string';
   };
+  /** What the member is told when it posts again under the id of the request it placed, once a forwarder pass has looked at that request. */
+  const toldWhenAskedAgain = async (asked) => {
+    await board.afterAPass({ from: MEMBERS.critic, to: MEMBERS.orchestrator });
+    return (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, '--id', asked.message.toString(), 'asked again'])).value;
+  };
   const stillForwarding = async () => {
     assert.ok(await delivered(MEMBERS.critic, MEMBERS.builder), 'another member is still forwarded for');
     assert.ok(await delivered(MEMBERS.builder, MEMBERS.critic), 'the member itself is still forwarded for');
@@ -57,7 +62,7 @@ describe("a member's file that the forwarder or another member cannot read", () 
       const asked = { message: BoardId.fresh(systemClock) };
       await make(asked);
       await board.start();
-      assert.equal((await files.refusalOf(builder, asked)).code, 'bad-record');
+      assert.equal((await toldWhenAskedAgain(asked)).refused, 'bad-record');
       await stillForwarding();
     });
   }

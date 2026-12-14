@@ -7,7 +7,7 @@ import { jetstreamManager } from '@nats-io/jetstream';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { listenWaiting } from './support/places/nats/listen-waiting.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
-import { runBoard, valueOf } from './support/places/run-board.mjs';
+import { isRunning, runBoard, valueOf } from './support/places/run-board.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -22,15 +22,6 @@ const natsServer = natsServerPerFile();
 
 /** How long a request of the pause case waits for its answer before it is asked again. */
 const SHORT_REQUEST_WAIT_MS = 250;
-
-const isRunning = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 /** A command's answer with the message id it names written as `<id>`, so answers about two ids compare. */
 const answerWithoutId = ({ status, value }, id) => ({ status, value: JSON.parse(JSON.stringify(value).replaceAll(id, '<id>')) });

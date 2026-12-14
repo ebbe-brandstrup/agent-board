@@ -2,7 +2,7 @@ import { describe, test, afterEach, eventually } from '../support/values/watchdo
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { flowBoards } from '../support/places/flow-boards.mjs';
-import { recordOnce, recordWatching, removeView, threadFromView, traceReceiver, viewTables, viewTablesIfBuilt } from '../support/places/contract/recorder.mjs';
+import { recordOnce, recordWatching, removeView, threadFromView, traceReceiver, viewTables, viewTablesIfBuilt } from '../support/places/recorder.mjs';
 import { scratchFolders } from '../support/places/scratch.mjs';
 import { GRANTS, MEMBERS, RECORDER_GRANTS } from '../support/values/members.mjs';
 
