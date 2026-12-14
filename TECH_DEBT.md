@@ -91,17 +91,6 @@ unread messages times the sessions they were handed to, not by its history, and 
 reads never land, as a Codex member's might. Revisit if a member's record is seen grow: an entry could go once its
 session's receiver has been retired for longer than any run lasts.
 
-## On the local board, a member process stopped while it writes its wake record holds its other receivers
-
-The local wake record is a SQLite file, and its commit is one statement holding the file's write lock. A process of
-the member stopped, as by a debugger or a terminal's suspend, in the middle of that statement holds every other commit
-of the member until it resumes; they wait for it without a time limit, which a harness shows as a hook that does not
-return. Reads never wait, and a process stopped anywhere else holds nothing. The member's record is kept by a
-commit that holds nothing at any point (`src/local/owned-record.mjs`), whose read and commit on a version are the shape
-the wake record's are, and the wake record can move to it. What the move needs beyond the store is reading a board's
-existing wake record file once, on upgrade, since a released board keeps its live hand-overs and its last wake there.
-Revisit if a member is seen stopped this way, or with the next change to the local wake record.
-
 ## A receiver arms only once the reads its event asked for are answered
 
 A receiver armed by its session's events first marks read each message framed in the event's prompt, then arms. Each

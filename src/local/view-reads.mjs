@@ -1,7 +1,7 @@
 import { open, readdir, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { textIfPresent } from './files.mjs';
-import { readOwnedRecord } from './owned-record.mjs';
+import { readWholeOwnedRecord } from './owned-record.mjs';
 import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from './view-answers.mjs';
 import { badView, headAt, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS } from './views.mjs';
 
@@ -192,11 +192,9 @@ async function bytesAt(file, { commit, at, length }) {
   }
 }
 
-/** The text of a page or the mark, refused where its place holds no whole version (`readOwnedRecord`). */
+/** The text of a page or the mark, refused where its place holds no whole version (`readWholeOwnedRecord`). */
 async function ownedText(place) {
-  const { text, damaged } = await readOwnedRecord(place);
-  if (damaged !== undefined) throw badView(`${place} holds no whole version: ${damaged}`);
-  return text;
+  return (await readWholeOwnedRecord(place, badView)).text;
 }
 
 async function namesIn(folder) {

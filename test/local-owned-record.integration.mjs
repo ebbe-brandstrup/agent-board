@@ -1,11 +1,11 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { ownFoldersOf, writerInBoard, writerInOwnFolders } from '../src/local/board-folders.mjs';
 import { clearStaleTemporaries } from '../src/local/files.mjs';
-import { commitOwnedRecord, MAX_COMMIT_TRIES, readOwnedRecord, writeOnce } from '../src/local/owned-record.mjs';
+import { commitOwnedRecord, MAX_COMMIT_TRIES, readOwnedRecord, readWholeOwnedRecord, writeOnce } from '../src/local/owned-record.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
@@ -142,6 +142,17 @@ test('a read that meets a write moving the record on reads it again, and answers
   });
   assert.equal(moved, true);
   assert.deepEqual(read, { text: 'v1', version: 1 });
+});
+
+test("a read of a whole record answers it as readOwnedRecord does, and a place holding no whole version is refused with the error its reader gives", async () => {
+  const { own, place } = await newRecord();
+  const refusal = (what) => new BoardRefusal('bad-record', `refused: ${what}`);
+  assert.deepEqual(await readWholeOwnedRecord(place, refusal), { text: undefined, version: -1 });
+  await commit(own, place, -1, 'v0');
+  assert.deepEqual(await readWholeOwnedRecord(place, refusal), { text: 'v0', version: 0 });
+  const damaged = (await newRecord()).place;
+  await mkdir(path.join(damaged, '3'), { recursive: true });
+  await assert.rejects(readWholeOwnedRecord(damaged, refusal), (error) => error.code === 'bad-record' && error.message.startsWith(`refused: ${damaged} holds no whole version: `));
 });
 
 /** The temporary folder a first commit stages its place in, as it stands while the writer waits to make the place. */

@@ -40,7 +40,7 @@ const NO_RETRY_MS = 0;
  * as a member, `post`, `take`, `markRead`, `heartbeat` and `posts`, first removes the requests in
  * that member's outbox whose outcome the views show.
  *
- * Every operation that makes, writes or removes anything in a member's folders, or opens its wake
+ * Every operation that makes, writes or removes anything in a member's folders, or reads its wake
  * record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`,
  * `startRun`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount` and `lastWake`, first asks the board's rule for them (`ownFoldersOf`)
  * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
@@ -108,8 +108,8 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     },
     show: (reader, id) => show(folder, reader, id),
     armedReceiver: members.armedReceiver,
-    unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session), timing),
-    lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member), { clock: timing.clock })).record),
+    unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session)),
+    lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
     records: (reader, { after } = {}) => readRecords(folder, reader, after),
     mayPost: (member) => grantedToPost(folder, member),
   }));
@@ -260,30 +260,30 @@ async function nextUnread(folder, member, session, timeout, except, timing) {
   const { clock } = timing;
   const deadline = timeout === undefined ? Infinity : clock.now() + timeout;
   for (;;) {
-    const post = await firstWaiting(folder, own, session, except, timing);
+    const post = await firstWaiting(folder, own, session, except);
     if (post !== undefined) return handedMessage(post);
     if (clock.now() >= deadline) return undefined;
     await clock.sleep(Math.min(POLL_MS, deadline - clock.now()));
   }
 }
 
-async function unreadCount(folder, member, session, timing) {
+async function unreadCount(folder, member, session) {
   const own = await ownFoldersOf(folder, member);
-  return readViews(folder, async (views) => (await waitingFor(views, own, session, new Set(), timing)).length);
+  return readViews(folder, async (views) => (await waitingFor(views, own, session, new Set())).length);
 }
 
 /** The oldest unread post to the member that the run of `session` was not handed and `except` does not name; undefined for none. */
-async function firstWaiting(folder, own, session, except, timing) {
+async function firstWaiting(folder, own, session, except) {
   return readViews(folder, async (views) => {
-    const [next] = await waitingFor(views, own, session, except, timing);
+    const [next] = await waitingFor(views, own, session, except);
     return next === undefined ? undefined : (await views.message(BoardId.parse(next), ['post'])).post;
   });
 }
 
 /** The ids of the unread posts to the member, as of the views' mark, oldest first, that the run of `session` was not handed and `except` does not name. */
-async function waitingFor(views, own, session, except, timing) {
+async function waitingFor(views, own, session, except) {
   const { unread } = await views.head(own.member);
-  const handed = handedTo((await readWakeRecord(own, { clock: timing.clock })).record, session);
+  const handed = handedTo((await readWakeRecord(own)).record, session);
   return unread.filter((id) => !handed.has(id) && !except.has(id));
 }
 
@@ -298,10 +298,10 @@ async function waitingFor(views, own, session, except, timing) {
 async function changeWakeRecord(folder, member, change, timing) {
   const own = await ownFoldersOf(folder, member);
   for (;;) {
-    const { record, version } = await readWakeRecord(own, { clock: timing.clock });
+    const { record, version } = await readWakeRecord(own);
     const changed = change(record, await readAmong(folder, own.member, handedIds(record)));
     if (changed === undefined) return false;
-    if (await commitWakeRecord(own, version, changed, { clock: timing.clock })) return true;
+    if (await commitWakeRecord(own, version, changed, timing.clock.now)) return true;
   }
 }
 

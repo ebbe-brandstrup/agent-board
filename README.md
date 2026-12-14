@@ -100,7 +100,7 @@ those, never the record, so a member's command paused or stopped part way throug
 post to and read whom is set by grants tables, JSON files in the board folder's `grants` folder; with no table, no
 member may post. Where members run as distinct operating-system users, a member's entry names its user (`"user"`), and
 the board then trusts that member's folders, its outbox and its heartbeat, only where its user owns them. A member's
-folders are made only by its own user, and every command that writes in a member's folders or opens its wake record,
+folders are made only by its own user, and every command that writes in a member's folders or reads its wake record,
 `board post`, `listen`, `read`, `heartbeat` and `posts`, `board-receive` and `board-read`, is refused `not-granted` when
 an operating-system user runs it that the grants do not name for that member, before it touches anything of the
 member's. `board facts`, `show` and `present`, and `board-recorder`, only read, and are not refused so: the views and

@@ -139,30 +139,22 @@ export function serialiseWakeRecord(record) {
 }
 
 /**
- * A record from its text. A run written as a list of ids, as an earlier board wrote it, is read as
- * each handed, first at the record's last wake, the latest it can have been.
+ * A record from its text.
  *
  * @param {string} text a wake record's text
  * @returns {WakeRecord}
- * @throws {BoardRefusal} `bad-record` for text that is not what `serialiseWakeRecord` writes, nor a
- *   list run under a last wake
+ * @throws {BoardRefusal} `bad-record` for text that is not what `serialiseWakeRecord` writes
  */
 export function parseWakeRecord(text) {
   const { last, runs } = shaped(parsedJson(text, REFUSAL), RECORD, REFUSAL);
   const lastMs = last === undefined ? undefined : msOfTime(last);
-  const parsedRuns = Object.entries(runs).map(([session, run]) => [holding(REFUSAL, () => SessionId.parse(session)).toString(), parsedRun(run, lastMs)]);
+  const parsedRuns = Object.entries(runs).map(([session, run]) => [holding(REFUSAL, () => SessionId.parse(session)).toString(), parsedRun(run)]);
   return frozenRecord(lastMs, Object.fromEntries(parsedRuns));
 }
 
-function parsedRun(run, last) {
-  if (Array.isArray(run)) return listedRun(run, last);
-  if (run === null || typeof run !== 'object') throw new BoardRefusal('bad-record', "a run in a member's wake record must map message ids to their hand-overs");
+function parsedRun(run) {
+  if (run === null || typeof run !== 'object' || Array.isArray(run)) throw new BoardRefusal('bad-record', "a run in a member's wake record must map message ids to their hand-overs");
   return Object.fromEntries(Object.entries(run).map(([id, handOver]) => [messageId(id), parsedHandOver(handOver)]));
-}
-
-function listedRun(ids, last) {
-  if (last === undefined) throw new BoardRefusal('bad-record', "a run listed in a member's wake record needs the record's last wake");
-  return Object.fromEntries(ids.map((id) => [messageId(String(id)), { state: 'handed', since: last }]));
 }
 
 function parsedHandOver(handOver) {

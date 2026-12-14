@@ -3226,7 +3226,7 @@ function boardFolder(root) {
     outbox: (member) => memberFolder(member, OUTBOX),
     state: (member) => memberFolder(member, STATE),
     memberRecord: (member) => memberFolder(member, STATE, "member"),
-    wakes: (member) => memberFolder(member, STATE, "wakes.sqlite"),
+    wakes: (member) => memberFolder(member, STATE, "wakes"),
     views: Object.freeze({
       root: views,
       staging: path2.join(views, ".staging"),
@@ -3801,6 +3801,11 @@ async function readOwnedRecord(place, { afterListingThePlace = async () => {
     unsettled = seen.state;
   }
 }
+async function readWholeOwnedRecord(place, refusal) {
+  const { text: text2, version: version4, damaged } = await readOwnedRecord(place);
+  if (damaged !== void 0) throw refusal(`${place} holds no whole version: ${damaged}`);
+  return { text: text2, version: version4 };
+}
 async function commitOwnedRecord(writer, place, version4, text2, now, { beforeMakingThePlace = async () => {
 }, beforeLanding = async () => {
 }, afterLanding = async () => {
@@ -3943,8 +3948,7 @@ function localMemberRecords(folder, { clock }) {
     change: async (member, change2) => {
       const own = await ownFoldersOf(folder, member);
       for (; ; ) {
-        const { text: text2, version: version4, damaged } = await readOwnedRecord(own.memberRecord);
-        if (damaged !== void 0) throw new BoardRefusal("bad-record", `the member's record at ${own.memberRecord} holds no whole version, so it cannot be written: ${damaged}`);
+        const { text: text2, version: version4 } = await readWholeOwnedRecord(own.memberRecord, unwritable);
         const found = memberRecordOrNone(text2);
         const changed2 = await change2(found);
         if (changed2 === void 0) return void 0;
@@ -3958,6 +3962,9 @@ async function membersRecordText(folder, member) {
   const { text: text2 } = await readOwnedRecord(folder.memberRecord(member));
   if (text2 === void 0) return void 0;
   return await stateFolderRefusal(folder, member) === void 0 ? text2 : void 0;
+}
+function unwritable(what) {
+  return new BoardRefusal("bad-record", `the member's record cannot be written: ${what}`);
 }
 async function stillAt(place, version4) {
   return (await readOwnedRecord(place)).version === version4;
@@ -4321,12 +4328,12 @@ import path7 from "node:path";
 
 // src/busy.mjs
 var BUSY_RETRY_MS = 5;
-async function whileBusy(work, { clock, isBusy: isBusy2, signal, onBusy }) {
+async function whileBusy(work, { clock, isBusy, signal, onBusy }) {
   for (; ; ) {
     try {
       return await work();
     } catch (error) {
-      if (!isBusy2(error)) throw error;
+      if (!isBusy(error)) throw error;
       await onBusy?.(error);
     }
     await clock.sleep(BUSY_RETRY_MS, { signal });
@@ -4581,17 +4588,12 @@ function serialiseWakeRecord(record) {
 function parseWakeRecord(text2) {
   const { last, runs } = shaped(parsedJson(text2, REFUSAL7), RECORD3, REFUSAL7);
   const lastMs = last === void 0 ? void 0 : msOfTime(last);
-  const parsedRuns = Object.entries(runs).map(([session, run2]) => [holding(REFUSAL7, () => SessionId.parse(session)).toString(), parsedRun(run2, lastMs)]);
+  const parsedRuns = Object.entries(runs).map(([session, run2]) => [holding(REFUSAL7, () => SessionId.parse(session)).toString(), parsedRun(run2)]);
   return frozenRecord(lastMs, Object.fromEntries(parsedRuns));
 }
-function parsedRun(run2, last) {
-  if (Array.isArray(run2)) return listedRun(run2, last);
-  if (run2 === null || typeof run2 !== "object") throw new BoardRefusal("bad-record", "a run in a member's wake record must map message ids to their hand-overs");
+function parsedRun(run2) {
+  if (run2 === null || typeof run2 !== "object" || Array.isArray(run2)) throw new BoardRefusal("bad-record", "a run in a member's wake record must map message ids to their hand-overs");
   return Object.fromEntries(Object.entries(run2).map(([id, handOver]) => [messageId(id), parsedHandOver(handOver)]));
-}
-function listedRun(ids, last) {
-  if (last === void 0) throw new BoardRefusal("bad-record", "a run listed in a member's wake record needs the record's last wake");
-  return Object.fromEntries(ids.map((id) => [messageId(String(id)), { state: "handed", since: last }]));
 }
 function parsedHandOver(handOver) {
   const { state, since } = shaped(handOver, HAND_OVER, REFUSAL7);
@@ -4617,77 +4619,13 @@ function frozenRecord(last, runs) {
 }
 
 // src/local/wake-records.mjs
-import { existsSync, statSync } from "node:fs";
-var { DatabaseSync: DatabaseSync2 } = await loadSqlite();
-var PRAGMAS = "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;";
-var SCHEMA = "CREATE TABLE IF NOT EXISTS wake_record (only INTEGER PRIMARY KEY CHECK (only = 1), version INTEGER NOT NULL, record TEXT NOT NULL)";
-var BUSY_CODES = /* @__PURE__ */ new Set([5, 6]);
-var NOT_A_DATABASE = 26;
-async function readWakeRecord(own, { clock, signal }) {
-  const file = requireOwnFolders(own).wakes;
-  if (!existsSync(file)) return { record: EMPTY_WAKE_RECORD, version: -1 };
-  const row2 = await withDatabase(file, { clock, signal }, (database) => tableRow(database));
-  return row2 === void 0 ? { record: EMPTY_WAKE_RECORD, version: -1 } : { record: parseWakeRecord(row2.record), version: Number(row2.version) };
+async function readWakeRecord(own) {
+  const place = requireOwnFolders(own).wakes;
+  const { text: text2, version: version4 } = await readWholeOwnedRecord(place, (what) => new BoardRefusal("bad-record", `the member's wake record ${what}`));
+  return { record: text2 === void 0 ? EMPTY_WAKE_RECORD : parseWakeRecord(text2), version: version4 };
 }
-async function commitWakeRecord(own, version4, record, { clock, signal }) {
-  await makeOwnFolder(own, own.state);
-  const file = own.wakes;
-  const text2 = serialiseWakeRecord(record);
-  return withDatabase(file, { clock, signal }, (database) => {
-    const { changes } = version4 === -1 ? database.prepare("INSERT INTO wake_record (only, version, record) VALUES (1, 0, ?) ON CONFLICT DO NOTHING").run(text2) : database.prepare("UPDATE wake_record SET version = version + 1, record = ? WHERE only = 1 AND version = ?").run(text2, version4);
-    return Number(changes) === 1;
-  });
-}
-function tableRow(database) {
-  return database.prepare("SELECT version, record FROM wake_record WHERE only = 1").get();
-}
-function withDatabase(file, { clock, signal }, work) {
-  return whileBusy(() => onceOpen(file, work), { clock, signal, isBusy });
-}
-var connections = /* @__PURE__ */ new Map();
-function onceOpen(file, work) {
-  try {
-    return work(connectionTo(file));
-  } catch (error) {
-    if (primaryCode(error) === NOT_A_DATABASE) {
-      forget(file);
-      throw new BoardRefusal("bad-record", `the member's wake record ${file} is not a database the board wrote`);
-    }
-    throw error;
-  }
-}
-function connectionTo(file) {
-  const held = connections.get(file);
-  if (held !== void 0 && isTheFileAt(file, held.identity)) return held.database;
-  forget(file);
-  const database = new DatabaseSync2(file, { timeout: 0 });
-  try {
-    database.exec(PRAGMAS);
-    database.exec(SCHEMA);
-  } catch (error) {
-    database.close();
-    throw error;
-  }
-  connections.set(file, { database, identity: identityOf(file) });
-  return database;
-}
-function identityOf(file) {
-  const { dev, ino } = statSync(file);
-  return { dev, ino };
-}
-function isTheFileAt(file, { dev, ino }) {
-  const now = statSync(file, { throwIfNoEntry: false });
-  return now !== void 0 && now.dev === dev && now.ino === ino;
-}
-function forget(file) {
-  connections.get(file)?.database.close();
-  connections.delete(file);
-}
-function isBusy(error) {
-  return BUSY_CODES.has(primaryCode(error));
-}
-function primaryCode(error) {
-  return error?.code === "ERR_SQLITE_ERROR" ? error.errcode & 255 : void 0;
+async function commitWakeRecord(own, version4, record, now) {
+  return commitOwnedRecord(writerInOwnFolders(own), own.wakes, version4, serialiseWakeRecord(record), now);
 }
 
 // src/local/outbox.mjs
@@ -5176,9 +5114,7 @@ async function bytesAt(file, { commit, at, length }) {
   }
 }
 async function ownedText(place) {
-  const { text: text2, damaged } = await readOwnedRecord(place);
-  if (damaged !== void 0) throw badView(`${place} holds no whole version: ${damaged}`);
-  return text2;
+  return (await readWholeOwnedRecord(place, badView)).text;
 }
 async function namesIn2(folder) {
   try {
@@ -5305,8 +5241,8 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     },
     show: (reader, id) => show(folder, reader, id),
     armedReceiver: members.armedReceiver,
-    unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session), timing),
-    lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member), { clock: timing.clock })).record),
+    unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session)),
+    lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
     records: (reader, { after } = {}) => readRecords(folder, reader, after),
     mayPost: (member) => grantedToPost(folder, member)
   }));
@@ -5409,34 +5345,34 @@ async function nextUnread(folder, member, session, timeout2, except, timing) {
   const { clock } = timing;
   const deadline2 = timeout2 === void 0 ? Infinity : clock.now() + timeout2;
   for (; ; ) {
-    const post3 = await firstWaiting(folder, own, session, except, timing);
+    const post3 = await firstWaiting(folder, own, session, except);
     if (post3 !== void 0) return handedMessage(post3);
     if (clock.now() >= deadline2) return void 0;
     await clock.sleep(Math.min(POLL_MS2, deadline2 - clock.now()));
   }
 }
-async function unreadCount(folder, member, session, timing) {
+async function unreadCount(folder, member, session) {
   const own = await ownFoldersOf(folder, member);
-  return readViews(folder, async (views) => (await waitingFor(views, own, session, /* @__PURE__ */ new Set(), timing)).length);
+  return readViews(folder, async (views) => (await waitingFor(views, own, session, /* @__PURE__ */ new Set())).length);
 }
-async function firstWaiting(folder, own, session, except, timing) {
+async function firstWaiting(folder, own, session, except) {
   return readViews(folder, async (views) => {
-    const [next] = await waitingFor(views, own, session, except, timing);
+    const [next] = await waitingFor(views, own, session, except);
     return next === void 0 ? void 0 : (await views.message(BoardId.parse(next), ["post"])).post;
   });
 }
-async function waitingFor(views, own, session, except, timing) {
+async function waitingFor(views, own, session, except) {
   const { unread } = await views.head(own.member);
-  const handed = handedTo((await readWakeRecord(own, { clock: timing.clock })).record, session);
+  const handed = handedTo((await readWakeRecord(own)).record, session);
   return unread.filter((id) => !handed.has(id) && !except.has(id));
 }
 async function changeWakeRecord(folder, member, change2, timing) {
   const own = await ownFoldersOf(folder, member);
   for (; ; ) {
-    const { record, version: version4 } = await readWakeRecord(own, { clock: timing.clock });
+    const { record, version: version4 } = await readWakeRecord(own);
     const changed2 = change2(record, await readAmong(folder, own.member, handedIds(record)));
     if (changed2 === void 0) return false;
-    if (await commitWakeRecord(own, version4, changed2, { clock: timing.clock })) return true;
+    if (await commitWakeRecord(own, version4, changed2, timing.clock.now)) return true;
   }
 }
 async function readAmong(folder, member, ids) {
@@ -5631,10 +5567,10 @@ async function answeredWalk(walk, answers, what) {
 }
 
 // src/local/record-store.mjs
-var { DatabaseSync: DatabaseSync3 } = await loadSqlite();
+var { DatabaseSync: DatabaseSync2 } = await loadSqlite();
 var WRITER_PRAGMAS = `PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;`;
 var isHeld = (error) => HELD_CODES.includes(error?.errcode);
-var SCHEMA2 = `
+var SCHEMA = `
   CREATE TABLE IF NOT EXISTS posts (
     seq INTEGER PRIMARY KEY,
     id TEXT NOT NULL UNIQUE,
@@ -5706,7 +5642,7 @@ function openRecordForWriting(file, { clock, signal }) {
   try {
     orUnavailable(() => {
       database.exec(WRITER_PRAGMAS);
-      inTransaction(database, () => database.exec(SCHEMA2));
+      inTransaction(database, () => database.exec(SCHEMA));
     });
   } catch (error) {
     database.close();
@@ -5715,7 +5651,7 @@ function openRecordForWriting(file, { clock, signal }) {
   return { ...readerOf(database), ...writerOf(database, { clock, signal }) };
 }
 function open4(file) {
-  return orUnavailable(() => new DatabaseSync3(file, { timeout: 0 }));
+  return orUnavailable(() => new DatabaseSync2(file, { timeout: 0 }));
 }
 function readerOf(database) {
   const statements = {
@@ -5864,8 +5800,7 @@ async function linked(writer, folder, links, progressed) {
 }
 async function replacedByLater(writer, place, commit, text2, now) {
   for (let tries = 0; tries < MAX_COMMIT_TRIES; tries += 1) {
-    const { text: written, version: version4, damaged } = await readOwnedRecord(place);
-    if (damaged !== void 0) throw badView(`${place} holds no whole version: ${damaged}`);
+    const { text: written, version: version4 } = await readWholeOwnedRecord(place, badView);
     if (!isLaterThan(written, commit)) return;
     if (await commitOwnedRecord(writer, place, version4, text2, now)) return;
   }
@@ -16356,7 +16291,7 @@ var KvJsMsgEntryImpl = class {
 import { createConnection, isIP as isIP2 } from "node:net";
 import { connect as tlsConnect, TLSSocket } from "node:tls";
 import { resolve } from "node:path";
-import { existsSync as existsSync2, readFile as readFile4 } from "node:fs";
+import { existsSync, readFile as readFile4 } from "node:fs";
 import dns from "node:dns";
 
 // node_modules/@nats-io/transport-node/lib/esm/version.js
@@ -16511,7 +16446,7 @@ var NodeTransport = class {
     const d = deferred();
     try {
       fn = resolve(fn);
-      if (!existsSync2(fn)) {
+      if (!existsSync(fn)) {
         d.reject(new Error(`${fn} doesn't exist`));
       }
       readFile4(fn, (err, data) => {

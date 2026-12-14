@@ -61,11 +61,11 @@ The tests of T4b onwards follow the testing standard the test-strategy effort wr
 agent-board-2026-12-13-9. Where a task below names a test file or a board suite, this section decides its kind:
 
 - **Every new decision is a pure core with unit cases over values** (`*.test.mjs`, touching no file, process, socket or
-  clock): T4b's arming admission, T4c's store decisions, T5's `meaningOf`, T6's fact and its `means`, T7's
+  clock): T4b's arming admission, T5's `meaningOf`, T6's fact and its `means`, T7's
   `undeliverableNow`.
 - **A board case only where it proves the port's storage or order**, written as a case of the board port suite run on
-  both boards: the member record holding its armed receiver (T4b), the wake record's first hand-over moment (T4c), the
-  undeliverable fact as stored (T6). No case goes into the receiver's contract suites, and none into a NATS receiver
+  both boards: the member record holding its armed receiver (T4b), the wake record's first hand-over moment as the port
+  reads it (T7, the first task that reads it through the port), the undeliverable fact as stored (T6). No case goes into the receiver's contract suites, and none into a NATS receiver
   suite.
 - **The could-not-deliver outcome is one sunshine flow per board** (`*.flow.mjs`, local and NATS, from `dist/`), in place
   of T7's contract cases; T8's idle case is a door case of the local forwarder's starter.
@@ -226,7 +226,7 @@ one primitive. Nothing reads a `wakes.sqlite` an earlier board left (the owner's
 **Files:** the local wake record's store, `src/local/adapter.mjs`. Tests: the wake-record contract
 on the local board, a case pausing a receiver inside its wake commit.
 
-- [ ] **Write the failing case:** `a receiver paused inside its wake commit does not hold a newer receiver's wake`, on
+- [x] **Write the failing case:** `a receiver paused inside its wake commit does not hold a newer receiver's wake`, on
       the local board. **Run**; see it fail. **Implement**; the wake suites green on both boards. **Commit.**
 
 ### T4d: Nothing a paused process holds can block another (P-DECIDE, A5)
@@ -294,7 +294,8 @@ the board under load: its posts are answered queued, nothing starts another forw
 
 **Files:** Create `src/forwarder/undeliverable.mjs`; modify `src/forwarder/run.mjs`, each board's forwarding pass,
 `src/config.mjs` (`leases.undeliverable`, default 300000). Tests: `test/undeliverable.test.mjs`, a could-not-deliver
-flow per board, port-suite cases.
+flow per board, port-suite cases (among them the wake record's first hand-over moment, read back
+through the port on both boards).
 
 **Interfaces:**
 - Consumes: T3's `memberRecord` and `harnessLives`, T2's `stateOf`, the wake record's hand-overs, T6's fact.

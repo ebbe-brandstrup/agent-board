@@ -1,7 +1,7 @@
 import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFile, rmdir } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import path from 'node:path';
 import { commandPath } from './support/places/commands.mjs';
@@ -57,6 +57,8 @@ const quoted = (part) => `'${part.replaceAll("'", "'\\''")}'`;
 
 /** Loaded into a receiver's process, it stops the process once its first write of its member's record lands (`pause-in-record-write.mjs`). */
 const PAUSED_IN_RECORD_WRITE = `--import=${new URL('./support/places/harness/pause-in-record-write.mjs', import.meta.url).href}`;
+/** Loaded into a receiver's process, it stops the process inside its first commit of its member's wake record (`pause-in-wake-commit.mjs`). */
+const PAUSED_IN_WAKE_COMMIT = `--import=${new URL('./support/places/harness/pause-in-wake-commit.mjs', import.meta.url).href}`;
 
 test('a bad invocation exits 1, never the 2 a harness reads as its own signal, with the reason on standard error', async () => {
   const { status, stdout, stderr } = await runCommand('board-receive', ['--as', critic, '--harness', 'claud'], process.env);
@@ -157,6 +159,7 @@ describe('board-receive on a local board', () => {
       started.push(stopped);
       try {
         await eventually(signal, () => isStopped(stopped.pid), Boolean, 'the first receiver stops once its arming lands in the record');
+        assert.equal((await criticsRecord())?.session, 'the-stopped-session', "the first receiver stopped once its arming had landed in the member's record");
         const newer = await waitingReceiver('the-newer-session');
         const posted = await post('while the first receiver is stopped');
         const [status] = await settles(signal, newer.exited, 'the newer receiver ends once it has handed the message over');
@@ -172,13 +175,31 @@ describe('board-receive on a local board', () => {
     });
   }
 
+  test("a receiver paused inside its wake commit does not hold a newer receiver's wake", async ({ signal }) => {
+    const posted = await post('waiting before either receiver');
+    const paused = await agyReceiver({ ...env(), NODE_OPTIONS: PAUSED_IN_WAKE_COMMIT }, 'the-paused-session');
+    started.push(paused);
+    try {
+      await eventually(signal, () => isStopped(paused.pid), Boolean, 'the first receiver stops inside its wake commit');
+      const newer = await waitingReceiver('the-newer-session');
+      const [status] = await settles(signal, newer.exited, "the newer receiver ends once it has committed its wake and handed the message over");
+      assert.deepEqual([status, (await newer.stdout).startsWith(`Message ${posted.id} `)], [0, true]);
+      assert.ok(await isStopped(paused.pid), 'the first receiver was still stopped when the newer one handed the message over');
+      paused.kill('SIGCONT');
+      await settles(signal, paused.exited, 'the first receiver ends once it is resumed');
+    } finally {
+      paused.kill('SIGCONT');
+    }
+  });
+
   test('a receiver whose wake record the local board cannot open refuses as board-failed with exit 1, handing nothing over, and leaves the message for a receiver that can open it', async () => {
     const posted = await post('unrecorded');
     const own = await ownFoldersOf(boardFolder(board.folder), MemberId.parse(critic));
-    await makeOwnFolder(own, own.wakes);
+    await makeOwnFolder(own, own.state);
+    await writeFile(own.wakes, 'a file where the record keeps its versions');
     const failed = await receive(['--harness', 'agy', '--session', 'a-session']);
     assert.deepEqual([failed.status, JSON.parse(failed.stdout).refused], [1, 'board-failed']);
-    await rmdir(own.wakes);
+    await rm(own.wakes);
     const next = await receive(['--harness', 'agy', '--session', 'a-session']);
     assert.deepEqual([next.status, next.stdout.startsWith(`Message ${posted.id} `)], [0, true]);
   });

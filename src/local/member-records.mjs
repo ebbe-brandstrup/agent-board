@@ -1,7 +1,7 @@
 import { serialiseMemberRecord } from '../member-record.mjs';
 import { memberRecordOrNone } from '../member-records.mjs';
 import { ownFoldersOf, writerInOwnFolders } from './board-folders.mjs';
-import { commitOwnedRecord, readOwnedRecord } from './owned-record.mjs';
+import { commitOwnedRecord, readOwnedRecord, readWholeOwnedRecord } from './owned-record.mjs';
 import { stateFolderRefusal } from './state-folder.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 
@@ -25,7 +25,7 @@ import { BoardRefusal } from '../refusal.mjs';
  * @param {import('../timing.mjs').Timing} timing the clock that stamps the writes' temporary files
  * @returns {import('../member-records.mjs').MemberRecordStore} whose `change` refuses `not-granted`
  *   or `bad-grants` as `ownFoldersOf` does, before anything in the member's folders is touched, and
- *   `bad-record` where the record's place holds no whole version (`readOwnedRecord`'s `damaged`)
+ *   `bad-record` where the record's place holds no whole version (`readWholeOwnedRecord`)
  */
 export function localMemberRecords(folder, { clock }) {
   const read = async (member) => memberRecordOrNone(await membersRecordText(folder, member));
@@ -35,8 +35,7 @@ export function localMemberRecords(folder, { clock }) {
     change: async (member, change) => {
       const own = await ownFoldersOf(folder, member);
       for (;;) {
-        const { text, version, damaged } = await readOwnedRecord(own.memberRecord);
-        if (damaged !== undefined) throw new BoardRefusal('bad-record', `the member's record at ${own.memberRecord} holds no whole version, so it cannot be written: ${damaged}`);
+        const { text, version } = await readWholeOwnedRecord(own.memberRecord, unwritable);
         const found = memberRecordOrNone(text);
         const changed = await change(found);
         if (changed === undefined) return undefined;
@@ -52,6 +51,10 @@ async function membersRecordText(folder, member) {
   const { text } = await readOwnedRecord(folder.memberRecord(member));
   if (text === undefined) return undefined;
   return (await stateFolderRefusal(folder, member)) === undefined ? text : undefined;
+}
+
+function unwritable(what) {
+  return new BoardRefusal('bad-record', `the member's record cannot be written: ${what}`);
 }
 
 async function stillAt(place, version) {

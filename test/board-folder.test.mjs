@@ -43,7 +43,7 @@ test("a member's outbox and state lie in a folder of its own under the members f
       '/boards/one/members/studio/agent-board/critic/.outbox',
       '/boards/one/members/studio/agent-board/critic/.state',
       '/boards/one/members/studio/agent-board/critic/.state/member',
-      '/boards/one/members/studio/agent-board/critic/.state/wakes.sqlite',
+      '/boards/one/members/studio/agent-board/critic/.state/wakes',
     ],
   );
 });

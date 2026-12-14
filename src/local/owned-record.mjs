@@ -61,6 +61,21 @@ export async function readOwnedRecord(place, { afterListingThePlace = async () =
 }
 
 /**
+ * Reads the record as `readOwnedRecord` does, refusing a place that holds no whole version.
+ *
+ * @param {string} place where the record is kept
+ * @param {(what: string) => Error} refusal the error for a place that holds no whole version, given
+ *   a sentence naming the place and what it holds
+ * @returns {Promise<{ text: string | undefined, version: number }>} as `readOwnedRecord` gives it
+ * @throws {Error} what `refusal` gives, where `readOwnedRecord` reads the place as `damaged`
+ */
+export async function readWholeOwnedRecord(place, refusal) {
+  const { text, version, damaged } = await readOwnedRecord(place);
+  if (damaged !== undefined) throw refusal(`${place} holds no whole version: ${damaged}`);
+  return { text, version };
+}
+
+/**
  * Commits `text` as the version after `version`, where the record is still at `version`.
  *
  * @param {import('./board-folders.mjs').RecordWriter} writer who writes the record, as

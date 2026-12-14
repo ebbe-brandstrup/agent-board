@@ -34,11 +34,11 @@ const IN_SOURCE = sourcesOfTime(ON_THE_CLOCK);
 const IN_TESTS = sourcesOfTime(IN_A_TEST);
 
 /**
- * The fixtures a case loads into a board command's process to stop it at a point of its own: inside
- * a read of the views, before it moves the publication mark, or once a write of its member's record
- * lands.
+ * The files that change a built-in for a fixture that stops a board command's process at a point of
+ * its own: inside a read of the views, before it moves the publication mark, or once a write lands
+ * in one of its member's records.
  */
-const STOPS_A_COMMAND = ['test/support/places/local/stop-while-reading.mjs', 'test/support/places/local/stop-before-mark.mjs', 'test/support/places/harness/pause-in-record-write.mjs'];
+const STOPS_A_COMMAND = ['test/support/places/local/stop-while-reading.mjs', 'test/support/places/local/stop-before-mark.mjs', 'test/support/places/harness/pause-on-landing.mjs'];
 
 /** `IN_TESTS` with `node:module` allowed, for a fixture that carries a changed built-in to the imports already made. */
 const IN_TESTS_BUT_MODULE = {
@@ -301,9 +301,9 @@ export default [
   },
   {
     /*
-     * A module a case loads into a board command's process to stop it changes the built-in file
-     * functions that process imports, which only `syncBuiltinESMExports` from
-     * `node:module` carries to the imports already made; it reads no clock.
+     * A file that stops a board command's process changes the built-in file functions that process
+     * imports, which only `syncBuiltinESMExports` from `node:module` carries to the imports already
+     * made; it reads no clock.
      */
     files: STOPS_A_COMMAND,
     rules: testRules(IN_TESTS_BUT_MODULE, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),

@@ -1,7 +1,7 @@
 import { rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writerInBoard } from './board-folders.mjs';
-import { commitOwnedRecord, MAX_COMMIT_TRIES, readOwnedRecord, writeOnce } from './owned-record.mjs';
+import { commitOwnedRecord, MAX_COMMIT_TRIES, readWholeOwnedRecord, writeOnce } from './owned-record.mjs';
 import { headNames, readLastPage, readMark } from './view-reads.mjs';
 import { badView, headsBefore, isLaterThan, publicationOf, sourcesOf } from './views.mjs';
 
@@ -77,8 +77,7 @@ async function linked(writer, folder, links, progressed) {
 /** Commits `text` as the view at `place`, unless the view there is from `commit` or a later one. */
 async function replacedByLater(writer, place, commit, text, now) {
   for (let tries = 0; tries < MAX_COMMIT_TRIES; tries += 1) {
-    const { text: written, version, damaged } = await readOwnedRecord(place);
-    if (damaged !== undefined) throw badView(`${place} holds no whole version: ${damaged}`);
+    const { text: written, version } = await readWholeOwnedRecord(place, badView);
     if (!isLaterThan(written, commit)) return;
     if (await commitOwnedRecord(writer, place, version, text, now)) return;
   }

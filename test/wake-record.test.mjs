@@ -121,15 +121,10 @@ test('the record is written as JSON naming the last wake and, for each run, each
   assert.deepEqual(JSON.parse(serialiseWakeRecord(EMPTY_WAKE_RECORD)), { runs: {} });
 });
 
-test("a record an earlier board wrote, each run a list of the ids it was handed, is read with each handed at the record's last wake", () => {
-  const record = parseWakeRecord(`{"last":"2026-12-01T10:00:07.250Z","runs":{"the-session":["${a}","${b}"]}}`);
-  assert.deepEqual([[...handedTo(record, session)], [...handedAt(record, session)]], [[a, b], [[a, at], [b, at]]]);
-});
-
 test('a wake record the board did not write is refused as bad-record', () => {
   const handedNow = `{"state":"handed","since":"2026-12-01T10:00:07.250Z"}`;
   for (const text of ['not json', '{"last":"yesterday","runs":{}}', '{"runs":{"bad session":{}}}', `{"runs":{"the-session":{"not-an-id":${handedNow}}}}`, '{"runs":{},"extra":1}', '{"runs":[]}',
-    `{"runs":{"the-session":{"${a}":{"state":"lost","since":"2026-12-01T10:00:07.250Z"}}}}`, `{"runs":{"the-session":{"${a}":{"state":"handed"}}}}`, `{"runs":{"the-session":["${a}"]}}`]) {
+    `{"runs":{"the-session":{"${a}":{"state":"lost","since":"2026-12-01T10:00:07.250Z"}}}}`, `{"runs":{"the-session":{"${a}":{"state":"handed"}}}}`, `{"runs":{"the-session":["${a}"]}}`, `{"last":"2026-12-01T10:00:07.250Z","runs":{"the-session":["${a}","${b}"]}}`]) {
     assert.throws(() => parseWakeRecord(text), refusedAsBadRecord, text);
   }
 });
