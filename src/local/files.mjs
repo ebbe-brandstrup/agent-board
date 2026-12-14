@@ -91,10 +91,31 @@ export async function placedFromTemporary(stage, place) {
   }
 }
 
-/** Creates a file that must not exist yet and returns once its text is synced to disk. */
-export async function writeSynced(file, text) {
+/**
+ * Syncs a folder, so every entry made, linked or renamed into it before the call is on disk once it
+ * returns. A file's own sync does not make its name in its folder durable; this does.
+ *
+ * @param {string} folder
+ */
+export async function syncFolder(folder) {
+  const handle = await open(folder, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Creates a file that must not exist yet and returns once its text is synced to disk.
+ *
+ * @param {{ mode?: number }} [options] `mode`, where given, is the file's mode whatever the umask;
+ *   without it the file takes the mode the umask leaves
+ */
+export async function writeSynced(file, text, { mode } = {}) {
   const handle = await open(file, 'wx');
   try {
+    if (mode !== undefined) await handle.chmod(mode);
     await handle.writeFile(text);
     await handle.sync();
   } finally {

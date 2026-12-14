@@ -54,7 +54,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
       await putRecord();
     },
     open: async () => {},
-    pass: (progressed) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, progressed }, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 }, stoppedShort: true }),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, progressed, stopped }, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 }, stoppedShort: true }),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
@@ -102,28 +102,35 @@ async function forwarderRecords(client) {
  * what it decided, and the next pass goes on from there; each record is written once, so a
  * decision cut short is made again whole.
  */
-async function forwardOnce(client, { grantsFolder, issued, progressed }, clock) {
+async function forwardOnce(client, { grantsFolder, issued, progressed, stopped }, clock) {
   const grants = await readGrants(grantsFolder);
-  return { ...(await decidedUnder(client, { grants, issued, progressed, now: timeText(clock.now()) })), faults: grants.faults };
+  return { ...(await decidedUnder(client, { grants, issued, progressed, stopped, now: timeText(clock.now()) })), faults: grants.faults };
 }
 
 /**
  * Decides, one request at a time, the requests of each member `grants` and `issued` name, and
  * calls `progressed` after each is decided and its outcome held, so a pass of many requests reports
- * its work as it goes and one that stops partway reports only what it finished.
+ * its work as it goes and one that stops partway reports only what it finished. Where what it throws
+ * is the run's own stop (`stopped(error)`), it ends there, with what it decided and `stopped`; any
+ * other error it throws on.
  *
  * @param {object} client a forwarder's client
- * @param {{ grants: object, issued: { since: (client: object) => Promise<object[]> }, progressed: () => Promise<void>, now: string }} pass
- * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number } }>}
+ * @param {{ grants: object, issued: { since: (client: object) => Promise<object[]> }, progressed: () => Promise<void>, stopped: (error: unknown) => boolean, now: string }} pass
+ * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number }, stopped?: true }>}
  */
-export async function decidedUnder(client, { grants, issued, progressed, now }) {
+export async function decidedUnder(client, { grants, issued, progressed, stopped, now }) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
-  for (const owner of membersToDecide(requesters(grants), await issued.since(client))) {
-    for (const request of await requestsOf(client, owner)) {
-      const outcome = await decideAndRemove(client, request, { owner, grants, now });
-      if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
-      await progressed();
+  try {
+    for (const owner of membersToDecide(requesters(grants), await issued.since(client))) {
+      for (const request of await requestsOf(client, owner)) {
+        const outcome = await decideAndRemove(client, request, { owner, grants, now });
+        if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
+        await progressed();
+      }
     }
+  } catch (error) {
+    if (!stopped(error)) throw error;
+    return { pass, stopped: true };
   }
   return { pass };
 }

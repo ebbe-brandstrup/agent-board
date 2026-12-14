@@ -6,7 +6,7 @@ import { MemberId } from '../member-id.mjs';
 import { boardFolder, modeOf } from './board-folder.mjs';
 import { makingRefusal } from './folder-owner.mjs';
 import { readGrants } from './grants-folder.mjs';
-import { clearStaleTemporaries, removeIfPresent, writeAtomically } from './files.mjs';
+import { clearStaleTemporaries, removeIfPresent, syncFolder, writeAtomically } from './files.mjs';
 import { userIdsOf } from './os-users.mjs';
 
 /** Held only by this module, so `ownFoldersOf` is the only way to hold a member's own folders. */
@@ -76,8 +76,8 @@ export function requireOwnFolders(own) {
  * @throws {TypeError} where `own` is not from `ownFoldersOf`, or `folder` is not inside the
  *   member's own folders
  */
-export async function makeOwnFolder(own, folder) {
-  await makeFolders(own.root, requireInside(own, folder));
+export async function makeOwnFolder(own, folder, { sync = syncFolder } = {}) {
+  await makeFolders(own.root, requireInside(own, folder), sync);
 }
 
 /** The parts of `folder` inside the board folder, where `own` is from `ownFoldersOf` and `folder` is inside its member's folders; a TypeError otherwise. */
@@ -95,34 +95,50 @@ export async function writeInOwnFolder(own, file, text, now) {
 }
 
 /**
- * Who writes a record kept as `owned-record.mjs` keeps it: the folder its writes are staged in, and
- * how it makes the folders its record needs. Either a member, in its own folders (`writerInOwnFolders`),
+ * The mode of every file a record writer writes: readable by every user, whatever the umask of the
+ * process writing it, as members running as distinct users read each other's records and the
+ * forwarder's views.
+ */
+const RECORD_FILE_MODE = 0o644;
+
+/**
+ * Who writes a record kept as `owned-record.mjs` keeps it: the folder its writes are staged in, the
+ * mode its files take (`RECORD_FILE_MODE`), how it makes the folders its record needs, and how it
+ * syncs a folder an entry of its record landed in (`syncFolder` from `files.mjs`, unless a case
+ * passes another to observe the syncs). Either a member, in its own folders (`writerInOwnFolders`),
  * or the board's owner, in a board folder that is no member's own (`writerInBoard`). A commit takes
  * one of these rather than a path, so a record is written only by the rule for the folders it is in.
  */
 export class RecordWriter {
-  constructor(token, staging, makeFolder) {
+  constructor(token, staging, makeFolder, syncFolder) {
     if (token !== ALLOWED) throw new TypeError('a record writer is had only from writerInOwnFolders or writerInBoard');
     this.staging = staging;
     this.makeFolder = makeFolder;
+    this.syncFolder = syncFolder;
+    this.fileMode = RECORD_FILE_MODE;
     Object.freeze(this);
   }
 }
 
-/** @param {OwnFolders} own @returns {RecordWriter} the member's writer, staging in its state folder and making folders as `makeOwnFolder` does */
-export function writerInOwnFolders(own) {
+/**
+ * @param {OwnFolders} own
+ * @param {{ syncFolder?: (folder: string) => Promise<void> }} [options]
+ * @returns {RecordWriter} the member's writer, staging in its state folder and making folders as `makeOwnFolder` does
+ */
+export function writerInOwnFolders(own, { syncFolder: sync = syncFolder } = {}) {
   requireOwnFolders(own);
-  return new RecordWriter(ALLOWED, own.state, (folder) => makeOwnFolder(own, folder));
+  return new RecordWriter(ALLOWED, own.state, (folder) => makeOwnFolder(own, folder, { sync }), sync);
 }
 
 /**
  * @param {string} root the board folder
  * @param {string} staging a folder inside it that is no member's own, where the writes are staged
+ * @param {{ syncFolder?: (folder: string) => Promise<void> }} [options]
  * @returns {RecordWriter} the board owner's writer, making folders as `makeBoardFolder` does, so it
  *   refuses a record inside a member's own folders
  */
-export function writerInBoard(root, staging) {
-  return new RecordWriter(ALLOWED, staging, (folder) => makeBoardFolder(root, folder));
+export function writerInBoard(root, staging, { syncFolder: sync = syncFolder } = {}) {
+  return new RecordWriter(ALLOWED, staging, (folder) => makeBoardFolder(root, folder, { sync }), sync);
 }
 
 /**
@@ -169,11 +185,11 @@ export async function clearStaleInOwnFolders(own, now, staleAfter) {
  * @param {string} folder the folder to make, inside `root` or `root` itself
  * @throws {TypeError} for a folder inside a member's own folders, which only `makeOwnFolder` makes
  */
-export async function makeBoardFolder(root, folder) {
+export async function makeBoardFolder(root, folder, { sync = syncFolder } = {}) {
   const parts = partsInside(root, folder);
   const member = memberWhoseFolderIs(parts);
   if (member !== undefined) throw new TypeError(`${folder} is inside the folders of ${member}, which are made only from ownFoldersOf`);
-  await makeFolders(root, parts);
+  await makeFolders(root, parts, sync);
 }
 
 /**
@@ -220,9 +236,13 @@ function memberWhoseFolderIs(parts) {
   return parts[0] === 'members' && inside > 1 ? MemberId.parse(parts.slice(1, inside).join('/')) : undefined;
 }
 
-async function makeFolders(root, parts) {
+/** Makes each folder of `parts` that is not there, syncing the folder above each one it makes, so the folder made is on disk. */
+async function makeFolders(root, parts, sync) {
   await mkdir(path.dirname(root), { recursive: true });
-  for (let depth = 0; depth <= parts.length; depth += 1) await makeOneFolder(path.join(root, ...parts.slice(0, depth)), modeOf(parts.slice(0, depth)));
+  for (let depth = 0; depth <= parts.length; depth += 1) {
+    const folder = path.join(root, ...parts.slice(0, depth));
+    if (await madeOneFolder(folder, modeOf(parts.slice(0, depth)))) await sync(path.dirname(folder));
+  }
 }
 
 async function ownerOf(folder) {
@@ -234,12 +254,14 @@ async function ownerOf(folder) {
   }
 }
 
-async function makeOneFolder(folder, mode) {
+/** @returns {Promise<boolean>} whether it made the folder; false where it was there */
+async function madeOneFolder(folder, mode) {
   try {
     await mkdir(folder);
   } catch (error) {
-    if (error?.code === 'EEXIST') return;
+    if (error?.code === 'EEXIST') return false;
     throw error;
   }
   await chmod(folder, mode);
+  return true;
 }

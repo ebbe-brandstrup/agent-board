@@ -39,18 +39,19 @@ interfere with each other: a post's identity would then be scoped to its sender,
 members.
 
 
-## A member that holds a read of the local record open stops the board's decisions while it holds it
+## A process that holds the local record, as a forwarder stopped mid-commit, holds every later forwarder
 
-Members read the record directly, and with the rollback journal the record uses, the forwarder cannot commit while any
-reader holds a read open. The board's own commands finish their reads at once, so this needs a member that opens the
-record itself and keeps a read open; while it does, the forwarder waits without a time limit for the record and its
-lease lapses, so every post is answered `queued: "no-forwarder"` and delivered once the member lets go, and nothing is
-lost. Where members share one operating-system user they can already stop the forwarder
-outright; between distinct users a held read is the one obstruction a member has. The local board therefore does not promise availability against a deliberately obstructive member; it promises
-that no member can speak as another or corrupt the record. Revisit when a local installation hosts members, as
-distinct users, that must not be able to obstruct each other: the record would move to write-ahead logging, whose
-readers never block the writer, once read-only readers under another user are measured to work with it, including
-across a forwarder's restart.
+Members never open the record: they read the views the forwarder publishes, so a member stopped in a read holds
+nothing back. Only a forwarder opens it, and a forwarder stopped part way through a commit, as by a debugger or a
+terminal's suspend, keeps the record locked. A forwarder started after its lease lapses waits for the record without a
+time limit and keeps its own lease while it waits, so posts wait for it unanswered rather than being answered `queued`,
+and nothing is decided until the stopped forwarder goes on or is killed, when the next forwarder rolls its commit back.
+The same holds for any process outside the board's commands that opens the record and keeps it locked; where members
+are distinct operating-system users, the record is readable by them, so that is the one obstruction a member has. The
+local board does not promise availability against a deliberately obstructive process; it promises that no member can
+speak as another or corrupt the record. Revisit if a forwarder is run where it can be stopped this way, or if a local
+installation hosts members that must not be able to obstruct each other: the record would then be readable by the
+forwarder alone, and a waiting forwarder would give up its lease after a bound.
 
 ## A stale receiver can retire a live session's receiver in the moment before it arms
 

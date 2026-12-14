@@ -13,6 +13,7 @@ import { userIdCache } from './os-users.mjs';
 import { timeText } from '../time-forms.mjs';
 import { readOutbox } from './outbox.mjs';
 import { openRecordForWriting, RecordUnavailable } from './record-store.mjs';
+import { publish } from './publication.mjs';
 import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 import { leaseSlice } from '../forwarder/liveness.mjs';
 
@@ -82,10 +83,10 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
       await takeForwarderRecord(folder.forwarders, lease, { clock, signal });
     },
     open: async (progressed) => {
-      await clearStaleTemporaries([folder.root, folder.forwarders], clock.now(), leases.staleWrite);
+      await clearStaleTemporaries([folder.root, folder.forwarders, folder.views.staging], clock.now(), leases.staleWrite);
       run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { clock: renewingWhileItWaits(clock, progressed), signal, lease: lease.length });
     },
-    pass: (progressed) => forwardOnce(folder, run, progressed),
+    pass: (progressed, stopped) => forwardOnce(folder, run, { progressed, stopped }),
     look: () => lookForRequests(folder, run),
     renew: () => renewForwarderRecord(folder.forwarders, lease, { clock, signal }),
     outlives: () => false,
@@ -123,17 +124,23 @@ async function recordOnceAvailable(folder, watch, openRecord, { clock, signal, l
 }
 
 /**
- * One pass: decides the undecided requests, ending without deciding where the record is not
- * available now, and says what the grants it decided by left out, and whether it took no request
- * (`quiet`): a pass that could not look is not quiet.
+ * One pass: decides the undecided requests, then publishes the record's views where a commit is
+ * not yet published (`publish`), ending without either where the record is not available now, and
+ * says what the grants it decided by left out, and whether it took no request (`quiet`): a pass
+ * that could not look is not quiet. It reports its progress after each member's outbox it reads,
+ * after the decision and after each write of the publication, so a long pass keeps its forwarder's
+ * record renewed; a pass stopped at one of those ends there, saying what it decided (`stopped`).
  */
-async function forwardOnce(folder, run, progressed) {
+async function forwardOnce(folder, run, { progressed, stopped }) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
   const judged = await grantsAndUsers(folder, run.userIds);
   try {
     const taken = await decideRequests(folder, run, judged, pass, progressed);
+    await progressed();
+    await publish(folder, run.record, { now: run.clock.now, progressed });
     return { pass, faults: judged.grants.faults, quiet: taken === 0 };
   } catch (error) {
+    if (stopped(error)) return { pass, faults: judged.grants.faults, stopped: true };
     if (!(error instanceof RecordUnavailable)) throw error;
     return { pass, faults: judged.grants.faults };
   }

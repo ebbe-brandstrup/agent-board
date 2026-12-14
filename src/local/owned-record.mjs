@@ -1,5 +1,6 @@
 import { link, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { BoardRefusal } from '../refusal.mjs';
 import { requireRecordWriter } from './board-folders.mjs';
 import { temporaryNameFor, textIfPresent, unlessUnreadable, writeSynced } from './files.mjs';
 
@@ -7,6 +8,12 @@ import { temporaryNameFor, textIfPresent, unlessUnreadable, writeSynced } from '
 const NO_VERSION_YET = -1;
 const VERSION_FOLDER = /^(?:-1|\d+)$/;
 const VERSION_FILE = /^(?<version>\d+)\.json$/;
+/**
+ * How many times a commit tries to make its place, or to land its record, before it is refused.
+ * Another writer's commit or a sweep of a crashed write's temporary costs a try or two; a commit
+ * that runs out of tries meets a place something other than a writer keeps taking away.
+ */
+export const MAX_COMMIT_TRIES = 8;
 /** What a place reads as where it holds no record. */
 const NONE = Object.freeze({ text: undefined, version: -1 });
 
@@ -71,6 +78,8 @@ export async function readOwnedRecord(place, { afterListingThePlace = async () =
  * @returns {Promise<boolean>} true once the commit has landed; false, leaving the record as it was,
  *   where the record is no longer at `version`, or never was
  * @throws {TypeError} where `writer` is not a record writer, or the writer may not make the place's folder
+ * @throws {BoardRefusal} `bad-record` where the place could not be made, or the record landed, in
+ *   `MAX_COMMIT_TRIES` tries, as where its folder or its written text is taken away at each
  */
 export async function commitOwnedRecord(writer, place, version, text, now, { beforeMakingThePlace = async () => {}, beforeLanding = async () => {}, afterLanding = async () => {} } = {}) {
   requireRecordWriter(writer);
@@ -82,6 +91,43 @@ export async function commitOwnedRecord(writer, place, version, text, now, { bef
   await afterLanding();
   await movedOn(place, version + 1);
   return true;
+}
+
+/**
+ * Writes `text` as the file `file` once, where no write has: it is written whole to a temporary in
+ * the writer's staging folder and linked into place, so a reader finds the whole text or no file,
+ * and a file once there is never changed. A second write of the same file leaves the first.
+ *
+ * @param {import('./board-folders.mjs').RecordWriter} writer as `commitOwnedRecord` takes it
+ * @param {string} file in a folder the writer may make
+ * @param {string} text
+ * @param {() => number} now milliseconds since the epoch, which stamps the write's temporary
+ * @param {{ beforeLinking?: () => Promise<void> }} [options] `beforeLinking` runs once the text is
+ *   written to its temporary, before each try to link it into place; a test passes it to observe or
+ *   to interleave a sweep there
+ * @returns {Promise<boolean>} whether this write put the file in place; false where one was there
+ * @throws {BoardRefusal} `bad-record` where the text was taken away before each of `MAX_COMMIT_TRIES` tries
+ */
+export async function writeOnce(writer, file, text, now, { beforeLinking = async () => {} } = {}) {
+  requireRecordWriter(writer);
+  await writer.makeFolder(path.dirname(file));
+  await writer.makeFolder(writer.staging);
+  for (let tries = 0; tries < MAX_COMMIT_TRIES; tries += 1) {
+    const temporary = path.join(writer.staging, temporaryNameFor(path.basename(file), now()));
+    await writeSynced(temporary, text, { mode: writer.fileMode });
+    await beforeLinking();
+    try {
+      await link(temporary, file);
+      await writer.syncFolder(path.dirname(file));
+      return true;
+    } catch (error) {
+      if (error?.code === 'EEXIST') return false;
+      if (!(error?.code === 'ENOENT' && (await textIfPresent(temporary)) === undefined)) throw error;
+    } finally {
+      await rm(temporary, { force: true });
+    }
+  }
+  throw new BoardRefusal('bad-record', `${file} could not be written in ${MAX_COMMIT_TRIES} tries: its written text was taken away before each`);
 }
 
 /**
@@ -106,37 +152,42 @@ async function recordIn(place, afterListingThePlace) {
  * Makes the place, holding the empty version folder the first version lands in, where it is not
  * there or holds nothing: a staged folder is renamed into it, which a place holding anything refuses.
  * A stage swept before the rename is staged again, and a stage emptied before it leaves an empty
- * place, which is made again.
+ * place, which is made again, each within the commit's tries.
  */
 async function placeMade(writer, place, now, beforeMakingThePlace) {
-  for (;;) {
+  for (let tries = 0; ; tries += 1) {
     const held = await namesIn(place);
     if (held !== undefined && held.length > 0) return;
+    if (tries === MAX_COMMIT_TRIES) break;
     const staged = path.join(writer.staging, temporaryNameFor(path.basename(place), now()));
     await writer.makeFolder(path.join(staged, String(NO_VERSION_YET)));
     await beforeMakingThePlace();
     try {
       await rename(staged, place);
+      await writer.syncFolder(place);
+      await writer.syncFolder(path.dirname(place));
     } catch (error) {
       await rm(staged, { recursive: true, force: true });
       if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error?.code)) throw error;
     }
   }
+  throw new BoardRefusal('bad-record', `the place ${place} could not be made in ${MAX_COMMIT_TRIES} tries: its folder or the stage it is made from was taken away at each`);
 }
 
 /**
  * Links `text` into the folder of `version` as the next version's record, once that folder holds
  * `version` under its own name. A temporary removed as a crashed write's before the link is written
- * again.
+ * again, within the commit's tries.
  */
 async function landedOn(writer, place, version, text, now, beforeLanding) {
   await movedTo(place, version);
-  for (;;) {
+  for (let tries = 0; tries < MAX_COMMIT_TRIES; tries += 1) {
     const temporary = path.join(writer.staging, temporaryNameFor(path.basename(place), now()));
-    await writeSynced(temporary, text);
+    await writeSynced(temporary, text, { mode: writer.fileMode });
     await beforeLanding();
     try {
       await link(temporary, recordFile(place, version, version + 1));
+      await writer.syncFolder(path.join(place, String(version)));
       return true;
     } catch (error) {
       const temporaryGone = (await textIfPresent(temporary)) === undefined;
@@ -146,6 +197,7 @@ async function landedOn(writer, place, version, text, now, beforeLanding) {
       await rm(temporary, { force: true });
     }
   }
+  throw new BoardRefusal('bad-record', `the record at ${place} could not be landed in ${MAX_COMMIT_TRIES} tries: its written text was taken away before each`);
 }
 
 /** Moves the version folder on to `version`, then removes the records before it. */

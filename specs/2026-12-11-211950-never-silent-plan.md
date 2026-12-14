@@ -187,8 +187,8 @@ publication step against a real record; the port suite on both boards unchanged;
 adapter replaced by one pinning the answer from the last views.
 
 - [x] **Design note**, reviewed and ruled by the owner.
-- [ ] **Refactor** `owned-record.mjs` to any writer's folders; its suites green. **Commit.**
-- [ ] **Write the failing cases:** `a member paused while it reads holds back no delivery`; `a read whose record a
+- [x] **Refactor** `owned-record.mjs` to any writer's folders; its suites green. **Commit.**
+- [x] **Write the failing cases:** `a member paused while it reads holds back no delivery`; `a read whose record a
       killed forwarder left mid-decision answers from the last views`; `a post is answered recorded only once every
       member's views show it`. **Run**; see them fail. **Implement**; the port suite and A5 on the local board green
       in the whole set twice. **Commit.**
@@ -210,7 +210,8 @@ A5 on both boards, the receiver-presence cases.
   it from there. A5 (one receiver per member, the newest) holds as before.
 
 - [ ] **Write the failing case:** `an arming that lands while a retired receiver writes its end leaves the member
-      listening`, on both boards. **Run**; see it fail. **Implement**; A5, A15 and A17 green on both boards.
+      listening` and `an agy Stop between a receiver's arming and its presence does not send the session back
+      again` (A6 and A17's agy cases; their assertions print the session's events), on both boards. **Run**; see it fail. **Implement**; A5, A15 and A17 green on both boards.
       **Commit.**
 
 ### T4c: The local wake record holds nothing while a writer is paused (P-DECIDE, A5)

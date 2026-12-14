@@ -49,7 +49,7 @@ function clientHolding(requests, events, { closesAt = Infinity } = {}) {
 test('a pass reports its progress after each request it decides, once the request\'s outcome is held, and not before', async () => {
   const events = [];
   const client = clientHolding([1, 2, 3].map((seq) => requested(seq, `post ${seq}`)), events);
-  const { pass } = await decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); } });
+  const { pass } = await decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); }, stopped: () => false });
   assert.deepEqual(events, ['recorded', 'removed', 'progressed', 'recorded', 'removed', 'progressed', 'recorded', 'removed', 'progressed']);
   assert.equal(pass.recorded, 3);
 });
@@ -57,13 +57,34 @@ test('a pass reports its progress after each request it decides, once the reques
 test('a pass the connection\'s closing cuts short has reported progress for the requests it finished and no more', async () => {
   const events = [];
   const client = clientHolding([1, 2, 3].map((seq) => requested(seq, `post ${seq}`)), events, { closesAt: 2 });
-  await assert.rejects(decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); } }), (error) => error.code === 'no-board');
+  await assert.rejects(decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); }, stopped: () => false }), (error) => error.code === 'no-board');
   assert.deepEqual(events, ['recorded', 'removed', 'progressed']);
+});
+
+test('a pass whose progress report throws the run\'s stop ends there, saying what it decided and that it stopped', async () => {
+  const events = [];
+  const client = clientHolding([1, 2, 3].map((seq) => requested(seq, `post ${seq}`)), events);
+  const stop = new AbortController();
+  stop.abort();
+  const progressed = async () => {
+    events.push('progressed');
+    stop.signal.throwIfAborted();
+  };
+  assert.deepEqual(await decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed, stopped: (error) => error === stop.signal.reason }), { pass: { recorded: 1, acknowledged: 0, refused: 0 }, stopped: true });
+  assert.deepEqual(events, ['recorded', 'removed', 'progressed']);
+});
+
+test('a pass that throws an abort while the run goes on fails with it, rather than saying it stopped', async () => {
+  const client = clientHolding([requested(1, 'post 1')], []);
+  const abortedElsewhere = new AbortController();
+  abortedElsewhere.abort();
+  const progressed = async () => abortedElsewhere.signal.throwIfAborted();
+  await assert.rejects(decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed, stopped: () => false }), (error) => error.name === 'AbortError');
 });
 
 test('a pass with no request to decide reports no progress', async () => {
   const events = [];
-  await decidedUnder(clientHolding([], events), { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); } });
+  await decidedUnder(clientHolding([], events), { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); }, stopped: () => false });
   assert.deepEqual(events, []);
 });
 

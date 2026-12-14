@@ -7,7 +7,7 @@ import { newLocalBoard } from './local/board-factory.mjs';
 import { boardFiles } from './local/board-files.mjs';
 import { idsInOrder, placeInOutbox, postTo, waitingAcknowledgement } from './local/outbox-files.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
-import { MAX_OUTBOX_ENTRIES } from '../src/local/outbox.mjs';
+import { MAX_OUTBOX_ENTRIES, readOutbox } from '../src/local/outbox.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { postRequest, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
@@ -57,6 +57,7 @@ describe("a member's outbox holds at most a bounded number of requests, and a pa
       await placeInOutbox(files.folder, builder, fullOutboxOfPosts(ids));
       await board.start();
       assert.deepEqual(await allRecorded(ids.length), ids.map(String));
+      await files.published();
       const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'recovered']);
       assert.equal(typeof (await board.run(['facts', posted.value.id, '--as', MEMBERS.critic])).value.delivered, 'string', JSON.stringify(posted.value));
     });
@@ -74,21 +75,43 @@ describe("a member's outbox holds at most a bounded number of requests, and a pa
     assert.equal(typeof (await board.run(['facts', posted.value.id, '--as', MEMBERS.critic])).value.delivered, 'string');
   });
 
-  test("posts made at once by a member whose outbox is nearly full are each queued or refused outbox-full, and every post queued is delivered once the forwarder goes on", async () => {
+  /**
+   * Makes `count` posts from the builder to the critic at once while delivery is held, once the
+   * outbox holds `held` posts, lets delivery go on once every post is accounted for, as answered or
+   * as a request in the outbox, and gives each post's answer. A queued post is not answered while
+   * delivery is held, so it is counted by its request; a refused one by its answer.
+   */
+  const postedAtOnce = async (held, count) => {
     await board.start();
     const release = await board.holdDelivery();
     let posting;
     try {
-      await placeInOutbox(files.folder, builder, Array.from({ length: MAX_OUTBOX_ENTRIES - 1 }, () => postTo(critic, 'queued earlier')));
-      posting = Promise.all(Array.from({ length: 4 }, (_, index) => board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, `at once ${index}`])));
-      await eventually(signal, () => readdir(files.folder.outbox(builder)), (names) => names.length === MAX_OUTBOX_ENTRIES);
+      await placeInOutbox(files.folder, builder, Array.from({ length: held }, () => postTo(critic, 'queued earlier')));
+      let answered = 0;
+      posting = Promise.all(Array.from({ length: count }, (_, index) => board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, `at once ${index}`])
+        .finally(() => { answered += 1; })));
+      const accountedFor = async () => answered + (await readOutbox(files.folder.outbox(builder))).names.length - held;
+      await eventually(signal, accountedFor, (posts) => posts >= count, 'every post is answered or a request in the outbox');
     } finally {
       await release();
     }
-    const answers = await posting;
-    const queued = answers.filter(({ value }) => value.id !== undefined).length;
-    assert.ok(answers.every(({ value }) => value.id !== undefined || value.refused === 'outbox-full'), JSON.stringify(answers.map(({ value }) => value)));
-    assert.equal((await allRecorded(MAX_OUTBOX_ENTRIES - 1 + queued)).length, MAX_OUTBOX_ENTRIES - 1 + queued);
+    return (await posting).map(({ value }) => value);
+  };
+
+  test('posts made at once that a nearly full outbox has room for, even with each of the others counted under its temporary and its name at once, are each queued, and each is delivered once the forwarder goes on', async () => {
+    const [posts, room] = [4, 8];
+    const answers = await postedAtOnce(MAX_OUTBOX_ENTRIES - room, posts);
+    assert.ok(answers.every(({ id, refused }) => typeof id === 'string' && refused === undefined), JSON.stringify(answers));
+    assert.equal((await allRecorded(MAX_OUTBOX_ENTRIES - room + posts)).length, MAX_OUTBOX_ENTRIES - room + posts);
+  });
+
+  test('posts made at once that a nearly full outbox has room for only while none is counted under both its temporary and its name are each queued or refused outbox-full, the first counted queued, and every post queued is delivered once the forwarder goes on', async () => {
+    const posts = 4;
+    const answers = await postedAtOnce(MAX_OUTBOX_ENTRIES - posts, posts);
+    const queued = answers.filter(({ id }) => id !== undefined).length;
+    assert.ok(answers.every(({ id, refused }) => id !== undefined || refused === 'outbox-full'), JSON.stringify(answers));
+    assert.ok(queued >= 1, `the first post counted finds the outbox within its bound: ${JSON.stringify(answers)}`);
+    assert.equal((await allRecorded(MAX_OUTBOX_ENTRIES - posts + queued)).length, MAX_OUTBOX_ENTRIES - posts + queued);
   });
 });
 

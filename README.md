@@ -94,19 +94,22 @@ one, or the one the command started did not claim the board within a forwarder l
 the post waited. A post refused `unconfirmed` is the one outcome left open: it may or may not have reached the board,
 and posting again with `--id <id>` settles it, since the same id with the same content is one post.
 
-On the local board the forwarder alone writes the board's record, one SQLite database in the board folder that
-every member's commands read. Who may post to and read whom is set by grants tables, JSON files in the board
-folder's `grants` folder; with no table, no member may post. Where members run as distinct operating-system users, a
-member's entry names its user (`"user"`), and the board then trusts that member's folders, its outbox and its
-heartbeat, only where its user owns them. A member's folders are made only by its own user, and every command that
-writes in a member's folders or opens its wake record, `board post`, `listen`, `read`, `heartbeat` and `posts`,
-`board-receive` and `board-read`, is refused `not-granted` when an operating-system user runs it that the grants do
-not name for that member, before it touches anything of the member's. `board facts`, `show` and `present`, and
-`board-recorder`, only read, and are not refused so: the record and each member's heartbeat and armed receiver are
-files every user who can reach the board folder may read under the usual file-creation mask, so on the local board the grants decide what a member's
-commands show it, not what a user of the machine can read. On a NATS board the server decides, by the credential: a
-command reaches the board only as the member whose credential its keeper holds, and only for what that credential's
-permissions admit. A member whose entry names no user, or a user another member's entry also names, is taken on the grants alone: any process of that user may post as it, and its messages say so.
+On the local board the forwarder alone writes the board's record, one SQLite database in the board folder. After each
+commit it publishes what changed as plain files in the board folder's `views` folder, and every member's commands read
+those, never the record, so a member's command paused or stopped part way through a read holds back no delivery. Who may
+post to and read whom is set by grants tables, JSON files in the board folder's `grants` folder; with no table, no
+member may post. Where members run as distinct operating-system users, a member's entry names its user (`"user"`), and
+the board then trusts that member's folders, its outbox and its heartbeat, only where its user owns them. A member's
+folders are made only by its own user, and every command that writes in a member's folders or opens its wake record,
+`board post`, `listen`, `read`, `heartbeat` and `posts`, `board-receive` and `board-read`, is refused `not-granted` when
+an operating-system user runs it that the grants do not name for that member, before it touches anything of the
+member's. `board facts`, `show` and `present`, and `board-recorder`, only read, and are not refused so: the views and
+each member's heartbeat are files every user who can reach the board folder may read, whatever the file-creation mask,
+and the record and each member's armed receiver are under the usual mask, so on the local board the grants decide what a
+member's commands show it, not what a user of the machine can read. On a NATS board the server decides, by the
+credential: a command reaches the board only as the member whose credential its keeper holds, and only for what that
+credential's permissions admit. A member whose entry names no user, or a user another member's entry also names, is
+taken on the grants alone: any process of that user may post as it, and its messages say so.
 
 The forwarder records with each post what it verified the sender by, `verifiedBy` in what `board show`, `board posts`
 and `board listen` print: `os-user` where the member's entry names the user that owns its outbox and no other

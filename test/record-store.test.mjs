@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmod, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { openRecordForReading, openRecordForWriting, RecordUnavailable } from '../src/local/record-store.mjs';
+import { openRecordForWriting, RecordUnavailable } from '../src/local/record-store.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -23,16 +23,15 @@ const recorded = (...records) => ({ outcome: 'recorded', records });
 const newScratch = scratchFolders('board-record-');
 const newRecordFile = async () => path.join(await newScratch(), 'record.sqlite');
 
-test('a recorded decision reads back by key: the post, its facts, and the posts a member sent in order', async () => {
+test('a recorded decision reads back by key: the post and its facts', async () => {
   const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
   await record.decide(() => recorded(post(P1, 'question', 0), fact('delivered', P1, 0)));
   await record.decide(() => recorded(post(P2, 'answer', 2, P1, critic, builder), fact('delivered', P2, 2, critic), fact('answered', P1, 2, critic)));
   await record.decide(() => recorded(fact('read', P1, 3, critic)));
   await record.decide(() => recorded(post(P3, 'more', 4), fact('delivered', P3, 4)));
-  const view = record.view(P1);
-  assert.deepEqual([view.post.text, view.facts], ['question', { delivered: at(0), answered: at(2), read: at(3) }]);
-  assert.deepEqual(record.postsFrom(builder).map(({ text }) => text), ['question', 'more']);
-  assert.deepEqual(record.view(BoardId.parse('01JDQ00000000000000000000X')), { post: undefined, facts: {} });
+  assert.deepEqual([record.post(P1).text, record.facts(P1)], ['question', { delivered: at(0), answered: at(2), read: at(3) }]);
+  const unknown = BoardId.parse('01JDQ00000000000000000000X');
+  assert.deepEqual([record.post(unknown), record.facts(unknown)], [undefined, {}]);
   record.close();
 });
 
@@ -40,8 +39,18 @@ test('a record recorded twice keeps its first form', async () => {
   const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
   await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));
   await record.decide(() => recorded(post(P1, 'second', 5), fact('delivered', P1, 5)));
-  assert.deepEqual([record.view(P1).post.text, record.view(P1).facts], ['first', { delivered: at(0) }]);
-  assert.deepEqual(record.postsFrom(builder).map(({ text }) => text), ['first']);
+  assert.deepEqual([record.post(P1).text, record.facts(P1)], ['first', { delivered: at(0) }]);
+  record.close();
+});
+
+test('a decision that records nothing makes no commit: one deferred or settled, or one whose records the record holds already', async () => {
+  const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
+  await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));
+  await record.decideAll([() => ({ outcome: 'deferred' }), () => ({ outcome: 'settled' })]);
+  await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));
+  assert.equal(record.commitNumber(), 1);
+  await record.decide(() => recorded(fact('read', P1, 3, critic)));
+  assert.equal(record.commitNumber(), 2);
   record.close();
 });
 
@@ -62,17 +71,48 @@ test('a decision that fails records nothing of it', async () => {
     throw new Error('the decision failed');
   }), /the decision failed/);
   await assert.rejects(record.decide(() => recorded(post(P1, 'half', 0), { kind: 'fact', id: 'not a fact' })));
-  assert.deepEqual(record.view(P1), { post: undefined, facts: {} });
+  assert.deepEqual([record.post(P1), record.facts(P1), record.commitNumber()], [undefined, {}, 0]);
   record.close();
 });
 
-test("a member's unacknowledged posts are those to it, in the order recorded, until a decision records their acknowledgement", async () => {
+test("each commit's publication holds the posts, facts and refusals that commit recorded, as the record holds their text", async () => {
+  const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
+  await record.decide(() => recorded(post(P1, 'one', 0), fact('delivered', P1, 0)));
+  await record.decideAll([() => recorded(post(P2, 'two', 1, P1, critic, builder), fact('delivered', P2, 1, critic), fact('read', P1, 1, critic)), () => ({ outcome: 'refused', owner: critic, name: 'b.json', refusal: new BoardRefusal('not-granted', 'no') })]);
+  const shown = (commit) => {
+    const rows = record.publication(commit);
+    return {
+      commit: rows.commit,
+      posts: rows.posts.map(({ id, sender, recipient, text }) => [id, `${sender}`, `${recipient}`, JSON.parse(text).text]),
+      facts: rows.facts.map(({ id, kind, sender, recipient, text }) => [id, kind, `${sender}`, `${recipient}`, JSON.parse(text).fact]),
+      refusals: rows.refusals.map(({ owner, request, code, why }) => [`${owner}`, request, code, why]),
+    };
+  };
+  assert.deepEqual([shown(1), shown(2)], [
+    { commit: 1, posts: [[P1.toString(), 'run/builder', 'run/critic', 'one']], facts: [[P1.toString(), 'delivered', 'run/builder', 'run/critic', 'delivered']], refusals: [] },
+    { commit: 2, posts: [[P2.toString(), 'run/critic', 'run/builder', 'two']], facts: [[P2.toString(), 'delivered', 'run/critic', 'run/builder', 'delivered'], [P1.toString(), 'read', 'run/builder', 'run/critic', 'read']], refusals: [['run/critic', 'b.json', 'not-granted', 'no']] },
+  ]);
+  assert.ok(record.publication(2).posts[0].seq > record.publication(1).posts[0].seq);
+  record.close();
+});
+
+test("a commit's publication holds the head, as of that commit, of each member the commit touched and of no other", async () => {
   const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
   for (const [id, text, minute] of [[P1, 'one', 0], [P2, 'two', 1], [P3, 'three', 2]]) await record.decide(() => recorded(post(id, text, minute), fact('delivered', id, minute)));
-  assert.deepEqual([...record.unacknowledgedTo(critic)].map(({ text }) => text), ['one', 'two', 'three']);
-  assert.deepEqual([...record.unacknowledgedTo(builder)], []);
   await record.decide(() => ({ outcome: 'acknowledged', id: P2 }));
-  assert.deepEqual([...record.unacknowledgedTo(critic)].map(({ text }) => text), ['one', 'three']);
+  await record.decide(() => recorded(fact('read', P1, 3, critic)));
+  await record.decide(() => recorded(fact('answered', P3, 4, critic)));
+  await record.decide(() => ({ outcome: 'refused', owner: builder, name: 'a.json', refusal: new BoardRefusal('not-granted', 'no') }));
+  const heads = (commit) => record.publication(commit).heads.map(({ member, unread, unacknowledged }) => [`${member}`, unread.map((id) => id.slice(-2)), unacknowledged.map((id) => id.slice(-2))]);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(heads), [
+    [['run/critic', ['P1'], ['P1']]],
+    [['run/critic', ['P1', 'P2'], ['P1', 'P2']]],
+    [['run/critic', ['P1', 'P2', 'P3'], ['P1', 'P2', 'P3']]],
+    [['run/critic', ['P1', 'P2', 'P3'], ['P1', 'P3']]],
+    [['run/critic', ['P2', 'P3'], ['P1', 'P3']]],
+    [],
+    [],
+  ]);
   record.close();
 });
 
@@ -92,28 +132,6 @@ test("a post's sender, recipient and acknowledgement read back without its text"
   };
   assert.deepEqual([addressed(P1), addressed(P2), addressed(P3)], [['run/builder', 'run/critic', false], ['run/builder', 'run/critic', true], undefined]);
   record.close();
-});
-
-test('a board with no record yet is read as holding nothing, and reading it creates nothing', async () => {
-  const file = await newRecordFile();
-  assert.equal(openRecordForReading(file), undefined);
-  assert.deepEqual(await readdir(path.dirname(file)), []);
-});
-
-test('a reader reads the record from a folder and a file it cannot write', async () => {
-  const file = await newRecordFile();
-  const writer = openRecordForWriting(file, { clock: systemTiming.clock });
-  await writer.decide(() => recorded(post(P1, 'question', 0), fact('delivered', P1, 0)));
-  writer.close();
-  await chmod(file, 0o444);
-  await chmod(path.dirname(file), 0o555);
-  try {
-    const reader = openRecordForReading(file);
-    assert.deepEqual(reader.view(P1).facts, { delivered: at(0) });
-    reader.close();
-  } finally {
-    await chmod(path.dirname(file), 0o755);
-  }
 });
 
 const ONE_MINUTE = 60_000;
@@ -139,7 +157,7 @@ test('a decision waits on its clock for a record another connection holds howeve
     holder.close();
   }
   assert.ok(clock.now() >= start + ONE_MINUTE);
-  assert.equal(record.view(P1).post.text, 'let go');
+  assert.equal(record.post(P1).text, 'let go');
   record.close();
 });
 
@@ -148,10 +166,10 @@ test("a pass's decisions are recorded together: where one of them fails, none of
   await assert.rejects(record.decideAll([() => recorded(post(P1, 'one', 0), fact('delivered', P1, 0)), () => recorded(post(P2, 'two', 1), fact('delivered', P2, 1)), () => {
     throw new Error('the pass fails here');
   }]), /the pass fails here/);
-  assert.deepEqual(record.postsFrom(builder), []);
+  assert.deepEqual([record.post(P1), record.post(P2)], [undefined, undefined]);
   const decided = await record.decideAll([() => recorded(post(P1, 'one', 0), fact('delivered', P1, 0)), (held) => (held.post(P1) === undefined ? { outcome: 'settled' } : recorded(post(P2, 'two', 1), fact('delivered', P2, 1)))]);
   assert.deepEqual(decided.map(({ outcome }) => outcome), ['recorded', 'recorded']);
-  assert.deepEqual(record.postsFrom(builder).map(({ text }) => text), ['one', 'two']);
+  assert.deepEqual([record.post(P1).text, record.post(P2).text], ['one', 'two']);
   record.close();
 });
 
@@ -170,8 +188,7 @@ test('a decision waiting for a record another connection holds ends, recording n
     holder.exec('ROLLBACK');
     holder.close();
   }
-  assert.equal(record.view(P1).post, undefined);
-  assert.equal(record.postsFrom(builder).length, 0);
+  assert.deepEqual([record.post(P1), record.commitNumber()], [undefined, 0]);
   record.close();
 });
 
@@ -189,23 +206,7 @@ test('a decision whose commit finds a reader still reading waits for it, and is 
     if (reader.isTransaction) reader.exec('ROLLBACK');
     reader.close();
   }
-  assert.equal(record.view(P1).post.text, 'after the reader');
-  record.close();
-});
-
-test("the records after a place in one source are read in the order recorded, a source being the posts or facts of a member's sent or received messages", async () => {
-  const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
-  await record.decide(() => recorded(post(P1, 'one', 0), fact('delivered', P1, 0)));
-  await record.decide(() => recorded(post(P2, 'two', 1, P1, critic, builder), fact('delivered', P2, 1, critic), fact('answered', P1, 1, critic)));
-  await record.decide(() => recorded(fact('read', P1, 2, critic)));
-  await record.decide(() => recorded(post(P3, 'three', 3), fact('delivered', P3, 3)));
-  const read = (source, seq, limit = 10) => record.recordsAfter(source, seq, limit).map(({ record: one }) => (one.kind === 'post' ? one.text : `${one.fact} ${one.about.toString().slice(-2)}`));
-  assert.deepEqual(read({ records: 'posts', of: 'sender', member: builder }, 0), ['one', 'three']);
-  assert.deepEqual(read({ records: 'posts', of: 'recipient', member: builder }, 0), ['two']);
-  assert.deepEqual(read({ records: 'facts', of: 'sender', member: builder }, 0), ['delivered P1', 'answered P1', 'read P1', 'delivered P3']);
-  assert.deepEqual(read({ records: 'facts', of: 'recipient', member: builder }, 0), ['delivered P2']);
-  const [first] = record.recordsAfter({ records: 'posts', of: 'sender', member: builder }, 0, 1);
-  assert.deepEqual([read({ records: 'posts', of: 'sender', member: builder }, 0, 1), read({ records: 'posts', of: 'sender', member: builder }, first.seq)], [['one'], ['three']]);
+  assert.equal(record.post(P1).text, 'after the reader');
   record.close();
 });
 
@@ -249,7 +250,7 @@ test('a writer that meets the hot journal a killed writer left rolls it back and
   const bounded = { ...clock, sleep: async (ms, options) => { if (clock.slept.length > 20) throw new Error('the writer waited for a journal it could roll back'); await clock.sleep(ms, options); } };
   const record = openRecordForWriting(file, { clock: bounded });
   await record.decide(() => recorded(post(P1, 'after the crash', 0), fact('delivered', P1, 0)));
-  assert.equal(record.view(P1).post.text, 'after the crash');
+  assert.equal(record.post(P1).text, 'after the crash');
   assert.deepEqual(clock.slept, []);
   record.close();
 });

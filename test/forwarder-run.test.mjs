@@ -22,9 +22,15 @@ function doorOf({ passes = [], renew = async () => {}, outlives = () => false } 
     where: 'the-board',
     take: async () => asked.push('take'),
     open: async () => asked.push('open'),
-    pass: async (progressed) => {
-      await progressed();
-      return passes.shift() ?? idle;
+    pass: async (progressed, stopped) => {
+      const line = passes.shift() ?? idle;
+      try {
+        await progressed();
+      } catch (error) {
+        if (!stopped(error)) throw error;
+        return { ...line, stopped: true };
+      }
+      return line;
     },
     renew: async () => {
       asked.push('renew');
@@ -68,6 +74,70 @@ test("a run says what the board left out of the grants when that first differs f
   const lines = [];
   await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
   assert.deepEqual(lines, [{ forwarding: 'the-board' }, { grants: { faults: left } }, busy, { grants: { faults: [] } }]);
+});
+
+test('a pass stopped at one of its steps says what it did before the stop, then the run says it stopped', async () => {
+  const busy = { pass: { recorded: 2, acknowledged: 0, refused: 1 } };
+  const { door } = doorOf({ passes: [busy] });
+  const stopping = new AbortController();
+  const pass = door.pass;
+  door.pass = async (...args) => {
+    stopping.abort();
+    return pass(...args);
+  };
+  const lines = [];
+  const ended = await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
+  assert.deepEqual([lines, ended], [[{ forwarding: 'the-board' }, busy], { stopped: 'the-board' }]);
+});
+
+test('a pass that throws at one of its steps while the run goes on fails the run with that error, rather than saying it stopped', async () => {
+  const { door, asked } = doorOf();
+  const failing = new DOMException('an abort of the store\'s own', 'AbortError');
+  door.pass = async (progressed, stopped) => {
+    try {
+      throw failing;
+    } catch (error) {
+      if (!stopped(error)) throw error;
+      return { ...idle, stopped: true };
+    }
+  };
+  await assert.rejects(runForwarding(door, optionsOf()), failing);
+  assert.deepEqual(asked.slice(-2), ['release', 'close']);
+});
+
+test('a fault a pass throws once the run is asked to stop fails the run with that fault, rather than saying it stopped', async () => {
+  const { door, asked } = doorOf();
+  const stopping = new AbortController();
+  const fault = new Error('a page holds no whole version');
+  door.pass = async (progressed, stopped) => {
+    stopping.abort();
+    try {
+      throw fault;
+    } catch (error) {
+      if (!stopped(error)) throw error;
+      return { ...idle, stopped: true };
+    }
+  };
+  await assert.rejects(runForwarding(door, optionsOf({ signal: stopping.signal })), fault);
+  assert.deepEqual(asked.slice(-2), ['release', 'close']);
+});
+
+/** The error a wait on `signal` ends with once it aborts, as `node:timers/promises` gives it: an AbortError caused by the signal's reason. */
+const waitAbortedBy = (signal) => new DOMException('The operation was aborted', { name: 'AbortError', cause: signal.reason });
+
+test("a pass whose own wait on the run's signal ends as the run is asked to stop ends the run stopped", async () => {
+  const { door } = doorOf();
+  const stopping = new AbortController();
+  door.pass = async (progressed, stopped) => {
+    stopping.abort();
+    try {
+      throw waitAbortedBy(stopping.signal);
+    } catch (error) {
+      if (!stopped(error)) throw error;
+      return { ...idle, stopped: true };
+    }
+  };
+  assert.deepEqual(await runForwarding(door, optionsOf({ signal: stopping.signal })), { stopped: 'the-board' });
 });
 
 test('a single pass says what the board left out of the grants before it answers', async () => {

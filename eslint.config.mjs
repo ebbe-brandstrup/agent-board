@@ -127,7 +127,7 @@ export default [
   },
   {
     files: ['test/**/*.mjs'],
-    ignores: ['test/**/*.test.mjs', ...TIME_BY_DESIGN, 'test/run-board.mjs', 'test/supervisor.mjs', 'test/local/forwarder-liveness.mjs'],
+    ignores: ['test/**/*.test.mjs', ...TIME_BY_DESIGN, 'test/run-board.mjs', 'test/supervisor.mjs', 'test/local/forwarder-liveness.mjs', 'test/local/stop-while-reading.mjs', 'test/local/stop-before-mark.mjs'],
     rules: {
       ...IN_TESTS,
       'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES, STARTED_PROCESSES] }],
@@ -149,6 +149,19 @@ export default [
      */
     files: ['test/watchdog.test.mjs'],
     rules: { 'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths, CASES] }] },
+  },
+  {
+    /*
+     * The module a case loads into a board command's process to stop it inside a read changes the
+     * built-in file functions that process imports, which only `syncBuiltinESMExports` from
+     * `node:module` carries to the imports already made; it reads no clock.
+     */
+    files: ['test/local/stop-while-reading.mjs', 'test/local/stop-before-mark.mjs'],
+    rules: {
+      ...IN_TESTS,
+      'no-restricted-imports': ['error', { paths: [...IN_TESTS_IMPORTS.paths.filter(({ name }) => !['node:module', 'module'].includes(name)), CASES, STARTED_PROCESSES] }],
+      'no-restricted-syntax': ['error', ...IN_TESTS_SYNTAX, ...CLOCK_METHODS_IN_TESTS],
+    },
   },
   {
     files: ['test/local/forwarder-liveness.mjs'],

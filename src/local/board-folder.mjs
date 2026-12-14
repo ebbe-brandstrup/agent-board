@@ -10,7 +10,14 @@ const STATE = '.state';
 /**
  * Where everything of one local board lives inside its folder:
  *
- * - `record.sqlite`: the board's record, which only the forwarder writes and every member reads.
+ * - `record.sqlite`: the board's record, which only the forwarder opens.
+ * - `views`: what the forwarder publishes from the record for members to read in its place
+ *   (`publication.mjs`): under `commits`, one file per publication holding the posts and facts it
+ *   covers; under `messages`, a link for each record, named by its message and kind, saying where
+ *   in a commit file it sits; under `members`, one nested folder per member id segment, holding the
+ *   member's heads, the refusals of its requests and its pages of each source of its records; the
+ *   publication mark, `published`;
+ *   and `.staging`, where the forwarder writes each view before it is put in place.
  * - `forwarders`: one record per running forwarder, each saying until when it runs, written by that forwarder alone.
  * - `grants`: the grants tables, written by whoever runs the forwarder.
  * - under `members`, one nested folder per member id segment, holding the member's outbox and its
@@ -21,6 +28,8 @@ const STATE = '.state';
  */
 export function boardFolder(root) {
   const memberFolder = (member, ...names) => path.join(root, 'members', ...member.toPath(), ...names);
+  const views = path.join(root, 'views');
+  const memberViews = (member, ...names) => path.join(views, 'members', ...member.toPath(), ...names);
   return Object.freeze({
     root,
     record: path.join(root, 'record.sqlite'),
@@ -32,6 +41,16 @@ export function boardFolder(root) {
     memberRecord: (member) => memberFolder(member, STATE, 'member'),
     receiver: (member) => memberFolder(member, STATE, 'receiver.json'),
     wakes: (member) => memberFolder(member, STATE, 'wakes.sqlite'),
+    views: Object.freeze({
+      root: views,
+      staging: path.join(views, '.staging'),
+      mark: path.join(views, 'published'),
+      commit: (number) => path.join(views, 'commits', String(number)),
+      links: path.join(views, 'messages'),
+      heads: (member) => memberViews(member, '.heads'),
+      refusal: (member, request) => memberViews(member, '.refusals', request),
+      source: ({ records, of, member }) => memberViews(member, `.${records}-${of}`),
+    }),
   });
 }
 

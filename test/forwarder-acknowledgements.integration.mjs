@@ -4,6 +4,7 @@ import { chmod, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
+import { publish } from '../src/local/publication.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { writeInBoard } from '../src/local/board-folders.mjs';
 import { acknowledgeRequest, ASKS, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
@@ -22,8 +23,9 @@ const newScratch = scratchFolders('board-backlog-');
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
 const { DatabaseSync } = await loadSqlite();
-/** The instant the backlog's posts are stamped with, taken from no clock. */
+/** The instant the backlog's posts and its publication's temporaries are stamped with, taken from no clock, as text and in milliseconds. */
 const AT = '2026-12-08T10:00:00.000Z';
+const AT_MS = 1_796_724_000_000;
 
 describe("a member's acknowledgement, a request in its outbox like any other", () => {
   let board;
@@ -110,7 +112,7 @@ const MARKER = { from: MEMBERS.builder, to: MEMBERS.orchestrator };
 
 const acknowledging = (message) => ({ message, fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) });
 
-/** A board whose record holds a backlog of posts to the critic, none acknowledged in the record. */
+/** A board whose record holds a backlog of posts to the critic, none acknowledged in the record, and whose views show it, as a forwarder's pass leaves them. */
 async function boardWithBacklog(count) {
   const folder = boardFolder(path.join(await newScratch(), 'board'));
   await mkdir(folder.root);
@@ -121,6 +123,7 @@ async function boardWithBacklog(count) {
   for (const id of ids) {
     await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
   }
+  await publish(folder, record, { now: () => AT_MS });
   record.close();
   return { folder, ids };
 }

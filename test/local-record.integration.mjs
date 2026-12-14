@@ -119,18 +119,16 @@ describe("the local board's record, which only forwarders write", () => {
   };
   const queuePost = (id, text) => files.writeToOutbox(builder, { message: id }, serialiseRequest(postRequest({ to: critic, text })));
 
-  test('a decision a killed forwarder left in the record makes every command refuse no-board, until a forwarder started then rolls it back and the commands answer', async () => {
+  test('a read whose record a killed forwarder left mid-decision answers from the last views, with no forwarder to be had, and as before once a forwarder rolls the decision back', async () => {
     await board.start();
     const { value: earlier } = await post('before the crash');
     await board.stop();
     const killed = killedMidDecision(files.folder.record);
     assert.equal(killed.signal, 'SIGKILL', killed.stderr);
     assert.equal(await readOnlyOpenOf(files.folder.record), 776, 'the rollback journal the decision left is hot');
-    const commands = [['facts', earlier.id, '--as', MEMBERS.critic], ['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder], ['listen', '--as', MEMBERS.critic, '--timeout', '1000']];
-    for (const args of commands) {
-      const { status, value } = await board.run(args);
-      assert.deepEqual([status, value.refused], [1, 'no-board'], args.join(' '));
-    }
+    const { status, value: facts } = await board.run(['facts', earlier.id, '--as', MEMBERS.critic]);
+    assert.deepEqual([status, typeof facts.delivered], [0, 'string'], JSON.stringify(facts));
+    assert.deepEqual((await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value.posts.map(({ id }) => id), [earlier.id]);
     await board.start();
     assert.equal(typeof (await board.run(['facts', earlier.id, '--as', MEMBERS.critic])).value.delivered, 'string');
     assert.deepEqual((await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value.posts.map(({ id }) => id), [earlier.id]);

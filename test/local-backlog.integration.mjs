@@ -21,13 +21,14 @@ const OVERFULL = 20_000;
 
 const malformed = (request) => ({ ...request, text: 'not a request' });
 
-/** Records a refusal of each request, as a forwarder that decided them earlier would have. */
+/** Records a refusal of each request in one commit, as a forwarder that decided them earlier would have. */
 function decidedEarlier(file, requests) {
   openRecordForWriting(file, { clock: systemTiming.clock }).close();
   const database = new DatabaseSync(file);
   try {
     database.exec('BEGIN IMMEDIATE');
-    const refuse = database.prepare("INSERT INTO refusals (owner, request, code, why) VALUES (?, ?, 'bad-record', 'refused earlier')");
+    database.exec('UPDATE commits SET number = number + 1');
+    const refuse = database.prepare("INSERT INTO refusals (owner, request, code, why, recorded_in) VALUES (?, ?, 'bad-record', 'refused earlier', (SELECT number FROM commits))");
     for (const { asked } of requests) refuse.run(builder.toString(), requestFileName(asked));
     database.exec('COMMIT');
   } finally {

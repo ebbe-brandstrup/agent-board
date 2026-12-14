@@ -5,12 +5,12 @@ import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { makeBoardFolder, ownFoldersOf, writeInBoard } from '../src/local/board-folders.mjs';
 import { underClaimLock } from '../src/local/claim-lock.mjs';
-import { forwarderRecord, serialiseForwarderRecord } from '../src/forwarder/liveness.mjs';
+import { forwarderRecord, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../src/forwarder/liveness.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
+import { readViews } from '../src/local/view-reads.mjs';
 import { writeIntoOutbox } from '../src/local/outbox.mjs';
 import { openRecordForWriting, RecordUnavailable } from '../src/local/record-store.mjs';
 import { acknowledgeRequest, ASKS, parseRequestFileName, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
-import { pollRecord } from '../src/local/record-reads.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -100,6 +100,61 @@ test("a forwarder whose decision waits for the record another connection holds k
   assert.ok(untils.size >= 3, `${untils.size} distinct expiries seen while it waited`);
 });
 
+/** Whether a forwarder's record in the board is live at the clock's time, as a starter judges it. */
+function hasLiveRecordNow(folder, clock) {
+  return recordFilesIn(folder).some((name) => isLive(parseForwarderRecord(readFileSync(path.join(folder.forwarders, name), 'utf8')), clock.now()));
+}
+
+test("a forwarder whose decision and publication each take most of its lease keeps its record live through its pass, so a starter does not take it for dead", async () => {
+  const { root, folder, clock, timing } = await boardOf();
+  await writePost(folder);
+  let liveAtPublication;
+  const openRecord = (file, options) => {
+    const record = openRecordForWriting(file, options);
+    return {
+      ...record,
+      decideAll: async (chooses) => {
+        clock.advance(0.6 * LEASE_MS);
+        return record.decideAll(chooses);
+      },
+      publication: (...args) => {
+        clock.advance(0.6 * LEASE_MS);
+        liveAtPublication = hasLiveRecordNow(folder, clock);
+        return record.publication(...args);
+      },
+    };
+  };
+  const ended = await runForwarder(root, { emit: () => {}, timing, openRecord });
+  assert.deepEqual([ended.pass.recorded, liveAtPublication], [1, true]);
+});
+
+test('a forwarder asked to stop while it decides ends at the next step of its pass, before it publishes, saying what it decided, its decision kept, and the next forwarder publishes it', async () => {
+  const { root, folder, timing } = await boardOf();
+  const post = await writePost(folder);
+  const stopping = new AbortController();
+  let published = false;
+  const openRecord = (file, options) => {
+    const record = openRecordForWriting(file, options);
+    return {
+      ...record,
+      decideAll: async (chooses) => {
+        stopping.abort();
+        return record.decideAll(chooses);
+      },
+      publication: (...args) => {
+        published = true;
+        return record.publication(...args);
+      },
+    };
+  };
+  const lines = [];
+  const ended = await runForwarder(root, { watch: WATCH_MS, emit: (line) => lines.push(line), timing, openRecord, signal: stopping.signal });
+  assert.deepEqual([ended, published, await holds(folder, post), recordFilesIn(folder)], [{ stopped: root }, false, true, []]);
+  assert.deepEqual(lines.at(-1), { pass: { recorded: 1, acknowledged: 0, refused: 0 } }, 'the stopped pass says what it decided');
+  await runForwarder(root, { emit: () => {}, timing });
+  assert.equal((await readViews(folder, (views) => views.message(parseRequestFileName(post.name).message))).post?.text, 'to the critic');
+});
+
 test("a forwarder that finds another forwarder's record live at a renewal ends with its own record let go, and the other's left", async () => {
   const { root, folder, clock, timing } = await boardOf();
   const successor = serialiseForwarderRecord(forwarderRecord('successor', clock.now(), 10 * LEASE_MS));
@@ -180,7 +235,12 @@ function writeRequestSynchronously(folder) {
 /** Whether the board's record holds the post the outbox request `post` asked for. */
 async function holds(folder, post) {
   const { message } = parseRequestFileName(post.name);
-  return (await pollRecord(folder, (record) => record.post(message))) !== undefined;
+  const record = openRecordForWriting(folder.record, { clock: virtualClock() });
+  try {
+    return record.post(message) !== undefined;
+  } finally {
+    record.close();
+  }
 }
 
 test('a forwarder ending idle that finds a request in its last look takes its record again and decides it', async () => {

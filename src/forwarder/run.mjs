@@ -19,6 +19,11 @@ import { leaseSlice } from './liveness.mjs';
  * never answers, lets the lease lapse: waiting posts answer `queued` and another forwarder may take
  * over, which the board's records, written once per identity, make harmless.
  *
+ * A stop asked for by `signal` ends the run at the next step a pass reports, or in its wait between
+ * passes; a step already begun, such as a commit, is finished first, and the pass ends there and
+ * says what it did, its line said as any pass's is. So a long pass does not hold a stop off until it
+ * is done, what it did is said, and what it left undone the next forwarder's pass does.
+ *
  * With `idle`, the run ends once its passes have taken no request for a decision for that long
  * (`quiet` passes, measured from the last pass that was not, or the start): it lets its record go,
  * has the store look at where requests are made once more (`look()`), and where that look takes a
@@ -37,11 +42,15 @@ import { leaseSlice } from './liveness.mjs';
  * - `take()`: makes what the store needs and takes the record, refusing while another forwarder's
  *   is live, and waiting where the store makes it wait, until `signal` aborts. `open(progressed)`: readies the store for passes, before the first line, and calls
  *   `progressed()` while it waits on something another connection holds.
- * - `pass(progressed)`: one pass, calling `progressed()` after each step of work that shows it is
+ * - `pass(progressed, stopped)`: one pass, calling `progressed()` after each step of work that shows it is
  *   not hung, and resolving to `{ pass: { recorded, acknowledged, refused }, faults?, stoppedShort?,
- *   quiet? }`, with `faults` what the grants it decided by left out (`GrantsFault`), where it read
- *   them, `stoppedShort` where it ended before it was done, as the server was not available, and
- *   `quiet` where it looked everywhere and took no request for a decision.
+ *   stopped?, quiet? }`, with `faults` what the grants it decided by left out (`GrantsFault`), where
+ *   it read them, `stoppedShort` where it ended before it was done, as the server was not available,
+ *   `stopped` where it ended at a step because the run was asked to stop, which it tells by
+ *   `stopped(error)` of what it caught: only the run's own abort is a stop, as `progressed()` throws
+ *   it once the run is asked to stop, or as a wait of the pass's own on the run's signal ends with it
+ *   (`isTheRunsAbort`); any other error is a fault, thrown on, whenever it is thrown. And `quiet`
+ *   where it looked everywhere and took no request for a decision.
  * - `look()`: only for a run with `idle`: whether requests are waiting to be taken, looked at
  *   without deciding any.
  * - `renew()`, `release()`: renews and removes the record. A renewal that fails ends the run, with
@@ -60,7 +69,8 @@ import { leaseSlice } from './liveness.mjs';
  *   with it, `{ stopped: <where> }` once `signal` aborts or it ends idle
  * @throws {BoardRefusal} `bad-invocation` for `idle` without `watch`, before anything is asked of
  *   the store. The refusal `take()` throws; and a renewal's failure the forwarder does not outlive.
- *   The abort of `signal` ending a wait inside `take()`, `open()` or a pass is a stop, not a failure.
+ *   The abort of `signal` ending a wait inside `take()`, `open()` or a pass is a stop, not a failure;
+ *   another error thrown as the run stops is still a failure.
  */
 export async function runForwarding(door, { watch, idle, emit, signal, timing }) {
   if (idle !== undefined && watch === undefined) throw new BoardRefusal('bad-invocation', 'an idle length ends a forwarder between the passes it watches for, so it needs a watch interval');
@@ -68,7 +78,7 @@ export async function runForwarding(door, { watch, idle, emit, signal, timing })
     await door.take();
     return await forwardWhileHeld(door, { watch, idle, emit, signal, timing });
   } catch (error) {
-    if (signal?.aborted && error?.name === 'AbortError') return { stopped: door.where };
+    if (isTheRunsAbort(error, signal)) return { stopped: door.where };
     throw error;
   } finally {
     await door.close();
@@ -76,7 +86,7 @@ export async function runForwarding(door, { watch, idle, emit, signal, timing })
 }
 
 async function forwardWhileHeld(door, { watch, idle, emit, signal, timing }) {
-  const renewal = renewalOf(door, timing);
+  const renewal = renewalOf(door, timing, signal);
   const said = { faults: [] };
   const { clock } = timing;
   let busyAt = clock.now();
@@ -84,11 +94,12 @@ async function forwardWhileHeld(door, { watch, idle, emit, signal, timing }) {
     await door.open(renewal.progressed);
     emit({ forwarding: door.where });
     for (;;) {
-      const { faults, stoppedShort, quiet, ...line } = await door.pass(renewal.progressed);
-      if (!stoppedShort) await renewal.progressed();
+      const { faults, stoppedShort, stopped, quiet, ...line } = await door.pass(renewal.stepDone, (error) => isTheRunsAbort(error, signal));
+      if (!stoppedShort && !stopped) await renewal.progressed();
       sayFaultsWhereChanged(said, faults, emit);
-      if (watch === undefined) return line;
+      if (watch === undefined) return stopped ? { stopped: door.where } : line;
       if (idle === undefined && didSomething(line)) emit(line);
+      if (stopped) return { stopped: door.where };
       if (quiet !== true) busyAt = clock.now();
       if (idle !== undefined && clock.now() - busyAt >= idle) {
         if (!(await carriedOnAfterLastLook(door))) return { stopped: door.where };
@@ -129,13 +140,15 @@ function sayFaultsWhereChanged(said, faults, emit) {
 }
 
 /**
- * @returns {{ every: number, progressed: () => Promise<void> }} `every`, the milliseconds between
- *   renewals, a `RENEWALS_PER_LEASE`th of the lease and at least 1; and `progressed`, which renews the
- *   record where `every` has passed since it was last renewed and otherwise does nothing. It throws
- *   the error of a renewal that fails, unless the store outlives it, where the renewal is tried again
- *   at the next call.
+ * @returns {{ every: number, progressed: () => Promise<void>, stepDone: () => Promise<void> }} `every`,
+ *   the milliseconds between renewals, a `RENEWALS_PER_LEASE`th of the lease and at least 1;
+ *   `progressed`, which renews the record where `every` has passed since it was last renewed and
+ *   otherwise does nothing, throwing the error of a renewal that fails, unless the store outlives
+ *   it, where the renewal is tried again at the next call; and `stepDone`, what a pass reports a step
+ *   with, which throws the abort once `signal` has aborted, so a forwarder asked to stop ends at the
+ *   next step of its pass rather than once the pass is done, and otherwise is `progressed`.
  */
-function renewalOf(door, { clock, leases }) {
+function renewalOf(door, { clock, leases }, signal) {
   const every = leaseSlice(leases.forwarder);
   let renewedAt = clock.now();
   const progressed = async () => {
@@ -147,7 +160,11 @@ function renewalOf(door, { clock, leases }) {
       if (!door.outlives(error)) throw error;
     }
   };
-  return { every, progressed };
+  const stepDone = async () => {
+    signal?.throwIfAborted();
+    await progressed();
+  };
+  return { every, progressed, stepDone };
 }
 
 /**
@@ -167,9 +184,19 @@ async function waitBetweenPasses(watch, { signal, clock, renewal, renewing }) {
     }
     return !signal?.aborted;
   } catch (error) {
-    if (error?.name === 'AbortError') return false;
+    if (isTheRunsAbort(error, signal)) return false;
     throw error;
   }
+}
+
+/**
+ * Whether `error` is the abort of the run's `signal`: its reason, as `throwIfAborted` throws it, or
+ * the abort error a wait on the signal ends with, which carries the reason as its cause. An error
+ * thrown at the moment of the stop for another reason is not, so a fault is never taken for a stop.
+ */
+function isTheRunsAbort(error, signal) {
+  if (signal?.aborted !== true) return false;
+  return error === signal.reason || error?.cause === signal.reason;
 }
 
 function didSomething({ pass }) {

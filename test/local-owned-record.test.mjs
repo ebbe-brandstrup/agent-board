@@ -1,11 +1,12 @@
 import { test } from './watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readdir, rm, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { ownFoldersOf, writerInBoard, writerInOwnFolders } from '../src/local/board-folders.mjs';
 import { clearStaleTemporaries } from '../src/local/files.mjs';
-import { commitOwnedRecord, readOwnedRecord } from '../src/local/owned-record.mjs';
+import { commitOwnedRecord, MAX_COMMIT_TRIES, readOwnedRecord, writeOnce } from '../src/local/owned-record.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { scratchFolders } from './scratch.mjs';
 
@@ -207,4 +208,99 @@ test("a board writer refuses a place inside a member's own folders, which only t
   const writer = writerInBoard(root, path.join(root, 'kept', '.staging'));
   const place = boardFolder(root).memberRecord(MemberId.parse('run/critic'));
   await assert.rejects(commitOwnedRecord(writer, place, -1, 'not the member', now), TypeError);
+});
+
+test("a first commit whose place's folder is removed before each try to make the place is refused bad-record after a bounded number of tries, rather than trying for ever", async () => {
+  const { own, place } = await newRecord();
+  let tries = 0;
+  const beforeMakingThePlace = async () => {
+    tries += 1;
+    await rm(path.dirname(place), { recursive: true, force: true });
+  };
+  await assert.rejects(commit(own, place, -1, 'never made', { beforeMakingThePlace }), (error) => error instanceof BoardRefusal && error.code === 'bad-record');
+  assert.ok(tries > 1 && tries <= MAX_COMMIT_TRIES, `tried ${tries} times`);
+});
+
+test("a first commit whose place's folder is removed before each try but its last makes the place on that try, and lands", async () => {
+  const { own, place } = await newRecord();
+  let tries = 0;
+  const beforeMakingThePlace = async () => {
+    tries += 1;
+    if (tries < MAX_COMMIT_TRIES) await rm(path.dirname(place), { recursive: true, force: true });
+  };
+  assert.equal(await commit(own, place, -1, 'made on the last try', { beforeMakingThePlace }), true);
+  assert.deepEqual([tries, await readOwnedRecord(place)], [MAX_COMMIT_TRIES, { text: 'made on the last try', version: 0 }]);
+});
+
+test('a commit whose temporary is removed before each try to land it is refused bad-record after a bounded number of tries, rather than trying for ever', async () => {
+  const { own, place } = await newRecord();
+  await commit(own, place, -1, 'v0');
+  let tries = 0;
+  const beforeLanding = async () => {
+    tries += 1;
+    for (const name of (await readdir(own.state)).filter((each) => each.endsWith('.tmp'))) await rm(path.join(own.state, name), { recursive: true, force: true });
+  };
+  await assert.rejects(commit(own, place, 0, 'never landed', { beforeLanding }), (error) => error instanceof BoardRefusal && error.code === 'bad-record');
+  assert.ok(tries > 1 && tries <= MAX_COMMIT_TRIES, `tried ${tries} times`);
+  assert.deepEqual(await readOwnedRecord(place), { text: 'v0', version: 0 });
+});
+
+/** A board writer staging in a fresh board folder, and a file in a folder of that board no write has made. */
+const newOnceWritten = async () => {
+  const root = await newFolder();
+  const staging = path.join(root, 'views', '.staging');
+  return { writer: writerInBoard(root, staging), staging, file: path.join(root, 'views', 'commits', '1') };
+};
+
+test('a file written once keeps its first text, and a second write of it answers that it found the file there', async () => {
+  const { writer, staging, file } = await newOnceWritten();
+  assert.equal(await writeOnce(writer, file, 'first', now), true);
+  assert.equal(await writeOnce(writer, file, 'second', now), false);
+  assert.equal(await readFile(file, 'utf8'), 'first');
+  assert.deepEqual(await readdir(staging), []);
+});
+
+test('a write once whose temporary is removed before each try to link it is refused bad-record after a bounded number of tries, writing no file', async () => {
+  const { writer, staging, file } = await newOnceWritten();
+  let tries = 0;
+  const beforeLinking = async () => {
+    tries += 1;
+    for (const name of await readdir(staging)) await rm(path.join(staging, name), { force: true });
+  };
+  await assert.rejects(writeOnce(writer, file, 'never linked', now, { beforeLinking }), (error) => error instanceof BoardRefusal && error.code === 'bad-record');
+  assert.ok(tries > 1 && tries <= MAX_COMMIT_TRIES, `tried ${tries} times`);
+  await assert.rejects(readFile(file, 'utf8'), { code: 'ENOENT' });
+});
+
+test('a record a writer commits, and a file it writes once, are readable by every user whatever the umask of the process writing them', async () => {
+  const { own, place } = await newRecord();
+  const { writer, file } = await newOnceWritten();
+  const umask = process.umask(0o077);
+  try {
+    await commit(own, place, -1, 'v0');
+    await writeOnce(writer, file, 'once', now);
+  } finally {
+    process.umask(umask);
+  }
+  const versionFile = path.join(place, (await readdir(place))[0], (await readdir(path.join(place, (await readdir(place))[0])))[0]);
+  assert.deepEqual([(await stat(versionFile)).mode & 0o777, (await stat(file)).mode & 0o777], [0o644, 0o644]);
+});
+
+test('a first commit syncs the folder holding its place, its place and the version folder it lands in, and a later commit the version folder it lands in', async () => {
+  const own = await ownFoldersOf(boardFolder(await newFolder()), MemberId.parse('run/critic'));
+  const synced = [];
+  const writer = writerInOwnFolders(own, { syncFolder: async (folder) => synced.push(folder) });
+  await commitOwnedRecord(writer, own.memberRecord, -1, 'v0', now);
+  assert.deepEqual([own.state, own.memberRecord, path.join(own.memberRecord, '-1')].filter((each) => !synced.includes(each)), []);
+  synced.length = 0;
+  await commitOwnedRecord(writer, own.memberRecord, 0, 'v1', now);
+  assert.ok(synced.includes(path.join(own.memberRecord, '0')), JSON.stringify(synced));
+});
+
+test('a file written once syncs the folder it is linked into', async () => {
+  const root = await newFolder();
+  const synced = [];
+  const writer = writerInBoard(root, path.join(root, 'views', '.staging'), { syncFolder: async (folder) => synced.push(folder) });
+  await writeOnce(writer, path.join(root, 'views', 'commits', '1'), 'once', now);
+  assert.ok(synced.includes(path.join(root, 'views', 'commits')), JSON.stringify(synced));
 });

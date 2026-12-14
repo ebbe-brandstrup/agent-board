@@ -1,0 +1,209 @@
+import { open, readdir, readlink } from 'node:fs/promises';
+import path from 'node:path';
+import { textIfPresent } from './files.mjs';
+import { readOwnedRecord } from './owned-record.mjs';
+import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from './view-answers.mjs';
+import { badView, headAt, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS } from './views.mjs';
+
+/**
+ * Every read of the local board's views (`views.mjs`), by a member and by the forwarder's
+ * publication alike, never of the record. Each read lists folders, reads links and files, and holds
+ * nothing another process waits on, so a reader stopped part way through one holds back no commit
+ * and no publication. A record is read from its commit file as its line alone, where a link or a
+ * page says it sits. A view the forwarder did not publish is refused `bad-record`, and a board
+ * nothing has been published for reads as a board that holds nothing.
+ *
+ * Each takes the board folder as `boardFolder` gives it.
+ */
+
+/** A head removed under a read by a publication that moved the mark since, which the read starts again from. */
+class HeadRemoved extends Error {}
+
+/**
+ * Runs `read` on the views as of one mark, read when it starts, so everything it reads is the board
+ * at that one commit: a message, a page's pointer and a refusal count only where the mark covers
+ * the commit they were published from, and a member's head is its head as of the mark. Where a
+ * publication removed a head it needed, `read` runs again through the mark as it then stands. Each
+ * time it runs again follows a publication that moved the mark past the head it read, so it runs
+ * again only as often as the forwarder publishes for that member while it reads, and is not bounded
+ * by a count it could run out of.
+ *
+ * @template T
+ * @param {object} folder
+ * @param {(views: ViewsAtMark) => Promise<T>} read which only reads
+ * @param {{ afterListingTheHeads?: () => Promise<void> }} [options] `afterListingTheHeads` runs
+ *   between a head read's listing of the member's heads and its read of the one it chose, for a case
+ *   to change the heads there
+ * @returns {Promise<T>}
+ * @throws {import('../refusal.mjs').BoardRefusal} `bad-record` for a view the forwarder did not
+ *   publish, as a head removed while the mark stayed where it was
+ */
+export async function readViews(folder, read, { afterListingTheHeads = async () => {} } = {}) {
+  for (;;) {
+    try {
+      return await read(viewsAt(folder, await readMark(folder), afterListingTheHeads));
+    } catch (error) {
+      if (!(error instanceof HeadRemoved)) throw error;
+    }
+  }
+}
+
+/**
+ * @typedef {object} ViewsAtMark the views as of one mark
+ * @property {{ commit: number }} mark
+ * @property {(member: object) => Promise<typeof NO_HEAD>} head the member's head as of the mark
+ * @property {(id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} message
+ *   the message as `publishedMessage` gives it, of its records of `kinds` alone, every kind where not given
+ * @property {(member: object, name: string) => Promise<import('../refusal.mjs').BoardRefusal | undefined>} refusal the refusal of
+ *   the member's request of that name
+ * @property {(source: { records: 'posts' | 'facts', of: 'sender' | 'recipient', member: object }, after: number, limit: number) => Promise<{ seq: number, record: object }[]>} recordsAfter
+ *   at most `limit` records of one source recorded after its place `after`, each with its place, in
+ *   record order: the posts the member sent or received, or the facts about them
+ */
+function viewsAt(folder, mark, afterListingTheHeads) {
+  return {
+    mark,
+    head: (member) => headAtMark(folder, member, mark, afterListingTheHeads),
+    message: async (id, kinds = RECORD_KINDS) => publishedMessage(await messageFiles(folder, id.toString(), kinds), mark),
+    refusal: async (member, name) => refusalIn(await refusalView(folder, member, name), mark),
+    recordsAfter: (source, after, limit) => recordsAfter(folder, source, { after, limit, mark }),
+  };
+}
+
+/**
+ * The board's record as a decision about the member's own requests reads it (`lookUpOf`), read
+ * through one mark: the messages `ids` names, the member's head, and the refusals of its requests
+ * `names` names.
+ *
+ * @param {{ names: string[], ids: object[] }} asked
+ */
+export async function readLookUp(folder, member, { names, ids }) {
+  return readViews(folder, async (views) => {
+    const head = await views.head(member);
+    const messages = new Map();
+    for (const id of ids) messages.set(id.toString(), await views.message(id));
+    const refusals = new Map();
+    for (const name of names) refusals.set(name, await views.refusal(member, name));
+    return lookUpOf({ member, head, messages, refusals });
+  });
+}
+
+/** @returns {Promise<typeof import('./views.mjs').NO_MARK>} the publication mark */
+export async function readMark(folder) {
+  return parseMark(await ownedText(folder.views.mark));
+}
+
+/**
+ * @returns {Promise<{ first: number, entries: object[] } | undefined>} the source's last page, as the
+ *   publication appends to it; undefined for a source with none
+ */
+export async function readLastPage(folder, source) {
+  const place = folder.views.source(source);
+  const first = pagesFrom(await namesIn(place), Infinity).at(-1);
+  if (first === undefined) return undefined;
+  const text = await ownedText(path.join(place, String(first)));
+  return { first, entries: text === undefined ? [] : parsePage(text).entries };
+}
+
+/** @returns {Promise<string[]>} the names the member's heads folder holds */
+export async function headNames(folder, member) {
+  return namesIn(folder.views.heads(member));
+}
+
+/**
+ * The member's head as of the mark. The forwarder removes a member's heads older than its head at
+ * the mark it has moved to, so a head this read needs can be gone, as the file it names or, where
+ * only later heads are left, as no head at or before the mark. Either is a publication's removal only
+ * where the mark has moved since: the head that replaced it is from a commit after this read's mark,
+ * or this read would have chosen it.
+ */
+async function headAtMark(folder, member, mark, afterListingTheHeads) {
+  const names = await headNames(folder, member);
+  await afterListingTheHeads();
+  const name = headAt(names, mark.commit);
+  const text = name === undefined ? undefined : await textIfPresent(path.join(folder.views.heads(member), name));
+  if (text !== undefined) return parseHead(text);
+  const removedByALaterPublication = names.length > 0 && (await readMark(folder)).commit !== mark.commit;
+  if (removedByALaterPublication) throw new HeadRemoved();
+  if (name !== undefined) throw badView(`${member}'s head of commit ${name} was removed while the mark stayed at ${mark.commit}, which the forwarder never does`);
+  return NO_HEAD;
+}
+
+async function refusalView(folder, member, name) {
+  const text = await textIfPresent(folder.views.refusal(member, name));
+  return text === undefined ? undefined : parseRefusal(text);
+}
+
+/** The records of `kinds` a message's links name, each with the commit it was published from. */
+async function messageFiles(folder, id, kinds) {
+  const files = [];
+  for (const kind of kinds) {
+    const target = await linkTarget(path.join(folder.views.links, linkName(id, kind)));
+    if (target === undefined) continue;
+    const where = parsePointer(target);
+    files.push({ kind, commit: where.commit, record: (await recordAt(folder, where, { id, kind })).record });
+  }
+  return { post: files.find(({ kind }) => kind === 'post'), facts: files.filter(({ kind }) => kind !== 'post') };
+}
+
+/** Reads the source's pages from the one that can hold a record after `after`, until `limit` pointers are found. */
+async function recordsAfter(folder, source, { after, limit, mark }) {
+  const place = folder.views.source(source);
+  const entries = [];
+  for (const first of pagesFrom(await namesIn(place), after)) {
+    if (entries.length >= limit) break;
+    const text = await ownedText(path.join(place, String(first)));
+    if (text !== undefined) entries.push(...entriesAfter([parsePage(text)], { after, mark, limit: limit - entries.length }));
+  }
+  const read = [];
+  for (const { seq, id, kind, commit, at, length } of entries) read.push({ seq, record: (await recordAt(folder, { commit, at, length }, { id, kind })).record });
+  return read;
+}
+
+/** @returns {Promise<string | undefined>} what the link says, or undefined where there is none */
+async function linkTarget(link) {
+  try {
+    return await readlink(link);
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(error?.code)) return undefined;
+    throw error;
+  }
+}
+
+/** The record the line `where` names holds, where it is the one `named` names (`recordInLine`). */
+async function recordAt(folder, where, named) {
+  return recordInLine(await bytesAt(folder.views.commit(where.commit), where), named);
+}
+
+async function bytesAt(file, { commit, at, length }) {
+  let handle;
+  try {
+    handle = await open(file, 'r');
+  } catch (error) {
+    if (error?.code === 'ENOENT') throw badView(`a link or page names commit ${commit}, whose file is not there`);
+    throw error;
+  }
+  try {
+    const { bytesRead, buffer } = await handle.read(Buffer.alloc(length), 0, length, at);
+    if (bytesRead !== length) throw badView(`a link or page names bytes ${at} to ${at + length} of commit ${commit}, past the end of its file`);
+    return buffer.toString('utf8');
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The text of a page or the mark, refused where its place holds no whole version (`readOwnedRecord`). */
+async function ownedText(place) {
+  const { text, damaged } = await readOwnedRecord(place);
+  if (damaged !== undefined) throw badView(`${place} holds no whole version: ${damaged}`);
+  return text;
+}
+
+async function namesIn(folder) {
+  try {
+    return await readdir(folder);
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(error?.code)) return [];
+    throw error;
+  }
+}

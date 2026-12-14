@@ -267,7 +267,8 @@ plain file read that takes nothing another process waits on.
 - **The publication step**, a door of the forwarder's. It publishes each commit after the mark in turn: the commit
   file, then pages, heads and refusals, then, once every folder that gained an entry is synced, the mark.
 - **One reader of views.** Every local read goes through it. It binds the read to one mark, takes the member's newest
-  head at or before it, and refuses damage after a bounded number of tries. The local adapter's reads answer from it and
+  head at or before it. A read starts again only when the mark has moved since it began, so the forwarder's progress
+  bounds its retries, and a head removed while the mark stands still is refused as damage. The local adapter's reads answer from it and
   apply the grants as they do today.
 
 The views live in a folder the board's owner owns. Who may read what is unchanged: every board user can read the record
