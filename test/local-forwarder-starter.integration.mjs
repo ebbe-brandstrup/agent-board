@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { FORWARDER_LOG, forwarderStarter } from '../src/local/forwarder-starter.mjs';
 import { forwarderRecord, readForwarderRecords, serialiseForwarderRecord } from '../src/local/forwarder-record.mjs';
 import { CLAIM_LOCK_FILE } from '../src/local/claim-lock.mjs';
@@ -27,16 +28,16 @@ afterEach(async () => {
 
 /**
  * A starter on a board folder in a scratch folder of its own, run from the package's own `board`
- * entry, with the environment of a command whose configuration names that folder, and as `user`
- * where given.
+ * entry, or the command file `running` where given, with the environment of a command whose
+ * configuration names that folder, and as `user` where given.
  */
-async function starterOn({ root, leases = { forwarder: 4000, idle: 9000 }, clock = systemClock, user } = {}) {
+async function starterOn({ root, leases = { forwarder: 4000, idle: 9000 }, clock = systemClock, user, running = commandPath('board') } = {}) {
   const scratch = await newScratch();
   const board = root ?? path.join(scratch, 'board');
   const config = path.join(scratch, 'config.json');
   await writeFile(config, JSON.stringify({ folder: board }));
   if (root === undefined) started.push(board);
-  const starter = forwarderStarter(board, { timing: timingOf(leases, clock), running: commandPath('board'), env: { ...process.env, BOARD_CONFIG: config }, ...(user === undefined ? {} : { user }) });
+  const starter = forwarderStarter(board, { timing: timingOf(leases, clock), running, env: { ...process.env, BOARD_CONFIG: config }, ...(user === undefined ? {} : { user }) });
   return { starter, root: board, clock, leases };
 }
 
@@ -52,6 +53,36 @@ async function claimLockHeld(root) {
 
 /** Resolves once the starter has begun a start on `root`, past its look at the leases: the started forwarder's output file is made. */
 const startBegun = (signal, root) => eventually(signal, async () => (await outputFiles(root)).filter((name) => name !== FORWARDER_LOG), (temporaries) => temporaries.length > 0, 'a start has begun');
+
+/**
+ * A folder holding a `board.mjs` that writes its own process id to `pid` in that folder and then
+ * runs the package's `board` command as it is, writing `exited` as its process exits by itself. A
+ * starter given it as its running command starts its forwarder from it, as the `board` entry beside
+ * the running command, so a case learns the started forwarder's process from the forwarder itself,
+ * as an event, rather than by listing processes. A process killed with SIGKILL writes no `exited`.
+ *
+ * @returns {Promise<{ running: string, pid: () => Promise<number | undefined>, exitedByItself: () => Promise<boolean> }>}
+ *   the command file to give the starter; the process id the started forwarder wrote, undefined
+ *   until it has; and whether it exited by itself
+ */
+async function entryWritingItsPid(scratch) {
+  const folder = path.join(scratch, 'commands');
+  await mkdir(folder);
+  const written = path.join(folder, 'pid');
+  const exited = path.join(folder, 'exited');
+  const running = path.join(folder, 'board.mjs');
+  await writeFile(running, `import { renameSync, writeFileSync } from 'node:fs';
+process.on('exit', () => writeFileSync(${JSON.stringify(exited)}, ''));
+writeFileSync(${JSON.stringify(`${written}.tmp`)}, String(process.pid));
+renameSync(${JSON.stringify(`${written}.tmp`)}, ${JSON.stringify(written)});
+await import(${JSON.stringify(pathToFileURL(commandPath('board')).href)});
+`);
+  return {
+    running,
+    pid: async () => Number(await readFile(written, 'utf8').catch(() => '')) || undefined,
+    exitedByItself: () => stat(exited).then(() => true, () => false),
+  };
+}
 
 /** The arguments process `pid` runs with, as the operating system lists them. */
 async function argumentsOf(pid) {
@@ -129,14 +160,22 @@ test('askings that overlap share one attempt, so a command that asks twice at on
 });
 
 test('a forwarder that neither takes the lease nor ends within one forwarder lease is given up on and ended: the starter answers that none could be had', async ({ signal }) => {
-  const { starter, root } = await starterOn({ leases: { forwarder: 1000, idle: 9000 } });
+  const entry = await entryWritingItsPid(await newScratch());
+  const { starter, root, clock, leases } = await starterOn({ leases: { forwarder: 1000, idle: 9000 }, clock: steppedClock(), running: entry.running });
   const lock = await claimLockHeld(root);
   try {
-    const asked = starter.ensure();
-    await startBegun(signal, root);
-    const [pid] = await eventually(signal, () => boardProcesses(root), (pids) => pids.length > 0, 'the started forwarder, whose output file is made, runs');
-    assert.equal(await settles(signal, asked, 'the starter answers once one forwarder lease has passed'), false);
+    let answer;
+    const asked = starter.ensure().then((given) => { answer = { given }; });
+    const { pid } = await eventually(signal, async () => ({ pid: await entry.pid(), answered: answer !== undefined }), (seen) => seen.pid !== undefined || seen.answered, 'the started forwarder writes its process id');
+    assert.notEqual(pid, undefined, `the starter started a forwarder before it answered ${JSON.stringify(answer)}`);
+    await eventually(signal, async () => {
+      clock.advance(leases.forwarder);
+      return answer;
+    }, (answered) => answered !== undefined, "the starter answers once one forwarder lease has passed on its clock");
+    await asked;
+    assert.equal(answer.given, false);
     await eventually(signal, () => isRunning(pid), (running) => !running, 'the forwarder given up on is ended, though the claim lock is still held');
+    assert.equal(await entry.exitedByItself(), false, 'the forwarder was killed, not ended by itself');
   } finally {
     lock.letGo();
   }

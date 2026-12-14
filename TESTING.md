@@ -234,10 +234,13 @@ Traps:
 - A process a test starts is run by `/bin/sh`, which becomes the command, so its process id is the command's own and a
   case signals it directly. The shell may set `PWD` to the folder it runs in, and other shell variables, in the
   command's environment; the package reads none of them.
-- A forwarder a board's command started is a process no case holds a handle to, and one that waits for the claim lock
-  has written nothing yet, so the only way to see it is to list the processes working in the board folder, which takes
-  a process of its own on every look but Linux's. A case waits first for the event it can see, a live lease record or
-  the start's output file, and lists the processes only then, looking again only while the listing lags that event.
+- A forwarder a board's command started is a process no case holds a handle to. Listing the processes working in the
+  board folder finds it, but takes a process of its own on every look but Linux's, and a forwarder its starter kills
+  can be gone before the first look. A check that none runs, or a cleanup, takes one listing. A case that waits for a
+  forwarder to appear lists them only for one that holds the lease, which runs until the case ends it, and waits first
+  for its live lease record. A case that needs a forwarder that has not yet written anything gives the starter a
+  `board` entry of its own, which writes its process id and then runs the real one, and moves the starter's clock
+  itself, so the starter gives up on it only once that id is written.
 - A file whose cases have ended but whose process something still holds fails one watchdog later, five minutes by
   default, naming what held it, such as `Timeout` or `ProcessWrap`. A loop that never yields is not ended that way:
   run a file whose case may spin under an outer bound, such as `timeout`.
