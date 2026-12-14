@@ -4,11 +4,12 @@ import { BoardId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { armedReceiverOf } from '../src/member-record.mjs';
 import { stateOf } from '../src/member-state.mjs';
 import { boardHolding, critic, HARNESS, messageSaying, receiveWith, session } from './receiver/memory-board.mjs';
 
 const withdrawals = (board) => board.calls.filter(([name, kind]) => name === 'recordBaseline' && kind === 'waiter-ended');
-const withdrawn = (record) => record.waiter === undefined && record.until === record.baselineChangedAt;
+const withdrawn = (record) => record.waiterSince === undefined && record.until === record.baselineChangedAt;
 const succeeding = { run: async () => ({ status: 0 }) };
 const asATerminalWritesIt = (text) => Buffer.byteLength(text.replaceAll('\n', '\r\n'));
 
@@ -81,12 +82,11 @@ test("a receiver retired by a newer one changes nothing of the newer one's recor
       let newerArmed = false;
       const newersRecord = [];
       const board = boardHolding([], {
-        duringWait: async ({ arm, recordBaseline }) => {
+        duringWait: async ({ recordBaseline }) => {
           if (newerArmed) return;
           newerArmed = true;
-          arm(newer);
           const at = board.now();
-          newersRecord.push(await recordBaseline(critic, { kind: 'waiter-armed', session, waiter: newer, at, until: at + 60_000, harness: newers }));
+          newersRecord.push(await recordBaseline(critic, { kind: 'waiter-armed', session, waiter: newer, replaces: armedReceiverOf(board.record()), at, until: at + 60_000, harness: newers }));
           if (ending.throws !== undefined) throw ending.throws;
         },
       });
@@ -100,17 +100,15 @@ test("a receiver retired by a newer one changes nothing of the newer one's recor
   }
 });
 
-test("a receiver retired by a newer one that is armed and has not yet recorded its arming leaves the member listening, and the newer one's arming then takes the record", async () => {
+test("a receiver retired by a newer one's arming leaves the member listening to the newer one", async () => {
   const newer = BoardId.fresh(systemClock);
   let newerArmed = false;
   for (const [name, effects] of Object.entries({ 'once it sees the newer one': {}, 'asked to stop': { stopped: () => newerArmed } })) {
     newerArmed = false;
     const retired = boardHolding([], { duringWait: ({ arm }) => { if (!newerArmed) arm(newer); newerArmed = true; } });
     await receiveWith(retired, { harness: HARNESS_ROWS.claude, effects });
-    assert.equal(stateOf(retired.record(), { now: retired.now(), harnessLives: 'alive' }).state, 'listening', `${name}: ${JSON.stringify(retired.record())}`);
-    const at = retired.now();
-    const newers = await retired.port.recordBaseline(critic, { kind: 'waiter-armed', session, waiter: newer, at, until: at + 60_000, harness: { ...HARNESS, pid: HARNESS.pid + 1 } });
-    assert.equal(newers.waiter, newer.toString(), name);
+    const left = retired.record();
+    assert.deepEqual([stateOf(left, { now: retired.now(), harnessLives: 'alive' }).state, left.waiter], ['listening', newer.toString()], `${name}: ${JSON.stringify(left)}`);
   }
 });
 

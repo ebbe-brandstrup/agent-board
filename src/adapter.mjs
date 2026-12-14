@@ -74,17 +74,20 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   for a reader that may read it and is not its recipient, whether or not it can record anything
  *   now. A second read changes nothing.
  * - `lastWake(member)` resolves to the time the member's session was last woken, as the last
- *   `commitWake` committed it, or undefined where none was. Like `armedReceiver`, it answers every
- *   reader after a commit with that time or a later one.
+ *   `commitWake` committed it, or undefined where none was. It answers every reader after a commit
+ *   with that time or a later one.
  * - `recordBaseline(member, event)` and `recordLayer(member, event)` resolve to the member's record
  *   (`member-record.mjs`) once the event is applied to it (`member-events.mjs`), or undefined where a
- *   `waiter-armed`, `renewed` or `waiter-ended` for a receiver other than the one `armedReceiver`
- *   answers found no record; each of those is applied with the board's armed receiver read when it
- *   is written, so a receiver retired by an arming made before that read renews or ends nothing,
- *   while one made between that read and the write's commit is not seen by it. Each is a
- *   compare-and-set of the record made
- *   again on the record as it then is where another write came between, so a write of the baseline
- *   and one of the layer made at once both land. Each refuses `bad-record` for an event
+ *   `renewed` or a `waiter-ended` found no record. A `waiter-armed` arms its receiver in place of
+ *   the one it names as `replaces`, the armed receiver it read before: it makes it the member's armed
+ *   receiver, present for its lease, in one write, where the record still holds the one it replaces
+ *   or holds none, and leaves the record otherwise. So of receivers armed one after another the
+ *   last is armed, and of receivers armed at once exactly one is, the first whose write lands, and
+ *   it is armed for every reader after; an arming made again after a newer one landed arms nothing.
+ *   A `renewed` or `waiter-ended` applies only to a record that holds its receiver armed, so a
+ *   receiver a newer arming retired renews and ends nothing. Each is a compare-and-set of the record
+ *   made again on the record as it then is where another write came between, so a write of the
+ *   baseline and one of the layer made at once both land. Each refuses `bad-record` for an event
  *   `applyBaseline` or `applyLayer` refuses, and `not-granted` for a caller other than the member:
  *   the local board writes the record only from a state folder that is the member's, and the
  *   networked board only with the member's credential.
@@ -99,17 +102,16 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   or `{ present: false }` for a lease of no length.
  * - `facts(reader, id)` resolves to `{ delivered?, read?, answered? }`, and to `{}` for a message
  *   the board does not hold and for one the reader may not read, the same answer for both.
- * - `present(member)` resolves to whether the member's state is `working` or `listening`.
+ * - `present(member)` resolves to `{ present, receiver? }`, read from one state of the member's
+ *   record: whether the member's state is `working` or `listening`, and the receiver that record
+ *   holds as its waiter, absent where it holds none. So a receiver's arming, which makes it armed
+ *   and present in one write, is never seen armed and not yet present. The read may be of a state
+ *   older than the last write, so it may name a receiver older than the one `armedReceiver` names.
  * - `posts(reader, from)` resolves to the posts `from` sent, oldest first; refuses a reader not
  *   granted the traffic of `from`.
  * - `show(reader, id)` resolves to the post `id` whole; refuses `unknown-message` for a message the
  *   board does not hold and for one the reader may not read (neither its recipient nor granted its
  *   sender's traffic), the same answer for both, so a reader cannot tell them apart.
- * - `armReceiver(member, receiver)` resolves once `receiver`, a board id the receiver gives itself,
- *   is the member's armed receiver. Of receivers armed one after another, the last is armed; of
- *   receivers armed at once, exactly one is, and it is armed for every reader after. Only the
- *   member arms its own receivers: the local board takes an armed receiver only from a state folder
- *   that is the member's, and the networked board only from the member's credential.
  * - `records(reader, { after })` resolves to `{ records, position }`: posts and facts of messages the
  *   reader may read (its own, those to it, and those from members it may read), from the board's
  *   start where `after` is undefined, and otherwise those the read that gave `after` as its
@@ -124,18 +126,19 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   before stays the reader's.
  * - `mayPost(member)` resolves to whether the board takes a post from `member` to any member at all,
  *   as its grants say.
- * - `armedReceiver(member)` resolves to the board id of the member's armed receiver, or undefined
- *   where none was ever armed; refuses `not-granted` where what names it was not written by the
- *   member. It answers the same after that receiver has ended, so a receiver armed earlier never
- *   takes the member back.
+ * - `armedReceiver(member)` resolves to the board id of the member's armed receiver, the one its
+ *   record holds as its waiter, or undefined where the member has no record that names one, or none
+ *   the member wrote. It answers the same after that receiver has ended, so a receiver armed earlier
+ *   never takes the member back. A read of a member's own receiver after its arming sees that
+ *   arming or a later one.
  *
  * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, releaseHandOver: Function, markRead: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function, memberRecord: Function,
  *   memberState: Function, facts: Function, present: Function, posts: Function, show: Function,
- *   armReceiver: Function, armedReceiver: Function, unreadCount: Function, lastWake: Function, records: Function,
+ *   armedReceiver: Function, unreadCount: Function, lastWake: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberRecord', 'memberState', 'facts', 'present', 'posts', 'show', 'armReceiver', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberRecord', 'memberState', 'facts', 'present', 'posts', 'show', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

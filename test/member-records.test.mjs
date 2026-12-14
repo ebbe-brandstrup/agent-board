@@ -19,6 +19,7 @@ function memoryStore() {
   return {
     records,
     read: async (member) => records.get(member.toString()),
+    readOwn: async (member) => records.get(member.toString()),
     change: async (member, changeOf) => {
       const changed = await changeOf(records.get(member.toString()));
       if (changed !== undefined) records.set(member.toString(), changed);
@@ -27,22 +28,16 @@ function memoryStore() {
   };
 }
 
-/**
- * The operations over a fresh store, on a clock the case moves, with the harness process answered
- * `lives`, the processes asked of, and `armed.receiver` the receiver the board holds armed, which
- * the case may set.
- */
+/** The operations over a fresh store, on a clock the case moves, with the harness process answered `lives`, and the processes asked of. */
 function operations(lives = 'alive') {
   const clock = virtualClock(START);
   const asked = [];
   const store = memoryStore();
-  const armedNow = { receiver: waiter };
   const harnessLives = async (recorded) => {
     asked.push(recorded);
     return recorded === undefined ? 'unknown' : lives;
   };
-  const armedReceiver = async () => armedNow.receiver;
-  return { clock, asked, store, armed: armedNow, ops: memberRecordOperations(store, { clock, harnessLives, armedReceiver }) };
+  return { clock, asked, store, ops: memberRecordOperations(store, { clock, harnessLives }) };
 }
 
 const armed = (until) => ({ kind: 'waiter-armed', session, at: START, waiter, until, harness });
@@ -50,9 +45,9 @@ const armed = (until) => ({ kind: 'waiter-armed', session, at: START, waiter, un
 test('a heartbeat alone keeps the member listening while its lease is live, and deaf from its lapse, never offline', async () => {
   const { clock, ops } = operations('gone');
   assert.deepEqual(await ops.heartbeat(critic, 1000), { present: true, until: timeText(START + 1000) });
-  assert.deepEqual([await ops.memberState(critic), await ops.present(critic)], [{ state: 'listening', since: timeText(START) }, true]);
+  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [{ state: 'listening', since: timeText(START) }, true]);
   clock.advance(1000);
-  assert.deepEqual([await ops.memberState(critic), await ops.present(critic)], [{ state: 'deaf', since: timeText(START + 1000) }, false]);
+  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [{ state: 'deaf', since: timeText(START + 1000) }, false]);
 });
 
 test('a heartbeat of no lease ends the listening a heartbeat began', async () => {
@@ -75,7 +70,7 @@ test("a heartbeat takes the record of a receiver whose harness is gone, and answ
   await ops.recordBaseline(critic, armed(START + 5000));
   assert.deepEqual(await ops.heartbeat(critic, 60_000), { present: true, until: timeText(START + 60_000) });
   assert.equal(store.records.get(critic.toString()).harness, undefined);
-  assert.deepEqual([await ops.memberState(critic), await ops.present(critic)], [{ state: 'listening', since: timeText(START) }, true]);
+  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [{ state: 'listening', since: timeText(START) }, true]);
 });
 
 test('a heartbeat of no lease answers that the member is not present', async () => {
@@ -93,30 +88,77 @@ test('a receiver arming after heartbeats takes the record', async () => {
 test("the state is read with the recorded harness process checked, so a gone harness is offline and not present", async () => {
   const live = operations('alive');
   await live.ops.recordBaseline(critic, armed(START + 5000));
-  assert.deepEqual([await live.ops.memberState(critic), await live.ops.present(critic)], [{ state: 'listening', since: timeText(START) }, true]);
+  assert.deepEqual([await live.ops.memberState(critic), (await live.ops.present(critic)).present], [{ state: 'listening', since: timeText(START) }, true]);
   assert.deepEqual(live.asked.at(-1), harness);
   const gone = operations('gone');
   await gone.ops.recordBaseline(critic, armed(START + 5000));
-  assert.deepEqual([await gone.ops.memberState(critic), await gone.ops.present(critic)], [{ state: 'offline' }, false]);
+  assert.deepEqual([await gone.ops.memberState(critic), (await gone.ops.present(critic)).present], [{ state: 'offline' }, false]);
 });
 
 test('a turn claim is working and present, from the turn layer the member records', async () => {
   const { ops } = operations();
   await ops.recordLayer(critic, { kind: 'turn-started', session, at: START, turnLease: 60_000 });
-  assert.deepEqual([await ops.memberState(critic), await ops.present(critic)], [{ state: 'working', since: timeText(START) }, true]);
+  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [{ state: 'working', since: timeText(START) }, true]);
 });
 
 test('no record is deaf with no since, and not present', async () => {
   const { ops } = operations();
-  assert.deepEqual([await ops.memberRecord(critic), await ops.memberState(critic), await ops.present(critic)], [undefined, { state: 'deaf' }, false]);
+  assert.deepEqual([await ops.memberRecord(critic), await ops.memberState(critic), (await ops.present(critic)).present], [undefined, { state: 'deaf' }, false]);
 });
 
-test("an arming is recorded only for the receiver the board holds armed when it is written", async () => {
-  const { store, armed: armedNow, ops } = operations();
+test("the armed receiver is the one the member's record holds, and none where it has no record, as presence names it beside whether the member is present", async () => {
+  const { ops } = operations();
+  assert.deepEqual([await ops.armedReceiver(critic), await ops.present(critic)], [undefined, { present: false }]);
+  await ops.recordBaseline(critic, armed(START + 5000));
+  assert.ok((await ops.armedReceiver(critic)).equals(waiter));
+  const { present, receiver } = await ops.present(critic);
+  assert.deepEqual([present, receiver?.toString()], [true, waiter.toString()]);
+});
+
+/**
+ * A store of member records in memory whose writes are compare-and-sets, as a board's are: a change
+ * is made on the record read, and made again where another write landed before it commits. A case
+ * may hold the next change between its read and its commit.
+ */
+function storeWithAHeldWrite() {
+  const store = memoryStore();
+  let held;
+  const change = async (member, changeOf) => {
+    for (;;) {
+      const read = store.records.get(member.toString());
+      const changed = await changeOf(read);
+      if (held !== undefined) {
+        const { reached, resumed } = held;
+        held = undefined;
+        reached();
+        await resumed;
+      }
+      if (store.records.get(member.toString()) !== read) continue;
+      if (changed !== undefined) store.records.set(member.toString(), changed);
+      return changed;
+    }
+  };
+  const holdNextWrite = () => {
+    let resume;
+    const reached = new Promise((resolve) => { held = { reached: resolve, resumed: new Promise((resumeWith) => { resume = resumeWith; }) }; });
+    return { reached, resume: () => resume() };
+  };
+  return { ...store, change, holdNextWrite };
+}
+
+test('an arming that lands while a retired receiver writes its end leaves the member listening', async () => {
+  const store = storeWithAHeldWrite();
+  const clock = virtualClock(START);
+  const ops = memberRecordOperations(store, { clock, harnessLives: async () => 'alive' });
   const newer = BoardId.parse('01JF0000000000000000000001');
-  armedNow.receiver = newer;
-  assert.equal(await ops.recordBaseline(critic, armed(START + 5000)), undefined);
-  assert.equal(store.records.has(critic.toString()), false);
-  armedNow.receiver = waiter;
-  assert.equal((await ops.recordBaseline(critic, { ...armed(START + 5000), armedReceiver: newer })).waiter, waiter.toString());
+  const armingLands = (receiver) => ops.recordBaseline(critic, { ...armed(START + 60_000), waiter: receiver, at: START + 5, replaces: waiter });
+  await ops.recordBaseline(critic, armed(START + 60_000));
+  const held = store.holdNextWrite();
+  const retiredsEnd = ops.recordBaseline(critic, { kind: 'waiter-ended', session, at: START + 10, waiter });
+  await held.reached;
+  await armingLands(newer);
+  held.resume();
+  await retiredsEnd;
+  clock.advance(20);
+  assert.equal((await ops.memberState(critic)).state, 'listening', JSON.stringify(await ops.memberRecord(critic)));
 });

@@ -40,7 +40,7 @@ const stars = (length) => '*.'.repeat(length);
  *   `length` segments; `=` is never a segment or an id, so another length never matches.
  *   `withId(filter, id)` narrows one of those post or fact filters to one message id.
  * - `requestsOf(member)`, `refusalsOf(member)`: a member's slots, and the refusals of its requests.
- * - `memberKey(member)`: a member's key in the `presence`, `receivers` and `wakes` buckets.
+ * - `memberKey(member)`: a member's key in the `presence` and `wakes` buckets.
  * - `unreadOf(member)`: a member's entries in the `unread` bucket, keyed by their message's address.
  * - `issued(member, user)`, `issuedTo(member)`: the installation's record of the user keys issued to
  *   a member, in the `issued` bucket; `issuedMember(key)` reads the member back from such a key.

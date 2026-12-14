@@ -132,7 +132,7 @@ kind of writer:
 | Layer | Field | Written by | Meaning |
 | --- | --- | --- | --- |
 | baseline | `session` | the receiver as it arms | the session the record is about |
-| baseline | `waiter`, `until` | the receiver: armed, each renewal, ended | the attached waiter and when its lease lapses; one that ends while attached sets `until` to its end, as presence is withdrawn today |
+| baseline | `waiter`, `until` | the receiver: armed, each renewal, ended | the member's one receiver, kept once its lease ends, and when that lease lapses; an end while attached sets `until` to its end and marks the waiter ended; a renewal attaches a lapsed lease again, and only an arming attaches an ended waiter again |
 | baseline | `harness` | the receiver as it arms | the harness process: the receiver's parent, by host, process id and start time |
 | baseline | `ended` | the receiver, seeing its parent go | when the harness process ended |
 | layer | `turn`, `turnSince`, `turnUntil` | the harness's events through its door | in a turn or not, since when, and the time the turn claim lapses unless an event within the turn renews it |
@@ -156,12 +156,16 @@ read, `board state <id>`, prints `{ state, since }`.
 
 **Each writer changes only its fields**, each write a compare-and-set of the record, retried on conflict, on both
 boards. **A session's events do not overwrite another session's record**: an event whose session is not the record's
-is ignored, except a receiver arming for a new session, which takes the record (the member's one waiter is the newest,
-as today), and `board heartbeat`, which takes a record that reads `deaf` or `offline`. So a layer event from an old process cannot mark a newer session working or idle.
+is ignored, except a receiver arming for a new session, which takes the record (the member's one waiter is the one armed
+last; of receivers arming at once, the first whose arming lands), and `board heartbeat`, which takes a record that reads `deaf` or `offline`. So a layer event from an old process cannot mark a newer session working or idle.
 
 **Refusals.** Written only from the member's state folder on the local board and only with its credential on NATS,
-refused `not-granted` otherwise, as the heartbeat and the armed receiver are today. A record that does not parse is
-read as no record: `deaf`, since unknown.
+refused `not-granted` otherwise. A record that does not parse is read as no record: `deaf`, since unknown.
+
+**The armed receiver is part of the record.** A receiver arms by recording `waiter-armed`, which makes it the
+record's waiter: the member's one receiver, attached while its lease is live and kept once it ends. The arming names the receiver it found armed, and lands only
+where the record's waiter is still that one or there is none, so the first of two armings wins and an arming made again after a newer one is
+left out. Only the armed receiver's renewal and end are admitted.
 
 It replaces the heartbeat file and key; `board heartbeat` remains as a renewal of the waiter lease, for a member with
 no harness. A board written before this effort has no records, so every member reads `deaf` until its next receiver

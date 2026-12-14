@@ -125,7 +125,7 @@ test("a local board's command starts a forwarder from the board entry beside the
   const fake = await fakeBoardEntryIn(mkdtempSync(path.join(scratch, 'entry-')));
   const critic = MemberId.parse('run/critic');
   const local = openBoard({ adapter: 'local', folder: path.join(scratch, 'started-on') }, { env: {}, clock: steppedClock(), running: fake.running });
-  assert.equal(await local.port.present(critic), false);
+  assert.deepEqual(await local.port.present(critic), { present: false });
   assert.equal((await fake.runs()).length, 1, 'the local board started one');
   const nats = openBoard({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }, { env: {}, clock: steppedClock(), running: fake.running });
   await assert.rejects(nats.port.present(critic), refusedAs('no-credential'));

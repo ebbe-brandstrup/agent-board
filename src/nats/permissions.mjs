@@ -10,9 +10,8 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  * The grants as one NATS user's permissions: what the server lets a member's credential publish and
  * subscribe to, closed by default.
  *
- * - **It writes only requests**, to its own slots, each named, and its own keys: its record, armed
- *   receiver, wake record and unread entries. Every record of the board is the
- *   forwarder's to write.
+ * - **It writes only requests**, to its own slots, each named, and its own keys: its record, wake
+ *   record and unread entries. Every record of the board is the forwarder's to write.
  * - **It reads under its grants**, by direct get by subject: the records of messages to it, and of
  *   messages from itself and from each member it may read; the refusals of its own requests; and the
  *   forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
@@ -53,13 +52,12 @@ export function permissionsFor(grants, member) {
   const listings = [
     ...listed.map((filter) => [STREAM, filter]),
     [`KV_${BUCKETS.unread}`, ownKeys(BUCKETS.unread)],
-    [`KV_${BUCKETS.receivers}`, `$KV.${BUCKETS.receivers}.${key}`],
+    [`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`],
     [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`],
   ];
   const allow = [
     ...Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(member, slot)),
     `$KV.${BUCKETS.presence}.${key}`,
-    `$KV.${BUCKETS.receivers}.${key}`,
     `$KV.${BUCKETS.wakes}.${key}`,
     `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`,
     ...[...records, SUBJECTS.refusalsOf(member)].map((filter) => `${DIRECT}${filter}`),

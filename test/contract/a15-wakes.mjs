@@ -54,11 +54,6 @@ const PER_WAKE = 4;
 const BACKLOG_TEXT = 'x'.repeat(11_000);
 /** More messages than Claude Code wakes for in quick succession by default. */
 const BACKLOG = 4 * PER_WAKE + 2;
-/**
- * How much later one `codex` call may start after its wake than another does: each wake is timed
- * when it is committed, and the stand-in when its process has started.
- */
-const COMMAND_START_SPREAD_MS = 1000;
 /** A wake interval long enough that a flood posted at once all lands within it. */
 const FLOOD_INTERVAL_MS = 5000;
 
@@ -120,7 +115,7 @@ export function a15Wakes(newBoard) {
       assert.equal((await receiver.ended).value.ended, 'timeout');
       const record = await (await criticsRecord(board()))();
       assert.ok(record?.harness !== undefined && record.ended === undefined, `only the receiver's arming records its harness process with no end: ${JSON.stringify(record)}`);
-      assert.deepEqual([record.session, record.waiter, record.until], ['s', undefined, record.baselineChangedAt], JSON.stringify(record));
+      assert.deepEqual([record.session, record.waiterSince, record.until], ['s', undefined, record.baselineChangedAt], JSON.stringify(record));
       assert.equal(await isPresent(), false);
     });
 
@@ -214,17 +209,20 @@ export function a15Wakes(newBoard) {
     });
 
     test("a receiver started just after another woke the session waits out the interval since that wake before it wakes it again", async () => {
+      const port = await board().portOf(critic);
       const earlier = sessions().receiver(critic, 'codex', ['--session', 'handed-on']);
       await post('to the earlier receiver');
       await eventually(signal(), sessions().codexCalls, (calls) => calls.length === 1);
+      const earlierWake = await port.lastWake(criticId);
       await earlier.kill('SIGTERM');
       await earlier.ended;
       const later = sessions().receiver(critic, 'codex', ['--session', 'handed-on']);
       await post('to the later receiver');
-      const calls = await eventually(signal(), sessions().codexCalls, (list) => list.length === 2);
+      await eventually(signal(), sessions().codexCalls, (list) => list.length === 2);
+      const laterWake = await port.lastWake(criticId);
       await later.kill('SIGTERM');
       await later.ended;
-      assert.ok(calls[1].at - calls[0].at >= FLOOD_INTERVAL_MS - COMMAND_START_SPREAD_MS, `${calls[1].at - calls[0].at} ms between the wakes`);
+      assert.ok(laterWake - earlierWake >= FLOOD_INTERVAL_MS, `the wakes were committed ${laterWake - earlierWake} ms apart`);
     });
   });
 }

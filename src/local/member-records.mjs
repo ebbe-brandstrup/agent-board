@@ -18,7 +18,8 @@ import { BoardRefusal } from '../refusal.mjs';
  * nothing where the record is still at the version it was read at, and is made again otherwise. A
  * record is taken only from a state folder that is the member's; one that does not parse is read as
  * none, and a write changes it as none. A place something other than a write left without a whole
- * version is read as no record, and a write of it is refused.
+ * version is read as no record, and a write of it is refused. Every read is of the record's files
+ * as the last write left them, so `readOwn` is `read`.
  *
  * @param {ReturnType<typeof import('./board-folder.mjs').boardFolder>} folder the board's folder
  * @param {import('../timing.mjs').Timing} timing the clock that stamps the writes' temporary files
@@ -27,8 +28,10 @@ import { BoardRefusal } from '../refusal.mjs';
  *   `bad-record` where the record's place holds no whole version (`readOwnedRecord`'s `damaged`)
  */
 export function localMemberRecords(folder, { clock }) {
+  const read = async (member) => memberRecordOrNone(await membersRecordText(folder, member));
   return {
-    read: async (member) => memberRecordOrNone(await membersRecordText(folder, member)),
+    read,
+    readOwn: read,
     change: async (member, change) => {
       const own = await ownFoldersOf(folder, member);
       for (;;) {

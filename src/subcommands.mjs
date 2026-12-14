@@ -45,7 +45,7 @@ export const SUBCOMMANDS = Object.freeze({
   present: subcommand(
     '<id>',
     'Prints whether the member <id> is present.',
-    async ({ id }, io) => ({ present: await (await io.port()).present(id) }),
+    async ({ id }, io) => ({ present: (await (await io.port()).present(id)).present }),
   ),
   state: subcommand(
     '<id>',

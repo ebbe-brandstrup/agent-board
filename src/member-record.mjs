@@ -2,7 +2,7 @@ import { BoardId } from './ids.mjs';
 import { requireRecordedSession } from './session-id.mjs';
 import { holding, kinded, parsedJson, shaped } from './shape.mjs';
 
-const BASELINE_FIELDS = { session: 'text', waiter: 'text?', until: 'time?', waiterSince: 'time?', harness: 'object?', ended: 'time?', baselineChangedAt: 'time?', layerChangedAt: 'time?' };
+const BASELINE_FIELDS = { session: 'text', waiter: 'text?', until: 'time?', waiterSince: 'time?', waiterEnded: 'time?', harness: 'object?', ended: 'time?', baselineChangedAt: 'time?', layerChangedAt: 'time?' };
 const RECORD = {
   key: 'turn',
   kinds: {
@@ -16,9 +16,10 @@ const HARNESS_REFUSAL = { code: 'bad-record', what: "a member's harness process"
 
 /**
  * A member's record: the one current fact about whether its session can be reached, in two layers.
- * The baseline holds the session it is about, the attached waiter and when its lease lapses, the
- * harness process the waiter serves and when that process ended. The layer holds whether the session
- * is in a turn, since when, and when the turn claim lapses unless renewed. Each layer also holds
+ * The baseline holds the session it is about, its waiter (the member's receiver), when that
+ * waiter's lease lapses and when the waiter ended, the harness process the waiter serves and when that process ended. The
+ * layer holds whether the session is in a turn, since when, and when the turn claim lapses unless
+ * renewed. Each layer also holds
  * when the last event that changed it happened (`baselineChangedAt`, `layerChangedAt`), which
  * `member-events.mjs` orders events by. A record holds no fields but these.
  *
@@ -28,10 +29,12 @@ const HARNESS_REFUSAL = { code: 'bad-record', what: "a member's harness process"
  * @typedef {Readonly<{ host: string, pid: number, startedAt: string }>} HarnessProcess the process
  *   by host, process id and the start time the host reports for it, so a reused id is told apart
  * @typedef {Readonly<{ session: string, waiter?: string, until?: string, waiterSince?: string,
- *   harness?: HarnessProcess, ended?: string, baselineChangedAt?: string, layerChangedAt?: string }>} Baseline
+ *   waiterEnded?: string, harness?: HarnessProcess, ended?: string, baselineChangedAt?: string, layerChangedAt?: string }>} Baseline
  *   `session` is a session id's text, or `HEARTBEAT_SESSION` where `board heartbeat` keeps the
- *   record; `waiter` is the board id of the attached waiter; `waiterSince` when its lease was last
- *   attached, where known; the last changes where an event made them
+ *   record; `waiter` is the board id of the member's receiver, the one armed last, attached while
+ *   its lease is live and kept once its lease ends; `waiterSince` when its lease was last
+ *   attached, where known; `waiterEnded` when the waiter ended, after which only an arming attaches
+ *   a waiter again; the last changes where an event made them
  * @typedef {Baseline & Readonly<{ turn: 'in', turnSince: string, turnUntil: string }>} InTurn
  *   `turnSince` is the turn's start and `turnUntil` when its claim lapses
  * @typedef {Baseline & Readonly<{ turn: 'out', turnSince?: string }>} OutOfTurn `turnSince` is the
@@ -86,4 +89,13 @@ export function harnessProcessOf(value) {
 export function isSameProcess(recorded, harness) {
   return recorded !== undefined && harness !== undefined
     && recorded.host === harness.host && recorded.pid === harness.pid && recorded.startedAt === harness.startedAt;
+}
+
+/**
+ * @param {MemberRecord | undefined} record
+ * @returns {BoardId | undefined} the member's armed receiver, the record's waiter, or undefined
+ *   where the record holds none, or there is no record
+ */
+export function armedReceiverOf(record) {
+  return record?.waiter === undefined ? undefined : BoardId.parse(record.waiter);
 }

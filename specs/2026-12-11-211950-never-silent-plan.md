@@ -206,10 +206,11 @@ and `src/nats/permissions.mjs` where the `receivers` bucket goes, `src/receiver/
 A5 on both boards, the receiver-presence cases.
 
 **Interfaces:**
-- Produces: `armReceiver(member, receiver)` arms by recording it in the member's record; `armedReceiver(member)` reads
-  it from there. A5 (one receiver per member, the newest) holds as before.
+- Produces: arming is `recordBaseline` of `waiter-armed` carrying the receiver and the one it `replaces` (the port has
+  no separate arming call); `armedReceiver(member)` reads it from the record. A5 (one receiver per member, the newest)
+  holds as before.
 
-- [ ] **Write the failing case:** `an arming that lands while a retired receiver writes its end leaves the member
+- [x] **Write the failing case:** `an arming that lands while a retired receiver writes its end leaves the member
       listening` and `an agy Stop between a receiver's arming and its presence does not send the session back
       again` (A6 and A17's agy cases; their assertions print the session's events), on both boards. **Run**; see it fail. **Implement**; A5, A15 and A17 green on both boards.
       **Commit.**

@@ -34,13 +34,13 @@ export function a17AgyStop(newBoard) {
       const session = sessions().agy(critic, { background: true });
       await session.event('allowed');
       const first = await post('one');
-      assert.ok((await session.event('receiver-ended', 0)).stdout.includes(`Message ${first.id} `));
+      assert.ok((await session.event('receiver-ended', 0)).stdout.includes(`Message ${first.id} `), await session.told());
       await session.event('receiver-started', 1);
       const next = await post('two');
       const woken = await session.event('receiver-ended', 1);
-      assert.deepEqual([woken.status, woken.stdout.includes(`Message ${next.id} `)], [0, true]);
+      assert.deepEqual([woken.status, woken.stdout.includes(`Message ${next.id} `)], [0, true], `${JSON.stringify(woken)} where ${await session.told()}`);
       const sendingBack = await stopThatStartedTheSecondReceiver(session);
-      assert.equal(sendingBack?.fields.fullyIdle, false, JSON.stringify(sendingBack));
+      assert.equal(sendingBack?.fields.fullyIdle, false, `${JSON.stringify(sendingBack)} of ${await session.told()}`);
     });
 
     test('two sessions given one member keep one receiver between them, and neither takes it from the other', async () => {
@@ -48,14 +48,15 @@ export function a17AgyStop(newBoard) {
       await first.event('allowed');
       await eventually(signal(), present, (is) => is === true, 'the first session\'s receiver makes the member present');
       const second = sessions().agy(critic, { id: 'conversation-b' });
+      const told = async () => `first: ${await first.told()} second: ${await second.told()}`;
       await second.event('turn-ended');
-      assert.deepEqual([(await stopsOf(second)).map(({ stdout }) => stdout), await sentBack(second)], [['{}'], []]);
+      assert.deepEqual([(await stopsOf(second)).map(({ stdout }) => stdout), await sentBack(second)], [['{}'], []], await told());
       const posted = await post('for the one receiver');
-      assert.ok((await first.event('receiver-ended')).stdout.includes(`Message ${posted.id} `));
-      assert.equal((await second.events()).some(({ event }) => event === 'receiver-started'), false);
+      assert.ok((await first.event('receiver-ended')).stdout.includes(`Message ${posted.id} `), await told());
+      assert.equal((await second.events()).some(({ event }) => event === 'receiver-started'), false, await told());
       await first.event('receiver-started', 1);
-      assert.ok((await sentBack(first)).length >= 2, 'the first session is sent back again once its receiver has handed over');
-      assert.equal((await sentBack(second)).length, 0);
+      assert.ok((await sentBack(first)).length >= 2, `the first session is sent back again once its receiver has handed over: ${await told()}`);
+      assert.equal((await sentBack(second)).length, 0, await told());
     });
 
     test('a wake that joins the turn the agent was sent back in has the next receiver started in that turn', async () => {

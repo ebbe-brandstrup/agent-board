@@ -39,12 +39,11 @@ export function a7Presence(newBoard) {
       const port = await board().portOf(critic);
       const member = MemberId.parse(critic);
       const harness = await processIdentity(process.pid);
-      await port.armReceiver(member, waiter);
       await port.recordBaseline(member, armedFor('the-session', harness));
       assert.deepEqual([await presentOf(board), await stateOf(board)], [true, { state: 'listening', since: timeText(AT_MS) }]);
       await port.recordLayer(member, { kind: 'turn-started', session: SessionId.parse('the-session'), at: AT_MS + 1, turnLease: FAR_AHEAD_MS - AT_MS });
       assert.deepEqual([await presentOf(board), await stateOf(board)], [true, { state: 'working', since: timeText(AT_MS + 1) }]);
-      await port.recordBaseline(member, armedFor('a-newer-session', { ...harness, startedAt: `${harness.startedAt}-another-start` }));
+      await port.recordBaseline(member, { ...armedFor('a-newer-session', { ...harness, startedAt: `${harness.startedAt}-another-start` }), replaces: waiter });
       assert.deepEqual([await presentOf(board), await stateOf(board)], [false, { state: 'offline' }]);
     });
 

@@ -21,7 +21,7 @@ const waiter = BoardId.parse('01JF0000000000000000000000');
 /** Instants the events carry, taken from no clock. */
 const AT_MS = 1_700_000_000_000;
 const FAR_AHEAD_MS = 4_102_444_800_000;
-const arming = { kind: 'waiter-armed', session, at: AT_MS, waiter, until: FAR_AHEAD_MS, armedReceiver: waiter };
+const arming = { kind: 'waiter-armed', session, at: AT_MS, waiter, until: FAR_AHEAD_MS };
 const turnStarted = { kind: 'turn-started', session, at: AT_MS + 1, turnLease: FAR_AHEAD_MS - AT_MS };
 
 test('of two writes made on one version, the one that lands second is made again on the record the first wrote, so both land', async () => {

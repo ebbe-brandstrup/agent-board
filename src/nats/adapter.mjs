@@ -74,7 +74,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
   const as = (operation) => run(operation, (opened, work) => opened.whileOpen(work));
   /** A submission, whose door settles each step itself, on the connection as it is then, so it knows whether its request may be written. */
   const submitting = (operation) => run(operation, (_, work) => work);
-  const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives, armedReceiver: as(armedReceiver) });
+  const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives });
   const port = asPort({
     post: submitting((client, message) => post(client, connection, message, timing)),
     take: as((client, member, options) => take(client, member, options, timing)),
@@ -92,8 +92,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     startRun: as(startRun),
     commitWake: as(commitWake),
     releaseHandOver: as(releaseHandOver),
-    armReceiver: as(armReceiver),
-    armedReceiver: as(armedReceiver),
+    armedReceiver: members.armedReceiver,
     unreadCount: as(unreadCount),
     lastWake: as(lastWake),
     records: as(records),
@@ -255,17 +254,6 @@ function taken(client, pulled) {
       await client.nc.flush();
     },
   };
-}
-
-async function armReceiver(client, member, receiver) {
-  requireCaller(client, member);
-  await (await client.bucket(BUCKETS.receivers)).put(SUBJECTS.memberKey(member), json({ receiver: requireBoardId(receiver).toString() }));
-}
-
-async function armedReceiver(client, member) {
-  requireCaller(client, member);
-  const [entry] = await client.list(`KV_${BUCKETS.receivers}`, `$KV.${BUCKETS.receivers}.${SUBJECTS.memberKey(member)}`, { lastPerSubject: true });
-  return entry !== undefined && isLive(entry) ? BoardId.parse(JSON.parse(new TextDecoder().decode(entry.data)).receiver) : undefined;
 }
 
 async function nextUnread(client, member, { session, timeout, except = [] } = {}, clock) {

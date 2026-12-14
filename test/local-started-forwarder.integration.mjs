@@ -114,8 +114,8 @@ describe('a post whose forwarder stops making progress after its request is writ
       assert.equal((await postOn(board, 'starts the first')).value.queued, undefined);
       const first = await theOneForwarder(signal, board);
       await board.pauseForwarders();
-      const { status, value } = await postOn(board, 'made while the first is stopped and its lease still live');
-      assert.deepEqual([status, typeof value.thread, value.queued], [0, 'string', undefined]);
+      const answer = await postOn(board, 'made while the first is stopped and its lease still live');
+      assert.deepEqual([answer.status, typeof answer.value?.thread, answer.value?.queued], [0, 'string', undefined], JSON.stringify(answer));
       const [successor] = await leasedPids(board);
       assert.notEqual(successor, first, 'a successor holds the lease');
       assert.ok(isRunning(first), 'the first is stopped, not ended');
@@ -140,8 +140,8 @@ describe('a post whose request is written as its forwarder ends idle', () => {
       const outbox = boardFolder(board.folder).outbox(MemberId.parse(MEMBERS.builder));
       await eventually(signal, async () => (await readOutbox(outbox).catch(() => ({ names: [] }))).names, (names) => names.length > 0, "the post's request is written");
       await entry.letGo();
-      const { status, value } = await posting;
-      assert.deepEqual([status, typeof value.thread, value.queued], [0, 'string', undefined]);
+      const answer = await posting;
+      assert.deepEqual([answer.status, typeof answer.value?.thread, answer.value?.queued], [0, 'string', undefined], JSON.stringify(answer));
     } finally {
       await board.close();
     }

@@ -2,30 +2,28 @@
 export const RENEWALS_PER_LEASE = 3;
 
 /**
- * Arms a receiver as its member's, then writes what the receiver is to the member's record
+ * Arms a receiver as its member's by writing what the receiver is to the member's record
  * (`member-events.mjs`): its arming, its renewals, its end, and its harness process's end. Every
  * event names the receiver as the waiter and its session, and carries the receiver's clock as `at`.
  *
- * It arms first, with `armReceiver`, then records the arming (`waiter-armed`) at once, with a lease of
- * `presence` and the harness process the receiver serves, read before arming: the board lets in only
- * the arming of the receiver it holds armed, so the record never names a receiver before the board
- * does. The answer then writes:
+ * It arms with one write (`waiter-armed`), in place of the receiver it reads armed just before
+ * (`armedReceiver`), which makes the receiver the member's armed receiver, the record's waiter, with
+ * a lease of `presence` and the harness process the receiver serves, read before arming, so no
+ * reader sees the receiver armed and not yet present. The read sees every arming that landed
+ * before it, so an arming is left out only where another receiver armed between that read and the
+ * write, or where the write is made again after a newer arming, as by a store retrying it or by
+ * this process resumed after a pause; this receiver is then not armed. The answer then writes:
  *
  * - `renewLease()` moves the waiter lease to `presence` from now (`renewed`).
  * - `end()` records, where the receiver's session has ended by then (`sessionEnded`), whatever ended
  *   the receiver, the end of the harness process the arming recorded (`harness-ended`); then it ends
  *   the receiver's waiter (`waiter-ended`), so its waiter is not attached for the rest of the lease.
- *   The harness end comes first: one that names no harness process applies only while this
- *   receiver is the record's waiter, which the waiter's end then stops it being.
  *
  * Which record each write changes is the record's rules' to decide, not this writer's: a renewal and
- * a waiter's end apply only while this receiver is the one the board holds armed and the record's
- * waiter, and a harness end only where the record names the harness process it names or, naming
- * none, where it names none either and this receiver is still its waiter. The board reads its armed
- * receiver when it makes the change, so a receiver retired by a newer arming made before then
- * renews and ends nothing, however it ends, whether or not the newer one has recorded its arming
- * yet. An arming made between that read and the change's commit is not seen by it: the receiver's
- * end then still applies, and the member reads deaf until the newer arming is recorded.
+ * a waiter's end apply only while the record holds this receiver as its waiter, and a harness end
+ * only where the record names the harness process it names or, naming none, where it names none
+ * either and this receiver is its waiter. The waiter is read from the record the change commits on,
+ * so a receiver a newer arming retired renews and ends nothing, however it ends.
  *
  * Every write refuses as `recordBaseline` does.
  *
@@ -44,7 +42,7 @@ export const RENEWALS_PER_LEASE = 3;
  */
 export async function armedWaiter({ port, member, session, receiver, presence, effects }) {
   const harness = await effects.harnessProcess();
-  await port.armReceiver(member, receiver);
+  const replaces = await port.armedReceiver(member);
   const recorded = (kind, fields = {}, at = effects.now()) => port.recordBaseline(member, { kind, session, waiter: receiver, at, ...fields });
   const leased = async (kind, fields = {}) => {
     const at = effects.now();
@@ -52,7 +50,7 @@ export async function armedWaiter({ port, member, session, receiver, presence, e
     return at + presence / RENEWALS_PER_LEASE;
   };
   return {
-    leaseRenewalDue: await leased('waiter-armed', { harness }),
+    leaseRenewalDue: await leased('waiter-armed', { harness, replaces }),
     renewLease: () => leased('renewed'),
     end: async () => {
       if (effects.sessionEnded()) await recorded('harness-ended', { harness });

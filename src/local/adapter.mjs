@@ -5,7 +5,6 @@ import { BoardId, requireBoardId } from '../ids.mjs';
 import { handedMessage } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
-import { parseArmedReceiver, serialiseArmedReceiver } from './armed-receiver.mjs';
 import { boardFolder } from './board-folder.mjs';
 import { textIfPresent, unlessUnreadable } from './files.mjs';
 import { clearStaleInOwnFolders, ownFoldersOf, removeInOwnFolder, writeInOwnFolder } from './board-folders.mjs';
@@ -44,7 +43,7 @@ const NO_RETRY_MS = 0;
  *
  * Every operation that makes, writes or removes anything in a member's folders, or opens its wake
  * record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`,
- * `armReceiver`, `startRun`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount` and `lastWake`, first asks the board's rule for them (`ownFoldersOf`)
+ * `startRun`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount` and `lastWake`, first asks the board's rule for them (`ownFoldersOf`)
  * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
  * does not allow.
  *
@@ -84,7 +83,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
   const folder = boardFolder(root);
   const starter = forwarderStarter(root, { timing, running, env });
   const timingAndStarter = { timing, starter };
-  const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives, armedReceiver: (member) => armedReceiver(folder, member) });
+  const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives });
   return asPort(afterOpening(starter, {
     post: (message) => post(folder, message, timingAndStarter),
     take: (member, { timeout } = {}) => take(folder, member, timeout, timing),
@@ -109,8 +108,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
       await changeWakeRecord(folder, member, (record, read) => withHandOverReleased(record, { session, ids }, read), timing);
     },
     show: (reader, id) => show(folder, reader, id),
-    armReceiver: (member, receiver) => armReceiver(folder, member, receiver, timing.clock.now),
-    armedReceiver: (member) => armedReceiver(folder, member),
+    armedReceiver: members.armedReceiver,
     unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session), timing),
     lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member), { clock: timing.clock })).record),
     records: (reader, { after } = {}) => readRecords(folder, reader, after),
@@ -347,29 +345,6 @@ function taken(own, post, timing) {
     await writeRequest(own, requestFileName(asked), acknowledgeRequest(), timing);
   };
   return { message: handedMessage(post), ack };
-}
-
-/**
- * Arms a receiver by replacing the member's armed-receiver file whole, so the file system's renames
- * order receivers armed at once and every reader after sees the one renamed last.
- */
-async function armReceiver(folder, member, receiver, now) {
-  const own = await ownFoldersOf(folder, member);
-  await writeInOwnFolder(own, own.receiver, serialiseArmedReceiver(requireBoardId(receiver)), now);
-}
-
-/**
- * The member's armed receiver, taken only from a state folder that is the member's.
- *
- * @throws {BoardRefusal} `not-granted` where the folder holding it is not the member's, as
- *   `membersFolderRefusal` judges it; `bad-record` for a file the board did not write
- */
-async function armedReceiver(folder, member) {
-  const text = await unlessUnreadable(() => textIfPresent(folder.receiver(member)), undefined);
-  if (text === undefined) return undefined;
-  const refusal = await stateFolderRefusal(folder, member);
-  if (refusal !== undefined) throw refusal;
-  return parseArmedReceiver(text);
 }
 
 async function posts(folder, reader, from, timing) {

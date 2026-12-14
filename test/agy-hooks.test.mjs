@@ -6,7 +6,12 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { framed } from '../src/receiver/frame.mjs';
+import { memberRecordOperations } from '../src/member-records.mjs';
+import { armedWaiter } from '../src/receiver/waiter-record.mjs';
+import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { msOfTime } from '../src/time-forms.mjs';
+import { virtualClock } from './clock.mjs';
 
 const critic = MemberId.parse('run/critic');
 const PLUGIN_ROOT = '/plugins/agent-board';
@@ -22,16 +27,24 @@ const messageSaying = (text) => {
 /**
  * What the hooks reach: a board whose answers and reads are the ones given, and a file system holding
  * `files`, a transcript of one typed prompt by default, which a hook's writes change in place unless
- * `unwritable` refuses them.
+ * `unwritable` refuses them. Every operation a hook calls on the board is recorded in `calls`, one the
+ * double gives no answer for included, so a case sees every read a hook makes. The board is not
+ * thenable, as a port is not, so awaiting it gives the board itself.
  */
 function reaching({ present = false, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false } = {}) {
   const calls = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
-  const port = {
-    present: async (member) => { calls.push(['present', member.toString()]); fail(); return present; },
-    armedReceiver: async (member) => { calls.push(['armedReceiver', member.toString()]); fail(); return armed === undefined ? undefined : BoardId.parse(armed); },
-    markRead: async (id, reader) => { calls.push(['markRead', id.toString(), reader.toString()]); fail(); return { recorded: true }; },
+  const answers = {
+    present: () => (armed === undefined ? { present } : { present, receiver: BoardId.parse(armed) }),
+    markRead: () => ({ recorded: true }),
   };
+  const operation = (name) => async (...args) => {
+    calls.push([name, ...args.map(String)]);
+    fail();
+    return answers[name]?.();
+  };
+  const isAnOperation = (name) => typeof name === 'string' && name !== 'then';
+  const port = new Proxy({}, { get: (_, name) => (isAnOperation(name) ? operation(name) : undefined) });
   const io = {
     port: async () => { calls.push(['open']); return port; },
     readFile: async (file) => {
@@ -75,7 +88,7 @@ test('with a board that refuses, each hook answers its event\'s valid shape and 
     const { stdout, stderr } = await run(name, event, reaches);
     assert.equal(stdout, '{}', name);
     assert.match(stderr, /there is no board here/, name);
-    assert.ok(reaches.calls.some(([call]) => call === 'present' || call === 'markRead'), `${name} reached the board`);
+    assert.ok(reaches.calls.some(([call]) => call !== 'open'), `${name} reached the board`);
   }
 });
 
@@ -176,4 +189,66 @@ test('PreToolUse never opens a board', async () => {
   const reaches = reaching();
   await run('pre-tool-use', EVENTS['pre-tool-use'], reaches);
   assert.deepEqual(reaches.calls, []);
+});
+
+/**
+ * A board whose member records are kept as every board keeps them (`memberRecordOperations`), in
+ * memory, where a receiver's first write of its member's record can be held once it has landed.
+ */
+function boardWithAHeldArming() {
+  const records = new Map();
+  const store = {
+    read: async (member) => records.get(member.toString()),
+    readOwn: async (member) => records.get(member.toString()),
+    change: async (member, changeOf) => {
+      const changed = await changeOf(records.get(member.toString()));
+      if (changed !== undefined) records.set(member.toString(), changed);
+      return changed;
+    },
+  };
+  const clock = virtualClock(msOfTime('2026-12-01T10:00:00.000Z'));
+  const ops = memberRecordOperations(store, { clock, harnessLives: async () => 'alive' });
+  let held;
+  const port = {
+    ...ops,
+    recordBaseline: async (member, event) => {
+      const written = await ops.recordBaseline(member, event);
+      const holding = held;
+      held = undefined;
+      if (holding !== undefined) {
+        holding.reached();
+        await holding.released;
+      }
+      return written;
+    },
+  };
+  const holdOnceTheNextWriteLands = () => {
+    let release;
+    const reached = new Promise((resolve) => { held = { reached: resolve, released: new Promise((released) => { release = released; }) }; });
+    return { reached, release: () => release() };
+  };
+  return { port, clock, holdOnceTheNextWriteLands };
+}
+
+test("an agy Stop made once a receiver's first write of its arming has landed, before the arming returns, does not send the session back again", async () => {
+  const board = boardWithAHeldArming();
+  const files = { '/transcript': typed(1) };
+  const hooksReach = { ...reaching({ files }).io, port: async () => board.port };
+  const stop = async () => (await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: hooksReach })).stdout;
+  assert.equal(JSON.parse(await stop()).decision, 'continue', 'no receiver yet, so the agent is sent back');
+  const held = board.holdOnceTheNextWriteLands();
+  const effects = { now: board.clock.now, sessionEnded: () => false, harnessProcess: async () => Object.freeze({ host: 'the-host', pid: 4242, startedAt: 'then' }) };
+  const arming = armedWaiter({ port: board.port, member: critic, session: SessionId.parse(CONVERSATION), receiver: BoardId.fresh(systemClock), presence: 30_000, effects });
+  await held.reached;
+  const meanwhile = await stop();
+  held.release();
+  await arming;
+  assert.equal(meanwhile, '{}', 'the receiver is armed, so it is present');
+  assert.equal(await stop(), '{}', 'the receiver it started is present');
+});
+
+test("a Stop reads the member's presence and its armed receiver in one read of the board, so they are of one state of its record", async () => {
+  const reaches = reaching({ files: { '/transcript': typed(1) } });
+  await decisionOf(reaches);
+  assert.deepEqual(reaches.calls, [['open'], ['present', critic.toString()]]);
 });

@@ -49,10 +49,10 @@ test('a receiver that starts a new run of its session is handed again what its e
   assert.deepEqual((await receiveWith(board, { harness: HARNESS_ROWS.claude, timeout: 1000 })).handedOver, []);
 });
 
-test('a receiver starting a new run arms itself before it starts the run, and starts it before it waits for anything', async () => {
+test('a receiver starting a new run arms itself, recording its arming, before it starts the run, and starts it before it waits for anything', async () => {
   const board = boardHolding([messageSaying('hi')]);
   await receiveWith(board, { harness: HARNESS_ROWS.claude, newRun: true });
-  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'recordBaseline', 'startRun', 'lastWake', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts', 'recordBaseline']);
+  assert.deepEqual(board.calls.map(([name]) => name), ['recordBaseline', 'startRun', 'lastWake', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts', 'recordBaseline']);
 });
 
 test('a receiver asks whether a message is read as its member, its recipient', async () => {
@@ -96,19 +96,19 @@ test("a fault in the receiver's own code while it asks after a committed wake's 
   await assert.rejects(receiveWith(board, { harness: HARNESS_ROWS.claude }), TypeError);
 });
 
-test('a receiver arms itself, and records its arming, before it waits for anything, writes nothing while it gathers a wake, and commits the wake before it makes it', async () => {
+test('a receiver arms itself by recording its arming before it waits for anything, writes nothing while it gathers a wake, and commits the wake before it makes it', async () => {
   const board = boardHolding([messageSaying('hi')]);
   await receiveWith(board, { harness: HARNESS_ROWS.pi });
-  assert.deepEqual(board.calls.map(([name]) => name), ['arm', 'recordBaseline', 'lastWake', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts', 'recordBaseline']);
+  assert.deepEqual(board.calls.map(([name]) => name), ['recordBaseline', 'lastWake', 'nextUnread', 'nextUnread', 'unreadCount', 'commitWake', 'facts', 'recordBaseline']);
 });
 
-test("a receiver records its arming at once after it arms: itself as the member's waiter, the harness process it serves, and a lease of the board's presence lease", async () => {
+test("a receiver's first write is its arming: itself as the member's armed receiver and waiter, the harness process it serves, and a lease of the board's presence lease", async () => {
   const receiver = BoardId.fresh(systemClock);
   const recorded = [];
   const board = boardHolding([], { duringWait: () => { recorded.push(board.record()); } });
   const armedAt = board.now();
   await receiveWith(board, { harness: HARNESS_ROWS.codex, receiver, timeout: 1000, effects: { run: async () => ({ status: 0 }) } });
-  assert.deepEqual(board.calls.slice(0, 2), [['arm', critic.toString()], ['recordBaseline', 'waiter-armed', 0, PRESENCE_MS]]);
+  assert.deepEqual(board.calls[0], ['recordBaseline', 'waiter-armed', 0, PRESENCE_MS]);
   assert.deepEqual(recorded[0], { session: session.toString(), waiter: receiver.toString(), until: timeText(armedAt + PRESENCE_MS), waiterSince: timeText(armedAt), harness: HARNESS, turn: 'out', baselineChangedAt: timeText(armedAt) });
 });
 
@@ -221,7 +221,7 @@ test('a receiver that a newer one displaces while it gathers a wake commits noth
 });
 
 test('a receiver whose arming the board no longer holds ends as not armed, not as displaced by a newer one', async () => {
-  const board = boardHolding([messageSaying('for no one')], { duringWait: ({ arm }) => arm(undefined) });
+  const board = boardHolding([messageSaying('for no one')], { duringWait: ({ removeRecord }) => removeRecord() });
   assert.deepEqual(await receiveWith(board, { harness: HARNESS_ROWS.claude }), { handedOver: [], failed: [], ended: 'not-armed' });
 });
 

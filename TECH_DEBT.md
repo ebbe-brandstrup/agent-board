@@ -22,12 +22,13 @@ streams of that member's own, so a sequence counts only what the member may read
 
 ## On NATS, an idle board still asks the server a few times a second
 
-A waiting receiver looks for its member's unread messages and checks that it is still the armed receiver once a
-slice, twice a second; each look and each check makes, reads and removes a consumer of the member's own, so a view's name is held
-no longer than the look. A forwarder asks once a pass, for each member the grants define, whether its slots hold a request.
-The cost follows the number of waiting receivers and members, never the board's history. Revisit when an
-installation has enough members that this load shows on its server: a receiver would then wait on a subscription
-the server wakes, and a forwarder on one consumer of every slot.
+A waiting receiver looks for its member's unread messages and checks that it is still the armed receiver once a slice,
+twice a second; each look makes, reads and removes a consumer of the member's own, so a view's name is held no longer
+than the look, and each check reads the member's record the same way, through a consumer the stream's leader answers, so
+it sees the receiver's own arming. A forwarder asks once a pass, for each member the grants define, whether its slots
+hold a request. The cost follows the number of waiting receivers and members, never the board's history. Revisit when an
+installation has enough members that this load shows on its server: a receiver would then wait on a subscription the
+server wakes, and a forwarder on one consumer of every slot.
 
 ## Where members are distinct operating-system users, one member can claim a post id another queued
 
@@ -245,9 +246,9 @@ server that kept reporting pending entries without delivering them would hold a 
 been seen. Revisit if a look is seen to overrun with a live connection; bounding it needs a rule for what counts as
 progress, and touches the receiver's unread path.
 
-A listing, as `board posts`, a recorder's read of the records and the reads of a member's armed receiver and wake
-record make it, likewise waits without limit for a free view name while every one of the member's is held. A name is
-held no longer than the operation that made it, or until the server lapses one whose maker went away, so the wait
+A listing, as `board posts`, a recorder's read of the records and the reads of a member's wake record make it,
+likewise waits without limit for a free view name while every one of the member's is held. A name is held no longer
+than the operation that made it, or until the server lapses one whose maker went away, so the wait
 ends unless the member keeps every view busy at once. Revisit if a listing is seen to wait with its member's other
 operations finished.
 
@@ -296,24 +297,16 @@ of that conversation hands it again. The message stays unread and reaches the me
 time between a commit and an exit, milliseconds. Revisit if agy gives a hook a sign that a conversation is taken up in
 a new process: the row would then start a new run there, as the Claude Code row does on `SessionStart`.
 
-## A receiver that ends just as a newer one is armed can withdraw the newer one's presence
-
-A receiver that ends checks that it is still its member's armed receiver, then withdraws the member's presence. A newer
-receiver armed between the two loses its presence until its own next heartbeat, a third of the presence lease. In an
-agy session the plugin may then send the agent back to start one more receiver, which retires the newer one and
-settles. Revisit if presence gates something costlier: the withdrawal would become a heartbeat the board applies only
-while the receiver that writes it is the armed one, on both boards.
-
 ## A member's record orders its events by its writers' clocks
 
-A member's record applies each event other than an arming in the order of the time its writer stamped on it, and
-leaves out one older than the last event that changed its layer. An arming is applied by who made it, the receiver
-the board holds armed, so no clock decides it. The writers are one member's receiver and its harness's hooks, on one
-host. Where that host's clock steps back, the events stamped within the step are left out until the clock passes the
-last change again: for no longer than the step, a member can read deaf while its receiver listens, or working after
-its turn ended. Writers on hosts whose clocks disagree would be reordered the same way, by the size of the
-disagreement. Revisit when a member's record is written from more than one host, or when a clock step is seen to leave
-a member's state wrong for longer than its next event.
+A member's record applies each event other than an arming in the order of the time its writer stamped on it, and leaves
+out one older than the last event that changed its layer. An arming is applied whatever its time, in place of the
+receiver it found armed, so of armings made at once the first to land is armed and no clock decides it. The writers are
+one member's receiver and its harness's hooks, on one host. Where that host's clock steps back, the events stamped
+within the step are left out until the clock passes the last change again: for no longer than the step, a member can
+read deaf while its receiver listens, or working after its turn ended. Writers on hosts whose clocks disagree would be
+reordered the same way, by the size of the disagreement. Revisit when a member's record is written from more than one
+host, or when a clock step is seen to leave a member's state wrong for longer than its next event.
 
 A host that cannot read a process's start time records no harness process for a receiver, and ends it by an
 end that names none. A late end of the old process that arrives after the same session was resumed on such a host

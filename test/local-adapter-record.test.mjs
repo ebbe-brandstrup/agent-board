@@ -117,5 +117,5 @@ test("a board whose first ask for a forwarder fails, as where its forwarders can
   } finally {
     await chmod(folder.forwarders, 0o755);
   }
-  assert.equal(await board.present(critic), false);
+  assert.deepEqual(await board.present(critic), { present: false });
 });

@@ -71,12 +71,16 @@ async function markFramedMessagesRead({ input, member, io }) {
  * Sends the agent back to start a receiver as `stopDecision` says, remembering in the conversation's
  * own folder, which agy gives its hooks for their state, what stood when it did. The record is
  * written before the answer, so a send-back it could not record is never made.
+ *
+ * The armed receiver and presence are read from one state of the member's record (`present`), so a
+ * receiver's arming is never read as armed and not yet present, which would send the agent back a
+ * second time.
  */
 async function sendBackToStartReceiver({ event, member, pluginRoot, io }) {
   const record = sendBackRecordOf(event);
   const port = await io.port();
-  const present = await port.present(member);
-  const now = { armed: (await port.armedReceiver(member))?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
+  const { present, receiver } = await port.present(member);
+  const now = { armed: receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
   if (stopDecision({ present, now, last: await lastSendBack(io, record) }) === 'nothing') return HOOKS.stop.nothing;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
   await io.writeFile(record, JSON.stringify(now));

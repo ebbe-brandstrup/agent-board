@@ -34,7 +34,6 @@ describe("the local board's writes of a member's record and the member's outbox"
 
     const port = board.port();
     const receiver = BoardId.parse('01JF0000000000000000000000');
-    await port.armReceiver(critic, receiver);
     await port.recordBaseline(critic, { kind: 'waiter-armed', session, at: AT_MS, waiter: receiver, until: FAR_AHEAD_MS });
     await port.recordLayer(critic, { kind: 'turn-started', session, at: AT_MS + 1, turnLease: TURN_LEASE_MS });
     await port.recordLayer(critic, { kind: 'turn-ended', session, at: AT_MS + 2 });
@@ -47,7 +46,6 @@ describe("the local board's writes of a member's record and the member's outbox"
   test("an event the record leaves out leaves the record at the version it was, unwritten", async ({ signal }) => {
     const port = board.port();
     const receiver = BoardId.parse('01JF0000000000000000000000');
-    await port.armReceiver(critic, receiver);
     await port.recordBaseline(critic, { kind: 'waiter-armed', session, at: AT_MS, waiter: receiver, until: FAR_AHEAD_MS });
     await port.recordLayer(critic, { kind: 'turn-started', session, at: AT_MS + 2, turnLease: TURN_LEASE_MS });
     const place = boardFiles(board.folder, signal).folder.memberRecord(critic);

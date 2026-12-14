@@ -39,16 +39,17 @@ export const readCommand = (member, harness) => commandLine([process.execPath, R
  *   background command beside the receiver, with `subagent` it runs each hook for a subagent's conversation too, with `declines` it does not run the command a Stop
  *   answer names, with `receiverFails` its receiver finds no board configuration, with `noCap` agy sends the agent back as
  *   often as the plugin asks in a turn, and with `wakeJoinsTurn` a wake that comes after the agent was sent back joins that turn. Its `type()` gives it a prompt typed by hand.
- * - `claude(member, { ended?, stoppedBeforeStart?, rewrite?, id?, source?, receiveArgs?, movableClock?, pausedInRecordWrite? })` and `pi(member)`
- *   start a stand-in session of that harness, its hooks running `board-receive` with `receiveArgs` after the usual
- *   ones, and, with `movableClock`, each receiver on a clock that the session's `moveClockTo(time)` moves once, to run
- *   on from `time` (`clock-ahead.mjs`), and, with `pausedInRecordWrite`, each receiver stopped with SIGSTOP once its
- *   first write of the member's record lands (`pause-in-record-write.mjs`), whose `events()` resolves to what it did so far, one object per event,
- *   whose `processes()` resolves to each process its hooks started that `close` will stop, `{ pid, startedAt }`, and whose
- *   `event(name, nth?)` waits for its `nth` event of that name, the first by default. A claude
- *   session is a new one unless `id` names the session it takes up, and starts with `source`
- *   (`startup` by default). Its `type()` gives it a prompt typed by hand, holding no message, and its
- *   `compact()` compacts its conversation in the same process.
+ * - `claude(member, { ended?, stoppedBeforeStart?, rewrite?, id?, source?, receiveArgs?, movableClock?, pausedInRecordWrite? })`
+ *   and `pi(member)` start a stand-in session of that harness, its hooks running `board-receive` with `receiveArgs`
+ *   after the usual ones, and, with `movableClock`, each receiver on a clock that the session's `moveClockTo(time)`
+ *   moves once, to run on from `time` (`clock-ahead.mjs`), and, with `pausedInRecordWrite`, each receiver stopped
+ *   with SIGSTOP once its first write of the member's record lands (`pause-in-record-write.mjs`). A claude session is
+ *   a new one unless `id` names the session it takes up, and starts with `source` (`startup` by default). Its
+ *   `type()` gives it a prompt typed by hand, holding no message, and its `compact()` compacts its conversation in the
+ *   same process.
+ * - Every session's `events()` resolves to what it did so far, one object per event, and its `told()` to that as an
+ *   assertion's message; its `processes()` resolves to each process its hooks started that `close` will stop,
+ *   `{ pid, startedAt }`, and its `event(name, nth?)` waits for its `nth` event of that name, the first by default.
  * - `receiver(member, harness, extra?, env?, input?)` runs `board-receive` as a process the case
  *   started, with `input` on its standard input, resolving `ended` to its `{ status, value, stderr }`;
  *   its `kill(signal)` signals it, and its `parent()` resolves to the process id of the process that
@@ -72,6 +73,20 @@ function outputOf(stdout) {
     return { text: stdout };
   }
 }
+
+/**
+ * What a session did, as an assertion's message: each event with its status, the start of its
+ * output and, for a receiver that printed its outcome, why it ended. A stand-in that records a
+ * receiver's output as it was printed, as the agy stand-in does, has the reason read from that output.
+ */
+function toldOf(events) {
+  const start = (text) => (typeof text === 'string' ? text.slice(0, TOLD_OUTPUT_CHARS) : undefined);
+  const endedOf = ({ value, stdout }) => (value ?? (typeof stdout === 'string' ? outputOf(stdout).value : undefined))?.ended;
+  return JSON.stringify(events.map((told) => ({ event: told.event, status: told.status, stdout: start(told.stdout), stderr: start(told.stderr), ended: endedOf(told) })));
+}
+
+/** How much of each event's output a session's account in an assertion's message keeps. */
+const TOLD_OUTPUT_CHARS = 160;
 
 export async function sessionsOn(board, signal) {
   const scratch = await mkdtemp(path.join(tmpdir(), 'board-sessions-'));
@@ -99,6 +114,7 @@ export async function sessionsOn(board, signal) {
     const session = {
       events: () => linesIn(events),
       processes: () => linesIn(processesFileOf(events)),
+      told: async () => toldOf(await linesIn(events)),
       event: (name, nth = 0) => eventually(signal, session.events, (list) => named(list, name).length > nth, `the session's ${name} event number ${nth + 1}`).then((list) => named(list, name)[nth]),
       end: () => endedBy('SIGTERM'),
       crash: () => endedBy('SIGKILL'),

@@ -63,7 +63,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.ok(first.thread !== undefined, JSON.stringify(first));
     assert.equal(await builders.mayPost(builder), true);
     await critics.heartbeat(critic, 60_000);
-    assert.equal(await builders.present(critic), true);
+    assert.equal((await builders.present(critic)).present, true);
 
     const taken = await critics.take(critic);
     assert.equal(taken.message.id.toString(), first.id);
@@ -74,9 +74,9 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.equal((await listenerOf(critic)).config.ack_wait, CHANGED_REDELIVERY_MS * 1_000_000);
 
     const receiver = BoardId.fresh(systemClock);
-    await critics.armReceiver(critic, receiver);
-    assert.equal((await critics.armedReceiver(critic))?.toString(), receiver.toString());
     const session = SessionId.parse('composition');
+    await critics.recordBaseline(critic, { kind: 'waiter-armed', session, at: AT_MS, waiter: receiver, until: AT_MS + 60_000 });
+    assert.equal((await critics.armedReceiver(critic))?.toString(), receiver.toString());
     await critics.startRun(critic, session);
     assert.equal(await critics.unreadCount(critic, session), 2);
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
@@ -84,7 +84,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.equal(await critics.lastWake(critic), AT_MS);
     await critics.releaseHandOver(critic, { session, ids: [first.id] });
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
-    await critics.recordBaseline(critic, { kind: 'waiter-armed', session, at: RECORD_AT_MS, waiter: receiver, until: RECORD_AT_MS + RECORD_LEASE_MS });
+    await critics.recordBaseline(critic, { kind: 'waiter-armed', session, at: RECORD_AT_MS, waiter: receiver, replaces: receiver, until: RECORD_AT_MS + RECORD_LEASE_MS });
     await critics.recordLayer(critic, { kind: 'turn-started', session, at: RECORD_AT_MS, turnLease: RECORD_LEASE_MS });
     assert.deepEqual([(await builders.memberRecord(critic)).session, (await builders.memberRecord(critic)).turn], ['composition', 'in']);
     assert.deepEqual(await builders.memberState(critic), { state: 'working', since: timeText(RECORD_AT_MS) });

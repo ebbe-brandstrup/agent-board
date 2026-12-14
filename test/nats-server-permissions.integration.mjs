@@ -107,14 +107,14 @@ test("a member's credential writes a request only to its own named slots, so the
   for (const subject of unnamed) assert.equal(await storedOn(REQUESTS, subject), null, subject);
 });
 
-test("a member's credential writes no other member's presence or armed receiver, and reads no bucket message by sequence", async (t) => {
+test("a member's credential writes no other member's record, and reads no bucket message by sequence", async (t) => {
   const builders = await asMember(t, builder);
-  const theirs = [['KV_presence', `$KV.presence.${SUBJECTS.memberKey(critic)}`], ['KV_receivers', `$KV.receivers.${SUBJECTS.memberKey(critic)}`]];
-  for (const [, subject] of theirs) builders.publish(subject, '{}');
+  const theirs = `$KV.presence.${SUBJECTS.memberKey(critic)}`;
+  builders.publish(theirs, '{}');
   await builders.flush();
-  for (const [stream, subject] of theirs) assert.equal(await storedOn(stream, subject), null, subject);
+  assert.equal(await storedOn('KV_presence', theirs), null);
   const managed = await jetstreamManager(builders, { checkAPI: false });
-  await assert.rejects(managed.streams.getMessage('KV_receivers', { seq: 1 }));
+  await assert.rejects(managed.streams.getMessage('KV_presence', { seq: 1 }));
 });
 
 test("a member's credential writes and removes nothing under another member's unread entries or wake record", async (t) => {

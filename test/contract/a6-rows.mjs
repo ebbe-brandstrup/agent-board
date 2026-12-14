@@ -51,8 +51,8 @@ export function a6Rows(newBoard) {
       const posted = await post('your turn');
       const ended = await session.event('receiver-ended');
       const framed = frameOf(posted, 'your turn');
-      assert.deepEqual([ended.status, ended.stdout, ended.stderr], [0, framed, '']);
-      assert.ok((await session.event('injected', 1)).content.includes(framed.replaceAll('\n', '\r\n')));
+      assert.deepEqual([ended.status, ended.stdout, ended.stderr], [0, framed, ''], `${JSON.stringify(ended)} where ${await session.told()}`);
+      assert.ok((await session.event('injected', 1)).content.includes(framed.replaceAll('\n', '\r\n')), await session.told());
       await readOf(posted.id);
     });
 

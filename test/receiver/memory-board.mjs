@@ -7,6 +7,7 @@ import { receive } from '../../src/receiver/receiver.mjs';
 import { SessionId } from '../../src/session-id.mjs';
 import { EMPTY_WAKE_RECORD, handedTo, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../../src/wake-record.mjs';
 import { applyBaseline } from '../../src/member-events.mjs';
+import { armedReceiverOf } from '../../src/member-record.mjs';
 import { systemClock } from '../../src/system-clock.mjs';
 import { msOfTime } from '../../src/time-forms.mjs';
 
@@ -36,9 +37,8 @@ export const frameFor = (message, maxBytes) => framed(message, { reader: critic,
 /**
  * A board in memory holding messages to the critic, none of them read, the critic's wake record
  * (`wake-record.mjs`), committed whole as every board commits it, and the critic's record
- * (`member-record.mjs`), changed by `applyBaseline` with the receiver the board holds armed, as every
- * board changes it, on a clock that a wait with nothing unread, and a receiver's sleep, move on by
- * their length. Such a wait also lets the event loop turn, so a receiver that never ends is failed by
+ * (`member-record.mjs`), changed by `applyBaseline` as every board changes it, on a clock that a
+ * wait with nothing unread, and a receiver's sleep, move on by their length. Such a wait also lets the event loop turn, so a receiver that never ends is failed by
  * the test runner's timeout rather than holding the loop. The clock reads a real time, as the
  * record's events need, and every time a case gives or reads here (`arrivesAt`, `wokenAt`, `wakes`,
  * and the times in `calls`) counts from the board's start, so a case reads as if from zero.
@@ -46,7 +46,8 @@ export const frameFor = (message, maxBytes) => framed(message, { reader: critic,
  * `messages` is the board's own list, so a case may add to it as a sender would; a message with an
  * `arrivesAt` is on the board from that time on, and one without from the start. `duringWait` runs
  * inside each look, as another process would act while the receiver looks, given `arm`, which arms
- * another receiver, and `recordBaseline`, which writes that receiver's events. A message in
+ * another receiver of the session by recording its arming, `removeRecord`, which leaves the member
+ * with no record, and `recordBaseline`, which writes another receiver's events. A message in
  * `committedFirstElsewhere` is handed to the receiver's session by another receiver of it, which
  * commits its wake, the member's last, just before this one's first commit; an empty list is such a
  * wake handing nothing over. A message in `readWhileCommitting` has its
@@ -64,7 +65,6 @@ export function boardHolding(messages, { duringWait = () => {}, committedFirstEl
   const wakes = [];
   let record = wokenAt === undefined ? EMPTY_WAKE_RECORD : withWake(EMPTY_WAKE_RECORD, { session: SessionId.parse('earlier'), ids: [], at: BOARD_START_MS + wokenAt }, read);
   let memberRecord;
-  let armed;
   let time = BOARD_START_MS;
   let elsewhereCommitted = false;
   const failIfCommitted = () => {
@@ -73,10 +73,17 @@ export function boardHolding(messages, { duringWait = () => {}, committedFirstEl
   const isHanded = (to, id) => handedTo(record, to).has(id.toString());
   const arrived = () => messages.filter(({ arrivesAt = 0 }) => BOARD_START_MS + arrivesAt <= time);
   const waiting = (to) => arrived().filter(({ id }) => !isHanded(to, id) && !read.has(id.toString()));
+  /** Another receiver of the session armed, with the cases' harness, in place of the record's waiter. */
+  const armedAnother = (receiver) => {
+    memberRecord = applyBaseline(memberRecord, { kind: 'waiter-armed', session, waiter: receiver, replaces: armedReceiverOf(memberRecord), at: time, until: time + PRESENCE_MS, harness: HARNESS });
+  };
+  const recordRemoved = () => {
+    memberRecord = undefined;
+  };
   const recordBaseline = async (member, event) => {
     calls.push(['recordBaseline', event.kind, event.at - BOARD_START_MS, ...(event.until === undefined ? [] : [event.until - event.at])]);
     if (event.kind === 'waiter-ended' && withdrawalFails !== undefined) throw withdrawalFails;
-    memberRecord = applyBaseline(memberRecord, { ...event, armedReceiver: armed });
+    memberRecord = applyBaseline(memberRecord, event);
     return memberRecord;
   };
   const port = asPort({
@@ -98,14 +105,10 @@ export function boardHolding(messages, { duringWait = () => {}, committedFirstEl
     records: unused,
     mayPost: unused,
     heartbeat: unused,
-    armReceiver: async (member, receiver) => {
-      calls.push(['arm', member.toString()]);
-      armed = receiver;
-    },
-    armedReceiver: async () => armed,
+    armedReceiver: async () => armedReceiverOf(memberRecord),
     nextUnread: async (member, { session: to, timeout, except = [] }) => {
       calls.push(['nextUnread', member.toString()]);
-      await duringWait({ arm: (receiver) => { armed = receiver; }, recordBaseline, calls });
+      await duringWait({ arm: armedAnother, removeRecord: recordRemoved, recordBaseline, calls });
       const next = waiting(to).find(({ id }) => !except.map(String).includes(id.toString()));
       if (next === undefined) {
         time += timeout;

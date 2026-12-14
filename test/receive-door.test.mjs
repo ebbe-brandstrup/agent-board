@@ -32,9 +32,8 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
   const port = {
     markRead: async () => { throw new Error('disk on fire'); },
     facts: async () => ({ delivered: timeText(time) }),
-    armReceiver: async (member, receiver) => { armed.push(receiver); },
     armedReceiver: async () => armed.at(-1),
-    recordBaseline: async () => undefined,
+    recordBaseline: async (member, { kind, waiter }) => { if (kind === 'waiter-armed') armed.push(waiter); },
     startRun: async (member, session) => {
       for (const key of [...recorded]) if (key.startsWith(`${session}/`)) recorded.delete(key);
     },

@@ -105,7 +105,7 @@ folders are made only by its own user, and every command that writes in a member
 an operating-system user runs it that the grants do not name for that member, before it touches anything of the
 member's. `board facts`, `show` and `present`, and `board-recorder`, only read, and are not refused so: the views and
 each member's heartbeat are files every user who can reach the board folder may read, whatever the file-creation mask,
-and the record and each member's armed receiver are under the usual mask, so on the local board the grants decide what a
+and the record is under the usual mask, so on the local board the grants decide what a
 member's commands show it, not what a user of the machine can read. On a NATS board the server decides, by the
 credential: a command reaches the board only as the member whose credential its keeper holds, and only for what that
 credential's permissions admit. A member whose entry names no user, or a user another member's entry also names, is

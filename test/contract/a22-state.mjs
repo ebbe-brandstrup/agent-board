@@ -17,11 +17,8 @@ const FAR_AHEAD_MS = 4_102_444_800_000;
 const RACES = 25;
 
 const armed = (armedSession = session, armedWaiter = waiter) => ({ kind: 'waiter-armed', session: armedSession, at: AT_MS, waiter: armedWaiter, until: FAR_AHEAD_MS });
-/** Arms `armedWaiter` as the member's receiver on the board, then records its arming, as a receiver does. */
-const armedOn = async (port, armedSession = session, armedWaiter = waiter) => {
-  await port.armReceiver(critic, armedWaiter);
-  return port.recordBaseline(critic, armed(armedSession, armedWaiter));
-};
+/** Arms `armedWaiter` as the member's receiver by recording its arming in place of the one armed, as a receiver does. */
+const armedOn = async (port, armedSession = session, armedWaiter = waiter) => port.recordBaseline(critic, { ...armed(armedSession, armedWaiter), replaces: await port.armedReceiver(critic) });
 const turnStarted = (round) => ({ kind: 'turn-started', session, at: AT_MS + round, turnLease: FAR_AHEAD_MS - AT_MS });
 const refusedNotGranted = (error) => error instanceof BoardRefusal && error.code === 'not-granted';
 
@@ -52,14 +49,23 @@ export function a22State(newBoard) {
       assert.equal((await board().run(['state', MEMBERS.critic])).value.state, 'listening');
     });
 
-    test('an arming of a receiver other than the one the board holds armed writes nothing, and leaves the armed one\'s record', async () => {
+    test("a renewal or an end of a receiver a newer arming retired writes nothing, and leaves the armed one's record", async () => {
       const port = await board().portOf(MEMBERS.critic);
-      await port.armReceiver(critic, newerWaiter);
-      assert.equal(await port.recordBaseline(critic, armed()), undefined);
-      assert.equal(await port.memberRecord(critic), undefined);
-      const newers = await armedOn(port, newerSession, newerWaiter);
-      await port.recordBaseline(critic, armed());
+      await armedOn(port);
+      const newers = await armedOn(port, session, newerWaiter);
+      await port.recordBaseline(critic, { kind: 'renewed', session, at: AT_MS + 1, waiter, until: FAR_AHEAD_MS + 1 });
+      await port.recordBaseline(critic, { kind: 'waiter-ended', session, at: AT_MS + 2, waiter });
       assert.deepEqual(await port.memberRecord(critic), newers);
+    });
+
+    test("the member's record holds its receiver, which stays the armed one once its lease ends, until a newer one arms", async () => {
+      const port = await board().portOf(MEMBERS.critic);
+      await armedOn(port);
+      await port.recordBaseline(critic, { kind: 'waiter-ended', session, at: AT_MS + 1, waiter });
+      const ended = await port.memberRecord(critic);
+      assert.deepEqual([ended.waiter, ended.until, (await port.armedReceiver(critic))?.toString()], [waiter.toString(), timeText(AT_MS + 1), waiter.toString()]);
+      await armedOn(port, newerSession, newerWaiter);
+      assert.deepEqual([(await port.memberRecord(critic)).waiter, (await port.armedReceiver(critic))?.toString()], [newerWaiter.toString(), newerWaiter.toString()]);
     });
 
     test('a receiver arming for a new session takes the record', async () => {

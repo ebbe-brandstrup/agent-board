@@ -62,17 +62,15 @@ export const WAIT_SLICE_MS = 500;
  * checks each before every look and again before committing a wake. A row that hands over by
  * exiting ends the receiver at its first wake.
  *
- * **A receiver keeps its member's record** (`armedWaiter`): it records its arming, with its waiter
- * lease of `presence` and its harness process, at once after arming, and renews that waiter lease a
+ * **A receiver keeps its member's record** (`armedWaiter`): it arms by recording its arming, with its
+ * waiter lease of `presence` and its harness process, and renews that waiter lease a
  * `RENEWALS_PER_LEASE`th of it apart while it waits. Before it returns, so before an exit hand-over's
  * process ends, whatever ended it, it records its waiter ended: the member's waiter is not attached
  * once nothing of its session is waiting for a message, rather than for the rest of the lease. Where
  * its session has ended by then, whatever it saw first, it records first that its harness process
- * ended. A receiver retired by a newer arming the board holds when the change reads its armed
- * receiver changes nothing of the record, whether or not the newer one has recorded its arming yet, as the record's rules decide
- * (`armedWaiter` says where that stops). A receiver that ends by a thrown error records its end the
- * same way where the board can still be reached, and throws its error: a write that fails too does
- * not replace it.
+ * ended. A receiver retired by a newer arming changes nothing of the record, as the record's rules
+ * decide (`armedWaiter`). A receiver that ends by a thrown error records its end the same way where
+ * the board can still be reached, and throws its error: a write that fails too does not replace it.
  *
  * @param {object} input
  * @param {import('../adapter.mjs').BoardPort} input.port
