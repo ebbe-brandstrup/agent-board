@@ -10,6 +10,13 @@ const WATCHDOG = new URL('./support/values/watchdog.mjs', import.meta.url).href;
 const RUN_BOARD = new URL('./support/places/run-board.mjs', import.meta.url).href;
 const HARNESS_PROCESS = new URL('../src/harness-process.mjs', import.meta.url).href;
 const CHILD_WATCHDOG_MS = 1_000;
+/**
+ * The watchdog of a file whose case starts a command before it is held. The file's case is ended at
+ * four times its watchdog, and the command's watcher must say it runs within it, so this bounds how
+ * long the case may take to start its command and record it: on a loaded machine that has taken
+ * longer than `CHILD_WATCHDOG_MS` allows, and the case then ended before it wrote what it started.
+ */
+const STARTING_WATCHDOG_MS = 5_000;
 const ENDED_BY_THE_WATCHDOG = /the watchdog ended this test file's process, still held \d+ ms after its cases ended, by: .*Timeout/;
 const scratch = scratchFolders('board-test-file-ends-');
 
@@ -162,7 +169,8 @@ describe('a test file run by `node --test`', () => {
   });
 
   test('ends at the watchdog when a timer and a started child its failed cleanup never stopped still hold it, and the child ends with it', async (t) => {
-    const { status, stdout, stderr } = await runAlone(await written(folder, 'held-with-failed-cleanup.mjs', HELD_WITH_FAILED_CLEANUP), pidsFile);
+    const { status, stdout, stderr } = await runAlone(await written(folder, 'held-with-failed-cleanup.mjs', HELD_WITH_FAILED_CLEANUP), pidsFile, STARTING_WATCHDOG_MS);
+    assert.match(stdout, /failureType: 'hookFailed'/, "the file's case ran to its end, having started its child and recorded it, and only its cleanup failed");
     const { child } = await pidsIn(pidsFile);
     assert.equal(status, 1, stdout);
     assert.match(stdout, /this cleanup fails before it stops the child its case started/);
