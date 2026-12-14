@@ -227,6 +227,27 @@ on the local board, a case pausing a receiver inside its wake commit.
 - [ ] **Write the failing case:** `a receiver paused inside its wake commit does not hold a newer receiver's wake`, on
       the local board. **Run**; see it fail. **Implement**; the wake suites green on both boards. **Commit.**
 
+### T4d: Nothing a paused process holds can block another (P-DECIDE, A5)
+
+The owner's ruling: never-silent closes it. A forwarder paused (Ctrl-Z, a sleeping machine) while it holds the
+forwarder claim lock blocks every successor, so posts are answered queued and nothing, not even a could-not-deliver
+fact, is written until it resumes. One paused mid-commit holds the record's write lock the same way (`TECH_DEBT.md`,
+the stopped-forwarder entry). It is the fourth finding with one cause, after a member's held read of the record and
+the views' publication: a lock or held read that a pausable process can keep without a bound.
+
+**First a design note**, stating the class, not the case: on the local board, nothing a paused process holds can
+block another process without a bound; every hold either lapses or cannot block. It lists every lock and held read the
+local board takes (the claim, the lease, the record, the wake record, the member records, the views, the outbox) and
+shows each meets it, so the next paused-process case is ruled out by the note rather than found by a test run. The
+note goes to the owner before any code. Build on test-strategy's forced reproduction of the claim-lock case rather than
+a new one.
+
+**Files:** as the note names them. Tests: the forced reproduction; a door case per hold the note changes.
+
+- [ ] **Design note**, ruled by the owner.
+- [ ] **Write the failing cases** the note names. **Run**; see them fail. **Implement**; the whole set green twice.
+      **Commit.**
+
 ### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
 
 **Files:** Modify `src/receiver/harness-rows.mjs` (`events` on each row, from the design's table and T1),
