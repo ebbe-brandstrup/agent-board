@@ -53,23 +53,29 @@ export function processIo() {
   };
 }
 
+/** One JSON value on a line of its own, the form a command's every value takes on standard output. */
+function jsonLine(value) {
+  return `${JSON.stringify(value)}\n`;
+}
+
 /** Prints one JSON value on its own line of standard output. */
 export function emit(value) {
-  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.stdout.write(jsonLine(value));
 }
 
 /**
- * Prints a command's outcome, or the text an outcome carries for standard output alone, and sets its
- * exit status, leaving the process to end once its output
- * is written.
+ * Prints a command's outcome on `to`'s standard output as one JSON value on its own line, or the
+ * text an outcome carries for standard output alone, writes the outcome's standard error text, and
+ * sets `to`'s exit status, leaving the process to end once its output is written.
  *
  * @param {import('./command.mjs').Outcome} outcome
+ * @param {{ stdout: { write: (text: string) => unknown }, stderr: { write: (text: string) => unknown }, exitCode?: number }} to
+ *   the process the command runs as, `process` itself where a command finishes
  */
-export function finish({ exitCode, value, stderr, stdout }) {
-  if (stdout === undefined) emit(value);
-  else process.stdout.write(stdout);
-  if (stderr !== undefined) process.stderr.write(stderr);
-  process.exitCode = exitCode;
+export function finish({ exitCode, value, stderr, stdout }, to) {
+  to.stdout.write(stdout ?? jsonLine(value));
+  if (stderr !== undefined) to.stderr.write(stderr);
+  to.exitCode = exitCode;
 }
 
 /**

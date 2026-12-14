@@ -1,6 +1,6 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { virtualClock } from './clock.mjs';
+import { virtualClock } from './support/values/clock.mjs';
 
 test('a sleep moves the time on by its length, and an hour of sleeping takes no time', async () => {
   const clock = virtualClock(1000);

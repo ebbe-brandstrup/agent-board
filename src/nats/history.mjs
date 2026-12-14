@@ -1,6 +1,6 @@
 import { Position } from '../position.mjs';
 import { parseRecord } from '../records.mjs';
-import { BoardRefusal } from '../refusal.mjs';
+import { refuseRecordsToAPoster } from '../listing.mjs';
 import { STREAM } from './layout.mjs';
 import { factFilters, postFilters, readableFilters } from './permissions.mjs';
 
@@ -24,7 +24,7 @@ export const RECORDS_PER_SOURCE = 500;
  */
 export async function readRecords(client, after) {
   const position = Position.parse(after);
-  if (grantedToPost(client)) throw new BoardRefusal('not-granted', `${client.member} may post, and the board gives its records only to a member that posts nothing`);
+  refuseRecordsToAPoster(client.member, grantedToPost(client));
   const sources = [...postFilters(client.permissions), ...factFilters(client.permissions)];
   const read = [];
   for (const filter of sources) read.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE })]);

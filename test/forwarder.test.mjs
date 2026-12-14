@@ -1,8 +1,9 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { decideRequest, isSettled, namesToDecide } from '../src/local/forwarder.mjs';
+import { decideRequest, isDeferred, isSettled, namesToDecide } from '../src/local/forwarder.mjs';
 import { acknowledgeRequest, parseRequestFileName, postRequest, readRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
-import { facts, newPost, newFact } from '../src/records.mjs';
+import { newPost, newFact } from '../src/records.mjs';
+import { recordOf } from './support/values/record-lookup.mjs';
 import { grantsFrom, grantsFromTables } from '../src/grants.mjs';
 import { decideRequest as decideByTheRule } from '../src/forwarder/decisions.mjs';
 import { BoardId } from '../src/ids.mjs';
@@ -27,19 +28,6 @@ const postEntry = (owner, id, text, uid = UID) => ({ owner, uid, name: postName(
 const readEntry = (owner, about, uid = UID) => ({ owner, uid, name: readName(about), text: readText() });
 const acknowledgeEntry = (owner, about, uid = UID) => ({ owner, uid, name: requestFileName({ message: about, fact: 'acknowledged', attempt: A1 }), text: serialiseRequest(acknowledgeRequest()) });
 
-/**
- * The record as a decision looks it up: its records by key, the refusals recorded for each request,
- * and the posts whose acknowledgement is recorded.
- */
-const recordOf = (records, refusals = [], acknowledged = []) => ({
-  post: (id) => records.find((record) => record.kind === 'post' && record.id.equals(id)),
-  addressed: (id) => {
-    const found = records.find((record) => record.kind === 'post' && record.id.equals(id));
-    return found === undefined ? undefined : { from: found.from, to: found.to, acknowledged: acknowledged.some((each) => each.equals(id)) };
-  },
-  facts: (id) => facts(records, id),
-  refusal: (owner, name) => refusals.find((each) => each.owner.equals(owner) && each.name === name)?.refusal,
-});
 const decide = (record, entry, { given = grants, userIds = new Map() } = {}) => decideRequest({ record, grants: given, userIds, entry, now });
 const refusedWith = (decision) => (decision.outcome === 'refused' ? decision.refusal.code : `not refused but ${decision.outcome}`);
 
@@ -92,7 +80,8 @@ test("any attempt at a read is settled once the record holds the message's read,
 });
 
 test('a post to a member its grants do not let it address is refused as not-granted', () => {
-  assert.equal(refusedWith(decide(recordOf([]), postEntry(lead, P2, postText(critic, 'x')))), 'not-granted');
+  const decided = decide(recordOf([]), postEntry(lead, P2, postText(critic, 'x')));
+  assert.deepEqual([refusedWith(decided), decided.refusal.message], ['not-granted', 'run/lead may not post to run/critic']);
 });
 
 test('a post from a member the tables do not define is refused as not-granted', () => {
@@ -242,6 +231,25 @@ test('an acknowledgement is never refused, since no one waits to hear of it: wha
     'by a member whose named user the machine does not have': decide(withLoggedPost(), acknowledgeEntry(critic, P1), { given: critics }),
   };
   for (const [cause, decision] of Object.entries(waiting)) assert.deepEqual(decision, deferred, cause);
+});
+
+test('whether a request is deferred is judged without a time, and is deferred exactly where its decision is', () => {
+  const critics = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'], user: 'alice' } } });
+  const userIds = new Map([['alice', UID]]);
+  const cases = {
+    'an acknowledgement by a member the message was not sent to': [withLoggedPost(), acknowledgeEntry(builder, P1), {}, true],
+    'an acknowledgement of a message the board does not hold': [withLoggedPost(), acknowledgeEntry(critic, P2), {}, true],
+    'an acknowledgement from an outbox another user owns': [withLoggedPost(), acknowledgeEntry(critic, P1, UID + 1), { given: critics, userIds }, true],
+    'an acknowledgement its recipient makes': [withLoggedPost(), acknowledgeEntry(critic, P1), {}, false],
+    'an acknowledgement the record holds': [recordOf([logged, loggedDelivered], [], [P1]), acknowledgeEntry(critic, P1), {}, false],
+    'an acknowledgement from a non-recipient whose refusal the record holds': [recordOf([logged, loggedDelivered], [{ owner: builder, name: acknowledgeEntry(builder, P1).name, refusal: new BoardRefusal('not-granted', 'not the recipient') }]), acknowledgeEntry(builder, P1), {}, false],
+    'a read by a member the message was not sent to': [withLoggedPost(), readEntry(builder, P1), {}, false],
+    'a post its sender may make': [withLoggedPost(), postEntry(builder, P2, postText(critic, 'x')), {}, false],
+  };
+  for (const [what, [record, entry, { given = grants, userIds: ids = new Map() }, expected]] of Object.entries(cases)) {
+    assert.equal(isDeferred({ record, grants: given, userIds: ids, entry }), expected, what);
+    assert.equal(decideRequest({ record, grants: given, userIds: ids, entry, now }).outcome === 'deferred', expected, what);
+  }
 });
 
 test("a member's acknowledgement is decided only from an outbox its named user owns", () => {

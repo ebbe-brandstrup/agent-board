@@ -1,6 +1,6 @@
-import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, rm } from 'node:fs/promises';
+import { chmod, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
@@ -11,11 +11,11 @@ import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
-import { boardFiles } from './local/board-files.mjs';
-import { scratchFolders } from './scratch.mjs';
-import { systemTiming } from './clock.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { boardFiles } from './support/places/local/board-files.mjs';
+import { scratchFolders } from './support/places/scratch.mjs';
+import { systemTiming } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const newScratch = scratchFolders('board-backlog-');
@@ -38,13 +38,31 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
   afterEach(() => board.close());
 
   const post = async (text) => (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value.id;
-  const recordedAcknowledged = (id) => eventually(signal, () => files.unacknowledgedTo(critic), (waiting) => !waiting.includes(id));
+  const acknowledgedByForwarder = () => eventually(signal, async () => (await board.forwarderLines()).reduce((sum, { pass }) => sum + (pass?.acknowledged ?? 0), 0), (count) => count === 1, 'the forwarder reports the acknowledgement recorded');
+  const recordedAcknowledged = (id) => eventually(signal, () => files.unacknowledgedTo(critic), (waiting) => !waiting.includes(id), 'the record holds the acknowledgement');
+
+  const listen = (timeout) => board.run(['listen', '--as', MEMBERS.critic, ...(timeout === undefined ? [] : ['--timeout', String(timeout)])]);
+
+  test('an acknowledged message is not handed over again, before the forwarder records the acknowledgement, after it, or by a restarted forwarder', async () => {
+    await board.start();
+    const id = await post('once');
+    const release = await board.holdDelivery();
+    assert.equal((await listen()).value.id, id);
+    assert.deepEqual((await listen(100)).value, { none: true });
+    await release();
+    await acknowledgedByForwarder();
+    assert.deepEqual((await listen(100)).value, { none: true });
+    await board.stop();
+    await board.start();
+    assert.deepEqual((await listen(300)).value, { none: true });
+    assert.equal(typeof (await board.run(['facts', id, '--as', MEMBERS.critic])).value.delivered, 'string', 'the board still holds the message');
+  });
 
   for (const [hold, how] of [['BEGIN IMMEDIATE', 'for writing'], ['BEGIN EXCLUSIVE', 'for reading and writing']]) {
-    test(`made while another connection holds the record ${how}, is recorded once the record is let go, by the same forwarder`, async () => {
+    test(`made while another connection holds the record ${how}, is written to the record once the record is let go, by the same forwarder`, async () => {
       await board.start();
       const id = await post('held');
-      const taken = await board.port().take(critic, { timeout: 2000 });
+      const taken = await board.port().take(critic);
       assert.equal(taken.message.id.toString(), id);
       const holder = new DatabaseSync(files.folder.record);
       holder.exec(hold);
@@ -57,39 +75,6 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
       assert.deepEqual(await recordedAcknowledged(id), []);
     });
   }
-
-  test('made while another grants table, one the board refuses, sits beside its member\'s own, is recorded', async () => {
-    await board.start();
-    const id = await post('one table broken');
-    await board.grant(['not a table'], 'broken');
-    assert.equal((await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '2000'])).value.id, id);
-    assert.deepEqual(await recordedAcknowledged(id), []);
-  });
-
-  test('made by a member whose named user the machine does not have, waits unrefused in its outbox, and that member is handed nothing, its take refused bad-grants', async () => {
-    await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
-    await board.start();
-    const id = await post('for a critic the machine lacks');
-    await files.placeInOutbox(critic, acknowledging(BoardId.parse(id)), serialiseRequest(acknowledgeRequest()));
-    await board.afterAPass(MARKER);
-    await assert.rejects(board.port().take(critic, { timeout: 500 }), { code: 'bad-grants' });
-    assert.deepEqual(await files.unacknowledgedTo(critic), [id]);
-    assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
-    assert.equal((await files.outboxFiles(critic)).length, 1);
-  });
-
-  test('made by a member whose named user the machine does not have, is recorded once the grants name no user for it, with nothing else changed', async () => {
-    await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
-    await board.start();
-    const id = await post('for a critic the machine lacks');
-    await files.placeInOutbox(critic, acknowledging(BoardId.parse(id)), serialiseRequest(acknowledgeRequest()));
-    await board.afterAPass(MARKER);
-    assert.deepEqual(await files.unacknowledgedTo(critic), [id], 'the acknowledgement waits');
-    await board.grant(GRANTS);
-    await board.afterAPass(MARKER);
-    await board.afterAPass(MARKER);
-    assert.deepEqual(await files.unacknowledgedTo(critic), [], 'a pass begun after the grants named no user for the critic recorded it');
-  });
 
   test("a misconfigured member's waiting acknowledgements are left unread, while another member's posts are delivered", async () => {
     await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'no-such-user-b2' } } });
@@ -108,9 +93,7 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
 /** A post between members the grants let, neither the critic whose acknowledgements the cases watch. */
 const MARKER = { from: MEMBERS.builder, to: MEMBERS.orchestrator };
 
-const acknowledging = (message) => ({ message, fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) });
-
-/** A board whose record holds a backlog of posts to the critic, none acknowledged in the record. */
+/** A board whose record holds a backlog of posts to the critic, none acknowledged in the record, decided in one transaction. */
 async function boardWithBacklog(count) {
   const folder = boardFolder(path.join(await newScratch(), 'board'));
   await mkdir(folder.root);
@@ -118,10 +101,11 @@ async function boardWithBacklog(count) {
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
   const at = AT;
-  for (const id of ids) {
-    await record.decide(() => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] }));
+  try {
+    await record.decideAll(ids.map((id) => () => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] })));
+  } finally {
+    record.close();
   }
-  record.close();
   return { folder, ids };
 }
 

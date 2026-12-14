@@ -257,14 +257,27 @@ outside the board's guarantee, and the lease is a setting a person with a slow r
 receiver is seen stuck this way: sends would then run on a loop of their own beside the passes, with no lease on a
 send, or the batch would halve after each lapse.
 
-## A test's supervisor killed with SIGKILL leaves its command running
+## A started command's watcher killed with SIGKILL leaves the command running
 
-Every process a test starts runs under a supervisor that kills it when the test's file ends or is killed, however it
-is killed, with one exception: a supervisor killed with SIGKILL cannot run its handler, and macOS has no signal that
-tells a process its parent has died, so its command goes on running. `nats-server` is not a node process and has no
-exit on a closed input, so the command cannot hold the lifeline itself. Nothing in the tests or the runner kills a
-supervisor with SIGKILL, and an interrupt from a terminal reaches the whole process group. Revisit if a runner is seen
-to kill with SIGKILL, or on a system that gives a process a parent-death signal, where the supervisor would ask for it.
+Every process a test starts is killed by a watcher, a shell beside it, once the test's file has ended, however it
+ended. The watcher ignores SIGHUP, SIGINT, SIGTERM and SIGQUIT, so a terminal that hangs up or interrupts the test's
+process group, or a SIGTERM to it, ends the file and leaves the watcher to kill the command. A watcher killed with
+SIGKILL before the file ends leaves its command to run on, and macOS has no signal that tells a process its parent
+has died, which would let the command end by itself. No case knows a watcher's process id, so only a SIGKILL to a
+whole process group, or to every shell by name, reaches one. Revisit if a runner or a tool is seen to kill a test's
+process group with SIGKILL, or on a system that gives a process a parent-death signal, where the command could be
+started with one.
+
+## A started command's watcher may signal a process id given to another process
+
+Once its lifeline closes without the test's word that the command ended, a watcher kills the command's process id
+only while `ps` shows the watcher's parent is still that command, so a command that has ended, whose id the system may
+have given to another process, is not signalled. Where `ps` cannot be run, the watcher kills the id regardless, so a
+command never outlives its file for want of `ps`; it then signals a reused id only where the test's process ended in
+the instant between the command's exit and the test's word, and the id was given out again in that instant. The same
+holds where `ps` runs and the command exits by itself between that check and the kill. No test
+pins the check: it shows only once the system reuses an id, which no case can bring about. Revisit if a test is seen
+to end an unrelated process, or on a system without `ps` where tests run.
 
 ## That the record's reads and writes never use node:sqlite's own busy wait is not pinned by a test
 
@@ -322,3 +335,43 @@ requests written into a newly made outbox, and ran one after it was loaded again
 job again after a new member's first command. A member cannot have its outbox made for it, since its outbox must be its
 own user's. Likely to matter on every board that adds a member after setup. Revisit if launchd gains a watch on a path
 that does not exist yet, or by watching a folder every member's first command changes, should the board gain one.
+
+## A NATS server's permission refusal tells a member to have its credential issued again, whatever the cause
+
+When the board's server refuses a request because the member's credential does not permit it, the NATS client answers
+`not-granted` with one fixed reason: the installation issues the credential again with `board issue`. That fits a
+credential issued under older grants. It does not fit a request the grants never allow, such as a member that may post
+asking for the board's records; there the adapter's own refusal names the rule, and a new credential changes nothing.
+A member only meets the server's wording where the adapter's check is missing, so it is unlikely to be seen.
+Revisit if a refusal is reported that sent someone to `board issue` for a request their grants forbid: the client
+would then answer with the rule the server applied, or the adapter's check would be made the only door to it.
+
+## Stand-ins for the harnesses remain until the harness suite runs real sessions
+
+`TESTING.md` proves each harness by real sessions of its installed version, in the harness suite, which this package
+does not have: no npm script runs it, so the ship gate's second run has nothing to run. Until the package has one,
+these stand in for the harnesses, each proving the package against a model of a harness rather than the harness
+itself, so a harness release that changes what it does, or what it sends, passes them all:
+
+- **A stand-in agy session** (`test/support/places/harness/stand-in-agy.mjs`, started by `agy-sessions.mjs` beside
+  it), which runs the agy plugin's hooks as agy was observed to run them. The cases on it hold what only a session
+  shows: that a session is sent back to start a receiver after a wake while another background command runs, and
+  that two sessions given one member keep one receiver between them.
+- **A stand-in `codex` command** (`test/support/places/codex/`), which the wake flow's codex row puts on the receiver's
+  path. It models `codex queue` as a command that takes the message and exits 0, and records the command line it was
+  given.
+- **The events the hook commands' door files are fed** (`test/support/values/harness-events.json`), written in the
+  shapes the harnesses were observed to send rather than recorded from them, with the agy transcript the
+  PostInvocation case writes in agy's step shape.
+- **A stand-in Claude Code session** (`test/support/places/harness/stand-in-claude.mjs`), which the release probe
+  drives.
+
+Revisit when the harness suite lands: the change that adds it removes the stand-in sessions, the `codex` command and
+the cases on them, and its recordings replace the events file and the transcript.
+
+## No gate checks the paths the probes under `probes/` run
+
+The probes are run by hand, never by a gate, so a test fixture a probe runs by its path can be moved or removed with
+every gate green, and the probe fails only when someone next runs it. The release probe runs a fixture under `test/`
+by its path. Likely to matter at a release, not before. Revisit if a probe is found broken that way: `check:docs` or
+a lint rule could resolve every path a probe names.

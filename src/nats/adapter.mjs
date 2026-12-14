@@ -1,5 +1,6 @@
 import { headers } from '@nats-io/nats-core';
 import { asPort } from '../adapter.mjs';
+import { refuseUnlessMayAddress } from '../addressing.mjs';
 import { noMessage, refuseUnlessRecipient } from '../forwarder/decisions.mjs';
 import { ASKS, parseRequest, postRequest, readRequest, serialiseRequest } from '../forwarder/requests.mjs';
 import { leaseSlice } from '../forwarder/liveness.mjs';
@@ -13,6 +14,7 @@ import { requireSessionId } from '../session-id.mjs';
 import { asRefusal, BUCKETS, connectBoard, isLive, reconnecting } from './board-client.mjs';
 import { hasForwarder } from './forwarding.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
+import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { REQUEST_NAME_HEADER, REQUESTS, SLOTS, STREAM } from './layout.mjs';
 import { postFilters, readableFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -132,8 +134,9 @@ async function post(client, connection, { from, to, text, replyTo, id }, timing)
  */
 function refuseUnlessAddressable(client, address) {
   const from = requireMemberId(address.from);
-  const filter = SUBJECTS.postsFrom(from, requireMemberId(address.to).segments.length);
-  if (!readableFilters(client.permissions, from).includes(filter)) throw new BoardRefusal('not-granted', `${address.from} may not post to ${address.to}`);
+  const to = requireMemberId(address.to);
+  const filter = SUBJECTS.postsFrom(from, to.segments.length);
+  refuseUnlessMayAddress(from, to, readableFilters(client.permissions, from).includes(filter));
 }
 
 /**
@@ -276,7 +279,7 @@ async function show(client, reader, id) {
 async function posts(client, reader, from) {
   requireCaller(client, reader);
   const filters = readableFilters(client.permissions, requireMemberId(from));
-  if (filters.length === 0) throw new BoardRefusal('not-granted', `${reader} may not read the posts of ${from}`);
+  refuseUnlessMayListPosts(reader, from, filters.length > 0);
   const stored = (await Promise.all(filters.map((filter) => client.list(STREAM, filter)))).flat().sort((a, b) => a.seq - b.seq);
   return stored.map((one) => parseRecord(one.string()));
 }

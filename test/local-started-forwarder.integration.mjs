@@ -1,28 +1,33 @@
-import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { readFile, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
-import { boardProcesses, isRunning, signalAll } from './local/started-forwarders.mjs';
-import { entryHeldAtRelease } from './local/held-at-release.mjs';
-import { liveForwarderRecords } from './local/forwarder-liveness.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { boardProcesses, signalAll } from './support/places/local/started-forwarders.mjs';
+import { entryHeldAtRelease } from './support/places/local/held-at-release.mjs';
+import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { readOutbox } from '../src/local/outbox.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
-import { agyPluginPath, commandPath } from './commands.mjs';
-import { runProcess, startSupervised, valueOf } from './run-board.mjs';
-import { scratchFolders } from './scratch.mjs';
+import { agyPluginPath, commandPath } from './support/places/commands.mjs';
+import { isRunning, runProcess, startWatched, valueOf } from './support/places/run-board.mjs';
+import { scratchFolders } from './support/places/scratch.mjs';
 
 const newScratch = scratchFolders('board-started-');
 
 /** The pids the live lease records of a board name. */
 const leasedPids = async (board) => (await liveForwarderRecords(boardFolder(board.folder).forwarders)).map(({ pid }) => Number(pid));
 
-/** Waits until the board folder has exactly one process running in it; resolves to its pid. */
+/**
+ * Waits until the board folder has exactly one process running in it; resolves to its pid. It waits
+ * first, in this process, for the event, one live lease record, and only then lists the processes,
+ * which takes a process of its own, again only while a forwarder that lost the lease is still ending.
+ */
 async function theOneProcess(signal, board) {
-  const [running] = await eventually(signal, () => boardProcesses(board.folder), (pids) => pids.length === 1, 'one forwarder process runs in the board folder');
+  const [leased] = await eventually(signal, () => leasedPids(board), (pids) => pids.length === 1, 'one live lease record names a forwarder');
+  const [running] = await eventually(signal, () => boardProcesses(board.folder), (pids) => pids.length === 1, `one forwarder process runs in the board folder, the lease's ${leased} or another`);
   return running;
 }
 
@@ -82,10 +87,10 @@ describe('a command that finds no forwarder starts one', () => {
 const child = spawn(process.execPath, [process.argv[1], '--as', process.argv[2], '--harness', 'pi', '--session', 's', '--timeout', '600000'], { detached: true, stdio: 'ignore' });
 console.log(child.pid);
 process.stdin.resume();`;
-    const standIn = await startSupervised(process.execPath, ['-e', hook, path.join(agyPluginPath(), 'board-receive.mjs'), MEMBERS.critic], { env: board.envOf(), stdio: ['pipe', 'pipe', 'inherit'] });
+    const standIn = await startWatched(process.execPath, ['-e', hook, path.join(agyPluginPath(), 'board-receive.mjs'), MEMBERS.critic], { env: board.envOf(), stdio: ['pipe', 'pipe', 'inherit'] });
     let group;
     try {
-      group = Number(await firstLine(standIn.supervisor.stdout));
+      group = Number(await firstLine(standIn.child.stdout));
       const forwarder = await theOneForwarder(signal, board);
       assert.ok(isRunning(group), 'the receiver the hook started still runs');
       process.kill(-group, 'SIGKILL');
@@ -172,7 +177,7 @@ describe('where no forwarder may be had', () => {
     await board.allowForwarders();
     assert.equal((await board.run(['present', MEMBERS.critic])).status, 0);
     await theOneForwarder(signal, board);
-    await eventually(signal, () => board.run(['facts', queued.value.id, '--as', MEMBERS.critic]), ({ value }) => typeof value.delivered === 'string');
+    assert.equal((await board.run(['listen', '--as', MEMBERS.critic])).value.id, queued.value.id);
   });
 });
 
