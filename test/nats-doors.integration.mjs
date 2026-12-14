@@ -4,6 +4,7 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { MEMBERS } from './support/values/members.mjs';
 import { natsInstallations } from './support/places/nats/installation.mjs';
+import { listenWaiting } from './support/places/nats/listen-waiting.mjs';
 
 const { builder, critic } = MEMBERS;
 const installation = natsInstallations();
@@ -56,7 +57,9 @@ test('provision makes the streams and buckets on a bare installation, which issu
 test("a member's listen waiting on the board settles as no-board, exit 1, once the member is revoked", async (t) => {
   const { server, run, grants, keep } = await installation(t);
   const kept = await keep(JSON.stringify((await run(['issue', '--as', critic, '--grants', grants], server.signingSeed)).value));
+  const { waits } = await listenWaiting(t, server, critic);
   const listening = run(['listen', '--as', critic, '--timeout', '60000'], '', { BOARD_KEEPER: kept.first.keeper });
+  await waits(listening);
   const keys = JSON.stringify({ signingKey: server.signingSeed, operatorKey: server.operatorSeed, system: server.system });
   assert.equal((await run(['revoke', '--as', critic], keys)).status, 0);
   const { status, value } = await listening;

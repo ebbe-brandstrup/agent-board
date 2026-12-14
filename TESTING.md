@@ -115,13 +115,13 @@ stopped or never yields. The process is one start of its program, not a second N
 `npm ci`, and each exits 0 when everything it runs holds and non-zero with the failure printed otherwise. The ship
 gate is a sequence of two such runs.
 
-| Gate | Runs | Aim | When |
-| --- | --- | --- | --- |
-| `quick-gate` | eslint, which checks that every name the code and the tests use is defined, that nothing reads or waits on a clock but the one it is given, and the imports of a unit test and of the fixtures it may import, and the globals they name; then the unit tests, `test/**/*.test.mjs` | 15 s | while iterating; on every push, in CI |
-| `check:docs` | the checks on the documents: every command form the README gives is one a command's `--help` gives, and the other way round; every command a document shows being run names a subcommand and flags its command gives; every supervisor recipe that keeps a forwarder running starts it again at least one forwarder lease apart and never gives up, and every systemd unit that runs a forwarder sets no start limit; every JSON example parses, and a grants table in one is a table the board takes; every relative link in a Markdown file names a file or folder that exists | — | on every push, in CI; alone, for a change that touches only documents; inside the full gate |
-| `check:dist` | that `dist/` holds exactly what the source builds to now; `node --run build` rebuilds it | — | on every push, in CI; inside the full gate |
-| `full-gate` | `quick-gate`, `check:docs`, `check:dist`, the door tests `test/**/*.integration.mjs` from `bin/`, then the flows `test/**/*.flow.mjs` from `dist/` | 90 s at a one-minute load below 16 on 16 cores | once, when an effort's work is done; its last run is on the merge's result |
-| ship | `full-gate`, then the harness suite: real sessions of each installed harness against the built doors, run as an npm script of its own | outside the 90 s | at every ship |
+| Gate | Runs | Aim | Measured | When |
+| --- | --- | --- | --- | --- |
+| `quick-gate` | eslint, which checks that every name the code and the tests use is defined, that nothing reads or waits on a clock but the one it is given, and the imports of a unit test and of the fixtures it may import, and the globals they name; then the unit tests, `test/**/*.test.mjs` | 15 s | 1.95 s at `7780f09`, load 18.5 → 17.2 | while iterating; on every push, in CI |
+| `check:docs` | the checks on the documents: every command form the README gives is one a command's `--help` gives, and the other way round; every command a document shows being run names a subcommand and flags its command gives; every supervisor recipe that keeps a forwarder running starts it again at least one forwarder lease apart and never gives up, and every systemd unit that runs a forwarder sets no start limit; every JSON example parses, and a grants table in one is a table the board takes; every relative link in a Markdown file names a file or folder that exists | — | — | on every push, in CI; alone, for a change that touches only documents; inside the full gate |
+| `check:dist` | that `dist/` holds exactly what the source builds to now; `node --run build` rebuilds it | — | — | on every push, in CI; inside the full gate |
+| `full-gate` | `quick-gate`, `check:docs`, `check:dist`, the door tests `test/**/*.integration.mjs` from `bin/`, then the flows `test/**/*.flow.mjs` from `dist/` | 90 s at a one-minute load below 16 on 16 cores | 64.47 s at `7780f09`, load 16.0 → 23.1 | once, when an effort's work is done; its last run is on the merge's result |
+| ship | `full-gate`, then the harness suite: real sessions of each installed harness against the built doors, run as an npm script of its own | outside the 90 s | taken at a ship, since its harness sessions need the harnesses installed and model turns | at every ship |
 
 **`full-gate` is hermetic.** It needs no network, no model turns, and nothing installed but Node and `nats-server`.
 The harness suite is never part of it, since each real session costs model turns and minutes.
@@ -214,6 +214,7 @@ fixture that holds state across a file or a run says so.
 | `flow-boards.mjs` | `flowBoards`: the boards a flow runs on, a local board in a folder of its own and a NATS board in an account of its own on the file's one server | as the board factories; the file's `nats-server` is started at its first NATS board and held for the file's run |
 | `local/killed-mid-decision.mjs` | a local board's record as a forwarder killed mid-commit leaves it, its rollback journal hot | one Node process, which writes 8 MiB into the record before it is killed |
 | `nats/installation.mjs` | `natsInstallations`: NATS installations as an operator sees them, each an account of its own on the file's one server with a configuration and a grants folder, which runs `board forward` and `board keep` on it and stops them, newest first, once the case ends | one `nats-server` per file, an account per installation, a process per keeper and per forwarder |
+| `nats/listen-waiting.mjs` | `listenWaiting`: its `waits` resolves once a member's listen waits on the board, as the server passes on its pull from the member's listener, and fails at once, naming the listen's answer, where the listen ends first | one connection as the account's own user per case |
 | `harness/` | a stand-in agy session that runs the agy plugin's hooks and records each event; `agy-sessions.mjs`, which starts such sessions on a case's board, each through `run-board.mjs`, and ends them and what they started; a stand-in Claude Code session, which the release probe drives | per case: a board and forwarder, and per session a stand-in, and a shell and a Node start per hook and per receiver it runs |
 
 Traps:

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
+import { listenWaiting } from './support/places/nats/listen-waiting.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
 import { runBoard, valueOf } from './support/places/run-board.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
@@ -81,9 +82,11 @@ describe('the NATS adapter', () => {
   const inAnAccount = async () => opened({ account: await natsServer.account() });
   afterEach(() => board?.close());
 
-  test('a listen waiting on the board settles as no-board, exit 1, once its server goes', async () => {
+  test('a listen waiting on the board settles as no-board, exit 1, once its server goes', async (t) => {
     const on = await opened();
+    const { waits } = await listenWaiting(t, on.server, critic);
     const listening = runBoard(['listen', '--as', critic, '--timeout', '60000'], on.envOf(critic));
+    await waits(listening);
     await on.server.stop();
     const { status, value } = valueOf(await listening);
     assert.deepEqual([status, value.refused], [1, 'no-board']);

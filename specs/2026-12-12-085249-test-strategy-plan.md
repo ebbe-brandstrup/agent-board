@@ -229,7 +229,7 @@ renamed for their door; the files emptied by T3–T5 removed.
 - [ ] Time each door and flow file alone before and after, with load; record in the journal.
 - [ ] Commit.
 
-### T8: Measure, break pass, and the record of the time
+### [x] T8: Measure, break pass, and the record of the time
 
 - [ ] Commit. Run the full gate once (S2); record its time, revision and load in `TESTING.md` (S11). A time over the
   90 s aim is reported to the owner with the largest measured remaining cost.
