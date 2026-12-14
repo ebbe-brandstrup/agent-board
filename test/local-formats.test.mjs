@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { forwarderRecord, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../src/local/forwarder-record.mjs';
 import { isStaleTemporary, temporaryNameFor } from '../src/local/files.mjs';

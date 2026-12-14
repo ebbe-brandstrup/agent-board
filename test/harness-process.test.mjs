@@ -1,6 +1,5 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { hostname } from 'node:os';
 import { harnessLives, harnessLivesGiven, hidesOtherUsersProcesses, observedInKernProc, observedInProcStat, processIdentity } from '../src/harness-process.mjs';
 
 const recorded = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
@@ -90,17 +89,4 @@ test('a host that cannot read a process id gives it no identity, and a host othe
   const neverAsked = { host: 'another-host', observe: async () => { throw new Error('the id was read on another host'); } };
   assert.equal(await harnessLives(recorded, neverAsked), 'unknown');
   assert.equal(await harnessLives(undefined, neverAsked), 'unknown');
-});
-
-test('this process, read on this host, is alive, and the same id with another start time is gone', async () => {
-  const identity = await processIdentity(process.pid);
-  assert.deepEqual([identity.host, identity.pid, typeof identity.startedAt], [hostname(), process.pid, 'string']);
-  assert.equal(await harnessLives(identity), 'alive');
-  assert.equal(await harnessLives({ ...identity, startedAt: `${identity.startedAt}0` }), 'gone');
-});
-
-test('a process id no process holds has no identity, and is gone where it was recorded on this host', async () => {
-  const unused = 2 ** 31 - 1;
-  assert.equal(await processIdentity(unused), undefined);
-  assert.equal(await harnessLives({ host: hostname(), pid: unused, startedAt: 'then' }), 'gone');
 });

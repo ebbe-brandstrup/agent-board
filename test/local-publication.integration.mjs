@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,8 +11,8 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { virtualClock } from './clock.mjs';
-import { scratchFolders } from './scratch.mjs';
+import { virtualClock } from './support/values/clock.mjs';
+import { scratchFolders } from './support/places/scratch.mjs';
 
 const newScratch = scratchFolders('board-publication-');
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));

@@ -1,21 +1,23 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { BoardId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
-import { systemClock } from '../src/system-clock.mjs';
-import { armedReceiverOf } from '../src/member-record.mjs';
+import { ASKS } from '../src/receiver/receiver-walk.mjs';
 import { stateOf } from '../src/member-state.mjs';
-import { boardHolding, critic, HARNESS, messageSaying, receiveWith, session } from './receiver/memory-board.mjs';
+import { timeText } from '../src/time-forms.mjs';
+import { HARNESS, keptRecord, messageSaying, NEWER, recorded, recordedKinds, session, SINCE_EPOCH, walked } from './support/values/receiver/walked.mjs';
 
-const withdrawals = (board) => board.calls.filter(([name, kind]) => name === 'recordBaseline' && kind === 'waiter-ended');
-const withdrawn = (record) => record.waiterSince === undefined && record.until === record.baselineChangedAt;
-const succeeding = { run: async () => ({ status: 0 }) };
 const asATerminalWritesIt = (text) => Buffer.byteLength(text.replaceAll('\n', '\r\n'));
+const refusal = new BoardRefusal('no-board', 'the board refused mid-wait');
+const refusingLooks = () => { throw refusal; };
+/** Whether the record's waiter has ended, its lease moved to its end, as a receiver's end leaves it. */
+const withdrawn = (record) => record.waiterSince === undefined && record.waiterEnded !== undefined && record.until === record.waiterEnded;
+/** The member's state on its kept record at the walk's time `time`, its harness process living. */
+const stateAt = (kept, time) => stateOf(kept.current(), { now: SINCE_EPOCH + time, harnessLives: 'alive' }).state;
 
 test("a wake of short lines stays within the agy bound counted with two-byte line ends, however many more wait", async () => {
   const lines = Array.from({ length: 60 }, (_, index) => messageSaying(`${index}\n`.repeat(40)));
-  const outcome = await receiveWith(boardHolding(lines), { harness: HARNESS_ROWS.agy });
+  const outcome = await walked({ harness: HARNESS_ROWS.agy }, { unread: lines });
   assert.equal(outcome.ended, 'handed-over');
   assert.ok(outcome.handedOver.length > 1 && outcome.handedOver.length < lines.length, String(outcome.handedOver.length));
   assert.ok(asATerminalWritesIt(outcome.exit.text) <= HARNESS_ROWS.agy.maxBytes, String(asATerminalWritesIt(outcome.exit.text)));
@@ -23,97 +25,106 @@ test("a wake of short lines stays within the agy bound counted with two-byte lin
 
 test('a message larger than the agy bound is handed over bounded within it as the terminal writes it', async () => {
   const big = messageSaying('a line\n'.repeat(5000));
-  const outcome = await receiveWith(boardHolding([big]), { harness: HARNESS_ROWS.agy });
+  const outcome = await walked({ harness: HARNESS_ROWS.agy }, { unread: [big] });
   assert.deepEqual(outcome.handedOver, [big.id.toString()]);
   assert.ok(asATerminalWritesIt(outcome.exit.text) <= HARNESS_ROWS.agy.maxBytes, String(asATerminalWritesIt(outcome.exit.text)));
   assert.ok(outcome.exit.text.includes(`board show ${big.id}`), outcome.exit.text.slice(-400));
 });
 
-test('a receiver that ends as its member\'s armed one withdraws the member\'s presence before it returns, for each way it ends', async () => {
-  let ending = false;
+test("a receiver that ends as its member's armed one records its waiter ended as the last thing it does, for each way it ends, and the member's waiter is no longer attached", async () => {
+  const endsOnceItLooked = (ending) => (_ask, { looks }) => ({ stopped: false, sessionEnded: false, [ending]: looks > 0 });
   const endings = {
-    'an exit row handing over': { harness: HARNESS_ROWS.claude, messages: [messageSaying('hi')] },
-    'a command row at its timeout': { harness: HARNESS_ROWS.codex, messages: [], timeout: 100, effects: succeeding },
-    'a receiver that renews': { harness: { ...HARNESS_ROWS.claude, longestWait: 100 }, messages: [] },
-    'a session that ended': { harness: HARNESS_ROWS.claude, messages: [messageSaying('hi')], wait: () => { ending = true; }, effects: { sessionEnded: () => ending } },
-    'a receiver asked to stop': { harness: HARNESS_ROWS.claude, messages: [messageSaying('hi')], wait: () => { ending = true; }, effects: { stopped: () => ending } },
+    'an exit row handing over': [{ harness: HARNESS_ROWS.claude }, { unread: [messageSaying('hi')] }],
+    'a command row at its timeout': [{ harness: HARNESS_ROWS.codex, timeout: 100 }, {}],
+    'a receiver that renews': [{ harness: { ...HARNESS_ROWS.claude, longestWait: 100 } }, {}],
+    'a session that ended': [{ harness: HARNESS_ROWS.claude }, { process: endsOnceItLooked('sessionEnded') }],
+    'a receiver asked to stop': [{ harness: HARNESS_ROWS.claude }, { process: endsOnceItLooked('stopped') }],
   };
-  for (const [name, { messages, wait, ...input }] of Object.entries(endings)) {
-    ending = false;
-    const board = boardHolding(messages, wait === undefined ? {} : { duringWait: wait });
-    await receiveWith(board, input);
-    assert.equal(withdrawals(board).length, 1, name);
-    assert.deepEqual(board.calls.at(-1).slice(0, 2), ['recordBaseline', 'waiter-ended'], name);
-    assert.ok(withdrawn(board.record()), `${name}: ${JSON.stringify(board.record())}`);
+  for (const [name, [input, observations]] of Object.entries(endings)) {
+    const kept = keptRecord();
+    const asks = [];
+    await walked(input, { ...observations, armed: kept.armed, record: kept.record }, asks);
+    assert.deepEqual([asks.at(-1).ask, asks.at(-1).event?.kind], [ASKS.record, 'waiter-ended'], name);
+    assert.ok(withdrawn(kept.current()), `${name}: ${JSON.stringify(kept.current())}`);
   }
 });
 
-test('a receiver that ends by a thrown error, as its member\'s armed one, withdraws the member\'s presence and throws the error', async () => {
-  const refusal = new BoardRefusal('no-board', 'the board refused mid-wait');
-  const board = boardHolding([], { duringWait: () => { throw refusal; } });
-  await assert.rejects(receiveWith(board, { harness: HARNESS_ROWS.claude }), (error) => error === refusal);
-  assert.equal(withdrawals(board).length, 1);
-  assert.ok(withdrawn(board.record()), JSON.stringify(board.record()));
+test("A15 a receiver that ends at its timeout ends its member's waiter then, though the lease its arming wrote has not run out, so the member is not present", async () => {
+  const presence = 30_000;
+  const kept = keptRecord();
+  const asks = [];
+  const outcome = await walked({ harness: HARNESS_ROWS.codex, timeout: 1000, presence }, { armed: kept.armed, record: kept.record }, asks);
+  assert.equal(outcome.ended, 'timeout');
+  assert.deepEqual(recorded(asks).map(({ kind, at, until }) => ({ kind, at, until })), [{ kind: 'waiter-armed', at: 0, until: presence }, { kind: 'waiter-ended', at: 1000, until: undefined }]);
+  assert.deepEqual([kept.current().until, stateAt(kept, 1000)], [timeText(SINCE_EPOCH + 1000), 'deaf']);
 });
 
-test('a withdrawal that fails after a thrown error does not hide the error', async () => {
-  const refusal = new BoardRefusal('no-board', 'the board refused mid-wait');
-  const board = boardHolding([], { duringWait: () => { throw refusal; }, withdrawalFails: new Error('the withdrawal failed too') });
-  await assert.rejects(receiveWith(board, { harness: HARNESS_ROWS.claude }), (error) => error === refusal);
-  assert.equal(withdrawals(board).length, 1);
+test("a receiver that ends by a thrown error, as its member's armed one, records its waiter ended and throws the error", async () => {
+  const kept = keptRecord();
+  const asks = [];
+  await assert.rejects(walked({ harness: HARNESS_ROWS.claude }, { next: refusingLooks, armed: kept.armed, record: kept.record }, asks), (error) => error === refusal);
+  assert.deepEqual(recordedKinds(asks), ['waiter-armed', 'waiter-ended']);
+  assert.ok(withdrawn(kept.current()), JSON.stringify(kept.current()));
 });
 
-test("a receiver retired by a newer one changes nothing of the newer one's record, whichever way a retired receiver ends, whether or not the two name their harness processes", async () => {
-  const newer = BoardId.fresh(systemClock);
-  const refusal = new BoardRefusal('no-board', 'the board refused mid-wait');
+test("a waiter's end that fails to be recorded after a thrown error does not hide the error", async () => {
+  const asks = [];
+  const record = ({ event }) => {
+    if (event.kind === 'waiter-ended') throw new Error('the end failed too');
+  };
+  await assert.rejects(walked({ harness: HARNESS_ROWS.claude }, { next: refusingLooks, record }, asks), (error) => error === refusal);
+  assert.deepEqual(recordedKinds(asks), ['waiter-armed', 'waiter-ended']);
+});
+
+test("a receiver retired by a newer one changes nothing of the newer one's record, whichever way the retired receiver ends, whether or not the two name their harness processes", async () => {
   const harnessesOf = {
     'each naming its harness process': { its: HARNESS, newers: { ...HARNESS, pid: HARNESS.pid + 1 } },
     'neither naming one, as where start times cannot be read': { its: undefined, newers: undefined },
   };
   const endings = {
     'once it sees the newer one': { ended: 'newer-receiver' },
-    'as its session ends': { effects: { sessionEnded: true }, ended: 'session-ended' },
-    'asked to stop': { effects: { stopped: true }, ended: 'stopped' },
-    'by a thrown error once its session has ended': { effects: { sessionEnded: true }, throws: refusal },
+    'as its session ends': { sessionEnded: true, ended: 'session-ended' },
+    'asked to stop': { stopped: true, ended: 'stopped' },
+    'by a thrown error once its session has ended': { sessionEnded: true, throws: refusal },
   };
   for (const [harnessesNamed, { its, newers }] of Object.entries(harnessesOf)) {
     for (const [endingNamed, ending] of Object.entries(endings)) {
       const name = `${harnessesNamed}, ${endingNamed}`;
-      let newerArmed = false;
-      const newersRecord = [];
-      const board = boardHolding([], {
-        duringWait: async ({ recordBaseline }) => {
-          if (newerArmed) return;
-          newerArmed = true;
-          const at = board.now();
-          newersRecord.push(await recordBaseline(critic, { kind: 'waiter-armed', session, waiter: newer, replaces: armedReceiverOf(board.record()), at, until: at + 60_000, harness: newers }));
-          if (ending.throws !== undefined) throw ending.throws;
-        },
-      });
-      const seenAfterTheNewerArms = (flag) => () => newerArmed && ending.effects?.[flag] === true;
-      const effects = { sessionEnded: seenAfterTheNewerArms('sessionEnded'), stopped: seenAfterTheNewerArms('stopped'), harnessProcess: async () => its };
-      const receiving = receiveWith(board, { harness: HARNESS_ROWS.claude, effects });
-      if (ending.throws === undefined) assert.equal((await receiving).ended, ending.ended, name);
-      else await assert.rejects(receiving, (error) => error === ending.throws, name);
-      assert.deepEqual(board.record(), newersRecord[0], name);
+      const kept = keptRecord();
+      let newersRecord;
+      const newerArmsDuringTheLook = ({ timeout }, seen) => {
+        if (newersRecord === undefined) newersRecord = kept.arm({ kind: 'waiter-armed', session, waiter: NEWER, replaces: kept.armed(), at: seen.time, until: seen.time + 60_000, harness: newers });
+        if (ending.throws !== undefined) throw ending.throws;
+        seen.time += timeout;
+      };
+      const process = () => ({ stopped: newersRecord !== undefined && ending.stopped === true, sessionEnded: newersRecord !== undefined && ending.sessionEnded === true });
+      const walking = walked({ harness: HARNESS_ROWS.claude }, { next: newerArmsDuringTheLook, process, harnessProcess: () => its, armed: kept.armed, record: kept.record });
+      if (ending.throws === undefined) assert.equal((await walking).ended, ending.ended, name);
+      else await assert.rejects(walking, (error) => error === ending.throws, name);
+      assert.deepEqual(kept.current(), newersRecord, name);
     }
   }
 });
 
 test("a receiver retired by a newer one's arming leaves the member listening to the newer one", async () => {
-  const newer = BoardId.fresh(systemClock);
-  let newerArmed = false;
-  for (const [name, effects] of Object.entries({ 'once it sees the newer one': {}, 'asked to stop': { stopped: () => newerArmed } })) {
-    newerArmed = false;
-    const retired = boardHolding([], { duringWait: ({ arm }) => { if (!newerArmed) arm(newer); newerArmed = true; } });
-    await receiveWith(retired, { harness: HARNESS_ROWS.claude, effects });
-    const left = retired.record();
-    assert.deepEqual([stateOf(left, { now: retired.now(), harnessLives: 'alive' }).state, left.waiter], ['listening', newer.toString()], `${name}: ${JSON.stringify(left)}`);
+  for (const [name, stopsOnceRetired] of Object.entries({ 'once it sees the newer one': false, 'asked to stop': true })) {
+    const kept = keptRecord();
+    let newerArmed = false;
+    const newerArmsDuringTheLook = ({ timeout }, seen) => {
+      if (!newerArmed) kept.arm({ kind: 'waiter-armed', session, waiter: NEWER, replaces: kept.armed(), at: seen.time, until: seen.time + 60_000, harness: HARNESS });
+      newerArmed = true;
+      seen.time += timeout;
+    };
+    const process = () => ({ stopped: stopsOnceRetired && newerArmed, sessionEnded: false });
+    const asks = [];
+    await walked({ harness: HARNESS_ROWS.claude }, { next: newerArmsDuringTheLook, process, armed: kept.armed, record: kept.record }, asks);
+    const endedAt = asks.at(-1).time;
+    assert.deepEqual([stateAt(kept, endedAt), kept.current().waiter], ['listening', NEWER.toString()], `${name}: ${JSON.stringify(kept.current())}`);
   }
 });
 
-test('a receiver that never armed, as its session had ended, withdraws nothing', async () => {
-  const board = boardHolding([]);
-  await receiveWith(board, { harness: HARNESS_ROWS.claude, effects: { sessionEnded: () => true } });
-  assert.deepEqual(board.calls, []);
+test('a receiver that never armed, as its session had ended, records nothing', async () => {
+  const asks = [];
+  await walked({ harness: HARNESS_ROWS.claude }, { process: () => ({ stopped: false, sessionEnded: true }) }, asks);
+  assert.deepEqual(asks.map(({ ask }) => ask), [ASKS.process]);
 });

@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { asPort, listenOnce, postMessage, PORT_OPERATIONS } from '../src/adapter.mjs';
 import { BoardId } from '../src/ids.mjs';

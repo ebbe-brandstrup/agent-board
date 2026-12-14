@@ -1,25 +1,24 @@
 import path from 'node:path';
 import { asPort } from '../adapter.mjs';
 import { mayRead, refuseUnlessDefined } from '../grants.mjs';
-import { BoardId, requireBoardId } from '../ids.mjs';
+import { BoardId } from '../ids.mjs';
 import { handedMessage } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { boardFolder } from './board-folder.mjs';
-import { textIfPresent, unlessUnreadable } from './files.mjs';
-import { clearStaleInOwnFolders, ownFoldersOf, removeInOwnFolder, writeInOwnFolder } from './board-folders.mjs';
-import { stateFolderRefusal } from './state-folder.mjs';
+import { clearStaleInOwnFolders, ownFoldersOf, removeInOwnFolder } from './board-folders.mjs';
 import { localMemberRecords } from './member-records.mjs';
 import { memberRecordOperations } from '../member-records.mjs';
 import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
-import { isDecided, isSettled, isShownTo, messageShownTo, refuseUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
+import { isSettled, isShownTo, messageShownTo, refuseMarkUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
 import { forwarderStarter } from './forwarder-starter.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { handedIds, handedTo, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
 import { commitWakeRecord, readWakeRecord } from './wake-records.mjs';
-import { readOutbox, writeIntoOutbox } from './outbox.mjs';
+import { readOutbox, tidiedAway, writeIntoOutbox } from './outbox.mjs';
 import { readLookUp, readViews } from './view-reads.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
+import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { leaseSlice } from '../forwarder/liveness.mjs';
 import { acknowledgeRequest, ASKS, parseRequest, postRequest, readRequest, requestFileName, serialiseRequest } from '../forwarder/requests.mjs';
 import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
@@ -157,7 +156,7 @@ async function markRead(folder, id, reader, { timing, starter }) {
   await tidyOutbox(folder, own, timing);
   const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
   const grants = await readGrants(folder.grants);
-  refuseUnlessRecipient(messageShownTo(grants, reader, await readPost(folder, id), id), reader, id);
+  refuseMarkUnlessRecipient(grants, reader, await readPost(folder, id), id);
   refuseUnlessDefined(grants, reader);
   const held = async () => settledView(await readViews(folder, (views) => views.message(asked.message)), reader, asked);
   return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
@@ -209,7 +208,7 @@ async function tidyOutbox(folder, own, { clock, leases }) {
   const { names } = await readOutbox(own.outbox);
   if (names.length === 0) return;
   const lookUp = await readLookUp(folder, own.member, { names, ids: names.map((name) => requestOrUndefined(name)?.message).filter((id) => id !== undefined) });
-  const decided = names.filter((name) => isDecided(lookUp, { owner: own.member, name }));
+  const decided = tidiedAway({ record: lookUp, owner: own.member, names });
   for (const name of decided) await removeInOwnFolder(own, path.join(own.outbox, name));
 }
 
@@ -349,7 +348,7 @@ function taken(own, post, timing) {
 
 async function posts(folder, reader, from, timing) {
   await tidyOutbox(folder, await ownFoldersOf(folder, reader), timing);
-  if (!mayRead(await readGrants(folder.grants), reader, from)) throw new BoardRefusal('not-granted', `${reader} may not read the posts of ${from}`);
+  refuseUnlessMayListPosts(reader, from, mayRead(await readGrants(folder.grants), reader, from));
   const sent = await readViews(folder, (views) => views.recordsAfter({ records: 'posts', of: 'sender', member: from }, 0, Infinity));
   return sent.map(({ record }) => record);
 }

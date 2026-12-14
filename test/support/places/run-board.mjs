@@ -1,0 +1,277 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { commandPath } from './commands.mjs';
+import { NO_CASE, settles } from '../values/watchdog.mjs';
+import { isAnEndedReader } from '../values/ended-reader.mjs';
+import { processIdentity } from '../../../src/harness-process.mjs';
+
+/**
+ * Runs `board` with `args` in `env`, with `input.stdin`, where given, on its standard input.
+ *
+ * @returns {Promise<{ status: number, stdout: string, stderr: string }>}
+ */
+export async function runBoard(args, env, input) {
+  return runCommand('board', args, env, input);
+}
+
+/**
+ * Runs the package's command `name` with `args` in `env`, with `stdin` on its standard input.
+ *
+ * @returns {Promise<{ status: number, stdout: string, stderr: string }>}
+ */
+export async function runCommand(name, args, env, { stdin } = {}) {
+  return runProcess(process.execPath, [commandPath(name), ...args], { env, stdin });
+}
+
+/**
+ * Runs `command` with `args` in `env`, with `stdin` on its standard input, to its end, started as
+ * `startWatched` starts a command, so a run the test's file leaves behind, killed mid-case, ends
+ * with it. It runs in the folder `cwd`, the test's own where not given.
+ *
+ * @returns {Promise<{ status: number | null, signal: string | null, stdout: string, stderr: string }>}
+ *   the command's own exit status, or the signal that ended it, and what it printed
+ * @throws {Error} where it has not ended within the watchdog; it is then killed
+ */
+export async function runProcess(command, args, { env, stdin, cwd }) {
+  const { child, ready } = spawnWatched(command, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  const [stdout, stderr] = [textOf(child.stdout), textOf(child.stderr)];
+  const closed = once(child, 'close');
+  child.stdin.on('error', ignoringAnEndedReader);
+  child.stdin.end(stdin ?? '');
+  try {
+    await ready;
+    const [status, signal] = await settles(NO_CASE, closed, `${command} ${args.join(' ')} ends`);
+    return { status, signal, stdout: await stdout, stderr: await stderr };
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  }
+}
+
+/** A command that ends without reading all of its standard input leaves the rest unread, as it would in a pipeline. */
+function ignoringAnEndedReader(error) {
+  if (!isAnEndedReader(error)) throw error;
+}
+
+/** @returns {{ status: number, value: unknown }} the run's exit status and the one JSON value it printed */
+export function valueOf({ status, stdout, stderr }) {
+  try {
+    return { status, value: JSON.parse(stdout) };
+  } catch {
+    throw new Error(`board printed no JSON value (exit ${status}): ${stdout}${stderr}`);
+  }
+}
+
+/** @param {import('node:stream').Readable} stream @returns {Promise<string>} everything the stream gives until it ends, as UTF-8 text */
+export async function textOf(stream) {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * Starts `command` with `args`, as the test's own child, so that it ends with the test's file: when
+ * the file ends, crashes or is killed from outside, even with SIGKILL, or its process group is hung
+ * up, the command is killed with SIGKILL, which ends it even where it ignores SIGTERM and SIGHUP, a
+ * case has stopped it with SIGSTOP, or its loop never yields. Every process a test runs past the call
+ * that started it is started here, and `runProcess` runs every other one through it.
+ *
+ * The command is run by `/bin/sh`, which first starts a watcher in the background and then replaces
+ * itself with the command, so the command keeps the shell's process id and is the test's child, with
+ * no process between them. The watcher ignores the signals a terminal sends a process group, holds
+ * the other end of a lifeline, the started process's file descriptor 3, which the command does not
+ * get, and says `watching` on it once it runs; this resolves only then, so no case can stop or signal
+ * the shell before a watcher is beside it. When the command ends, the test writes `ended` on the
+ * lifeline and closes it, and the watcher ends without signalling anything. When the lifeline closes
+ * with nothing written, as it does when the test's process ends however it ends, the watcher kills
+ * the command, unless `ps` shows the watcher's parent is no longer the command, as it is not once the
+ * command has ended, so a process id the system has given to another process since is not signalled.
+ *
+ * A watcher that is a Node process does the same at the cost of a second Node start per command,
+ * the largest cost of a case that runs commands; a lifeline the command itself watches, loaded into
+ * its own process, does not end a command that is stopped or whose loop never yields. The shell may
+ * set `PWD` to the folder it runs in, and other shell variables, in the command's environment; the
+ * package reads none of them.
+ *
+ * @param {string} command a program on the path, or a path to one
+ * @param {string[]} args
+ * @param {{ env: object, stdio: [unknown, unknown, unknown], cwd?: string }} options the command's environment,
+ *   its standard input and outputs as `spawn` takes them, and the folder it runs in, the test's own
+ *   where not given
+ * @returns {Promise<{ pid: number, child: import('node:child_process').ChildProcess, exited: Promise<unknown>,
+ *   kill: (signal: string) => boolean, stop: () => Promise<void> }>} `pid` is the command's own;
+ *   `kill` signals it while it runs, so a case can stop, resume or end it; `child` is the command,
+ *   with its standard streams, and `exited` resolves with its exit status or the signal that ended
+ *   it. A program the shell cannot run, one not found or a file that is not executable, ends with
+ *   the shell's exit status for it, 126 or 127, and its reason on standard error.
+ * @throws {Error} where `/bin/sh` could not be started, or its watcher did not say it runs within the
+ *   watchdog; what was started is then killed
+ */
+export async function startWatched(command, args, { env, stdio, cwd }) {
+  const { child, exited, ready } = spawnWatched(command, args, { env, cwd, stdio });
+  await ready;
+  const ended = () => child.exitCode !== null || child.signalCode !== null;
+  const kill = (signal) => !ended() && child.kill(signal);
+  const stop = () => stopped({ kill, ended, exited }, `${command} ${child.pid}`);
+  return { pid: child.pid, child, exited, kill, stop };
+}
+
+/**
+ * Spawns `command` as `startWatched` describes, and returns at once, so a caller can take its
+ * output before it can end: a stream nothing reads when its process exits is drained and lost.
+ *
+ * @returns {{ child: import('node:child_process').ChildProcess, exited: Promise<unknown>, ready: Promise<void> }}
+ *   `ready` resolves once the watcher runs, and rejects, with what was started killed, where it does
+ *   not within the watchdog or `/bin/sh` could not be started
+ */
+function spawnWatched(command, args, { env, stdio, cwd }) {
+  const child = spawn('/bin/sh', ['-c', STARTS_THE_COMMAND, 'sh', WATCHER, command, ...args], { env, cwd, stdio: [...stdio, 'pipe'] });
+  const exited = once(child, 'exit');
+  const lifeline = child.stdio[3];
+  lifeline.on('error', ignoringAnEndedReader);
+  child.once('exit', () => lifeline.end(`${ENDED}\n`));
+  const ready = (async () => {
+    try {
+      await settles(NO_CASE, once(child, 'spawn'), `the shell that runs ${command} starts`);
+      await settles(NO_CASE, watcherRuns(lifeline, exited), `the watcher of ${command} runs`);
+    } catch (error) {
+      child.kill('SIGKILL');
+      throw error;
+    }
+  })();
+  ready.catch(() => {});
+  return { child, exited, ready };
+}
+
+/**
+ * Resolves once the watcher has said `WATCHING` on the lifeline, or the command has ended first.
+ *
+ * @throws {Error} where the watcher said anything else
+ */
+async function watcherRuns(lifeline, exited) {
+  const said = await Promise.race([once(lifeline, 'data').then(String), exited.then(() => undefined)]);
+  if (said !== undefined && said !== `${WATCHING}\n`) throw new Error(`the watcher said ${JSON.stringify(said)}, not ${WATCHING}`);
+}
+
+/** What the watcher says on a command's lifeline once it runs. */
+const WATCHING = 'watching';
+
+/** What the test writes on a command's lifeline once the command has ended, so its watcher ends without killing anything. */
+const ENDED = 'ended';
+
+/**
+ * The watcher's script, run by a shell of its own with the command's process id as `$1`, as
+ * `startWatched` describes it.
+ */
+const WATCHER = [
+  "trap '' HUP INT TERM QUIT",
+  `echo ${WATCHING} >&3`,
+  'IFS= read -r said <&3',
+  `[ "$said" = ${ENDED} ] && exit 0`,
+  'parent=$(ps -o ppid= -p $$ 2>/dev/null)',
+  '[ -n "$parent" ] && [ $((parent)) -ne "$1" ] || kill -KILL "$1"',
+].join('\n');
+
+/**
+ * The started shell's script: the watcher, `$1`, in the background with no standard streams of the
+ * test's, then the command in the shell's place, without the lifeline.
+ */
+const STARTS_THE_COMMAND = 'watcher=$1; shift; /bin/sh -c "$watcher" watcher $$ </dev/null >/dev/null 2>&1 & exec "$@" 3<&-';
+
+/**
+ * @param {number} pid
+ * @returns {boolean} whether process `pid` runs, as a signal to it would reach it
+ * @throws {Error} any failure to signal it but its having ended, such as a process this user may not signal
+ */
+export function isRunning(pid) {
+  return signalled(pid, 0);
+}
+
+/**
+ * @param {number} pid
+ * @returns {Promise<boolean>} whether the process is stopped, as by SIGSTOP, as the system reports
+ *   its state (`ps -o stat=`)
+ */
+export async function isStopped(pid) {
+  return (await runProcess('ps', ['-o', 'stat=', '-p', String(pid)], { env: process.env })).stdout.trim().startsWith('T');
+}
+
+/**
+ * Kills with SIGKILL a process a case's command started, where its id is still held by that
+ * process: one whose start, as `processIdentity` reads it, is the start recorded when it started.
+ * An id the system has given to another process since is left alone, and so is a record without its
+ * start.
+ *
+ * The check and the signal are two system calls, and no platform offers one that does both. A
+ * process that exits between them, with its id given at once to another, would receive the signal.
+ *
+ * @param {{ pid: number, startedAt?: string }} started the process's id and its start, as recorded when it started
+ * @returns {Promise<boolean>} whether the signal was sent
+ * @throws {Error} any failure to signal it but its having ended
+ */
+export async function killIfStill({ pid, startedAt }) {
+  if (startedAt === undefined || (await processIdentity(pid))?.startedAt !== startedAt) return false;
+  return signalled(pid, 'SIGKILL');
+}
+
+/** Sends `signal` to process `pid`, where it still runs, as `ChildProcess#kill` does. @returns {boolean} whether it was sent */
+function signalled(pid, signal) {
+  try {
+    return process.kill(pid, signal);
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+}
+
+/**
+ * Asks a started command to stop: SIGCONT, so a paused one hears it, then SIGTERM. Resolves once
+ * it has exited.
+ *
+ * @throws {Error} where it has not exited within the watchdog; it is then killed first, so the test
+ *   fails saying so, and its file ends, rather than the teardown waiting on it for ever
+ */
+async function stopped({ kill, ended, exited }, what) {
+  if (!ended()) {
+    kill('SIGCONT');
+    kill('SIGTERM');
+  }
+  try {
+    await settles(NO_CASE, exited, `${what} exits on SIGTERM`);
+  } catch (error) {
+    kill('SIGKILL');
+    await exited;
+    throw error;
+  }
+}
+
+/**
+ * Stops every process in `stoppable` at once, each by its own `stop()`, and resolves once all have
+ * ended. One that fails to stop does not keep the others running.
+ *
+ * @param {{ stop: () => Promise<unknown> }[]} stoppable
+ * @throws the first failure among them, once every one has ended
+ */
+export async function stopAll(stoppable) {
+  const failed = (await Promise.allSettled(stoppable.map((one) => one.stop()))).find(({ status }) => status === 'rejected');
+  if (failed !== undefined) throw failed.reason;
+}
+
+/**
+ * Runs every step of a cleanup, one after another in the order given, whatever the steps before it
+ * did, so a step that throws does not leave the later ones undone, such as a board whose port fails
+ * to close still having its forwarders stopped.
+ *
+ * @param {(() => unknown)[]} steps
+ * @throws the first failure among them, once every step has run
+ */
+export async function allInTurn(steps) {
+  const failures = [];
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw failures[0];
+}

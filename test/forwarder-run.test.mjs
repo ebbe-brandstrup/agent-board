@@ -1,11 +1,11 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { runForwarding } from '../src/forwarder/run.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { RENEWALS_PER_LEASE } from '../src/forwarder/liveness.mjs';
 import { leaseUntil, isLive } from '../src/lease.mjs';
 import { timingOf } from '../src/timing.mjs';
-import { otherWorkFirst, virtualClock } from './clock.mjs';
+import { otherWorkFirst, virtualClock } from './support/values/clock.mjs';
 
 const LEASE_MS = 1000;
 const RENEWAL_MS = LEASE_MS / RENEWALS_PER_LEASE;

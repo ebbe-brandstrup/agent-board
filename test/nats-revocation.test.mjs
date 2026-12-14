@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { decode, encodeAccount, encodeUser } from '@nats-io/jwt';
 import { createAccount, createOperator, createUser } from '@nats-io/nkeys';
@@ -8,7 +8,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { revoke } from '../src/nats/installation.mjs';
 import { revokedClaims, signedAccount } from '../src/nats/revocation.mjs';
 import { timingOf } from '../src/timing.mjs';
-import { virtualClock } from './clock.mjs';
+import { virtualClock } from './support/values/clock.mjs';
 import { dateAt, msOfTime } from '../src/time-forms.mjs';
 
 const operator = createOperator();

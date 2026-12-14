@@ -1,8 +1,8 @@
-import { describe, test, beforeEach, afterEach, eventually } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
-import { boardFiles } from './local/board-files.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { boardFiles } from './support/places/local/board-files.mjs';
 import { readOwnedRecord } from '../src/local/owned-record.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';

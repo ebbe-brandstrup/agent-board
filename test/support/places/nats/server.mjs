@@ -1,0 +1,193 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { encodeAccount, encodeOperator, encodeUser, fmtCreds } from '@nats-io/jwt';
+import { connect } from '@nats-io/transport-node';
+import { credsAuthenticator } from '@nats-io/nats-core';
+import { createAccount, createOperator, createUser } from '@nats-io/nkeys';
+import { MAX_CONTROL_LINE_BYTES, MAX_PAYLOAD_BYTES } from '../../../../src/nats/layout.mjs';
+import { provisionBoard } from '../../../../src/nats/provision.mjs';
+import { startWatched } from '../run-board.mjs';
+import { after, eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
+
+const UNLIMITED = { conn: -1, subs: -1, data: -1, payload: -1, imports: -1, exports: -1, wildcards: true, leaf: -1, mem_storage: -1, disk_storage: -1, streams: -1, consumer: -1 };
+const seedOf = (key) => new TextDecoder().decode(key.getSeed());
+
+/**
+ * A NATS server of its own for one test, run by `nats-server` from the path, with one board account
+ * on it (`account()` of `startedServer`). It gives that account's keys, and `pid`; `stop()` kills
+ * the server by its process id and removes its folder; `pause()` stops the server's process and
+ * resolves to a function that resumes it; `restart()` kills the server and starts it again on the
+ * same port and store, as an operator's restart does.
+ *
+ * @param {{ provisioned?: boolean }} [options]
+ * @returns {Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, pid: number, pause: Function, restart: Function, stop: Function }>}
+ */
+export async function startNatsServer({ provisioned = true } = {}) {
+  const server = await startedServer();
+  let board;
+  try {
+    board = await server.account({ provisioned });
+  } catch (error) {
+    await server.stop();
+    throw error;
+  }
+  return {
+    ...board,
+    get pid() {
+      return server.pid;
+    },
+    pause: server.pause,
+    restart: server.restart,
+    stop: server.stop,
+  };
+}
+
+/**
+ * One NATS server for the test file that calls it, started at the first `account()` and stopped once
+ * the file's tests have run; call it at the top level of a test file, where `after` belongs to the
+ * file. Each `account()` is a board account of its own on that server, so a case given one shares no
+ * stream, bucket or subject with another case's: the accounts' JetStream and subjects are kept apart
+ * by the server.
+ *
+ * @returns {{ account: (options?: { provisioned?: boolean }) => Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, stop: () => Promise<void> }> }}
+ *   whose `stop()` leaves the file's server running
+ */
+export function natsServerPerFile() {
+  let starting;
+  after(async () => {
+    const started = await starting?.catch(() => undefined);
+    await started?.stop();
+  });
+  return {
+    account: async (options) => {
+      const server = await (starting ??= startedServer());
+      return { ...(await server.account(options)), stop: async () => {} };
+    },
+  };
+}
+
+/**
+ * A NATS server run by `nats-server` from the path: decentralised accounts under an operator made
+ * for it, a system account, JetStream in a temporary folder, listening on a port the system chooses.
+ * `account({ provisioned })` makes a board account on it, with a signing key and no limits, given to
+ * the server through its system account, and, unless `provisioned` is false, the board's stream and
+ * buckets made in it; it resolves to the keys of an installation: the account's public key and a
+ * signing key's seed, the operator's seed, and the credentials of a system-account user and of a
+ * board-account user with no limits.
+ */
+async function startedServer() {
+  const folder = await mkdtemp(path.join(tmpdir(), 'board-nats-'));
+  const [operator, system] = [createOperator(), createAccount()];
+  const operatorJwt = await encodeOperator('board-test', operator, { system_account: system.getPublicKey() });
+  const systemJwt = await encodeAccount('SYS', system, { limits: { conn: -1, subs: -1, data: -1, payload: -1, imports: -1, exports: -1, wildcards: true } }, { signer: operator });
+  await writeFile(path.join(folder, 'operator.jwt'), operatorJwt);
+  await writeFile(path.join(folder, 'server.conf'), [
+    'listen: 127.0.0.1:-1',
+    `max_payload: ${MAX_PAYLOAD_BYTES}`,
+    `max_control_line: ${MAX_CONTROL_LINE_BYTES}`,
+    `jetstream: { store_dir: ${JSON.stringify(path.join(folder, 'js'))} }`,
+    `operator: ${JSON.stringify(path.join(folder, 'operator.jwt'))}`,
+    `system_account: ${system.getPublicKey()}`,
+    `resolver: { type: full, dir: ${JSON.stringify(path.join(folder, 'accounts'))} }`,
+    `resolver_preload: { ${system.getPublicKey()}: ${JSON.stringify(systemJwt)} }`,
+  ].join('\n'));
+  let server = await launched(folder);
+  const url = server.url;
+  const systemCredential = await credentialOf('system', system, system);
+  let accounts = 0;
+  return {
+    get pid() {
+      return server.started.pid;
+    },
+    account: async ({ provisioned = true } = {}) => {
+      accounts += 1;
+      const [account, signer] = [createAccount(), createAccount()];
+      const accountJwt = await encodeAccount(`BOARD-${accounts}`, account, { signing_keys: [signer.getPublicKey()], limits: UNLIMITED }, { signer: operator });
+      await givenToTheServer(url, systemCredential, accountJwt);
+      const keys = {
+        url,
+        account: account.getPublicKey(),
+        signingSeed: seedOf(signer),
+        operatorSeed: seedOf(operator),
+        system: systemCredential,
+        admin: await credentialOf('admin', account, signer),
+      };
+      if (provisioned) await provisionedAs(url, keys.admin);
+      return keys;
+    },
+    pause: async () => {
+      server.started.kill('SIGSTOP');
+      return async () => { server.started.kill('SIGCONT'); };
+    },
+    restart: async () => {
+      await killed(server.started);
+      const port = new URL(url).port;
+      const conf = path.join(folder, 'server.conf');
+      await writeFile(conf, (await readFile(conf, 'utf8')).replace(/^listen: .*$/m, `listen: 127.0.0.1:${port}`));
+      server = await launched(folder);
+    },
+    stop: async () => {
+      await killed(server.started);
+      await rm(folder, { recursive: true, force: true });
+    },
+  };
+}
+
+/** Gives the server an account's JWT through its system account, as an operator pushes one to a full resolver. */
+async function givenToTheServer(url, systemCredential, accountJwt) {
+  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(systemCredential)) });
+  try {
+    const answer = (await nc.request('$SYS.REQ.CLAIMS.UPDATE', accountJwt)).json();
+    if (answer.error !== undefined) throw new Error(`the server did not take the account: ${answer.error.description}`);
+  } finally {
+    await nc.close();
+  }
+}
+
+async function launched(folder) {
+  const started = await startWatched('nats-server', ['-c', path.join(folder, 'server.conf'), '--ports_file_dir', folder], { env: process.env, stdio: ['ignore', 'ignore', 'pipe'] });
+  let log = '';
+  started.child.stderr.on('data', (chunk) => { log = (log + chunk).slice(-4000); });
+  const ports = await portsOf(folder, started, () => log);
+  return { started, url: ports.nats[0] };
+}
+
+/** Kills the server, even a paused one, and resolves once it has exited. */
+async function killed(started) {
+  started.kill('SIGKILL');
+  await settles(NO_CASE, started.exited, `nats-server ${started.pid} exits on SIGKILL`);
+}
+
+/** A credential of a user of `account` with no limits on what it may do, signed by `signer`. */
+async function credentialOf(name, account, signer) {
+  const user = createUser();
+  const jwt = await encodeUser(name, user, account, {}, { signer });
+  return new TextDecoder().decode(fmtCreds(jwt, user));
+}
+
+async function provisionedAs(url, credential) {
+  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(credential)) });
+  try {
+    await provisionBoard(nc);
+  } finally {
+    await nc.close();
+  }
+}
+
+async function portsOf(folder, started, log) {
+  const file = path.join(folder, `nats-server_${started.pid}.ports`);
+  const ended = () => started.child.exitCode !== null || started.child.signalCode !== null;
+  const ports = await eventually(NO_CASE, () => portsIn(file), (written) => written.nats?.length > 0 || ended(), 'nats-server writes the ports it listens on, or exits');
+  if (!(ports.nats?.length > 0)) throw new Error(`nats-server exited before it listened: ${log()}`);
+  return ports;
+}
+
+/** @returns {Promise<{ nats?: string[] }>} the ports the server wrote it listens on; none while it has written no whole file */
+async function portsIn(file) {
+  try {
+    return JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return {};
+  }
+}

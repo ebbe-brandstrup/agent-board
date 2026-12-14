@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { agyHook } from '../src/agy/hooks.mjs';
 import { receiverCommand, stopInstruction } from '../src/agy/receiver-command.mjs';
@@ -7,11 +7,13 @@ import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { framed } from '../src/receiver/frame.mjs';
 import { memberRecordOperations } from '../src/member-records.mjs';
-import { armedWaiter } from '../src/receiver/waiter-record.mjs';
+import { armedWaiter, RECEIVER_WALK } from '../src/receiver/receiver-walk.mjs';
+import { receiverAnswers } from '../src/receiver/receiver.mjs';
+import { answeredWalk } from '../src/walk.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
-import { virtualClock } from './clock.mjs';
+import { virtualClock } from './support/values/clock.mjs';
 
 const critic = MemberId.parse('run/critic');
 const PLUGIN_ROOT = '/plugins/agent-board';
@@ -238,7 +240,7 @@ test("an agy Stop made once a receiver's first write of its arming has landed, b
   assert.equal(JSON.parse(await stop()).decision, 'continue', 'no receiver yet, so the agent is sent back');
   const held = board.holdOnceTheNextWriteLands();
   const effects = { now: board.clock.now, sessionEnded: () => false, harnessProcess: async () => Object.freeze({ host: 'the-host', pid: 4242, startedAt: 'then' }) };
-  const arming = armedWaiter({ port: board.port, member: critic, session: SessionId.parse(CONVERSATION), receiver: BoardId.fresh(systemClock), presence: 30_000, effects });
+  const arming = answeredWalk(armedWaiter({ session: SessionId.parse(CONVERSATION), receiver: BoardId.fresh(systemClock), presence: 30_000 }), receiverAnswers({ port: board.port, member: critic, effects }), RECEIVER_WALK);
   await held.reached;
   const meanwhile = await stop();
   held.release();

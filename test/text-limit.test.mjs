@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { MAX_TEXT_BYTES, requireWithinLimit } from '../src/text-limit.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';

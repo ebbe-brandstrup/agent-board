@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { openLocalBoard } from './local/adapter.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { runForwarder } from './local/forwarding.mjs';
@@ -7,6 +6,7 @@ import { runNatsForwarder } from './nats/forwarding.mjs';
 import { issue, provision, revoke } from './nats/installation.mjs';
 import { runKeeper } from './nats/keeping.mjs';
 import { timingOf } from './timing.mjs';
+import { defaultViewOf } from './recorder/view-file.mjs';
 
 /** The local forwarder reads the grants in its board's folder, so it takes none named. */
 function forwardingLocally(folder, timing) {
@@ -25,19 +25,17 @@ function forwardingOnNats(config, timing) {
   };
 }
 
-/** The recorder's view beside a board kept in a folder: outside it, since nothing in the board's folder is derived from its record. */
-const VIEW = 'board.sqlite';
-
 /**
  * How each adapter named in a configuration opens: its port, the long-lived process it has where
  * it has one (a board's forwarder, a NATS member's keeper), the NATS installation's own doors, where
  * the board is (its folder or server), where the recorder's view goes where the board has a place
  * beside it, and how to let it go once a command is done with it. A local board's port asks for its
  * forwarder (`openLocalBoard`); `board forward` does not go through the port, so a forwarder never
- * starts another. A NATS board's forwarder is started only by its supervisor.
+ * starts another. A NATS board's forwarder runs under its installation's supervisor, and the NATS
+ * adapter does not take the running command's file, which a local board starts its forwarder from.
  */
 const ADAPTERS = {
-  local: ({ folder }, { env, running, timing }) => ({ port: openLocalBoard(folder, timing, { env, running }), forward: forwardingLocally(folder, timing), where: folder, view: path.join(path.dirname(folder), VIEW), close: async () => {} }),
+  local: ({ folder }, { env, running, timing }) => ({ port: openLocalBoard(folder, timing, { env, running }), forward: forwardingLocally(folder, timing), where: folder, view: defaultViewOf(folder), close: async () => {} }),
   nats: (config, { env, timing }) => {
     const { port, close } = openNatsBoard(config, env, timing);
     const installation = { issue: (request) => issue(config, request, timing), revoke: (request) => revoke(config, request, timing), provision: (request) => provision(config, request, timing) };

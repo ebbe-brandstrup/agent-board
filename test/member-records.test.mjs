@@ -1,11 +1,11 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { memberRecordOperations } from '../src/member-records.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { msOfTime, timeText } from '../src/time-forms.mjs';
-import { virtualClock } from './clock.mjs';
+import { virtualClock } from './support/values/clock.mjs';
 
 const critic = MemberId.parse('run/critic');
 const session = SessionId.parse('the-session');

@@ -1,29 +1,19 @@
-import { describe, test, beforeEach, afterEach, eventually, settles } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
-import { boardFiles } from './local/board-files.mjs';
-import { startForwarderStoppingBeforeTheMark, startStoppedReader } from './local/stopped-reader.mjs';
-import { isStopped, startSupervised } from './run-board.mjs';
-import { commandPath } from './commands.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { boardFiles } from './support/places/local/board-files.mjs';
+import { startForwarderStoppingBeforeTheMark, startStoppedReader } from './support/places/local/stopped-reader.mjs';
+import { isStopped, startWatched } from './support/places/run-board.mjs';
+import { commandPath } from './support/places/commands.mjs';
 import { MemberId } from '../src/member-id.mjs';
-
-/** The text of a file, or undefined where there is none. */
-async function textOf(file) {
-  try {
-    return await readFile(file, 'utf8');
-  } catch (error) {
-    if (error?.code === 'ENOENT') return undefined;
-    throw error;
-  }
-}
 
 /** What a started `board` command answered on its standard output, once it has exited. */
 async function answerOf(started) {
   const chunks = [];
-  started.supervisor.stdout.on('data', (chunk) => chunks.push(chunk));
+  started.child.stdout.on('data', (chunk) => chunks.push(chunk));
   await started.exited;
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
@@ -59,7 +49,7 @@ describe("the local board's published views, which members read in place of the 
   test("a post is answered recorded only once every member's views show it: not while its publication is held before the mark", async (t) => {
     await board.allowForwarders();
     const forwarder = await startForwarderStoppingBeforeTheMark(board);
-    const posting = await startSupervised(process.execPath, [commandPath('board'), 'post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'shown to every member'], { env: board.envOf(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const posting = await startWatched(process.execPath, [commandPath('board'), 'post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'shown to every member'], { env: board.envOf(), stdio: ['ignore', 'pipe', 'pipe'] });
     try {
       await eventually(t.signal, () => isStopped(forwarder.pid), Boolean, 'the forwarder stops as it is about to move the mark');
       const [link] = await readdir(path.join(views(), 'messages'));
@@ -67,7 +57,7 @@ describe("the local board's published views, which members read in place of the 
       const critic = MemberId.parse(MEMBERS.critic);
       assert.deepEqual(await readdir(path.join(views(), 'members', ...critic.toPath(), '.heads')), ['1'], "the critic's head for the commit is written");
       const { value: shown } = await board.run(['show', id, '--as', MEMBERS.builder]);
-      assert.deepEqual([shown.refused, posting.supervisor.exitCode], ['unknown-message', null], 'while the mark does not cover the post, no member is shown it and its post is not answered');
+      assert.deepEqual([shown.refused, posting.child.exitCode], ['unknown-message', null], 'while the mark does not cover the post, no member is shown it and its post is not answered');
       forwarder.kill('SIGCONT');
       const answer = await settles(t.signal, answerOf(posting), 'the post is answered once the mark moves');
       assert.deepEqual([answer.id, typeof answer.thread], [id, 'string'], 'the post is answered recorded');

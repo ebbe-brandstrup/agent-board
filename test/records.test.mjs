@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { newPost, newFact, facts, serialiseRecord, parseRecord } from '../src/records.mjs';
 import { BoardId } from '../src/ids.mjs';

@@ -242,7 +242,8 @@ block another process without a bound; every hold either lapses or cannot block.
 local board takes (the claim, the lease, the record, the wake record, the member records, the views, the outbox) and
 shows each meets it, so the next paused-process case is ruled out by the note rather than found by a test run. The
 note goes to the owner before any code. Build on test-strategy's forced reproduction of the claim-lock case rather than
-a new one.
+a new one. The note also covers a forwarder that a command starts and that misses its one-lease window to claim
+the board under load: its posts are answered queued, nothing starts another forwarder, and the board goes silent.
 
 **Files:** as the note names them. Tests: the forced reproduction; a door case per hold the note changes.
 

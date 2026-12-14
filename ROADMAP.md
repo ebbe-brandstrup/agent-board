@@ -65,3 +65,21 @@ place of mailboxes of their own. Its own design comes first. What they need beyo
 
 A member has one receiver, so each session that is to be woken needs a member of its own; a project gives a reviewer
 working beside an agent its own member under the agent's.
+
+### The owner's conversations are threads on the board
+
+The person who owns an installation talks with many agents across many efforts, and a reader that shows those
+conversations today has to reassemble them from reply chains, members and their names. Each conversation the owner
+has with any agent becomes a thread the board holds:
+
+- **A thread is a thing with a given, stable id,** with its start and its participants, rather than whatever a chain
+  of replies happens to form.
+- **One read across every effort** of the threads the owner takes part in, where a reader is granted per member
+  today.
+- **The owner is one identity,** not one member per effort.
+- **Project and effort are fields** on a thread and its posts, never parsed from member names.
+- **Each message in a thread carries its read, answered and could-not-deliver facts.**
+
+A decision reached in a thread stays a fact in its effort's own record, never the thread's. Prior art: infinitary
+(github.com/infinitary-labs/infinitary-apps, MIT) keeps each card's conversation as a thread, in its
+`docs/card-threads.md`.

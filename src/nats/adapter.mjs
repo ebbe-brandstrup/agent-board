@@ -1,15 +1,17 @@
 import { asPort } from '../adapter.mjs';
+import { refuseUnlessMayAddress } from '../addressing.mjs';
 import { noMessage, refuseUnlessRecipient } from '../forwarder/decisions.mjs';
 import { ASKS, postRequest, readRequest } from '../forwarder/requests.mjs';
 import { leaseSlice } from '../forwarder/liveness.mjs';
 import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
-import { BoardId, requireBoardId } from '../ids.mjs';
+import { BoardId } from '../ids.mjs';
 import { requireMemberId } from '../member-id.mjs';
 import { handedMessage, parseRecord } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
-import { asRefusal, BUCKETS, connectBoard, isLive, reconnecting } from './board-client.mjs';
+import { asRefusal, connectBoard, reconnecting } from './board-client.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
+import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { STREAM } from './layout.mjs';
 import { requestsOf } from './request-slots.mjs';
 import { postFilters, readableFilters } from './permissions.mjs';
@@ -23,7 +25,6 @@ import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
 
 /** How long one pull of the listener's consumer waits for a message before it is made again. */
 const PULL_MS = 30_000;
-const json = (value) => JSON.stringify(value);
 
 /**
  * The NATS board's port. It reaches the server as the member whose keeper `BOARD_KEEPER` names, so
@@ -142,8 +143,9 @@ async function post(client, connection, { from, to, text, replyTo, id }, timing)
  */
 function refuseUnlessAddressable(client, address) {
   const from = requireMemberId(address.from);
-  const filter = SUBJECTS.postsFrom(from, requireMemberId(address.to).segments.length);
-  if (!readableFilters(client.permissions, from).includes(filter)) throw new BoardRefusal('not-granted', `${address.from} may not post to ${address.to}`);
+  const to = requireMemberId(address.to);
+  const filter = SUBJECTS.postsFrom(from, to.segments.length);
+  refuseUnlessMayAddress(from, to, readableFilters(client.permissions, from).includes(filter));
 }
 
 /** @returns {Promise<import('../records.mjs').Post | undefined>} the message `id`, where the member may read it */
@@ -196,7 +198,7 @@ async function show(client, reader, id) {
 async function posts(client, reader, from) {
   requireCaller(client, reader);
   const filters = readableFilters(client.permissions, requireMemberId(from));
-  if (filters.length === 0) throw new BoardRefusal('not-granted', `${reader} may not read the posts of ${from}`);
+  refuseUnlessMayListPosts(reader, from, filters.length > 0);
   const stored = (await Promise.all(filters.map((filter) => client.list(STREAM, filter)))).flat().sort((a, b) => a.seq - b.seq);
   return stored.map((one) => parseRecord(one.string()));
 }
