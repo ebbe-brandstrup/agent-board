@@ -5,7 +5,7 @@ proven once, at the cheapest boundary that can show it. This document is for rea
 is the overview, §3 the strategy as `TESTING.md` will state it, §4 the map from today's `test/` to that shape, with
 what each move is measured to cost. The case-by-case map is in
 [`2026-12-12-085249-test-strategy-map.md`](2026-12-12-085249-test-strategy-map.md). The journal is
-[`.journals/2026-12-12-085249-test-strategy.md`](../.journals/2026-12-12-085249-test-strategy.md).
+[`.journals/2026-12-12-085249-test-strategy.md`](../../.journals/2026-12-12-085249-test-strategy.md).
 
 ## 1. Overview
 

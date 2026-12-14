@@ -17,7 +17,7 @@ per board type, replace the dist re-run.
 **Spec:** [`2026-12-12-085249-test-strategy-design.md`](2026-12-12-085249-test-strategy-design.md), with the case map
 [`2026-12-12-085249-test-strategy-map.md`](2026-12-12-085249-test-strategy-map.md). This plan restates neither.
 
-**Journal:** [`.journals/2026-12-12-085249-test-strategy.md`](../.journals/2026-12-12-085249-test-strategy.md).
+**Journal:** [`.journals/2026-12-12-085249-test-strategy.md`](../../.journals/2026-12-12-085249-test-strategy.md).
 
 ## Implementation handoff
 
@@ -85,7 +85,7 @@ Each is run from the worktree's root. The baseline is at `cb85394` unless it say
 
 - [ ] Merge `main` into the branch (`git merge main`); forwarder-on-demand changes many test files and may have merged.
 - [ ] For each test file the merge changed, re-read its cases against the map and update the map's rows in
-  `specs/2026-12-12-085249-test-strategy-map.md`.
+  `specs/done/2026-12-12-085249-test-strategy-map.md`.
 - [ ] Record S5's base set in the journal: the command's output, verbatim.
 - [ ] Commit: `test-strategy: the case map against main`.
 
@@ -238,7 +238,7 @@ renamed for their door; the files emptied by T3–T5 removed.
   assertion that failed recorded in the journal.
 - [ ] Commit.
 
-### T9: The record
+### [x] T9: The record
 
 - [ ] Follow the record half of shipping: bring the branch level with `main`, move this design, plan and map to
   `specs/done/`, write the `EFFORTS.md` entry for `test-strategy` in the shape its header describes, linking the
