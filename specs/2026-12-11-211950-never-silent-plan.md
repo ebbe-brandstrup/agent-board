@@ -247,8 +247,19 @@ the board under load: its posts are answered queued, nothing starts another forw
 
 **Files:** as the note names them. Tests: the forced reproduction; a door case per hold the note changes.
 
-- [ ] **Design note**, ruled by the owner.
-- [ ] **Write the failing cases** the note names. **Run**; see them fail. **Implement**; the whole set green twice.
+The owner's rulings on the note: the forwarder's lease becomes one owned record, which removes the claim lock; a
+forwarder a command started is not killed when it misses its window; a record file is opened non-blocking, and only a
+regular file is read; a listen and a receiver's wait ask for a forwarder once per lease slice; the rule stops at the
+board folder, so the recorder's own view file is its caller's; and there is no upgrade path. The record's write lock is
+not decided yet. Commit files replacing SQLite are prototyped first, and an adversarial review tries to reproduce, on
+the prototype, the first release's failure rounds that led to SQLite (concurrent forwarders, lost views, name reuse).
+The owner approves the build after that.
+
+- [x] **Design note**, ruled by the owner, except the record's write lock.
+- [ ] **T4d-1.** Write the failing cases for the claim, the missed window, the non-blocking read and the waits.
+      **Run**; see them fail. **Implement**; the whole set green twice. **Commit.**
+- [ ] **T4d-2.** Prototype the commit files and run the adversarial review, then get the owner's ruling.
+- [ ] **T4d-3.** Build what was ruled for the record, with its failing cases first. The whole set green twice.
       **Commit.**
 
 ### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
