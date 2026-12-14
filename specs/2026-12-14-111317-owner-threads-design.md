@@ -1,0 +1,279 @@
+# The owner's conversations are threads on the board
+
+**Journal:** [`.journals/2026-12-14-111317-owner-threads.md`](../.journals/2026-12-14-111317-owner-threads.md), which
+holds the measurements, the owner's rulings and the alternatives that lost.
+
+## 1. The problem
+
+The person who owns an installation talks with many agents across many efforts. What he types and what each agent
+finally answers are buried in a session's tool calls, and a reader that wants to show those conversations has to
+reassemble them from reply chains, members and member names. In his words: "I type something in and it gets lost in a
+jungle of tool calls and assistant messages until eventually there's a stop turn and there's a final report or answer
+back to me."
+
+**The claim this effort makes true:** every ask the owner puts to any agent, typed into its terminal or answered from
+a reader, is a thread on the board with a given id, holding his messages and the agent's closing replies and nothing
+else, with each message's read, answered and could-not-deliver facts, in every harness the board supports. A reader,
+such as a web hub that stores nothing, lists, sorts, groups and answers those threads from one read of the board.
+
+**Goals.**
+
+- A thread is one ask and what follows it, never one session: he asks one session several unrelated things, sometimes
+  at once, and each is followed separately (his ruling, journal).
+- A thread has a given, stable id; a replacement session continues a thread when handed its id, never by guessing.
+- The owner is one identity across every effort, and reads every thread he is in under that identity alone.
+- Project, effort and any question a thread is about are fields on its posts, never parsed from names or text.
+- His read state and his finished state per thread are facts on the board, so a reader derives every view.
+- Where a reply is filed wrongly, a move corrects it as a fact, never an edit.
+
+**Non-goals.** The hub itself, and any view the hub derives (sorting, grouping, "whose turn"). Recording a decision:
+a decision reached in a thread stays in its source's own record, and a thread post is never one. Copying an agent's
+tool calls or intermediate messages. A thread between two agents with the owner absent: agents already talk through
+posts and reply chains.
+
+**Anti-goals.** An answer to an ask that reaches the terminal and never the board. Two unrelated asks joined by a
+guess the owner cannot see or undo. A reader that must parse member names or message text to know what a thread is
+about. A post or fact changed in place.
+
+## 2. What was measured
+
+Each harness's prompt-side and turn-end events were observed against real sessions (Claude Code 2.1.346, pi 1.10.0,
+agy 1.5.30, Codex 0.170.0 embedded); the journal's "Measured" entry holds the results and where the raw events are.
+The design rests on these facts:
+
+- **F1. Whether a person typed a prompt is known for certain only at turn end, in every harness.** Only pi marks it on
+  the prompt event (`input.source`). Claude Code records it in the transcript (`origin.kind`, `promptSource`), written
+  after `UserPromptSubmit` and before `Stop`; Codex in the turn's `turn_trigger` and each prompt's `client_id`; agy in
+  the step before the turn (`USER_INPUT`/`USER_EXPLICIT`).
+- **F2. A board wake and a harness's background completion look alike** in Claude Code and agy. The board tells its own
+  wakes apart because it knows the frames it handed over. Codex and pi have no background-completion turns.
+- **F3. Several prompts can end in one closing reply** in every harness: a prompt typed while the agent works joins the
+  running turn or becomes the next one, depending on the harness, the key pressed and the moment. In Claude Code a
+  prompt typed during the final text is answered in a turn no prompt event named, so only the transcript pairs it.
+- **F4. The closing reply is readable at turn end in every harness:** `last_assistant_message` on Claude Code's and
+  Codex's `Stop`, the last `turn_end.message` before pi's `agent_settled`, and agy's last `PLANNER_RESPONSE` step,
+  already in the transcript at `Stop`. A Codex interrupt fires `Interrupt` and no `Stop`. A Claude Code `Stop` hook must
+  print nothing, since added context continues the turn.
+- **F5. A door can tell the agent something for the turn in every harness,** wakes included: Claude Code's and Codex's
+  `additionalContext`, pi's `input` transform, agy's `PreInvocation` `injectSteps`.
+- **F6. Keystrokes a program types into a terminal are a person's prompt to every harness,** and so to the board.
+
+## 3. Approaches
+
+**One thread per session or one per ask.** A thread per session was the posting side's first proposal: the thread id
+is the session's, and nothing has to decide which ask a reply answers. It lost on the owner's requirement: he asks one
+session several things and loses track of each ask, and a session-scoped id cannot be continued by a replacement
+session. One thread per ask was chosen, and with it the problem of tying replies to asks.
+
+**Which ask a reply answers** (the owner's ruling, after worked examples; journal).
+
+1. **Chosen: the agent may say, and a structural default holds where it does not.** During a turn the agent may name
+   the ask its reply answers, or that a message of the owner's continues an earlier ask or starts a new one. Where it
+   says nothing, the turn's messages from the owner and its reply are one ask, and a reply from a turn the owner did
+   not start is posted unfiled. Only the agent knows which ask an answer arriving after background work belongs to.
+2. **Turn structure alone.** Fully mechanical, but an answer that arrives in a turn finished background work started
+   belongs to no thread, which is the problem the effort exists for.
+3. **The agent posts each answer itself, with no turn-end copy.** Explicit, but rests wholly on the agent remembering,
+   and duplicates what the terminal shows.
+
+**When the owner's typed message is posted** (the owner's ruling). At turn end, with the reply, because only then does
+every harness know he typed it (F1). Rejected: at once, classified from what each harness offers at prompt time, which
+in Claude Code is the shape of the text alone.
+
+**The default when the agent is silent** (the owner's ruling). One turn is one ask: the reply is one message, so a
+turn is one exchange, and quick messages that land in one turn need nothing. Rejected: each message its own ask, which
+makes three threads of one ask and strands or copies the single reply.
+
+**An unattributed reply from a turn the owner did not start** (the owner's ruling). A thread of its own, one post,
+marked unfiled, which he files into an ask or dismisses. Rejected: posting nothing, which loses the late answer; one
+unfiled thread per session, whose posts would share one read and finished state.
+
+**Moves** (the owner's ruling). By the owner in a reader and by the agent on his word, both writing the same fact.
+
+## 4. The model
+
+The board's shape stands: members, immutable posts from one member to another, facts appended beside them, one
+forwarder that alone appends to the lasting record. This effort adds an owner identity, a given thread on a post, two
+repeatable fact kinds and two doors per harness; it does not add a second store or a record kind beside posts and
+facts.
+
+### P-OWNER: the owner is one member
+
+The installation's grants define one member for the owner, whose entry names his operating-system user. Every thread
+post is from him or to him, so the threads he is in are his own traffic, which a member already reads without any
+grant: **one read across every effort needs no new read grant.** A reader such as the hub runs as the owner's member.
+On NATS it holds his credential through a keeper, as any member does.
+
+Every agent that talks with him may address him, and he may address every agent. With prefix grants (P-NEEDS) his
+entry addresses the installation's agents by prefix, so adding an agent changes no table of his.
+
+### P-THREAD: a thread is a given id on a post
+
+A post gains an optional given thread, `board post --thread <id>`. A post that names none keeps today's rule: a reply
+belongs to its parent's thread and any other post starts a thread whose id is its own. **A thread's id is the id of
+its first post**, given by whoever made that post, so it never derives from content or time and survives any session
+that took part in it. A replacement session continues a thread only when handed its id: by the coordinator that
+started it, or by a message of the owner's on that thread reaching it through its receiver.
+
+A post into a given thread is refused `unknown-thread` where the board holds no post with that id, so a typo cannot
+make a thread nobody started. Any member that may address the owner may post into a thread he is in; who posted is on
+every post.
+
+**Fields.** Every post the doors make carries the fields the integrator gives the door for the session, at least
+`project` and `effort`, verbatim and uninterpreted, as structured fields on a post (P-NEEDS). A thread's fields are
+its first post's. A thread an agent opens about a question put to the owner carries an opaque reference to it,
+`question: { source, id }`: the board shows it and never reads it, and an answer that records a decision goes through
+the source that owns the question, never through the board.
+
+### P-RECORDED: the owner's typed message is recorded by the agent's member
+
+The owner's message typed into a terminal reaches the board through the agent's door, which runs as the agent, not as
+him. It is posted as a post **from the owner to the agent, recorded by the agent**: its `verifiedBy` is `recorded`, and
+it names the recording member. The board then says exactly what it knows: that this member says the owner typed this,
+not that the owner sent it. A member may record only posts from members its grants list under a new grant, `record`,
+and only addressed to itself. A recorded post is delivered and read as it is recorded, since the session already had
+it. A message the owner sends from a reader is an ordinary post from him, verified as the board verifies any member.
+
+Where the owner and his agents run as one operating-system user on a local board, any of their processes can post as
+him, as the board already says of a member that shares its user: `recorded` then says how a message honestly reached
+the board, not that it could not have arrived otherwise. Where the owner runs as a user of his own, or on NATS with a
+credential of his own, a post from him is his alone. This effort changes neither.
+
+### P-FILED: where a post is filed is a fact, and a move is a later one
+
+A post's thread is where it was posted. A **`filed`** fact moves it: post, thread, by whom, when. A post's current
+thread is its latest `filed` fact, else its own thread. A move into a new ask files the post into a thread whose id is
+the post's own id, so the moved post heads it. Each post the doors make also carries how it was filed, as a field:
+`agent` (the agent said), `default` (the structural default) or `unfiled`, so a reader shows which filings to check.
+
+Who may move a post: the owner, any post in a thread he is in; an agent's member, a post it posted or recorded. Moves
+keep every other fact: read, answered and could-not-deliver are about the post, wherever it is filed.
+
+### P-FINISHED: finished is the owner's fact about a thread
+
+**`finished`** and **`reopened`** are facts by a member about a thread at a time. A thread is finished for a member
+while its latest such fact is `finished` and nothing has been posted into it or filed into it since. So any later
+message reopens it, a move into a finished thread reopens it, a move out does not, and a thread emptied by moves has
+no posts and leaves every list. Each member has its own; the hub reads the owner's.
+
+`filed`, `finished` and `reopened` can recur for one post or thread, so each carries a given id of its own, where
+`delivered`, `read` and `answered` keep the id of their post and kind. A retry with the same id is the same fact.
+
+**Read** stays the per-message `read` fact, written by the owner's member when a reader shows him a message. "A reply
+since I wrote" is derived from his last message in the thread and the posts after it; "could it be delivered" is
+never-silent's `undeliverable` fact on his message to a session (P-NEEDS).
+
+### P-TURN: one record of the turn, kept by the doors
+
+Each member's session keeps one current **turn record**, beside never-silent's member record and written only by the
+member's own processes: the owner's messages seen this turn, each with the id minted for it, and what the agent has
+said about filing. The prompt door adds to it, `board ask` adds to it, and the turn-end door consumes it.
+
+### P-DOORS: a prompt door and a turn-end door in every harness
+
+agent-board ships both in the built door of each harness that never-silent ships, on the events listed below, and an
+integrator only registers the door and gives it the session's fields.
+
+| Harness | Prompt door | Turn-end door | Owner's messages of the turn come from |
+| --- | --- | --- | --- |
+| `claude` | `UserPromptSubmit` | `Stop`, printing nothing | the transcript's entries for the turn, `promptSource` `typed` or `queued` |
+| `pi` | `input` | `agent_settled` | `input` events with `source: "interactive"` since the run started |
+| `codex` | `UserPromptSubmit` | `Stop`, and `Interrupt` | the transcript's `turn_trigger` and each prompt's `client_id` |
+| `agy` | `PreInvocation` | `Stop` | the transcript's `USER_INPUT`/`USER_EXPLICIT` steps of the turn |
+
+**The prompt door** mints an id for the prompt, adds it to the turn record, and tells the agent through the
+harness's per-turn context (F5): the id this message takes if the owner typed it, the session's open asks with their
+ids and first lines, and the one command that files otherwise. It posts nothing.
+
+**`board ask <thread|new> [--message <id>]`**, run by the agent during the turn, records in the turn record that the
+turn's reply answers that ask (repeatable: the reply is filed into each ask named), or, with `--message`, that one of
+the owner's messages goes to that ask (`new`: it heads its own). It is refused `unknown-thread` for a thread the board
+does not hold, and `bad-invocation` for a message the turn record does not hold.
+
+**The turn-end door** decides and posts, from the turn record, the harness's own record of the turn and the closing
+reply (F4). This is a pure rule over those values, `filing(turn)`:
+
+1. The owner's messages of the turn are the prompts the harness records as typed by a person (F1), and any message from
+   the owner the receiver handed over in the turn.
+2. A message the agent named with `--message` goes to the ask it named. The rest are one ask: the first ask the agent
+   named for the reply, else the thread of the first of them that already has one (a message from a reader), else a
+   new thread headed by the first. So "for the X thing, also do Y" followed by `board ask X` files both into X.
+3. The reply goes to each ask the agent named for it, else to the turn's one ask from rule 2. In each ask it goes to,
+   it is its own post replying to the ask's latest message from the owner, which writes that message's `answered`
+   fact. A turn with no message from the owner and nothing said, in a session the owner has written to, that a board
+   wake did not start, posts its reply to a new thread of its own, marked `unfiled`.
+4. Otherwise nothing is posted: a turn a board wake started is the agent's conversation with another member, and a
+   session the owner has never written to is not one of his conversations. An interrupted turn posts the owner's
+   messages with no reply.
+
+Every post the door makes has an id minted in the turn record, so a retried hook posts the same posts. A door fails
+open as never-silent's doors do: a board refusal is reported on standard error and the session goes on.
+
+**What a door cannot know (F6).** A program that types into a terminal pane types as the owner. An installation that
+wakes agents that way, rather than through the board, has those prompts recorded as his; the README says so.
+
+### P-READ: the reads a reader needs
+
+- **`board threads --as <member>`**: each thread the member is in, with its fields, its first and last post, who wrote
+  last, the member's unread count, whether it is finished for the member, how its posts were filed, and the state and
+  since of each other participant (never-silent's member state).
+- **`board thread <id> --as <member>`**: its posts in order, each with its facts and how it was filed.
+- **`board file <post> <thread|new> --as <member>`**, **`board finish <thread> --as <member>`** and **`board reopen
+  <thread> --as <member>`** write the facts above.
+
+The recorder's view gains the fields, the given thread and the new facts, so a view holds threads as the board does.
+
+## 5. What this effort needs from the others
+
+**From never-silent** (implementing):
+
+- The member state record and `board state`, shown beside each thread's agent. Used as built.
+- The `undeliverable` fact, on the owner's messages sent from a reader to a session that cannot be reached. Used as
+  built.
+- **A member that reads without a session is never judged out of reach.** The owner's member has no harness and reads
+  through a reader that may not be running; under never-silent's rule every reply to him would be undeliverable after
+  the bound. The grants mark such a member (`"session": "none"` in its entry), and the rule passes over it. Rejected:
+  passing over every member that has never had a session, which would hide an agent whose receiver never armed, the
+  silence never-silent exists to show. Raised with never-silent by mail; if it is not in its scope, this effort adds
+  it once never-silent is on `main`.
+- The built door per harness, the harness contract document and the real-harness suite, which this effort extends with
+  the prompt and turn-end doors, the contract's new entries (where prompt origin, the closing reply and per-turn
+  context come from) and one real-harness case per harness (§6).
+
+**From the shared-board entry** (not started): structured fields on a post, and addressing by prefix. Both are on
+this effort's path, so this effort builds them, in the shape that entry describes, as its first steps, and removes
+them from that entry. It builds only addressing by prefix: reading by prefix and read-grant changes without a new NATS
+credential stay with that entry, since the owner reads only his own traffic.
+
+**Order.** Fields, prefix addressing, the given thread, recorded posts, `filed`, `finished` and the reads depend only
+on `main`. The doors and the grants mark extend never-silent's doors and rule, so they are built on `main` once
+never-silent has merged; the plan takes them last. Its other parts (retiring members, letting a finished group go, one read of what changed) are not needed.
+Letting a finished group go, when built, must keep a thread the owner is in until he has finished it or the
+installation's rule removes it: a recorded constraint on that entry.
+
+## 6. Acceptance criteria
+
+Ids continue never-silent's. Each is a case in the package's suites; A44 is the real-harness suite.
+
+| Id | Claim | Scenario |
+| --- | --- | --- |
+| A34 | A post may name a given thread, and a thread's id is its first post's id. | A post with `--thread` of a held post joins it; of an id the board does not hold is refused `unknown-thread`; without, today's rule holds; on both boards. |
+| A35 | Fields are carried verbatim. | A post's fields are shown by `show`, `posts`, `listen`, `threads` and the frame's header, unchanged, and never interpreted. |
+| A36 | Addressing by prefix. | A member granted a prefix may address every member under it and none outside, on both boards, including a member defined after its credential was issued. |
+| A37 | A recorded post says what the board knows. | A member granted `record` for the owner posts from the owner to itself, `verifiedBy: recorded` naming it; recording for another member, or to another recipient, is refused `not-granted`. |
+| A38 | Where a post is filed is its latest `filed` fact. | A move changes the post's thread and keeps its read and answered facts; a move to `new` makes the post head a thread with its id; an agent moving a post it neither posted nor recorded is refused. |
+| A39 | Finished is derived from facts and reopened by any later post or filing. | Finished, then a post: open; finished, then a move in: open; finished, then a move out: finished; a thread emptied by moves is not listed. |
+| A40 | `filing(turn)` files each turn as ruled. | Hand-written turns: one prompt; three prompts in one turn; the agent naming an ask, two asks, and `new` for one message; a reader's message in the turn; a background-completion turn silent (unfiled); a board-wake turn silent (nothing); an interrupted turn; a retried turn posting the same ids. |
+| A41 | Each harness's turn-end door reads the turn as its row says. | Each door fed the recorded events and transcripts of every case the probes measured (typed, typed while busy, wake, background completion, slash command) files the owner's messages and the reply as `filing` decides. |
+| A42 | The prompt door tells the agent its ids, and posts nothing. | For each harness's recorded prompt events, the door's answer carries the minted id and the open asks in that harness's context shape, and no post is made; the Claude Code `Stop` door prints nothing. |
+| A43 | One read gives a reader every thread the owner is in, across efforts. | Threads with agents of several efforts under the owner's member alone, no other grant: `threads` lists each with fields, last writer, unread, finished and each agent's state. |
+| A44 | Each harness posts the owner's ask and the agent's reply into one thread, against a real session, at every ship. | One case per harness in the real-harness suite: a typed prompt and its reply land in one new thread with the session's fields; a second prompt the agent files into the first ask with `board ask` joins it. |
+
+## 7. Left to the builder
+
+- The shape of the turn record on each board, and how a door matches the harness's transcript entries to the ids it
+  minted at prompt time.
+- How the integrator gives a door the session's fields (environment, flag), within "never parsed from names".
+- How many open asks the prompt door lists, and the wording it tells the agent, within P-SELF-EXPLAINING.
+- The shape of the `filed`, `finished` and `reopened` records and their ids.
+- The output shape of `threads` and `thread`.
