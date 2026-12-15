@@ -8,6 +8,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { boundedClock, virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { timingOf } from '../src/timing.mjs';
 
 const closed = () => new BoardRefusal('no-board', 'the connection to the board closed');
 const HOUR = 3_600_000;
@@ -41,8 +42,10 @@ function doorAnswering({ held = async () => undefined, refusal = async () => und
   return { door, writes, clock, renew: () => { until = leaseUntil(clock.now(), FORWARDER_LEASE); } };
 }
 
-const posting = (clock, from = builder) => ({ clock, from, forwarderAskedEvery: FORWARDER_LEASE / 4, reachWithin: REACH_WITHIN });
-const reading = (clock) => ({ clock, forwarderAskedEvery: FORWARDER_LEASE / 4, reachWithin: REACH_WITHIN });
+/** The opened board's timing a submission paces itself on: the case's clock, the forwarder lease, and a command's deadline where given. */
+const timingWith = (clock, deadline) => timingOf({ forwarder: FORWARDER_LEASE }, clock, { deadline });
+const posting = (clock, from = builder, deadline = undefined) => ({ timing: timingWith(clock, deadline), from, reachWithin: REACH_WITHIN });
+const reading = (clock, deadline = undefined) => ({ timing: timingWith(clock, deadline), reachWithin: REACH_WITHIN });
 
 test('the next step is delivered once the board holds the post, refused once the forwarder refused it, and checked for a live forwarder only after those', () => {
   const held = { thread: 'T' };
@@ -51,6 +54,26 @@ test('the next step is delivered once the board holds the post, refused once the
   assert.deepEqual(nextStep({ refused, hasForwarder: false }), { step: 'refused', refused });
   assert.deepEqual(nextStep({ hasForwarder: false }), { step: 'queued', why: 'no-forwarder' });
   assert.deepEqual(nextStep({ hasForwarder: true }), { step: 'wait' });
+});
+
+test("the command's deadline, once come, queues a request the forwarder has not decided, whether or not one runs, and a decision found by then still wins", () => {
+  const held = { thread: 'T' };
+  const refused = new BoardRefusal('not-granted', 'no');
+  for (const hasForwarder of [true, false]) assert.deepEqual(nextStep({ hasForwarder, deadlineCome: true }), { step: 'queued', why: 'time-limit' }, String(hasForwarder));
+  assert.deepEqual(nextStep({ held, hasForwarder: true, deadlineCome: true }), { step: 'delivered', held });
+  assert.deepEqual(nextStep({ refused, hasForwarder: true, deadlineCome: true }), { step: 'refused', refused });
+});
+
+test("a read whose ask for a forwarder is cut off by the command's deadline is answered queued for the time limit, not for want of a forwarder", async () => {
+  const clock = virtualClock();
+  const deadline = clock.now() + 2000;
+  const { door } = doorAnswering({ live: false, clock });
+  door.hasForwarder = async () => {
+    clock.advance(2000);
+    return false;
+  };
+  const answer = await submitRead(door, { message: BoardId.fresh(systemClock), fact: ASKS.read, attempt: BoardId.fresh(systemClock) }, { kind: 'read' }, reading(clock, deadline));
+  assert.deepEqual(answer, { recorded: false, queued: 'time-limit' });
 });
 
 test('a post waits however long a live forwarder takes, an hour past the old five seconds included, and answers delivered once the board holds it', async () => {
@@ -119,6 +142,23 @@ test('a post whose id another post took while it waited is refused id-reused, no
   const clock = virtualClock();
   const { door } = doorAnswering({ clock, held: async () => sentBy(builder, { ...request, text: 'goodbye' }) });
   await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), (error) => error.code === 'id-reused');
+});
+
+test("a read whose look at the board keeps failing once its request is written ends at the command's deadline, queued for the time limit, not at `reachWithin`", async () => {
+  const clock = boundedClock();
+  const deadline = clock.now() + 2000;
+  const { door, writes } = doorAnswering({ clock, held: async () => { throw closed(); } });
+  const answer = await submitRead(door, { message: BoardId.fresh(systemClock), fact: ASKS.read, attempt: BoardId.fresh(systemClock) }, { kind: 'read' }, reading(clock, deadline));
+  assert.deepEqual([answer, writes.length, clock.now() <= deadline], [{ recorded: false, queued: 'time-limit' }, 1, true], `ended ${clock.now() - deadline} ms after the deadline`);
+});
+
+test("a post whose write keeps failing ends at the command's deadline, unconfirmed, not at `reachWithin`", async () => {
+  const clock = boundedClock();
+  const deadline = clock.now() + 2000;
+  const { door } = doorAnswering({ clock });
+  door.write = async () => { throw closed(); };
+  await assert.rejects(submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock, builder, deadline)), (error) => error.code === 'unconfirmed');
+  assert.ok(clock.now() <= deadline, `ended ${clock.now() - deadline} ms after the deadline`);
 });
 
 test('a post whose wait for its outcome fails once its request is written, the board staying out of reach for the whole of `reachWithin`, answers queued as unreachable, never writing it twice', async () => {

@@ -7,9 +7,10 @@ import { eventually } from '../../values/watchdog.mjs';
 
 /**
  * A folder holding a `board.mjs` that runs the package's `board` command as it is, except that the
- * first forwarder run from it after `arm()` that is about to remove its own lease record, as a
- * forwarder ending idle does, waits there until `letGo()`: it has decided to stop, and its record
- * is still live. Every other removal is made as the command makes it. A board command run from
+ * first forwarder run from it after `arm()` that is about to land the release of its lease, as a
+ * forwarder ending idle does, waits there until `letGo()`: it has decided to stop, and its lease is
+ * still live. A release is told from a renewal by the lease it lands: its own, lapsing earlier than
+ * the version it replaces. Every other write is made as the command makes it. A board command run from
  * this file (`run`) starts its forwarder from it too, as the `board` entry beside the running
  * command.
  *
@@ -37,7 +38,7 @@ export async function entryHeldAtRelease(scratch) {
   return {
     run: async (board, args) => valueOf(await runProcess(process.execPath, [entry, ...args], { env: board.envOf() })),
     arm: () => writeFile(path.join(control, 'armed'), ''),
-    stopping: async (signal) => Number(await eventually(signal, () => readFile(stopping, 'utf8').catch(() => ''), (pid) => pid !== '', 'a forwarder ending idle waits before it removes its record')),
+    stopping: async (signal) => Number(await eventually(signal, () => readFile(stopping, 'utf8').catch(() => ''), (pid) => pid !== '', 'a forwarder ending idle waits before it lands the release of its lease')),
     letGo: () => writeFile(path.join(control, 'go'), ''),
   };
 }
@@ -48,18 +49,21 @@ import { existsSync, readFileSync, renameSync, watch, writeFileSync } from 'node
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 const control = ${JSON.stringify(control)};
-const rm = fsp.rm;
-fsp.rm = async (file, options) => {
-  if (isOwnRecord(String(file)) && tookTheTurn()) await letGo();
-  return rm(file, options);
+const link = fsp.link;
+fsp.link = async (from, to) => {
+  if (isOwnRelease(String(from), String(to)) && tookTheTurn()) await letGo();
+  return link(from, to);
 };
 syncBuiltinESMExports();
 await import(${JSON.stringify(board)});
 
-function isOwnRecord(file) {
-  if (path.basename(path.dirname(file)) !== 'forwarders' || !file.endsWith('.json')) return false;
+function isOwnRelease(from, to) {
+  const landing = /\\/forwarders\\/lease\\/(-?\\d+)\\/(\\d+)\\.json$/.exec(to);
+  if (landing === null) return false;
   try {
-    return JSON.parse(readFileSync(file, 'utf8')).pid === String(process.pid);
+    const next = JSON.parse(readFileSync(from, 'utf8'));
+    const current = JSON.parse(readFileSync(path.join(path.dirname(to), landing[1] + '.json'), 'utf8'));
+    return next.pid === String(process.pid) && Date.parse(next.until) < Date.parse(current.until);
   } catch {
     return false;
   }

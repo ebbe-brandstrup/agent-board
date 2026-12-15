@@ -1,6 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { userInfo } from 'node:os';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { ownFoldersOf, writerInBoard, writerInOwnFolders } from '../src/local/board-folders.mjs';
@@ -147,12 +148,27 @@ test('a read that meets a write moving the record on reads it again, and answers
 test("a read of a whole record answers it as readOwnedRecord does, and a place holding no whole version is refused with the error its reader gives", async () => {
   const { own, place } = await newRecord();
   const refusal = (what) => new BoardRefusal('bad-record', `refused: ${what}`);
-  assert.deepEqual(await readWholeOwnedRecord(place, refusal), { text: undefined, version: -1 });
+  assert.deepEqual(await readWholeOwnedRecord(place, { damaged: refusal }), { text: undefined, version: -1 });
   await commit(own, place, -1, 'v0');
-  assert.deepEqual(await readWholeOwnedRecord(place, refusal), { text: 'v0', version: 0 });
+  assert.deepEqual(await readWholeOwnedRecord(place, { damaged: refusal }), { text: 'v0', version: 0 });
   const damaged = (await newRecord()).place;
   await mkdir(path.join(damaged, '3'), { recursive: true });
-  await assert.rejects(readWholeOwnedRecord(damaged, refusal), (error) => error.code === 'bad-record' && error.message.startsWith(`refused: ${damaged} holds no whole version: `));
+  await assert.rejects(readWholeOwnedRecord(damaged, { damaged: refusal }), (error) => error.code === 'bad-record' && error.message.startsWith(`refused: ${damaged} holds no whole version: `));
+});
+
+test("a place this process may not read is read as no record, saying what refused it, and refused only where its reader refuses an unreadable place", { skip: userInfo().uid === 0 && 'root reads every folder, whatever its mode' }, async () => {
+  const { own, place } = await newRecord();
+  await commit(own, place, -1, 'v0');
+  await chmod(place, 0o000);
+  try {
+    const read = await readOwnedRecord(place);
+    assert.deepEqual([read.text, read.version, read.unreadable?.startsWith('EACCES')], [undefined, -1, true], JSON.stringify(read));
+    assert.deepEqual(await readWholeOwnedRecord(place, { damaged: () => new Error('not damaged') }), { text: undefined, version: -1 });
+    const refusal = (what) => new BoardRefusal('bad-record', `refused: ${what}`);
+    await assert.rejects(readWholeOwnedRecord(place, { damaged: refusal, unreadable: refusal }), (error) => error.code === 'bad-record' && error.message.startsWith(`refused: ${place} cannot be read by this process: EACCES`));
+  } finally {
+    await chmod(place, 0o755);
+  }
 });
 
 /** The temporary folder a first commit stages its place in, as it stands while the writer waits to make the place. */

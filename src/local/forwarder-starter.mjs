@@ -4,7 +4,7 @@ import path from 'node:path';
 import { boardFolder } from './board-folder.mjs';
 import { makeBoard } from './board-folders.mjs';
 import { removeIfPresent, temporaryNameFor } from './files.mjs';
-import { isLive, readForwarderRecords } from './forwarder-record.mjs';
+import { isLive, readForwarderLease } from './forwarder-record.mjs';
 import { boardEntryBeside, launchDetached } from './forwarder-launch.mjs';
 import { forwarderArgs, mayStartOn, nextLook, outcomeOfStart, whetherToStart } from './forwarder-starting.mjs';
 
@@ -16,19 +16,21 @@ export const FORWARDER_LOG = 'forwarder.log';
  * spawns `board forward --watch <STARTED_WATCH_MS> --idle <the board's idle lease>` in the board
  * folder, detached from the command, in a session of its own, from the `board` entry beside the
  * running command, and the forwarder it spawns claims the board's lease or is refused it
- * (`takeForwarderRecord`), so starting one is "spawn one and let the claim decide".
+ * (`takeForwarderLease`), so starting one is "spawn one and let the claim decide".
  *
  * Askings that overlap share one attempt. It starts nothing where a forwarder's lease is live, nor
  * where the running user neither owns the board folder nor is making it, since only the owner writes
  * a lease. It waits for the forwarder it started for at most one forwarder lease, the board's own
- * measure of a forwarder that is not making progress; one that has neither a live lease nor ended by
- * then is given up on and killed, so a command that keeps asking does not leave hung forwarders
- * behind, one for each try. It is killed with SIGKILL rather than asked to stop with SIGTERM, which a
- * forwarder whose process is stuck never acts on; one that took the lease in the moment before it
- * was killed leaves a record that lapses after one lease. Where a start gave no live lease, or could
- * not be made, as where the output file or the board folder cannot be written or the `board` entry
- * is not there, it is not tried again for a slice of the forwarder's lease (`leaseSlice`), so a
- * command that keeps asking while a post waits spawns at most one forwarder in each.
+ * measure of a forwarder that is not making progress, and then answers without it. It never ends the
+ * forwarder it started: nothing a claim waits on can be held, so one that has not claimed by then
+ * is slow, as on a loaded machine, and goes on to claim the board, delivering what waits, or to be
+ * refused and end. Every ask made while a start is waited for shares that start, so a process starts
+ * at most one forwarder each forwarder lease and slice however often it asks, and a started forwarder
+ * that is stopped before it claims holds back none of its starter's later asks. Where a start
+ * gave no live lease, or could not be made, as where the output file
+ * or the board folder cannot be written or the `board` entry is not there, it is not tried again for
+ * a slice of the forwarder's lease (`leaseSlice`), so a command that keeps asking while a post waits
+ * spawns at most one forwarder in each.
  *
  * The forwarder runs with the environment it is given, as the command's own. Its standard output and
  * error go to a file of their own until it is known whether it holds the lease: the winner's becomes
@@ -46,7 +48,7 @@ export const FORWARDER_LOG = 'forwarder.log';
  * @returns {{ ensure: () => Promise<boolean> }} `ensure` resolves to whether a forwarder's lease is
  *   live: at once where one is, otherwise once the forwarder it started holds one, has ended, or has
  *   had one forwarder lease to take one; and to false where none may be started or the start could
- *   not be made. It rejects with any other error, such as one reading the lease records or keeping
+ *   not be made. It rejects with any other error, such as one reading the lease or keeping
  *   the forwarder's output file, rather than answer that none could be had.
  */
 export function forwarderStarter(root, { timing, running, env, user = userInfo().uid }) {
@@ -54,7 +56,10 @@ export function forwarderStarter(root, { timing, running, env, user = userInfo()
   const { clock, leases } = timing;
   let failedAt;
 
-  const liveRecords = async () => (await readForwarderRecords(folder.forwarders)).filter((record) => isLive(record, clock.now()));
+  const liveLease = async () => {
+    const lease = await readForwarderLease(folder);
+    return isLive(lease, clock.now()) ? lease : undefined;
+  };
 
   async function start() {
     const output = path.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
@@ -62,22 +67,21 @@ export function forwarderStarter(root, { timing, running, env, user = userInfo()
     if (child === undefined) return false;
     const live = await liveOnceLookedEnough(child);
     const outcome = outcomeOfStart({ live, pid: child.pid });
-    if (outcome.end) child.end();
     if (outcome.output === 'remove') await removeIfPresent(output);
     else await rename(output, path.join(root, FORWARDER_LOG));
-    return !outcome.end;
+    return outcome.hasForwarder;
   }
 
-  /** The live lease records, once the starter looks no more (`nextLook`). */
+  /** The live lease, once the starter looks no more (`nextLook`); undefined where it is not live then. */
   async function liveOnceLookedEnough(child) {
     const startedAt = clock.now();
     let ended = false;
     child.ended.then(() => { ended = true; });
-    let live = await liveRecords();
+    let live = await liveLease();
     const waitBeforeNextLook = () => nextLook({ live, ended, startedAt, now: clock.now(), lease: leases.forwarder });
     for (let wait = waitBeforeNextLook(); wait !== undefined; wait = waitBeforeNextLook()) {
       await Promise.race([child.ended, clock.sleep(wait)]);
-      live = await liveRecords();
+      live = await liveLease();
     }
     return live;
   }
@@ -94,7 +98,7 @@ export function forwarderStarter(root, { timing, running, env, user = userInfo()
   }
 
   async function attempt() {
-    const decision = whetherToStart({ live: await liveRecords(), failedAt, now: clock.now(), lease: leases.forwarder });
+    const decision = whetherToStart({ live: await liveLease(), failedAt, now: clock.now(), lease: leases.forwarder });
     if (decision !== 'start') return decision === 'live';
     const started = await start();
     if (!started) failedAt = clock.now();

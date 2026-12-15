@@ -36,10 +36,13 @@ const asId = (text) => BoardId.parse(text);
  *
  * Each case opens a board of its own, grants it `GRANTS` and starts its forwarder.
  *
- * @param {() => Promise<{ portAs: (member: MemberId) => object, grant: (table: object, name?: string) => Promise<void>,
- *   start: () => Promise<void>, stop: () => Promise<void>, fillOutbox: (member: MemberId) => Promise<void>,
- *   close: () => Promise<void> }>} openBoard opens a fresh board: `portAs(member)` is a port that acts as
- *   `member`, opened after every grant it acts under, and another one at each call; `grant(table, name?)`
+ * @param {() => Promise<{ portAs: (member: MemberId, command?: { timeLimit: number }) => object, grant: (table: object, name?: string) => Promise<void>,
+ *   start: () => Promise<void>, stop: () => Promise<void>, holdDelivery: () => Promise<() => Promise<void>>,
+ *   fillOutbox: (member: MemberId) => Promise<void>, close: () => Promise<void> }>} openBoard opens a fresh board:
+ *   `portAs(member, command?)` is a port that acts as `member`, opened after every grant it acts under,
+ *   as a command with `timeLimit` milliseconds opens it where given, and another one at each call;
+ *   `holdDelivery()` keeps the board's forwarders from deciding anything, as one stopped part way would,
+ *   and resolves to a function that lets them go on; `grant(table, name?)`
  *   writes a grants table; `start()` starts a forwarder and `stop()` stops every one; `fillOutbox(member)`
  *   places as many requests for the member as the board holds waiting, while no forwarder runs;
  *   `close()` closes the ports and the board
@@ -314,6 +317,18 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       await board.stop();
       await assert.rejects(portAs(critic).posts(critic, orchestrator), refusedAs('not-granted'));
       await assert.rejects(portAs(orchestrator).markRead(asId(posted.id), orchestrator), refusedAs('not-granted'));
+    });
+
+    test("a read the forwarder has not decided by its command's deadline is answered queued for the time limit, and the forwarder records it once it may", async ({ signal }) => {
+      const posted = await post('read past the deadline');
+      const letGo = await board.holdDelivery();
+      try {
+        const timed = board.portAs(critic, { timeLimit: 2000 });
+        assert.deepEqual(await timed.markRead(asId(posted.id), critic), { recorded: false, queued: 'time-limit' });
+      } finally {
+        await letGo();
+      }
+      await eventually(signal, async () => (await portAs(critic).facts(critic, asId(posted.id))).read, (read) => read !== undefined, 'the forwarder records the read once it may decide');
     });
 
     test('a message the board does not hold is refused unknown-message by show and by a read, while no forwarder runs as while one does, and has no facts', async () => {

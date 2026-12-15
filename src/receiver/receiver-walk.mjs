@@ -71,7 +71,8 @@ const NOW = Object.freeze({ ask: ASKS.time });
  * arming, before the row's longest wait ends the receiver quietly, waking nothing, so no setting wakes the session more often
  * than the interval allows.
  *
- * The receiver does not arm where its session has already ended or it is asked to stop. It ends,
+ * The receiver does not arm where its session has already ended, it is asked to stop, or it is
+ * given no time left (a `timeout` of 0 or less), which ends it at its timeout. It ends,
  * handing nothing more over, once a newer receiver is armed for the member or none is, once its
  * session has ended, once it is asked to stop, at its timeout or at its row's longest wait; it
  * checks each before every look and again before committing a wake. A row that hands over by
@@ -129,6 +130,7 @@ export function* receiverWalk({ member, harness, session, newRun = false, timeou
   const outcome = { handedOver: [], failed: [] };
   const endedFirst = endedInItsProcess(yield { ask: ASKS.process });
   if (endedFirst !== undefined) return { ...outcome, ended: endedFirst };
+  if (timeout <= 0) return { ...outcome, ended: 'timeout' };
   const { waiter, renewalDue } = yield* armedWaiter({ session, receiver, presence });
   let ended;
   try {

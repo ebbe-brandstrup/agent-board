@@ -2612,7 +2612,7 @@ var SUBCOMMANDS = Object.freeze({
   listen: subcommand(
     "--as <id> [--timeout <ms>]",
     'Waits for the next message to <id> and prints it, or { "none": true } at the timeout.',
-    async ({ as, timeout: timeout2 }, io2) => listenOnce(await io2.port(), as, { timeout: timeout2 })
+    async ({ as, timeout: timeout2 }, io2) => listenOnce(await io2.port({ timeout: timeout2 }), as, { timeout: timeout2 })
   ),
   read: subcommand(
     "<msg> --as <id>",
@@ -2742,7 +2742,7 @@ function badInvocation(why) {
 import { spawn as spawn2 } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { mkdir as mkdir2, readFile as readFile5, writeFile } from "node:fs/promises";
-import path18 from "node:path";
+import path16 from "node:path";
 import { homedir } from "node:os";
 import { text } from "node:stream/consumers";
 
@@ -2848,8 +2848,8 @@ var DEFAULT_LEASES = Object.freeze({
 var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
 var REFUSAL = { code: "bad-config", what: "the board's leases" };
-function timingOf(settings, clock) {
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS });
+function timingOf(settings, clock, { deadline: deadline2 = Infinity } = {}) {
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2 });
 }
 function checkedLeases(settings) {
   return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL);
@@ -2954,7 +2954,7 @@ function localFolder(folder, { isAbsolute, defaultFolder }) {
 }
 
 // src/local/adapter.mjs
-import path13 from "node:path";
+import path11 from "node:path";
 
 // src/grants.mjs
 var TABLE = { members: "object" };
@@ -3232,6 +3232,7 @@ function boardFolder(root) {
     grants: path2.join(root, "grants"),
     members: path2.join(root, "members"),
     forwarders: path2.join(root, "forwarders"),
+    forwarderLease: path2.join(root, "forwarders", "lease"),
     outbox: (member) => memberFolder(member, OUTBOX),
     state: (member) => memberFolder(member, STATE),
     memberRecord: (member) => memberFolder(member, STATE, "member"),
@@ -3286,7 +3287,7 @@ import path4 from "node:path";
 // src/local/files.mjs
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { constants } from "node:fs";
-import { open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { lstat, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import path3 from "node:path";
 var TEMPORARY = /^\..+\.(?<time>\d+)-[0-9a-f]+\.tmp$/;
 function temporaryNameFor(name, now) {
@@ -3301,20 +3302,6 @@ async function clearStaleTemporaries(folders, now, staleAfter) {
     const names = await ifPresent(() => readdir(folder), []);
     for (const name of names.filter((each) => isStaleTemporary(each, now, staleAfter))) await rm(path3.join(folder, name), { recursive: true, force: true });
   }
-}
-async function writeAtomically(file, text2, now, { beforeRename = async () => {
-} } = {}) {
-  await placedFromTemporary(
-    async () => {
-      const temporary = path3.join(path3.dirname(file), temporaryNameFor(path3.basename(file), now()));
-      await writeSynced(temporary, text2);
-      return temporary;
-    },
-    async (temporary) => {
-      await beforeRename(temporary);
-      await rename(temporary, file);
-    }
-  );
 }
 async function placedFromTemporary(stage, place) {
   for (; ; ) {
@@ -3348,6 +3335,27 @@ async function writeSynced(file, text2, { mode } = {}) {
 async function textIfPresent(file) {
   return ifPresent(() => readFile(file, "utf8"), void 0);
 }
+async function regularTextIfPresent(file) {
+  let handle;
+  try {
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error?.code === "ENOENT") return void 0;
+    if (error?.code === "ELOOP") return { notRegular: true };
+    throw error;
+  }
+  try {
+    return (await handle.stat()).isFile() ? { text: await handle.readFile("utf8") } : { notRegular: true };
+  } finally {
+    await handle.close();
+  }
+}
+async function isPresent(file) {
+  return ifPresent(async () => {
+    await lstat(file);
+    return true;
+  }, false);
+}
 var UNREADABLE_CODES = /* @__PURE__ */ new Set(["EACCES", "EPERM", "ELOOP", "EMLINK"]);
 async function takeMembersFile(file, { owner, maxBytes, body }) {
   const handle = await unlessUnreadable(() => ifPresent(() => open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK), void 0), UNTAKEN);
@@ -3368,9 +3376,12 @@ async function unlessUnreadable(read, unreadable) {
   try {
     return await read();
   } catch (error) {
-    if (UNREADABLE_CODES.has(error?.code)) return unreadable;
+    if (isUnreadable(error)) return unreadable;
     throw error;
   }
+}
+function isUnreadable(error) {
+  return UNREADABLE_CODES.has(error?.code);
 }
 async function entriesIn(folder) {
   const entries = await ifPresent(() => readdir(folder, { withFileTypes: true }), []);
@@ -3804,16 +3815,25 @@ async function readOwnedRecord(place, { afterListingThePlace = async () => {
 } } = {}) {
   let unsettled;
   for (; ; ) {
-    const seen = await unlessUnreadable(() => recordIn(place, afterListingThePlace), { found: NONE });
+    const seen = await recordOrRefusal(place, afterListingThePlace);
     if (seen.found !== void 0) return seen.found;
     if (seen.state === unsettled) return seen.empty ? NONE : { ...NONE, damaged: seen.state };
     unsettled = seen.state;
   }
 }
-async function readWholeOwnedRecord(place, refusal) {
-  const { text: text2, version: version4, damaged } = await readOwnedRecord(place);
-  if (damaged !== void 0) throw refusal(`${place} holds no whole version: ${damaged}`);
+async function readWholeOwnedRecord(place, { damaged: refuseDamaged, unreadable: refuseUnreadable }) {
+  const { text: text2, version: version4, damaged, unreadable } = await readOwnedRecord(place);
+  if (damaged !== void 0) throw refuseDamaged(`${place} holds no whole version: ${damaged}`);
+  if (unreadable !== void 0 && refuseUnreadable !== void 0) throw refuseUnreadable(`${place} cannot be read by this process: ${unreadable}`);
   return { text: text2, version: version4 };
+}
+async function recordOrRefusal(place, afterListingThePlace) {
+  try {
+    return await recordIn(place, afterListingThePlace);
+  } catch (error) {
+    if (!isUnreadable(error)) throw error;
+    return { found: { ...NONE, unreadable: `${error.code} on ${error.path ?? place}` } };
+  }
 }
 async function commitOwnedRecord(writer, place, version4, text2, now, { beforeMakingThePlace = async () => {
 }, beforeLanding = async () => {
@@ -3861,8 +3881,10 @@ async function recordIn(place, afterListingThePlace) {
   const version4 = highestVersionFile(versions ?? []);
   if (version4 === void 0 && folder === NO_VERSION_YET && versions !== void 0) return { found: NONE };
   if (version4 === void 0) return { state: `no version in folder ${folder}: [${versions}]` };
-  const text2 = await textIfPresent(recordFile(place, folder, version4));
-  return text2 === void 0 ? { state: `version ${version4} gone from folder ${folder}` } : { found: { text: text2, version: version4 } };
+  const read = await regularTextIfPresent(recordFile(place, folder, version4));
+  if (read === void 0) return { state: `version ${version4} gone from folder ${folder}` };
+  if (read.notRegular) return { state: `version ${version4} in folder ${folder} is not a regular file` };
+  return { found: { text: read.text, version: version4 } };
 }
 async function placeMade(writer, place, now, beforeMakingThePlace) {
   for (let tries = 0; ; tries += 1) {
@@ -3913,7 +3935,7 @@ async function movedOn(place, version4) {
 }
 async function movedTo(place, version4) {
   const before = version4 - 1;
-  if (before < NO_VERSION_YET || await textIfPresent(recordFile(place, before, version4)) === void 0) return;
+  if (before < NO_VERSION_YET || !await isPresent(recordFile(place, before, version4))) return;
   try {
     await rename2(path6.join(place, String(before)), path6.join(place, String(version4)));
   } catch (error) {
@@ -3957,7 +3979,7 @@ function localMemberRecords(folder, { clock }) {
     change: async (member, change2) => {
       const own = await ownFoldersOf(folder, member);
       for (; ; ) {
-        const { text: text2, version: version4 } = await readWholeOwnedRecord(own.memberRecord, unwritable);
+        const { text: text2, version: version4 } = await readWholeOwnedRecord(own.memberRecord, { damaged: unwritable });
         const found = memberRecordOrNone(text2);
         const changed2 = await change2(found);
         if (changed2 === void 0) return void 0;
@@ -4005,9 +4027,9 @@ function observedInKernProc(table, pid, self2) {
   const microseconds = String(table.readInt32LE(at + KINFO_PROC.startMicroseconds)).padStart(6, "0");
   return { running: true, startedAt: `${table.readBigInt64LE(at + KINFO_PROC.startSeconds)}.${microseconds}` };
 }
-function observedInProcStat(stat5, bootId, { othersHidden = false } = {}) {
-  if (stat5 === void 0) return othersHidden ? { unreadable: "/proc hides other users' processes" } : { running: false };
-  const [state, ...fields] = stat5.slice(stat5.lastIndexOf(")") + 1).trim().split(/\s+/);
+function observedInProcStat(stat4, bootId, { othersHidden = false } = {}) {
+  if (stat4 === void 0) return othersHidden ? { unreadable: "/proc hides other users' processes" } : { running: false };
+  const [state, ...fields] = stat4.slice(stat4.lastIndexOf(")") + 1).trim().split(/\s+/);
   const ticks = fields[LINUX_START_AFTER_STATE];
   if (ticks === void 0 || !/^\d+$/.test(ticks)) return { unreadable: "the process stat holds no start time" };
   return state === "Z" ? { running: false } : { running: true, startedAt: `${bootId.trim()}:${ticks}` };
@@ -4290,18 +4312,17 @@ function whatToTake({ record, grants, userIds, entry }) {
 }
 
 // src/local/forwarder-starter.mjs
-import { rename as rename3, stat as stat4 } from "node:fs/promises";
+import { rename as rename3, stat as stat3 } from "node:fs/promises";
 import { userInfo as userInfo3 } from "node:os";
-import path10 from "node:path";
-
-// src/local/forwarder-record.mjs
-import { stat as stat3 } from "node:fs/promises";
 import path8 from "node:path";
 
 // src/forwarder/liveness.mjs
 var RENEWALS_PER_LEASE = 4;
 function leaseSlice(length) {
   return Math.max(1, Math.floor(length / RENEWALS_PER_LEASE));
+}
+function forwarderAskDue({ askedAt, now, every }) {
+  return askedAt === void 0 || now - askedAt >= every;
 }
 var RECORD2 = { holder: "text", until: "time", pid: "text?" };
 var REFUSAL6 = { code: "bad-record", what: "a forwarder's record" };
@@ -4326,111 +4347,44 @@ function isLive2(record, now) {
 function hasLiveForwarder(records2, now) {
   return records2.some((record) => isLive2(record, now));
 }
-function claimAmong(records2, holder, now) {
-  const others = records2.filter((record) => record.holder !== holder);
-  if (hasLiveForwarder(others, now)) return { refused: true };
-  return { refused: false, lapsed: others.map((record) => record.holder) };
-}
-
-// src/local/claim-lock.mjs
-import path7 from "node:path";
-
-// src/busy.mjs
-var BUSY_RETRY_MS = 5;
-async function whileBusy(work, { clock, isBusy, signal, onBusy }) {
-  for (; ; ) {
-    try {
-      return await work();
-    } catch (error) {
-      if (!isBusy(error)) throw error;
-      await onBusy?.(error);
-    }
-    await clock.sleep(BUSY_RETRY_MS, { signal });
-  }
-}
-
-// src/local/sqlite.mjs
-var HELD_CODES = Object.freeze([5, 6, 261, 262, 517]);
-async function loadSqlite() {
-  const emitWarning = process.emitWarning;
-  process.emitWarning = (warning, ...rest) => {
-    if (isSqliteWarning(warning, rest[0])) return void 0;
-    return emitWarning.call(process, warning, ...rest);
-  };
-  try {
-    return await import("node:sqlite");
-  } finally {
-    process.emitWarning = emitWarning;
-  }
-}
-function isSqliteWarning(warning, typeOrOptions) {
-  const type = typeof typeOrOptions === "string" ? typeOrOptions : typeOrOptions?.type ?? warning?.name;
-  return type === "ExperimentalWarning" && String(warning?.message ?? warning).startsWith("SQLite");
-}
-
-// src/local/claim-lock.mjs
-var { DatabaseSync } = await loadSqlite();
-var CLAIM_LOCK_FILE = "claim.lock";
-async function underClaimLock(folder, { clock, signal }, work) {
-  const database = new DatabaseSync(path7.join(folder, CLAIM_LOCK_FILE), { timeout: 0 });
-  try {
-    await whileBusy(() => database.exec("BEGIN IMMEDIATE"), { clock, signal, isBusy: (error) => HELD_CODES.includes(error?.errcode) });
-    return await work();
-  } finally {
-    database.close();
-  }
+function releasedRecord(record, now) {
+  return Object.freeze({ ...record, until: leaseUntil(now, 0) });
 }
 
 // src/local/forwarder-record.mjs
-async function readForwarderRecords(folder) {
-  const records2 = await Promise.all((await jsonNamesIn(folder)).map((name) => recordIn2(path8.join(folder, name))));
-  return records2.filter((record) => record !== void 0);
+async function readForwarderLease(folder) {
+  return recordOrNone((await leaseRead(folder.forwarderLease)).text);
 }
-async function takeForwarderRecord(folder, lease, { clock, signal }) {
-  await underClaimLock(folder, { clock, signal }, async () => {
-    await removeLapsedWhereNoOtherIsLive(folder, lease, clock);
-    await writeAtomically(fileOf(folder, lease.holder), recordText(lease, clock), clock.now);
-  });
+function leaseRead(place) {
+  const refused2 = (what) => new BoardRefusal("bad-record", `the board's forwarder lease cannot be read: ${what}`);
+  return readWholeOwnedRecord(place, { damaged: refused2, unreadable: refused2 });
 }
-async function renewForwarderRecord(folder, lease, { clock, signal }) {
-  if (!await isThere(folder)) throw goneRefusal(folder);
-  await underClaimLock(folder, { clock, signal }, async () => {
-    await removeLapsedWhereNoOtherIsLive(folder, lease, clock);
-    if (!await isThere(fileOf(folder, lease.holder))) throw goneRefusal(folder);
-    await writeAtomically(fileOf(folder, lease.holder), recordText(lease, clock), clock.now);
-  });
+async function takeForwarderLease(folder, lease, { clock }) {
+  const place = folder.forwarderLease;
+  const writer = writerInBoard(folder.root, folder.forwarders);
+  const commit = (version4, record) => commitOwnedRecord(writer, place, version4, serialiseForwarderRecord(record), clock.now);
+  const stamped = () => forwarderRecord(lease.holder, clock.now(), lease.length, lease.pid);
+  let landed = await claimed(place, (version4) => commit(version4, stamped()), clock);
+  return {
+    renew: async () => {
+      if (!await isPresent(place)) throw goneRefusal(folder.forwarders);
+      if (!await commit(landed, stamped())) throw runningRefusal(folder.forwarders);
+      landed += 1;
+    },
+    release: async () => {
+      if (!await isPresent(place)) return;
+      if (await commit(landed, releasedRecord(stamped(), clock.now()))) landed += 1;
+    }
+  };
 }
-async function removeLapsedWhereNoOtherIsLive(folder, lease, clock) {
-  const claim = claimAmong(await readForwarderRecords(folder), lease.holder, clock.now());
-  if (claim.refused) throw runningRefusal(folder);
-  for (const holder of claim.lapsed) await removeIfPresent(fileOf(folder, holder));
-}
-async function isThere(file) {
-  try {
-    await stat3(file);
-    return true;
-  } catch (error) {
-    if (error?.code === "ENOENT") return false;
-    throw error;
+async function claimed(place, commitOn, clock) {
+  for (; ; ) {
+    const { text: text2, version: version4 } = await leaseRead(place);
+    if (isLive2(recordOrNone(text2), clock.now())) throw runningRefusal(place);
+    if (await commitOn(version4)) return version4 + 1;
   }
 }
-async function releaseForwarderRecord(folder, holder) {
-  await removeIfPresent(fileOf(folder, holder));
-}
-function recordText({ holder, length, pid }, clock) {
-  return serialiseForwarderRecord(forwarderRecord(holder, clock.now(), length, pid));
-}
-function runningRefusal(folder) {
-  return new BoardRefusal("forwarder-running", `a forwarder already runs for this board; its record in ${folder} is live`);
-}
-function goneRefusal(folder) {
-  return new BoardRefusal("no-board", `this forwarder's record in ${folder} is not there, as where the board folder was removed, so it ends rather than make the board again`);
-}
-function fileOf(folder, holder) {
-  return path8.join(folder, `${holder}.json`);
-}
-async function recordIn2(file) {
-  const text2 = await textIfPresent(file);
+function recordOrNone(text2) {
   if (text2 === void 0) return void 0;
   try {
     return parseForwarderRecord(text2);
@@ -4439,14 +4393,20 @@ async function recordIn2(file) {
     throw error;
   }
 }
+function runningRefusal(where) {
+  return new BoardRefusal("forwarder-running", `a forwarder already runs for this board; its lease in ${where} is live`);
+}
+function goneRefusal(where) {
+  return new BoardRefusal("no-board", `this forwarder's lease in ${where} is not there, as where the board folder was removed, so it ends rather than make the board again`);
+}
 
 // src/local/forwarder-launch.mjs
 import { spawn } from "node:child_process";
 import { open as open2, realpath } from "node:fs/promises";
-import path9 from "node:path";
+import path7 from "node:path";
 var BOARD_ENTRY = "board.mjs";
 async function boardEntryBeside(running) {
-  return path9.join(path9.dirname(await realpath(running)), BOARD_ENTRY);
+  return path7.join(path7.dirname(await realpath(running)), BOARD_ENTRY);
 }
 async function launchDetached({ entry, args, env, cwd, output }) {
   const file = await open2(output, "a");
@@ -4457,7 +4417,7 @@ async function launchDetached({ entry, args, env, cwd, output }) {
       child.once("error", () => resolve2());
     });
     child.unref();
-    return { pid: child.pid, ended, end: () => child.kill("SIGKILL") };
+    return { pid: child.pid, ended };
   } finally {
     await file.close();
   }
@@ -4467,8 +4427,8 @@ async function launchDetached({ entry, args, env, cwd, output }) {
 var STARTED_WATCH_MS = 200;
 var LOOK_MS = 20;
 function whetherToStart({ live, failedAt, now, lease }) {
-  if (live.length > 0) return "live";
-  if (failedAt !== void 0 && now - failedAt < leaseSlice(lease)) return "waiting";
+  if (live !== void 0) return "live";
+  if (!forwarderAskDue({ askedAt: failedAt, now, every: leaseSlice(lease) })) return "waiting";
   return "start";
 }
 function mayStartOn({ owner, user }) {
@@ -4479,12 +4439,12 @@ function forwarderArgs({ idle }) {
 }
 function nextLook({ live, ended, startedAt, now, lease }) {
   const givenUpAt = startedAt + lease;
-  if (live.length > 0 || ended || now >= givenUpAt) return void 0;
+  if (live !== void 0 || ended || now >= givenUpAt) return void 0;
   return Math.min(LOOK_MS, givenUpAt - now);
 }
 function outcomeOfStart({ live, pid }) {
-  const lostToAnother = live.length > 0 && !live.some((record) => record.pid === String(pid));
-  return { end: live.length === 0, output: lostToAnother ? "remove" : "keep" };
+  const lostToAnother = live !== void 0 && live.pid !== String(pid);
+  return { hasForwarder: live !== void 0, output: lostToAnother ? "remove" : "keep" };
 }
 
 // src/local/forwarder-starter.mjs
@@ -4493,17 +4453,19 @@ function forwarderStarter(root, { timing, running, env, user = userInfo3().uid }
   const folder = boardFolder(root);
   const { clock, leases } = timing;
   let failedAt;
-  const liveRecords = async () => (await readForwarderRecords(folder.forwarders)).filter((record) => isLive2(record, clock.now()));
+  const liveLease = async () => {
+    const lease = await readForwarderLease(folder);
+    return isLive2(lease, clock.now()) ? lease : void 0;
+  };
   async function start() {
-    const output = path10.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
+    const output = path8.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
     const child = await launchedWhereAllowed(output);
     if (child === void 0) return false;
     const live = await liveOnceLookedEnough(child);
     const outcome2 = outcomeOfStart({ live, pid: child.pid });
-    if (outcome2.end) child.end();
     if (outcome2.output === "remove") await removeIfPresent(output);
-    else await rename3(output, path10.join(root, FORWARDER_LOG));
-    return !outcome2.end;
+    else await rename3(output, path8.join(root, FORWARDER_LOG));
+    return outcome2.hasForwarder;
   }
   async function liveOnceLookedEnough(child) {
     const startedAt = clock.now();
@@ -4511,11 +4473,11 @@ function forwarderStarter(root, { timing, running, env, user = userInfo3().uid }
     child.ended.then(() => {
       ended = true;
     });
-    let live = await liveRecords();
+    let live = await liveLease();
     const waitBeforeNextLook = () => nextLook({ live, ended, startedAt, now: clock.now(), lease: leases.forwarder });
     for (let wait2 = waitBeforeNextLook(); wait2 !== void 0; wait2 = waitBeforeNextLook()) {
       await Promise.race([child.ended, clock.sleep(wait2)]);
-      live = await liveRecords();
+      live = await liveLease();
     }
     return live;
   }
@@ -4529,7 +4491,7 @@ function forwarderStarter(root, { timing, running, env, user = userInfo3().uid }
     }
   }
   async function attempt() {
-    const decision = whetherToStart({ live: await liveRecords(), failedAt, now: clock.now(), lease: leases.forwarder });
+    const decision = whetherToStart({ live: await liveLease(), failedAt, now: clock.now(), lease: leases.forwarder });
     if (decision !== "start") return decision === "live";
     const started = await start();
     if (!started) failedAt = clock.now();
@@ -4547,7 +4509,7 @@ async function mayStartOnBoard(root, user) {
 }
 async function ownerOf2(root) {
   try {
-    return (await stat4(root)).uid;
+    return (await stat3(root)).uid;
   } catch (error) {
     if (error?.code === "ENOENT") return void 0;
     throw error;
@@ -4630,7 +4592,7 @@ function frozenRecord(last, runs) {
 // src/local/wake-records.mjs
 async function readWakeRecord(own) {
   const place = requireOwnFolders(own).wakes;
-  const { text: text2, version: version4 } = await readWholeOwnedRecord(place, (what) => new BoardRefusal("bad-record", `the member's wake record ${what}`));
+  const { text: text2, version: version4 } = await readWholeOwnedRecord(place, { damaged: (what) => new BoardRefusal("bad-record", `the member's wake record ${what}`) });
   return { record: text2 === void 0 ? EMPTY_WAKE_RECORD : parseWakeRecord(text2), version: version4 };
 }
 async function commitWakeRecord(own, version4, record, now) {
@@ -4639,32 +4601,37 @@ async function commitWakeRecord(own, version4, record, now) {
 
 // src/local/outbox.mjs
 import { link as link2, opendir, readFile as readFile3, rm as rm3 } from "node:fs/promises";
-import path11 from "node:path";
+import path9 from "node:path";
 
 // src/forwarder/submission.mjs
 var POLL_MS = 20;
 var REACH_RETRY_MS = 500;
 var NO_FORWARDER = "no-forwarder";
+var TIME_LIMIT = "time-limit";
 var UNREACHABLE = "unreachable";
-function nextStep({ held, refused: refused2, hasForwarder: hasForwarder2 }) {
+function nextStep({ held, refused: refused2, hasForwarder: hasForwarder2, deadlineCome = false }) {
   if (held !== void 0) return { step: "delivered", held };
   if (refused2 !== void 0) return { step: "refused", refused: refused2 };
+  if (deadlineCome) return { step: "queued", why: TIME_LIMIT };
   return hasForwarder2 ? { step: "wait" } : { step: "queued", why: NO_FORWARDER };
 }
-async function submitPost(door, asked, request, { from, clock, forwarderAskedEvery, reachWithin }) {
+async function submitPost(door, asked, request, { from, timing, reachWithin }) {
   const clash = (held) => samePost(held, { from, request }) ? void 0 : idReused(asked.message);
-  const settled = await submitted(door, asked, request, { clock, forwarderAskedEvery, reachWithin }, clash);
+  const settled = await submitted(door, asked, request, paceOf(timing, reachWithin), clash);
   if (settled.unconfirmed !== void 0) throw unconfirmed(asked.message, settled.unconfirmed);
   return settled;
 }
 function answerOfPost(id, settled) {
   return settled.held === void 0 ? { id, queued: settled.queued } : { id, thread: settled.held.thread };
 }
-async function submitRead(door, asked, request, { clock, forwarderAskedEvery, reachWithin }) {
-  const settled = await submitted(door, asked, request, { clock, forwarderAskedEvery, reachWithin }, () => void 0);
+async function submitRead(door, asked, request, { timing, reachWithin }) {
+  const settled = await submitted(door, asked, request, paceOf(timing, reachWithin), () => void 0);
   if (settled.unconfirmed !== void 0) throw settled.unconfirmed;
   if (settled.held !== void 0) return { recorded: true };
   return { recorded: false, queued: settled.queued };
+}
+function paceOf(timing, reachWithin) {
+  return { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin, deadline: timing.deadline ?? Infinity };
 }
 async function submitted(door, asked, request, pace, clash) {
   const already = await (door.posted?.() ?? door.held());
@@ -4706,8 +4673,10 @@ async function writtenAndDecided(door, name, request, clash, pace) {
       if (!(failure instanceof BoardRefusal) || wroteNothingYet) throw failure;
       everFailed = true;
       failed ??= { at: pace.clock.now() };
-      if (pace.clock.now() - failed.at >= pace.reachWithin) return written === void 0 ? { unconfirmed: failure } : { queued: UNREACHABLE };
-      await pace.clock.sleep(REACH_RETRY_MS);
+      const now = pace.clock.now();
+      if (now >= pace.deadline) return written === void 0 ? { unconfirmed: failure } : { queued: TIME_LIMIT };
+      if (now - failed.at >= pace.reachWithin) return written === void 0 ? { unconfirmed: failure } : { queued: UNREACHABLE };
+      await pace.clock.sleep(Math.min(REACH_RETRY_MS, pace.deadline - now));
     }
   }
 }
@@ -4719,22 +4688,22 @@ function wroteNothing(refusal) {
 function isUnwritten(failure) {
   return UNWRITTEN.has(failure);
 }
-async function decided(door, name, { clock, forwarderAskedEvery }, clash, reached) {
+async function decided(door, name, { clock, forwarderAskedEvery, deadline: deadline2 }, clash, reached) {
   let had;
-  let askedAt = -Infinity;
+  let askedAt;
   for (; ; ) {
     const looked = await lookedAt(door, name, clash);
     const settled = looked.held !== void 0 || looked.refused !== void 0;
-    if (!settled && clock.now() - askedAt >= forwarderAskedEvery) {
+    if (!settled && clock.now() < deadline2 && forwarderAskDue({ askedAt, now: clock.now(), every: forwarderAskedEvery })) {
       had = await door.hasForwarder();
       askedAt = clock.now();
     }
     reached();
-    const step = nextStep({ ...looked, hasForwarder: settled || had });
+    const step = nextStep({ ...looked, hasForwarder: settled || had, deadlineCome: clock.now() >= deadline2 });
     if (step.step === "delivered") return { held: step.held };
     if (step.step === "refused") return { refused: step.refused };
     if (step.step === "queued") return { queued: step.why };
-    await clock.sleep(POLL_MS);
+    await clock.sleep(Math.min(POLL_MS, Math.max(0, deadline2 - clock.now())));
   }
 }
 async function lookedAt(door, name, clash) {
@@ -4763,7 +4732,7 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
   let existing;
   await placedFromTemporary(
     async () => {
-      const temporary = path11.join(outbox, temporaryNameFor(name, now()));
+      const temporary = path9.join(outbox, temporaryNameFor(name, now()));
       await writeSynced(temporary, text2);
       return temporary;
     },
@@ -4776,7 +4745,7 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
           `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`
         ));
       }
-      const target = path11.join(outbox, name);
+      const target = path9.join(outbox, name);
       let taken3 = false;
       try {
         await link2(temporary, target);
@@ -4819,7 +4788,7 @@ function isRequest(entry) {
 
 // src/local/view-reads.mjs
 import { open as open3, readdir as readdir3, readlink } from "node:fs/promises";
-import path12 from "node:path";
+import path10 from "node:path";
 
 // src/local/view-answers.mjs
 function publishedMessage(files, mark) {
@@ -5052,7 +5021,7 @@ async function readLastPage(folder, source) {
   const place = folder.views.source(source);
   const first = pagesFrom(await namesIn2(place), Infinity).at(-1);
   if (first === void 0) return void 0;
-  const text2 = await ownedText(path12.join(place, String(first)));
+  const text2 = await ownedText(path10.join(place, String(first)));
   return { first, entries: text2 === void 0 ? [] : parsePage(text2).entries };
 }
 async function headNames(folder, member) {
@@ -5062,7 +5031,7 @@ async function headAtMark(folder, member, mark, afterListingTheHeads) {
   const names = await headNames(folder, member);
   await afterListingTheHeads();
   const name = headAt(names, mark.commit);
-  const text2 = name === void 0 ? void 0 : await textIfPresent(path12.join(folder.views.heads(member), name));
+  const text2 = name === void 0 ? void 0 : await textIfPresent(path10.join(folder.views.heads(member), name));
   if (text2 !== void 0) return parseHead(text2);
   const removedByALaterPublication = names.length > 0 && (await readMark(folder)).commit !== mark.commit;
   if (removedByALaterPublication) throw new HeadRemoved();
@@ -5076,7 +5045,7 @@ async function refusalView(folder, member, name) {
 async function messageFiles(folder, id, kinds) {
   const files = [];
   for (const kind of kinds) {
-    const target = await linkTarget(path12.join(folder.views.links, linkName(id, kind)));
+    const target = await linkTarget(path10.join(folder.views.links, linkName(id, kind)));
     if (target === void 0) continue;
     const where = parsePointer(target);
     files.push({ kind, commit: where.commit, record: (await recordAt(folder, where, { id, kind })).record });
@@ -5088,7 +5057,7 @@ async function recordsAfter(folder, source, { after, limit, mark }) {
   const entries = [];
   for (const first of pagesFrom(await namesIn2(place), after)) {
     if (entries.length >= limit) break;
-    const text2 = await ownedText(path12.join(place, String(first)));
+    const text2 = await ownedText(path10.join(place, String(first)));
     if (text2 !== void 0) entries.push(...entriesAfter([parsePage(text2)], { after, mark, limit: limit - entries.length }));
   }
   const read = [];
@@ -5123,7 +5092,7 @@ async function bytesAt(file, { commit, at, length }) {
   }
 }
 async function ownedText(place) {
-  return (await readWholeOwnedRecord(place, badView)).text;
+  return (await readWholeOwnedRecord(place, { damaged: badView, unreadable: badView })).text;
 }
 async function namesIn2(folder) {
   try {
@@ -5217,17 +5186,31 @@ function sourcesOf2(grants, reader) {
   return sources.flatMap(({ of, member, named }) => ["posts", "facts"].map((records2) => ({ records: records2, of, member, key: `${records2} ${named}` })));
 }
 
+// src/deadline.mjs
+async function untilSettledOrDeadline(work, deadline2, clock) {
+  if (deadline2 === Infinity) return work;
+  const settled = new AbortController();
+  const deadlineCome = clock.sleep(Math.max(0, deadline2 - clock.now()), { signal: settled.signal }).catch(() => {
+  });
+  try {
+    return await Promise.race([work, deadlineCome]);
+  } finally {
+    settled.abort();
+  }
+}
+
 // src/local/adapter.mjs
 var POLL_MS2 = 20;
 var NO_RETRY_MS = 0;
 function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives2 = harnessLives }) {
   const folder = boardFolder(root);
-  const starter = forwarderStarter(root, { timing, running, env });
+  const starter = byTheDeadline(forwarderStarter(root, { timing, running, env }), timing);
   const timingAndStarter = { timing, starter };
+  const waiting = { ...timing, askForForwarder: forwarderAskedForEachSlice(starter, timing) };
   const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives: harnessLives2 });
   return asPort(afterOpening(starter, {
     post: (message) => post(folder, message, timingAndStarter),
-    take: (member, { timeout: timeout2 } = {}) => take(folder, member, timeout2, timing),
+    take: (member, { timeout: timeout2 } = {}) => take(folder, member, timeout2, waiting),
     markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
     heartbeat: async (member, ttl) => {
       await tidyOutbox(folder, await ownFoldersOf(folder, member), timing);
@@ -5240,7 +5223,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     facts: (reader, id) => facts2(folder, reader, id),
     present: members.present,
     posts: (reader, from) => posts(folder, reader, from, timing),
-    nextUnread: (member, { session, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout2, new Set(except.map(String)), timing),
+    nextUnread: (member, { session, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout2, new Set(except.map(String)), waiting),
     startRun: async (member, session) => {
       await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session }, read), timing);
     },
@@ -5256,6 +5239,9 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     mayPost: (member) => grantedToPost(folder, member)
   }));
 }
+function byTheDeadline(starter, { clock, deadline: deadline2 }) {
+  return { ensure: async () => await untilSettledOrDeadline(starter.ensure(), deadline2, clock) ?? false };
+}
 function afterOpening(starter, operations) {
   let opening;
   const opened = () => opening ??= starter.ensure().catch((error) => {
@@ -5267,6 +5253,17 @@ function afterOpening(starter, operations) {
     return operation(...args);
   }]));
 }
+function waitsUntil(timeout2, { clock, deadline: deadline2 }) {
+  return Math.min(timeout2 === void 0 ? Infinity : clock.now() + timeout2, deadline2);
+}
+function forwarderAskedForEachSlice(starter, { clock, leases }) {
+  let askedAt;
+  return async (deadline2) => {
+    if (!forwarderAskDue({ askedAt, now: clock.now(), every: leaseSlice(leases.forwarder) })) return;
+    askedAt = clock.now();
+    await untilSettledOrDeadline(starter.ensure(), deadline2, clock);
+  };
+}
 async function post(folder, { from, to, text: text2, replyTo, id }, { timing, starter }) {
   const asked = { message: id ?? BoardId.fresh(timing.clock) };
   const own = await ownFoldersOf(folder, from);
@@ -5274,7 +5271,7 @@ async function post(folder, { from, to, text: text2, replyTo, id }, { timing, st
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, from);
   const held = async () => shownPost(grants, from, await readPost(folder, asked.message));
-  const settled = await submitPost(requestsOf(folder, own, held, { timing, starter }), asked, postRequest({ to, text: text2, replyTo }), { from, clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  const settled = await submitPost(requestsOf(folder, own, held, { timing, starter }), asked, postRequest({ to, text: text2, replyTo }), { from, timing, reachWithin: NO_RETRY_MS });
   return answerOfPost(asked.message, settled);
 }
 async function markRead(folder, id, reader, { timing, starter }) {
@@ -5285,7 +5282,7 @@ async function markRead(folder, id, reader, { timing, starter }) {
   refuseMarkUnlessRecipient(grants, reader, await readPost(folder, id), id);
   refuseUnlessDefined(grants, reader);
   const held = async () => settledView(await readViews(folder, (views) => views.message(asked.message)), reader, asked);
-  return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { timing, reachWithin: NO_RETRY_MS });
 }
 function requestsOf(folder, own, held, { timing, starter }) {
   return {
@@ -5297,7 +5294,7 @@ function requestsOf(folder, own, held, { timing, starter }) {
 }
 async function writeRequest(own, name, request, { clock }) {
   const first = await writeIntoOutbox(own, { name, text: serialiseRequest(request) }, { now: clock.now });
-  return { remove: () => removeInOwnFolder(own, path13.join(own.outbox, name)), existing: first === void 0 ? void 0 : postAsked(own.member, first) };
+  return { remove: () => removeInOwnFolder(own, path11.join(own.outbox, name)), existing: first === void 0 ? void 0 : postAsked(own.member, first) };
 }
 function shownPost(grants, member, post3) {
   return isShownTo(grants, member, post3) ? post3 : void 0;
@@ -5320,18 +5317,19 @@ async function tidyOutbox(folder, own, { clock, leases }) {
   if (names.length === 0) return;
   const lookUp = await readLookUp(folder, own.member, { names, ids: names.map((name) => requestOrUndefined(name)?.message).filter((id) => id !== void 0) });
   const decided2 = tidiedAway({ record: lookUp, owner: own.member, names });
-  for (const name of decided2) await removeInOwnFolder(own, path13.join(own.outbox, name));
+  for (const name of decided2) await removeInOwnFolder(own, path11.join(own.outbox, name));
 }
 async function take(folder, member, timeout2, timing) {
   const own = await ownFoldersOf(folder, member);
   await tidyOutbox(folder, own, timing);
   const { clock } = timing;
-  const deadline2 = timeout2 === void 0 ? Infinity : clock.now() + timeout2;
+  const deadline2 = waitsUntil(timeout2, timing);
   for (; ; ) {
     const next = await firstUnacknowledged(folder, own);
     if (next !== void 0) return taken(own, next, timing);
     if (clock.now() >= deadline2) return void 0;
-    await clock.sleep(Math.min(POLL_MS2, deadline2 - clock.now()));
+    await timing.askForForwarder(deadline2);
+    await clock.sleep(Math.max(0, Math.min(POLL_MS2, deadline2 - clock.now())));
   }
 }
 async function firstUnacknowledged(folder, own) {
@@ -5352,12 +5350,13 @@ async function askedBy(outbox, fact) {
 async function nextUnread(folder, member, session, timeout2, except, timing) {
   const own = await ownFoldersOf(folder, member);
   const { clock } = timing;
-  const deadline2 = timeout2 === void 0 ? Infinity : clock.now() + timeout2;
+  const deadline2 = waitsUntil(timeout2, timing);
   for (; ; ) {
     const post3 = await firstWaiting(folder, own, session, except);
     if (post3 !== void 0) return handedMessage(post3);
     if (clock.now() >= deadline2) return void 0;
-    await clock.sleep(Math.min(POLL_MS2, deadline2 - clock.now()));
+    await timing.askForForwarder(deadline2);
+    await clock.sleep(Math.max(0, Math.min(POLL_MS2, deadline2 - clock.now())));
   }
 }
 async function unreadCount(folder, member, session) {
@@ -5423,8 +5422,8 @@ async function posts(folder, reader, from, timing) {
 
 // src/local/forwarding.mjs
 import { randomBytes as randomBytes3 } from "node:crypto";
-import { lstat } from "node:fs/promises";
-import path15 from "node:path";
+import { lstat as lstat2 } from "node:fs/promises";
+import path13 from "node:path";
 
 // src/forwarder/run.mjs
 async function runForwarding(door, { watch, idle, emit: emit2, signal, timing }) {
@@ -5575,8 +5574,41 @@ async function answeredWalk(walk, answers, what) {
   return step.value;
 }
 
+// src/busy.mjs
+var BUSY_RETRY_MS = 5;
+async function whileBusy(work, { clock, isBusy, signal, onBusy }) {
+  for (; ; ) {
+    try {
+      return await work();
+    } catch (error) {
+      if (!isBusy(error)) throw error;
+      await onBusy?.(error);
+    }
+    await clock.sleep(BUSY_RETRY_MS, { signal });
+  }
+}
+
+// src/local/sqlite.mjs
+var HELD_CODES = Object.freeze([5, 6, 261, 262, 517]);
+async function loadSqlite() {
+  const emitWarning = process.emitWarning;
+  process.emitWarning = (warning, ...rest) => {
+    if (isSqliteWarning(warning, rest[0])) return void 0;
+    return emitWarning.call(process, warning, ...rest);
+  };
+  try {
+    return await import("node:sqlite");
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}
+function isSqliteWarning(warning, typeOrOptions) {
+  const type = typeof typeOrOptions === "string" ? typeOrOptions : typeOrOptions?.type ?? warning?.name;
+  return type === "ExperimentalWarning" && String(warning?.message ?? warning).startsWith("SQLite");
+}
+
 // src/local/record-store.mjs
-var { DatabaseSync: DatabaseSync2 } = await loadSqlite();
+var { DatabaseSync } = await loadSqlite();
 var WRITER_PRAGMAS = `PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;`;
 var isHeld = (error) => HELD_CODES.includes(error?.errcode);
 var SCHEMA = `
@@ -5660,7 +5692,7 @@ function openRecordForWriting(file, { clock, signal }) {
   return { ...readerOf(database), ...writerOf(database, { clock, signal }) };
 }
 function open4(file) {
-  return orUnavailable(() => new DatabaseSync2(file, { timeout: 0 }));
+  return orUnavailable(() => new DatabaseSync(file, { timeout: 0 }));
 }
 function readerOf(database) {
   const statements = {
@@ -5769,13 +5801,13 @@ function orUnavailable(work) {
 
 // src/local/publication.mjs
 import { rm as rm4, symlink } from "node:fs/promises";
-import path14 from "node:path";
+import path12 from "node:path";
 async function publish(folder, record, { now, progressed = async () => {
 }, syncFolder: syncFolder2 }) {
   const writer = writerInBoard(folder.root, folder.views.staging, { syncFolder: syncFolder2 });
   const last = record.commitNumber();
   const first = (await readMark(folder)).commit + 1;
-  for (let commit = first; commit <= last; commit += 1) await publishCommit(folder, writer, record.publication(commit), { now, progressed });
+  for (let commit = first; commit <= last; commit += 1) await publishCommit(folder, writer, await record.publication(commit), { now, progressed });
   return first <= last;
 }
 async function publishCommit(folder, writer, rows, { now, progressed }) {
@@ -5788,8 +5820,8 @@ async function publishCommit(folder, writer, rows, { now, progressed }) {
     await written(() => writeOnce(writer, folder.views.commit(rows.commit), plan.commit.text, now));
     await linked(writer, folder.views.links, plan.links, progressed);
   }
-  for (const { source, first, text: text2 } of plan.pages) await written(() => replacedByLater(writer, path14.join(folder.views.source(source), String(first)), rows.commit, text2, now));
-  for (const { member, text: text2 } of plan.heads) await written(() => writeOnce(writer, path14.join(folder.views.heads(member), String(rows.commit)), text2, now));
+  for (const { source, first, text: text2 } of plan.pages) await written(() => replacedByLater(writer, path12.join(folder.views.source(source), String(first)), rows.commit, text2, now));
+  for (const { member, text: text2 } of plan.heads) await written(() => writeOnce(writer, path12.join(folder.views.heads(member), String(rows.commit)), text2, now));
   for (const { owner, request, text: text2 } of plan.refusals) await written(() => writeOnce(writer, folder.views.refusal(owner, request), text2, now));
   await written(() => replacedByLater(writer, folder.views.mark, rows.commit, plan.mark, now));
   for (const { member } of plan.heads) await written(() => olderHeadsRemoved(folder, member, rows.commit));
@@ -5798,7 +5830,7 @@ async function linked(writer, folder, links, progressed) {
   await writer.makeFolder(folder);
   for (const { name, target } of links) {
     try {
-      await symlink(target, path14.join(folder, name));
+      await symlink(target, path12.join(folder, name));
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
     }
@@ -5809,7 +5841,7 @@ async function linked(writer, folder, links, progressed) {
 }
 async function replacedByLater(writer, place, commit, text2, now) {
   for (let tries = 0; tries < MAX_COMMIT_TRIES; tries += 1) {
-    const { text: written, version: version4 } = await readWholeOwnedRecord(place, badView);
+    const { text: written, version: version4 } = await readWholeOwnedRecord(place, { damaged: badView, unreadable: badView });
     if (!isLaterThan(written, commit)) return;
     if (await commitOwnedRecord(writer, place, version4, text2, now)) return;
   }
@@ -5821,7 +5853,7 @@ async function lastPagesOf(folder, rows) {
   return pages;
 }
 async function olderHeadsRemoved(folder, member, commit) {
-  for (const name of headsBefore(await headNames(folder, member), commit)) await rm4(path14.join(folder.views.heads(member), name), { force: true });
+  for (const name of headsBefore(await headNames(folder, member), commit)) await rm4(path12.join(folder.views.heads(member), name), { force: true });
 }
 
 // src/local/forwarding.mjs
@@ -5831,11 +5863,12 @@ async function runForwarder(root, { watch, idle, emit: emit2, timing, signal, op
   const lease = { holder: randomBytes3(8).toString("hex"), length: timing.leases.forwarder, pid: String(process.pid) };
   const { clock, leases } = timing;
   const run2 = { record: void 0, userIds: userIdCache(), clock };
+  let held;
   return runForwarding({
     where: root,
     take: async () => {
       await makeBoard(root);
-      await takeForwarderRecord(folder.forwarders, lease, { clock, signal });
+      held = await takeForwarderLease(folder, lease, { clock });
     },
     open: async (progressed) => {
       await clearStaleTemporaries([folder.root, folder.forwarders, folder.views.staging], clock.now(), leases.staleWrite);
@@ -5843,9 +5876,9 @@ async function runForwarder(root, { watch, idle, emit: emit2, timing, signal, op
     },
     pass: (progressed, stopped) => forwardOnce(folder, run2, { progressed, stopped }),
     look: () => lookForRequests(folder, run2),
-    renew: () => renewForwarderRecord(folder.forwarders, lease, { clock, signal }),
+    renew: () => held.renew(),
     outlives: () => false,
-    release: () => releaseForwarderRecord(folder.forwarders, lease.holder),
+    release: async () => held?.release(),
     close: async () => run2.record?.close()
   }, { watch, idle, emit: emit2, signal, timing });
 }
@@ -5881,7 +5914,7 @@ async function forwardOnce(folder, run2, { progressed, stopped }) {
 }
 async function lookForRequests(folder, run2) {
   try {
-    run2.record.available();
+    await run2.record.available();
     const judged = await grantsAndUsers(folder, run2.userIds);
     const taken3 = await answeredWalk(requestsTaken({ ...judged, record: run2.record }), answersOf(folder, run2, async () => {
     }), "a forwarder's last look");
@@ -5893,7 +5926,7 @@ async function lookForRequests(folder, run2) {
 }
 async function decideRequests(folder, run2, judged, pass, progressed) {
   const now = timeText(run2.clock.now());
-  run2.record.available();
+  await run2.record.available();
   const { taken: taken3, decisions } = await answeredWalk(forwardingPass({ ...judged, record: run2.record, now }), answersOf(folder, run2, progressed), "a forwarder's pass");
   for (const { outcome: outcome2 } of decisions) if (Object.hasOwn(pass, outcome2)) pass[outcome2] += 1;
   return taken3;
@@ -5905,7 +5938,7 @@ function answersOf(folder, run2, progressed) {
       return outboxOwner(folder.outbox(owner));
     },
     [PASS_ASKS.list]: ({ owner }) => unlessUnreadable(() => readOutbox(folder.outbox(owner)), { names: [], overfull: false }),
-    [PASS_ASKS.take]: ({ entry: { owner, uid, name }, body }) => takeMembersFile(path15.join(folder.outbox(owner), name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body }),
+    [PASS_ASKS.take]: ({ entry: { owner, uid, name }, body }) => takeMembersFile(path13.join(folder.outbox(owner), name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body }),
     [PASS_ASKS.progressed]: () => progressed(),
     [PASS_ASKS.decide]: ({ choices }) => run2.record.decideAll(choices)
   };
@@ -5913,7 +5946,7 @@ function answersOf(folder, run2, progressed) {
 async function outboxOwner(outbox) {
   return unlessUnreadable(async () => {
     try {
-      const status = await lstat(outbox);
+      const status = await lstat2(outbox);
       return status.isDirectory() ? status.uid : void 0;
     } catch (error) {
       if (error?.code === "ENOENT") return void 0;
@@ -12140,7 +12173,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path19 = url.pathname;
+  const path17 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -12160,7 +12193,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path19}${search}`;
+  return `${protocol}//${host}:${port}${path17}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -16767,10 +16800,10 @@ function connect(opts = {}) {
 import { mkdtemp, rm as rm5 } from "node:fs/promises";
 import { createConnection as createConnection2, createServer as createServer2 } from "node:net";
 import { tmpdir } from "node:os";
-import path16 from "node:path";
+import path14 from "node:path";
 async function keep(credential) {
-  const folder = await mkdtemp(path16.join(tmpdir(), "board-keeper-"));
-  const socket = path16.join(folder, "keeper.sock");
+  const folder = await mkdtemp(path14.join(tmpdir(), "board-keeper-"));
+  const socket = path14.join(folder, "keeper.sock");
   const server = createServer2({ allowHalfOpen: true }, (connection) => answerOn(connection, credential));
   try {
     await new Promise((resolve2, reject) => {
@@ -17857,7 +17890,7 @@ async function post2(client, connection, { from, to, text: text2, replyTo, id },
     },
     posted: (now) => readableMessage(now, asked.message)
   });
-  const settled = await submitPost(door, asked, request, { from, clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: timing.leases.connection });
+  const settled = await submitPost(door, asked, request, { from, timing, reachWithin: timing.leases.connection });
   return answerOfPost(asked.message.toString(), settled);
 }
 function refuseUnlessAddressable(client, address) {
@@ -17885,7 +17918,7 @@ async function markRead2(client, connection, id, reader, timing) {
   refuseUnlessRecipient(found, reader, message);
   const asked = { message, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
   const door = requestsOf3(connection, timing.clock, { held: (now) => now.get(STREAM, SUBJECTS.fact("read", found)) });
-  return submitRead(door, asked, readRequest(), { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: timing.leases.connection });
+  return submitRead(door, asked, readRequest(), { timing, reachWithin: timing.leases.connection });
 }
 async function facts3(client, reader, id) {
   requireCaller(client, reader);
@@ -18086,10 +18119,10 @@ function issuedCredential(input) {
 }
 
 // src/recorder/view-file.mjs
-import path17 from "node:path";
+import path15 from "node:path";
 var VIEW_BESIDE_FOLDER = "board.sqlite";
 function defaultViewOf(folder) {
-  return path17.join(path17.dirname(folder), VIEW_BESIDE_FOLDER);
+  return path15.join(path15.dirname(folder), VIEW_BESIDE_FOLDER);
 }
 
 // src/open-board.mjs
@@ -18115,9 +18148,9 @@ var ADAPTERS2 = {
     return { port, forward: forwardingOnNats(config, timing), keep: (options) => runKeeper(config, options), installation, where: config.server, close };
   }
 };
-function openBoard(config, { env, clock, running }) {
-  const timing = timingOf(config.leases, clock);
-  return { ...ADAPTERS2[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing };
+function openBoard(config, { env, clock, running, timeout: timeout2 }) {
+  const timing = timingOf(config.leases, clock, { deadline: timeout2 === void 0 ? Infinity : clock.now() + timeout2 });
+  return { ...ADAPTERS2[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing, deadline: timing.deadline };
 }
 
 // src/system-clock.mjs
@@ -18131,7 +18164,7 @@ var systemClock = Object.freeze({
 var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 function processIo() {
   let opened;
-  const board = async () => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1] });
+  const board = async ({ timeout: timeout2 } = {}) => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1], timeout: timeout2 });
   const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
     const stop = new AbortController();
     for (const signal of signals) process.once(signal, () => stop.abort());
@@ -18139,14 +18172,14 @@ function processIo() {
   };
   return {
     board,
-    port: async () => (await board()).port,
+    port: async (limit) => (await board(limit)).port,
     closeBoard: async () => {
       await opened?.close().catch(() => {
       });
     },
     readFile: (file) => readFile5(file, "utf8"),
     writeFile: async (file, text2) => {
-      await mkdir2(path18.dirname(file), { recursive: true });
+      await mkdir2(path16.dirname(file), { recursive: true });
       await writeFile(file, text2);
     },
     readStdin: async () => process.stdin.isTTY ? "" : text(process.stdin),
@@ -18323,11 +18356,11 @@ var PROMPT_SOURCES = {
 async function promptOf(harness, input, effects = {}) {
   return PROMPT_SOURCES[harness.prompt.by](harness.prompt, input, effects);
 }
-async function transcriptText(readFile6, path19) {
+async function transcriptText(readFile6, path17) {
   try {
-    return await readFile6(path19);
+    return await readFile6(path17);
   } catch (error) {
-    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path19)}, cannot be read: ${error.message}`);
+    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path17)}, cannot be read: ${error.message}`);
   }
 }
 function row({ handOver, prompt, session, run: run2, armedByEvents, maxBytes, lineEndBytes, longestWait }) {
@@ -18448,6 +18481,7 @@ function* receiverWalk({ member, harness, session, newRun = false, timeout: time
   const outcome2 = { handedOver: [], failed: [] };
   const endedFirst = endedInItsProcess(yield { ask: ASKS3.process });
   if (endedFirst !== void 0) return { ...outcome2, ended: endedFirst };
+  if (timeout2 <= 0) return { ...outcome2, ended: "timeout" };
   const { waiter, renewalDue } = yield* armedWaiter({ session, receiver, presence });
   let ended;
   try {
@@ -18636,15 +18670,15 @@ function receiverAnswers({ port, member, effects }) {
 // src/receiver/commands.mjs
 var RECEIVE = subcommand(
   "--as <id> --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>]",
-  "Writes read for the messages framed in the session event on standard input where the harness gives one, then arms the member <id>'s receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. It goes on until a newer receiver is armed, the session ends or the receiver is stopped. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise.",
+  "Writes read for the messages framed in the session event on standard input where the harness gives one, then arms the member <id>'s receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. It goes on until a newer receiver is armed, the session ends or the receiver is stopped. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing; it counts from when the board is opened, before anything is read, so a read the forwarder has not decided by then is left on the board for the forwarder to record, and the receiver ends without arming. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise.",
   async ({ as, harness: name, session: argument, sessionStart, timeout: timeout2 }, io2) => {
     const harness = harnessRow(name);
     const input = harness.armedByEvents ? await io2.readStdin() : "";
     const session = sessionOf(harness, { input, argument });
     const newRun = startsRun(harness, { input, sessionStart });
-    const { port, wakeInterval, timing } = await io2.board();
+    const { port, wakeInterval, timing, deadline: deadline2 } = await io2.board({ timeout: timeout2 });
     const reads = harness.armedByEvents ? await readForReceiver({ port, member: as, harness, input }) : NOTHING_READ;
-    const outcome2 = await receive({ port, member: as, harness, session, newRun, timeout: timeout2, interval: wakeInterval, presence: timing.leases.presence, receiver: BoardId.fresh(timing.clock), effects: io2.receiverEffects() });
+    const outcome2 = await receive({ port, member: as, harness, session, newRun, timeout: timeLeft(deadline2, timing.clock, timeout2), interval: wakeInterval, presence: timing.leases.presence, receiver: BoardId.fresh(timing.clock), effects: io2.receiverEffects() });
     return answerFor({ ...reads, ...outcome2 });
   }
 );
@@ -18657,6 +18691,9 @@ var READ = subcommand(
   }
 );
 var NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [] });
+function timeLeft(deadline2, clock, timeout2) {
+  return Number.isFinite(deadline2) ? Math.max(0, deadline2 - clock.now()) : timeout2;
+}
 var EXIT_STREAMS = {
   stderr: (value, { status, text: text2 }) => new Answer(value, { exitCode: status, stderr: text2 }),
   stdout: (value, { status, text: text2 }) => new Answer({ ...value, text: text2 }, { exitCode: status }),

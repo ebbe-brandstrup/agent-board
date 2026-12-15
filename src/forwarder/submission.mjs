@@ -1,6 +1,7 @@
 import { BoardRefusal } from '../refusal.mjs';
 import { idReused, samePost } from './decisions.mjs';
 import { requestFileName } from './requests.mjs';
+import { forwarderAskDue, leaseSlice } from './liveness.mjs';
 
 const POLL_MS = 20;
 /** How long a submission waits before it tries to reach the board again after a failure. */
@@ -8,6 +9,8 @@ const REACH_RETRY_MS = 500;
 
 /** Why a request waits queued: the board has no forwarder to decide it. */
 export const NO_FORWARDER = 'no-forwarder';
+/** Why a request waits queued: the command's deadline came before the forwarder decided it. */
+export const TIME_LIMIT = 'time-limit';
 /** Why a read waits queued where the wait for its outcome failed once its request was written. */
 export const UNREACHABLE = 'unreachable';
 
@@ -52,16 +55,19 @@ export const UNREACHABLE = 'unreachable';
  * holds for the request (`held`), the refusal the forwarder recorded for it (`refused`), and whether
  * the board has a forwarder to decide it (`hasForwarder`), which is asked only where the first two
  * are not there. A decision is taken as it is found, so a request decided just as its forwarder goes
- * is delivered; with neither and no forwarder it is queued, for a forwarder that runs later to decide;
- * otherwise the command waits, however long. Nothing here reads a clock.
+ * is delivered; with neither, once the command's deadline has come (`deadlineCome`) it is queued
+ * for the forwarder to decide later, whether or not one runs (`TIME_LIMIT`); with neither and no
+ * forwarder it is queued, for a forwarder that runs later to decide; otherwise the command waits,
+ * however long. Nothing here reads a clock.
  *
  * @template T
- * @param {{ held?: T, refused?: BoardRefusal, hasForwarder: boolean }} state
+ * @param {{ held?: T, refused?: BoardRefusal, hasForwarder: boolean, deadlineCome?: boolean }} state
  * @returns {{ step: 'delivered', held: T } | { step: 'refused', refused: BoardRefusal } | { step: 'queued', why: string } | { step: 'wait' }}
  */
-export function nextStep({ held, refused, hasForwarder }) {
+export function nextStep({ held, refused, hasForwarder, deadlineCome = false }) {
   if (held !== undefined) return { step: 'delivered', held };
   if (refused !== undefined) return { step: 'refused', refused };
+  if (deadlineCome) return { step: 'queued', why: TIME_LIMIT };
   return hasForwarder ? { step: 'wait' } : { step: 'queued', why: NO_FORWARDER };
 }
 
@@ -76,21 +82,20 @@ export function nextStep({ held, refused, hasForwarder }) {
  * @param {SubmissionDoor<import('../records.mjs').Post>} door
  * @param {{ message: import('../ids.mjs').BoardId }} asked
  * @param {import('./requests.mjs').PostRequest} request
- * @param {{ from: import('../member-id.mjs').MemberId, clock: import('../system-clock.mjs').Clock, forwarderAskedEvery: number, reachWithin: number }} context
- *   the sender, the clock the wait paces itself on, how often it asks whether the board has a
- *   forwarder, a slice of the forwarder's lease (`leaseSlice`), and how long it tries to reach the board
- *   again after a failure
+ * @param {{ from: import('../member-id.mjs').MemberId, timing: import('../timing.mjs').Timing, reachWithin: number }} context
+ *   the sender; the opened board's timing (`paceOf`), which paces the wait and holds the command's
+ *   deadline; and how long it tries to reach the board again after a failure
  * @returns {Promise<{ held: import('../records.mjs').Post } | { queued: string }>} the post the board holds for it,
  *   or why it waits queued: `unreachable` where its request is written and the board could not be
- *   reached again to see it decided
+ *   reached again to see it decided; `time-limit` where the deadline came before its decision
  * @throws {BoardRefusal} `id-reused`; `no-board`, with no id, where the board cannot be reached
  *   before the request is written; `unconfirmed`, with the post's `id`, where the request may or may
  *   not be written and the board stayed out of reach; the door's refusal where it wrote nothing; the
  *   refusal the forwarder recorded
  */
-export async function submitPost(door, asked, request, { from, clock, forwarderAskedEvery, reachWithin }) {
+export async function submitPost(door, asked, request, { from, timing, reachWithin }) {
   const clash = (held) => (samePost(held, { from, request }) ? undefined : idReused(asked.message));
-  const settled = await submitted(door, asked, request, { clock, forwarderAskedEvery, reachWithin }, clash);
+  const settled = await submitted(door, asked, request, paceOf(timing, reachWithin), clash);
   if (settled.unconfirmed !== undefined) throw unconfirmed(asked.message, settled.unconfirmed);
   return settled;
 }
@@ -115,15 +120,15 @@ export function answerOfPost(id, settled) {
  * @param {SubmissionDoor<unknown>} door
  * @param {{ message: import('../ids.mjs').BoardId, fact: string, attempt: import('../ids.mjs').BoardId }} asked
  * @param {object} request
- * @param {{ clock: import('../system-clock.mjs').Clock, forwarderAskedEvery: number, reachWithin: number }} context the clock the wait
- *   paces itself on, how often it asks whether the board has a forwarder, and how long it tries to reach the board again after a failure
+ * @param {{ timing: import('../timing.mjs').Timing, reachWithin: number }} context the opened board's timing (`paceOf`), which
+ *   paces the wait and holds the command's deadline, and how long it tries to reach the board again after a failure
  * @returns {Promise<{ recorded: true } | { recorded: false, queued: string }>} whether the board holds the read, or
- *   why it waits queued
+ *   why it waits queued: `time-limit` where the deadline came before its decision, the request left on the board for the forwarder
  * @throws {BoardRefusal} the refusal the forwarder recorded; the board's failure where the read
  *   may or may not be written and the board stayed out of reach
  */
-export async function submitRead(door, asked, request, { clock, forwarderAskedEvery, reachWithin }) {
-  const settled = await submitted(door, asked, request, { clock, forwarderAskedEvery, reachWithin }, () => undefined);
+export async function submitRead(door, asked, request, { timing, reachWithin }) {
+  const settled = await submitted(door, asked, request, paceOf(timing, reachWithin), () => undefined);
   if (settled.unconfirmed !== undefined) throw settled.unconfirmed;
   if (settled.held !== undefined) return { recorded: true };
   return { recorded: false, queued: settled.queued };
@@ -133,6 +138,16 @@ export async function submitRead(door, asked, request, { clock, forwarderAskedEv
  * @returns {Promise<{ held: unknown } | { queued: string } | { unconfirmed: BoardRefusal }>}
  * @throws {BoardRefusal} the one `clash` finds in what the board already holds, or the forwarder's refusal
  */
+/**
+ * How a submission waits, all of it from the opened board's timing, so no adapter hands any of it
+ * over and none can be left out: the clock it paces itself on; how often it asks whether the board
+ * has a forwarder, a slice of the forwarder lease (`leaseSlice`), so a forwarder that stops cleanly
+ * is noticed at most that much later; and the command's deadline, `Infinity` where it has none.
+ */
+function paceOf(timing, reachWithin) {
+  return { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin, deadline: timing.deadline ?? Infinity };
+}
+
 async function submitted(door, asked, request, pace, clash) {
   const already = await (door.posted?.() ?? door.held());
   if (already !== undefined) {
@@ -159,12 +174,13 @@ async function submitted(door, asked, request, pace, clash) {
  * name, which the forwarder decides once. A refusal the door marked `wroteNothing` is thrown as it
  * is where it is the first write's and no failure came before it; once the request is written, the
  * same mark on a failure of the wait says only that the look did nothing, so it is met as any
- * other failure. A fault that is not the board's is thrown as it is.
+ * other failure. A fault that is not the board's is thrown as it is. Reaching the board again also
+ * ends at the command's deadline, where that comes first, as every wait of the submission does.
  *
  * @returns {Promise<{ held?: unknown, refused?: BoardRefusal, queued?: string, unconfirmed?: BoardRefusal }>}
  *   `unconfirmed` is the failure of a write the board stayed out of reach of, so that it is not known
  *   to have landed; a request known to be written, whose decision could not be seen, is `queued`
- *   as `unreachable`
+ *   as `unreachable`, or as `time-limit` where the deadline came first
  */
 async function writtenAndDecided(door, name, request, clash, pace) {
   let written;
@@ -191,8 +207,10 @@ async function writtenAndDecided(door, name, request, clash, pace) {
       if (!(failure instanceof BoardRefusal) || wroteNothingYet) throw failure;
       everFailed = true;
       failed ??= { at: pace.clock.now() };
-      if (pace.clock.now() - failed.at >= pace.reachWithin) return written === undefined ? { unconfirmed: failure } : { queued: UNREACHABLE };
-      await pace.clock.sleep(REACH_RETRY_MS);
+      const now = pace.clock.now();
+      if (now >= pace.deadline) return written === undefined ? { unconfirmed: failure } : { queued: TIME_LIMIT };
+      if (now - failed.at >= pace.reachWithin) return written === undefined ? { unconfirmed: failure } : { queued: UNREACHABLE };
+      await pace.clock.sleep(Math.min(REACH_RETRY_MS, pace.deadline - now));
     }
   }
 }
@@ -224,22 +242,22 @@ function isUnwritten(failure) {
  *
  * @returns {Promise<{ held: unknown } | { refused: BoardRefusal } | { queued: string }>}
  */
-async function decided(door, name, { clock, forwarderAskedEvery }, clash, reached) {
+async function decided(door, name, { clock, forwarderAskedEvery, deadline }, clash, reached) {
   let had;
-  let askedAt = -Infinity;
+  let askedAt;
   for (;;) {
     const looked = await lookedAt(door, name, clash);
     const settled = looked.held !== undefined || looked.refused !== undefined;
-    if (!settled && clock.now() - askedAt >= forwarderAskedEvery) {
+    if (!settled && clock.now() < deadline && forwarderAskDue({ askedAt, now: clock.now(), every: forwarderAskedEvery })) {
       had = await door.hasForwarder();
       askedAt = clock.now();
     }
     reached();
-    const step = nextStep({ ...looked, hasForwarder: settled || had });
+    const step = nextStep({ ...looked, hasForwarder: settled || had, deadlineCome: clock.now() >= deadline });
     if (step.step === 'delivered') return { held: step.held };
     if (step.step === 'refused') return { refused: step.refused };
     if (step.step === 'queued') return { queued: step.why };
-    await clock.sleep(POLL_MS);
+    await clock.sleep(Math.min(POLL_MS, Math.max(0, deadline - clock.now())));
   }
 }
 

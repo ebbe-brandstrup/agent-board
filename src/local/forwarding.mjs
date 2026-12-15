@@ -4,7 +4,7 @@ import path from 'node:path';
 import { boardFolder } from './board-folder.mjs';
 import { clearStaleTemporaries, takeMembersFile, unlessUnreadable } from './files.mjs';
 import { makeBoard } from './board-folders.mjs';
-import { releaseForwarderRecord, renewForwarderRecord, takeForwarderRecord } from './forwarder-record.mjs';
+import { takeForwarderLease } from './forwarder-record.mjs';
 import { runForwarding } from '../forwarder/run.mjs';
 import { PASS_ASKS, forwardingPass, requestsTaken } from './pass-plan.mjs';
 import { answeredWalk } from '../walk.mjs';
@@ -26,13 +26,13 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
 /**
  * Runs the local board's forwarder, the only writer of the board's record.
  *
- * It takes a forwarder record of its own, refusing while another forwarder's is live, keeps it
- * renewed as its passes progress (`runForwarding`), and emits `{ forwarding: <board folder> }`. Its
- * record is written only while holding the board's claim lock and only where no other forwarder's
- * is live (`takeForwarderRecord`, `renewForwarderRecord`), so a renewal that finds a successor's
- * record live ends the run with `forwarder-running`, its own record let go. A renewal makes no
- * folder: one that finds its own record not there, as where the board folder was removed, ends the
- * run with `no-board` rather than make the board again.
+ * It claims the board's forwarder lease, refused while another forwarder's is live, keeps it
+ * renewed as its passes progress (`runForwarding`), and emits `{ forwarding: <board folder> }`. Each
+ * claim and renewal is a commit on the lease's version it last read or landed
+ * (`takeForwarderLease`), so a renewal that finds its version passed over, as by a successor's
+ * claim once its lease lapsed, ends the run with `forwarder-running`. A renewal makes no folder: one
+ * that finds the lease's place not there, as where the board folder was removed, ends the run with
+ * `no-board` rather than make the board again.
  * Each pass looks in the outbox of each member the grants define or a fault in them left out
  * (`requesters`), and no other folder, takes a request only from a regular file the outbox's owner
  * owns (`takeMembersFile`), passes over an outbox that holds more than `MAX_SERVED_OUTBOX_ENTRIES`
@@ -51,7 +51,8 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  * pass carries on; a wait for the record to be free, in a pass or while it is opened, renews the
  * record as each wait ends. A reader holding the record is not a forwarder hung in its own work, so
  * the lease stays live and posts waiting for the forwarder keep waiting; a forwarder hung in its own
- * work lets its lease lapse. It removes its record when it stops.
+ * work lets its lease lapse. When it stops it releases the lease, committing it lapsed, so the next
+ * forwarder may claim it at once.
  *
  * With `idle`, it ends idle as `runForwarding` says. Its last look takes the requests a pass would
  * take, and decides none. A pass that found the record held took nothing and looked at nothing, so
@@ -76,11 +77,12 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
   const lease = { holder: randomBytes(8).toString('hex'), length: timing.leases.forwarder, pid: String(process.pid) };
   const { clock, leases } = timing;
   const run = { record: undefined, userIds: userIdCache(), clock };
+  let held;
   return runForwarding({
     where: root,
     take: async () => {
       await makeBoard(root);
-      await takeForwarderRecord(folder.forwarders, lease, { clock, signal });
+      held = await takeForwarderLease(folder, lease, { clock });
     },
     open: async (progressed) => {
       await clearStaleTemporaries([folder.root, folder.forwarders, folder.views.staging], clock.now(), leases.staleWrite);
@@ -88,9 +90,9 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
     },
     pass: (progressed, stopped) => forwardOnce(folder, run, { progressed, stopped }),
     look: () => lookForRequests(folder, run),
-    renew: () => renewForwarderRecord(folder.forwarders, lease, { clock, signal }),
+    renew: () => held.renew(),
     outlives: () => false,
-    release: () => releaseForwarderRecord(folder.forwarders, lease.holder),
+    release: async () => held?.release(),
     close: async () => run.record?.close(),
   }, { watch, idle, emit, signal, timing });
 }
@@ -153,7 +155,7 @@ async function forwardOnce(folder, run, { progressed, stopped }) {
  */
 async function lookForRequests(folder, run) {
   try {
-    run.record.available();
+    await run.record.available();
     const judged = await grantsAndUsers(folder, run.userIds);
     const taken = await answeredWalk(requestsTaken({ ...judged, record: run.record }), answersOf(folder, run, async () => {}), "a forwarder's last look");
     return taken.length > 0;
@@ -170,7 +172,7 @@ async function lookForRequests(folder, run) {
  */
 async function decideRequests(folder, run, judged, pass, progressed) {
   const now = timeText(run.clock.now());
-  run.record.available();
+  await run.record.available();
   const { taken, decisions } = await answeredWalk(forwardingPass({ ...judged, record: run.record, now }), answersOf(folder, run, progressed), "a forwarder's pass");
   for (const { outcome } of decisions) if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
   return taken;

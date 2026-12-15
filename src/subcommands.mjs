@@ -19,7 +19,7 @@ export const SUBCOMMANDS = Object.freeze({
   listen: subcommand(
     '--as <id> [--timeout <ms>]',
     'Waits for the next message to <id> and prints it, or { "none": true } at the timeout.',
-    async ({ as, timeout }, io) => listenOnce(await io.port(), as, { timeout }),
+    async ({ as, timeout }, io) => listenOnce(await io.port({ timeout }), as, { timeout }),
   ),
   read: subcommand(
     '<msg> --as <id>',

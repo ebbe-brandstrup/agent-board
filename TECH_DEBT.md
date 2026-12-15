@@ -95,8 +95,9 @@ session's receiver has been retired for longer than any run lasts.
 
 A receiver armed by its session's events first marks read each message framed in the event's prompt, then arms. Each
 read waits for its outcome as `board read` does, with no time limit while a live forwarder has not decided it, which
-is intended: a read the board has the request for is recorded however long that takes. Until every read is answered
-the receiver is not armed, and a harness that ends its hook first, at the hook's timeout, ends the receiver unarmed, so the session hears nothing until its next event arms another. No message is lost, since a
+is intended: a read the board has the request for is recorded however long that takes. A receiver given `--timeout`
+waits no longer than that: a read not decided by then is left on the board for the forwarder, and the receiver ends
+without arming. A receiver with no time limit, as a harness runs one, is not armed until every read is answered, and a harness that ends its hook first, at the hook's timeout, ends the receiver unarmed, so the session hears nothing until its next event arms another. No message is lost, since a
 message is settled only by its read. Revisit if a session is seen deaf this way: the read step would then answer as
 soon as each read's request is on the board, leaving its outcome to the forwarder.
 
@@ -384,3 +385,12 @@ The stand-in agy sessions end what they started through `killIfStill`, which kil
 its recorded start. Its refusal of a reused process id is tested. No test checks that a session's cleanup actually
 reaches every process the session started. The risk is small: each receiver ends by itself once its session is
 killed. Revisit if a test run leaves stand-in processes behind.
+
+## The test-file watchdog case has a start budget that heavy load can exhaust
+
+One case in the watchdog's door file tests the watchdog with an inner test file. That inner file must start and record
+its child within its own start budget, 5 s, before the watchdog it tests ends it. At a machine load around 120 on 16
+cores, setup has run past that budget, and the case then fails on its precondition message ("the file's case ran to its
+end … and only its cleanup failed"), not on its claim. The bound can't be removed, because the inner file's setup is
+timed by the watchdog the case tests. Revisit if the case fails below that load, or if the suites move to a machine
+reserved for them.

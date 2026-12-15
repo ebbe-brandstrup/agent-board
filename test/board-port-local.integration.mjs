@@ -6,13 +6,16 @@ import { postTo } from './support/values/local/outbox-requests.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { MAX_OUTBOX_ENTRIES } from '../src/forwarder/requests.mjs';
 import { MEMBERS } from './support/values/members.mjs';
+import { systemTiming } from './support/values/clock.mjs';
+import { timingOf } from '../src/timing.mjs';
 import { MemberId } from '../src/member-id.mjs';
 
 /** The local board, a folder of its own for each case, opened in this process. */
 async function openLocalBoard() {
   const board = await newLocalBoard();
   return {
-    portAs: () => board.port(),
+    portAs: (_member, command) => board.port(timingFor(command)),
+    holdDelivery: () => board.holdDelivery(),
     grant: (table, name) => board.grant(table, name),
     start: () => board.start(),
     stop: () => board.stop(),
@@ -24,3 +27,10 @@ async function openLocalBoard() {
 
 boardPortSuite(openLocalBoard, { capabilities: newLocalBoard.capabilities, verifiesSenders: newLocalBoard.verifiesSenders });
 a22State(openLocalBoard);
+
+/** The timing a command opens the board with: the machine's clock, and the deadline its time limit sets from now, where it has one. */
+function timingFor(command) {
+  if (command === undefined) return undefined;
+  const { clock } = systemTiming;
+  return timingOf(undefined, clock, { deadline: clock.now() + command.timeLimit });
+}

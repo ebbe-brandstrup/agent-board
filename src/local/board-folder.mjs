@@ -18,7 +18,8 @@ const STATE = '.state';
  *   member's heads, the refusals of its requests and its pages of each source of its records; the
  *   publication mark, `published`;
  *   and `.staging`, where the forwarder writes each view before it is put in place.
- * - `forwarders`: one record per running forwarder, each saying until when it runs, written by that forwarder alone.
+ * - `forwarders`: the board's forwarder lease (`forwarderLease`), one record saying which forwarder holds the board and
+ *   until when, written by whichever forwarder claims, renews or releases it.
  * - `grants`: the grants tables, written by whoever runs the forwarder.
  * - under `members`, one nested folder per member id segment, holding the member's outbox and its
  *   state (its record and its wake record, each kept as `owned-record.mjs` keeps a record), which only that
@@ -36,6 +37,7 @@ export function boardFolder(root) {
     grants: path.join(root, 'grants'),
     members: path.join(root, 'members'),
     forwarders: path.join(root, 'forwarders'),
+    forwarderLease: path.join(root, 'forwarders', 'lease'),
     outbox: (member) => memberFolder(member, OUTBOX),
     state: (member) => memberFolder(member, STATE),
     memberRecord: (member) => memberFolder(member, STATE, 'member'),

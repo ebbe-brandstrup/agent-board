@@ -21,7 +21,8 @@ const RECEIVER_STOPS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
  * streams, the signals that ask it to stop, and, for a receiver, its session and the commands a
  * hand-over runs. The receiver's session is the process that started it, as `sessionEnded` judges,
  * and its harness process is that process as this host names it (`processIdentity`).
- * The board is opened once, at its first use, and `closeBoard` lets it go. The board is given this
+ * The board is opened once, at its first use, with the command's time limit where it gives one, and
+ * `closeBoard` lets it go. The board is given this
  * command's file and this process's environment, which a local board starts its forwarder from
  * (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
  *
@@ -29,7 +30,7 @@ const RECEIVER_STOPS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
  */
 export function processIo() {
   let opened;
-  const board = async () => (opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1] }));
+  const board = async ({ timeout } = {}) => (opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1], timeout }));
   const stopSignal = (signals = ['SIGTERM', 'SIGINT']) => {
     const stop = new AbortController();
     for (const signal of signals) process.once(signal, () => stop.abort());
@@ -37,7 +38,7 @@ export function processIo() {
   };
   return {
     board,
-    port: async () => (await board()).port,
+    port: async (limit) => (await board(limit)).port,
     closeBoard: async () => { await opened?.close().catch(() => {}); },
     readFile: (file) => readFile(file, 'utf8'),
     writeFile: async (file, text) => {

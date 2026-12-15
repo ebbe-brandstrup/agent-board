@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
-import { readOwnedRecord } from '../src/local/owned-record.mjs';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { runProcess } from './support/places/run-board.mjs';
+import { boardFolder } from '../src/local/board-folder.mjs';
+import { firstRecordFile, readOwnedRecord } from '../src/local/owned-record.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SessionId } from '../src/session-id.mjs';
@@ -55,5 +59,23 @@ describe("the local board's writes of a member's record and the member's outbox"
     await port.recordLayer(critic, { kind: 'turn-ended', session, at: AT_MS + 1 });
     assert.deepEqual(await readOwnedRecord(place), before);
     assert.equal((await port.memberRecord(critic)).turn, 'in');
+  });
+});
+
+describe("a member's record that is not a file the board wrote", () => {
+  let board;
+  beforeEach(async () => {
+    board = await newLocalBoard();
+    await board.grant(GRANTS);
+    await board.start();
+  });
+  afterEach(() => board.close());
+
+  test("a member's record whose version file is a named pipe is read as damaged, and the reading command answers", async () => {
+    const pipe = firstRecordFile(boardFolder(board.folder).memberRecord(critic));
+    await mkdir(path.dirname(pipe), { recursive: true });
+    assert.equal((await runProcess('mkfifo', [pipe], { env: process.env })).status, 0);
+    const { status, value } = await board.run(['present', MEMBERS.critic]);
+    assert.deepEqual([status, value.present], [0, false], JSON.stringify(value));
   });
 });

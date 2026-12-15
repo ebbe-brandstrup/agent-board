@@ -27,7 +27,7 @@ import { commitOwnedRecord, readWholeOwnedRecord } from './owned-record.mjs';
  */
 export async function readWakeRecord(own) {
   const place = requireOwnFolders(own).wakes;
-  const { text, version } = await readWholeOwnedRecord(place, (what) => new BoardRefusal('bad-record', `the member's wake record ${what}`));
+  const { text, version } = await readWholeOwnedRecord(place, { damaged: (what) => new BoardRefusal('bad-record', `the member's wake record ${what}`) });
   return { record: text === undefined ? EMPTY_WAKE_RECORD : parseWakeRecord(text), version };
 }
 

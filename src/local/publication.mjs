@@ -38,7 +38,7 @@ export async function publish(folder, record, { now, progressed = async () => {}
   const writer = writerInBoard(folder.root, folder.views.staging, { syncFolder });
   const last = record.commitNumber();
   const first = (await readMark(folder)).commit + 1;
-  for (let commit = first; commit <= last; commit += 1) await publishCommit(folder, writer, record.publication(commit), { now, progressed });
+  for (let commit = first; commit <= last; commit += 1) await publishCommit(folder, writer, await record.publication(commit), { now, progressed });
   return first <= last;
 }
 
@@ -77,7 +77,7 @@ async function linked(writer, folder, links, progressed) {
 /** Commits `text` as the view at `place`, unless the view there is from `commit` or a later one. */
 async function replacedByLater(writer, place, commit, text, now) {
   for (let tries = 0; tries < MAX_COMMIT_TRIES; tries += 1) {
-    const { text: written, version } = await readWholeOwnedRecord(place, badView);
+    const { text: written, version } = await readWholeOwnedRecord(place, { damaged: badView, unreadable: badView });
     if (!isLaterThan(written, commit)) return;
     if (await commitOwnedRecord(writer, place, version, text, now)) return;
   }

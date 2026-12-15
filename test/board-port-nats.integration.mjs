@@ -10,6 +10,8 @@ import { REQUEST_NAME_HEADER, SLOTS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { postTo } from './support/values/local/outbox-requests.mjs';
 import { MEMBERS } from './support/values/members.mjs';
+import { systemTiming } from './support/values/clock.mjs';
+import { timingOf } from '../src/timing.mjs';
 
 const natsServer = natsServerPerFile();
 
@@ -17,7 +19,8 @@ const natsServer = natsServerPerFile();
 async function openNatsBoard() {
   const board = await newNatsBoard({ account: await natsServer.account() });
   return {
-    portAs: (member) => board.port(member),
+    portAs: (member, command) => board.port(member, timingFor(command)),
+    holdDelivery: () => board.holdDelivery(),
     grant: (table, name) => board.grant(table, name),
     start: () => board.start(),
     stop: () => board.stop(),
@@ -49,3 +52,10 @@ function named(name) {
 
 boardPortSuite(openNatsBoard, { capabilities: newNatsBoard.capabilities, verifiesSenders: newNatsBoard.verifiesSenders });
 a22State(openNatsBoard);
+
+/** The timing a command opens the board with: the machine's clock, and the deadline its time limit sets from now, where it has one. */
+function timingFor(command) {
+  if (command === undefined) return undefined;
+  const { clock } = systemTiming;
+  return timingOf(undefined, clock, { deadline: clock.now() + command.timeLimit });
+}

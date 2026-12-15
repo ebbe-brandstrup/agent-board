@@ -1,9 +1,12 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { openLocalBoard } from '../src/local/adapter.mjs';
+import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
+import { commandPath } from './support/places/commands.mjs';
+import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { publish } from '../src/local/publication.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
@@ -107,15 +110,22 @@ test("a taken message's acknowledgement is a request in its recipient's outbox, 
   assert.equal(await board.take(critic, { timeout: 0 }), undefined);
 });
 
-test("a board whose first ask for a forwarder fails, as where its forwarders can't be read, asks again at its next operation, which answers once the fault is gone", { skip: userInfo().uid === 0 && 'root reads every folder, whatever its mode' }, async () => {
-  const { root, folder, context } = await boardHolding();
-  await mkdir(folder.forwarders, { mode: 0o000 });
-  const board = openLocalBoard(root, systemTiming, context);
+test("a board whose first ask for a forwarder fails, as where the started forwarder's output file cannot be kept, asks again at its next operation, which answers once the fault is gone", { skip: userInfo().uid === 0 && 'root writes in every folder, whatever its mode' }, async () => {
+  const { root, folder, scratch } = await boardHolding();
+  const config = path.join(scratch, 'config.json');
+  await writeFile(config, JSON.stringify({ adapter: 'local', folder: root }));
+  await mkdir(folder.forwarders, { mode: 0o555 });
+  const inTheWay = path.join(root, FORWARDER_LOG);
+  await mkdir(inTheWay);
+  await writeFile(path.join(inTheWay, 'a file'), '');
+  const board = openLocalBoard(root, systemTiming, { running: commandPath('board'), env: { ...process.env, BOARD_CONFIG: config } });
   const critic = MemberId.parse('run/critic');
   try {
-    await assert.rejects(board.present(critic), (error) => error?.code === 'EACCES');
+    await assert.rejects(board.present(critic), (error) => error?.syscall === 'rename');
+    await rm(inTheWay, { recursive: true });
+    assert.deepEqual(await board.present(critic), { present: false });
   } finally {
     await chmod(folder.forwarders, 0o755);
+    await endBoardProcesses(root);
   }
-  assert.deepEqual(await board.present(critic), { present: false });
 });

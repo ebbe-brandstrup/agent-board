@@ -1,6 +1,6 @@
 import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { chmod } from 'node:fs/promises';
+import { chmod, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
@@ -9,6 +9,9 @@ import { MAX_REQUEST_BYTES, postRequest, requestFileName, serialiseRequest } fro
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { takeForwarderLease } from '../src/local/forwarder-record.mjs';
+import { msOfTime } from '../src/time-forms.mjs';
+import { virtualClock } from './support/values/clock.mjs';
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
 
@@ -84,4 +87,58 @@ describe("a member's file that the forwarder or another member cannot read", () 
       assert.ok(await delivered(MEMBERS.builder, MEMBERS.critic), 'another member is still forwarded for');
     });
   }
+});
+
+describe("the board's own records that a command cannot read", () => {
+  let board;
+  let files;
+  let locked;
+  beforeEach(async (t) => {
+    board = await newLocalBoard();
+    files = boardFiles(board.folder, t.signal);
+    await board.grant(GRANTS);
+    locked = [];
+  });
+  afterEach(async () => {
+    try {
+      for (const where of locked) await chmod(where, 0o755);
+    } finally {
+      await board.close();
+    }
+  });
+  const lock = async (where) => {
+    await chmod(where, 0o000);
+    locked.push(where);
+  };
+  const refusedNaming = (answer, where) => {
+    assert.deepEqual([answer.status, answer.value.refused], [1, 'bad-record'], JSON.stringify(answer));
+    assert.ok(answer.value.why?.includes(where), `the refusal names ${where}: ${answer.value.why}`);
+  };
+
+  test('a post on a board whose forwarder lease cannot be read is refused bad-record naming the lease, not answered queued', async () => {
+    await board.allowForwarders();
+    await takeForwarderLease(files.folder, { holder: 'the-owners', length: 60_000, pid: '1' }, { clock: virtualClock(msOfTime('2100-01-01T00:00:00.000Z')) });
+    await lock(files.folder.forwarderLease);
+    refusedNaming(await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'with the lease unreadable']), files.folder.forwarderLease);
+  });
+
+  test("a read of the views whose publication mark cannot be read is refused bad-record naming the mark, not answered as an empty board", async () => {
+    await board.start();
+    const { value: posted } = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'published']);
+    await files.published();
+    await board.stop();
+    await lock(files.folder.views.mark);
+    refusedNaming(await board.run(['facts', posted.id, '--as', MEMBERS.critic]), files.folder.views.mark);
+  });
+
+  test("a read of the views whose page cannot be read is refused bad-record naming the page, not answered without it", async () => {
+    await board.start();
+    await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'on a page']);
+    await files.published();
+    await board.stop();
+    const source = files.folder.views.source({ records: 'posts', of: 'sender', member: builder });
+    const [page] = (await readdir(source)).filter((name) => !name.startsWith('.'));
+    await lock(path.join(source, page));
+    refusedNaming(await board.run(['posts', '--as', MEMBERS.critic, '--from', MEMBERS.builder]), path.join(source, page));
+  });
 });

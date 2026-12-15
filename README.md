@@ -77,7 +77,8 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 On either board, the forwarder is what moves posts from each member's requests onto the board. **On a local board
 nothing is run by hand:** a board command that finds no forwarder running starts one, `board forward --watch 200
 --idle <the idle lease>`, detached, in a session of its own, so it outlives the command and the hook or terminal that
-ran it. It ends once its passes have taken no request for the `idle` lease, and the next command starts one again. Its
+ran it. It ends once its passes have taken no request for the `idle` lease, and the next command starts one again; a
+command that waits, as `listen` and a receiver do, asks again while it waits, a few times each forwarder lease. Its
 output, a line saying it started, the grants faults it finds and a line saying why it stopped, goes to `forwarder.log`
 in the board folder, which holds the latest run's. Only the commands of the user who owns the board folder start one,
 the user whose command made it, since the record is writable by its owner alone; where members run as several users,
@@ -90,7 +91,8 @@ decision with no time limit while a forwarder runs. A post answered `{ "id", "qu
 has its request left on the board for the next forwarder to deliver, and that answer is how a caller learns that no
 forwarder ran when it posted. On a local board it means a forwarder could not be had: the running user may not start
 one, or the one the command started did not claim the board within a forwarder lease (its folder unwritable, or it crashed;
-`forwarder.log` says why). On a NATS board it means that none runs, or that the one that ran stopped while
+`forwarder.log` says why). A forwarder that is only slow to claim, as on a loaded machine, is left to run: it claims the
+board once it can and delivers what waits. On a NATS board it means that none runs, or that the one that ran stopped while
 the post waited. A post refused `unconfirmed` is the one outcome left open: it may or may not have reached the board,
 and posting again with `--id <id>` settles it, since the same id with the same content is one post.
 
@@ -424,7 +426,8 @@ board show <msg> --as <id>
 
 Each prints one JSON value, but for the `agy` row's hand-over, which is the wake's text alone, and `board-agy-hook`,
 which prints only what the agy event it answers takes. `board-receive --timeout` ends the receiver quietly after that many milliseconds, waking
-nothing, where that comes before its row's longest wait; it is never needed for a harness's limit, which the row
+nothing, where that comes before its row's longest wait; the time counts from when the command opens the board, and a read its
+event asked for that the forwarder has not recorded by then is left on the board for the forwarder; it is never needed for a harness's limit, which the row
 already knows, and it never makes a receiver renew. `board-receive` and `board-read` run as a harness's hooks, so they never exit 2 on a
 failure, which a harness reads as its own signal (Claude Code blocks the prompt): a refusal or a bad invocation exits
 1, with its reason on standard error, where the harness shows it. Exit 2 from `board-receive` means only the `claude`

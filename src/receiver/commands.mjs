@@ -19,15 +19,15 @@ import { receive } from './receiver.mjs';
  */
 export const RECEIVE = subcommand(
   '--as <id> --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>]',
-  "Writes read for the messages framed in the session event on standard input where the harness gives one, then arms the member <id>'s receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. It goes on until a newer receiver is armed, the session ends or the receiver is stopped. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise.",
+  "Writes read for the messages framed in the session event on standard input where the harness gives one, then arms the member <id>'s receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. It goes on until a newer receiver is armed, the session ends or the receiver is stopped. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing; it counts from when the board is opened, before anything is read, so a read the forwarder has not decided by then is left on the board for the forwarder to record, and the receiver ends without arming. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise.",
   async ({ as, harness: name, session: argument, sessionStart, timeout }, io) => {
     const harness = harnessRow(name);
     const input = harness.armedByEvents ? await io.readStdin() : '';
     const session = sessionOf(harness, { input, argument });
     const newRun = startsRun(harness, { input, sessionStart });
-    const { port, wakeInterval, timing } = await io.board();
+    const { port, wakeInterval, timing, deadline } = await io.board({ timeout });
     const reads = harness.armedByEvents ? await readForReceiver({ port, member: as, harness, input }) : NOTHING_READ;
-    const outcome = await receive({ port, member: as, harness, session, newRun, timeout, interval: wakeInterval, presence: timing.leases.presence, receiver: BoardId.fresh(timing.clock), effects: io.receiverEffects() });
+    const outcome = await receive({ port, member: as, harness, session, newRun, timeout: timeLeft(deadline, timing.clock, timeout), interval: wakeInterval, presence: timing.leases.presence, receiver: BoardId.fresh(timing.clock), effects: io.receiverEffects() });
     return answerFor({ ...reads, ...outcome });
   },
 );
@@ -43,6 +43,15 @@ export const READ = subcommand(
 );
 
 const NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [] });
+
+/**
+ * The time a receiver has once its read step is done: what is left before the command's deadline,
+ * which the board holds from the moment the command opened it, so the read step spends from the
+ * same time limit; the `timeout` given, where the board gives no deadline.
+ */
+function timeLeft(deadline, clock, timeout) {
+  return Number.isFinite(deadline) ? Math.max(0, deadline - clock.now()) : timeout;
+}
 
 /** Where an exit row's framed text goes in the ended receiver's output. */
 const EXIT_STREAMS = {

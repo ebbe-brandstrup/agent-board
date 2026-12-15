@@ -256,7 +256,7 @@ the prototype, the first release's failure rounds that led to SQLite (concurrent
 The owner approves the build after that.
 
 - [x] **Design note**, ruled by the owner, except the record's write lock.
-- [ ] **T4d-1.** Write the failing cases for the claim, the missed window, the non-blocking read and the waits.
+- [x] **T4d-1.** Write the failing cases for the claim, the missed window, the non-blocking read and the waits.
       **Run**; see them fail. **Implement**; the whole set green twice. **Commit.**
 - [x] **T4d-2.** Prototype the commit files and run the adversarial review, then get the owner's ruling. The
       review found that commits land soundly, but decisions trusted derived files that nothing checked or rebuilt.

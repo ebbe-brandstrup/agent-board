@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { lstat, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 const TEMPORARY = /^\..+\.(?<time>\d+)-[0-9a-f]+\.tmp$/;
@@ -129,6 +129,40 @@ export async function textIfPresent(file) {
 }
 
 /**
+ * Reads a file only where it is a regular file, opened without waiting and without following a
+ * symbolic link, so a named pipe or a device put in its place is answered at once rather than waited
+ * on for a writer that may never come.
+ *
+ * @param {string} file
+ * @returns {Promise<{ text: string } | { notRegular: true } | undefined>} its text; that it is not a
+ *   regular file; or undefined where there is no file
+ * @throws any other error of the file system
+ */
+export async function regularTextIfPresent(file) {
+  let handle;
+  try {
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined;
+    if (error?.code === 'ELOOP') return { notRegular: true };
+    throw error;
+  }
+  try {
+    return (await handle.stat()).isFile() ? { text: await handle.readFile('utf8') } : { notRegular: true };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** @param {string} file @returns {Promise<boolean>} whether anything is at `file`, not following a symbolic link and opening nothing */
+export async function isPresent(file) {
+  return ifPresent(async () => {
+    await lstat(file);
+    return true;
+  }, false);
+}
+
+/**
  * The error codes of a file or folder its owner has made unreadable to others, or replaced with a
  * symbolic link where one is not followed (`ELOOP`, and `EMLINK` on some systems).
  */
@@ -174,9 +208,14 @@ export async function unlessUnreadable(read, unreadable) {
   try {
     return await read();
   } catch (error) {
-    if (UNREADABLE_CODES.has(error?.code)) return unreadable;
+    if (isUnreadable(error)) return unreadable;
     throw error;
   }
+}
+
+/** @param {unknown} error @returns {boolean} whether it is the error of a file or folder this process may not read (`UNREADABLE_CODES`) */
+export function isUnreadable(error) {
+  return UNREADABLE_CODES.has(error?.code);
 }
 
 /**

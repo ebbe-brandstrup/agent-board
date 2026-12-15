@@ -2,7 +2,7 @@ import { link, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireRecordWriter } from './board-folders.mjs';
-import { temporaryNameFor, textIfPresent, unlessUnreadable, writeSynced } from './files.mjs';
+import { isPresent, isUnreadable, regularTextIfPresent, temporaryNameFor, textIfPresent, writeSynced } from './files.mjs';
 
 /** The version folder of a place no commit has landed in: the folder the first version lands in. */
 const NO_VERSION_YET = -1;
@@ -44,16 +44,18 @@ const NONE = Object.freeze({ text: undefined, version: -1 });
  * @param {{ afterListingThePlace?: () => Promise<void> }} [options] `afterListingThePlace` runs once
  *   the place is listed, before the version folder is read; a caller passes one only to act as
  *   another process would there
- * @returns {Promise<{ text: string | undefined, version: number, damaged?: string }>} the record's
- *   text and its version; no text and version -1 where the place holds no record or cannot be read by
- *   this process. A read made while a write moves the record reads it again. A place that reads the
- *   same twice without a whole version, where something other than a write left it so, reads as no
- *   record, with `damaged` saying what it holds.
+ * @returns {Promise<{ text: string | undefined, version: number, damaged?: string, unreadable?: string }>}
+ *   the record's text and its version; no text and version -1 where the place holds no record. A read
+ *   made while a write moves the record reads it again. A place this process may not read, or a
+ *   version in it, reads as no record, with `unreadable` saying what refused it. A place that reads
+ *   the same twice without a whole version, where something other than a write left it so, reads as
+ *   no record, with `damaged` saying what it holds; a version that is not a regular file, such as a
+ *   named pipe, is such a place, and is answered at once rather than waited on.
  */
 export async function readOwnedRecord(place, { afterListingThePlace = async () => {} } = {}) {
   let unsettled;
   for (;;) {
-    const seen = await unlessUnreadable(() => recordIn(place, afterListingThePlace), { found: NONE });
+    const seen = await recordOrRefusal(place, afterListingThePlace);
     if (seen.found !== undefined) return seen.found;
     if (seen.state === unsettled) return seen.empty ? NONE : { ...NONE, damaged: seen.state };
     unsettled = seen.state;
@@ -61,18 +63,34 @@ export async function readOwnedRecord(place, { afterListingThePlace = async () =
 }
 
 /**
- * Reads the record as `readOwnedRecord` does, refusing a place that holds no whole version.
+ * Reads the record as `readOwnedRecord` does, refusing a place that holds no whole version, and one
+ * this process may not read where the caller refuses that too. Whoever owns the record decides the
+ * second: a record the board owns, which every process may read, is damaged where it cannot be read,
+ * while a member may keep its own from others, who then read it as none.
  *
  * @param {string} place where the record is kept
- * @param {(what: string) => Error} refusal the error for a place that holds no whole version, given
- *   a sentence naming the place and what it holds
+ * @param {{ damaged: (what: string) => Error, unreadable?: (what: string) => Error }} refusals the
+ *   error for a place that holds no whole version, and for one this process may not read, each given
+ *   a sentence naming the place and what was found; without `unreadable`, such a place reads as no record
  * @returns {Promise<{ text: string | undefined, version: number }>} as `readOwnedRecord` gives it
- * @throws {Error} what `refusal` gives, where `readOwnedRecord` reads the place as `damaged`
+ * @throws {Error} what `damaged` gives, where `readOwnedRecord` reads the place as `damaged`; what
+ *   `unreadable` gives, where it reads it as `unreadable`
  */
-export async function readWholeOwnedRecord(place, refusal) {
-  const { text, version, damaged } = await readOwnedRecord(place);
-  if (damaged !== undefined) throw refusal(`${place} holds no whole version: ${damaged}`);
+export async function readWholeOwnedRecord(place, { damaged: refuseDamaged, unreadable: refuseUnreadable }) {
+  const { text, version, damaged, unreadable } = await readOwnedRecord(place);
+  if (damaged !== undefined) throw refuseDamaged(`${place} holds no whole version: ${damaged}`);
+  if (unreadable !== undefined && refuseUnreadable !== undefined) throw refuseUnreadable(`${place} cannot be read by this process: ${unreadable}`);
   return { text, version };
+}
+
+/** What `recordIn` saw of the place, or, where this process may not read it, the record none with what refused it. */
+async function recordOrRefusal(place, afterListingThePlace) {
+  try {
+    return await recordIn(place, afterListingThePlace);
+  } catch (error) {
+    if (!isUnreadable(error)) throw error;
+    return { found: { ...NONE, unreadable: `${error.code} on ${error.path ?? place}` } };
+  }
 }
 
 /**
@@ -159,8 +177,10 @@ async function recordIn(place, afterListingThePlace) {
   const version = highestVersionFile(versions ?? []);
   if (version === undefined && folder === NO_VERSION_YET && versions !== undefined) return { found: NONE };
   if (version === undefined) return { state: `no version in folder ${folder}: [${versions}]` };
-  const text = await textIfPresent(recordFile(place, folder, version));
-  return text === undefined ? { state: `version ${version} gone from folder ${folder}` } : { found: { text, version } };
+  const read = await regularTextIfPresent(recordFile(place, folder, version));
+  if (read === undefined) return { state: `version ${version} gone from folder ${folder}` };
+  if (read.notRegular) return { state: `version ${version} in folder ${folder} is not a regular file` };
+  return { found: { text: read.text, version } };
 }
 
 /**
@@ -232,7 +252,7 @@ async function movedOn(place, version) {
  */
 async function movedTo(place, version) {
   const before = version - 1;
-  if (before < NO_VERSION_YET || (await textIfPresent(recordFile(place, before, version))) === undefined) return;
+  if (before < NO_VERSION_YET || !(await isPresent(recordFile(place, before, version)))) return;
   try {
     await rename(path.join(place, String(before)), path.join(place, String(version)));
   } catch (error) {

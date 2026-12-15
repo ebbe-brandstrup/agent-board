@@ -6,7 +6,7 @@ import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
-import { readForwarderRecords } from '../src/local/forwarder-record.mjs';
+import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
 import { temporaryNameFor } from '../src/local/files.mjs';
 import { firstRecordFile } from '../src/local/owned-record.mjs';
 import { ASKS, acknowledgeRequest, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
@@ -65,12 +65,12 @@ describe('the local board, whose records carry the identities they were given', 
     assert.deepEqual([status, first.refused, more], [1, 'forwarder-running', []]);
   });
 
-  test('a forwarder stopped with SIGTERM says so, removes its record, and a post is then answered queued at once', async () => {
+  test('a forwarder stopped with SIGTERM says so, lets its lease go, and a post is then answered queued at once', async () => {
     await board.start();
     const lines = board.forwarderLinesReader();
     await board.stop();
     assert.deepEqual((await lines()).at(-1), { stopped: board.folder });
-    assert.deepEqual(await readForwarderRecords(files.folder.forwarders), []);
+    assert.deepEqual(await liveForwarderRecords(files.folder.forwarders), []);
     const { value } = await post('anyone?');
     assert.deepEqual([value.queued, typeof value.id], ['no-forwarder', 'string']);
     assert.equal((await files.outboxFiles(builder)).length, 1, 'its request waits for a forwarder');

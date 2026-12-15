@@ -19,7 +19,8 @@ import { readOutbox, tidiedAway, writeIntoOutbox } from './outbox.mjs';
 import { readLookUp, readViews } from './view-reads.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
-import { leaseSlice } from '../forwarder/liveness.mjs';
+import { forwarderAskDue, leaseSlice } from '../forwarder/liveness.mjs';
+import { untilSettledOrDeadline } from '../deadline.mjs';
 import { acknowledgeRequest, ASKS, parseRequest, postRequest, readRequest, requestFileName, serialiseRequest } from '../forwarder/requests.mjs';
 import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
 
@@ -55,17 +56,21 @@ const NO_RETRY_MS = 0;
  * `harnessLives`.
  *
  * The board asks its starter (`forwarderStarter`) for a forwarder as a command opens it, at its
- * first operation, which waits for the answer, and again in each wait that lasts only while the
- * board has a forwarder, a post's or a read's for the forwarder's decision. So a wait ends
- * unanswered only where no forwarder could be had.
+ * first operation, which waits for the answer, and again once each slice of the forwarder lease in
+ * every wait that needs one: a post's or a read's for the forwarder's decision, which lasts only
+ * while the board has a forwarder, and a `take`'s or a `nextUnread`'s for a message, as a listen or
+ * a receiver waits, the last two no later than their timeout. Every wait, the opening's included, ends by
+ * the command's deadline where it gives one. So a wait ends unanswered only where no
+ * forwarder could be had, and a long wait has a forwarder started for it whenever none runs.
  *
  * @param {string} root the board folder
- * @param {import('../timing.mjs').Timing} timing the clock the port reads, and the length of the
- *   staleness of a temporary file
+ * @param {import('../timing.mjs').Timing} timing the clock the port reads, the length of the
+ *   staleness of a temporary file, and the command's deadline: every wait the board makes for the
+ *   command, for a forwarder, a decision or a message, ends by then (`untilSettledOrDeadline`)
  * @param {{ running: string, env: Record<string, string | undefined>, harnessLives?: (recorded: object | undefined) => Promise<'alive' | 'gone' | 'unknown'> }} context
  *   the file of the command that is running, whose folder holds the `board` entry a forwarder is
- *   started from; the environment the forwarder is started with; and how a recorded harness process
- *   is checked, on this host by default
+ *   started from; the environment the forwarder is started with; and how a recorded harness
+ *   process is checked, on this host by default
  * @returns {import('../adapter.mjs').BoardPort} whose `post` and `markRead` write their request and wait for
  *   the forwarder's decision for as long as the board has a forwarder (`submission.mjs`): `post`
  *   resolves `{ id, thread }` once the record holds it, or `{ id, queued: 'no-forwarder' }` where no
@@ -80,12 +85,13 @@ const NO_RETRY_MS = 0;
  */
 export function openLocalBoard(root, timing, { running, env, harnessLives = harnessLivesHere }) {
   const folder = boardFolder(root);
-  const starter = forwarderStarter(root, { timing, running, env });
+  const starter = byTheDeadline(forwarderStarter(root, { timing, running, env }), timing);
   const timingAndStarter = { timing, starter };
+  const waiting = { ...timing, askForForwarder: forwarderAskedForEachSlice(starter, timing) };
   const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives });
   return asPort(afterOpening(starter, {
     post: (message) => post(folder, message, timingAndStarter),
-    take: (member, { timeout } = {}) => take(folder, member, timeout, timing),
+    take: (member, { timeout } = {}) => take(folder, member, timeout, waiting),
     markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
     heartbeat: async (member, ttl) => {
       await tidyOutbox(folder, await ownFoldersOf(folder, member), timing);
@@ -98,7 +104,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
     posts: (reader, from) => posts(folder, reader, from, timing),
-    nextUnread: (member, { session, timeout, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout, new Set(except.map(String)), timing),
+    nextUnread: (member, { session, timeout, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout, new Set(except.map(String)), waiting),
     startRun: async (member, session) => {
       await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session }, read), timing);
     },
@@ -113,6 +119,16 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     records: (reader, { after } = {}) => readRecords(folder, reader, after),
     mayPost: (member) => grantedToPost(folder, member),
   }));
+}
+
+/**
+ * The board's starter as every ask of this board reaches it: each ask is waited for no later than
+ * the command's `deadline` (`untilSettledOrDeadline`), and one the deadline cuts off answers that no
+ * forwarder could be had by then. The start it asked for goes on, and the next ask meets what it did.
+ * The board hands no other starter to anything that asks, so no ask can miss the deadline.
+ */
+function byTheDeadline(starter, { clock, deadline }) {
+  return { ensure: async () => (await untilSettledOrDeadline(starter.ensure(), deadline, clock)) ?? false };
 }
 
 /**
@@ -133,6 +149,28 @@ function afterOpening(starter, operations) {
   }]));
 }
 
+/** The end of a wait given `timeout`: its timeout from now, or the command's deadline where that comes first. */
+function waitsUntil(timeout, { clock, deadline }) {
+  return Math.min(timeout === undefined ? Infinity : clock.now() + timeout, deadline);
+}
+
+/**
+ * Asks the board's starter for a forwarder where an ask is due (`forwarderAskDue`), once each slice
+ * of the forwarder lease across every wait of this board, so a listen or a receiver that waits on a
+ * board with no forwarder has one started, as a post's wait does, where its user may start one. The
+ * ask is waited for no later than the wait's `deadline` (`untilSettledOrDeadline`), so a wait with a
+ * timeout ends at its timeout however long a start takes; a start still running then goes on, and
+ * the next ask meets what it did.
+ */
+function forwarderAskedForEachSlice(starter, { clock, leases }) {
+  let askedAt;
+  return async (deadline) => {
+    if (!forwarderAskDue({ askedAt, now: clock.now(), every: leaseSlice(leases.forwarder) })) return;
+    askedAt = clock.now();
+    await untilSettledOrDeadline(starter.ensure(), deadline, clock);
+  };
+}
+
 async function post(folder, { from, to, text, replyTo, id }, { timing, starter }) {
   const asked = { message: id ?? BoardId.fresh(timing.clock) };
   const own = await ownFoldersOf(folder, from);
@@ -140,7 +178,7 @@ async function post(folder, { from, to, text, replyTo, id }, { timing, starter }
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, from);
   const held = async () => shownPost(grants, from, await readPost(folder, asked.message));
-  const settled = await submitPost(requestsOf(folder, own, held, { timing, starter }), asked, postRequest({ to, text, replyTo }), { from, clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  const settled = await submitPost(requestsOf(folder, own, held, { timing, starter }), asked, postRequest({ to, text, replyTo }), { from, timing, reachWithin: NO_RETRY_MS });
   return answerOfPost(asked.message, settled);
 }
 
@@ -159,7 +197,7 @@ async function markRead(folder, id, reader, { timing, starter }) {
   refuseMarkUnlessRecipient(grants, reader, await readPost(folder, id), id);
   refuseUnlessDefined(grants, reader);
   const held = async () => settledView(await readViews(folder, (views) => views.message(asked.message)), reader, asked);
-  return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
+  return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { timing, reachWithin: NO_RETRY_MS });
 }
 
 /**
@@ -216,12 +254,13 @@ async function take(folder, member, timeout, timing) {
   const own = await ownFoldersOf(folder, member);
   await tidyOutbox(folder, own, timing);
   const { clock } = timing;
-  const deadline = timeout === undefined ? Infinity : clock.now() + timeout;
+  const deadline = waitsUntil(timeout, timing);
   for (;;) {
     const next = await firstUnacknowledged(folder, own);
     if (next !== undefined) return taken(own, next, timing);
     if (clock.now() >= deadline) return undefined;
-    await clock.sleep(Math.min(POLL_MS, deadline - clock.now()));
+    await timing.askForForwarder(deadline);
+    await clock.sleep(Math.max(0, Math.min(POLL_MS, deadline - clock.now())));
   }
 }
 
@@ -258,12 +297,13 @@ async function askedBy(outbox, fact) {
 async function nextUnread(folder, member, session, timeout, except, timing) {
   const own = await ownFoldersOf(folder, member);
   const { clock } = timing;
-  const deadline = timeout === undefined ? Infinity : clock.now() + timeout;
+  const deadline = waitsUntil(timeout, timing);
   for (;;) {
     const post = await firstWaiting(folder, own, session, except);
     if (post !== undefined) return handedMessage(post);
     if (clock.now() >= deadline) return undefined;
-    await clock.sleep(Math.min(POLL_MS, deadline - clock.now()));
+    await timing.askForForwarder(deadline);
+    await clock.sleep(Math.max(0, Math.min(POLL_MS, deadline - clock.now())));
   }
 }
 

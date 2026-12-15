@@ -1,19 +1,29 @@
 import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readFile, rm, stat, symlink } from 'node:fs/promises';
+import { readdir, readFile, rm, stat, symlink } from 'node:fs/promises';
+import { once } from 'node:events';
+import { openLocalBoard } from '../src/local/adapter.mjs';
+import { takeForwarderLease } from '../src/local/forwarder-record.mjs';
+import { timingOf } from '../src/timing.mjs';
+import { systemTiming } from './support/values/clock.mjs';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardProcesses, signalAll } from './support/places/local/started-forwarders.mjs';
 import { entryHeldAtRelease } from './support/places/local/held-at-release.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
+import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { readOutbox } from '../src/local/outbox.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { BoardId } from '../src/ids.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
 import { agyPluginPath, commandPath } from './support/places/commands.mjs';
-import { isRunning, runProcess, startWatched, valueOf } from './support/places/run-board.mjs';
+import { isRunning, isStopped, runBoard, runCommand, runProcess, startWatched, valueOf } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
+import { boardFiles } from './support/places/local/board-files.mjs';
+import { frameShown } from './support/values/frames.mjs';
+import { harnessEvent } from './support/values/harness-events.mjs';
 
 const newScratch = scratchFolders('board-started-');
 
@@ -39,6 +49,14 @@ async function theOneForwarder(signal, board) {
 }
 
 const postOn = (board, text) => board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text]);
+
+/** A fixture loaded into a board's commands, by `--import`, and the file it names the process it acts on in. */
+const fixtureIn = async (name, variable) => {
+  const marker = path.join(await newScratch(), 'marker');
+  return { marker, env: { NODE_OPTIONS: `--import=${new URL(`./support/places/local/${name}`, import.meta.url).href}`, [variable]: marker } };
+};
+/** The process id a fixture wrote in its marker, once one has. */
+const markedPid = (signal, marker) => eventually(signal, () => readFile(marker, 'utf8').catch(() => ''), (text) => text !== '', 'a forwarder takes the fixture\'s marker').then(Number);
 
 describe('a command that finds no forwarder starts one', () => {
   let board;
@@ -128,6 +146,211 @@ describe('a post whose forwarder stops making progress after its request is writ
       await board.close();
     }
   });
+});
+
+describe('a forwarder stopped inside a renewal of its lease', () => {
+  test('holds back no successor: a post made while it is stopped is delivered, by another forwarder', async ({ signal }) => {
+    const board = await newLocalBoard({ leases: { forwarder: 2000 } });
+    try {
+      await board.grant(GRANTS);
+      await board.allowForwarders();
+      const { marker, env } = await fixtureIn('stop-in-renewal.mjs', 'BOARD_STOP_IN_RENEWAL_MARKER');
+      const started = valueOf(await runBoard(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'starts the first'], { ...board.envOf(), ...env }));
+      assert.equal(started.status, 0, JSON.stringify(started));
+      const first = await markedPid(signal, marker);
+      await eventually(signal, () => isStopped(first), Boolean, 'the first forwarder stops inside a renewal of its lease, having claimed the board');
+      const answer = await postOn(board, 'made while the first is stopped inside its renewal');
+      assert.equal(answer.status, 0, JSON.stringify(answer));
+      await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the post made while the first is stopped is delivered');
+      const [successor] = await leasedPids(board);
+      assert.notEqual(successor, first, 'a successor holds the lease');
+      assert.ok(await isStopped(first), 'the first is still stopped');
+    } finally {
+      await board.close();
+    }
+  });
+});
+
+describe('a forwarder a command started that has not claimed the board within one forwarder lease', () => {
+  let board;
+  let held;
+  beforeEach(async () => {
+    board = await newLocalBoard({ leases: { forwarder: 1000 } });
+    await board.grant(GRANTS);
+    held = await heldForwarderEnv(await newScratch());
+  });
+  afterEach(async () => {
+    try {
+      await held.close();
+    } finally {
+      await board.close();
+    }
+  });
+  const heldEnv = () => ({ ...board.envOf(), ...held.env });
+
+  test('claims once it runs and delivers the post that started it, which was answered queued', async ({ signal }) => {
+    const answer = valueOf(await runBoard(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'its forwarder is slow to claim'], heldEnv()));
+    assert.deepEqual([answer.status, answer.value.queued], [0, 'no-forwarder'], JSON.stringify(answer));
+    const late = await eventually(signal, held.pid, Boolean, 'the first forwarder is held');
+    await eventually(signal, () => boardProcesses(board.folder), (pids) => pids.length === 1 && pids[0] === late, "the held forwarder is the one left in the board folder: any other the post's wait started could not claim the board's forwarders folder, and ended");
+    await board.allowForwarders();
+    await held.letGo(signal);
+    await eventually(signal, () => leasedPids(board), (pids) => pids.includes(late), 'the forwarder that was slow to claim holds the lease');
+    assert.equal((await board.run(['listen', '--as', MEMBERS.critic])).value.id, answer.value.id);
+  });
+
+  const waits = {
+    'a listen': (env) => runBoard(['listen', '--as', MEMBERS.critic], env).then((done) => valueOf(done).value.id),
+    "a receiver's wait": (env) => runCommand('board-receive', ['--as', MEMBERS.critic, '--harness', 'agy', '--session', 'a-session'], env).then(({ stdout }) => stdout.match(/^Message (\S+) /)?.[1]),
+  };
+  for (const [wait, waitedFor] of Object.entries(waits)) {
+    test(`${wait} opened while no forwarder runs has one started while it waits, once the one its opening started is stopped without having claimed the board`, async ({ signal }) => {
+      const queued = await postOn(board, 'queued before any forwarder may run');
+      assert.equal(queued.value.queued, 'no-forwarder');
+      await eventually(signal, () => boardProcesses(board.folder), (pids) => pids.length === 0, "the forwarder the queued post started has ended, refused the board's forwarders folder, so none claims it once forwarders may run");
+      await board.allowForwarders();
+      const waiting = waitedFor(heldEnv());
+      const opening = await eventually(signal, held.pid, Boolean, 'the forwarder the opening started is held');
+      process.kill(opening, 'SIGSTOP');
+      assert.equal(await waiting, queued.value.id);
+      assert.ok(await isStopped(opening), 'the forwarder the opening started is still stopped');
+    });
+  }
+});
+
+describe('a wait with a timeout that asks for a forwarder', () => {
+  test('ends at its timeout, while the forwarder its ask started is still being waited for by its starter', async () => {
+    const board = await newLocalBoard({ leases: { forwarder: 8000 } });
+    const held = await heldForwarderEnv(await newScratch());
+    try {
+      await board.grant(GRANTS);
+      await board.allowForwarders();
+      const folder = boardFolder(board.folder);
+      const anothers = await takeForwarderLease(folder, { holder: 'another', length: 60_000, pid: '1' }, { clock: systemTiming.clock });
+      const port = openLocalBoard(board.folder, timingOf({ forwarder: 8000 }, systemTiming.clock), { running: commandPath('board'), env: { ...board.envOf(), ...held.env } });
+      await port.present(MemberId.parse(MEMBERS.critic));
+      await anothers.release();
+      assert.equal(await port.take(MemberId.parse(MEMBERS.critic), { timeout: 3000 }), undefined);
+      const startsUnanswered = (await readdir(board.folder)).filter((name) => name.startsWith(`.${FORWARDER_LOG}.`));
+      assert.deepEqual([typeof (await held.pid()), startsUnanswered.length], ['number', 1], "the wait ended while its ask's start, of the held forwarder, was still unanswered");
+    } finally {
+      await held.close();
+      await board.close();
+    }
+  });
+});
+
+/** Each command with a time limit, run for 2 s, and what it prints once that has passed with no message. */
+const TIMED_COMMANDS = {
+  'a listen': { command: 'board', args: ['listen', '--as', MEMBERS.critic, '--timeout', '2000'], endedQuietly: (answer) => answer.none === true },
+  'a receiver': { command: 'board-receive', args: ['--as', MEMBERS.critic, '--harness', 'agy', '--session', 'a-session', '--timeout', '2000'], endedQuietly: (answer) => answer.ended === 'timeout' },
+  'a receiver whose event asks it to mark a message read': {
+    command: 'board-receive',
+    args: ['--as', MEMBERS.critic, '--harness', 'claude', '--timeout', '2000'],
+    input: async (board) => harnessEvent('claude', 'UserPromptSubmit', { prompt: frameShown(await publishedPost(board, 'shown to the session'), { from: MEMBERS.builder, text: 'shown to the session', verifiedBy: 'grants-alone' }) }),
+    endedQuietly: (answer) => answer.ended === 'timeout',
+  },
+};
+
+/** A post the board's views show, made through a forwarder that then stops, so the board has none running. */
+async function publishedPost(board, text) {
+  await board.start();
+  const { value } = await postOn(board, text);
+  await board.stop();
+  await board.allowForwarders();
+  return value;
+}
+
+describe("a board given its command's deadline", () => {
+  test("ends a wait by the deadline, though the wait's own timeout comes later, while the forwarder its opening started is still being waited for", async () => {
+    const board = await newLocalBoard({ leases: { forwarder: 8000 } });
+    const held = await heldForwarderEnv(await newScratch());
+    try {
+      await board.grant(GRANTS);
+      await board.allowForwarders();
+      const { clock } = systemTiming;
+      const port = openLocalBoard(board.folder, timingOf({ forwarder: 8000 }, clock, { deadline: clock.now() + 2000 }), { running: commandPath('board'), env: { ...board.envOf(), ...held.env } });
+      assert.equal(await port.take(MemberId.parse(MEMBERS.critic), { timeout: 30_000 }), undefined);
+      const startsUnanswered = (await readdir(board.folder)).filter((name) => name.startsWith(`.${FORWARDER_LOG}.`));
+      assert.deepEqual([typeof (await held.pid()), startsUnanswered.length], ['number', 1], "the wait ended while its opening's start, of the held forwarder, was still unanswered");
+    } finally {
+      await held.close();
+      await board.close();
+    }
+  });
+});
+
+describe('a receiver with a time limit whose event asks it to mark a message read', () => {
+  test('ends by its time limit without arming, while the forwarder has not decided the read, and the forwarder decides it later', async ({ signal }) => {
+    const board = await newLocalBoard();
+    let letGo;
+    try {
+      await board.grant(GRANTS);
+      await board.start();
+      const { value: posted } = await postOn(board, 'shown to the session');
+      await boardFiles(board.folder, signal).published();
+      letGo = await board.holdDelivery();
+      const prompt = frameShown(posted, { from: MEMBERS.builder, text: 'shown to the session', verifiedBy: 'grants-alone' });
+      const { status, stdout } = await runCommand('board-receive', ['--as', MEMBERS.critic, '--harness', 'claude', '--timeout', '2000'], board.envOf(), { stdin: harnessEvent('claude', 'UserPromptSubmit', { prompt }) });
+      const ended = JSON.parse(stdout);
+      assert.deepEqual([status, ended.ended, ended.queued, ended.handedOver], [0, 'timeout', [posted.id], []], stdout);
+      assert.equal(await board.port().memberRecord(MemberId.parse(MEMBERS.critic)), undefined, 'the receiver never armed, so the member has no record');
+      await letGo();
+      letGo = undefined;
+      await eventually(signal, async () => (await board.run(['facts', posted.id, '--as', MEMBERS.critic])).value.read, (read) => typeof read === 'string', 'the forwarder decides the read once it may');
+    } finally {
+      await letGo?.();
+      await board.close();
+    }
+  });
+});
+
+describe("a read on a board given its command's deadline", () => {
+  test("ends by the deadline, answered queued, while the forwarder its own ask started is still being waited for", async () => {
+    const board = await newLocalBoard({ leases: { forwarder: 8000 } });
+    const held = await heldForwarderEnv(await newScratch());
+    try {
+      await board.grant(GRANTS);
+      const posted = await publishedPost(board, 'to be read');
+      const folder = boardFolder(board.folder);
+      const { clock } = systemTiming;
+      const anothers = await takeForwarderLease(folder, { holder: 'another', length: 60_000, pid: '1' }, { clock });
+      const port = openLocalBoard(board.folder, timingOf({ forwarder: 8000 }, clock, { deadline: clock.now() + 3000 }), { running: commandPath('board'), env: { ...board.envOf(), ...held.env } });
+      await port.present(MemberId.parse(MEMBERS.critic));
+      await anothers.release();
+      const read = await port.markRead(BoardId.parse(posted.id), MemberId.parse(MEMBERS.critic));
+      const startsUnanswered = (await readdir(board.folder)).filter((name) => name.startsWith(`.${FORWARDER_LOG}.`));
+      assert.deepEqual([read.recorded, typeof (await held.pid()), startsUnanswered.length], [false, 'number', 1], `${JSON.stringify(read)}: the read answered while its ask's start, of the held forwarder, was still unanswered`);
+    } finally {
+      await held.close();
+      await board.close();
+    }
+  });
+});
+
+describe('a command with a time limit on a board whose forwarder start is held', () => {
+  for (const [what, { command, args, input = async () => '', endedQuietly }] of Object.entries(TIMED_COMMANDS)) {
+    test(`${what} ends by its time limit, its first operation not waiting out the start`, async () => {
+      const board = await newLocalBoard({ leases: { forwarder: 8000 } });
+      const held = await heldForwarderEnv(await newScratch());
+      let run;
+      try {
+        await board.grant(GRANTS);
+        await board.allowForwarders();
+        const given = await input(board);
+        run = await startWatched(process.execPath, [commandPath(command), ...args], { env: { ...board.envOf(), ...held.env }, stdio: ['pipe', 'pipe', 'ignore'] });
+        run.child.stdin.end(given);
+        const [printed] = await once(run.child.stdout, 'data');
+        const answer = JSON.parse(String(printed));
+        const startsUnanswered = (await readdir(board.folder)).filter((name) => name.startsWith(`.${FORWARDER_LOG}.`));
+        assert.deepEqual([endedQuietly(answer), typeof (await held.pid()), startsUnanswered.length], [true, 'number', 1], `${JSON.stringify(answer)}: it answered while its first operation's start, of the held forwarder, was still unanswered`);
+      } finally {
+        run?.kill('SIGKILL');
+        await held.close();
+        await board.close();
+      }
+    });
+  }
 });
 
 describe('a post whose request is written as its forwarder ends idle', () => {

@@ -47,7 +47,10 @@ export async function readFromPrompt({ port, member, harness, input, readFile })
  * Reading and arming are independent, so a read step that fails does not stop the receiver from
  * arming: its error is reported instead of thrown. It has no time limit of its own: each read waits
  * for its outcome as `markRead` does, without a limit while a live forwarder has not decided it, so
- * the receiver arms only once every read is answered (TECH_DEBT).
+ * the receiver arms only once every read is answered (TECH_DEBT), unless the command has a time limit.
+ * Then a read the forwarder has not decided by the command's deadline is answered queued, its
+ * request left on the board for the forwarder, and the receiver, with no time left, ends at its
+ * timeout without arming.
  *
  * @param {object} input as `readFromPrompt` takes it
  * @returns {Promise<{ read: string[], queued: string[], refused: { id: string, refused: string }[],

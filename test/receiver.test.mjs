@@ -20,6 +20,13 @@ const EARLIER = BoardId.parse('01JDQ0000000000000000R0000');
 /** A session that ends at the receiver's first look, and the receiver's process, which is asked to stop then where `stoppedToo`. */
 const endingAtTheFirstLook = ({ stoppedToo = false } = {}) => (_ask, { looks }) => ({ stopped: stoppedToo && looks > 0, sessionEnded: looks > 0 });
 
+test('a receiver given no time left ends at its timeout without arming, waking nothing', async () => {
+  const asks = [];
+  const outcome = await walked({ harness: HARNESS_ROWS.claude, timeout: 0 }, { unread: [messageSaying('hi')] }, asks);
+  assert.deepEqual([outcome.ended, outcome.handedOver], ['timeout', []]);
+  assert.deepEqual(asks.filter(({ ask }) => [ASKS.armed, ASKS.record, ASKS.run, ASKS.commit].includes(ask)), [], 'it asked nothing that arms it or wakes the session');
+});
+
 test('an exit row commits one wake handing each unread message to its session, hands them over in it, oldest first, settles nothing, and ends', async () => {
   const [message, later] = [messageSaying('ready'), messageSaying('later')];
   const asks = [];

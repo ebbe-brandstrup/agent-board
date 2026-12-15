@@ -1,24 +1,22 @@
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 
 /**
- * Stops this process with SIGSTOP the first time a rename or a link into a path `lands` matches
- * returns, before the write that made it runs its remaining steps. A case resumes the process with
- * SIGCONT. Both operations are watched, wherever they are imported from. A fixture loaded with
- * `--import` into a receiver's process calls it once, naming the record it pauses in.
+ * Stops this process with SIGSTOP once the `nth` rename or link into a path `lands` matches has
+ * returned, before the write that made it runs its remaining steps, and never again. A case resumes
+ * the process with SIGCONT. Both operations are watched, wherever they are imported from. A fixture
+ * loaded with `--import` into a board command's process calls it once, naming the record it pauses in.
  *
- * @param {RegExp} lands the paths whose landing stops the process
+ * @param {RegExp} lands the paths whose landing is counted
+ * @param {{ nth?: number }} [options] which landing stops the process, the first by default
  */
-export function pauseOnFirstLandingIn(lands) {
+export function pauseOnLanding(lands, { nth = 1 } = {}) {
   const fs = createRequire(import.meta.url)('node:fs').promises;
-  let paused = false;
+  let landed = 0;
   for (const operation of ['rename', 'link']) {
     const original = fs[operation];
     fs[operation] = async (from, to) => {
       await original(from, to);
-      if (!paused && lands.test(String(to))) {
-        paused = true;
-        process.kill(process.pid, 'SIGSTOP');
-      }
+      if (lands.test(String(to)) && ++landed === nth) process.kill(process.pid, 'SIGSTOP');
     };
   }
   syncBuiltinESMExports();

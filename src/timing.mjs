@@ -34,21 +34,24 @@ const LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES
 const REFUSAL = { code: 'bad-config', what: "the board's leases" };
 
 /**
- * @typedef {Readonly<{ clock: import('./system-clock.mjs').Clock, leases: Readonly<Record<keyof typeof DEFAULT_LEASES, number>>, requestWait: number }>} Timing
- *   the clock everything reads, the length of each lease, and how long a NATS request waits for its
- *   answer before it is asked again (`REQUEST_WAIT_MS`)
+ * @typedef {Readonly<{ clock: import('./system-clock.mjs').Clock, leases: Readonly<Record<keyof typeof DEFAULT_LEASES, number>>, requestWait: number, deadline: number }>} Timing
+ *   the clock everything reads, the length of each lease, how long a NATS request waits for its
+ *   answer before it is asked again (`REQUEST_WAIT_MS`), and the deadline of the command the board
+ *   is opened for, on that clock, by which every wait the board makes for it ends: `Infinity` for a
+ *   command with no time limit
  */
 
 /**
  * @param {Record<string, number> | undefined} settings the lengths a configuration sets, `leases`
  * @param {import('./system-clock.mjs').Clock} clock
- * @returns {Timing} each lease at its setting, or its default where none is set, and the request
- *   wait at `REQUEST_WAIT_MS`
+ * @param {{ deadline?: number }} [command] the command's deadline on `clock`, where it has a time limit
+ * @returns {Timing} each lease at its setting, or its default where none is set, the request
+ *   wait at `REQUEST_WAIT_MS`, and the command's deadline, `Infinity` where none is given
  * @throws {BoardRefusal} `bad-config` for a lease that is unknown or not a whole number of
  *   milliseconds above 0
  */
-export function timingOf(settings, clock) {
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS });
+export function timingOf(settings, clock, { deadline = Infinity } = {}) {
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline });
 }
 
 /**

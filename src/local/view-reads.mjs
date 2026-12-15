@@ -192,9 +192,9 @@ async function bytesAt(file, { commit, at, length }) {
   }
 }
 
-/** The text of a page or the mark, refused where its place holds no whole version (`readWholeOwnedRecord`). */
+/** The text of a page or the mark, refused where its place holds no whole version or cannot be read, as the views are the board's own (`readWholeOwnedRecord`). */
 async function ownedText(place) {
-  return (await readWholeOwnedRecord(place, badView)).text;
+  return (await readWholeOwnedRecord(place, { damaged: badView, unreadable: badView })).text;
 }
 
 async function namesIn(folder) {

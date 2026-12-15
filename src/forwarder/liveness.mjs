@@ -13,6 +13,19 @@ export const RENEWALS_PER_LEASE = 4;
 export function leaseSlice(length) {
   return Math.max(1, Math.floor(length / RENEWALS_PER_LEASE));
 }
+
+/**
+ * Whether a wait that needs a forwarder asks for one now: at once, then once each `every`, a slice
+ * of the forwarder lease (`leaseSlice`), so a wait notices a forwarder gone, or has one started where
+ * the board allows it, at most that much later.
+ *
+ * @param {{ askedAt: number | undefined, now: number, every: number }} input when the wait last
+ *   asked, undefined where it has not; the time; and how often it asks
+ * @returns {boolean}
+ */
+export function forwarderAskDue({ askedAt, now, every }) {
+  return askedAt === undefined || now - askedAt >= every;
+}
 const RECORD = { holder: 'text', until: 'time', pid: 'text?' };
 const REFUSAL = { code: 'bad-record', what: "a forwarder's record" };
 
@@ -23,11 +36,12 @@ const REFUSAL = { code: 'bad-record', what: "a forwarder's record" };
  */
 
 /**
- * One rule says whether a board has a forwarder: each forwarder keeps a record of its own, live
- * while its expiry is in the future, and the board has a forwarder while any record is live. A
- * running forwarder renews its record as its work progresses (`runForwarding`), so a record is live
- * while its forwarder decides requests and lapses where it stops doing so; a forwarder starts only
- * while no other's is live, and one that stops cleanly removes its own.
+ * One rule says whether a board has a forwarder: a forwarder's record is live while its expiry is in
+ * the future, and the board has a forwarder while any record it keeps is live. The local board keeps
+ * one, the board's forwarder lease, and a NATS board one per forwarder. A running forwarder renews
+ * its record as its work progresses (`runForwarding`), so a record is live while its forwarder
+ * decides requests and lapses where it stops doing so; a forwarder starts only while no other's is
+ * live, and one that stops cleanly lets its own go.
  *
  * @param {string} holder the forwarder's token
  * @param {number} now milliseconds since the epoch
@@ -78,18 +92,10 @@ export function hasLiveForwarder(records, now) {
 }
 
 /**
- * What a forwarder taking or renewing its own record does with the other forwarders' records: while
- * any of them is live, the claim is refused; otherwise it names each of them, all lapsed, for
- * removal. The claimant's own record, live or lapsed, neither refuses the claim nor is named.
- *
- * @param {ForwarderRecord[]} records every record in the board's forwarders folder
- * @param {string} holder the claimant's token
+ * @param {ForwarderRecord} record the lease its holder lets go
  * @param {number} now milliseconds since the epoch
- * @returns {{ refused: true } | { refused: false, lapsed: string[] }} the refusal, or the holders of
- *   the records to remove
+ * @returns {ForwarderRecord} the same holder's record, lapsed from `now`, so the next claim may be made at once
  */
-export function claimAmong(records, holder, now) {
-  const others = records.filter((record) => record.holder !== holder);
-  if (hasLiveForwarder(others, now)) return { refused: true };
-  return { refused: false, lapsed: others.map((record) => record.holder) };
+export function releasedRecord(record, now) {
+  return Object.freeze({ ...record, until: leaseUntil(now, 0) });
 }

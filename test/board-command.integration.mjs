@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { openBoard } from '../src/open-board.mjs';
 import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
-import { readForwarderRecords } from '../src/local/forwarder-record.mjs';
+import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -123,7 +123,7 @@ test("a local board's command starts a forwarder from the board entry beside the
   const critic = MemberId.parse('run/critic');
   const local = openBoard({ adapter: 'local', folder }, { env: { ...process.env, BOARD_CONFIG: config }, clock: systemClock, running: board });
   assert.deepEqual(await local.port.present(critic), { present: false });
-  assert.equal((await readForwarderRecords(path.join(folder, 'forwarders'))).length, 1, 'the forwarder the command started holds the lease');
+  assert.equal((await liveForwarderRecords(path.join(folder, 'forwarders'))).length, 1, 'the forwarder the command started holds the lease');
   await eventually(signal, () => readFileSync(path.join(folder, FORWARDER_LOG), 'utf8'), (said) => /"forwarding"/.test(said), 'the started forwarder says what it forwards');
 });
 

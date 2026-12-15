@@ -35,7 +35,7 @@ export function localMemberRecords(folder, { clock }) {
     change: async (member, change) => {
       const own = await ownFoldersOf(folder, member);
       for (;;) {
-        const { text, version } = await readWholeOwnedRecord(own.memberRecord, unwritable);
+        const { text, version } = await readWholeOwnedRecord(own.memberRecord, { damaged: unwritable });
         const found = memberRecordOrNone(text);
         const changed = await change(found);
         if (changed === undefined) return undefined;
