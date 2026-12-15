@@ -258,9 +258,15 @@ The owner approves the build after that.
 - [x] **Design note**, ruled by the owner, except the record's write lock.
 - [ ] **T4d-1.** Write the failing cases for the claim, the missed window, the non-blocking read and the waits.
       **Run**; see them fail. **Implement**; the whole set green twice. **Commit.**
-- [ ] **T4d-2.** Prototype the commit files and run the adversarial review, then get the owner's ruling.
-- [ ] **T4d-3.** Build what was ruled for the record, with its failing cases first. The whole set green twice.
-      **Commit.**
+- [x] **T4d-2.** Prototype the commit files and run the adversarial review, then get the owner's ruling. The
+      review found that commits land soundly, but decisions trusted derived files that nothing checked or rebuilt.
+      A lost head dropped messages, a lost link with a retry recorded a post twice, and a damaged view stopped every
+      forwarder. That is the first release's failure again. **Ruling: SQLite stays the one authority.**
+- [ ] **T4d-3.** A successor that finds the lease lapsed while the old forwarder still holds the record's lock kills
+      that holder, identified by host, pid and start time, and takes over. The views get a rule for being checked and
+      rebuilt from the record: a view lost or damaged below the mark, including the mark itself, is published again,
+      and a member never reads it as absent. A process outside the board holding the record open is recorded in
+      TECH_DEBT. Failing cases first; the whole set green twice. **Commit.**
 
 ### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
 
