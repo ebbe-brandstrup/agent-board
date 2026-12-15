@@ -288,6 +288,24 @@ the client can raise, including a stand-in no one listed; a door case for a rese
 - [ ] **Write the failing cases.** **Run**; see them fail. **Implement**; NATS port suite and door files green.
       **Commit.**
 
+### T4f: The suites pass on Linux as on macOS
+
+The README supports Linux, but the suites had only ever run on macOS. A Linux run (Debian in Docker with an init
+process, Node 24.8, nats-server 2.15.3, as a non-root user) found no board defect except one: a released lease read as
+live when the clock stepped back, which T4d-3 closes. It did find three test-support defects that only show off macOS:
+- `startedAlone` relies on `/bin/sh -c 'set -m; …'` for a process group. On Debian `/bin/sh` is dash, which drops job
+  control without a terminal.
+- A case restores `process.env.TMPDIR = before` where `before` was `undefined`, storing the text "undefined".
+- A started-forwarder case's cleanup kills a forwarder that the board, in the test's own process, is still waiting on.
+  Its folder removal then races the start's rename.
+
+Two cases also skip on Linux, because their fixture path `/private/etc/shells` exists only on macOS. The test support's
+`isRunning` reads a zombie as running.
+
+**Files:** the test support and the cases named. Tests: each fix seen red on Linux first.
+
+- [ ] **Fix each**, with the Linux run as its failing check. The whole set passes on Linux and on macOS. **Commit.**
+
 ### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
 
 **Files:** Modify `src/receiver/harness-rows.mjs` (`events` on each row, from the design's table and T1),
