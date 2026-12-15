@@ -266,7 +266,9 @@ The owner approves the build after that.
       that holder, identified by host, pid and start time, and takes over. The views get a rule for being checked and
       rebuilt from the record: a view lost or damaged below the mark, including the mark itself, is published again,
       and a member never reads it as absent. A process outside the board holding the record open is recorded in
-      TECH_DEBT. Failing cases first; the whole set green twice. **Commit.**
+      TECH_DEBT and, for a user, in a new `KNOWN_LIMITATIONS.md` (the owner's choice: a user-facing file that the
+      README points to in one line, kept out of the agents' entry file). Failing cases first; the whole set green
+      twice. **Commit.**
 
 ### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
 
@@ -398,7 +400,11 @@ invocation's answer), `src/receiver/commands.mjs`, `src/recorder/command.mjs`, `
 
 ### T13: The documents
 
-**Files:** `README.md`, `TECH_DEBT.md`, `HARNESSES.md`.
+**Files:** `README.md`, `TECH_DEBT.md`, `HARNESSES.md`, `KNOWN_LIMITATIONS.md`.
+
+- [ ] **KNOWN_LIMITATIONS.md:** read `TECH_DEBT.md` for every entry a user of the board would notice, and give each one
+      a plain line in `KNOWN_LIMITATIONS.md`: what happens, when, and what to do about it. Each line points to its
+      `TECH_DEBT.md` entry for a maintainer. `TECH_DEBT.md` stays the maintainers' record.
 
 - [ ] **README:** the principle that the board's commands and answers explain themselves, so an agent learns them by
       using them; member state and `board state`; the undeliverable fact in `facts` and the view, with the principle
