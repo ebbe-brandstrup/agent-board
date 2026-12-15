@@ -270,6 +270,24 @@ The owner approves the build after that.
       README points to in one line, kept out of the agents' entry file). Failing cases first; the whole set green
       twice. **Commit.**
 
+### T4e: A NATS connection failure is answered as what it is (P-SELF-EXPLAINING)
+
+Three sightings, each in a different operation, share one cause: a failure of the NATS connection is not mapped, in
+one place, to the board's own answer.
+- A post whose connection reset answered `{"refused":"board-failed","why":"read ECONNRESET"}`.
+- A member's wait rejected with a raw `read ECONNRESET` instead of `no-board`.
+- Under load, a server's `Authentication Timeout` was refused `not-granted` ("the board's server refused the
+  credential"), which tells the caller something false.
+
+Remove the cause: one owner maps every connection-level failure (reset, timeout, closed, authentication timed out
+versus authentication refused) to the board's answer, and every NATS operation goes through it.
+
+**Files:** `src/nats/board-client.mjs` and what it names. Tests: unit cases over the mapping, one per connection error
+the client can raise, including a stand-in no one listed; a door case for a reset mid-operation.
+
+- [ ] **Write the failing cases.** **Run**; see them fail. **Implement**; NATS port suite and door files green.
+      **Commit.**
+
 ### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
 
 **Files:** Modify `src/receiver/harness-rows.mjs` (`events` on each row, from the design's table and T1),
