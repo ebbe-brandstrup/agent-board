@@ -250,13 +250,14 @@ The recorder's view gains the fields, the given thread and the new facts, so a v
 **From the shared-board entry** (not started): structured fields on a post, and addressing by prefix. Both are on
 this effort's path, so this effort builds them, in the shape that entry describes, as its first steps, and removes
 them from that entry. It builds only addressing by prefix: reading by prefix and read-grant changes without a new NATS
-credential stay with that entry, since the owner reads only his own traffic.
+credential stay with that entry, since the owner reads only his own traffic. Its other parts (retiring members,
+letting a finished group go, one read of what changed) are not needed. Letting a finished group go, when built, must
+keep a thread the owner is in until he has finished it or the installation's rule removes it: a recorded constraint on
+that entry.
 
 **Order.** Fields, prefix addressing, the given thread, recorded posts, `filed`, `finished` and the reads depend only
 on `main`. The doors and any per-member bound extend never-silent's doors and rule, so they are built on `main` once
-never-silent has merged; the plan takes them last. Its other parts (retiring members, letting a finished group go, one read of what changed) are not needed.
-Letting a finished group go, when built, must keep a thread the owner is in until he has finished it or the
-installation's rule removes it: a recorded constraint on that entry.
+never-silent has merged; the plan takes them last.
 
 ## 6. Acceptance criteria
 
