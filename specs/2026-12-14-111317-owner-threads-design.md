@@ -236,12 +236,13 @@ The recorder's view gains the fields, the given thread and the new facts, so a v
 - The member state record and `board state`, shown beside each thread's agent. Used as built.
 - The `undeliverable` fact, on the owner's messages sent from a reader to a session that cannot be reached. Used as
   built.
-- **A member that reads without a session is never judged out of reach.** The owner's member has no harness and reads
-  through a reader that may not be running; under never-silent's rule every reply to him would be undeliverable after
-  the bound. The grants mark such a member (`"session": "none"` in its entry), and the rule passes over it. Rejected:
-  passing over every member that has never had a session, which would hide an agent whose receiver never armed, the
-  silence never-silent exists to show. Raised with never-silent by mail; if it is not in its scope, this effort adds
-  it once never-silent is on `main`.
+- **The owner's member is in reach while a reader runs for him.** He has no harness; a reader such as the hub is his
+  receiver, and renews his waiter lease with `board heartbeat`, as never-silent provides for a member with no harness.
+  While it runs nothing to him is judged undeliverable; while none runs, a post to him becomes undeliverable after the
+  bound, which is true, and a later read through the reader is still recorded. Rejected, at never-silent's objection:
+  exempting the member, which would leave posts to him in silence whenever no reader runs. If a reader of a person
+  needs a longer clock than a session, that is a per-member bound read by the same rule, added once never-silent is on
+  `main`.
 - The built door per harness, the harness contract document and the real-harness suite, which this effort extends with
   the prompt and turn-end doors, the contract's new entries (where prompt origin, the closing reply and per-turn
   context come from) and one real-harness case per harness (§6).
@@ -252,7 +253,7 @@ them from that entry. It builds only addressing by prefix: reading by prefix and
 credential stay with that entry, since the owner reads only his own traffic.
 
 **Order.** Fields, prefix addressing, the given thread, recorded posts, `filed`, `finished` and the reads depend only
-on `main`. The doors and the grants mark extend never-silent's doors and rule, so they are built on `main` once
+on `main`. The doors and any per-member bound extend never-silent's doors and rule, so they are built on `main` once
 never-silent has merged; the plan takes them last. Its other parts (retiring members, letting a finished group go, one read of what changed) are not needed.
 Letting a finished group go, when built, must keep a thread the owner is in until he has finished it or the
 installation's rule removes it: a recorded constraint on that entry.
