@@ -29,7 +29,12 @@ such as a web hub that stores nothing, lists, sorts, groups and answers those th
 **Non-goals.** The hub itself, and any view the hub derives (sorting, grouping, "whose turn"). Recording a decision:
 a decision reached in a thread stays in its source's own record, and a thread post is never one. Copying an agent's
 tool calls or intermediate messages. A thread between two agents with the owner absent: agents already talk through
-posts and reply chains.
+posts and reply chains. By the owner's word: a harness's permission prompts, interrupting a running turn, the
+harness's own commands (compact, model, mode, sign-in, start, resume, end), and watching an agent work live.
+
+**The main path is a reader, the terminal the rare one** (the owner's word). He starts an ask by picking a recipient in
+the reader, and a coordinator must already be running to receive it. The terminal rule below must be settled, not
+clever.
 
 **Anti-goals.** An answer to an ask that reaches the terminal and never the board. Two unrelated asks joined by a
 guess the owner cannot see or undo. A reader that must parse member names or message text to know what a thread is
@@ -124,6 +129,10 @@ every post.
 its first post's. A thread an agent opens about a question put to the owner carries an opaque reference to it,
 `question: { source, id }`: the board shows it and never reads it, and an answer that records a decision goes through
 the source that owns the question, never through the board.
+
+**Attachments** are files, never bytes on the board. A reader saves a file where its recipient can read it, and the
+post names it in a field, `attachments: [path, …]`, which the frame's header shows the agent. Rejected: the path in
+the message's text, which a reader would then have to parse back out.
 
 ### P-RECORDED: the owner's typed message is recorded by the agent's member
 
