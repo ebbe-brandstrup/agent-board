@@ -191,8 +191,8 @@ while its latest such fact is `finished` and nothing has been posted into it or 
 message reopens it, a move into a finished thread reopens it, a move out does not, and a thread emptied by moves has
 no posts and leaves every list. Each member has its own; the hub reads the owner's.
 
-`filed`, `placed`, `finished` and `reopened` can recur for one post or thread, so each carries a given id of its own, where
-`delivered`, `read` and `answered` keep the id of their post and kind. A retry with the same id is the same fact.
+`filed`, `placed`, `finished` and `reopened` can recur for one post or thread, so each carries a given id of its
+own, where `delivered`, `read` and `answered` keep the id of their post and kind. A retry with the same id is the same fact.
 
 **Read** stays the per-message `read` fact, written with `board read` as the owner's member when a reader shows him a
 message. It alone says he saw it: `delivered`, or no `undeliverable`, says only that a reader holds it, which a reader
@@ -318,8 +318,8 @@ keep a thread the owner is in until he has finished it or the installation's rul
 that entry.
 
 **Order.** Fields, member fields, prefix addressing, the given thread, attachments, recorded posts, the new facts and
-the reads depend only on `main`, but for the state the reads show. The doors and any per-member bound extend never-silent's doors and rule, so they are built on `main` once
-never-silent has merged; the plan takes them last.
+the reads depend only on `main`, but for the state the reads show. The doors and any per-member bound extend
+never-silent's doors and rule, so they are built on `main` once never-silent has merged; the plan takes them last.
 
 ## 6. Acceptance criteria
 
