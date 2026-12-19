@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { ownFoldersOf, writeInBoard } from '../src/local/board-folders.mjs';
@@ -23,12 +23,13 @@ const IDLE_MS = 500;
 const WATCH_MS = 20;
 const builder = MemberId.parse('run/builder');
 const critic = MemberId.parse('run/critic');
+const other = MemberId.parse('run/other');
 
-/** A board folder whose grants let the builder address the critic, and the timing a case runs it on, on `clock`. */
+/** A board folder whose grants let the builder address the critic and the other member, and the timing a case runs it on, on `clock`. */
 async function boardOf({ clock = virtualClock() } = {}) {
   const root = path.join(await newScratch(), 'board');
   const folder = boardFolder(root);
-  await writeInBoard(root, path.join(folder.grants, 'members.json'), JSON.stringify({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {} } }), () => 0);
+  await writeInBoard(root, path.join(folder.grants, 'members.json'), JSON.stringify({ members: { 'run/builder': { address: ['run/critic', 'run/other'] }, 'run/critic': {}, 'run/other': {} } }), () => 0);
   return { root, folder, clock, timing: timingOf({ forwarder: LEASE_MS }, clock) };
 }
 
@@ -40,14 +41,14 @@ const liveHolderAt = async (folder, now) => {
 /** Claims the board's lease for another forwarder, live for `length` from the clock's time: it lands only once the running forwarder's lease has lapsed or been released. */
 const anotherClaims = (folder, clock, length) => takeForwarderLease(folder, { holder: 'another', length, pid: '1' }, { clock });
 
-/** The builder's post to the critic, as the outbox file name and text a command writes. */
-function aPost() {
+/** The builder's post to `to`, the critic by default, as the outbox file name and text a command writes. */
+function aPost(to = critic) {
   const name = requestFileName({ message: BoardId.fresh(systemClock) });
-  return { name, text: serialiseRequest(postRequest({ to: critic, text: 'to the critic' })) };
+  return { name, text: serialiseRequest(postRequest({ to, text: `to ${to}` })) };
 }
 
-async function writePost(folder) {
-  const post = aPost();
+async function writePost(folder, to = critic) {
+  const post = aPost(to);
   await writeIntoOutbox(await ownFoldersOf(folder, builder), post, { now: () => 0 });
   return post;
 }
@@ -143,7 +144,7 @@ test('a forwarder asked to stop while it decides ends at the next step of its pa
   assert.deepEqual([ended, published, await holds(folder, post), await liveHolderAt(folder, clock.now())], [{ stopped: root }, false, true, undefined]);
   assert.deepEqual(lines.at(-1), { pass: { recorded: 1, acknowledged: 0, refused: 0 } }, 'the stopped pass says what it decided');
   await runForwarder(root, { emit: () => {}, timing });
-  assert.equal((await readViews(folder, (views) => views.message(parseRequestFileName(post.name).message))).post?.text, 'to the critic');
+  assert.equal((await readViews(folder, (views) => views.message(parseRequestFileName(post.name).message))).post?.text, `to ${critic}`);
 });
 
 test("a forwarder whose lease another claimed once it lapsed ends at its next renewal, refused forwarder-running, and the other's lease is left live", async () => {
@@ -312,3 +313,135 @@ test("a running forwarder's lease names the process that runs it", async () => {
   await runForwarder(root, { watch: WATCH_MS, emit: () => {}, timing, openRecord, signal: stopping.signal });
   assert.equal(named, String(process.pid));
 });
+
+test("a forwarder goes on checking the views from the commit its lease says was checked last, whichever forwarder checked it", async () => {
+  const { root, folder, clock, timing } = await boardOf();
+  for (let post = 0; post < 3; post += 1) {
+    await writePost(folder);
+    await runForwarder(root, { emit: () => {}, timing });
+  }
+  const earlier = { holder: 'earlier', length: LEASE_MS, pid: '1' };
+  const held = await takeForwarderLease(folder, earlier, { clock });
+  earlier.checked = 3;
+  await held.renew();
+  await held.release();
+  await runForwarder(root, { emit: () => {}, timing });
+  assert.equal((await readForwarderLease(folder)).checked, 2);
+});
+
+/** A host whose look at this process's start time fails `failures` times before it reads it; or one that reads no start times. */
+function hostReadingItsStart({ failures = 0, readsStartTimes = true } = {}) {
+  let looks = 0;
+  return { host: 'the-host', readsStartTimes, observe: async () => (looks++ < failures ? { unreadable: 'the process table could not be read now' } : { running: true, startedAt: '1797064718.853488' }) };
+}
+
+/** The lease as it stands when the forwarder opens the record. */
+const leaseAtTheOpen = (folder, seen) => (file, options) => {
+  seen.push(readForwarderLease(folder));
+  return openRecordForWriting(file, options);
+};
+
+test('a forwarder whose start time is never read still forwards, and a stop ends it', async () => {
+  const { root, timing } = await boardOf({ clock: boundedClock(10 * LEASE_MS) });
+  const post = await writePost(boardFolder(root));
+  const stopping = new AbortController();
+  const lines = [];
+  const emit = (line) => {
+    lines.push(line);
+    if (line.pass?.recorded === 1) stopping.abort();
+  };
+  const ended = await runForwarder(root, { watch: WATCH_MS, emit, timing, signal: stopping.signal, here: hostReadingItsStart({ failures: Infinity }) });
+  assert.deepEqual([ended, await holds(boardFolder(root), post), (await readForwarderLease(boardFolder(root))).startedAt], [{ stopped: root }, true, undefined]);
+});
+
+test('a forwarder whose start time cannot be read at first works unnamed, and its lease names its process from the first renewal whose look reads it', async () => {
+  const { root, folder, timing } = await boardOf({ clock: boundedClock(10 * LEASE_MS) });
+  const stopping = new AbortController();
+  const named = [];
+  const sleep = timing.clock.sleep;
+  timing.clock.sleep = async (...args) => {
+    await sleep(...args);
+    const lease = await readForwarderLease(folder);
+    if (lease?.startedAt !== undefined) {
+      named.push(lease);
+      stopping.abort();
+    }
+  };
+  const seen = [];
+  await runForwarder(root, { watch: WATCH_MS, emit: () => {}, timing, signal: stopping.signal, openRecord: leaseAtTheOpen(folder, seen), here: hostReadingItsStart({ failures: 3 }) });
+  assert.deepEqual([(await seen[0]).startedAt, named[0]?.host, named[0]?.startedAt], [undefined, 'the-host', '1797064718.853488']);
+});
+
+test('a forwarder on a host that reads no start times opens the record with its lease naming no start time', async () => {
+  const { root, folder, timing } = await boardOf();
+  const seen = [];
+  await runForwarder(root, { emit: () => {}, timing, openRecord: leaseAtTheOpen(folder, seen), here: hostReadingItsStart({ readsStartTimes: false }) });
+  assert.equal((await seen[0]).startedAt, undefined);
+});
+
+test('a forwarder whose start time is slow to look at and never read keeps its lease live through each look, as each renewal lands before the look', async () => {
+  const { root, folder, clock, timing } = await boardOf({ clock: boundedClock(20 * LEASE_MS) });
+  const stopping = new AbortController();
+  const liveAfterEachLook = [];
+  const here = { host: 'the-host', readsStartTimes: true, observe: async () => {
+    clock.advance(0.9 * LEASE_MS);
+    liveAfterEachLook.push(isLive(await readForwarderLease(folder), clock.now()));
+    if (liveAfterEachLook.length === 4) stopping.abort();
+    return { unreadable: 'the process table could not be read now' };
+  } };
+  await runForwarder(root, { watch: WATCH_MS, emit: () => {}, timing, signal: stopping.signal, here });
+  assert.deepEqual(liveAfterEachLook, [true, true, true, true]);
+});
+
+/** Runs one forwarder pass, then takes the builder's decided requests out of its outbox, as the builder's next command tidies them. */
+async function decidedAndTidied(root, folder, timing) {
+  await runForwarder(root, { emit: () => {}, timing });
+  for (const name of readdirSync(folder.outbox(builder)).filter((each) => each.endsWith('.json'))) rmSync(path.join(folder.outbox(builder), name));
+}
+
+/** What `member` reads: its unread, and the text of `post`'s message where it is read at all, or the code a read of it is refused with. */
+async function readsOf(member, folder, post) {
+  const { message } = parseRequestFileName(post.name);
+  return readViews(folder, async (views) => ({ unread: (await views.head(member)).unread, posted: await views.message(message).then(({ post: read }) => read?.text, (error) => error.code) }));
+}
+const criticReads = (folder, post) => readsOf(critic, folder, post);
+
+test("a forwarder that finds the mark lost over the views of another history publishes its record again from the first commit, so members read none of the other history", async () => {
+  const { root, folder, timing } = await boardOf();
+  await writePost(folder);
+  await decidedAndTidied(root, folder, timing);
+  copyFileSync(folder.record, `${folder.record}.copy`);
+  const newer = await writePost(folder);
+  await decidedAndTidied(root, folder, timing);
+  copyFileSync(`${folder.record}.copy`, folder.record);
+  rmSync(folder.views.mark, { recursive: true });
+  const refused = { name: requestFileName({ message: BoardId.fresh(systemClock) }), text: serialiseRequest(postRequest({ to: MemberId.parse('run/nobody'), text: 'refused, a commit of the restored record that touches no head' })) };
+  await writeIntoOutbox(await ownFoldersOf(folder, builder), refused, { now: () => 0 });
+  await runForwarder(root, { emit: () => {}, timing });
+  const read = await criticReads(folder, newer);
+  assert.deepEqual([read.unread.length, read.posted], [1, undefined]);
+});
+
+for (const { mark, done } of [
+  { mark: 'kept', done: () => {} },
+  { mark: 'lost', done: (folder) => rmSync(folder.views.mark, { recursive: true }) },
+  { mark: 'damaged', done: (folder) => writeFileSync(versionFileOf(folder.views.mark), 'garbage') },
+]) {
+  test(`views left with no record beside them, their mark ${mark}, are set aside when a forwarder makes the record, so members read none of them`, async () => {
+    const { root, folder, timing } = await boardOf();
+    const before = await writePost(folder, other);
+    await decidedAndTidied(root, folder, timing);
+    rmSync(folder.record);
+    done(folder);
+    const after = await writePost(folder);
+    await runForwarder(root, { emit: () => {}, timing });
+    assert.deepEqual([await readsOf(other, folder, before), await criticReads(folder, after)], [{ unread: [], posted: undefined }, { unread: [parseRequestFileName(after.name).message.toString()], posted: `to ${critic}` }]);
+  });
+}
+
+/** The file holding the version an owned record's place holds. */
+function versionFileOf(place) {
+  const [version] = readdirSync(place).filter((name) => /^\d+$/.test(name));
+  const [file] = readdirSync(path.join(place, version)).filter((name) => name.endsWith('.json'));
+  return path.join(place, version, file);
+}

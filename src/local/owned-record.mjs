@@ -164,6 +164,42 @@ export async function writeOnce(writer, file, text, now, { beforeLinking = async
 }
 
 /**
+ * Writes `text` as the file `file`, replacing whatever is there: it is written whole to a temporary
+ * in the writer's staging folder and renamed into place, so a reader finds the old file or the new
+ * one, whole. Only a file whose every right text is `text`, as a view the record derives, is written
+ * this way, so two writers of it at once leave the same file.
+ *
+ * @param {import('./board-folders.mjs').RecordWriter} writer as `commitOwnedRecord` takes it
+ * @param {string} file in a folder the writer may make
+ * @param {string} text
+ * @param {() => number} now milliseconds since the epoch, which stamps the write's temporary
+ */
+export async function writeOver(writer, file, text, now) {
+  requireRecordWriter(writer);
+  await writer.makeFolder(path.dirname(file));
+  await writer.makeFolder(writer.staging);
+  const temporary = path.join(writer.staging, temporaryNameFor(path.basename(file), now()));
+  try {
+    await writeSynced(temporary, text, { mode: writer.fileMode });
+    await renamedOver(temporary, file);
+    await writer.syncFolder(path.dirname(file));
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+/** Renames `from` to `to`, removing first a folder that stands where `to` is to be. */
+async function renamedOver(from, to) {
+  try {
+    await rename(from, to);
+  } catch (error) {
+    if (!['EISDIR', 'ENOTEMPTY', 'EEXIST', 'ENOTDIR'].includes(error?.code)) throw error;
+    await rm(to, { recursive: true, force: true });
+    await rename(from, to);
+  }
+}
+
+/**
  * The record the place holds, as `found`; or, where it holds none whole at this moment, what was seen
  * of it, as `state`, and whether that was an empty place, which the next first commit makes again.
  */

@@ -41,7 +41,10 @@ The commands need Node.js 24 or later.
 
 **Upgrading.** Commands and forwarders of different versions do not share a board. Stop any forwarder you run,
 under a supervisor or in a terminal, before upgrading and start it again from the new build; a forwarder that a command started ends by itself
-after its idle length.
+after its idle length. A local board made by v0.2.0 or earlier is not read by this build: its forwarder refuses the
+board's record as made by an earlier build, so start a new board folder.
+
+Limits a user may meet, and what to do about each, are listed in [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md).
 
 ## The command-line contract
 

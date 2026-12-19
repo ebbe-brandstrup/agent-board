@@ -1,10 +1,18 @@
 import { BoardRefusal } from '../refusal.mjs';
-import { forwarderRecord, isLive, parseForwarderRecord, releasedRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
+import { forwarderRecord, inheritedFrom, isLive, parseForwarderRecord, releasedRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 import { writerInBoard } from './board-folders.mjs';
 import { isPresent } from './files.mjs';
 import { commitOwnedRecord, readWholeOwnedRecord } from './owned-record.mjs';
 
-/** @typedef {{ holder: string, length: number, pid?: string }} ForwarderLease a forwarder's token, how long its record stays live, and the id of its process */
+/**
+ * @typedef {{ holder: string, length: number, pid?: string, identity?: { host: string, startedAt: string },
+ *   predecessors?: import('../forwarder/liveness.mjs').ForwarderProcess[], checked?: number }} ForwarderLease
+ *   a forwarder's token, how long its record stays live, the id of its process, and the host it runs
+ *   on with the start time that host reports for it; and what it carries: the earlier holders that may
+ *   still hold the record, and the commit whose views it checked last. The
+ *   forwarder changes these,
+ *   and each commit of its lease writes them as they then are.
+ */
 
 export { forwarderRecord, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 
@@ -44,12 +52,13 @@ function leaseRead(place) {
  *   whose forwarders folder is there (`makeBoard`)
  * @param {ForwarderLease} lease the claiming forwarder's
  * @param {{ clock: import('../system-clock.mjs').Clock }} options the clock the lease is stamped on
- * @returns {Promise<{ renew: () => Promise<void>, release: () => Promise<void> }>} the claim held:
- *   `renew` commits the lease again on the version this forwarder last landed, refused
- *   `forwarder-running` where that version was passed over, as by a successor's claim, and `no-board`
- *   where the lease's place is not there, as where the board folder was removed, writing nothing and
- *   making no folder; `release` commits the lease lapsed from now, where it is still this forwarder's
- *   and its place is there, likewise making no folder
+ * @returns {Promise<{ renew: () => Promise<void>, release: () => Promise<void> }>} the claim held.
+ *   The claim sets on `lease` what it takes over from the lease it read (`inheritedFrom`), so the
+ *   claim's own commit already carries it. `renew` commits the lease again on the version this
+ *   forwarder last landed, refused `forwarder-running` where that version was passed over, as by a
+ *   successor's claim, and `no-board` where the lease's place is not there, as where the board folder
+ *   was removed, writing nothing and making no folder; `release` commits the lease released, where it
+ *   is still this forwarder's and its place is there, likewise making no folder
  * @throws {BoardRefusal} `forwarder-running` while another forwarder's lease is live, writing
  *   nothing; `bad-record` as `readForwarderLease` refuses
  */
@@ -57,8 +66,12 @@ export async function takeForwarderLease(folder, lease, { clock }) {
   const place = folder.forwarderLease;
   const writer = writerInBoard(folder.root, folder.forwarders);
   const commit = (version, record) => commitOwnedRecord(writer, place, version, serialiseForwarderRecord(record), clock.now);
-  const stamped = () => forwarderRecord(lease.holder, clock.now(), lease.length, lease.pid);
-  let landed = await claimed(place, (version) => commit(version, stamped()), clock);
+  const stamped = () => forwarderRecord(lease.holder, clock.now(), lease.length, lease.pid, lease);
+  const takingOver = (version, read) => {
+    Object.assign(lease, inheritedFrom(read));
+    return commit(version, stamped());
+  };
+  let landed = await claimed(place, takingOver, clock);
   return {
     renew: async () => {
       if (!(await isPresent(place))) throw goneRefusal(folder.forwarders);
@@ -72,12 +85,13 @@ export async function takeForwarderLease(folder, lease, { clock }) {
   };
 }
 
-/** The version the claim landed as, once a commit on the version read lands with no live lease read. */
+/** The version the claim landed as, once a commit on the version read, given the lease read, lands with no live lease read. */
 async function claimed(place, commitOn, clock) {
   for (;;) {
     const { text, version } = await leaseRead(place);
-    if (isLive(recordOrNone(text), clock.now())) throw runningRefusal(place);
-    if (await commitOn(version)) return version + 1;
+    const read = recordOrNone(text);
+    if (isLive(read, clock.now())) throw runningRefusal(place);
+    if (await commitOn(version, read)) return version + 1;
   }
 }
 

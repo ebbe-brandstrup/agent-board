@@ -13,9 +13,10 @@ import { userIdCache } from './os-users.mjs';
 import { timeText } from '../time-forms.mjs';
 import { readOutbox } from './outbox.mjs';
 import { openRecordForWriting, RecordUnavailable } from './record-store.mjs';
-import { publish } from './publication.mjs';
+import { checkNext, publish, recordMadeWhereThereIsNone } from './publication.mjs';
 import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
-import { leaseSlice } from '../forwarder/liveness.mjs';
+import { holderDecision, leaseSlice, stillCarried } from '../forwarder/liveness.mjs';
+import { THIS_HOST } from '../harness-process.mjs';
 
 /**
  * Lets the work already queued on the event loop run before the next member's outbox is read. It
@@ -49,10 +50,26 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  * begun: after a member's requests have been read from the outbox and the record, not before. A
  * pass whose reads find the record held by another connection ends without deciding, and the next
  * pass carries on; a wait for the record to be free, in a pass or while it is opened, renews the
- * record as each wait ends. A reader holding the record is not a forwarder hung in its own work, so
- * the lease stays live and posts waiting for the forwarder keep waiting; a forwarder hung in its own
- * work lets its lease lapse. When it stops it releases the lease, committing it lapsed, so the next
- * forwarder may claim it at once.
+ * record as each wait ends. Where the record is held, every earlier forwarder the lease carries that
+ * still runs as the process recorded, as one stopped in a commit or while it writes views, is ended
+ * (`earlierHoldersEnded`), so a stopped forwarder holds back the board only until its lease lapses,
+ * however many forwarders hold the lease after it before one finds the record held. Any other holder
+ * of the record is not a forwarder hung in its own work and is never ended, so the lease stays live
+ * and posts waiting for the forwarder keep waiting; a forwarder hung in its own work lets its lease
+ * lapse. When it stops it releases the lease, so the next forwarder may claim it at once.
+ *
+ * Where the board has no record it makes one, published before it is there
+ * (`recordMadeWhereThereIsNone`). It writes views only while it holds the record (`publication.mjs`),
+ * so a forwarder whose lease has lapsed never writes over its successor's: stopped with the record
+ * held, it keeps its successor from writing until it goes on or is ended; stopped without it, it
+ * writes nothing until it holds the record again, and then from the record as it is. One that cannot
+ * be ended, as it is unnamed, makes its successor wait and writes no wrong view. What remains is a
+ * forwarder left with the old record open while its file is replaced (`TECH_DEBT.md`).
+ *
+ * After each pass's publication it checks the views of one commit the mark covers against the record
+ * and makes them equal to it (`checkNext`), going on from the commit the lease says was checked last,
+ * whichever forwarder checked it, so every commit below the mark is checked within as many passes as
+ * the mark has commits, however long each forwarder runs.
  *
  * With `idle`, it ends idle as `runForwarding` says. Its last look takes the requests a pass would
  * take, and decides none. A pass that found the record held took nothing and looked at nothing, so
@@ -60,23 +77,24 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  *
  * @param {string} root the board folder
  * @param {{ watch?: number, idle?: number, emit: (value: unknown) => void, timing: import('../timing.mjs').Timing,
- *   signal?: AbortSignal, openRecord?: (file: string, options: object) => object }} options
+ *   signal?: AbortSignal, openRecord?: (file: string, options: object) => object, here?: import('../harness-process.mjs').Host }} options
  *   `timing` gives the clock and the lengths of the forwarder's lease and of the staleness of a
  *   temporary file; with `watch`, a pass every `watch` milliseconds until `signal` aborts or it ends
  *   idle, its lines said as `runForwarding` says them; without `watch`, one pass. `openRecord` opens
  *   the record for writing, and defaults to the store's own opener; a caller passes another only to
- *   observe the store's use.
+ *   observe the store's use. `here` is the host whose processes the forwarder names and looks at, this
+ *   one by default.
  * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number } } | { stopped: string }>}
  *   without `watch`, what the one pass did; with it, `{ stopped: <board folder> }` once `signal` aborts
  *   or the idle length has passed
  * @throws {BoardRefusal} `forwarder-running` while another forwarder's record is live; and, after the
  *   pass in progress, the error of a renewal of its record that failed
  */
-export async function runForwarder(root, { watch, idle, emit, timing, signal, openRecord = openRecordForWriting }) {
+export async function runForwarder(root, { watch, idle, emit, timing, signal, openRecord = openRecordForWriting, here = THIS_HOST }) {
   const folder = boardFolder(root);
   const lease = { holder: randomBytes(8).toString('hex'), length: timing.leases.forwarder, pid: String(process.pid) };
   const { clock, leases } = timing;
-  const run = { record: undefined, userIds: userIdCache(), clock };
+  const run = { record: undefined, userIds: userIdCache(), clock, lease, endEarlierHolders: () => earlierHoldersEnded(lease, here) };
   let held;
   return runForwarding({
     where: root,
@@ -85,12 +103,16 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
       held = await takeForwarderLease(folder, lease, { clock });
     },
     open: async (progressed) => {
+      await readiedBeforeItHoldsTheRecord(lease, held, here);
       await clearStaleTemporaries([folder.root, folder.forwarders, folder.views.staging], clock.now(), leases.staleWrite);
-      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { clock: renewingWhileItWaits(clock, progressed), signal, lease: lease.length });
+      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { progressed, clock: waitingOnTheRecord(clock, { progressed, run }), signal, lease: lease.length });
     },
     pass: (progressed, stopped) => forwardOnce(folder, run, { progressed, stopped }),
     look: () => lookForRequests(folder, run),
-    renew: () => held.renew(),
+    renew: async () => {
+      await held.renew();
+      await namedWhereItCanBe(lease, here);
+    },
     outlives: () => false,
     release: async () => held?.release(),
     close: async () => run.record?.close(),
@@ -98,25 +120,100 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
 }
 
 /**
- * The clock the record is waited for on: each wait it makes ends with the forwarder's record
- * renewed where a renewal is due, so a forwarder waiting on a record another connection holds
- * keeps its lease.
+ * Readies the lease before the forwarder opens the record: it carries on only the earlier holders
+ * not seen gone (`stillCarried`), so the list stays bounded by the forwarders that may still hold the
+ * record, and it names this forwarder's process where it can (`namedWhereItCanBe`), then commits the
+ * lease. The claim is made before, as a look at the system's processes can be slow on a loaded
+ * machine, and a forwarder holds nothing between its claim and this renewal.
  */
-function renewingWhileItWaits(clock, progressed) {
+async function readiedBeforeItHoldsTheRecord(lease, held, here) {
+  lease.predecessors = stillCarried(lease.predecessors ?? [], await decisionsOn(lease.predecessors ?? [], here));
+  await namedWhereItCanBe(lease, here);
+  await held.renew();
+}
+
+/**
+ * Names this forwarder's process in its lease, by host, id and start time, so a later forwarder can
+ * end it should it be stopped holding the record, where this host reads the start time now. It is
+ * looked at once before the record is opened and again after each renewal until it is read, so the
+ * name lands with the next renewal and no look delays one. It is never waited for: the forwarder
+ * works unnamed meanwhile, as one that cannot be ended while unnamed (`TECH_DEBT.md`), and a host
+ * that reads no start times at all never names it.
+ */
+async function namedWhereItCanBe(lease, here) {
+  if (lease.identity !== undefined || !here.readsStartTimes) return;
+  const observed = await here.observe(process.pid);
+  if ('startedAt' in observed) lease.identity = { host: here.host, startedAt: observed.startedAt };
+}
+
+/**
+ * What to do about each earlier holder (`holderDecision`), from a look at its process on this host;
+ * one on another host, or that is this process, is not looked at.
+ */
+async function decisionsOn(predecessors, here) {
+  const decisions = [];
+  for (const earlier of predecessors) {
+    const looked = earlier.host === here.host && earlier.pid !== process.pid;
+    decisions.push(holderDecision(earlier, { host: here.host, pid: process.pid, observed: looked ? await here.observe(earlier.pid) : NOT_LOOKED_AT }));
+  }
+  return decisions;
+}
+
+/** What a holder that is not looked at reads as; `holderDecision` decides such a holder before reading it. */
+const NOT_LOOKED_AT = Object.freeze({ unreadable: 'not looked at' });
+
+/**
+ * What a forwarder does each time it finds the record held: it looks at each earlier holder its lease
+ * carries (`inheritedFrom`), ends one that still runs on this host as the process recorded, as a
+ * forwarder stopped in a commit or while it writes views does, so the operating system lets the
+ * record go (`holderDecision`), and carries on the rest but those seen gone (`stillCarried`); its next
+ * lease commit writes what it still carries. A holder that is not one of these, such as another
+ * program with the record open, is never ended, and the forwarder waits for it to let go.
+ *
+ * The look and the signal are separate steps, and Node offers no way to signal a process by a
+ * handle that outlives its id, as Linux's pidfds do, so a holder that exits between them, its id
+ * given at once to another process, would leave that process signalled (`TECH_DEBT.md`).
+ */
+async function earlierHoldersEnded(lease, here) {
+  const predecessors = lease.predecessors ?? [];
+  const decisions = await decisionsOn(predecessors, here);
+  predecessors.forEach((earlier, index) => {
+    if (decisions[index] === 'end') endedNow(earlier.pid);
+  });
+  lease.predecessors = stillCarried(predecessors, decisions);
+}
+
+function endedNow(pid) {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch (error) {
+    if (error?.code !== 'ESRCH') throw error;
+  }
+}
+
+/**
+ * The clock the record is waited on: each wait first ends the earlier holders that may hold it
+ * (`earlierHoldersEnded`), and ends with the forwarder's record renewed
+ * where a renewal is due, so a forwarder waiting on a record another connection holds keeps its lease.
+ */
+function waitingOnTheRecord(clock, { progressed, run }) {
   return { ...clock, sleep: async (ms, options) => {
+    await run.endEarlierHolders();
     await clock.sleep(ms, options);
     await progressed();
   } };
 }
 
 /**
- * Opens the record for writing, making it where there is none, and waits while another connection
- * holds it. It is opened before the forwarder says it is forwarding, so a forwarder that has said so
- * has nothing left to commit before its first request.
+ * Opens the record for writing, making it where there is none (`recordMadeWhereThereIsNone`), and
+ * waits while another connection holds it, as a forwarder stopped while it made it does. It is opened
+ * before the forwarder says it is forwarding, so a forwarder that has said so has nothing left to
+ * commit before its first request.
  */
-async function recordOnceAvailable(folder, watch, openRecord, { clock, signal, lease }) {
+async function recordOnceAvailable(folder, watch, openRecord, { progressed, clock, signal, lease }) {
   for (;;) {
     try {
+      await recordMadeWhereThereIsNone(folder, { clock, progressed });
       return openRecord(folder.record, { clock, signal });
     } catch (error) {
       if (!(error instanceof RecordUnavailable)) throw error;
@@ -140,10 +237,12 @@ async function forwardOnce(folder, run, { progressed, stopped }) {
     const taken = await decideRequests(folder, run, judged, pass, progressed);
     await progressed();
     await publish(folder, run.record, { now: run.clock.now, progressed });
+    run.lease.checked = await checkNext(folder, run.record, run.lease.checked, { now: run.clock.now, progressed });
     return { pass, faults: judged.grants.faults, quiet: taken === 0 };
   } catch (error) {
     if (stopped(error)) return { pass, faults: judged.grants.faults, stopped: true };
     if (!(error instanceof RecordUnavailable)) throw error;
+    await run.endEarlierHolders();
     return { pass, faults: judged.grants.faults };
   }
 }
@@ -161,6 +260,7 @@ async function lookForRequests(folder, run) {
     return taken.length > 0;
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
+    await run.endEarlierHolders();
     return true;
   }
 }

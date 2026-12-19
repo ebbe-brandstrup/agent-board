@@ -19,7 +19,8 @@ import { BoardRefusal } from '../refusal.mjs';
  *   refusal and the commit that recorded it. Each is written once.
  * - A page holds pointers, in record order, into one source of a member's records: the posts it
  *   sent or received, or the facts about them, each saying where its record sits and from which
- *   commit. A page is named by the place of its first record and holds `PAGE_SIZE` pointers; only a
+ *   commit. Page `n` of a source holds the records whose ordinals in the source, as the record
+ *   counts them, run from `n * PAGE_SIZE`, and is named by the place in the record (`seq`) of its first. Only a
  *   source's last page grows, and it is replaced only by one from a later commit.
  * - The publication mark names the last commit whose every view is written. A reader counts a view
  *   only where the mark covers its commit, so it reads the board as of that one commit.
@@ -53,22 +54,36 @@ export function pointerText({ commit, at, length }) {
  *
  * @param {import('./record-store.mjs').PublishedCommit} rows what the commit changed, as the record's
  *   `publication` reads it
- * @param {Map<string, { first: number, entries: object[] } | undefined>} lastPages the last page of
- *   each source `sourcesOf` names, by its key, undefined for a source with none
  * @returns {{ commit: { number: number, text: string }, links: { name: string, target: string }[],
- *   pages: { source: object, first: number, text: string }[], heads: { member: object, text: string }[],
- *   refusals: { owner: object, request: string, text: string }[], mark: string }}
+ *   pointers: Map<string, { commit: number, at: number, length: number }>, pages: { source: object, page: number }[],
+ *   heads: { member: object, text: string }[], refusals: { owner: object, request: string, text: string }[], mark: string }}
+ *   `pointers` says where each record sits in the commit's file, by its link's name; `pages`, the pages
+ *   of the sources that hold the commit's records, which `pageOf` makes from the record
  */
-export function publicationOf(rows, lastPages) {
+export function publicationOf(rows) {
   const { text, placed } = placedRecords(rows);
   return {
     commit: { number: rows.commit, text },
     links: linksOf(placed),
-    pages: pagesOf(rows.commit, placed, lastPages),
+    pointers: new Map(placed.map(({ id, kind, where }) => [linkName(id, kind), where])),
+    pages: pagesHolding(placed),
     heads: headsOf(rows),
     refusals: refusalsOf(rows),
-    mark: viewText({ commit: rows.commit }),
+    mark: markText(rows.commit, rows.token),
   };
+}
+
+/**
+ * A page of a source: its records in place order, each a pointer to where it sits in its commit's
+ * file, named by its first record's place in the record and carrying the commit of its last, the
+ * commit whose publication last changed it.
+ *
+ * @param {{ seq: number, id: string, kind: string, commit: number, at: number, length: number }[]} entries at least one
+ * @returns {{ first: number, commit: number, text: string }}
+ */
+export function pageOf(entries) {
+  const commit = entries.at(-1).commit;
+  return { first: entries[0].seq, commit, text: viewText({ commit, entries: entries.map(pageEntryOf) }) };
 }
 
 /**
@@ -89,14 +104,57 @@ function placedRecords(rows) {
   return { text: lines.map((line) => `${line}\n`).join(''), placed };
 }
 
+/**
+ * @param {number} commit
+ * @param {string} token the record's token for the commit (`commitToken`)
+ * @param {{ commit: number, token: string }} [next] the commit whose views are being written past
+ *   it, with its token, where the mark says one is
+ * @returns {string} the text of a publication mark naming `commit` of the record's history
+ */
+export function markText(commit, token, next) {
+  return viewText({ commit, token, ...(next === undefined ? {} : { next }) });
+}
+
+/**
+ * Whether the views describe the record's history. The mark vouches for every view there is: for the
+ * views up to the commit it names, by that commit's token, and for the views past it, which only a
+ * publication of the next commit writes, by the token of the commit it says is being published
+ * (`next`). The views describe the record only where each token the mark gives is the record's for
+ * its commit. A mark naming commit 0 gives the token the record was made with, and vouches for no
+ * views but those of the commit it announces. A mark without a token, with another token, or naming a
+ * commit the record does not hold describes another history: one of a copy of the record taken
+ * earlier and put back under views published from a later one, or one of a record that was removed,
+ * the new one made in its place holding none of its tokens.
+ *
+ * @param {{ commit: number, token?: string, next?: { commit: number, token: string } }} mark
+ * @param {(commit: number) => string | undefined} tokenOf the record's token for a commit; undefined
+ *   where it holds none
+ * @returns {boolean}
+ */
+export function describesTheRecord(mark, tokenOf) {
+  const vouched = ({ commit, token }) => token !== undefined && token === tokenOf(commit);
+  return vouched(mark) && (mark.next === undefined || vouched(mark.next));
+}
+
+/** A page's pointer to a record, its fields in the one order every page is written in. */
+const pageEntryOf = ({ seq, id, kind, commit, at, length }) => ({ seq, id, kind, commit, at, length });
+
 function linksOf(placed) {
   return placed.map(({ id, kind, where }) => ({ name: linkName(id, kind), target: pointerText(where) }));
 }
 
-/** Each page that changes once the records are added to the sources they belong to. */
-function pagesOf(commit, placed, lastPages) {
-  return sourcesOf(placed, ({ id, kind, seq, where }) => ({ seq, id, kind, ...where })).flatMap(({ key, source, entries }) =>
-    pagesAppended(lastPages.get(key), entries).map(({ first, entries: held }) => ({ source, first, text: viewText({ commit, entries: held }) })));
+/** The pages of each source the records belong to that hold them, each once. */
+function pagesHolding(placed) {
+  const pages = new Map();
+  for (const record of placed) {
+    const records = record.kind === 'post' ? 'posts' : 'facts';
+    for (const of of ['sender', 'recipient']) {
+      const source = { records, of, member: record[of] };
+      const page = Math.floor(record.ordinals[of] / PAGE_SIZE);
+      pages.set(`${records} ${of} ${source.member} ${page}`, { source, page });
+    }
+  }
+  return [...pages.values()];
 }
 
 function headsOf(rows) {
@@ -108,65 +166,43 @@ function refusalsOf(rows) {
 }
 
 /**
- * Each source of members' records the records belong to, by a key that names it within one
- * publication: a post to its sender's and its recipient's posts, a fact to its message's sender's
- * and recipient's facts. With `entryOf`, each source carries the entries `entryOf` makes of its
- * records, in record order.
+ * Whether a view about to be written over the one at its place replaces it. A view is a function of
+ * the record at its commit, so one from its own commit with other text, or text that is no view at
+ * all, was damaged, and is replaced; one from a later commit is newer than what is about to be
+ * written, and is kept. Views of another history are not met here: the publication trusts views only
+ * under a mark that vouches for them all, and sets them all aside otherwise (`describesTheRecord`).
  *
- * @param {{ kind: string, sender: object, recipient: object }[]} records
- * @param {(record: object) => object} [entryOf]
- * @returns {{ key: string, source: { records: 'posts' | 'facts', of: 'sender' | 'recipient', member: object }, entries: object[] }[]}
- */
-export function sourcesOf(records, entryOf = () => undefined) {
-  const sources = new Map();
-  const add = (source, entry) => {
-    const key = `${source.records} ${source.of} ${source.member}`;
-    if (!sources.has(key)) sources.set(key, { key, source, entries: [] });
-    if (entry !== undefined) sources.get(key).entries.push(entry);
-  };
-  for (const record of records) {
-    const records = record.kind === 'post' ? 'posts' : 'facts';
-    const entry = entryOf(record);
-    add({ records, of: 'sender', member: record.sender }, entry);
-    add({ records, of: 'recipient', member: record.recipient }, entry);
-  }
-  return [...sources.values()];
-}
-
-/**
- * The pages a source holds once `entries` are added to it: its last page filled, then new pages,
- * each named by the place of its first entry. An entry the last page holds already, or one before
- * it, is not added again.
- *
- * @param {{ first: number, entries: { seq: number }[] } | undefined} last the source's last page, undefined for none
- * @param {{ seq: number }[]} entries in record order
- * @returns {{ first: number, entries: object[] }[]} only the pages that change
- */
-export function pagesAppended(last, entries) {
-  const held = last?.entries ?? [];
-  const after = held.at(-1)?.seq ?? 0;
-  const added = entries.filter(({ seq }) => seq > after);
-  if (added.length === 0) return [];
-  const pages = [];
-  let page = last === undefined ? { first: added[0].seq, entries: [] } : { first: last.first, entries: [...held] };
-  for (const entry of added) {
-    if (page.entries.length === PAGE_SIZE) {
-      pages.push(page);
-      page = { first: entry.seq, entries: [] };
-    }
-    page.entries.push(entry);
-  }
-  pages.push(page);
-  return pages.filter((each) => each.first !== last?.first || each.entries.length > held.length);
-}
-
-/**
  * @param {string | undefined} written a page's or the mark's text as published, undefined for none
- * @param {number} commit the commit a view about to replace it was derived from
- * @returns {boolean} whether the view about to replace it is from a later commit
+ * @param {{ commit: number, text: string }} view the view about to replace it, and the commit it was derived from
+ * @returns {boolean}
  */
-export function isLaterThan(written, commit) {
-  return written === undefined || parsedView(written, []).commit < commit;
+export function isReplacedBy(written, { commit, text }) {
+  if (written === undefined || written === text) return written === undefined;
+  const writtenCommit = commitOrUndefined(written);
+  return writtenCommit === undefined || writtenCommit <= commit;
+}
+
+function commitOrUndefined(text) {
+  try {
+    return parsedView(text, []).commit;
+  } catch (error) {
+    if (error instanceof BoardRefusal) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The commit whose views a forwarder checks next against the record: the one below the commit it
+ * checked last, from the mark down to the first, and then from the mark again. The newest are
+ * checked first, as members read them most.
+ *
+ * @param {number | undefined} previous the commit checked last, undefined for none
+ * @param {number} mark the commit the publication mark names
+ * @returns {number} the commit to check; 0 where the mark covers none
+ */
+export function nextToCheck(previous, mark) {
+  const following = previous === undefined ? mark : previous - 1;
+  return following >= 1 && following <= mark ? following : mark;
 }
 
 /**
@@ -213,10 +249,17 @@ export function parsePage(text) {
   return { commit: plain.commit, entries: plain.entries.map(pageEntry) };
 }
 
-/** @param {string | undefined} text the mark's text, undefined for none @returns {typeof NO_MARK} */
+/**
+ * @param {string | undefined} text the mark's text, undefined for none
+ * @returns {{ commit: number, token?: string, next?: { commit: number, token: string } }} the commit it
+ *   names, the record's token for it where it says one, and the commit it says is being published
+ */
 export function parseMark(text) {
   if (text === undefined) return NO_MARK;
-  return { commit: parsedView(text, []).commit };
+  const { commit, token, next } = parsedView(text, []);
+  if (token !== undefined && typeof token !== 'string') throw badView(`a mark's token is text, not ${JSON.stringify(token)}`);
+  const announced = next === undefined ? {} : { next: nextOf(next) };
+  return token === undefined ? { commit, ...announced } : { commit, token, ...announced };
 }
 
 /**
@@ -252,6 +295,11 @@ export function pagesFrom(names, after) {
 /** @param {string[]} names @returns {number[]} the names that are whole numbers, as numbers, in order */
 function wholeNumbersAmong(names) {
   return names.filter((name) => /^\d+$/.test(name)).map(Number).sort((a, b) => a - b);
+}
+
+function nextOf(next) {
+  if (next === null || typeof next !== 'object' || typeof next.token !== 'string') throw badView(`a mark's next commit names a commit and its token, not ${JSON.stringify(next)}`);
+  return { commit: wholeNumber(next.commit, 'next commit'), token: next.token };
 }
 
 function pageEntry(entry) {
@@ -291,7 +339,28 @@ function idList(value) {
   return value;
 }
 
-/** @returns {BoardRefusal} `bad-record`, for a view the forwarder did not publish */
+/**
+ * A view of the board that is lost, or holds what the forwarder did not publish, met by a read: a
+ * `bad-record` refusal, which a read that only waits for the forwarder's decision takes as nothing
+ * decided yet (`unlessTheViewsCannotBeRead` in the adapter), as the forwarder decides from the record
+ * and publishes the view again. A view this process may not read is another kind (`unreadableView`),
+ * which no publication repairs.
+ */
+export class ViewNotRead extends BoardRefusal {}
+
+/**
+ * @returns {ViewNotRead} `bad-record`, for a view of the board that is lost, or holds what the
+ *   forwarder did not publish, saying that the forwarder publishes it again from the record
+ */
 export function badView(why) {
-  return new BoardRefusal('bad-record', `the board's views hold what the forwarder did not publish: ${why}`);
+  return new ViewNotRead('bad-record', `the board's views hold what the forwarder did not publish: ${why}. The forwarder checks the views against the board's record and publishes such a view again; ask again once it has`);
+}
+
+/**
+ * @returns {BoardRefusal} `bad-record`, for a view of the board this process may not read, as one whose
+ *   mode or folder keeps it out. Nobody's publication changes that, so it is not a `ViewNotRead`, and
+ *   every read refuses it, a read that only waits for the forwarder included.
+ */
+export function unreadableView(why) {
+  return new BoardRefusal('bad-record', `a view of the board cannot be read by this process: ${why}`);
 }

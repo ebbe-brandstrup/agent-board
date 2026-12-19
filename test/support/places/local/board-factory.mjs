@@ -42,9 +42,10 @@ const NOT_AS_ROOT = "the local board's cases keep a board's commands from starti
  * - The factory's `capabilities` name what only some boards do, each `true` where its boards do it
  *   and otherwise the reason they do not: `refusesImpersonation`, refusing a member's caller acting
  *   as another member, such as posting as it or committing or reading its wake.
- * - `holdDelivery()` keeps the board from deciding anything while its forwarders keep running and
- *   counting as running, by holding the record for writing, and resolves to a function that lets
- *   the board go on. It needs a forwarder started, which makes the record.
+ * - `holdDelivery({ against }?)` keeps the board from deciding anything while its forwarders keep
+ *   running and counting as running, by holding the record against their writing (`IMMEDIATE`, the
+ *   default) or their reading too (`EXCLUSIVE`), and resolves to a function that lets the board go
+ *   on. It needs a forwarder started, which makes the record.
  * - `pauseForwarders()` stops every forwarder's process, so each stops deciding and stops renewing
  *   its forwarder record, and resolves to a function that resumes them.
  * - `start()` starts a forwarder (another one where one runs), `stop()` stops every one, and
@@ -132,9 +133,9 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
       const output = forwarders[0]?.output ?? startedOutput;
       return () => linesOf(output);
     },
-    holdDelivery: async () => {
+    holdDelivery: async ({ against = 'IMMEDIATE' } = {}) => {
       if ((await board.forwarderPids()).length === 0) throw new Error('holdDelivery needs a forwarder started, which makes the record');
-      const holder = await recordHeldForWriting(boardFolder(folder).record, closing.signal);
+      const holder = await recordHeld(boardFolder(folder).record, against, closing.signal);
       holders.add(holder);
       return async () => {
         if (holders.delete(holder)) letGo(holder);
@@ -194,11 +195,11 @@ newLocalBoard.capabilities = Object.freeze({ refusesImpersonation: ONE_USER });
 /** What this board verifies a sender by, where its grants entry names an operating-system user and where it does not. */
 newLocalBoard.verifiesSenders = Object.freeze({ withUser: 'os-user', withoutUser: 'grants-alone' });
 
-/** A connection holding the record for writing, once no other connection does, or until `signal` aborts or the watchdog lapses. */
-async function recordHeldForWriting(file, signal) {
+/** A connection holding the record `against` other connections, as SQLite names the hold, once no other connection does, or until `signal` aborts or the watchdog lapses. */
+async function recordHeld(file, against, signal) {
   const holder = new DatabaseSync(file);
   try {
-    await eventually(signal, () => heldNow(holder), Boolean, 'the record is held for writing, once no other connection holds it');
+    await eventually(signal, () => heldNow(holder, against), Boolean, 'the record is held, once no other connection holds it');
     return holder;
   } catch (error) {
     holder.close();
@@ -206,10 +207,10 @@ async function recordHeldForWriting(file, signal) {
   }
 }
 
-/** @returns {boolean} whether `holder` now holds the record for writing; false while another connection does */
-function heldNow(holder) {
+/** @returns {boolean} whether `holder` now holds the record; false while another connection does */
+function heldNow(holder, against) {
   try {
-    holder.exec('BEGIN IMMEDIATE');
+    holder.exec(`BEGIN ${against}`);
     return true;
   } catch (error) {
     if (error?.errstr !== 'database is locked') throw error;

@@ -22,6 +22,14 @@ test("a forwarder's record names the process of its holder where it is given one
   const named = parseForwarderRecord(serialiseForwarderRecord(forwarderRecord('h', NOW, 3000, '4')));
   assert.deepEqual(named, { holder: 'h', until: '2026-11-27T10:00:03.000Z', pid: '4' });
   assert.deepEqual(parseForwarderRecord(serialiseForwarderRecord(forwarderRecord('h', NOW, 3000))), { holder: 'h', until: '2026-11-27T10:00:03.000Z' });
+  const identified = parseForwarderRecord(serialiseForwarderRecord(forwarderRecord('h', NOW, 3000, '4', { identity: { host: 'the-host', startedAt: '1797064718.853488' }, predecessors: [{ host: 'the-host', pid: 3, startedAt: '1797064000.000001' }], checked: 5 })));
+  assert.deepEqual(identified, { holder: 'h', until: '2026-11-27T10:00:03.000Z', pid: '4', host: 'the-host', startedAt: '1797064718.853488', predecessors: [{ host: 'the-host', pid: 3, startedAt: '1797064000.000001' }], checked: 5 });
+});
+
+test("a forwarder's record whose earlier holders are not processes by host, id and start time is refused as bad-record", () => {
+  for (const predecessors of ['h', [{ host: 'h', pid: 3 }], [{ host: 'h', pid: '3', startedAt: 's' }]]) {
+    assert.throws(() => parseForwarderRecord(JSON.stringify({ holder: 'h', until: '2026-11-27T10:00:03.000Z', predecessors })), refusedAs('bad-record'), JSON.stringify(predecessors));
+  }
 });
 
 test("a forwarder's record whose process is not text is refused as bad-record", () => {

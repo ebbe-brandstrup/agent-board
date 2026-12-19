@@ -40,19 +40,99 @@ interfere with each other: a post's identity would then be scoped to its sender,
 members.
 
 
-## A process that holds the local record, as a forwarder stopped mid-commit, holds every later forwarder
+## A process outside the board that holds the local record open holds every later commit
 
-Members never open the record: they read the views the forwarder publishes, so a member stopped in a read holds
-nothing back. Only a forwarder opens it, and a forwarder stopped part way through a commit, as by a debugger or a
-terminal's suspend, keeps the record locked. A forwarder started after its lease lapses waits for the record without a
-time limit and keeps its own lease while it waits, so posts wait for it unanswered rather than being answered `queued`,
-and nothing is decided until the stopped forwarder goes on or is killed, when the next forwarder rolls its commit back.
-The same holds for any process outside the board's commands that opens the record and keeps it locked; where members
-are distinct operating-system users, the record is readable by them, so that is the one obstruction a member has. The
-local board does not promise availability against a deliberately obstructive process; it promises that no member can
-speak as another or corrupt the record. Revisit if a forwarder is run where it can be stopped this way, or if a local
-installation hosts members that must not be able to obstruct each other: the record would then be readable by the
-forwarder alone, and a waiting forwarder would give up its lease after a bound.
+Only a forwarder opens the local board's record, `record.sqlite`, and members never do. It holds the record for writing
+through each commit and while it writes views, so no two forwarders write views at once. A forwarder stopped part way
+through either, as by a debugger, a terminal's suspend or a sleeping machine, keeps the record locked, but only until
+its lease lapses. Its lease names its process by host, process id and start time from the first look that reads the
+start time, and every later lease carries it on until a forwarder sees it gone, or sees it is its own process. Whichever
+forwarder holds the lease and finds the record held ends it, so the operating system lets the record go, however many
+forwarders held the lease in between. A forwarder its lease does not name yet is not ended, as the entry "A forwarder
+whose start time is not read cannot be ended while unnamed" says. Apart from the race in the entry "A forwarder ending a
+stopped one may signal a process id given to another process", a process that is not such a forwarder is never ended, so
+another program holding the record open, such as a person's `sqlite3` in a transaction or a running query, a slow export
+or SQLite's `.backup`, holds every commit until it lets go. The forwarder waits for it and keeps its lease, so posts
+wait unanswered, each up to its command's time limit, and nothing is decided or written in the meantime; the board goes
+on by itself once the program lets go. The same holds for a stopped forwarder on another host, where the board folder is
+shared between hosts: no process here can end it, so it is carried on until a forwarder on its own host ends it, and a
+forwarder here waits until it goes on or is ended there. Revisit if the record is opened by tooling as a routine, if a
+board folder is shared between hosts, or if a local installation hosts members who must not be able to obstruct each
+other: the record would then be readable by the forwarder alone, and a waiting forwarder would give up its lease after a
+bound, answering posts `queued`.
+
+## A forwarder whose start time is not read cannot be ended while unnamed
+
+A forwarder names its process in its lease by host, process id and the start time its host reports for it, and a later
+forwarder ends it only by that name. The forwarder looks at its start time before it opens the record and again after
+each renewal until the look reads it, so its name lands with the next renewal and no look delays one; it never waits for
+it: it works unnamed meanwhile, so the board's progress never depends on the look. While it is unnamed, a forwarder
+stopped holding the record is not ended: it holds every later commit and view until it goes on or is ended by hand, as
+"A process outside the board that holds the local record open holds every later commit" describes for a program outside
+the board. This holds on every platform for as long as the look fails, as where a loaded machine cannot run the look or
+an environment refuses it, and always on a platform whose start times the board does not read, which is any but macOS
+and Linux. Revisit if the board is run on another platform, or if a look is seen to fail for long: reading the start
+time there, or a cheaper look, closes it.
+
+## A forwarder ending a stopped one may signal a process id given to another process
+
+A forwarder ends an earlier one that still holds the record by looking at the process its lease names, by host, id
+and start time, and then sending SIGKILL to that id. The look and the signal are separate steps. An earlier forwarder
+that exits between them, its id given at once to another process of the same user, would leave that process killed.
+The window is the look's whole duration: on Linux a read of `/proc`, and on macOS a run of `sysctl` as a child
+process that reads the whole process table, which a loaded machine can make take seconds. The earlier forwarder is
+one whose lease lapsed, stopped, hung or only slow under load, so it may be running when the look begins. Linux
+closes the gap with a pidfd, a handle that names one process for as long as it lives, but Node exposes no way to
+open or signal one, and macOS has no equivalent. Revisit if Node exposes pidfds, which close it on Linux, or if a
+process is seen killed this way.
+
+## Members read the views of another record until a forwarder's first pass after it is put in place
+
+The views say which record they describe by the record's tokens, and only a forwarder can compare them with the record,
+as members never open it. Where another record is put in place under the views, as when an older copy of
+`record.sqlite` is put back, or the record is removed and a forwarder makes a new one, the forwarder sets those views
+aside and publishes the record in place. Members are refused or wait while it publishes a copy put back, and read an
+empty board while it makes a new record, which is true of a board with no record. Between the record changing and that
+forwarder's first pass, a member's command reads the views as they are: it may show, or hand a session, a message only
+the record before held. Members could tell only by a witness of the record they can read without opening it. A
+forwarder left running while `record.sqlite` is replaced by another file goes on writing into the file it opened, and
+publishing from it, for as long as it keeps its lease, so posts it delivers are lost from the new record. One whose
+lease another has taken over can, as it goes on, still change the views of the new record once. Members are then
+refused, or read the old record there, until the new record's forwarder repairs it: at its next pass where the mark no
+longer vouches for the views, otherwise once its check reaches the commit, and for a view the new record never writes,
+once the member it belongs to gets a newer one or the `views` folder is removed. `KNOWN_LIMITATIONS.md` has the owner
+end every forwarder before replacing the record. Revisit if records are put back or remade as a routine, as by a backup
+tool: the record could then publish its last commit's token where members read it, beside the record, and every read
+compare the mark with it.
+
+## A view lost below the mark that no other view names reads as absent until the forwarder checks it
+
+The forwarder checks the views every pass against the record, one commit's views a pass, from the mark down and round
+again, and makes any view that is lost or damaged equal to the record's. Where it got to is kept in the forwarder lease,
+so the next forwarder goes on from there: while forwarders run, every commit is checked within as many passes as the
+mark has commits, a pass every watch interval, however long each forwarder lives. Where the mark is lost or damaged, or
+names another history, as when an older copy of the record is put back, every view is set aside and published again from
+the first commit, at a cost that grows with the board's history, and members are refused while it runs. A member's read
+that meets a lost or damaged view where another view names it, or a lost mark or head where the board shows it had one,
+is refused `bad-record`, saying the forwarder publishes it again, or, in a wait such as `listen`, waits for it. A view
+no other view the member reads names cannot be told from one never written: a lost link of a message the member's head
+no longer lists, which `board facts` and `show` then answer as a message the board does not hold, and a lost page, which
+`board posts` and the recorder then read without its records. Such a read is wrong until the check reaches the commit,
+which on a board of many commits takes that many passes of a running forwarder. Revisit if a member is seen to act on
+such an answer, or if views are lost other than by hand: a member would then need a witness for every absence, or the
+views a way to say they are whole.
+
+## A large commit's publication, and each check of it, hold up the next decisions
+
+A pass records every request it decides as one commit, then publishes that commit whole, and checks one commit's views
+whole, so the time each takes grows with how much the commit recorded. A backlog of thousands of requests, as one left
+while no forwarder ran, makes one such commit. Its publication takes seconds to minutes on a loaded machine, and so
+does each check of it, which comes round once per round of the check, and every pass while the mark names that commit
+alone. Posts and reads made meanwhile wait for the next pass to decide them; nothing is lost, and the forwarder reports
+its progress and keeps its lease throughout. Measured: checking a commit of 10,000 posts took 6.3 s at a load of about
+40, and publishing one of 3,000 posts about 20 s at a load of about 60. Revisit if decisions are seen to wait behind a
+large commit: bounding a pass's publication and check by work, a slice of a commit at a time, rather than by commit,
+bounds the wait whatever the commit's size.
 
 ## A stale receiver can retire a live session's receiver in the moment before it arms
 

@@ -4,7 +4,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
 import {
-  headAt, headsBefore, isLaterThan, linkName, NO_MARK, PAGE_SIZE, pagesAppended, pagesFrom, parseHead, parseMark, parsePage, parsePointer, parseRefusal,
+  describesTheRecord, headAt, headsBefore, isReplacedBy, markText, linkName, nextToCheck, NO_MARK, PAGE_SIZE, pageOf, pagesFrom, parseHead, parseMark, parsePage, parsePointer, parseRefusal,
   publicationOf, recordInLine,
 } from '../src/local/views.mjs';
 
@@ -15,13 +15,13 @@ const AT = '2026-12-13T10:00:00.000Z';
 /** A post whose text takes more bytes than characters, so a place in the commit file counted in characters would be wrong. */
 const post = newPost({ id: ID, from: builder, to: critic, text: 'héllo ✓', verifiedBy: 'grants-alone', at: AT, threadOf: () => undefined });
 const delivered = newFact({ fact: 'delivered', about: ID, by: builder, at: AT });
-const NO_PAGES = new Map();
 
 /** What a record's `publication` reads for commit 3, which recorded one post and its delivered fact. */
 const commitOfOnePost = ({ heads = [], refusals = [] } = {}) => ({
   commit: 3,
-  posts: [{ seq: 7, id: ID.toString(), kind: 'post', sender: builder, recipient: critic, text: serialiseRecord(post) }],
-  facts: [{ seq: 9, id: ID.toString(), kind: 'delivered', sender: builder, recipient: critic, text: serialiseRecord(delivered) }],
+  token: 'c0ffee',
+  posts: [{ seq: 7, id: ID.toString(), kind: 'post', sender: builder, recipient: critic, text: serialiseRecord(post), ordinals: { sender: 0, recipient: PAGE_SIZE + 3 } }],
+  facts: [{ seq: 9, id: ID.toString(), kind: 'delivered', sender: builder, recipient: critic, text: serialiseRecord(delivered), ordinals: { sender: 2 * PAGE_SIZE - 1, recipient: 4 } }],
   refusals,
   heads,
 });
@@ -30,14 +30,14 @@ const commitOfOnePost = ({ heads = [], refusals = [] } = {}) => ({
 const recordAt = (commitText, { at, length }, named) => recordInLine(Buffer.from(commitText).subarray(at, at + length).toString('utf8'), named);
 
 test("a publication writes the commit's posts and facts as one commit file named by the commit, a line each with its place and its record as the record holds it", () => {
-  const { commit } = publicationOf(commitOfOnePost(), NO_PAGES);
+  const { commit } = publicationOf(commitOfOnePost());
   assert.equal(commit.number, 3);
   const lines = commit.text.split('\n').filter((line) => line !== '').map((line) => JSON.parse(line));
   assert.deepEqual(lines, [{ seq: 7, record: JSON.parse(serialiseRecord(post)) }, { seq: 9, record: JSON.parse(serialiseRecord(delivered)) }]);
 });
 
 test("each record is linked by its message's id and its kind to where it sits in the commit file, in bytes", () => {
-  const { commit, links } = publicationOf(commitOfOnePost(), NO_PAGES);
+  const { commit, links } = publicationOf(commitOfOnePost());
   assert.deepEqual(links.map(({ name }) => name), [linkName(ID, 'post'), linkName(ID, 'delivered')]);
   const [postAt, factAt] = links.map(({ target }) => parsePointer(target));
   assert.deepEqual([postAt.commit, recordAt(commit.text, postAt, { id: ID.toString(), kind: 'post' }).record.text], [3, 'héllo ✓']);
@@ -45,42 +45,29 @@ test("each record is linked by its message's id and its kind to where it sits in
 });
 
 test('a line that holds another record than the one its link or page names is refused bad-record', () => {
-  const { commit, links } = publicationOf(commitOfOnePost(), NO_PAGES);
+  const { commit, links } = publicationOf(commitOfOnePost());
   const factAt = parsePointer(links[1].target);
   for (const named of [{ id: ID.toString(), kind: 'post' }, { id: OTHER, kind: 'delivered' }]) {
     assert.throws(() => recordAt(commit.text, factAt, named), (error) => error.code === 'bad-record', JSON.stringify(named));
   }
 });
 
-test("a post is pointed to from its sender's and its recipient's posts, and a fact from its message's sender's and recipient's facts, each pointer saying where the record sits and from which commit", () => {
-  const { commit, pages } = publicationOf(commitOfOnePost(), NO_PAGES);
-  const pointed = pages.map(({ source, first, text }) => [source.records, source.of, source.member.toString(), first, parsePage(text).entries.map(({ seq, id, kind, commit: from }) => ({ seq, id, kind, from }))]);
-  assert.deepEqual(pointed, [
-    ['posts', 'sender', 'run/builder', 7, [{ seq: 7, id: ID.toString(), kind: 'post', from: 3 }]],
-    ['posts', 'recipient', 'run/critic', 7, [{ seq: 7, id: ID.toString(), kind: 'post', from: 3 }]],
-    ['facts', 'sender', 'run/builder', 9, [{ seq: 9, id: ID.toString(), kind: 'delivered', from: 3 }]],
-    ['facts', 'recipient', 'run/critic', 9, [{ seq: 9, id: ID.toString(), kind: 'delivered', from: 3 }]],
+test("a commit's records are held by the page of each source they belong to that their ordinal in it falls in: a post's sender's and recipient's posts, a fact's message's sender's and recipient's facts", () => {
+  const { pages, pointers, commit } = publicationOf(commitOfOnePost());
+  assert.deepEqual(pages.map(({ source, page }) => [source.records, source.of, source.member.toString(), page]), [
+    ['posts', 'sender', 'run/builder', 0],
+    ['posts', 'recipient', 'run/critic', 1],
+    ['facts', 'sender', 'run/builder', 1],
+    ['facts', 'recipient', 'run/critic', 0],
   ]);
-  const factEntry = parsePage(pages[2].text).entries[0];
-  assert.equal(recordAt(commit.text, factEntry, factEntry).record.fact, 'delivered');
+  const factAt = pointers.get(linkName(ID, 'delivered'));
+  assert.equal(recordAt(commit.text, factAt, { id: ID.toString(), kind: 'delivered' }).record.fact, 'delivered');
 });
 
-test('a source fills its last page to the page size, then starts the next, named by the place of its first pointer', () => {
-  const held = Array.from({ length: PAGE_SIZE - 1 }, (_, index) => ({ seq: index + 1, id: `m${index}` }));
-  const pages = pagesAppended({ first: 1, entries: held }, [{ seq: PAGE_SIZE, id: 'last of the first' }, { seq: PAGE_SIZE + 4, id: 'first of the next' }]);
-  assert.deepEqual(pages.map(({ first, entries }) => [first, entries.length, entries.at(-1).id]), [[1, PAGE_SIZE, 'last of the first'], [PAGE_SIZE + 4, 1, 'first of the next']]);
-});
-
-test('a source whose last page is full writes only the new page', () => {
-  const full = Array.from({ length: PAGE_SIZE }, (_, index) => ({ seq: index + 1, id: `m${index}` }));
-  assert.deepEqual(pagesAppended({ first: 1, entries: full }, [{ seq: PAGE_SIZE + 1, id: 'next' }]), [{ first: PAGE_SIZE + 1, entries: [{ seq: PAGE_SIZE + 1, id: 'next' }] }]);
-});
-
-test('a pointer the last page already holds, or one before it, is not added again, and a source nothing is added to changes no page', () => {
-  const last = { first: 4, entries: [{ seq: 4, id: 'a' }, { seq: 6, id: 'b' }] };
-  assert.deepEqual(pagesAppended(last, [{ seq: 4, id: 'a' }, { seq: 6, id: 'b' }]), []);
-  assert.deepEqual(pagesAppended(last, [{ seq: 6, id: 'b' }, { seq: 8, id: 'c' }]), [{ first: 4, entries: [...last.entries, { seq: 8, id: 'c' }] }]);
-  assert.deepEqual(pagesAppended(undefined, [{ seq: 5, id: 'first' }]), [{ first: 5, entries: [{ seq: 5, id: 'first' }] }]);
+test("a page is named by its first record's place in the record, carries the commit of its last, and points at each record where its commit's file places it", () => {
+  const entries = [{ seq: 10, id: 'a', kind: 'post', commit: 2, at: 0, length: 5 }, { seq: 14, id: 'b', kind: 'read', commit: 6, at: 40, length: 7 }];
+  const page = pageOf(entries);
+  assert.deepEqual([page.first, page.commit, parsePage(page.text)], [10, 6, { commit: 6, entries }]);
 });
 
 test("a read after a place starts at the page that can hold the next pointer: the last one named at or before the place, or the first", () => {
@@ -90,7 +77,7 @@ test("a read after a place starts at the page that can hold the next pointer: th
 
 test('each member the commit touched has a head written for that commit, holding its unread and unacknowledged ids as the record gives them', () => {
   const heads = [{ member: critic, unread: [ID.toString()], unacknowledged: [ID.toString(), OTHER] }];
-  const written = publicationOf(commitOfOnePost({ heads }), NO_PAGES).heads;
+  const written = publicationOf(commitOfOnePost({ heads })).heads;
   assert.deepEqual(written.map(({ member, text }) => [member.toString(), parseHead(text)]), [['run/critic', { commit: 3, unread: [ID.toString()], unacknowledged: [ID.toString(), OTHER] }]]);
 });
 
@@ -102,18 +89,58 @@ test("a member's head as of a commit is its newest head at or before it, and the
 
 test('each refusal the commit recorded is written under its request, with the commit', () => {
   const refusals = [{ owner: builder, request: 'a.json', code: 'not-granted', why: 'no' }];
-  const written = publicationOf(commitOfOnePost({ refusals }), NO_PAGES).refusals;
+  const written = publicationOf(commitOfOnePost({ refusals })).refusals;
   assert.deepEqual(written.map(({ owner, request, text }) => [owner.toString(), request, parseRefusal(text)]), [['run/builder', 'a.json', { commit: 3, code: 'not-granted', why: 'no' }]]);
 });
 
 test('the mark names the commit published, and a board with no mark reads as covering none', () => {
-  assert.deepEqual(parseMark(publicationOf(commitOfOnePost(), NO_PAGES).mark), { commit: 3 });
+  assert.deepEqual(parseMark(publicationOf(commitOfOnePost()).mark), { commit: 3, token: 'c0ffee' });
   assert.deepEqual(parseMark(undefined), NO_MARK);
 });
 
-test('a view is replaced only by one from a later commit, and a place with none by any', () => {
+test('a view is replaced by one from a later commit, or from its own commit where its text differs, and a place with none or with text that is no view by any', () => {
   const written = JSON.stringify({ commit: 5 });
-  assert.deepEqual([isLaterThan(written, 6), isLaterThan(written, 5), isLaterThan(written, 4), isLaterThan(undefined, 1)], [true, false, false, true]);
+  const replaced = (by) => isReplacedBy(written, by);
+  assert.deepEqual(
+    [replaced({ commit: 6, text: '{"commit":6}' }), replaced({ commit: 5, text: written }), replaced({ commit: 5, text: '{"commit":5,"entries":[]}' }), replaced({ commit: 4, text: '{"commit":4}' })],
+    [true, false, true, false],
+  );
+  assert.deepEqual([isReplacedBy(undefined, { commit: 1, text: '{"commit":1}' }), isReplacedBy('garbage', { commit: 1, text: '{"commit":1}' })], [true, true]);
+});
+
+test("the views describe the record's history where the mark's token, and the token of the commit it says is being published, are the record's for those commits, commit 0 included, and another history otherwise", () => {
+  const tokens = new Map([[0, '0d0d'], [4, 'b6f1'], [5, '5a5a']]);
+  const tokenOf = (commit) => tokens.get(commit);
+  assert.deepEqual(
+    [
+      describesTheRecord({ commit: 4, token: 'b6f1' }, tokenOf),
+      describesTheRecord({ commit: 4, token: '07aa' }, tokenOf),
+      describesTheRecord({ commit: 9, token: 'b6f1' }, tokenOf),
+      describesTheRecord({ commit: 4 }, tokenOf),
+      describesTheRecord({ commit: 9 }, tokenOf),
+      describesTheRecord({ commit: 0, token: '0d0d' }, tokenOf),
+      describesTheRecord({ commit: 0 }, tokenOf),
+      describesTheRecord({ commit: 0, token: '07aa' }, tokenOf),
+    ],
+    [true, false, false, false, false, true, false, false],
+  );
+  assert.deepEqual(
+    [
+      describesTheRecord({ commit: 4, token: 'b6f1', next: { commit: 5, token: '5a5a' } }, tokenOf),
+      describesTheRecord({ commit: 4, token: 'b6f1', next: { commit: 5, token: 'beef' } }, tokenOf),
+      describesTheRecord({ commit: 0, token: '0d0d', next: { commit: 1, token: 'beef' } }, tokenOf),
+    ],
+    [true, false, false],
+  );
+});
+
+test("a publication mark carries the token of the commit it names, and of the commit it says is being published, and one written without a token reads as naming none", () => {
+  assert.deepEqual([parseMark(markText(3, 'b6f1')), parseMark('{"commit":3}')], [{ commit: 3, token: 'b6f1' }, { commit: 3 }]);
+  assert.deepEqual(parseMark(markText(3, 'b6f1', { commit: 4, token: '5a5a' })), { commit: 3, token: 'b6f1', next: { commit: 4, token: '5a5a' } });
+});
+
+test('the commits below the mark are checked one at a time, from the mark down to the first, and then from the mark again', () => {
+  assert.deepEqual([nextToCheck(undefined, 3), nextToCheck(3, 3), nextToCheck(2, 3), nextToCheck(1, 3), nextToCheck(5, 3), nextToCheck(undefined, 0)], [3, 2, 1, 3, 3, 0]);
 });
 
 test('a view whose text the forwarder did not publish is refused bad-record', () => {

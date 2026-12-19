@@ -1,9 +1,9 @@
 import { open, readdir, readlink } from 'node:fs/promises';
 import path from 'node:path';
-import { textIfPresent } from './files.mjs';
+import { holdsBytes, textIfPresent } from './files.mjs';
 import { readWholeOwnedRecord } from './owned-record.mjs';
 import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from './view-answers.mjs';
-import { badView, headAt, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS } from './views.mjs';
+import { badView, headAt, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS, unreadableView } from './views.mjs';
 
 /**
  * Every read of the local board's views (`views.mjs`), by a member and by the forwarder's
@@ -11,7 +11,10 @@ import { badView, headAt, linkName, NO_HEAD, parseHead, parseMark, parsePage, pa
  * nothing another process waits on, so a reader stopped part way through one holds back no commit
  * and no publication. A record is read from its commit file as its line alone, where a link or a
  * page says it sits. A view the forwarder did not publish is refused `bad-record`, and a board
- * nothing has been published for reads as a board that holds nothing.
+ * nothing has been published for reads as a board that holds nothing. A view lost below the mark is
+ * refused too, where the views show it was there: a mark lost while the record is there, a member's
+ * head lost while its pages hold a post to it, and a message whose post is not linked while the
+ * reader's head lists it (`messageAsSeenBy`). The forwarder publishes each again from the record.
  *
  * Each takes the board folder as `boardFolder` gives it.
  */
@@ -54,6 +57,10 @@ export async function readViews(folder, read, { afterListingTheHeads = async () 
  * @property {(member: object) => Promise<typeof NO_HEAD>} head the member's head as of the mark
  * @property {(id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} message
  *   the message as `publishedMessage` gives it, of its records of `kinds` alone, every kind where not given
+ * @property {(member: object, id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} messageAsSeenBy
+ *   the message as `message` gives it, read for `member`: where it has no post while the member's
+ *   head lists it as one of its own, its link is lost, and the read is refused `bad-record` rather
+ *   than answered as a message the board does not hold
  * @property {(member: object, name: string) => Promise<import('../refusal.mjs').BoardRefusal | undefined>} refusal the refusal of
  *   the member's request of that name
  * @property {(source: { records: 'posts' | 'facts', of: 'sender' | 'recipient', member: object }, after: number, limit: number) => Promise<{ seq: number, record: object }[]>} recordsAfter
@@ -61,14 +68,23 @@ export async function readViews(folder, read, { afterListingTheHeads = async () 
  *   record order: the posts the member sent or received, or the facts about them
  */
 function viewsAt(folder, mark, afterListingTheHeads) {
+  const head = (member) => headAtMark(folder, member, mark, afterListingTheHeads);
+  const message = async (id, kinds = RECORD_KINDS) => publishedMessage(await messageFiles(folder, id.toString(), kinds), mark);
   return {
     mark,
-    head: (member) => headAtMark(folder, member, mark, afterListingTheHeads),
-    message: async (id, kinds = RECORD_KINDS) => publishedMessage(await messageFiles(folder, id.toString(), kinds), mark),
+    head,
+    message,
+    messageAsSeenBy: async (member, id, kinds) => {
+      const read = await message(id, kinds);
+      if (read.post === undefined && listsAsItsOwn(await head(member), id.toString())) throw badView(`${member}'s head lists ${id}, whose post is not linked`);
+      return read;
+    },
     refusal: async (member, name) => refusalIn(await refusalView(folder, member, name), mark),
     recordsAfter: (source, after, limit) => recordsAfter(folder, source, { after, limit, mark }),
   };
 }
+
+const listsAsItsOwn = ({ unread, unacknowledged }, id) => unread.includes(id) || unacknowledged.includes(id);
 
 /**
  * The board's record as a decision about the member's own requests reads it (`lookUpOf`), read
@@ -88,9 +104,19 @@ export async function readLookUp(folder, member, { names, ids }) {
   });
 }
 
-/** @returns {Promise<typeof import('./views.mjs').NO_MARK>} the publication mark */
+/**
+ * @returns {Promise<typeof import('./views.mjs').NO_MARK>} the publication mark; no mark where there
+ *   is none and no record, as on a board nothing was ever forwarded on
+ * @throws {import('../refusal.mjs').BoardRefusal} `bad-record` where the mark is damaged, or is not
+ *   there while the record is: the record's file holds nothing until a forwarder has written the mark,
+ *   so the mark is lost, and the board is not read as an empty one. The record is looked at first, so
+ *   a record made between the two looks is not taken for one whose mark is lost
+ */
 export async function readMark(folder) {
-  return parseMark(await ownedText(folder.views.mark));
+  const recordIsMade = await holdsBytes(folder.record);
+  const text = await ownedText(folder.views.mark);
+  if (text === undefined && recordIsMade) throw badView(`the publication mark ${folder.views.mark} is not there while the board's record is`);
+  return parseMark(text);
 }
 
 /**
@@ -126,7 +152,20 @@ async function headAtMark(folder, member, mark, afterListingTheHeads) {
   const removedByALaterPublication = names.length > 0 && (await readMark(folder)).commit !== mark.commit;
   if (removedByALaterPublication) throw new HeadRemoved();
   if (name !== undefined) throw badView(`${member}'s head of commit ${name} was removed while the mark stayed at ${mark.commit}, which the forwarder never does`);
+  if (await receivedThrough(folder, member, mark)) throw badView(`${member} has no head at or before commit ${mark.commit}, while its pages hold a post to it from then`);
   return NO_HEAD;
+}
+
+/**
+ * Whether the member's pages of the posts it received hold one the mark covers. The publication of
+ * the commit that recorded a member's first post wrote its first head too, and a member's newest
+ * head at the mark is never removed, so such a member with no head has lost it.
+ */
+async function receivedThrough(folder, member, mark) {
+  const place = folder.views.source({ records: 'posts', of: 'recipient', member });
+  const [first] = pagesFrom(await namesIn(place), 0);
+  const text = first === undefined ? undefined : await ownedText(path.join(place, String(first)));
+  return text !== undefined && parsePage(text).entries.some(({ commit }) => commit <= mark.commit);
 }
 
 async function refusalView(folder, member, name) {
@@ -194,7 +233,7 @@ async function bytesAt(file, { commit, at, length }) {
 
 /** The text of a page or the mark, refused where its place holds no whole version or cannot be read, as the views are the board's own (`readWholeOwnedRecord`). */
 async function ownedText(place) {
-  return (await readWholeOwnedRecord(place, { damaged: badView, unreadable: badView })).text;
+  return (await readWholeOwnedRecord(place, { damaged: badView, unreadable: unreadableView })).text;
 }
 
 async function namesIn(folder) {

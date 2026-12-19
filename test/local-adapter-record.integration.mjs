@@ -7,7 +7,7 @@ import { openLocalBoard } from '../src/local/adapter.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
 import { commandPath } from './support/places/commands.mjs';
 import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
-import { publish } from '../src/local/publication.mjs';
+import { publish, recordMadeWhereThereIsNone } from '../src/local/publication.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
@@ -40,7 +40,7 @@ async function recordedAndPublished(folder, { id, from, to, text }) {
 }
 
 /**
- * A board folder holding a record, with what its board is opened with in this process (`context`):
+ * A board folder holding a record, made as a forwarder makes it, with what its board is opened with in this process (`context`):
  * a command with no `board` entry beside it, so no forwarder is started on it.
  */
 async function boardHolding() {
@@ -48,7 +48,7 @@ async function boardHolding() {
   const root = path.join(scratch, 'board');
   await mkdir(root);
   const folder = boardFolder(root);
-  openRecordForWriting(folder.record, { clock: systemTiming.clock }).close();
+  await recordMadeWhereThereIsNone(folder, { clock: systemTiming.clock });
   const context = withoutBoardEntry(scratch);
   return { root, folder, scratch, context };
 }

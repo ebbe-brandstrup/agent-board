@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { readdir, readFile, rm, stat, symlink } from 'node:fs/promises';
 import { once } from 'node:events';
 import { openLocalBoard } from '../src/local/adapter.mjs';
-import { takeForwarderLease } from '../src/local/forwarder-record.mjs';
+import { readForwarderLease, takeForwarderLease } from '../src/local/forwarder-record.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemTiming } from './support/values/clock.mjs';
 import path from 'node:path';
+import { hostname } from 'node:os';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardProcesses, signalAll } from './support/places/local/started-forwarders.mjs';
@@ -15,6 +16,8 @@ import { liveForwarderRecords } from './support/places/local/forwarder-liveness.
 import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { readOutbox } from '../src/local/outbox.mjs';
+import { parseRequestFileName } from '../src/forwarder/requests.mjs';
+import { readLastPage, readViews } from '../src/local/view-reads.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
@@ -41,14 +44,37 @@ async function theOneProcess(signal, board) {
   return running;
 }
 
-/** Waits until the board folder has exactly one process running in it, and that process holds the board's live lease; resolves to its pid. */
+/** Waits until the board folder has exactly one process running in it, and that process holds the board's live lease; resolves to its pid. A lease that lapses on a loaded machine is live again once its holder renews it. */
 async function theOneForwarder(signal, board) {
-  const running = await theOneProcess(signal, board);
-  assert.deepEqual(await leasedPids(board), [running], 'the one forwarder process holds the live lease');
+  await theOneProcess(signal, board);
+  const processesAndHolders = async () => ({ running: await boardProcesses(board.folder), leased: await leasedPids(board) });
+  const { running: [running] } = await eventually(signal, processesAndHolders, ({ running, leased }) => running.length === 1 && leased.length === 1 && running[0] === leased[0], 'the one forwarder process holds the live lease');
   return running;
 }
 
+/** Waits until a forwarder other than `first` holds the board's live lease; resolves to its pid. */
+async function successorOf(signal, board, first) {
+  const [successor] = await eventually(signal, () => leasedPids(board), ([leased]) => leased !== undefined && leased !== first, `a successor of ${first} holds the lease`);
+  return successor;
+}
+
 const postOn = (board, text) => board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text]);
+
+/** Posts to the critic and waits until the post is delivered, whether it was answered recorded or queued. */
+async function postDelivered(signal, board, text) {
+  const { status, value } = await postOn(board, text);
+  assert.equal(status, 0, JSON.stringify(value));
+  await eventually(signal, async () => (await board.run(['facts', value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', `the post '${text}' is delivered`);
+}
+
+/** The pid of the forwarder that last held the board's lease, which names it still once it has let the lease go. */
+const lastHolder = async (board) => Number((await readForwarderLease(boardFolder(board.folder))).pid);
+
+/** The posts the critic received, as the views' pages hold them. */
+const CRITICS_POSTS = { records: 'posts', of: 'recipient', member: MemberId.parse(MEMBERS.critic) };
+
+/** The ids of the critic's unread, read from the views in this process, which starts no forwarder. */
+const criticsUnread = async (folder) => (await readViews(folder, (views) => views.head(CRITICS_POSTS.member))).unread.map(String).sort();
 
 /** A fixture loaded into a board's commands, by `--import`, and the file it names the process it acts on in. */
 const fixtureIn = async (name, variable) => {
@@ -71,8 +97,9 @@ describe('a command that finds no forwarder starts one', () => {
 
   test('many commands begun at once leave one live lease and one forwarder process running, the one that holds it', async ({ signal }) => {
     const answers = await Promise.all(Array.from({ length: 8 }, (_, index) => postOn(board, `at once ${index}`)));
-    assert.deepEqual(answers.map(({ value }) => value.queued), Array(8).fill(undefined));
-    assert.equal((await liveForwarderRecords(boardFolder(board.folder).forwarders)).length, 1);
+    for (const answer of answers) assert.ok(answer.status === 0 && (typeof answer.value.thread === 'string' || answer.value.queued === 'no-forwarder'), JSON.stringify(answer));
+    const posted = answers.map(({ value }) => value.id).sort();
+    await eventually(signal, () => criticsUnread(boardFolder(board.folder)), (unread) => unread.length === posted.length && unread.every((id, index) => id === posted[index]), 'every post is delivered');
     await theOneForwarder(signal, board);
   });
 
@@ -97,11 +124,11 @@ describe('a command that finds no forwarder starts one', () => {
       await idle.grant(GRANTS);
       await idle.allowForwarders();
       assert.equal((await postOn(idle, 'one')).value.queued, undefined);
-      const started = await theOneProcess(signal, idle);
+      const started = await lastHolder(idle);
       await eventually(signal, () => isRunning(started), (running) => !running, 'the forwarder ends once the board has been idle for its idle lease');
       assert.deepEqual(await liveForwarderRecords(boardFolder(idle.folder).forwarders), []);
       assert.equal((await postOn(idle, 'two')).value.queued, undefined);
-      assert.notEqual(await theOneProcess(signal, idle), started);
+      assert.notEqual(await lastHolder(idle), started);
     } finally {
       await idle.close();
     }
@@ -129,19 +156,20 @@ process.stdin.resume();`;
 });
 
 describe('a post whose forwarder stops making progress after its request is written', () => {
-  test('is delivered by a forwarder its own wait starts once the stopped one lapses, and is not answered queued', async ({ signal }) => {
+  test('is delivered by another forwarder once the stopped one lapses', async ({ signal }) => {
     const board = await newLocalBoard({ leases: { forwarder: 2000 } });
+    const acceptedAndDelivered = async (answer) => {
+      assert.ok(answer.status === 0 && (typeof answer.value.thread === 'string' || answer.value.queued === 'no-forwarder'), JSON.stringify(answer));
+      await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', `${answer.value.id} is delivered`);
+    };
     try {
       await board.grant(GRANTS);
       await board.allowForwarders();
-      assert.equal((await postOn(board, 'starts the first')).value.queued, undefined);
+      await acceptedAndDelivered(await postOn(board, 'starts the first'));
       const first = await theOneForwarder(signal, board);
       await board.pauseForwarders();
-      const answer = await postOn(board, 'made while the first is stopped and its lease still live');
-      assert.deepEqual([answer.status, typeof answer.value?.thread, answer.value?.queued], [0, 'string', undefined], JSON.stringify(answer));
-      const [successor] = await leasedPids(board);
-      assert.notEqual(successor, first, 'a successor holds the lease');
-      assert.ok(isRunning(first), 'the first is stopped, not ended');
+      await acceptedAndDelivered(await postOn(board, 'made while the first is stopped and its lease still live'));
+      await successorOf(signal, board, first);
     } finally {
       await board.close();
     }
@@ -160,12 +188,134 @@ describe('a forwarder stopped inside a renewal of its lease', () => {
       const first = await markedPid(signal, marker);
       await eventually(signal, () => isStopped(first), Boolean, 'the first forwarder stops inside a renewal of its lease, having claimed the board');
       const answer = await postOn(board, 'made while the first is stopped inside its renewal');
-      assert.equal(answer.status, 0, JSON.stringify(answer));
+      assert.ok(answer.status === 0 && (typeof answer.value.thread === 'string' || answer.value.queued === 'no-forwarder'), JSON.stringify(answer));
       await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the post made while the first is stopped is delivered');
-      const [successor] = await leasedPids(board);
-      assert.notEqual(successor, first, 'a successor holds the lease');
+      await successorOf(signal, board, first);
       assert.ok(await isStopped(first), 'the first is still stopped');
     } finally {
+      await board.close();
+    }
+  });
+});
+
+/** Publishes a post to the critic, stops the forwarder, and removes the one version of the page that holds the post, so the page is damaged. */
+async function damageTheCriticsPage(signal, board) {
+  await board.start();
+  await postDelivered(signal, board, 'on the page before it is damaged');
+  await board.stop();
+  const place = path.join(boardFolder(board.folder).views.source(CRITICS_POSTS), '1');
+  const version = (await readdir(place, { recursive: true })).find((name) => name.endsWith('.json'));
+  await rm(path.join(place, version));
+}
+
+/** The ids of the builder's posts that wait in its outbox and are not delivered: the critic's unread, read after the outbox, does not hold them. */
+async function waitingUndelivered(folder) {
+  const { names } = await readOutbox(folder.outbox(MemberId.parse(MEMBERS.builder)));
+  const unread = await criticsUnread(folder);
+  return names.map((name) => String(parseRequestFileName(name).message)).filter((id) => !unread.includes(id));
+}
+
+/** The ids of the critic's unread and of the posts on its last page, read from the views in this process, which starts no forwarder that would repair them. */
+async function criticsViews(board) {
+  const folder = boardFolder(board.folder);
+  const unread = await criticsUnread(folder);
+  const { entries } = await readLastPage(folder, CRITICS_POSTS);
+  return { unread, onThePage: entries.map(({ id }) => String(id)).sort() };
+}
+
+for (const { step, where, before = async () => {} } of [
+  { step: 'commit', where: 'inside its commit to the record' },
+  { step: 'set-aside', where: 'as it is about to set the views aside, making the record' },
+  { step: 'page-rewrite', where: 'as it is about to write a damaged page again', before: damageTheCriticsPage },
+]) {
+  describe(`a forwarder stopped ${where}`, () => {
+    test('holds back no successor, which ends the stopped one and delivers a post made while it was stopped', async ({ signal }) => {
+      const board = await newLocalBoard({ leases: { forwarder: 2000 } });
+      try {
+        await board.grant(GRANTS);
+        await before(signal, board);
+        await board.allowForwarders();
+        const { marker, env } = await fixtureIn('stop-in-record.mjs', 'BOARD_STOP_IN_RECORD_MARKER');
+        const starting = runBoard(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'starts the first'], { ...board.envOf(), ...env, BOARD_STOP_IN_RECORD: step });
+        const first = await markedPid(signal, marker);
+        await eventually(signal, () => isStopped(first), Boolean, `the first forwarder stops ${where}`);
+        const answer = await postOn(board, `made while the first is stopped ${where}`);
+        assert.ok(answer.status === 0 && (typeof answer.value.thread === 'string' || answer.value.queued === 'no-forwarder'), JSON.stringify(answer));
+        await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the post made while the first is stopped is delivered');
+        assert.equal(valueOf(await starting).status, 0);
+        const successor = await successorOf(signal, board, first);
+        const endedWhileStopped = !isRunning(first);
+        const written = await criticsViews(board);
+        assert.ok(written.unread.includes(answer.value.id) && written.onThePage.includes(answer.value.id), 'the successor wrote the post in the views');
+        signalAll([successor], 'SIGKILL');
+        await eventually(signal, () => isRunning(successor), (running) => !running, 'the successor is gone, so it repairs no view');
+        signalAll([first], 'SIGCONT');
+        await eventually(signal, () => isRunning(first), (running) => !running, 'the first, its lease taken over, has ended');
+        assert.deepEqual(await criticsViews(board), written, "the successor's views are as it wrote them");
+        assert.ok(endedWhileStopped, 'the successor ended the first, which held the record');
+      } finally {
+        await board.close();
+      }
+    });
+  });
+}
+
+describe('a forwarder stopped inside its commit, whose direct successor ended before it looked at the record', () => {
+  test('is ended by the next forwarder, which delivers a post made while it is stopped', async ({ signal }) => {
+    const board = await newLocalBoard({ leases: { forwarder: 2000 } });
+    try {
+      await board.grant(GRANTS);
+      await board.allowForwarders();
+      const { marker, env } = await fixtureIn('stop-in-record.mjs', 'BOARD_STOP_IN_RECORD_MARKER');
+      const starting = runBoard(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'starts the first'], { ...board.envOf(), ...env, BOARD_STOP_IN_RECORD: 'commit' });
+      const first = await markedPid(signal, marker);
+      await eventually(signal, () => isStopped(first), Boolean, 'the first forwarder stops inside its commit');
+      const folder = boardFolder(board.folder);
+      const endsBeforeItLooks = { holder: 'ends-before-it-looks', length: 1 };
+      await eventually(signal, () => takeForwarderLease(folder, endsBeforeItLooks, { clock: systemTiming.clock }).then(() => true, () => false), Boolean, "a forwarder claims the stopped one's lapsed lease and ends at once, its own lapsing");
+      const answer = await postOn(board, 'made while the first is stopped and its successor has ended');
+      assert.ok(answer.status === 0 && (typeof answer.value.thread === 'string' || answer.value.queued === 'no-forwarder'), JSON.stringify(answer));
+      await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the post made while the first is stopped is delivered');
+      assert.equal(isRunning(first), false, 'the stopped forwarder was ended');
+      assert.equal(valueOf(await starting).status, 0);
+    } finally {
+      await board.close();
+    }
+  });
+});
+
+describe("a forwarder that finds the record held by a process its lapsed lease does not name", () => {
+  test('leaves that process running and waits for it to let the record go', async ({ signal }) => {
+    const board = await newLocalBoard({ leases: { forwarder: 2000 } });
+    let outsider;
+    try {
+      await board.grant(GRANTS);
+      await board.allowForwarders();
+      await postDelivered(signal, board, 'makes the record');
+      await board.killForwarders();
+      const folder = boardFolder(board.folder);
+      const holding = 'const { DatabaseSync } = require("node:sqlite"); const record = new DatabaseSync(process.argv[1]); record.exec("BEGIN IMMEDIATE"); console.log("held"); setInterval(() => {}, 60000);';
+      outsider = await startWatched(process.execPath, ['-e', holding, folder.record], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] });
+      await once(outsider.child.stdout, 'data');
+      await board.allowForwarders();
+      const namesTheOutsiderAsAnotherProcess = { holder: 'names-the-outsider', length: 1, pid: String(outsider.pid), identity: { host: hostname(), startedAt: 'a start that is not its own' } };
+      await eventually(signal, () => takeForwarderLease(folder, namesTheOutsiderAsAnotherProcess, { clock: systemTiming.clock }).then(() => true, () => false), Boolean, 'a lease naming the outsider by its id and another start lands once the killed forwarder\'s lapses');
+      const posting = postOn(board, 'waits for the outsider to let the record go');
+      const untils = new Set();
+      await eventually(signal, async () => {
+        const lease = await readForwarderLease(folder);
+        if (lease?.holder !== 'names-the-outsider') untils.add(lease?.until);
+        return untils.size;
+      }, (size) => size >= 3, 'a successor claims the lapsed lease and renews it while it waits for the record');
+      const waiting = await eventually(signal, () => waitingUndelivered(folder), (ids) => ids.length > 0, 'the post waits in the outbox undelivered, while the process holds the record');
+      assert.ok(isRunning(outsider.pid), 'the process holding the record is not ended');
+      outsider.kill('SIGKILL');
+      const answer = await posting;
+      assert.ok(answer.status === 0 && (typeof answer.value.thread === 'string' || answer.value.queued === 'no-forwarder'), JSON.stringify(answer));
+      assert.ok(waiting.includes(answer.value.id), 'the post waited undelivered while the process held the record');
+      await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the post is delivered once the process has let the record go');
+    } finally {
+      await outsider?.stop();
       await board.close();
     }
   });

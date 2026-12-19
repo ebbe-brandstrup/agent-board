@@ -6,7 +6,8 @@ import { MemberId } from '../member-id.mjs';
 import { boardFolder, modeOf } from './board-folder.mjs';
 import { makingRefusal } from './folder-owner.mjs';
 import { readGrants } from './grants-folder.mjs';
-import { clearStaleTemporaries, removeIfPresent, syncFolder, writeAtomically } from './files.mjs';
+import { clearStaleTemporaries, isPresent, removeIfPresent, syncFolder, writeAtomically } from './files.mjs';
+import { BoardRefusal } from '../refusal.mjs';
 import { userIdsOf } from './os-users.mjs';
 
 /** Held only by this module, so `ownFoldersOf` is the only way to hold a member's own folders. */
@@ -132,12 +133,17 @@ export function writerInOwnFolders(own, { syncFolder: sync = syncFolder } = {}) 
 /**
  * @param {string} root the board folder
  * @param {string} staging a folder inside it that is no member's own, where the writes are staged
- * @param {{ syncFolder?: (folder: string) => Promise<void> }} [options]
+ * @param {{ syncFolder?: (folder: string) => Promise<void>, makesNoBoard?: boolean }} [options] with
+ *   `makesNoBoard`, it makes no folder where the board folder is not there, refusing `no-board`
  * @returns {RecordWriter} the board owner's writer, making folders as `makeBoardFolder` does, so it
  *   refuses a record inside a member's own folders
  */
-export function writerInBoard(root, staging, { syncFolder: sync = syncFolder } = {}) {
-  return new RecordWriter(ALLOWED, staging, (folder) => makeBoardFolder(root, folder, { sync }), sync);
+export function writerInBoard(root, staging, { syncFolder: sync = syncFolder, makesNoBoard = false } = {}) {
+  const make = async (folder) => {
+    if (makesNoBoard && !(await isPresent(root))) throw new BoardRefusal('no-board', `the board folder ${root} is not there, as where it was removed, so nothing is written in it`);
+    await makeBoardFolder(root, folder, { sync });
+  };
+  return new RecordWriter(ALLOWED, staging, make, sync);
 }
 
 /**

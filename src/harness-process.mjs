@@ -13,8 +13,8 @@ import { promisify } from 'node:util';
  * @typedef {{ running: true, startedAt: string } | { running: false } | { unreadable: string }} Observation
  *   what this host says of a process id: a process running under it since `startedAt`, none, or
  *   that it cannot say, and why
- * @typedef {{ host: string, observe: (pid: number) => Promise<Observation> }} Host this host's name,
- *   and how it reads a process id
+ * @typedef {{ host: string, observe: (pid: number) => Promise<Observation>, readsStartTimes: boolean }} Host this host's name,
+ *   how it reads a process id, and whether it reads start times at all, as only some platforms do
  */
 
 /**
@@ -147,8 +147,9 @@ const OBSERVERS = {
 };
 
 /** This host: its name, and its platform's way of reading a process id. */
-const THIS_HOST = Object.freeze({
+export const THIS_HOST = Object.freeze({
   host: hostname(),
+  readsStartTimes: Object.hasOwn(OBSERVERS, process.platform),
   observe: async (pid) => {
     const observe = OBSERVERS[process.platform];
     if (observe === undefined) return { unreadable: `a process's start time is not read on ${process.platform}` };

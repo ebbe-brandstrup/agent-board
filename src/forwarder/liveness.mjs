@@ -1,6 +1,8 @@
 import { BoardRefusal } from '../refusal.mjs';
 import { isLive as leaseIsLive, leaseUntil } from '../lease.mjs';
 import { shaped } from '../shape.mjs';
+import { timeText } from '../time-forms.mjs';
+import { harnessLivesGiven } from '../harness-process.mjs';
 
 /** How many times a kept record is renewed within the length it stays live. */
 export const RENEWALS_PER_LEASE = 4;
@@ -26,13 +28,21 @@ export function leaseSlice(length) {
 export function forwarderAskDue({ askedAt, now, every }) {
   return askedAt === undefined || now - askedAt >= every;
 }
-const RECORD = { holder: 'text', until: 'time', pid: 'text?' };
+const RECORD = { holder: 'text', until: 'time', pid: 'text?', host: 'text?', startedAt: 'text?', released: 'time?', predecessors: 'list?', checked: 'positive-integer?' };
 const REFUSAL = { code: 'bad-record', what: "a forwarder's record" };
 
 /**
- * @typedef {Readonly<{ holder: string, until: string, pid?: string }>} ForwarderRecord a running forwarder, by a
- *   token of its own, and the time its record lapses unless a later pass renews it, and the id of its
- *   process, as text, where its board's store says it
+ * @typedef {Readonly<{ host: string, pid: number, startedAt: string }>} ForwarderProcess a forwarder's
+ *   process by its host, id and the start time its host reports for it, so a process given the id
+ *   since is told apart
+ * @typedef {Readonly<{ holder: string, until: string, pid?: string, host?: string, startedAt?: string, released?: string,
+ *   predecessors?: ForwarderProcess[], checked?: number }>} ForwarderRecord
+ *   a running forwarder, by a token of its own, and the time its record lapses unless a later pass
+ *   renews it, and the id of its process, as text, where its board's store says it, with the host it
+ *   runs on and the start time that host reports for it, where the store names the process that far;
+ *   `released` is when its holder let it go, after which it is never live. A local board's lease also
+ *   carries, from holder to holder, the earlier holders that may still hold the record
+ *   (`predecessors`, `inheritedFrom`) and the commit whose views its holder checked last (`checked`).
  */
 
 /**
@@ -47,10 +57,79 @@ const REFUSAL = { code: 'bad-record', what: "a forwarder's record" };
  * @param {number} now milliseconds since the epoch
  * @param {number} length milliseconds the record stays live, the board's forwarder lease
  * @param {string} [pid] the id of the forwarder's process, which whoever started it may use to find it
+ * @param {{ identity?: { host: string, startedAt: string }, predecessors?: ForwarderProcess[], checked?: number }} [carried]
+ *   the host the process runs on and the start time that host reports for it, so a successor can tell
+ *   the process from another given its id since; the earlier holders it carries; the commit it checked
+ *   last
  * @returns {ForwarderRecord}
  */
-export function forwarderRecord(holder, now, length, pid) {
-  return Object.freeze({ holder, until: leaseUntil(now, length), ...(pid === undefined ? {} : { pid }) });
+export function forwarderRecord(holder, now, length, pid, { identity, predecessors = [], checked } = {}) {
+  return Object.freeze({
+    holder,
+    until: leaseUntil(now, length),
+    ...(pid === undefined ? {} : { pid }),
+    ...(identity === undefined ? {} : { host: identity.host, startedAt: identity.startedAt }),
+    ...(predecessors.length === 0 ? {} : { predecessors }),
+    ...(checked === undefined ? {} : { checked }),
+  });
+}
+
+/**
+ * What a forwarder claiming the lease takes over from the lease it read: the earlier holders that
+ * may still hold the record, and the commit whose views were checked last. The earlier holders are
+ * those the read lease carried, which its holder had not seen gone, and its holder too, where it
+ * lapsed rather than let go and names its process by host, id and start time. A forwarder that
+ * released its lease holds nothing, and one that names less cannot be told from a process given
+ * its id since. So every forwarder that may still hold the record is carried from holder to holder,
+ * however many hold the lease in between, until one sees it gone.
+ *
+ * @param {ForwarderRecord | undefined} read the lease the claim read, lapsed or released; undefined for none
+ * @returns {{ predecessors: ForwarderProcess[], checked: number | undefined }}
+ */
+export function inheritedFrom(read) {
+  const itself = read === undefined || read.released !== undefined ? undefined : recordedProcessOf(read);
+  return { predecessors: [...(read?.predecessors ?? []), ...(itself === undefined ? [] : [itself])], checked: read?.checked };
+}
+
+/**
+ * What a forwarder does about an earlier holder it carries, when it finds the record held, from what
+ * this host says of the holder's process id: `end` it where it still runs on this host as the
+ * process recorded, the same id with the same start time; carry it no further where it is `gone`,
+ * the id running nothing or another program; `look-again` later where this host cannot read the
+ * id's start time; and leave it, carried, to a forwarder on its own host where it ran `elsewhere`,
+ * as no process here can end it. A holder that is the looking forwarder's own process, as where
+ * forwarders run one after another in one process, is `self`: never ended, and carried no further.
+ *
+ * @param {ForwarderProcess} recorded
+ * @param {{ host: string, pid: number, observed: import('../harness-process.mjs').Observation }} reading
+ *   this host's name, the looking forwarder's process id, and what this host says of the recorded
+ *   process id; not read where the holder ran elsewhere or is the looking process
+ * @returns {'end' | 'gone' | 'look-again' | 'elsewhere' | 'self'}
+ */
+export function holderDecision(recorded, { host, pid, observed }) {
+  if (recorded.host !== host) return 'elsewhere';
+  if (recorded.pid === pid) return 'self';
+  if ('unreadable' in observed) return 'look-again';
+  return harnessLivesGiven(recorded, { host, observed }) === 'alive' ? 'end' : 'gone';
+}
+
+/**
+ * The earlier holders a lease carries on after a look at each (`holderDecision`): every one but those
+ * seen gone and the looking forwarder's own process. So the list holds only forwarders that may still
+ * hold the record, bounded by those still running or that no process here can look at.
+ *
+ * @param {ForwarderProcess[]} predecessors
+ * @param {ReturnType<typeof holderDecision>[]} decisions one for each, in order
+ * @returns {ForwarderProcess[]}
+ */
+export function stillCarried(predecessors, decisions) {
+  return predecessors.filter((_, index) => !['gone', 'self'].includes(decisions[index]));
+}
+
+/** The process a lease names by host, id and start time; undefined where it names less. */
+function recordedProcessOf(record) {
+  if (record.pid === undefined || record.host === undefined || record.startedAt === undefined) return undefined;
+  return Object.freeze({ host: record.host, pid: Number(record.pid), startedAt: record.startedAt });
 }
 
 /** @param {ForwarderRecord} record @returns {string} the text of the forwarder's record file */
@@ -70,16 +149,22 @@ export function parseForwarderRecord(text) {
   } catch (error) {
     throw new BoardRefusal('bad-record', `a forwarder's record is JSON: ${error.message}`);
   }
-  return Object.freeze(shaped(plain, RECORD, REFUSAL));
+  const record = shaped(plain, RECORD, REFUSAL);
+  if (record.predecessors !== undefined) record.predecessors = record.predecessors.map((each) => Object.freeze(shaped(each, PROCESS, REFUSAL)));
+  return Object.freeze(record);
 }
+
+const PROCESS = { host: 'text', pid: 'positive-integer', startedAt: 'text' };
 
 /**
  * @param {ForwarderRecord | undefined} record
  * @param {number} now milliseconds since the epoch
- * @returns {boolean} whether the record's expiry is still to come
+ * @returns {boolean} whether the record is not released and its expiry is still to come. A release is
+ *   a fact of the record rather than an expiry at the moment of release, so a released record is not
+ *   live whatever the clock says, as after the clock steps back
  */
 export function isLive(record, now) {
-  return record !== undefined && leaseIsLive(record.until, now);
+  return record !== undefined && record.released === undefined && leaseIsLive(record.until, now);
 }
 
 /**
@@ -94,8 +179,9 @@ export function hasLiveForwarder(records, now) {
 /**
  * @param {ForwarderRecord} record the lease its holder lets go
  * @param {number} now milliseconds since the epoch
- * @returns {ForwarderRecord} the same holder's record, lapsed from `now`, so the next claim may be made at once
+ * @returns {ForwarderRecord} the same holder's record, released at `now` and lapsed from it, so the next
+ *   claim may be made at once
  */
 export function releasedRecord(record, now) {
-  return Object.freeze({ ...record, until: leaseUntil(now, 0) });
+  return Object.freeze({ ...record, until: leaseUntil(now, 0), released: timeText(now) });
 }

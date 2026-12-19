@@ -259,17 +259,21 @@ plain file read that takes nothing another process waits on.
 
 - **A pure views core.** It takes one commit's rows and returns the files that commit publishes. It touches no file,
   process, socket or clock.
-- **Commit files.** One file per commit holds the posts and facts that commit recorded, written once, whole, with one
-  sync, and never changed. A publication then costs a fixed number of syncs whatever the commit holds.
-- **A member's heads.** One per commit that touched the member, written once: its unread and unacknowledged messages
-  as of that commit. It is bounded by what is outstanding, not by history. Heads older than the member's head at the
-  mark are removed once the mark has passed them.
+- **Commit files.** One file per commit holds the posts and facts that commit recorded, written whole, with one
+  sync. Its content depends on the record alone, so writing it again, to repair it, gives the same text. A publication
+  then costs a fixed number of syncs whatever the commit holds.
+- **A member's heads.** One per commit that touched the member, rewritten only to repair it: its unread and
+  unacknowledged messages as of that commit. It is bounded by what is outstanding, not by history. Heads older than the
+  member's head at the mark are removed once the mark has passed them.
 - **Refusals.** A refusal of a member's request is its own view, written once.
 - **Source pages.** Pointers in record order, each naming the commit file that holds its message, for the sender and
   recipient histories that `board posts` and the recorder read.
-- **The publication mark.** It names the last commit whose views are all written, and is what members read at.
+- **The publication mark.** It names the last commit whose views are all written, and is what members read at. It
+  also says which record the views describe, by a token the record gives each commit. Views of any other record, as
+  when an older copy is put back, are set aside and the record in place is published again.
 - **The publication step**, a door of the forwarder's. It publishes each commit after the mark in turn: the commit
-  file, then pages, heads and refusals, then, once every folder that gained an entry is synced, the mark.
+  file, then pages, heads and refusals, then, once every folder that gained an entry is synced, the mark. Views are
+  written only while the forwarder holds the record for writing, so one process at a time writes them.
 - **One reader of views.** Every local read goes through it. It binds the read to one mark, takes the member's newest
   head at or before it. A read starts again only when the mark has moved since it began, so the forwarder's progress
   bounds its retries, and a head removed while the mark stands still is refused as damage. The local adapter's reads answer from it and
@@ -297,9 +301,10 @@ That state never held the half-made decision. Posts and reads still queue and wa
 **No backwards compatibility.** Only test boards predate this part. A board written before it is not read through the
 views, and nothing migrates it.
 
-**Residuals.** A forwarder stopped mid-commit still holds later forwarders. That predates this part, does not involve a
-member, and is recorded in `TECH_DEBT.md`. The NATS board is unchanged: a stopped client holds nothing its server waits
-on.
+**Residuals.** A forwarder stopped while it holds the record is ended by the next one once its lease lapses. What
+remains is a holder no forwarder can end: a program outside the board, a forwarder on another host, or one that has not
+yet named its process. Later commits and views wait for it, and `TECH_DEBT.md` records it. The NATS board is unchanged:
+a stopped client holds nothing its server waits on.
 
 ### P-SELF-EXPLAINING: every command and every answer explains itself
 

@@ -262,13 +262,15 @@ The owner approves the build after that.
       review found that commits land soundly, but decisions trusted derived files that nothing checked or rebuilt.
       A lost head dropped messages, a lost link with a retry recorded a post twice, and a damaged view stopped every
       forwarder. That is the first release's failure again. **Ruling: SQLite stays the one authority.**
-- [ ] **T4d-3.** A successor that finds the lease lapsed while the old forwarder still holds the record's lock kills
+- [x] **T4d-3.** A successor that finds the lease lapsed while the old forwarder still holds the record's lock kills
       that holder, identified by host, pid and start time, and takes over. The views get a rule for being checked and
-      rebuilt from the record: a view lost or damaged below the mark, including the mark itself, is published again,
-      and a member never reads it as absent. A process outside the board holding the record open is recorded in
-      TECH_DEBT and, for a user, in a new `KNOWN_LIMITATIONS.md` (the owner's choice: a user-facing file that the
-      README points to in one line, kept out of the agents' entry file). Failing cases first; the whole set green
-      twice. **Commit.**
+      rebuilt from the record: a view lost or damaged below the mark, including the mark itself, is published again.
+      Rulings made while it was built: a lost view that no other view names reads as absent until the rotating check
+      reaches it, accepted as debt; and a record put back or remade is told apart by a token on each commit, so views
+      of another record are set aside. Views are written only while the record is held. A process outside the board
+      holding the record open is recorded in TECH_DEBT and, for a user, in a new `KNOWN_LIMITATIONS.md` (the owner's
+      choice: a user-facing file that the README points to in one line, kept out of the agents' entry file). Failing
+      cases first; the whole set green twice. **Commit.**
 
 ### T4e: A NATS connection failure is answered as what it is (P-SELF-EXPLAINING)
 

@@ -17,6 +17,7 @@ import { handedIds, handedTo, lastWakeOf, withHandOverReleased, withRunStarted, 
 import { commitWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { readOutbox, tidiedAway, writeIntoOutbox } from './outbox.mjs';
 import { readLookUp, readViews } from './view-reads.mjs';
+import { ViewNotRead } from './views.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { forwarderAskDue, leaseSlice } from '../forwarder/liveness.mjs';
@@ -79,7 +80,9 @@ const NO_RETRY_MS = 0;
  *   or `{ recorded: false, queued }` with the same reasons. A command that reads, `take`, `facts`,
  *   `show`, `posts`, `records`, `nextUnread` and `unreadCount`, answers at once from the last views,
  *   whatever holds the record, and a board nothing has been published for answers as one that holds
- *   nothing; such a read refuses `bad-record` for a view the forwarder did not publish. A
+ *   nothing; such a read refuses `bad-record` for a view the forwarder did not publish. A post, a
+ *   read and a listen or a receiver's wait meeting such a view still write their request or wait,
+ *   as the forwarder decides from the record and publishes the view again. A
  *   post, a read or an acknowledgement is refused `outbox-full`, writing nothing, where the member's
  *   outbox holds `MAX_OUTBOX_ENTRIES` entries or more.
  */
@@ -177,7 +180,7 @@ async function post(folder, { from, to, text, replyTo, id }, { timing, starter }
   await tidyOutbox(folder, own, timing);
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, from);
-  const held = async () => shownPost(grants, from, await readPost(folder, asked.message));
+  const held = () => unlessTheViewsCannotBeRead(async () => shownPost(grants, from, await readPost(folder, asked.message)), undefined);
   const settled = await submitPost(requestsOf(folder, own, held, { timing, starter }), asked, postRequest({ to, text, replyTo }), { from, timing, reachWithin: NO_RETRY_MS });
   return answerOfPost(asked.message, settled);
 }
@@ -194,9 +197,10 @@ async function markRead(folder, id, reader, { timing, starter }) {
   await tidyOutbox(folder, own, timing);
   const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
   const grants = await readGrants(folder.grants);
-  refuseMarkUnlessRecipient(grants, reader, await readPost(folder, id), id);
+  const post = await unlessTheViewsCannotBeRead(() => readPost(folder, id, reader), NOT_READ);
+  if (post !== NOT_READ) refuseMarkUnlessRecipient(grants, reader, post, id);
   refuseUnlessDefined(grants, reader);
-  const held = async () => settledView(await readViews(folder, (views) => views.message(asked.message)), reader, asked);
+  const held = () => unlessTheViewsCannotBeRead(async () => settledView(await readViews(folder, (views) => views.message(asked.message)), reader, asked), undefined);
   return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { timing, reachWithin: NO_RETRY_MS });
 }
 
@@ -208,7 +212,7 @@ async function markRead(folder, id, reader, { timing, starter }) {
 function requestsOf(folder, own, held, { timing, starter }) {
   return {
     held,
-    refusal: (name) => readViews(folder, (views) => views.refusal(own.member, name)),
+    refusal: (name) => unlessTheViewsCannotBeRead(() => readViews(folder, (views) => views.refusal(own.member, name)), undefined),
     hasForwarder: () => starter.ensure(),
     write: (name, request) => writeRequest(own, name, request, timing),
   };
@@ -240,12 +244,34 @@ function settledView(view, member, asked) {
   return isSettled(view, member, asked) ? view : undefined;
 }
 
-/** Clears the member's stale temporary files, and removes its outbox requests whose outcome the views show. */
+/** What a read that cannot be had from the views gives where the caller asked for something else than undefined. */
+const NOT_READ = Symbol('the views cannot be read');
+
+/**
+ * What `read` gives, or `otherwise` where a view it reads is lost or damaged (`ViewNotRead`). Only a
+ * read on the way to writing a request, or one that waits for the forwarder's decision, takes it so:
+ * the forwarder decides from the record and publishes the view again, so such a read writes its
+ * request and waits, rather than refusing a request the forwarder could decide.
+ */
+async function unlessTheViewsCannotBeRead(read, otherwise) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof ViewNotRead) return otherwise;
+    throw error;
+  }
+}
+
+/**
+ * Clears the member's stale temporary files, and removes its outbox requests whose outcome the views
+ * show; where the views cannot be read, it removes none.
+ */
 async function tidyOutbox(folder, own, { clock, leases }) {
   await clearStaleInOwnFolders(own, clock.now(), leases.staleWrite);
   const { names } = await readOutbox(own.outbox);
   if (names.length === 0) return;
-  const lookUp = await readLookUp(folder, own.member, { names, ids: names.map((name) => requestOrUndefined(name)?.message).filter((id) => id !== undefined) });
+  const lookUp = await unlessTheViewsCannotBeRead(() => readLookUp(folder, own.member, { names, ids: names.map((name) => requestOrUndefined(name)?.message).filter((id) => id !== undefined) }), NOT_READ);
+  if (lookUp === NOT_READ) return;
   const decided = tidiedAway({ record: lookUp, owner: own.member, names });
   for (const name of decided) await removeInOwnFolder(own, path.join(own.outbox, name));
 }
@@ -256,7 +282,7 @@ async function take(folder, member, timeout, timing) {
   const { clock } = timing;
   const deadline = waitsUntil(timeout, timing);
   for (;;) {
-    const next = await firstUnacknowledged(folder, own);
+    const next = await unlessTheViewsCannotBeRead(() => firstUnacknowledged(folder, own), undefined);
     if (next !== undefined) return taken(own, next, timing);
     if (clock.now() >= deadline) return undefined;
     await timing.askForForwarder(deadline);
@@ -299,7 +325,7 @@ async function nextUnread(folder, member, session, timeout, except, timing) {
   const { clock } = timing;
   const deadline = waitsUntil(timeout, timing);
   for (;;) {
-    const post = await firstWaiting(folder, own, session, except);
+    const post = await unlessTheViewsCannotBeRead(() => firstWaiting(folder, own, session, except), undefined);
     if (post !== undefined) return handedMessage(post);
     if (clock.now() >= deadline) return undefined;
     await timing.askForForwarder(deadline);
@@ -361,19 +387,23 @@ async function readAmong(folder, member, ids) {
   });
 }
 
-/** @returns {Promise<object | undefined>} the post the views hold under `id` */
-async function readPost(folder, id) {
-  return (await readViews(folder, (views) => views.message(id, ['post']))).post;
+/**
+ * @param {object} [reader] the member it is read for, where one asks: its read is refused where its
+ *   head lists the message and the views link no post to it (`messageAsSeenBy`)
+ * @returns {Promise<object | undefined>} the post the views hold under `id`
+ */
+async function readPost(folder, id, reader) {
+  return (await readViews(folder, (views) => (reader === undefined ? views.message(id, ['post']) : views.messageAsSeenBy(reader, id, ['post'])))).post;
 }
 
 async function facts(folder, reader, id) {
   const grants = await readGrants(folder.grants);
-  const message = await readViews(folder, (views) => views.message(id));
+  const message = await readViews(folder, (views) => views.messageAsSeenBy(reader, id));
   return isShownTo(grants, reader, message.post) ? message.facts : {};
 }
 
 async function show(folder, reader, id) {
-  const post = await readPost(folder, id);
+  const post = await readPost(folder, id, reader);
   return messageShownTo(await readGrants(folder.grants), reader, post, id);
 }
 

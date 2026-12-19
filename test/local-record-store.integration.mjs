@@ -1,8 +1,9 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { statSync } from 'node:fs';
 import path from 'node:path';
-import { openRecordForWriting, RecordUnavailable } from '../src/local/record-store.mjs';
+import { makeRecordWhereThereIsNone, openRecordForWriting, RecordUnavailable } from '../src/local/record-store.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -250,5 +251,47 @@ test('a writer that meets the hot journal a killed writer left rolls it back and
   await record.decide(() => recorded(post(P1, 'after the crash', 0), fact('delivered', P1, 0)));
   assert.equal(record.post(P1).text, 'after the crash');
   assert.deepEqual(clock.slept, []);
+  record.close();
+});
+
+test('work done while the record is held keeps every other connection from holding it until the work settles, whether it resolves or rejects', async () => {
+  const file = await newRecordFile();
+  const [record, another] = [0, 1].map(() => openRecordForWriting(file, { clock: virtualClock() }));
+  const begun = [];
+  const anothers = () => another.whileHeld(async () => begun.push('another'));
+  await record.whileHeld(() => assert.rejects(anothers(), RecordUnavailable));
+  await assert.rejects(record.whileHeld(async () => {
+    await assert.rejects(anothers(), RecordUnavailable);
+    throw new Error('the work fails here');
+  }), /the work fails here/);
+  assert.deepEqual(begun, []);
+  await anothers();
+  assert.deepEqual(begun, ['another']);
+  record.close();
+  another.close();
+});
+
+test("a record is made only once the work before it has settled, its file empty and no other forwarder making it until then", async () => {
+  const file = await newRecordFile();
+  const seen = {};
+  await makeRecordWhereThereIsNone(file, async (record) => {
+    seen.token = record.commitToken(0);
+    seen.bytes = statSync(file).size;
+    await assert.rejects(makeRecordWhereThereIsNone(file, async () => { seen.another = true; }), RecordUnavailable);
+  });
+  const record = openRecordForWriting(file, { clock: virtualClock() });
+  assert.deepEqual(seen, { token: record.commitToken(0), bytes: 0 });
+  record.close();
+});
+
+test('a record whose making fails is not there, and is made by the next that makes it; one that is there is left as it is', async () => {
+  const file = await newRecordFile();
+  await assert.rejects(makeRecordWhereThereIsNone(file, async () => { throw new Error('the work fails here'); }), /the work fails here/);
+  const tokens = [];
+  const noteToken = async (record) => tokens.push(record.commitToken(0));
+  await makeRecordWhereThereIsNone(file, noteToken);
+  await makeRecordWhereThereIsNone(file, noteToken);
+  const record = openRecordForWriting(file, { clock: virtualClock() });
+  assert.deepEqual(tokens, [record.commitToken(0)]);
   record.close();
 });

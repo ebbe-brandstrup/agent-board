@@ -162,6 +162,11 @@ export async function isPresent(file) {
   }, false);
 }
 
+/** @param {string} file @returns {Promise<boolean>} whether `file` is there and holds any bytes, opening nothing */
+export async function holdsBytes(file) {
+  return ifPresent(async () => (await lstat(file)).size > 0, false);
+}
+
 /**
  * The error codes of a file or folder its owner has made unreadable to others, or replaced with a
  * symbolic link where one is not followed (`ELOOP`, and `EMLINK` on some systems).

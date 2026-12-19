@@ -16,8 +16,8 @@ const STATE = '.state';
  *   covers; under `messages`, a link for each record, named by its message and kind, saying where
  *   in a commit file it sits; under `members`, one nested folder per member id segment, holding the
  *   member's heads, the refusals of its requests and its pages of each source of its records; the
- *   publication mark, `published`;
- *   and `.staging`, where the forwarder writes each view before it is put in place.
+ *   publication mark, `published`, written before the record's file holds anything, so a record with
+ *   no mark has lost it; and `.staging`, where the forwarder writes each view before it is put in place.
  * - `forwarders`: the board's forwarder lease (`forwarderLease`), one record saying which forwarder holds the board and
  *   until when, written by whichever forwarder claims, renews or releases it.
  * - `grants`: the grants tables, written by whoever runs the forwarder.

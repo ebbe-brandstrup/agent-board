@@ -7,12 +7,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CHECK = fileURLToPath(new URL('../scripts/check-docs.mjs', import.meta.url));
-const README = fileURLToPath(new URL('../README.md', import.meta.url));
+/** The README and the documents it links to, each linking only among them. */
+const DOCUMENTS = ['README.md', 'KNOWN_LIMITATIONS.md', 'TECH_DEBT.md'];
 
 function documentsFolder(t) {
   const folder = mkdtempSync(path.join(tmpdir(), 'check-docs-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  copyFileSync(README, path.join(folder, 'README.md'));
+  for (const name of DOCUMENTS) copyFileSync(fileURLToPath(new URL(`../${name}`, import.meta.url)), path.join(folder, name));
   return folder;
 }
 

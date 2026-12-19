@@ -131,6 +131,20 @@ describe("the board's own records that a command cannot read", () => {
     refusedNaming(await board.run(['facts', posted.id, '--as', MEMBERS.critic]), files.folder.views.mark);
   });
 
+  for (const [command, args] of [
+    ['post', ['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'with the mark unreadable']],
+    ['listen', ['listen', '--as', MEMBERS.critic]],
+  ]) {
+    test(`a ${command} on a board whose publication mark cannot be read is refused bad-record naming the mark, not left waiting`, async () => {
+      await board.start();
+      await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'published']);
+      await files.published();
+      await board.stop();
+      await lock(files.folder.views.mark);
+      refusedNaming(await board.run(args), files.folder.views.mark);
+    });
+  }
+
   test("a read of the views whose page cannot be read is refused bad-record naming the page, not answered without it", async () => {
     await board.start();
     await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'on a page']);

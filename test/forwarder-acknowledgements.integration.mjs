@@ -60,20 +60,15 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     assert.equal(typeof (await board.run(['facts', id, '--as', MEMBERS.critic])).value.delivered, 'string', 'the board still holds the message');
   });
 
-  for (const [hold, how] of [['BEGIN IMMEDIATE', 'for writing'], ['BEGIN EXCLUSIVE', 'for reading and writing']]) {
+  for (const [against, how] of [['IMMEDIATE', 'for writing'], ['EXCLUSIVE', 'for reading and writing']]) {
     test(`made while another connection holds the record ${how}, is written to the record once the record is let go, by the same forwarder`, async () => {
       await board.start();
       const id = await post('held');
       const taken = await board.port().take(critic);
       assert.equal(taken.message.id.toString(), id);
-      const holder = new DatabaseSync(files.folder.record);
-      holder.exec(hold);
-      try {
-        await taken.ack();
-      } finally {
-        holder.exec('ROLLBACK');
-        holder.close();
-      }
+      const release = await board.holdDelivery({ against });
+      await taken.ack();
+      await release();
       assert.deepEqual(await recordedAcknowledged(id), []);
     });
   }
