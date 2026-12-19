@@ -137,9 +137,10 @@ its first post**, given by whoever made that post, so it never derives from cont
 that took part in it. A replacement session continues a thread only when handed its id: by the coordinator that
 started it, or by a message of the owner's on that thread reaching it through its receiver.
 
-A post into a given thread is refused `unknown-thread` where the board holds no post with that id, so a typo cannot
-make a thread nobody started. Any member that may address the owner may post into a thread he is in; who posted is on
-every post.
+A post into a given thread is refused `unknown-thread` unless the thread's first post is to or from the new post's
+sender or recipient, the same answer as for an id the board does not hold. So a typo makes no thread, a replacement
+session may post to the owner on a thread it was handed without a grant to read its predecessor, and nobody learns of
+a thread between two others. Who posted is on every post. A member reading a thread sees the posts its grants show it.
 
 **What a thread is about.** A thread starts with its first post's project and effort. A **`placed`** fact gives it
 others: thread, project, effort, by whom, when. The latest one holds. An ask to a coordinator that becomes an effort is
@@ -192,7 +193,8 @@ message reopens it, a move into a finished thread reopens it, a move out does no
 no posts and leaves every list. Each member has its own; the hub reads the owner's.
 
 `filed`, `placed`, `finished` and `reopened` can recur for one post or thread, so each carries a given id of its
-own, where `delivered`, `read` and `answered` keep the id of their post and kind. A retry with the same id is the same fact.
+own, where `delivered`, `read` and `answered` keep the id of their post and kind. A retry with the same id is the same
+fact.
 
 **Read** stays the per-message `read` fact, written with `board read` as the owner's member when a reader shows him a
 message. It alone says he saw it: `delivered`, or no `undeliverable`, says only that a reader holds it, which a reader
@@ -288,6 +290,9 @@ A, B and C are thread ids; *by agent* and *by default* are the filing marks a re
   <thread>`** and **`board reopen <thread>`**, each with `--as <member>`, write the facts above; `board read` writes
   read, as today.
 
+What `threads` gives for one thread and one member is derived from that thread's posts and facts alone. The forwarder
+publishes it whenever one of them changes, so a listing reads one entry per thread and never the board's history.
+
 The recorder's view gains the fields, the given thread and the new facts, so a view holds threads as the board does.
 
 ## 5. What this effort needs from the others
@@ -317,9 +322,9 @@ letting a finished group go, one read of what changed) are not needed. Letting a
 keep a thread the owner is in until he has finished it or the installation's rule removes it: a recorded constraint on
 that entry.
 
-**Order.** Fields, member fields, prefix addressing, the given thread, attachments, recorded posts, the new facts and
-the reads depend only on `main`, but for the state the reads show. The doors and any per-member bound extend
-never-silent's doors and rule, so they are built on `main` once never-silent has merged; the plan takes them last.
+**Order.** The rules, as pure cores over values, depend only on `main`: records, grants, decisions, threads and
+filing. What stores and reads them follows never-silent, which replaces how a local board's members read the record,
+and so do the doors, which extend its own.
 
 ## 6. Acceptance criteria
 
