@@ -87,3 +87,9 @@ test("a board id's 128 bits are written as 32 hexadecimal digits, as the ULID sp
   assert.equal(BoardId.parse('7ZZZZZZZZZZZZZZZZZZZZZZZZZ').hex(), 'f'.repeat(32));
   assert.equal(BoardId.parse(ulid(1469918176385, zeros)).hex(), `${(1469918176385).toString(16).padStart(12, '0')}${'0'.repeat(20)}`);
 });
+
+test('board ids that differ are not deep-equal, and equal ones are, so a comparison of records compares their ids', () => {
+  const [one, other] = ['01JDQ00000000000000000000A', '01JDQ00000000000000000000B'];
+  assert.notDeepStrictEqual(BoardId.parse(one), BoardId.parse(other));
+  assert.deepStrictEqual(BoardId.parse(one), BoardId.parse(one));
+});

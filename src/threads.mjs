@@ -9,8 +9,8 @@ import { FILED_BY } from './records.mjs';
  * @typedef {Readonly<{ id: BoardId, project?: string, effort?: string, first: BoardId, last: BoardId,
  *   lastFrom: MemberId, unread: number, finished: boolean,
  *   filings: { agent: number, default: number, unfiled: number }, participants: MemberId[] }>} Thread
- *   one thread as one member has it: what it is about; its first and last post, and who wrote the
- *   last; how many posts to the member it has not read; whether it is finished for the member; how
+ *   one thread as one member has it: what it is about; its first post, the one it is named for while
+ *   that is in it, and its last, and who wrote the last; how many posts to the member it has not read; whether it is finished for the member; how
  *   many posts stand where each way of filing a turn put them; and the members its posts are from
  *   and to, the member included, in id order
  *
@@ -43,7 +43,7 @@ export function threadFor(member, { id, records }) {
   const filed = filings(records);
   const posts = own.filter((post) => (filed.get(post.id.toString())?.thread ?? post.thread).equals(id));
   if (posts.length === 0) return undefined;
-  const [first, last] = [posts[0], posts.at(-1)];
+  const [first, last] = [headOf(id, posts), posts.at(-1)];
   return Object.freeze({
     id,
     ...subjectOf(id, first, records),
@@ -82,6 +82,11 @@ function filings(records) {
   const latest = new Map();
   for (const record of records) if (isFact(record, 'filed')) latest.set(record.about.toString(), record);
   return latest;
+}
+
+/** The post whose id is the thread's, while it is there, however much older a post moved in beside it; else the earliest left. */
+function headOf(id, posts) {
+  return posts.find((post) => post.id.equals(id)) ?? posts[0];
 }
 
 /** The project and effort of the thread's latest placing, taken whole, else those its first post was stamped with. */

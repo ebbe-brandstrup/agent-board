@@ -2300,11 +2300,14 @@ function ulid(time, random) {
   return timeCharacters(time) + randomCharacters(random);
 }
 var BoardId = class _BoardId {
-  #text;
+  /** @type {string} the ULID; an own field, so ids compare structurally */
+  text;
+  /** Set only by the constructor, so no object built another way passes as a board id. */
+  #brand = true;
   /** Not for callers: an id is made by `parse` or `fresh`. */
   constructor(construction, text2) {
     if (construction !== CONSTRUCTION) throw new BoardRefusal("bad-record", "a board id is made by BoardId.parse or BoardId.fresh");
-    this.#text = text2;
+    this.text = text2;
     Object.freeze(this);
   }
   /**
@@ -2325,24 +2328,24 @@ var BoardId = class _BoardId {
   }
   /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` or `fresh` */
   static isBoardId(value) {
-    return typeof value === "object" && value !== null && #text in value;
+    return typeof value === "object" && value !== null && #brand in value;
   }
   /** @returns {string} the ULID */
   toString() {
-    return this.#text;
+    return this.text;
   }
   /** @returns {string} the ULID, so a board id serialises as its text */
   toJSON() {
-    return this.#text;
+    return this.text;
   }
   /** @param {unknown} other @returns {boolean} whether `other` is a board id with the same text */
   equals(other) {
-    return _BoardId.isBoardId(other) && other.toString() === this.#text;
+    return _BoardId.isBoardId(other) && other.toString() === this.text;
   }
   /** @returns {string} the id's 128 bits as 32 lower-case hexadecimal digits, the time's 48 first */
   hex() {
     let bits = 0n;
-    for (const character of this.#text) bits = bits << 5n | BigInt(ALPHABET.indexOf(character));
+    for (const character of this.text) bits = bits << 5n | BigInt(ALPHABET.indexOf(character));
     return bits.toString(16).padStart(32, "0");
   }
   /**
@@ -2350,7 +2353,7 @@ var BoardId = class _BoardId {
    * @returns {string} the id of the fact of that kind about this message, which `parseRecordId` reads back
    */
   factId(kind) {
-    return `${this.#text}.${kind}`;
+    return `${this.text}.${kind}`;
   }
 };
 function requireBoardId(value) {
@@ -2470,11 +2473,12 @@ function segmentsOf(text2, separator) {
 }
 var UNDER = "/*";
 var MemberPrefix = class _MemberPrefix {
-  #under;
+  /** @type {MemberId} the id it covers the members under; an own field, so prefixes compare structurally */
+  under;
   /** Not for callers: a prefix is made by `parse`. */
   constructor(construction, under) {
     if (construction !== CONSTRUCTION2) throw new BoardRefusal("bad-member", "a member prefix is made by MemberPrefix.parse");
-    this.#under = under;
+    this.under = under;
     Object.freeze(this);
   }
   /**
@@ -2496,11 +2500,11 @@ var MemberPrefix = class _MemberPrefix {
    * @throws {BoardRefusal} `bad-member` for an argument that is not a `MemberId`
    */
   covers(member) {
-    return requireMemberId(member).toString().startsWith(`${this.#under}/`);
+    return requireMemberId(member).toString().startsWith(`${this.under}/`);
   }
   /** @returns {string} the prefix as `parse` reads it back */
   toString() {
-    return `${this.#under}${UNDER}`;
+    return `${this.under}${UNDER}`;
   }
 };
 function longestMemberId() {
@@ -3313,11 +3317,14 @@ function whereGiven(value, read) {
 var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 var CONSTRUCTION3 = /* @__PURE__ */ Symbol("SessionId construction");
 var SessionId = class _SessionId {
-  #text;
+  /** @type {string} the id; an own field, so ids compare structurally */
+  text;
+  /** Set only by the constructor, so no object built another way passes as a session id. */
+  #brand = true;
   /** Not for callers: a session id is made by `parse`. */
   constructor(construction, text2) {
     if (construction !== CONSTRUCTION3) throw new BoardRefusal("bad-invocation", "a session id is made by SessionId.parse");
-    this.#text = text2;
+    this.text = text2;
     Object.freeze(this);
   }
   /**
@@ -3333,17 +3340,17 @@ var SessionId = class _SessionId {
   }
   /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` */
   static isSessionId(value) {
-    return typeof value === "object" && value !== null && #text in value;
+    return typeof value === "object" && value !== null && #brand in value;
   }
   toString() {
-    return this.#text;
+    return this.text;
   }
   toJSON() {
-    return this.#text;
+    return this.text;
   }
   /** @param {unknown} other @returns {boolean} whether `other` is a session id with the same text */
   equals(other) {
-    return _SessionId.isSessionId(other) && other.toString() === this.#text;
+    return _SessionId.isSessionId(other) && other.toString() === this.text;
   }
 };
 function requireSessionId(value) {

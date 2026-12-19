@@ -43,13 +43,23 @@ test('A38: a post is in the thread it was posted in until it is filed, and then 
 });
 
 test('A38: a move takes the post to the other thread with its read fact', () => {
-  const records = [asks(A), answers(B, A), read(B), asks(C), filed(B, C)];
+  const records = [asks(A), asks(C), answers(B, A), read(B), filed(B, C)];
   assert.deepEqual([thread(A, records).last, thread(C, records).last, thread(C, records).unread], [A, B, 0]);
 });
 
 test('A38: a post filed into a thread with its own id heads that thread', () => {
   const records = [asks(A), asks(B, A), filed(B, B)];
   assert.deepEqual([thread(A, records).last, thread(B, records).first, thread(B, records).last], [A, B, B]);
+});
+
+test('an older post moved into a thread changes neither its first post nor what it is about', () => {
+  const records = [asks(A), answers(B, A), asks(C, C, { stamp: { effort: 'another' } }), filed(B, C)];
+  assert.deepEqual([thread(C, records).first, thread(C, records).effort, thread(C, records).last], [C, 'another', C]);
+});
+
+test('a thread whose first post has moved out begins at the earliest post left', () => {
+  const records = [asks(A), answers(B, A), answers(C, A), filed(A, D)];
+  assert.deepEqual([thread(A, records).first, thread(A, records).last], [B, C]);
 });
 
 test('a post moved out and back counts once, where it is now', () => {
@@ -88,7 +98,9 @@ test('a post between two others in a member’s thread is not counted, named or 
   const between = newPost({ id: C, from: agent, to: other, text: 'x', verifiedBy: 'credential', thread: A, at: AT, threadOf: () => undefined });
   const seen = thread(A, [...exchange, finished, between]);
   assert.deepEqual([seen.last, seen.finished, seen.participants], [B, true, [owner, agent]]);
-  assert.deepEqual(thread(A, [...exchange, between], other).first, C);
+  assert.deepEqual([thread(A, [...exchange, between], other).first, thread(A, [...exchange, between], agent).participants], [C, [owner, agent, other]]);
+  const lateOwner = [answers(B, B, { to: other }), asks(C, B)];
+  assert.deepEqual(thread(B, lateOwner, agent).participants, [owner, agent, other]);
 });
 
 test('A46: a thread is placed where its latest placed fact says, whole, and its posts keep their stamps', () => {

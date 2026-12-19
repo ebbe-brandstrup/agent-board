@@ -134,12 +134,13 @@ const UNDER = '/*';
  * covers a member defined after it was made as it does one defined before.
  */
 export class MemberPrefix {
-  #under;
+  /** @type {MemberId} the id it covers the members under; an own field, so prefixes compare structurally */
+  under;
 
   /** Not for callers: a prefix is made by `parse`. */
   constructor(construction, under) {
     if (construction !== CONSTRUCTION) throw new BoardRefusal('bad-member', 'a member prefix is made by MemberPrefix.parse');
-    this.#under = under;
+    this.under = under;
     Object.freeze(this);
   }
 
@@ -164,12 +165,12 @@ export class MemberPrefix {
    * @throws {BoardRefusal} `bad-member` for an argument that is not a `MemberId`
    */
   covers(member) {
-    return requireMemberId(member).toString().startsWith(`${this.#under}/`);
+    return requireMemberId(member).toString().startsWith(`${this.under}/`);
   }
 
   /** @returns {string} the prefix as `parse` reads it back */
   toString() {
-    return `${this.#under}${UNDER}`;
+    return `${this.under}${UNDER}`;
   }
 }
 

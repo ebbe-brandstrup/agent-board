@@ -66,7 +66,8 @@ its section 4, criteria A34 to A47 in section 6, what is left to the builder in 
 - `newPost({ ..., thread?, fields?, stamp?, attachments?, filedBy?, recordedBy? })`: `thread` a `BoardId`, `stamp`
   `{ project?, effort? }`, `filedBy` one of `agent`, `default`, `unfiled`. `VERIFIED_BY` gains `recorded`, which a post
   has exactly where it has `recordedBy`. A given `thread` wins over the parent's; with neither, the post's own id.
-- `postFields(value)`: a frozen map of short keys to short lines (`isShortLine`, `src/short-line.mjs`), and `question: { source, id }`; refuses `bad-field`
+- `postFields(value)`: a frozen map of short keys to short lines (`isShortLine`, `src/short-line.mjs`),
+  and `question: { source, id }`; refuses `bad-field`
   for anything else, `project` and `effort` included. One exported bound each for keys, values and their count.
 - `RECURRING_FACTS`: `filed` `{ about: post, thread }`, `placed` `{ about: thread, project?, effort? }`, `finished` and
   `reopened` `{ about: thread }`, each with `id`, `by` and `at`. `newRecurringFact({ id, fact, about, by, at, ... })`.
@@ -107,7 +108,9 @@ its section 4, criteria A34 to A47 in section 6, what is left to the builder in 
 - `threadFor(member, { id, records })` gives `undefined` for a thread with no post from or to `member`, else `{ id,
   project?, effort?, first, last, lastFrom, unread, finished, filings, participants }`: `unread` the count of posts to
   `member` with no read, `filings` the count of each `filedBy` among posts nobody has moved, `participants` the member
-  included. Posts between two others are not counted, since the member may not be shown them.
+  included. `first` is the post the thread is named for while it is there, and gives the thread its project and effort
+  until it is placed; once moved out, the earliest left. Posts between two others are not
+  counted, since the member may not be shown them.
 - `threadsTouched(record, { post, facts })` gives the ids of the threads a new record changes: for a `filed` fact, the
   one left and the one joined.
 
@@ -123,16 +126,17 @@ fact holds whole: one naming only an effort leaves the thread no project.
 
 **Files:** create `src/filing.mjs`; test `test/filing.test.mjs`.
 
-**Produces:** `filing(turn)` gives an ordered list of `{ id, from: 'owner' | 'agent', thread, replyTo?, text, filedBy
+**Produces:** `filing(turn)` gives `{ posts, declared }`: `declared` the declarations no prompt spent, and `posts` an
+ordered list of `{ id, from: 'owner' | 'agent', thread, replyTo?, text, filedBy
 }`, every id as text, where `turn` is:
 
 ```js
-{ prompts: [{ id, text }],                // typed by a person, oldest first, each with its minted id
+{ asked: [{ id, text } | { id, thread, answered }],  // the owner's messages, oldest first: typed, each with its
+                                          // minted id, or sent from a reader and handed over this turn
   declared: ['text'],                     // what programs said they typed, not yet matched
-  handed: [{ id, thread, answered }],     // the owner's messages the receiver handed over this turn
   said: { reply: [ask], messages: { [id]: ask } },  // as `board ask` was given it: a thread, a prompt's id or `new`
   latest: { [thread]: id },               // the owner's latest message in each ask named
-  reply: { text, ids: [id] } | undefined, // undefined where the turn was interrupted; one for each ask it may go to, and one more
+  reply: { text, ids: [id] } | undefined, // undefined where the turn was interrupted; an id for each ask, and one more
   startedBy: 'owner' | 'member' | 'background', ownerKnown: true }
 ```
 
@@ -191,7 +195,8 @@ the port suite.
 **Produces:** port `members(reader)` gives `[{ id, project?, effort?, role?, files?, state, since }]`. On NATS the
 forwarder keeps one entry per reader, under a key only that reader's credential reads, and rewrites it when the grants
 change. A prefix compiles to one filter for each id length a member under it can have, so a member defined later needs
-no new credential.
+no new credential. Decide whether a member is listed among those its own prefix covers, and whether one whose prefix
+covers nobody yet counts as one that may post.
 
 - [ ] **Failing cases:** A36 and A45 on both boards; `a member's credential cannot read another's list`, against a real
   server; `a list follows a change to the tables with no credential issued again`.
@@ -238,7 +243,8 @@ a new record, kept by compare-and-set as never-silent keeps a member's record. P
 next; asks kept are bounded. `board ask <thread|new> [--message <id>]` and `board typed`, each `--as <member>`. The ids
 of a turn's posts are in the record before the first is posted, and leave it once the last is. `board ask` records
 what it was given, a prompt's id and `new` included, since `filing` resolves both once it is known who typed what. A
-declaration may be made before the session it is for has started.
+declaration may be made before the session it is for has started. Everything `filing` is given stays as it was for a
+second run of the same turn's end but `answered`: `latest` is kept in the record with the ids.
 
 - [ ] **Failing cases:** `ids minted for a reply survive a second run of the turn's end`; `a declaration is spent by one
   prompt`; `board ask refuses a message the turn does not hold and a thread the board does not hold`; on both boards,
@@ -258,7 +264,8 @@ record holds) and `tell(text)`, the answer in that harness's shape. One turn doo
 
 - [ ] **Recordings:** copy each probe's events, and the transcript entries a reader needs, into `test/recordings/`, with
   personal paths, names and ids replaced. They include a Claude Code prompt typed during the final text, a Codex
-  interrupt, a Claude Code interrupt followed by a turn that ends, and agy's `/compact`, which its transcript marks as typed and which is no message of the owner's.
+  interrupt, a Claude Code interrupt followed by a turn that ends, and agy's
+  `/compact`, which its transcript marks as typed and which is no message of the owner's.
 - [ ] **Failing cases:** A41 for each recording, the expected filing written by hand; A42 for each harness; `a second
   run of the turn's end posts nothing twice`; `a board refusal leaves the harness's answer valid`; `without
   BOARD_MEMBER the door touches no board`.

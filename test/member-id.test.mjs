@@ -114,6 +114,7 @@ test('A36: a prefix covers members under it, at any depth, and not itself or a s
 
 test('a prefix reads back as it was written, and is asked with a member id value alone', () => {
   assert.equal(MemberPrefix.parse('run/team/*').toString(), 'run/team/*');
+  assert.notDeepStrictEqual(MemberPrefix.parse('run/a/*'), MemberPrefix.parse('run/b/*'));
   assert.throws(() => MemberPrefix.parse('run/*').covers('run/a'), refusedAs('bad-member'));
 });
 

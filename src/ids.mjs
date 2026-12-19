@@ -40,12 +40,16 @@ export function ulid(time, random) {
  * never made into one: creation refuses it with `bad-record`.
  */
 export class BoardId {
-  #text;
+  /** @type {string} the ULID; an own field, so ids compare structurally */
+  text;
+
+  /** Set only by the constructor, so no object built another way passes as a board id. */
+  #brand = true;
 
   /** Not for callers: an id is made by `parse` or `fresh`. */
   constructor(construction, text) {
     if (construction !== CONSTRUCTION) throw new BoardRefusal('bad-record', 'a board id is made by BoardId.parse or BoardId.fresh');
-    this.#text = text;
+    this.text = text;
     Object.freeze(this);
   }
 
@@ -69,28 +73,28 @@ export class BoardId {
 
   /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` or `fresh` */
   static isBoardId(value) {
-    return typeof value === 'object' && value !== null && #text in value;
+    return typeof value === 'object' && value !== null && #brand in value;
   }
 
   /** @returns {string} the ULID */
   toString() {
-    return this.#text;
+    return this.text;
   }
 
   /** @returns {string} the ULID, so a board id serialises as its text */
   toJSON() {
-    return this.#text;
+    return this.text;
   }
 
   /** @param {unknown} other @returns {boolean} whether `other` is a board id with the same text */
   equals(other) {
-    return BoardId.isBoardId(other) && other.toString() === this.#text;
+    return BoardId.isBoardId(other) && other.toString() === this.text;
   }
 
   /** @returns {string} the id's 128 bits as 32 lower-case hexadecimal digits, the time's 48 first */
   hex() {
     let bits = 0n;
-    for (const character of this.#text) bits = (bits << 5n) | BigInt(ALPHABET.indexOf(character));
+    for (const character of this.text) bits = (bits << 5n) | BigInt(ALPHABET.indexOf(character));
     return bits.toString(16).padStart(32, '0');
   }
 
@@ -99,7 +103,7 @@ export class BoardId {
    * @returns {string} the id of the fact of that kind about this message, which `parseRecordId` reads back
    */
   factId(kind) {
-    return `${this.#text}.${kind}`;
+    return `${this.text}.${kind}`;
   }
 }
 
