@@ -10,6 +10,7 @@ const VOUCHED = Object.freeze({
   'os-user': 'verified by the board by its operating-system user',
   credential: 'verified by the board by its credential',
   'grants-alone': 'not verified, taken by the board on the grants alone',
+  recorded: 'not verified, recorded by the member whose session it was typed into',
 });
 
 const HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) on thread ${ULID_SOURCE} from ${MEMBER_ID_SOURCE}, (?:${Object.values(VOUCHED).join('|')}), \\d+ characters follow:\\n`, 'g');

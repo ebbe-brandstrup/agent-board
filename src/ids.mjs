@@ -32,8 +32,9 @@ export function ulid(time, random) {
 
 /**
  * The board-wide id of a message, a value type: a ULID in its canonical form, given by the
- * message's sender. A fact about a message takes its id from the message's id and the fact's kind
- * (`factId`), so every record on the board has exactly one id whoever records it.
+ * message's sender. A fact a message has once takes its id from the message's id and the fact's kind
+ * (`factId`), and a fact that can recur is given a board id of its own by the member that makes it,
+ * so every record on the board has exactly one id whoever records it.
  *
  * Instances are immutable and compare by value with `equals`. Text that is not a canonical ULID is
  * never made into one: creation refuses it with `bad-record`.

@@ -15,6 +15,7 @@ const VOUCHED = {
   'os-user': 'verified by the board by its operating-system user',
   credential: 'verified by the board by its credential',
   'grants-alone': 'not verified, taken by the board on the grants alone',
+  recorded: 'not verified, recorded by the member whose session it was typed into',
 };
 const header = (length, id = ID, from = 'run/builder', verifiedBy = 'credential') => `Message ${id} on thread ${THREAD} from ${from}, ${VOUCHED[verifiedBy]}, ${length} characters follow:`;
 const frame = (text) => framed(message(text), { reader: critic });

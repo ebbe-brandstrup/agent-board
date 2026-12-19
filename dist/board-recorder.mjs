@@ -2735,6 +2735,16 @@ import { text } from "node:stream/consumers";
 // src/config.mjs
 import path from "node:path";
 
+// src/short-line.mjs
+var MAX_SHORT_LINE_LENGTH = 256;
+var BREAKS_OR_CONTROLS = /[\p{Cc}\u2028\u2029]/u;
+function isShortLine(value) {
+  return isLineWithin(value, MAX_SHORT_LINE_LENGTH);
+}
+function isLineWithin(value, most) {
+  return typeof value === "string" && value !== "" && value.length <= most && !BREAKS_OR_CONTROLS.test(value);
+}
+
 // src/time-forms.mjs
 function timeText(ms) {
   return new Date(ms).toISOString();
@@ -2750,6 +2760,7 @@ function dateAt(ms) {
 var TYPES = {
   text: { accepts: (value) => typeof value === "string" && value !== "", described: "non-empty text" },
   string: { accepts: (value) => typeof value === "string", described: "text" },
+  line: { accepts: isShortLine, described: `one line of text of at most ${MAX_SHORT_LINE_LENGTH} characters` },
   list: { accepts: Array.isArray, described: "a list" },
   object: { accepts: isJsonObject, described: "a JSON object" },
   time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" },
@@ -3055,24 +3066,83 @@ function mayShow(grants, reader, message) {
   return requireMemberId(message.to).equals(reader) || mayRead(grants, reader, message.from);
 }
 
+// src/post-fields.mjs
+var MAX_FIELDS = 16;
+var MAX_FIELD_KEY_LENGTH = 64;
+var KEY = /^[a-z][a-z0-9-]*$/;
+var STAMPED = ["project", "effort"];
+var REFUSAL3 = { code: "bad-field", what: "a post's fields" };
+var QUESTION = { source: "line", id: "line" };
+function postFields(value) {
+  const keys = value !== null && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
+  refuseKeys(keys);
+  const given = shaped(value, Object.fromEntries(keys.map((key) => [key, key === "question" ? "object" : "line"])), REFUSAL3);
+  if (given.question !== void 0) given.question = Object.freeze(shaped(given.question, QUESTION, { code: "bad-field", what: "a post's question" }));
+  return Object.freeze(given);
+}
+function refuseKeys(keys) {
+  const stamped = keys.find((key) => STAMPED.includes(key));
+  if (stamped !== void 0) throw new BoardRefusal("bad-field", `a post's ${stamped} is given by the board, from the grants, and is not a field its sender gives`);
+  const malformed = keys.find((key) => !KEY.test(key) || key.length > MAX_FIELD_KEY_LENGTH);
+  if (malformed !== void 0) throw new BoardRefusal("bad-field", `a field's key is lower-case letters, digits and "-", begins with a letter and is at most ${MAX_FIELD_KEY_LENGTH} characters, unlike ${JSON.stringify(malformed)}`);
+  if (keys.length > MAX_FIELDS) throw new BoardRefusal("bad-field", `a post has at most ${MAX_FIELDS} fields, not ${keys.length}`);
+}
+
 // src/records.mjs
 var FACT_KINDS = Object.freeze(["delivered", "read", "answered"]);
-var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone"]);
-var RECORDS = {
-  post: { id: "text", from: "text", to: "text", text: "string", verifiedBy: "text", thread: "text", at: "time", replyTo: "text?" },
-  fact: { id: "text", fact: "text", about: "text", by: "text", at: "time" }
+var RECURRING_FACTS = Object.freeze({
+  filed: Object.freeze({ thread: "text" }),
+  placed: Object.freeze({ project: "line?", effort: "line?" }),
+  finished: Object.freeze({}),
+  reopened: Object.freeze({})
+});
+var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone", "recorded"]);
+var FILED_BY = Object.freeze(["agent", "default", "unfiled"]);
+var MAX_PATH_LENGTH = 1024;
+var POST = {
+  id: "text",
+  from: "text",
+  to: "text",
+  text: "string",
+  verifiedBy: "text",
+  thread: "text",
+  at: "time",
+  replyTo: "text?",
+  recordedBy: "text?",
+  project: "line?",
+  effort: "line?",
+  fields: "object?",
+  attachments: "list?",
+  filedBy: "text?"
 };
-var MEMBER_FIELDS = ["from", "to", "by"];
-var BOARD_ID_FIELDS = ["id", "thread", "replyTo", "about"];
-var REFUSAL3 = { code: "bad-record", what: "a record" };
-function newPost({ id, from, to, text: text2, verifiedBy, replyTo, at, threadOf }) {
-  const post3 = { kind: "post", id: boardIdAsText(id), from: memberIdAsText(from), to: memberIdAsText(to), text: text2, verifiedBy, replyTo: replyTo === void 0 ? void 0 : boardIdAsText(replyTo), at };
+var FACT = { id: "text", fact: "text", about: "text", by: "text", at: "time" };
+var MEMBER_FIELDS = ["from", "to", "by", "recordedBy"];
+var REFUSAL4 = { code: "bad-record", what: "a record" };
+function newPost({ id, from, to, text: text2, verifiedBy, recordedBy, thread, replyTo, fields, stamp = {}, attachments, filedBy, at, threadOf }) {
+  const post3 = {
+    kind: "post",
+    id: boardIdAsText(id),
+    from: memberIdAsText(from),
+    to: memberIdAsText(to),
+    text: text2,
+    verifiedBy,
+    recordedBy: whereGiven(recordedBy, memberIdAsText),
+    replyTo: whereGiven(replyTo, boardIdAsText),
+    project: stamp.project,
+    effort: stamp.effort,
+    fields,
+    attachments,
+    filedBy,
+    at
+  };
+  const given = whereGiven(thread, boardIdAsText);
   refuseMalformedBeforeParentLookup(post3);
-  const thread = replyTo === void 0 ? id : parentThread(replyTo, threadOf);
-  return checkedRecord({ ...post3, thread: boardIdAsText(thread) });
+  const inherited = replyTo === void 0 ? id : parentThread(replyTo, threadOf);
+  return checkedRecord({ ...post3, thread: given ?? boardIdAsText(inherited) });
 }
 function newFact({ fact, about, by, at }) {
   const subject = requireBoardId(about);
+  refuseOtherKinds(fact, FACT_KINDS);
   return checkedRecord({ kind: "fact", id: typeof fact === "string" ? subject.factId(fact) : void 0, fact, about: subject.toString(), by: memberIdAsText(by), at });
 }
 function facts(records2, id) {
@@ -3087,7 +3157,7 @@ function isEarlier(time, than) {
   return than === void 0 || time < than;
 }
 function factKindAbout(record, id) {
-  return record.kind === "fact" && record.about.equals(id) ? record.fact : void 0;
+  return record.kind === "fact" && FACT_KINDS.includes(record.fact) && record.about.equals(id) ? record.fact : void 0;
 }
 function handedMessage({ id, from, thread, text: text2, verifiedBy }) {
   return { id, from, thread, text: text2, verifiedBy };
@@ -3108,19 +3178,52 @@ function recordFromJson(plain) {
   return checkedRecord(plain);
 }
 function checkedRecord(plain) {
-  const fields = kinded(plain, { key: "kind", kinds: RECORDS }, REFUSAL3);
-  if (fields.kind === "post" && !VERIFIED_BY.includes(fields.verifiedBy)) {
-    throw new BoardRefusal("bad-record", `a post's sender is verified by ${VERIFIED_BY.join(", ")}, not ${JSON.stringify(fields.verifiedBy)}`);
-  }
-  if (fields.kind === "fact" && !FACT_KINDS.includes(fields.fact)) {
-    throw new BoardRefusal("bad-fact", `a fact is ${FACT_KINDS.join(", ")}, not ${JSON.stringify(fields.fact)}`);
-  }
+  const fields = kinded(plain, { key: "kind", kinds: { post: POST, fact: factShape(plain?.fact) } }, REFUSAL4);
   for (const name of MEMBER_FIELDS.filter((field) => field in fields)) fields[name] = MemberId.parse(fields[name]);
-  for (const name of BOARD_ID_FIELDS.filter((field) => field in fields && !(fields.kind === "fact" && field === "id"))) fields[name] = BoardId.parse(fields[name]);
-  if (fields.kind === "fact" && fields.id !== fields.about.factId(fields.fact)) {
-    throw new BoardRefusal("bad-record", `a fact's id is its message's id and its kind, ${fields.about.factId(fields.fact)}, not ${JSON.stringify(fields.id)}`);
-  }
-  return Object.freeze(fields);
+  return Object.freeze(fields.kind === "post" ? checkedPost(fields) : checkedFact(fields));
+}
+function factShape(fact) {
+  return isRecurring(fact) ? { ...FACT, ...RECURRING_FACTS[fact] } : FACT;
+}
+function isRecurring(fact) {
+  return typeof fact === "string" && Object.hasOwn(RECURRING_FACTS, fact);
+}
+function checkedPost(fields) {
+  if (!VERIFIED_BY.includes(fields.verifiedBy)) refuseRecord(`a post's sender is verified by ${VERIFIED_BY.join(", ")}, not ${JSON.stringify(fields.verifiedBy)}`);
+  if (fields.verifiedBy === "recorded" !== "recordedBy" in fields) refuseRecord('a post names the member that recorded it exactly where it is verified by "recorded"');
+  if ("filedBy" in fields && !FILED_BY.includes(fields.filedBy)) refuseRecord(`a post is filed by ${FILED_BY.join(", ")}, not ${JSON.stringify(fields.filedBy)}`);
+  if ("attachments" in fields) fields.attachments = checkedAttachments(fields.attachments);
+  if ("fields" in fields) fields.fields = postFields(fields.fields);
+  return withBoardIds(fields, ["id", "thread", "replyTo"]);
+}
+function checkedAttachments(paths) {
+  if (paths.length === 0 || !paths.every(isAttachmentPath)) refuseRecord(`a post's attachments are absolute paths, at least one, each one line of at most ${MAX_PATH_LENGTH} characters`);
+  return Object.freeze([...paths]);
+}
+function isAttachmentPath(path16) {
+  return isLineWithin(path16, MAX_PATH_LENGTH) && path16.startsWith("/");
+}
+function checkedFact(fields) {
+  if (isRecurring(fields.fact)) return checkedRecurringFact(fields);
+  refuseOtherKinds(fields.fact, [...FACT_KINDS, ...Object.keys(RECURRING_FACTS)]);
+  withBoardIds(fields, ["about"]);
+  const id = fields.about.factId(fields.fact);
+  if (fields.id !== id) refuseRecord(`a fact's id is its message's id and its kind, ${id}, not ${JSON.stringify(fields.id)}`);
+  return fields;
+}
+function checkedRecurringFact(fields) {
+  if (fields.fact === "placed" && !("project" in fields) && !("effort" in fields)) refuseRecord("a thread is placed in a project, an effort or both");
+  return withBoardIds(fields, ["id", "about", "thread"]);
+}
+function refuseOtherKinds(fact, kinds) {
+  if (typeof fact === "string" && !kinds.includes(fact)) throw new BoardRefusal("bad-fact", `a fact is ${kinds.join(", ")}, not ${JSON.stringify(fact)}`);
+}
+function withBoardIds(fields, names) {
+  for (const name of names.filter((each) => each in fields)) fields[name] = BoardId.parse(fields[name]);
+  return fields;
+}
+function refuseRecord(why) {
+  throw new BoardRefusal("bad-record", why);
 }
 function parentThread(replyTo, threadOf) {
   const thread = threadOf(replyTo);
@@ -3137,6 +3240,9 @@ function boardIdAsText(value) {
 }
 function memberIdAsText(value) {
   return requireMemberId(value).toString();
+}
+function whereGiven(value, read) {
+  return value === void 0 ? void 0 : read(value);
 }
 
 // src/session-id.mjs
@@ -3183,7 +3289,7 @@ function requireSessionId(value) {
 
 // src/local/armed-receiver.mjs
 var ARMED = { receiver: "text" };
-var REFUSAL4 = { code: "bad-record", what: "a member's armed receiver" };
+var REFUSAL5 = { code: "bad-record", what: "a member's armed receiver" };
 function serialiseArmedReceiver(receiver) {
   return JSON.stringify({ receiver: receiver.toString() });
 }
@@ -3194,7 +3300,7 @@ function parseArmedReceiver(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-record", `a member's armed receiver is JSON: ${error.message}`);
   }
-  return BoardId.parse(shaped(plain, ARMED, REFUSAL4).receiver);
+  return BoardId.parse(shaped(plain, ARMED, REFUSAL5).receiver);
 }
 
 // src/local/board-folder.mjs
@@ -3487,7 +3593,7 @@ var REQUESTS = {
   read: {},
   acknowledge: {}
 };
-var REFUSAL5 = { code: "bad-record", what: "an outbox request" };
+var REFUSAL6 = { code: "bad-record", what: "an outbox request" };
 var ANY_ID = "0".repeat(26);
 var MAX_REQUEST_BYTES = Buffer.byteLength(serialiseRequest(postRequest({ to: longestMemberId(), text: "", replyTo: BoardId.parse(ANY_ID) }))) + 6 * MAX_TEXT_BYTES;
 var MAX_OUTBOX_ENTRIES = 128;
@@ -3520,7 +3626,7 @@ var FILE_REFUSALS = {
   "too-large": "holds a text over the limit"
 };
 function checkedRequest(plain) {
-  const fields = kinded(plain, { key: "kind", kinds: REQUESTS }, REFUSAL5);
+  const fields = kinded(plain, { key: "kind", kinds: REQUESTS }, REFUSAL6);
   if (fields.kind === "post") {
     fields.to = MemberId.parse(fields.to);
     if (fields.replyTo !== void 0) fields.replyTo = BoardId.parse(fields.replyTo);
@@ -3737,7 +3843,7 @@ function leaseSlice(length) {
   return Math.max(1, Math.floor(length / RENEWALS_PER_LEASE));
 }
 var RECORD = { holder: "text", until: "time", pid: "text?" };
-var REFUSAL6 = { code: "bad-record", what: "a forwarder's record" };
+var REFUSAL7 = { code: "bad-record", what: "a forwarder's record" };
 function forwarderRecord(holder, now, length, pid) {
   return Object.freeze({ holder, until: leaseUntil(now, length), ...pid === void 0 ? {} : { pid } });
 }
@@ -3751,7 +3857,7 @@ function parseForwarderRecord(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-record", `a forwarder's record is JSON: ${error.message}`);
   }
-  return Object.freeze(shaped(plain, RECORD, REFUSAL6));
+  return Object.freeze(shaped(plain, RECORD, REFUSAL7));
 }
 function isLive2(record, now) {
   return record !== void 0 && isLive(record.until, now);
@@ -3992,7 +4098,7 @@ function isSystemError(error) {
 
 // src/local/heartbeat.mjs
 var HEARTBEAT = { until: "time" };
-var REFUSAL7 = { code: "bad-record", what: "a heartbeat" };
+var REFUSAL8 = { code: "bad-record", what: "a heartbeat" };
 function heartbeatFor(now, ttl) {
   return Object.freeze({ until: leaseUntil(now, ttl) });
 }
@@ -4006,7 +4112,7 @@ function parseHeartbeat(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-record", `a heartbeat is JSON: ${error.message}`);
   }
-  return Object.freeze(shaped(plain, HEARTBEAT, REFUSAL7));
+  return Object.freeze(shaped(plain, HEARTBEAT, REFUSAL8));
 }
 function isPresent(heartbeat3, now) {
   return heartbeat3 !== void 0 && isLive(heartbeat3.until, now);
@@ -4014,7 +4120,7 @@ function isPresent(heartbeat3, now) {
 
 // src/wake-record.mjs
 var RECORD2 = { last: "time?", runs: "object" };
-var REFUSAL8 = { code: "bad-record", what: "a member's wake record" };
+var REFUSAL9 = { code: "bad-record", what: "a member's wake record" };
 var EMPTY_WAKE_RECORD = Object.freeze({ last: void 0, runs: Object.freeze({}) });
 function lastWakeOf(record) {
   return record.last;
@@ -4047,7 +4153,7 @@ function parseWakeRecord(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-record", `a member's wake record is JSON: ${error.message}`);
   }
-  const { last, runs } = shaped(plain, RECORD2, REFUSAL8);
+  const { last, runs } = shaped(plain, RECORD2, REFUSAL9);
   const parsedRuns = Object.entries(runs).map(([session, ids]) => [asRecorded(() => SessionId.parse(session)).toString(), messageIds(ids)]);
   return frozenRecord(last === void 0 ? void 0 : msOfTime(last), Object.fromEntries(parsedRuns));
 }

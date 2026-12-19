@@ -1,0 +1,61 @@
+import { test } from './support/values/watchdog.mjs';
+import assert from 'node:assert/strict';
+import { MAX_FIELDS, MAX_FIELD_KEY_LENGTH, postFields } from '../src/post-fields.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
+import { MAX_SHORT_LINE_LENGTH } from '../src/short-line.mjs';
+
+const badField = (error) => error instanceof BoardRefusal && error.code === 'bad-field';
+
+test('A35: fields come back as given, the question among them', () => {
+  const given = { topic: 'CI  speed ', 'release-2': 'é', question: { source: 'decisions', id: 'Q 7/b' } };
+  assert.deepEqual(postFields(given), { topic: 'CI  speed ', 'release-2': 'é', question: { source: 'decisions', id: 'Q 7/b' } });
+});
+
+test('fields cannot be changed after they are made, the question included, nor through the value they were made from', () => {
+  const given = { topic: 'CI', question: { source: 'decisions', id: '7' } };
+  const fields = postFields(given);
+  given.question.id = '8';
+  assert.equal(fields.question.id, '7');
+  assert.throws(() => { fields.topic = 'x'; }, TypeError);
+  assert.throws(() => { fields.question.id = 'x'; }, TypeError);
+});
+
+for (const stamped of ['project', 'effort']) {
+  test(`A35: a sender's ${stamped} is refused, with a reason saying the board gives it`, () => {
+    assert.throws(() => postFields({ [stamped]: 'x' }), (error) => badField(error) && error.message.includes(stamped) && /the board/.test(error.message));
+  });
+}
+
+const refused = {
+  'fields that are a list': ['topic'],
+  'fields that are text': 'topic',
+  'no fields at all': null,
+  'a key with a capital': { Topic: 'x' },
+  'a key with a space': { 'a b': 'x' },
+  'an empty key': { '': 'x' },
+  'a key that names the prototype': JSON.parse('{ "__proto__": "x" }'),
+  'a value that is a number': { topic: 7 },
+  'a value that is empty': { topic: '' },
+  'a value that is a nested object': { topic: { a: 'b' } },
+  'a value of two lines': { topic: 'a\nb' },
+  'a value holding a line separator': { topic: 'a\u2028b' },
+  'a question that is text': { question: 'Q7' },
+  'a question with no id': { question: { source: 'decisions' } },
+  'a question with another key': { question: { source: 'decisions', id: '7', answer: 'yes' } },
+  'a question whose id is two lines': { question: { source: 'decisions', id: '7\n8' } },
+};
+
+for (const [name, value] of Object.entries(refused)) {
+  test(`${name}: refused as bad-field`, () => {
+    assert.throws(() => postFields(value), badField);
+  });
+}
+
+test('a key, a value and the number of fields are each taken at their bound and refused past it', () => {
+  const some = (count) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`k${index}`, 'x']));
+  postFields({ ['k'.repeat(MAX_FIELD_KEY_LENGTH)]: 'v'.repeat(MAX_SHORT_LINE_LENGTH) });
+  postFields(some(MAX_FIELDS));
+  for (const past of [{ ['k'.repeat(MAX_FIELD_KEY_LENGTH + 1)]: 'v' }, { k: 'v'.repeat(MAX_SHORT_LINE_LENGTH + 1) }, some(MAX_FIELDS + 1)]) {
+    assert.throws(() => postFields(past), badField);
+  }
+});
