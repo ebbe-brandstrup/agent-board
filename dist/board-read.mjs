@@ -2468,6 +2468,41 @@ function segmentsOf(text2, separator) {
   }
   return segments;
 }
+var UNDER = "/*";
+var MemberPrefix = class _MemberPrefix {
+  #under;
+  /** Not for callers: a prefix is made by `parse`. */
+  constructor(construction, under) {
+    if (construction !== CONSTRUCTION2) throw new BoardRefusal("bad-member", "a member prefix is made by MemberPrefix.parse");
+    this.#under = under;
+    Object.freeze(this);
+  }
+  /**
+   * @param {unknown} text
+   * @returns {MemberPrefix}
+   * @throws {BoardRefusal} `bad-member` for anything but a member id followed by `/*`
+   */
+  static parse(text2) {
+    if (!_MemberPrefix.isWritten(text2)) throw new BoardRefusal("bad-member", `a member prefix is a member id followed by "${UNDER}", not ${JSON.stringify(text2) ?? "nothing"}`);
+    return new _MemberPrefix(CONSTRUCTION2, MemberId.parse(text2.slice(0, -UNDER.length)));
+  }
+  /** @param {unknown} text @returns {boolean} whether `text` is written as a prefix is, so `parse` and not `MemberId.parse` reads it */
+  static isWritten(text2) {
+    return typeof text2 === "string" && text2.endsWith(UNDER);
+  }
+  /**
+   * @param {MemberId} member
+   * @returns {boolean} whether `member` is under this prefix
+   * @throws {BoardRefusal} `bad-member` for an argument that is not a `MemberId`
+   */
+  covers(member) {
+    return requireMemberId(member).toString().startsWith(`${this.#under}/`);
+  }
+  /** @returns {string} the prefix as `parse` reads it back */
+  toString() {
+    return `${this.#under}${UNDER}`;
+  }
+};
 function longestMemberId() {
   const segments = [];
   let length = -1;
@@ -2745,6 +2780,12 @@ function isLineWithin(value, most) {
   return typeof value === "string" && value !== "" && value.length <= most && !BREAKS_OR_CONTROLS.test(value);
 }
 
+// src/absolute-path.mjs
+var MAX_PATH_LENGTH = 1024;
+function isAbsolutePath(value) {
+  return isLineWithin(value, MAX_PATH_LENGTH) && value.startsWith("/");
+}
+
 // src/time-forms.mjs
 function timeText(ms) {
   return new Date(ms).toISOString();
@@ -2761,6 +2802,7 @@ var TYPES = {
   text: { accepts: (value) => typeof value === "string" && value !== "", described: "non-empty text" },
   string: { accepts: (value) => typeof value === "string", described: "text" },
   line: { accepts: isShortLine, described: `one line of text of at most ${MAX_SHORT_LINE_LENGTH} characters` },
+  path: { accepts: isAbsolutePath, described: `an absolute path of one line and at most ${MAX_PATH_LENGTH} characters` },
   list: { accepts: Array.isArray, described: "a list" },
   object: { accepts: isJsonObject, described: "a JSON object" },
   time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" },
@@ -2937,8 +2979,11 @@ import path11 from "node:path";
 
 // src/grants.mjs
 var TABLE = { members: "object" };
-var GRANT_LISTS = { address: "mayAddress", read: "mayRead" };
-var ENTRY = { ...Object.fromEntries(Object.keys(GRANT_LISTS).map((list) => [list, "list?"])), user: "text?" };
+var GRANT_LISTS = { address: "mayAddress", read: "mayRead", record: "mayRecord" };
+var PREFIXED_LIST = "address";
+var DESCRIPTION = { user: "text?", project: "line?", effort: "line?", role: "line?", files: "object?" };
+var ENTRY = { ...Object.fromEntries(Object.keys(GRANT_LISTS).map((list) => [list, "list?"])), ...DESCRIPTION };
+var FILES = { at: "path", seen: "path?" };
 function grantsFromTables(tables) {
   const faults = [];
   const accepted = tables.flatMap((table) => {
@@ -2980,6 +3025,9 @@ function requesters(grants) {
 function userOf(grants, member) {
   return permissionsOfMember(grants, member)?.user;
 }
+function given(permissions, fields) {
+  return Object.fromEntries(fields.filter((field) => permissions?.[field] !== void 0).map((field) => [field, permissions[field]]));
+}
 function permissionsOfMember(grants, member) {
   return grants.members.get(requireMemberId(member).toString());
 }
@@ -3000,9 +3048,17 @@ function readTable({ name, text: text2 }) {
   }
 }
 function checkedEntry(id, entry) {
-  const lists = shaped(entry, ENTRY, { code: "bad-grants", what: `the grants of ${id}` });
-  for (const list of Object.keys(GRANT_LISTS)) lists[list] = (lists[list] ?? []).map(parsedMemberText);
-  return lists;
+  const checked = shaped(entry, ENTRY, { code: "bad-grants", what: `the grants of ${id}` });
+  for (const list of Object.keys(GRANT_LISTS)) checked[list] = (checked[list] ?? []).map((granted) => parsedGrant(list, granted));
+  if (checked.files !== void 0) checked.files = checkedFiles(id, checked.files);
+  return checked;
+}
+function parsedGrant(list, granted) {
+  return list === PREFIXED_LIST && MemberPrefix.isWritten(granted) ? parsedText(MemberPrefix, granted) : parsedMemberText(granted);
+}
+function checkedFiles(id, files) {
+  const { at, seen = at } = shaped(files, FILES, { code: "bad-grants", what: `the files folder of ${id}` });
+  return Object.freeze({ at, seen });
 }
 function refusedTable(name, why, members) {
   return { table: name, why: `the board refused the grants table ${name}, so it grants nothing: ${why}`, members };
@@ -3019,44 +3075,51 @@ function namedMembers(table) {
   });
 }
 function mergedEntries(accepted) {
-  const merged = /* @__PURE__ */ new Map();
-  const users = /* @__PURE__ */ new Map();
-  const conflicts = [];
+  const byMember = /* @__PURE__ */ new Map();
   for (const { name, members } of accepted) {
-    for (const [id, entry] of members) {
-      const earlier = merged.get(id) ?? { address: [], read: [] };
-      merged.set(id, { address: [.../* @__PURE__ */ new Set([...earlier.address, ...entry.address])], read: [.../* @__PURE__ */ new Set([...earlier.read, ...entry.read])] });
-      if (entry.user !== void 0) users.set(id, [...users.get(id) ?? [], { name, user: entry.user }]);
-    }
+    for (const [id, entry] of members) byMember.set(id, [...byMember.get(id) ?? [], { name, entry }]);
   }
-  for (const [id, given] of users) {
-    if (new Set(given.map(({ user }) => user)).size > 1) {
-      merged.delete(id);
-      conflicts.push(conflictingUsers(id, given));
-    } else {
-      merged.set(id, { ...merged.get(id), user: given[0].user });
-    }
+  const merged = /* @__PURE__ */ new Map();
+  const conflicts = [];
+  for (const [id, entries] of byMember) {
+    const contradictions = Object.keys(DESCRIPTION).flatMap((field) => contradictionIn(id, field, entries));
+    if (contradictions.length === 0) merged.set(id, unitedEntry(entries.map(({ entry }) => entry)));
+    conflicts.push(...contradictions);
   }
   return { merged, conflicts };
 }
-function conflictingUsers(id, given) {
-  const named = given.map(({ name, user }) => `${name} the user ${JSON.stringify(user)}`).join(" and ");
-  return { table: given.map(({ name }) => name).join(", "), why: `the grants tables give ${id} different users, ${named}, so no table grants ${id} anything`, members: [id] };
+function unitedEntry(entries) {
+  const lists = Object.keys(GRANT_LISTS).map((list) => [list, [...new Set(entries.flatMap((entry) => entry[list]))]]);
+  return Object.assign({}, ...entries, Object.fromEntries(lists));
+}
+function contradictionIn(id, field, entries) {
+  const giving = entries.filter(({ entry }) => entry[field] !== void 0).map(({ name, entry }) => ({ name, value: JSON.stringify(entry[field]) }));
+  if (new Set(giving.map(({ value }) => value)).size <= 1) return [];
+  const named = giving.map(({ name, value }) => `${name} the ${field} ${value}`).join(" and ");
+  return [{ table: giving.map(({ name }) => name).join(", "), why: `the grants tables contradict each other on the ${field} of ${id}, ${named}, so no table grants ${id} anything`, members: [id] }];
 }
 function danglingGrants(name, members, defined) {
-  return [...members].flatMap(([id, entry]) => Object.keys(GRANT_LISTS).flatMap((list) => entry[list].filter((granted) => !defined.has(granted)).map((granted) => ({
+  return [...members].flatMap(([id, entry]) => Object.keys(GRANT_LISTS).flatMap((list) => entry[list].filter((granted) => !MemberPrefix.isWritten(granted) && !defined.has(granted)).map((granted) => ({
     table: name,
     why: `the ${list} grants of ${id} in ${name} name ${granted}, which no grants table defines, so that grant grants nothing`,
     members: []
   }))));
 }
 function permissionsFromEntry(entry, defined) {
-  const permissions = Object.entries(GRANT_LISTS).map(([list, permission]) => [permission, new Set(entry[list].filter((granted) => defined.has(granted)))]);
-  return Object.fromEntries(entry.user === void 0 ? permissions : [...permissions, ["user", entry.user]]);
+  const permissions = Object.entries(GRANT_LISTS).map(([list, permission]) => [permission, new Set(entry[list].flatMap((granted) => definedBy(granted, defined)))]);
+  return { ...Object.fromEntries(permissions), ...given(entry, Object.keys(DESCRIPTION)) };
+}
+function definedBy(granted, defined) {
+  if (!MemberPrefix.isWritten(granted)) return defined.has(granted) ? [granted] : [];
+  const prefix = MemberPrefix.parse(granted);
+  return [...defined].filter((id) => prefix.covers(MemberId.parse(id)));
 }
 function parsedMemberText(text2) {
+  return parsedText(MemberId, text2);
+}
+function parsedText(kind, text2) {
   try {
-    return MemberId.parse(text2).toString();
+    return kind.parse(text2).toString();
   } catch (error) {
     throw new BoardRefusal("bad-grants", `the grants table names an invalid member id: ${error.message}`);
   }
@@ -3076,9 +3139,9 @@ var QUESTION = { source: "line", id: "line" };
 function postFields(value) {
   const keys = value !== null && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
   refuseKeys(keys);
-  const given = shaped(value, Object.fromEntries(keys.map((key) => [key, key === "question" ? "object" : "line"])), REFUSAL3);
-  if (given.question !== void 0) given.question = Object.freeze(shaped(given.question, QUESTION, { code: "bad-field", what: "a post's question" }));
-  return Object.freeze(given);
+  const given2 = shaped(value, Object.fromEntries(keys.map((key) => [key, key === "question" ? "object" : "line"])), REFUSAL3);
+  if (given2.question !== void 0) given2.question = Object.freeze(shaped(given2.question, QUESTION, { code: "bad-field", what: "a post's question" }));
+  return Object.freeze(given2);
 }
 function refuseKeys(keys) {
   const stamped = keys.find((key) => STAMPED.includes(key));
@@ -3098,7 +3161,6 @@ var RECURRING_FACTS = Object.freeze({
 });
 var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone", "recorded"]);
 var FILED_BY = Object.freeze(["agent", "default", "unfiled"]);
-var MAX_PATH_LENGTH = 1024;
 var POST = {
   id: "text",
   from: "text",
@@ -3135,10 +3197,10 @@ function newPost({ id, from, to, text: text2, verifiedBy, recordedBy, thread, re
     filedBy,
     at
   };
-  const given = whereGiven(thread, boardIdAsText);
+  const given2 = whereGiven(thread, boardIdAsText);
   refuseMalformedBeforeParentLookup(post3);
   const inherited = replyTo === void 0 ? id : parentThread(replyTo, threadOf);
-  return checkedRecord({ ...post3, thread: given ?? boardIdAsText(inherited) });
+  return checkedRecord({ ...post3, thread: given2 ?? boardIdAsText(inherited) });
 }
 function newFact({ fact, about, by, at }) {
   const subject = requireBoardId(about);
@@ -3197,11 +3259,8 @@ function checkedPost(fields) {
   return withBoardIds(fields, ["id", "thread", "replyTo"]);
 }
 function checkedAttachments(paths) {
-  if (paths.length === 0 || !paths.every(isAttachmentPath)) refuseRecord(`a post's attachments are absolute paths, at least one, each one line of at most ${MAX_PATH_LENGTH} characters`);
+  if (paths.length === 0 || !paths.every(isAbsolutePath)) refuseRecord(`a post's attachments are absolute paths, at least one, each one line of at most ${MAX_PATH_LENGTH} characters`);
   return Object.freeze([...paths]);
-}
-function isAttachmentPath(path16) {
-  return isLineWithin(path16, MAX_PATH_LENGTH) && path16.startsWith("/");
 }
 function checkedFact(fields) {
   if (isRecurring(fields.fact)) return checkedRecurringFact(fields);
@@ -17544,8 +17603,8 @@ var SESSION_SOURCES = {
     return argument;
   }
 };
-function sessionOf(harness, given) {
-  return SessionId.parse(SESSION_SOURCES[harness.session.from](harness.session, given));
+function sessionOf(harness, given2) {
+  return SessionId.parse(SESSION_SOURCES[harness.session.from](harness.session, given2));
 }
 var RUN_SOURCES = {
   event: ({ field, starts }, { input, sessionStart }) => {
@@ -17558,8 +17617,8 @@ var RUN_SOURCES = {
     return false;
   }
 };
-function startsRun(harness, given) {
-  return RUN_SOURCES[harness.run.from](harness.run, given);
+function startsRun(harness, given2) {
+  return RUN_SOURCES[harness.run.from](harness.run, given2);
 }
 var PROMPT_SOURCES = {
   text: async (prompt, input) => input,

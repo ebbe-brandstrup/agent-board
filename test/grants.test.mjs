@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { grantsFrom, grantsFromTables, mayPost, mayPostAny, mayRead, mayShow, refuseUnlessDefined, requesters, userOf } from '../src/grants.mjs';
+import { addressable, filesOf, grantsFrom, grantsFromTables, mayPost, mayPostAny, mayRead, mayRecord, mayShow, memberFields, refuseUnlessDefined, requesters, stampFor, userOf } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
@@ -64,12 +64,12 @@ test('a member not in the table reads nothing, its own traffic included', () => 
 
 test("each member's permissions are listed by its member id's text", () => {
   assert.deepEqual([...grants.members.keys()].sort(), ['run/builder', 'run/critic', 'run/orchestrator']);
-  assert.deepEqual(grants.members.get('run/critic'), { mayAddress: new Set(['run/builder', 'run/orchestrator']), mayRead: new Set(['run/builder']) });
+  assert.deepEqual(grants.members.get('run/critic'), { mayAddress: new Set(['run/builder', 'run/orchestrator']), mayRead: new Set(['run/builder']), mayRecord: new Set() });
 });
 
 test('a member may leave out address or read, and is then granted none of it', () => {
   const sparse = grantsFrom({ members: { 'run/a': {}, 'run/b': { address: ['run/a'] } } });
-  assert.deepEqual(sparse.members.get('run/a'), { mayAddress: new Set(), mayRead: new Set() });
+  assert.deepEqual(sparse.members.get('run/a'), { mayAddress: new Set(), mayRead: new Set(), mayRecord: new Set() });
   assert.equal(mayPost(sparse, id('run/b'), id('run/a')), true);
 });
 
@@ -94,6 +94,16 @@ const malformed = {
   'a member entry with an unknown key': { members: { 'run/a': { write: [] } } },
   'a grant list that is not a list': { members: { 'run/a': { address: 'run/a' } } },
   'a grant id that is not one': { members: { 'run/a': { address: ['run a'] } } },
+  'a prefix in read': { members: { 'run/a': { read: ['run/*'] } } },
+  'a prefix in record': { members: { 'run/a': { record: ['run/*'] } } },
+  'a prefix with nothing before its star': { members: { 'run/a': { address: ['*'] } } },
+  'a project that is empty': { members: { 'run/a': { project: '' } } },
+  'an effort of two lines': { members: { 'run/a': { effort: 'a\nb' } } },
+  'a role that is a number': { members: { 'run/a': { role: 7 } } },
+  'a files folder that is a path alone': { members: { 'run/a': { files: '/inbox' } } },
+  'a files folder that is not an absolute path': { members: { 'run/a': { files: { at: 'inbox' } } } },
+  'a files folder seen at a path that is not absolute': { members: { 'run/a': { files: { at: '/inbox', seen: 'inbox' } } } },
+  'a files folder that only says where it is seen': { members: { 'run/a': { files: { seen: '/inbox' } } } },
 };
 
 const team = { name: 'team.json', text: JSON.stringify({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'] } } }) };
@@ -198,4 +208,75 @@ test('a member granted to address anyone may post, and one granted only to read,
   const grants = grantsFrom({ members: { 'run/builder': { address: ['run/recorder'] }, 'run/recorder': { read: ['run/builder'] } } });
   const [builder, recorder, stranger] = ['run/builder', 'run/recorder', 'run/stranger'].map((id) => MemberId.parse(id));
   assert.deepEqual([mayPostAny(grants, builder), mayPostAny(grants, recorder), mayPostAny(grants, stranger)], [true, false, false]);
+});
+
+test('A36: a member granted a prefix may address every defined member under it, at any depth, and none outside it', () => {
+  const grants = grantsFrom({ members: { owner: { address: ['run/*'] }, run: {}, 'run/a': {}, 'run/a/b': {}, 'runs/a': {} } });
+  const addressed = ['run/a', 'run/a/b', 'run', 'runs/a', 'run/ghost'].map((to) => mayPost(grants, id('owner'), id(to)));
+  assert.deepEqual(addressed, [true, true, false, false, false]);
+  assert.deepEqual(grants.faults, []);
+});
+
+test('A36: a prefix grants to a member another table defines, and one that covers no member yet is no fault', () => {
+  const owner = { name: 'owner.json', text: JSON.stringify({ members: { owner: { address: ['run/*'] } } }) };
+  assert.deepEqual(grantsFromTables([owner]).faults, []);
+  const later = grantsFromTables([owner, { name: 'run.json', text: JSON.stringify({ members: { 'run/new': {} } }) }]);
+  assert.equal(mayPost(later, id('owner'), id('run/new')), true);
+});
+
+test('A37: a member may record only for the members its record grants name, and only where it is defined itself', () => {
+  const grants = grantsFrom({ members: { owner: { address: ['run/a'] }, 'run/a': { address: ['owner'], record: ['owner'] }, 'run/b': { address: ['owner'] } } });
+  assert.deepEqual([['run/a', 'owner'], ['run/a', 'run/b'], ['run/a', 'run/a'], ['run/b', 'owner'], ['run/stranger', 'owner']].map(([recorder, from]) => mayRecord(grants, id(recorder), id(from))), [true, false, false, false, false]);
+  assert.throws(() => mayRecord(grants, id('run/a'), 'owner'), refusedAs('bad-member'));
+});
+
+test('a record grant naming a member no table defines grants nothing and is reported', () => {
+  const grants = grantsFrom({ members: { 'run/a': { record: ['owner'] } } }, 'team.json');
+  assert.equal(mayRecord(grants, id('run/a'), id('owner')), false);
+  assert.deepEqual(grants.faults.map(({ why }) => why), ['the record grants of run/a in team.json name owner, which no grants table defines, so that grant grants nothing']);
+});
+
+const who = { project: 'agent-board', effort: 'owner-threads', role: 'builder' };
+
+test("A45: a member's entry says its project, effort and role, each of them optional, and a member not defined has none", () => {
+  const grants = grantsFrom({ members: { 'run/a': who, 'run/b': { project: 'agent-board' }, owner: { user: 'alice' } } });
+  assert.deepEqual(['run/a', 'run/b', 'owner', 'run/stranger'].map((member) => memberFields(grants, id(member))), [who, { project: 'agent-board' }, {}, {}]);
+});
+
+test('a files folder is where its senders reach it, and is seen there too unless the entry says otherwise', () => {
+  const grants = grantsFrom({ members: { 'run/a': { files: { at: '/host/inbox', seen: '/inbox' } }, 'run/b': { files: { at: '/host/inbox' } }, 'run/c': {} } });
+  assert.deepEqual(['run/a', 'run/b', 'run/c', 'run/stranger'].map((member) => filesOf(grants, id(member))), [{ at: '/host/inbox', seen: '/inbox' }, { at: '/host/inbox', seen: '/host/inbox' }, undefined, undefined]);
+});
+
+const differing = { project: ['x', 'y'], effort: ['x', 'y'], role: ['x', 'y'], files: [{ at: '/x' }, { at: '/y' }] };
+for (const [field, [one, other]] of Object.entries(differing)) {
+  test(`A45: two tables giving a member a different ${field} define it in neither, and the fault names both`, () => {
+    const tables = [{ name: 'a.json', text: JSON.stringify({ members: { 'run/a': { [field]: one }, 'run/b': { address: ['run/a'] } } }) }, { name: 'b.json', text: JSON.stringify({ members: { 'run/a': { [field]: other } } }) }];
+    const grants = grantsFromTables(tables);
+    assert.equal(mayPost(grants, id('run/b'), id('run/a')), false);
+    assert.throws(() => refuseUnlessDefined(grants, id('run/a')), (error) => refusedAs('not-granted')(error) && ['a.json', 'b.json', field].every((named) => error.message.includes(named)));
+    assert.equal(grantsFromTables([tables[0], { ...tables[0], name: 'c.json' }]).members.has('run/a'), true);
+  });
+}
+
+test('the entries of one member in several tables give it the fields of each', () => {
+  const grants = grantsFromTables([{ name: 'a.json', text: JSON.stringify({ members: { 'run/a': { project: 'p' } } }) }, { name: 'b.json', text: JSON.stringify({ members: { 'run/a': { effort: 'e' } } }) }]);
+  assert.deepEqual(memberFields(grants, id('run/a')), { project: 'p', effort: 'e' });
+});
+
+test('A45: a post is stamped from its sender, and from its recipient where its sender has no project or effort', () => {
+  const grants = grantsFrom({ members: { owner: { role: 'owner' }, 'run/a': who, 'run/lead': { project: 'other' }, 'run/late': { effort: 'late' } } });
+  const stamp = (from, to) => stampFor(grants, id(from), id(to));
+  assert.deepEqual(stamp('run/a', 'owner'), { project: 'agent-board', effort: 'owner-threads' });
+  assert.deepEqual(stamp('owner', 'run/a'), { project: 'agent-board', effort: 'owner-threads' });
+  assert.deepEqual(stamp('run/lead', 'run/a'), { project: 'other' });
+  assert.deepEqual(stamp('run/late', 'run/a'), { effort: 'late' });
+  assert.deepEqual(stamp('owner', 'owner'), {});
+});
+
+test('A45: addressable lists defined members alone, in id order, those a prefix covers among them', () => {
+  const grants = grantsFrom({ members: { owner: { address: ['run/*', 'lead', 'ghost'] }, 'run/b': {}, 'run/a': { address: ['owner'] }, lead: {}, other: {} } });
+  assert.deepEqual(addressable(grants, id('owner')).map(String), ['lead', 'run/a', 'run/b']);
+  assert.deepEqual(addressable(grants, id('run/b')), []);
+  assert.deepEqual(addressable(grants, id('run/stranger')), []);
 });

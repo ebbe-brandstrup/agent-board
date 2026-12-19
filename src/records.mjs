@@ -1,9 +1,9 @@
+import { isAbsolutePath, MAX_PATH_LENGTH } from './absolute-path.mjs';
 import { BoardId, requireBoardId } from './ids.mjs';
 import { MemberId, requireMemberId } from './member-id.mjs';
 import { postFields } from './post-fields.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { kinded } from './shape.mjs';
-import { isLineWithin } from './short-line.mjs';
 
 /** The kinds of fact a post has at most once. */
 export const FACT_KINDS = Object.freeze(['delivered', 'read', 'answered']);
@@ -35,9 +35,6 @@ export const VERIFIED_BY = Object.freeze(['os-user', 'credential', 'grants-alone
  * rule for a turn it said nothing about chose it, or nothing tied the post to any thread.
  */
 export const FILED_BY = Object.freeze(['agent', 'default', 'unfiled']);
-
-/** The most characters in the path of one attachment. */
-const MAX_PATH_LENGTH = 1024;
 
 /** The serialised fields of each kind of record, besides `kind`, and besides those a recurring fact adds. */
 const POST = {
@@ -252,12 +249,8 @@ function checkedPost(fields) {
 }
 
 function checkedAttachments(paths) {
-  if (paths.length === 0 || !paths.every(isAttachmentPath)) refuseRecord(`a post's attachments are absolute paths, at least one, each one line of at most ${MAX_PATH_LENGTH} characters`);
+  if (paths.length === 0 || !paths.every(isAbsolutePath)) refuseRecord(`a post's attachments are absolute paths, at least one, each one line of at most ${MAX_PATH_LENGTH} characters`);
   return Object.freeze([...paths]);
-}
-
-function isAttachmentPath(path) {
-  return isLineWithin(path, MAX_PATH_LENGTH) && path.startsWith('/');
 }
 
 function checkedFact(fields) {

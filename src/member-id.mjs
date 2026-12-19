@@ -126,6 +126,53 @@ function segmentsOf(text, separator) {
   return segments;
 }
 
+const UNDER = '/*';
+
+/**
+ * Every member whose id is under one id, at any depth, written as that id followed by `/*`: `run/*`
+ * covers `run/a` and `run/a/b`, and not `run` itself or `runs/a`. A value type, frozen, so a prefix
+ * covers a member defined after it was made as it does one defined before.
+ */
+export class MemberPrefix {
+  #under;
+
+  /** Not for callers: a prefix is made by `parse`. */
+  constructor(construction, under) {
+    if (construction !== CONSTRUCTION) throw new BoardRefusal('bad-member', 'a member prefix is made by MemberPrefix.parse');
+    this.#under = under;
+    Object.freeze(this);
+  }
+
+  /**
+   * @param {unknown} text
+   * @returns {MemberPrefix}
+   * @throws {BoardRefusal} `bad-member` for anything but a member id followed by `/*`
+   */
+  static parse(text) {
+    if (!MemberPrefix.isWritten(text)) throw new BoardRefusal('bad-member', `a member prefix is a member id followed by "${UNDER}", not ${JSON.stringify(text) ?? 'nothing'}`);
+    return new MemberPrefix(CONSTRUCTION, MemberId.parse(text.slice(0, -UNDER.length)));
+  }
+
+  /** @param {unknown} text @returns {boolean} whether `text` is written as a prefix is, so `parse` and not `MemberId.parse` reads it */
+  static isWritten(text) {
+    return typeof text === 'string' && text.endsWith(UNDER);
+  }
+
+  /**
+   * @param {MemberId} member
+   * @returns {boolean} whether `member` is under this prefix
+   * @throws {BoardRefusal} `bad-member` for an argument that is not a `MemberId`
+   */
+  covers(member) {
+    return requireMemberId(member).toString().startsWith(`${this.#under}/`);
+  }
+
+  /** @returns {string} the prefix as `parse` reads it back */
+  toString() {
+    return `${this.#under}${UNDER}`;
+  }
+}
+
 /** @returns {MemberId} an id of the most characters the grammar admits, its segments as long as they may be */
 export function longestMemberId() {
   const segments = [];
