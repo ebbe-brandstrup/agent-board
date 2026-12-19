@@ -116,7 +116,7 @@ test('an ask named by a prompt a program typed is a new one, since no post will 
 });
 
 test('filing a turn leaves the turn it was given as it was', () => {
-  const given = turn({ prompts: typed('m1', 'm2'), handed: [handed('h1', 'A')], said: { messages: { m2: 'new' } } });
+  const given = turn({ prompts: typed('m1', 'm2'), handed: [handed('h1', 'A')], said: { messages: { m2: 'new' } }, declared: ['text of m1'] });
   const before = structuredClone(given);
   filing(given);
   assert.deepEqual(given, before);

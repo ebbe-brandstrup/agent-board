@@ -66,16 +66,16 @@ its section 4, criteria A34 to A47 in section 6, what is left to the builder in 
 - `newPost({ ..., thread?, fields?, stamp?, attachments?, filedBy?, recordedBy? })`: `thread` a `BoardId`, `stamp`
   `{ project?, effort? }`, `filedBy` one of `agent`, `default`, `unfiled`. `VERIFIED_BY` gains `recorded`, which a post
   has exactly where it has `recordedBy`. A given `thread` wins over the parent's; with neither, the post's own id.
-- `postFields(value)`: a frozen map of short keys to short texts, and `question: { source, id }`; refuses `bad-field`
+- `postFields(value)`: a frozen map of short keys to short lines (`isShortLine`, `src/short-line.mjs`), and `question: { source, id }`; refuses `bad-field`
   for anything else, `project` and `effort` included. One exported bound each for keys, values and their count.
 - `RECURRING_FACTS`: `filed` `{ about: post, thread }`, `placed` `{ about: thread, project?, effort? }`, `finished` and
   `reopened` `{ about: thread }`, each with `id`, `by` and `at`. `newRecurringFact({ id, fact, about, by, at, ... })`.
   `about` a thread is its first post's id. A `placed` fact with neither project nor effort is refused `bad-record`.
 
-- [ ] **Failing cases:** A34 `a post names its thread, else its parent's, else its own`; A35 `fields come back as given`
+- [x] **Failing cases:** A34 `a post names its thread, else its parent's, else its own`; A35 `fields come back as given`
   and `a sender's project or effort is refused`; `a recorded post names its recorder, and no other post does`; `two
   filed facts about one post are two records, and one id is one record`; `a record made before these fields parses`.
-- [ ] **Run** `node --test test/records.test.mjs test/post-fields.test.mjs`, see them fail, implement, run green.
+- [x] **Run** `node --test test/records.test.mjs test/post-fields.test.mjs`, see them fail, implement, run green.
   **Commit.**
 
 ### T2: Grants say who a member is and whom a prefix covers (P-MEMBER, P-OWNER, P-RECORDED)
@@ -84,18 +84,18 @@ its section 4, criteria A34 to A47 in section 6, what is left to the builder in 
 
 **Produces:**
 
-- An entry takes `project`, `effort`, `role` (non-empty text), `files` (`{ "at": "<path>", "seen"?: "<path>" }`, both
+- An entry takes `project`, `effort`, `role` (short lines), `files` (`{ "at": "<path>", "seen"?: "<path>" }`, both
   absolute) and the list `record`. `address` takes `<id>/*` beside ids: every member under `<id>`, not `<id>` itself.
 - `MemberPrefix.parse(text)`, `prefix.covers(member)`; `mayPost` honours it; `mayRecord(grants, recorder, from)`;
   `memberFields(grants, member)` gives `{ project?, effort?, role? }`; `filesOf(grants, member)`.
 - `addressable(grants, member)` gives the defined members it may address, in id order.
 - `stampFor(grants, from, to)` gives the sender's project and effort, or the recipient's where the sender has neither.
 
-- [ ] **Failing cases:** A36 `a prefix covers members under it, at any depth, and not itself or a sibling that begins
+- [x] **Failing cases:** A36 `a prefix covers members under it, at any depth, and not itself or a sibling that begins
   the same`; `a prefix in read or record is a fault`; A45 `a post is stamped from its sender, and from its recipient
   where its sender has no project or effort`; `two tables giving a member different fields define it in neither, and the
   fault names both`; `addressable lists defined members alone`.
-- [ ] **Run** both files, see them fail, implement, run green. **Commit.**
+- [x] **Run** both files, see them fail, implement, run green. **Commit.**
 
 ### T3: A thread is a function of its posts and facts (P-FILED, P-FINISHED, P-READ)
 
@@ -103,50 +103,54 @@ its section 4, criteria A34 to A47 in section 6, what is left to the builder in 
 
 **Consumes:** T1's records. **Produces:**
 
-- `currentThread(post, facts)` gives a `BoardId`.
-- `threadFor(member, { id, posts, facts })` gives `undefined` for a thread with no posts, else `{ id, project?,
-  effort?, first, last, lastFrom, unread, finished, filings, participants }`: `first` and `last` post ids by time then
-  id, `unread` the count of posts to `member` with no read, `filings` the count of each `filedBy`.
+- `currentThread(post, records)` gives a `BoardId`.
+- `threadFor(member, { id, records })` gives `undefined` for a thread with no post from or to `member`, else `{ id,
+  project?, effort?, first, last, lastFrom, unread, finished, filings, participants }`: `unread` the count of posts to
+  `member` with no read, `filings` the count of each `filedBy` among posts nobody has moved, `participants` the member
+  included. Posts between two others are not counted, since the member may not be shown them.
 - `threadsTouched(record, { post, facts })` gives the ids of the threads a new record changes: for a `filed` fact, the
   one left and the one joined.
 
-Two recurring facts with one time are ordered by id. "Since" a `finished` fact compares a post's or filing's record
-order as the board gives it, never clocks of two members.
+Posts and facts come in one list, in the order the board recorded them, and nothing is compared by time. A `placed`
+fact holds whole: one naming only an effort leaves the thread no project.
 
-- [ ] **Failing cases:** A38, A39 and A46 as the design's criteria state them, a case per clause; `a post moved out and
+- [x] **Failing cases:** A38, A39 and A46 as the design's criteria state them, a case per clause; `a post moved out and
   back counts once, where it is now`; `finished for one member is open for another`; `a thread whose agent is no longer
   defined keeps its stamps`.
-- [ ] **Run** `node --test test/threads.test.mjs`, see them fail, implement, run green. **Commit.**
+- [x] **Run** `node --test test/threads.test.mjs`, see them fail, implement, run green. **Commit.**
 
 ### T4: Filing a turn (P-DOORS, A40)
 
 **Files:** create `src/filing.mjs`; test `test/filing.test.mjs`.
 
 **Produces:** `filing(turn)` gives an ordered list of `{ id, from: 'owner' | 'agent', thread, replyTo?, text, filedBy
-}`,
-where `turn` is:
+}`, every id as text, where `turn` is:
 
 ```js
 { prompts: [{ id, text }],                // typed by a person, oldest first, each with its minted id
   declared: ['text'],                     // what programs said they typed, not yet matched
   handed: [{ id, thread, answered }],     // the owner's messages the receiver handed over this turn
-  said: { reply: [thread], messages: { [id]: thread } },  // what `board ask` recorded; `new` already an id
+  said: { reply: [ask], messages: { [id]: ask } },  // as `board ask` was given it: a thread, a prompt's id or `new`
   latest: { [thread]: id },               // the owner's latest message in each ask named
-  reply: { text, ids: [id] } | undefined, // undefined where the turn was interrupted; ids minted for its copies
+  reply: { text, ids: [id] } | undefined, // undefined where the turn was interrupted; one for each ask it may go to, and one more
   startedBy: 'owner' | 'member' | 'background', ownerKnown: true }
 ```
 
-- [ ] **Failing cases:** a case for each row of the design's "Worked examples" and each turn A40 lists; `a declared
+- [x] **Failing cases:** a case for each row of the design's "Worked examples" and each turn A40 lists; `a declared
   text leaves out one prompt and not the next like it`; `an ask the agent answered itself gets no copy of the reply`.
-- [ ] **Run** `node --test test/filing.test.mjs`, see them fail, implement, run green. **Commit.**
+- [x] **Run** `node --test test/filing.test.mjs`, see them fail, implement, run green. **Commit.**
 
 ### T5: Measure the launch prompt (P-DOORS)
 
-- [ ] For each harness, start an interactive session with its prompt on the command line, where it takes one, and
+- [x] For each harness, start an interactive session with its prompt on the command line, where it takes one, and
   record whether its own record marks the prompt as typed. Extend the notes in
   `~/.cache/agent-board-owner-threads/probe/<harness>/`. For Claude Code, also record what an Esc interrupt fires.
-- [ ] Journal each result and what it decides: a prompt marked as typed must be declared by whatever launches the
+- [x] Journal each result and what it decides: a prompt marked as typed must be declared by whatever launches the
   session; one marked otherwise needs nothing. Bring it to the owner only if neither holds. **Commit.**
+
+**Measured:** every harness marks a launch prompt as typed, so whatever launches a session with one declares it. Esc
+in Claude Code fires no `Stop`: the turn's prompts stay in the turn record, and the next turn's end reads each
+interrupted turn from the transcript and files it as a turn of its own, with no reply (T11).
 
 Sessions run on a private terminal server, in scratch folders, on each harness's cheapest model. End them by the pid or
 server recorded when they were started, never by a name pattern.
@@ -174,7 +178,8 @@ server recorded when they were started, never by a name pattern.
   others is refused as one the board does not hold`; `a post again under its id with another thread or field is refused
   id-reused`.
 - [ ] **Failing port cases**, both boards: one post with every new field read back whole; the second of two `filed`
-  facts is the one read; one refusal of each new kind.
+  facts is the one read; one refusal of each new kind. A filing read before and after its post's others shows the board
+  gives a thread's posts and facts in the order it recorded them, which T3 rests on.
 - [ ] **Run**, see them fail, implement, run green. **Commit.**
 
 ### T7: `members` and addressing by prefix on both boards (P-MEMBER, A36, A45)
@@ -231,7 +236,9 @@ left it.
 **Produces:** pure `withPrompt`, `withSaid`, `withDeclared`, `withReplyIds` and `consumed`, each `(record, ...)` giving
 a new record, kept by compare-and-set as never-silent keeps a member's record. Prompts a turn did not use stay for the
 next; asks kept are bounded. `board ask <thread|new> [--message <id>]` and `board typed`, each `--as <member>`. The ids
-of a turn's posts are in the record before the first is posted, and leave it once the last is.
+of a turn's posts are in the record before the first is posted, and leave it once the last is. `board ask` records
+what it was given, a prompt's id and `new` included, since `filing` resolves both once it is known who typed what. A
+declaration may be made before the session it is for has started.
 
 - [ ] **Failing cases:** `ids minted for a reply survive a second run of the turn's end`; `a declaration is spent by one
   prompt`; `board ask refuses a message the turn does not hold and a thread the board does not hold`; on both boards,
@@ -251,7 +258,7 @@ record holds) and `tell(text)`, the answer in that harness's shape. One turn doo
 
 - [ ] **Recordings:** copy each probe's events, and the transcript entries a reader needs, into `test/recordings/`, with
   personal paths, names and ids replaced. They include a Claude Code prompt typed during the final text, a Codex
-  interrupt, and agy's `/compact`, which its transcript marks as typed and which is no message of the owner's.
+  interrupt, a Claude Code interrupt followed by a turn that ends, and agy's `/compact`, which its transcript marks as typed and which is no message of the owner's.
 - [ ] **Failing cases:** A41 for each recording, the expected filing written by hand; A42 for each harness; `a second
   run of the turn's end posts nothing twice`; `a board refusal leaves the harness's answer valid`; `without
   BOARD_MEMBER the door touches no board`.

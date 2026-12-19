@@ -58,11 +58,13 @@ The design rests on these facts:
   prompt typed during the final text is answered in a turn no prompt event named, so only the transcript pairs it.
 - **F4. The closing reply is readable at turn end in every harness:** `last_assistant_message` on Claude Code's and
   Codex's `Stop`, the last `turn_end.message` before pi's `agent_settled`, and agy's last `PLANNER_RESPONSE` step,
-  already in the transcript at `Stop`. A Codex interrupt fires `Interrupt` and no `Stop`. A Claude Code `Stop` hook must
-  print nothing, since added context continues the turn.
+  already in the transcript at `Stop`. A Codex interrupt fires `Interrupt` and no `Stop`. A Claude Code interrupt fires
+  no `Stop` either, and leaves its mark in the transcript alone. A Claude Code `Stop` hook must print nothing, since
+  added context continues the turn.
 - **F5. A door can tell the agent something for the turn in every harness,** wakes included: Claude Code's and Codex's
   `additionalContext`, pi's `input` transform, agy's `PreInvocation` `injectSteps`.
-- **F6. Keystrokes a program types into a terminal are a person's prompt to every harness,** and so to the board.
+- **F6. Keystrokes a program types into a terminal are a person's prompt to every harness,** and so to the board. So is
+  a prompt given on a harness's command line.
 
 ## 3. Approaches
 
@@ -257,8 +259,8 @@ standard input), which adds the text to the member's turn record as not the owne
 prompt that matches a declared text, and the declaration is consumed by that match. What the owner types into the same
 pane is still his. Rejected: recording all typed text as his and documenting it, which files every brief and relayed
 mail among his threads; and leaving the doors off in sessions a program starts, which loses what he types there.
-A launch prompt given on a harness's command line is measured before the doors are built, and treated as declared or
-as typed by what the measurement shows.
+A launch prompt on a harness's command line is marked as typed in every harness, so a program that starts a session
+with one declares it the same way, before starting it.
 
 ### Worked examples
 
