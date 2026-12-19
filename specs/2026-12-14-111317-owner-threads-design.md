@@ -22,7 +22,8 @@ such as a web hub that stores nothing, lists, sorts, groups and answers those th
   at once, and each is followed separately (his ruling, journal).
 - A thread has a given, stable id; a replacement session continues a thread when handed its id, never by guessing.
 - The owner is one identity across every effort, and reads every thread he is in under that identity alone.
-- Project, effort and any question a thread is about are fields on its posts, never parsed from names or text.
+- Who a member is, its project, effort and role, is stated once where the member is defined. What a thread is about is
+  on the board too, and can change. Neither is ever parsed from names or text.
 - His read state and his finished state per thread are facts on the board, so a reader derives every view.
 - Where a reply is filed wrongly, a move corrects it as a fact, never an edit.
 
@@ -98,9 +99,9 @@ unfiled thread per session, whose posts would share one read and finished state.
 ## 4. The model
 
 The board's shape stands: members, immutable posts from one member to another, facts appended beside them, one
-forwarder that alone appends to the lasting record. This effort adds an owner identity, a given thread on a post, two
-repeatable fact kinds and two doors per harness; it does not add a second store or a record kind beside posts and
-facts.
+forwarder that alone appends to the lasting record. This effort adds an owner identity, fields on a member, a given
+thread on a post, repeatable facts and two doors per harness; it does not add a second store or a record kind beside
+posts and facts.
 
 ### P-OWNER: the owner is one member
 
@@ -109,8 +110,24 @@ post is from him or to him, so the threads he is in are his own traffic, which a
 grant: **one read across every effort needs no new read grant.** A reader such as the hub runs as the owner's member.
 On NATS it holds his credential through a keeper, as any member does.
 
-Every agent that talks with him may address him, and he may address every agent. With prefix grants (P-NEEDS) his
+Every agent that talks with him may address him, and he may address every agent. With prefix grants (§5) his
 entry addresses the installation's agents by prefix, so adding an agent changes no table of his.
+
+### P-MEMBER: a member's entry says who it is
+
+A member's entry in the grants may carry `project`, `effort` and `role`, short texts whoever defines the member gives
+it and the board never interprets. Each may be absent: a root coordinator has no project, a project's coordinator no
+effort, and an installation with no coordinating system may give none. An effort is an id, not a path or a repository,
+since one effort may work in several repositories.
+
+**`board members --as <member>`** lists the members that member may address, each with its fields and its state. A
+reader offers recipients from it and finds a project's coordinator by field, before any thread exists. On NATS, where
+members do not hold the grants tables, the forwarder publishes what the read needs.
+
+**The forwarder stamps every post** with the project and effort of its sender's entry, or of its recipient's where the
+sender's has neither, as a post from the owner has not. So posts an agent makes itself carry them as the doors' posts
+do, nothing has to pass them to a door, and they outlast the member. Rejected: the integrator giving each door the
+fields, which leaves out every post not made by a door and lets a sender claim any effort.
 
 ### P-THREAD: a thread is a given id on a post
 
@@ -124,15 +141,24 @@ A post into a given thread is refused `unknown-thread` where the board holds no 
 make a thread nobody started. Any member that may address the owner may post into a thread he is in; who posted is on
 every post.
 
-**Fields.** Every post the doors make carries the fields the integrator gives the door for the session, at least
-`project` and `effort`, verbatim and uninterpreted, as structured fields on a post (P-NEEDS). A thread's fields are
-its first post's. A thread an agent opens about a question put to the owner carries an opaque reference to it,
-`question: { source, id }`: the board shows it and never reads it, and an answer that records a decision goes through
-the source that owns the question, never through the board.
+**What a thread is about.** A thread starts with its first post's project and effort. A **`placed`** fact gives it
+others: thread, project, effort, by whom, when. The latest one holds. An ask to a coordinator that becomes an effort is
+placed there, by the coordinator's member or by the owner, and a reader then groups it under that effort. Its posts
+keep the stamps they were made with. Only the owner and members with a post in the thread may place it. A thread is in
+one effort at a time; an ask that becomes several efforts is placed in one of them.
 
-**Attachments** are files, never bytes on the board. A reader saves a file where its recipient can read it, and the
-post names it in a field, `attachments: [path, …]`, which the frame's header shows the agent. Rejected: the path in
-the message's text, which a reader would then have to parse back out.
+**Fields on a post.** A sender may give a post short fields, carried verbatim and uninterpreted (§5). `project` and
+`effort` are the forwarder's and refused from a sender. An agent's post that puts a question to the owner, first in its
+thread or not, carries an opaque reference to it, `question: { source, id }`: the board shows it and never reads it,
+and an answer that records a decision goes through the source that owns the question, never through the board.
+
+**Attachments** are files, never bytes on the board. A member's entry may name a folder for files sent to it, as its
+senders reach it and, where that differs, as in a container, as the member sees it. `board post --attach <file>` copies
+the file there under the post's id and names it in the post's `attachments` as the member sees it, which the frame's
+header shows. Where the entry names no folder, or the folder is not there on the sender's machine, as for a member on
+another machine, the post is refused `no-attachments` before anything is posted, so no member is sent a path it cannot
+read. Rejected: the sender choosing a path, since nothing tells it what the recipient can read; the path in the
+message's text, which a reader would have to parse back out.
 
 ### P-RECORDED: the owner's typed message is recorded by the agent's member
 
@@ -165,12 +191,14 @@ while its latest such fact is `finished` and nothing has been posted into it or 
 message reopens it, a move into a finished thread reopens it, a move out does not, and a thread emptied by moves has
 no posts and leaves every list. Each member has its own; the hub reads the owner's.
 
-`filed`, `finished` and `reopened` can recur for one post or thread, so each carries a given id of its own, where
+`filed`, `placed`, `finished` and `reopened` can recur for one post or thread, so each carries a given id of its own, where
 `delivered`, `read` and `answered` keep the id of their post and kind. A retry with the same id is the same fact.
 
-**Read** stays the per-message `read` fact, written by the owner's member when a reader shows him a message. "A reply
+**Read** stays the per-message `read` fact, written with `board read` as the owner's member when a reader shows him a
+message. It alone says he saw it: `delivered`, or no `undeliverable`, says only that a reader holds it, which a reader
+left running for days does while he is away. "A reply
 since I wrote" is derived from his last message in the thread and the posts after it; "could it be delivered" is
-never-silent's `undeliverable` fact on his message to a session (P-NEEDS).
+never-silent's `undeliverable` fact on his message to a session (§5).
 
 ### P-TURN: one record of the turn, kept by the doors
 
@@ -181,7 +209,7 @@ said about filing. The prompt door adds to it, `board ask` adds to it, and the t
 ### P-DOORS: a prompt door and a turn-end door in every harness
 
 agent-board ships both in the built door of each harness that never-silent ships, on the events listed below, and an
-integrator only registers the door and gives it the session's fields.
+integrator only registers the door.
 
 | Harness | Prompt door | Turn-end door | Owner's messages of the turn come from |
 | --- | --- | --- | --- |
@@ -192,7 +220,8 @@ integrator only registers the door and gives it the session's fields.
 
 **The prompt door** mints an id for the prompt, adds it to the turn record, and tells the agent through the
 harness's per-turn context (F5): the id this message takes if the owner typed it, the session's open asks with their
-ids and first lines, and the one command that files otherwise. It posts nothing.
+ids and first lines, and the one command that files otherwise. It posts nothing: until the turn ends, a reader sees
+the agent working and not what the owner typed.
 
 **`board ask <thread|new> [--message <id>]`**, run by the agent during the turn, records in the turn record that the
 turn's reply answers that ask (repeatable: the reply is filed into each ask named), or, with `--message`, that one of
@@ -248,12 +277,16 @@ A, B and C are thread ids; *by agent* and *by default* are the filing marks a re
 
 ### P-READ: the reads a reader needs
 
-- **`board threads --as <member>`**: each thread the member is in, with its fields, its first and last post, who wrote
-  last, the member's unread count, whether it is finished for the member, how its posts were filed, and the state and
-  since of each other participant (never-silent's member state).
-- **`board thread <id> --as <member>`**: its posts in order, each with its facts and how it was filed.
-- **`board file <post> <thread|new> --as <member>`**, **`board finish <thread> --as <member>`** and **`board reopen
-  <thread> --as <member>`** write the facts above.
+- **`board members --as <member>`**: whom the member may address, with fields and state (P-MEMBER).
+- **`board threads --as <member>`**: each thread the member is in, with its project and effort, its first and last
+  post, who wrote last, the member's unread count, whether it is finished for the member, how its posts were filed, and
+  the fields and state of each other participant. It can be limited to threads not finished, and is paged, so a reader
+  can ask often on a board that has been used for years.
+- **`board thread <id> --as <member>`**: its posts in order, each with its own fields, its attachments, its facts and
+  how it was filed.
+- **`board file <post> <thread|new>`**, **`board place <thread> [--project <id>] [--effort <id>]`**, **`board finish
+  <thread>`** and **`board reopen <thread>`**, each with `--as <member>`, write the facts above; `board read` writes
+  read, as today.
 
 The recorder's view gains the fields, the given thread and the new facts, so a view holds threads as the board does.
 
@@ -278,13 +311,14 @@ The recorder's view gains the fields, the given thread and the new facts, so a v
 **From the shared-board entry** (not started): structured fields on a post, and addressing by prefix. Both are on
 this effort's path, so this effort builds them, in the shape that entry describes, as its first steps, and removes
 them from that entry. It builds only addressing by prefix: reading by prefix and read-grant changes without a new NATS
-credential stay with that entry, since the owner reads only his own traffic. Its other parts (retiring members,
+credential stay with that entry. The owner's threads do not need them, but a reader that shows an effort's agents
+talking to each other does, and is their consumer. Its other parts (retiring members,
 letting a finished group go, one read of what changed) are not needed. Letting a finished group go, when built, must
 keep a thread the owner is in until he has finished it or the installation's rule removes it: a recorded constraint on
 that entry.
 
-**Order.** Fields, prefix addressing, the given thread, recorded posts, `filed`, `finished` and the reads depend only
-on `main`. The doors and any per-member bound extend never-silent's doors and rule, so they are built on `main` once
+**Order.** Fields, member fields, prefix addressing, the given thread, attachments, recorded posts, the new facts and
+the reads depend only on `main`, but for the state the reads show. The doors and any per-member bound extend never-silent's doors and rule, so they are built on `main` once
 never-silent has merged; the plan takes them last.
 
 ## 6. Acceptance criteria
@@ -294,7 +328,7 @@ Ids continue never-silent's. Each is a case in the package's suites; A44 is the 
 | Id | Claim | Scenario |
 | --- | --- | --- |
 | A34 | A post may name a given thread, and a thread's id is its first post's id. | A post with `--thread` of a held post joins it; of an id the board does not hold is refused `unknown-thread`; without, today's rule holds; on both boards. |
-| A35 | Fields are carried verbatim. | A post's fields are shown by `show`, `posts`, `listen`, `threads` and the frame's header, unchanged, and never interpreted. |
+| A35 | Fields are carried verbatim. | A post's fields are shown by `show`, `posts`, `listen`, `thread` and the frame's header, unchanged; a sender's `project` or `effort` is refused. |
 | A36 | Addressing by prefix. | A member granted a prefix may address every member under it and none outside, on both boards, including a member defined after its credential was issued. |
 | A37 | A recorded post says what the board knows. | A member granted `record` for the owner posts from the owner to itself, `verifiedBy: recorded` naming it; recording for another member, or to another recipient, is refused `not-granted`. |
 | A38 | Where a post is filed is its latest `filed` fact. | A move changes the post's thread and keeps its read and answered facts; a move to `new` makes the post head a thread with its id; an agent moving a post it neither posted nor recorded is refused. |
@@ -303,13 +337,16 @@ Ids continue never-silent's. Each is a case in the package's suites; A44 is the 
 | A41 | Each harness's turn-end door reads the turn as its row says. | Each door fed the recorded events and transcripts of every case the probes measured (typed, typed while busy, wake, background completion, slash command) files the owner's messages and the reply as `filing` decides. |
 | A42 | The prompt door tells the agent its ids, and posts nothing. | For each harness's recorded prompt events, the door's answer carries the minted id and the open asks in that harness's context shape, and no post is made; the Claude Code `Stop` door prints nothing. |
 | A43 | One read gives a reader every thread the owner is in, across efforts. | Threads with agents of several efforts under the owner's member alone, no other grant: `threads` lists each with fields, last writer, unread, finished and each agent's state. |
-| A44 | Each harness posts the owner's ask and the agent's reply into one thread, against a real session, at every ship. | One case per harness in the real-harness suite: a typed prompt and its reply land in one new thread with the session's fields; a second prompt the agent files into the first ask with `board ask` joins it. |
+| A44 | Each harness posts the owner's ask and the agent's reply into one thread, against a real session, at every ship. | One case per harness in the real-harness suite: a typed prompt and its reply land in one new thread with the member's project and effort; a second prompt the agent files into the first ask with `board ask` joins it. |
+| A45 | A member's entry says who it is, and every post is stamped from it. | `members` lists only whom the member may address, with fields and state, on both boards; a post by `board post` and one from the owner both carry the agent's project and effort; changing the entry changes no earlier post; two tables giving a member different fields are a fault; a member and a thread with no fields are listed. |
+| A46 | What a thread is about is its latest `placed` fact. | A thread with no effort, placed in one, is listed under it; placed again, under the other; its posts keep their stamps; a member with no post in it is refused. |
+| A47 | An attachment is readable by its recipient or the post is refused. | A file attached for a member whose entry maps two paths is read by the path the post names; with no folder, or one not there, the post is refused `no-attachments` and nothing is posted. |
 
 ## 7. Left to the builder
 
 - The shape of the turn record on each board, and how a door matches the harness's transcript entries to the ids it
   minted at prompt time.
-- How the integrator gives a door the session's fields (environment, flag), within "never parsed from names".
+- The keys of a member's entry, and how the forwarder publishes members on NATS.
 - How many open asks the prompt door lists, and the wording it tells the agent, within P-SELF-EXPLAINING.
-- The shape of the `filed`, `finished` and `reopened` records and their ids.
-- The output shape of `threads` and `thread`.
+- The shape of the `filed`, `placed`, `finished` and `reopened` records and their ids.
+- The output shape of `members`, `threads` and `thread`, and how `threads` is paged.
