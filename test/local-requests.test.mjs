@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { acknowledgeRequest, ASKS, MAX_REQUEST_BYTES, postRequest, readRequest, serialiseRequest, parseRequest, requestFileName, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';

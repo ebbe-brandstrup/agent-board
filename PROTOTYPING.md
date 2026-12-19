@@ -18,7 +18,7 @@ Every test and probe writes only inside a temporary folder it makes, and names t
 {
   "tests": {
     "run": ["node", "--test", "{files}"],
-    "suffixes": [".test.mjs", ".integration.mjs"],
+    "suffixes": [".test.mjs", ".integration.mjs", ".flow.mjs"],
     "most": 5
   },
   "gate": ["sh", "-c", "npm ci && node --run full-gate"],

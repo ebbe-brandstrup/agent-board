@@ -22,7 +22,7 @@ import { loadSqlite } from '../src/local/sqlite.mjs';
 
 const CHECKOUT = fileURLToPath(new URL('..', import.meta.url));
 const COMMANDS = Object.keys(JSON.parse(readFileSync(path.join(CHECKOUT, 'package.json'), 'utf8')).bin);
-const STAND_IN = path.join(CHECKOUT, 'test', 'harness', 'stand-in-claude.mjs');
+const STAND_IN = path.join(CHECKOUT, 'test', 'support', 'places', 'harness', 'stand-in-claude.mjs');
 const MEMBERS = { builder: 'probe/builder', critic: 'probe/critic', recorder: 'probe/recorder' };
 const GRANTS = {
   members: {
@@ -108,7 +108,7 @@ async function localBoard(bin) {
 }
 
 async function natsBoard(bin) {
-  const { startNatsServer } = await import('../test/nats/server.mjs');
+  const { startNatsServer } = await import('../test/support/places/nats/server.mjs');
   const server = await startNatsServer();
   started.push(() => server.stop());
   const config = path.join(folder, 'config.json');

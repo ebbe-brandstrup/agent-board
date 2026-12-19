@@ -6,6 +6,28 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### test-strategy — 2026-12-14
+
+**agent-board's testing strategy is written down in `TESTING.md`, and the full gate runs in about a minute where it
+took over five.** Rules live in pure cores tested with values. Each door is tested across its own real boundary: a
+command's exit and output, a board through its port, a hook command fed harness events. One port suite runs on the
+local board and on NATS. A small set of flows runs the shipped commands from the one-file build, once per board, for
+each major path. Real harness sessions are outside the full gate, which stays hermetic; they run at every ship.
+Every test file ends at its watchdog, whatever holds it. Every process a test starts is ended with its file by a
+shell watcher beside it, in place of a Node supervisor per command. On one machine the gate went from 322 s to 64 s.
+
+It learned that a passing test is weak evidence of what it guards. A break pass over every test the effort wrote or
+changed found cases that could not fail: a server stopped before the listen it tested had connected, an assertion a
+fresh decision would answer the same way, and a ceiling the test's input never reached. Each was rebuilt and seen red
+under a break. Moving a rule's cases down to units also often removed the only proof that a door called that rule.
+After this recurred, every removal included breaking the call site and watching a remaining case fail. A process left
+running when its test ended turned out to be a class rather than a set of instances: once a test file's process ends
+at its watchdog, no wait or child can outlive it. Gate times are recorded with their revision and load, since a time
+taken on a busy machine measures the machine. A defect in the local forwarder's claim lock surfaced on the way, a
+stopped forwarder keeping successors out; it is in TODOS and is fixed by never-silent.
+
+[design](specs/done/2026-12-12-085249-test-strategy-design.md) · [plan](specs/done/2026-12-12-085249-test-strategy-plan.md) · [journal](.journals/2026-12-12-085249-test-strategy.md)
+
 ### forwarder-on-demand — 2026-12-11
 
 **A local board needs nothing installed or supervised: any board command that finds no forwarder running starts

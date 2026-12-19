@@ -1,8 +1,8 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { DEFAULT_LEASES, timingOf } from '../src/timing.mjs';
-import { virtualClock } from './clock.mjs';
+import { virtualClock } from './support/values/clock.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 

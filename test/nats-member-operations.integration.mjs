@@ -1,13 +1,11 @@
-import { describe, test, before, after } from './watchdog.mjs';
+import { describe, test, before, after } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { PORT_OPERATIONS } from '../src/adapter.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { openNatsBoard } from '../src/nats/adapter.mjs';
 import { credentialFrom, mintUser } from '../src/nats/credential.mjs';
 import { keep } from '../src/nats/keeper.mjs';
 import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
@@ -17,9 +15,9 @@ import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { timingOf } from '../src/timing.mjs';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { RECORDER, RECORDER_GRANTS } from './contract/recorder.mjs';
-import { newNatsBoard } from './nats/board-factory.mjs';
+import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/members.mjs';
+import { systemTiming } from './support/values/clock.mjs';
+import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 
 /** The instant the case's wake is stamped with, taken from no clock. */
 const AT_MS = 1_700_000_000_000;
@@ -43,14 +41,11 @@ describe("the NATS board's operations under each member's issued credential", ()
   });
   after(() => board?.close());
 
-  const portOf = async (t, member, leases) => {
-    const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(member.toString());
-    return portWith(t, BOARD_CONFIG, BOARD_KEEPER, leases);
-  };
+  const portOf = (member, leases) => board.port(member, timingOf(leases, systemClock));
 
-  test('every operation of the port is answered for the member it acts as, a take included once the redelivery lease is another than the listener was made under', async (t) => {
+  test('every operation of the port is answered for the member it acts as, a take included once the redelivery lease is another than the listener was made under', async () => {
     const exercised = new Set();
-    const [builders, critics, recorders] = await Promise.all([builder, critic, recorder].map(async (member) => recording(await portOf(t, member), exercised)));
+    const [builders, critics, recorders] = [builder, critic, recorder].map((member) => recording(portOf(member), exercised));
     const first = await builders.post({ from: builder, to: critic, text: 'first' });
     assert.ok(first.thread !== undefined, JSON.stringify(first));
     assert.equal(await builders.mayPost(builder), true);
@@ -61,7 +56,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.equal(taken.message.id.toString(), first.id);
     await taken.ack();
     const second = await builders.post({ from: builder, to: critic, text: 'second' });
-    const afterChange = recording(await portOf(t, critic, { redelivery: CHANGED_REDELIVERY_MS }), exercised);
+    const afterChange = recording(portOf(critic, { redelivery: CHANGED_REDELIVERY_MS }), exercised);
     assert.equal((await afterChange.take(critic)).message.id.toString(), second.id);
     assert.equal((await listenerOf(critic)).config.ack_wait, CHANGED_REDELIVERY_MS * 1_000_000);
 
@@ -93,10 +88,18 @@ describe("the NATS board's operations under each member's issued credential", ()
     const { credential } = await mintUser({ account: board.server.account, signingSeed: board.server.signingSeed, name: builder.toString(), permissions: lacking });
     const keeper = await keep(await credentialFrom(credential, { account: board.server.account }));
     t.after(keeper.close);
-    const builders = await portWith(t, board.config, keeper.socket);
+    const builders = board.port(builder, systemTiming, keeper.socket);
     await assert.rejects(
       builders.post({ from: builder, to: critic, text: 'never written' }),
       (error) => error instanceof BoardRefusal && error.code === 'not-granted' && /board issue/.test(error.message),
+    );
+  });
+
+  test('a post by a member that may address no one is refused as not-granted with the board’s own reason', async () => {
+    const recorders = portOf(recorder);
+    await assert.rejects(
+      recorders.post({ from: recorder, to: critic, text: 'hello?' }),
+      (error) => error instanceof BoardRefusal && error.code === 'not-granted' && error.message === `${recorder} may not post to ${critic}`,
     );
   });
 
@@ -111,12 +114,6 @@ describe("the NATS board's operations under each member's issued credential", ()
     }
   }
 });
-
-async function portWith(t, configFile, keeperSocket, leases) {
-  const opened = openNatsBoard(JSON.parse(await readFile(configFile, 'utf8')), { BOARD_KEEPER: keeperSocket }, timingOf(leases, systemClock));
-  t.after(opened.close);
-  return opened.port;
-}
 
 /** The port, with the name of each operation called through it added to `exercised`. */
 function recording(port, exercised) {

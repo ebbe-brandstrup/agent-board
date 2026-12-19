@@ -2812,10 +2812,11 @@ var DEFAULT_LEASES = Object.freeze({
   /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
   send: 1e4
 });
+var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
 var REFUSAL = { code: "bad-config", what: "the board's leases" };
 function timingOf(settings, clock) {
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }) });
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS });
 }
 function checkedLeases(settings) {
   return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL);
@@ -2918,9 +2919,6 @@ function localFolder(folder, { isAbsolute, defaultFolder }) {
   }
   return folder;
 }
-
-// src/open-board.mjs
-import path14 from "node:path";
 
 // src/local/adapter.mjs
 import { stat as stat4 } from "node:fs/promises";
@@ -3478,6 +3476,11 @@ async function makeOneFolder(folder, mode) {
   await chmod(folder, mode);
 }
 
+// src/addressing.mjs
+function refuseUnlessMayAddress(from, to, mayAddress) {
+  if (!mayAddress) throw new BoardRefusal("not-granted", `${from} may not post to ${to}`);
+}
+
 // src/forwarder/requests.mjs
 var REQUESTS = {
   post: { to: "text", text: "string", replyTo: "text?" },
@@ -3541,16 +3544,32 @@ function parseRequestFileName(name) {
 
 // src/forwarder/decisions.mjs
 var KINDS2 = {
-  post: { name: "post", bodied: true, asks: ASKS.post, settledBy: { member: "from", holds: (view) => view.facts.delivered !== void 0 }, decide: decidePost, awaited: true },
-  read: { name: "read", bodied: false, asks: ASKS.read, settledBy: { member: "to", holds: (view) => view.facts.read !== void 0 }, decide: decideRead, awaited: true },
-  acknowledge: { name: "acknowledge", bodied: false, asks: ASKS.acknowledge, settledBy: { member: "to", holds: (view) => view.acknowledged === true }, decide: decideAcknowledgement, awaited: false }
+  post: { name: "post", bodied: true, asks: ASKS.post, settledBy: { member: "from", holds: (view) => view.facts.delivered !== void 0 }, check: checkPost, decide: decidePost, awaited: true },
+  read: { name: "read", bodied: false, asks: ASKS.read, settledBy: { member: "to", holds: (view) => view.facts.read !== void 0 }, check: checkMark, decide: decideRead, awaited: true },
+  acknowledge: { name: "acknowledge", bodied: false, asks: ASKS.acknowledge, settledBy: { member: "to", holds: (view) => view.acknowledged === true }, check: checkMark, decide: decideAcknowledgement, awaited: false }
 };
 function isSettled(view, owner, asked) {
   const rule = kindAsking(asked.fact)?.settledBy;
   return rule !== void 0 && view.post?.[rule.member].equals(owner) === true && rule.holds(view);
 }
 function decideRequest({ record, grants, entry, origin, now }) {
-  if (isDecided(record, entry)) return samePostHeld(record, entry) ? { outcome: "settled" } : { outcome: "refused", owner: entry.owner, name: entry.name, refusal: idReused(parseRequestFileName(entry.name).message) };
+  if (isDecided(record, entry)) return samePostHeld(record, entry) ? { outcome: "settled" } : refusedDecision(entry, idReused(parseRequestFileName(entry.name).message));
+  const judgement = judgementOf({ record, grants, entry, origin });
+  if (waitsForLaterPass(judgement)) return { outcome: "deferred" };
+  if (judgement.refusal !== void 0) return refusedDecision(entry, judgement.refusal);
+  try {
+    return judgement.kind.decide({ ...judgement.judged, now });
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return refusedDecision(entry, error);
+  }
+}
+function isDeferred({ record, grants, entry, origin }) {
+  return !isDecided(record, entry) && waitsForLaterPass(judgementOf({ record, grants, entry, origin }));
+}
+var waitsForLaterPass = ({ kind, refusal }) => refusal !== void 0 && kind?.awaited === false;
+var refusedDecision = ({ owner, name }, refusal) => ({ outcome: "refused", owner, name, refusal });
+function judgementOf({ record, grants, entry, origin }) {
   let kind;
   try {
     const asked = parseRequestFileName(entry.name);
@@ -3558,11 +3577,12 @@ function decideRequest({ record, grants, entry, origin, now }) {
     const request = requestIn(entry, kind);
     refuseUnlessDefined(grants, entry.owner);
     if (origin.refusal !== void 0) throw origin.refusal;
-    return kind.decide({ record, grants, owner: entry.owner, verifiedBy: origin.verifiedBy, id: asked.message, request, now });
+    const judged = { record, grants, owner: entry.owner, verifiedBy: origin.verifiedBy, id: asked.message, request };
+    kind.check(judged);
+    return { kind, judged };
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
-    if (kind?.awaited === false) return { outcome: "deferred" };
-    return { outcome: "refused", owner: entry.owner, name: entry.name, refusal: error };
+    return { kind, refusal: error };
   }
 }
 function samePostHeld(record, { owner, name, text: text2 }) {
@@ -3595,12 +3615,18 @@ function messageShownTo(grants, reader, post3, id) {
 function isShownTo(grants, reader, post3) {
   return post3 !== void 0 && mayShow(grants, reader, post3);
 }
+function factsShownTo(grants, reader, record, id) {
+  return isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {};
+}
 function noMessage(id) {
   return new BoardRefusal("unknown-message", `the board holds no message ${id}`);
 }
 function refuseUnlessRecipient(post3, reader, id) {
   if (post3 === void 0) throw noMessage(id);
   if (!post3.to.equals(reader)) throw new BoardRefusal("not-granted", `${id} is not a message the board delivered to ${reader}`);
+}
+function refuseMarkUnlessRecipient(grants, reader, post3, id) {
+  refuseUnlessRecipient(messageShownTo(grants, reader, post3, id), reader, id);
 }
 function isDecided(record, { owner, name }) {
   if (record.refusal(owner, name) !== void 0) return true;
@@ -3626,10 +3652,12 @@ function requestIn(entry, kind) {
 function kindAsking(asks) {
   return Object.values(KINDS2).find((kind) => kind.asks === asks);
 }
-function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
-  if (!mayPost(grants, owner, request.to)) throw new BoardRefusal("not-granted", `${owner} may not post to ${request.to}`);
+function checkPost({ record, grants, owner, id, request }) {
+  refuseUnlessMayAddress(owner, request.to, mayPost(grants, owner, request.to));
   const recorded = record.post(id);
   if (recorded !== void 0 && !samePost(recorded, { from: owner, request })) throw idReused(id);
+}
+function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
   const threadOf = (parent) => parentShownTo(grants, owner, record.post(parent))?.thread;
   const post3 = newPost({ id, from: owner, to: request.to, text: request.text, verifiedBy, replyTo: request.replyTo, at: now, threadOf });
   return { outcome: "recorded", records: [post3, newFact({ fact: "delivered", about: id, by: owner, at: now }), ...answeredBy(record, post3)] };
@@ -3649,12 +3677,13 @@ function answeredBy(record, post3) {
   if (record.facts(post3.replyTo).answered !== void 0) return [];
   return [newFact({ fact: "answered", about: post3.replyTo, by: post3.from, at: post3.at })];
 }
-function decideRead({ record, grants, owner, id, now }) {
-  refuseUnlessRecipient(messageShownTo(grants, owner, record.addressed(id), id), owner, id);
+function checkMark({ record, grants, owner, id }) {
+  refuseMarkUnlessRecipient(grants, owner, record.addressed(id), id);
+}
+function decideRead({ owner, id, now }) {
   return { outcome: "recorded", records: [newFact({ fact: "read", about: id, by: owner, at: now })] };
 }
-function decideAcknowledgement({ record, grants, owner, id }) {
-  refuseUnlessRecipient(messageShownTo(grants, owner, record.addressed(id), id), owner, id);
+function decideAcknowledgement({ id }) {
   return { outcome: "acknowledged", id };
 }
 function requestOrUndefined(name) {
@@ -3668,16 +3697,20 @@ function requestOrUndefined(name) {
 
 // src/local/forwarder.mjs
 function decideRequest2({ record, grants, userIds, entry, now }) {
-  return decideRequest({ record, grants, entry, origin: outboxOrigin({ grants, userIds, member: entry.owner, uid: entry.uid }), now });
+  return decideRequest({ record, grants, entry, origin: originOf({ grants, userIds, entry }), now });
 }
+function isDeferred2({ record, grants, userIds, entry }) {
+  return isDeferred({ record, grants, entry, origin: originOf({ grants, userIds, entry }) });
+}
+var originOf = ({ grants, userIds, entry }) => outboxOrigin({ grants, userIds, member: entry.owner, uid: entry.uid });
 function namesToDecide({ grants, userIds, owner, uid, names }) {
   if (membersFolderRefusal({ grants, userIds, member: owner, uid, what: "the outbox" }) === void 0) return names;
   return names.filter((name) => kindAsking(requestOrUndefined(name)?.fact)?.awaited !== false);
 }
-function whatToTake({ record, grants, userIds, entry, now }) {
+function whatToTake({ record, grants, userIds, entry }) {
   const kind = kindAsking(requestOrUndefined(entry.name)?.fact);
   if (kind?.bodied) return "text";
-  if (kind !== void 0 && decideRequest2({ record, grants, userIds, entry, now }).outcome === "deferred") return "nothing";
+  if (isDeferred2({ record, grants, userIds, entry })) return "nothing";
   return "file";
 }
 
@@ -3685,6 +3718,10 @@ function whatToTake({ record, grants, userIds, entry, now }) {
 import { rename as rename2, stat as stat3 } from "node:fs/promises";
 import { userInfo as userInfo3 } from "node:os";
 import path9 from "node:path";
+
+// src/local/forwarder-record.mjs
+import { stat as stat2 } from "node:fs/promises";
+import path7 from "node:path";
 
 // src/lease.mjs
 function leaseUntil(now, length) {
@@ -3722,10 +3759,11 @@ function isLive2(record, now) {
 function hasLiveForwarder(records2, now) {
   return records2.some((record) => isLive2(record, now));
 }
-
-// src/local/forwarder-record.mjs
-import { stat as stat2 } from "node:fs/promises";
-import path7 from "node:path";
+function claimAmong(records2, holder, now) {
+  const others = records2.filter((record) => record.holder !== holder);
+  if (hasLiveForwarder(others, now)) return { refused: true };
+  return { refused: false, lapsed: others.map((record) => record.holder) };
+}
 
 // src/local/claim-lock.mjs
 import path6 from "node:path";
@@ -3796,9 +3834,9 @@ async function renewForwarderRecord(folder, lease, { clock, signal }) {
   });
 }
 async function removeLapsedWhereNoOtherIsLive(folder, lease, clock) {
-  const others = (await readForwarderRecords(folder)).filter(({ holder }) => holder !== lease.holder);
-  if (hasLiveForwarder(others, clock.now())) throw runningRefusal(folder);
-  for (const { holder } of others) await removeIfPresent(fileOf(folder, holder));
+  const claim = claimAmong(await readForwarderRecords(folder), lease.holder, clock.now());
+  if (claim.refused) throw runningRefusal(folder);
+  for (const holder of claim.lapsed) await removeIfPresent(fileOf(folder, holder));
 }
 async function isThere(file) {
   try {
@@ -3858,57 +3896,74 @@ async function launchDetached({ entry, args, env, cwd, output }) {
   }
 }
 
-// src/local/forwarder-starter.mjs
+// src/local/forwarder-starting.mjs
 var STARTED_WATCH_MS = 200;
 var LOOK_MS = 20;
+function whetherToStart({ live, failedAt, now, lease }) {
+  if (live.length > 0) return "live";
+  if (failedAt !== void 0 && now - failedAt < leaseSlice(lease)) return "waiting";
+  return "start";
+}
+function mayStartOn({ owner, user }) {
+  return owner === void 0 || owner === user;
+}
+function forwarderArgs({ idle }) {
+  return ["forward", "--watch", String(STARTED_WATCH_MS), "--idle", String(idle)];
+}
+function nextLook({ live, ended, startedAt, now, lease }) {
+  const givenUpAt = startedAt + lease;
+  if (live.length > 0 || ended || now >= givenUpAt) return void 0;
+  return Math.min(LOOK_MS, givenUpAt - now);
+}
+function outcomeOfStart({ live, pid }) {
+  const lostToAnother = live.length > 0 && !live.some((record) => record.pid === String(pid));
+  return { end: live.length === 0, output: lostToAnother ? "remove" : "keep" };
+}
+
+// src/local/forwarder-starter.mjs
 var FORWARDER_LOG = "forwarder.log";
-function forwarderStarter(root, { timing, running, env }) {
+function forwarderStarter(root, { timing, running, env, user = userInfo3().uid }) {
   const folder = boardFolder(root);
   const { clock, leases } = timing;
-  const retryAfter = leaseSlice(leases.forwarder);
   let failedAt;
   const liveRecords = async () => (await readForwarderRecords(folder.forwarders)).filter((record) => isLive2(record, clock.now()));
-  const isCoolingDown = () => failedAt !== void 0 && clock.now() - failedAt < retryAfter;
   async function start() {
     const output = path9.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
     const child = await launchedWhereAllowed(output);
     if (child === void 0) return false;
-    const live = await leaseOnceTakenOrGivenUp(child);
-    if (live.length === 0) child.end();
-    await keepOutputOfWinner(output, child, live);
-    return live.length > 0;
+    const live = await liveOnceLookedEnough(child);
+    const outcome2 = outcomeOfStart({ live, pid: child.pid });
+    if (outcome2.end) child.end();
+    if (outcome2.output === "remove") await removeIfPresent(output);
+    else await rename2(output, path9.join(root, FORWARDER_LOG));
+    return !outcome2.end;
   }
-  async function leaseOnceTakenOrGivenUp(child) {
-    const givenUpAt = clock.now() + leases.forwarder;
+  async function liveOnceLookedEnough(child) {
+    const startedAt = clock.now();
     let ended = false;
     child.ended.then(() => {
       ended = true;
     });
     let live = await liveRecords();
-    while (live.length === 0 && !ended && clock.now() < givenUpAt) {
-      await Promise.race([child.ended, clock.sleep(Math.min(LOOK_MS, givenUpAt - clock.now()))]);
+    const waitBeforeNextLook = () => nextLook({ live, ended, startedAt, now: clock.now(), lease: leases.forwarder });
+    for (let wait2 = waitBeforeNextLook(); wait2 !== void 0; wait2 = waitBeforeNextLook()) {
+      await Promise.race([child.ended, clock.sleep(wait2)]);
       live = await liveRecords();
     }
     return live;
   }
-  async function keepOutputOfWinner(output, child, live) {
-    const lostToAnother = live.length > 0 && !live.some(({ pid }) => pid === String(child.pid));
-    if (lostToAnother) await removeIfPresent(output);
-    else await rename2(output, path9.join(root, FORWARDER_LOG));
-  }
   async function launchedWhereAllowed(output) {
-    const args = ["forward", "--watch", String(STARTED_WATCH_MS), "--idle", String(leases.idle)];
     try {
-      if (!await mayStartOn(root)) return void 0;
-      return await launchDetached({ entry: await boardEntryBeside(running), args, env, cwd: root, output });
+      if (!await mayStartOnBoard(root, user)) return void 0;
+      return await launchDetached({ entry: await boardEntryBeside(running), args: forwarderArgs(leases), env, cwd: root, output });
     } catch (error) {
       if (isSystemError(error)) return void 0;
       throw error;
     }
   }
   async function attempt() {
-    if ((await liveRecords()).length > 0) return true;
-    if (isCoolingDown()) return false;
+    const decision = whetherToStart({ live: await liveRecords(), failedAt, now: clock.now(), lease: leases.forwarder });
+    if (decision !== "start") return decision === "live";
     const started = await start();
     if (!started) failedAt = clock.now();
     return started;
@@ -3918,16 +3973,16 @@ function forwarderStarter(root, { timing, running, env }) {
     asking = void 0;
   }) };
 }
-async function mayStartOn(root) {
-  if (!await isOwnedByRunningUser(root)) return false;
+async function mayStartOnBoard(root, user) {
+  if (!mayStartOn({ owner: await ownerOf2(root), user })) return false;
   await makeBoard(root);
   return true;
 }
-async function isOwnedByRunningUser(root) {
+async function ownerOf2(root) {
   try {
-    return (await stat3(root)).uid === userInfo3().uid;
+    return (await stat3(root)).uid;
   } catch (error) {
-    if (error?.code === "ENOENT") return true;
+    if (error?.code === "ENOENT") return void 0;
     throw error;
   }
 }
@@ -4204,9 +4259,11 @@ function unconfirmed(id, failure) {
 // src/local/outbox.mjs
 var MAX_SERVED_OUTBOX_ENTRIES = 2 * MAX_OUTBOX_ENTRIES;
 async function readOutbox(outbox, { openFolder = opendir } = {}) {
-  const { count, requests } = await countedEntries(outbox, MAX_SERVED_OUTBOX_ENTRIES + 1, openFolder);
-  if (count > MAX_SERVED_OUTBOX_ENTRIES) return { names: [], overfull: true };
-  return { names: requests.sort(), overfull: false };
+  return outboxOf(await entriesOf(outbox, MAX_SERVED_OUTBOX_ENTRIES + 1, openFolder));
+}
+function outboxOf(entries) {
+  if (entries.length > MAX_SERVED_OUTBOX_ENTRIES) return { names: [], overfull: true };
+  return { names: entries.filter(isRequest).map(({ name }) => name).sort(), overfull: false };
 }
 async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = opendir }) {
   const { outbox, member } = own;
@@ -4219,8 +4276,8 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
       return temporary;
     },
     async (temporary) => {
-      const { count } = await countedEntries(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
-      if (count > MAX_OUTBOX_ENTRIES) {
+      const counted = await entriesOf(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
+      if (counted.length > MAX_OUTBOX_ENTRIES) {
         await rm2(temporary, { force: true });
         throw wroteNothing(new BoardRefusal(
           "outbox-full",
@@ -4241,27 +4298,28 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
   );
   return existing;
 }
-async function countedEntries(outbox, most, openFolder) {
+function tidiedAway({ record, owner, names }) {
+  return names.filter((name) => isDecided(record, { owner, name }));
+}
+async function entriesOf(outbox, most, openFolder) {
   let folder;
   try {
     folder = await openFolder(outbox);
   } catch (error) {
-    if (error?.code === "ENOENT") return { count: 0, requests: [] };
+    if (error?.code === "ENOENT") return [];
     throw error;
   }
-  const requests = [];
-  let count = 0;
+  const entries = [];
   try {
-    while (count < most) {
+    while (entries.length < most) {
       const entry = await folder.read();
       if (entry === null) break;
-      count += 1;
-      if (isRequest(entry)) requests.push(entry.name);
+      entries.push(entry);
     }
   } finally {
     await folder.close();
   }
-  return { count, requests };
+  return entries;
 }
 function isRequest(entry) {
   return entry.isFile() && entry.name.endsWith(".json") && !entry.name.startsWith(".");
@@ -4558,13 +4616,21 @@ function notAPosition(text2) {
   return new BoardRefusal("bad-position", `${JSON.stringify(text2)} is not a position this board's records gave`);
 }
 
+// src/listing.mjs
+function refuseUnlessMayListPosts(reader, from, mayRead2) {
+  if (!mayRead2) throw new BoardRefusal("not-granted", `${reader} may not read the posts of ${from}`);
+}
+function refuseRecordsToAPoster(reader, mayPost3) {
+  if (mayPost3) throw new BoardRefusal("not-granted", `${reader} may post, and the board gives its records only to a member that posts nothing`);
+}
+
 // src/local/history.mjs
 var RECORDS_PER_SOURCE = 500;
 async function readRecords(folder, reader, after, timingAndStarter) {
   const position = Position.parse(after);
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, reader);
-  refuseWhereGrantedToPost(grants, reader);
+  refuseRecordsToAPoster(reader, mayPostAny(grants, reader));
   const sources = sourcesOf(grants, reader);
   const read = await answerFromRecord(folder, (record) => sources.map((source) => [source.key, record.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]), timingAndStarter);
   const moved = new Map(read.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
@@ -4572,9 +4638,6 @@ async function readRecords(folder, reader, after, timingAndStarter) {
     records: read.flatMap(([, rows]) => rows.map(({ record }) => record)),
     position: position.movedTo(moved).toString()
   };
-}
-function refuseWhereGrantedToPost(grants, reader) {
-  if (mayPostAny(grants, reader)) throw new BoardRefusal("not-granted", `${reader} may post, and the board gives its records only to a member that posts nothing`);
 }
 async function grantedToPost(folder, member) {
   return mayPostAny(await readGrants(folder.grants), member);
@@ -4642,7 +4705,7 @@ async function markRead(folder, id, reader, { timing, starter }) {
   const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
   const grants = await readGrants(folder.grants);
   const addressed = await pollRecord(folder, (record) => ({ post: record.addressed(id) }));
-  if (addressed !== void 0) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
+  if (addressed !== void 0) refuseMarkUnlessRecipient(grants, reader, addressed.post, id);
   refuseUnlessDefined(grants, reader);
   const held = () => pollRecord(folder, (record) => settledView(record, reader, asked));
   return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
@@ -4679,7 +4742,7 @@ async function tidyOutbox(folder, own, { clock, leases }) {
   await clearStaleInOwnFolders(own, clock.now(), leases.staleWrite);
   const { names } = await readOutbox(own.outbox);
   if (names.length === 0) return;
-  const decided2 = await pollRecord(folder, (record) => names.filter((name) => isDecided(record, { owner: own.member, name })));
+  const decided2 = await pollRecord(folder, (record) => tidiedAway({ record, owner: own.member, names }));
   for (const name of decided2 ?? []) await removeInOwnFolder(own, path11.join(own.outbox, name));
 }
 async function take(folder, member, timeout2, timingAndStarter) {
@@ -4750,7 +4813,7 @@ async function changeWakeRecord(folder, member, change, timing) {
 }
 async function facts2(folder, reader, id, timingAndStarter) {
   const grants = await readGrants(folder.grants);
-  return answerFromRecord(folder, (record) => isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {}, timingAndStarter);
+  return answerFromRecord(folder, (record) => factsShownTo(grants, reader, record, id), timingAndStarter);
 }
 async function show(folder, reader, id, timingAndStarter) {
   const post3 = await answerFromRecord(folder, (record) => record.post(id), timingAndStarter);
@@ -4797,7 +4860,7 @@ async function stateFolderRefusal(folder, member) {
 }
 async function posts(folder, reader, from, timingAndStarter) {
   await tidyOutbox(folder, await ownFoldersOf(folder, reader), timingAndStarter.timing);
-  if (!mayRead(await readGrants(folder.grants), reader, from)) throw new BoardRefusal("not-granted", `${reader} may not read the posts of ${from}`);
+  refuseUnlessMayListPosts(reader, from, mayRead(await readGrants(folder.grants), reader, from));
   return answerFromRecord(folder, (record) => record.postsFrom(from), timingAndStarter);
 }
 
@@ -4894,6 +4957,58 @@ function didSomething({ pass: pass2 }) {
   return Object.values(pass2).some((count) => count > 0);
 }
 
+// src/local/pass-plan.mjs
+var PASS_ASKS = Object.freeze({ owner: "owner", list: "list", take: "take", progressed: "progressed", decide: "decide" });
+function* forwardingPass({ grants, userIds, record, now }) {
+  const entries = yield* requestsTaken({ grants, userIds, record });
+  if (entries.length === 0) return { taken: 0, decisions: [] };
+  const decisions = yield { ask: PASS_ASKS.decide, choices: entries.map((entry) => (held) => decideRequest2({ record: held, grants, userIds, entry, now })) };
+  return { taken: entries.length, decisions };
+}
+function* requestsTaken({ grants, userIds, record }) {
+  const taken3 = [];
+  for (const owner of requesters(grants)) {
+    taken3.push(...yield* requestsOfMember({ grants, userIds, record, owner }));
+    yield { ask: PASS_ASKS.progressed };
+  }
+  return taken3;
+}
+function* requestsOfMember({ grants, userIds, record, owner }) {
+  const uid = yield { ask: PASS_ASKS.owner, owner };
+  if (uid === void 0) return [];
+  const { names } = yield { ask: PASS_ASKS.list, owner };
+  const taken3 = [];
+  for (const name of namesToDecide({ grants, userIds, owner, uid, names })) {
+    if (isDecided(record, { owner, name })) continue;
+    const take3 = whatToTake({ record, grants, userIds, entry: { owner, uid, name } });
+    if (take3 === "nothing") continue;
+    const content = yield { ask: PASS_ASKS.take, entry: { owner, uid, name }, body: take3 === "text" };
+    if (content !== void 0) taken3.push({ owner, uid, name, ...content });
+  }
+  return taken3;
+}
+
+// src/walk.mjs
+async function answeredWalk(walk, answers, what) {
+  let step = walk.next();
+  while (!step.done) {
+    const { ask } = step.value;
+    if (!Object.hasOwn(answers, ask)) {
+      walk.return();
+      throw new Error(`${what} asked for ${ask}, which nothing answers`);
+    }
+    let answer2;
+    try {
+      answer2 = await answers[ask](step.value);
+    } catch (error) {
+      step = walk.throw(error);
+      continue;
+    }
+    step = walk.next(answer2);
+  }
+  return step.value;
+}
+
 // src/local/forwarding.mjs
 var otherWorkFirst = () => new Promise((resolve2) => setImmediate(resolve2));
 async function runForwarder(root, { watch, idle, emit: emit2, timing, signal, openRecord = openRecordForWriting }) {
@@ -4949,9 +5064,10 @@ async function forwardOnce(folder, run, progressed) {
 async function lookForRequests(folder, run) {
   try {
     run.record.available();
-    const judged = { ...await grantsAndUsers(folder, run.userIds), now: timeText(run.clock.now()) };
-    return (await requestsInEachOutbox(folder, run, judged, async () => {
-    })).length > 0;
+    const judged = await grantsAndUsers(folder, run.userIds);
+    const taken3 = await answeredWalk(requestsTaken({ ...judged, record: run.record }), answersOf(folder, run, async () => {
+    }), "a forwarder's last look");
+    return taken3.length > 0;
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
     return true;
@@ -4960,36 +5076,21 @@ async function lookForRequests(folder, run) {
 async function decideRequests(folder, run, judged, pass2, progressed) {
   const now = timeText(run.clock.now());
   run.record.available();
-  const entries = await requestsInEachOutbox(folder, run, { ...judged, now }, progressed);
-  if (entries.length === 0) return 0;
-  const decisions = await run.record.decideAll(entries.map((entry) => (held) => decideRequest2({ record: held, grants: judged.grants, userIds: judged.userIds, entry, now })));
+  const { taken: taken3, decisions } = await answeredWalk(forwardingPass({ ...judged, record: run.record, now }), answersOf(folder, run, progressed), "a forwarder's pass");
   for (const { outcome: outcome2 } of decisions) if (Object.hasOwn(pass2, outcome2)) pass2[outcome2] += 1;
-  return entries.length;
-}
-async function requestsInEachOutbox(folder, run, judged, progressed) {
-  const entries = [];
-  for (const owner of requesters(judged.grants)) {
-    await otherWorkFirst();
-    entries.push(...await takenRequests(folder, run, { ...judged, owner }));
-    await progressed();
-  }
-  return entries;
-}
-async function takenRequests(folder, { record }, { grants, userIds, owner, now }) {
-  const outbox = folder.outbox(owner);
-  const uid = await outboxOwner(outbox);
-  if (uid === void 0) return [];
-  const { names: listed, overfull } = await unlessUnreadable(() => readOutbox(outbox), { names: [], overfull: false });
-  if (overfull) return [];
-  const taken3 = [];
-  for (const name of namesToDecide({ grants, userIds, owner, uid, names: listed })) {
-    if (isDecided(record, { owner, name })) continue;
-    const take3 = whatToTake({ record, grants, userIds, entry: { owner, uid, name }, now });
-    if (take3 === "nothing") continue;
-    const content = await takeMembersFile(path12.join(outbox, name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body: take3 === "text" });
-    if (content !== void 0) taken3.push({ owner, uid, name, ...content });
-  }
   return taken3;
+}
+function answersOf(folder, run, progressed) {
+  return {
+    [PASS_ASKS.owner]: async ({ owner }) => {
+      await otherWorkFirst();
+      return outboxOwner(folder.outbox(owner));
+    },
+    [PASS_ASKS.list]: ({ owner }) => unlessUnreadable(() => readOutbox(folder.outbox(owner)), { names: [], overfull: false }),
+    [PASS_ASKS.take]: ({ entry: { owner, uid, name }, body }) => takeMembersFile(path12.join(folder.outbox(owner), name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body }),
+    [PASS_ASKS.progressed]: () => progressed(),
+    [PASS_ASKS.decide]: ({ choices }) => run.record.decideAll(choices)
+  };
 }
 async function outboxOwner(outbox) {
   return unlessUnreadable(async () => {
@@ -10980,7 +11081,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path17 = url.pathname;
+  const path16 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -11000,7 +11101,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path17}${search}`;
+  return `${protocol}//${host}:${port}${path16}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -16009,7 +16110,6 @@ function notA(what, text2) {
 }
 
 // src/nats/board-client.mjs
-var REQUEST_MS = 5e3;
 var PINGS_OUTSTANDING = 2;
 var PINGS_PER_LEASE = 3;
 var LAPSE_MS = 5e3;
@@ -16063,19 +16163,19 @@ function reconnecting(connect2, where) {
     }
   };
 }
-async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, { clock, leases }, transport) {
-  const nc = await reaching(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(leases.connection), reconnect: false, ...tlsFor(server, ca) }));
-  return clientOver(nc, { server, inboxPrefix, views }, clock);
+async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, timing, transport) {
+  const nc = await reaching(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(timing.leases.connection), reconnect: false, ...tlsFor(server, ca) }));
+  return clientOver(nc, { server, inboxPrefix, views }, timing);
 }
-async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid2.next()}`] }, clock) {
+async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid2.next()}`] }, { clock, requestWait }) {
   const closed = nc.closed().then((error) => {
     throw new BoardRefusal("no-board", `the connection to the NATS board at ${server} closed${error ? `: ${error.message}` : ""}`);
   });
   closed.catch(() => {
   });
   const asking = reasking(nc);
-  const js = jetstream(asking, { timeout: REQUEST_MS });
-  const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: REQUEST_MS });
+  const js = jetstream(asking, { timeout: requestWait });
+  const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: requestWait });
   const kvm = new Kvm(js);
   const buckets = {};
   const bucket = async (name) => buckets[name] ??= await kvm.open(name, { allow_direct: bucketOptions()[name].allow_direct });
@@ -16096,8 +16196,8 @@ async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid
       }
     },
     lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(jsm, stream, filter)),
-    batch: (messages) => atomicBatch(nc, messages, (subject) => jsm.direct.getMessage(STREAM, { last_by_subj: subject })),
-    pullOne: (stream, consumer, wait2) => pullOne(asking, stream, consumer, wait2),
+    batch: (messages) => atomicBatch(nc, messages, (subject) => jsm.direct.getMessage(STREAM, { last_by_subj: subject }), requestWait),
+    pullOne: (stream, consumer, wait2) => pullOne(asking, stream, consumer, wait2, requestWait),
     bucket,
     removeKey: async (name, key) => (await bucket(name)).purge(key, { ttl: MARKER_TTL }),
     isClosed: () => nc.isClosed(),
@@ -16145,11 +16245,11 @@ function tlsFor(server, ca) {
 function transportFor(server) {
   return /^wss?:\/\//.test(server) ? wsconnect : connect;
 }
-async function atomicBatch(nc, messages, readLast) {
+async function atomicBatch(nc, messages, readLast, requestWait) {
   const last = messages.at(-1);
   for (; ; ) {
     try {
-      return await batched(nc, messages);
+      return await batched(nc, messages, requestWait);
     } catch (error) {
       if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
     }
@@ -16157,7 +16257,7 @@ async function atomicBatch(nc, messages, readLast) {
     if (held !== null && held.string() === last.payload) return;
   }
 }
-async function batched(nc, messages) {
+async function batched(nc, messages, requestWait) {
   const id = nuid2.next();
   const headed2 = (index) => {
     const h = headers();
@@ -16168,12 +16268,12 @@ async function batched(nc, messages) {
   };
   messages.slice(0, -1).forEach(({ subject, payload }, index) => nc.publish(subject, payload, { headers: headed2(index) }));
   const last = messages.at(-1);
-  const answer2 = (await nc.request(last.subject, last.payload, { headers: headed2(messages.length - 1), timeout: REQUEST_MS })).json();
+  const answer2 = (await nc.request(last.subject, last.payload, { headers: headed2(messages.length - 1), timeout: requestWait })).json();
   if (answer2.error !== void 0) throw Object.assign(new Error(answer2.error.description), { code: answer2.error.err_code });
 }
-async function pullOne(nc, stream, consumer, wait2) {
+async function pullOne(nc, stream, consumer, wait2, requestWait) {
   const expires = Math.max(Math.ceil(wait2), 1);
-  const answer2 = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + REQUEST_MS, noMux: true });
+  const answer2 = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + requestWait, noMux: true });
   return answer2.headers?.code > 0 ? void 0 : answer2;
 }
 function isLive3(message) {
@@ -16604,7 +16704,7 @@ async function requestsOf2(client, owner) {
 var RECORDS_PER_SOURCE2 = 500;
 async function readRecords2(client, after) {
   const position = Position.parse(after);
-  if (grantedToPost2(client)) throw new BoardRefusal("not-granted", `${client.member} may post, and the board gives its records only to a member that posts nothing`);
+  refuseRecordsToAPoster(client.member, grantedToPost2(client));
   const sources = [...postFilters(client.permissions), ...factFilters(client.permissions)];
   const read = [];
   for (const filter of sources) read.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE2 })]);
@@ -16616,6 +16716,34 @@ async function readRecords2(client, after) {
 }
 function grantedToPost2(client) {
   return readableFilters(client.permissions, client.member).length > 0;
+}
+
+// src/nats/unread-walk.mjs
+var ASKS2 = Object.freeze({ timeLeft: "time-left", read: "read", settle: "settle", post: "post" });
+function* lookWalk(entries, passing) {
+  let worked = false;
+  for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
+    const address = addressOrUndefined(key);
+    if (address !== void 0 && passing.has(address.id.toString())) continue;
+    if (worked && !(yield { ask: ASKS2.timeLeft })) return void 0;
+    worked = true;
+    if (address === void 0 || (yield { ask: ASKS2.read, address })) {
+      yield { ask: ASKS2.settle, key };
+      continue;
+    }
+    const found = yield { ask: ASKS2.post, address };
+    if (found !== void 0) return found;
+  }
+  return void 0;
+}
+var LOOK_WALK = "a look's walk";
+function addressOrUndefined(key) {
+  try {
+    return SUBJECTS.parseAddress(key);
+  } catch (error) {
+    if (error instanceof BoardRefusal) return void 0;
+    throw error;
+  }
 }
 
 // src/nats/unread.mjs
@@ -16659,26 +16787,19 @@ function unreadOf(client, member, wakes, clock) {
       waiting.abort();
     }
   }
-  async function firstNotIn(passing, entries, deadline2) {
-    let worked = false;
-    for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
-      const address = addressOrUndefined(key);
-      if (address !== void 0 && passing.has(address.id.toString())) continue;
-      if (worked && clock.now() >= deadline2) return void 0;
-      worked = true;
-      const found = await unreadMessageOrRemove(key, address, entries);
-      if (found !== void 0) return found;
-    }
-    return void 0;
-  }
-  async function unreadMessageOrRemove(key, address, entries) {
-    if (address === void 0 || await client.get(STREAM, SUBJECTS.fact("read", address)) !== null) {
-      await client.removeKey(BUCKETS.unread, key);
-      entries.delete(key);
-      return void 0;
-    }
-    const stored2 = await client.get(STREAM, SUBJECTS.post(address));
-    return stored2 === null ? void 0 : handedMessage(parseRecord(stored2.string()));
+  function firstNotIn(passing, entries, deadline2) {
+    return answeredWalk(lookWalk(entries, passing), {
+      [ASKS2.timeLeft]: () => clock.now() < deadline2,
+      [ASKS2.read]: async ({ address }) => await client.get(STREAM, SUBJECTS.fact("read", address)) !== null,
+      [ASKS2.settle]: async ({ key }) => {
+        await client.removeKey(BUCKETS.unread, key);
+        entries.delete(key);
+      },
+      [ASKS2.post]: async ({ address }) => {
+        const stored2 = await client.get(STREAM, SUBJECTS.post(address));
+        return stored2 === null ? void 0 : handedMessage(parseRecord(stored2.string()));
+      }
+    }, LOOK_WALK);
   }
   async function count(session) {
     const known = await handedToRun(session);
@@ -16703,14 +16824,6 @@ function unreadOf(client, member, wakes, clock) {
     const prefix = `$KV.${BUCKETS.unread}.`;
     const listed = await client.list(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true });
     return listed.filter(isLive3).map(({ subject }) => addressOrUndefined(subject.slice(prefix.length))).filter((address) => address !== void 0);
-  }
-  function addressOrUndefined(key) {
-    try {
-      return SUBJECTS.parseAddress(key);
-    } catch (error) {
-      if (error instanceof BoardRefusal) return void 0;
-      throw error;
-    }
   }
   return { next, count, readAmong };
 }
@@ -16814,8 +16927,9 @@ async function post2(client, connection, { from, to, text: text2, replyTo, id },
 }
 function refuseUnlessAddressable(client, address) {
   const from = requireMemberId(address.from);
-  const filter = SUBJECTS.postsFrom(from, requireMemberId(address.to).segments.length);
-  if (!readableFilters(client.permissions, from).includes(filter)) throw new BoardRefusal("not-granted", `${address.from} may not post to ${address.to}`);
+  const to = requireMemberId(address.to);
+  const filter = SUBJECTS.postsFrom(from, to.segments.length);
+  refuseUnlessMayAddress(from, to, readableFilters(client.permissions, from).includes(filter));
 }
 function requestsOf3(connection, clock, { held, posted }) {
   const step = (work) => async (...args) => {
@@ -16918,7 +17032,7 @@ async function show2(client, reader, id) {
 async function posts2(client, reader, from) {
   requireCaller(client, reader);
   const filters = readableFilters(client.permissions, requireMemberId(from));
-  if (filters.length === 0) throw new BoardRefusal("not-granted", `${reader} may not read the posts of ${from}`);
+  refuseUnlessMayListPosts(reader, from, filters.length > 0);
   const stored2 = (await Promise.all(filters.map((filter) => client.list(STREAM, filter)))).flat().sort((a, b) => a.seq - b.seq);
   return stored2.map((one) => parseRecord(one.string()));
 }
@@ -17115,6 +17229,18 @@ function issuedCredential(input) {
   return shaped(plain, ISSUED, { code: "bad-credential", what: "an issued credential" }).credential;
 }
 
+// src/recorder/view-file.mjs
+import path14 from "node:path";
+var VIEW_BESIDE_FOLDER = "board.sqlite";
+function defaultViewOf(folder) {
+  return path14.join(path14.dirname(folder), VIEW_BESIDE_FOLDER);
+}
+function viewFileOf({ named, board, cwd }) {
+  const file = named ?? board;
+  if (file === void 0) throw new BoardRefusal("bad-invocation", "a NATS board has no folder to keep the view beside, so name its file with --view");
+  return path14.resolve(cwd, file);
+}
+
 // src/open-board.mjs
 function forwardingLocally(folder, timing) {
   return async ({ grants, ...options }) => {
@@ -17129,9 +17255,8 @@ function forwardingOnNats(config, timing) {
     return runNatsForwarder(config, { ...options, grants, input: await readInput(), timing });
   };
 }
-var VIEW = "board.sqlite";
 var ADAPTERS2 = {
-  local: ({ folder }, { env, running, timing }) => ({ port: openLocalBoard(folder, timing, { env, running }), forward: forwardingLocally(folder, timing), where: folder, view: path14.join(path14.dirname(folder), VIEW), close: async () => {
+  local: ({ folder }, { env, running, timing }) => ({ port: openLocalBoard(folder, timing, { env, running }), forward: forwardingLocally(folder, timing), where: folder, view: defaultViewOf(folder), close: async () => {
   } }),
   nats: (config, { env, timing }) => {
     const { port, close } = openNatsBoard(config, env, timing);
@@ -17189,15 +17314,17 @@ function processIo() {
     }
   };
 }
-function emit(value) {
-  process.stdout.write(`${JSON.stringify(value)}
-`);
+function jsonLine(value) {
+  return `${JSON.stringify(value)}
+`;
 }
-function finish({ exitCode, value, stderr, stdout }) {
-  if (stdout === void 0) emit(value);
-  else process.stdout.write(stdout);
-  if (stderr !== void 0) process.stderr.write(stderr);
-  process.exitCode = exitCode;
+function emit(value) {
+  process.stdout.write(jsonLine(value));
+}
+function finish({ exitCode, value, stderr, stdout }, to) {
+  to.stdout.write(stdout ?? jsonLine(value));
+  if (stderr !== void 0) to.stderr.write(stderr);
+  to.exitCode = exitCode;
 }
 async function runToItsEnd([command, ...args]) {
   const status = await new Promise((resolve2) => {
@@ -17213,9 +17340,6 @@ async function runToItsEnd([command, ...args]) {
   });
   return { status };
 }
-
-// src/recorder/command.mjs
-import path16 from "node:path";
 
 // src/recorder/otlp.mjs
 function otlpTarget(env) {
@@ -17308,6 +17432,106 @@ function spanIdOf(id) {
 }
 function attribute(key, value) {
   return { key, value: { stringValue: value } };
+}
+
+// src/recorder/recorder-walk.mjs
+var ASKS3 = Object.freeze({
+  mayPost: "may-post",
+  open: "open",
+  newest: "newest",
+  show: "show",
+  say: "say",
+  position: "position",
+  records: "records",
+  apply: "apply",
+  unsent: "unsent",
+  send: "send",
+  sent: "sent",
+  sleep: "sleep"
+});
+var SPANS_PER_SEND = 100;
+function* recorderWalk({ member, where, file, watching, sending }) {
+  if (yield { ask: ASKS3.mayPost }) {
+    throw new BoardRefusal("may-post", `${member} may post on the board, and a recorder posts nothing; give it a grants entry that only reads`);
+  }
+  yield { ask: ASKS3.open };
+  yield* refuseUnlessTheBoardsView({ member, file });
+  yield { ask: ASKS3.say, line: { recording: where, view: file } };
+  for (; ; ) {
+    const line = yield* passUnlessUnreachable({ member, file, watching, sending });
+    if (!watching) return line;
+    if (line !== void 0 && (line.pass.recorded > 0 || line.pass.sent > 0)) yield { ask: ASKS3.say, line };
+    if (!(yield { ask: ASKS3.sleep })) return { stopped: where };
+  }
+}
+function* refuseUnlessTheBoardsView({ member, file }) {
+  const newest = yield { ask: ASKS3.newest };
+  for (const id of newest) {
+    if (yield* isShown(id)) return;
+  }
+  if (newest.length > 0) {
+    throw new BoardRefusal("bad-view", `the view ${file} holds messages the board does not give ${member}, such as ${newest[0]}: it is another board's view; name another file, or remove it and the recorder makes it again from the board`);
+  }
+}
+function* isShown(id) {
+  try {
+    yield { ask: ASKS3.show, id };
+    return true;
+  } catch (error) {
+    if (!(error instanceof BoardRefusal && error.code === "unknown-message")) throw error;
+    return false;
+  }
+}
+function* passUnlessUnreachable(context) {
+  try {
+    return yield* pass(context);
+  } catch (error) {
+    if (!(context.watching && error instanceof BoardRefusal && error.code === "no-board")) throw error;
+    yield { ask: ASKS3.say, line: { refused: error.code, why: error.message } };
+    return void 0;
+  }
+}
+function* pass({ member, file, sending }) {
+  const recorded = yield* recordedFromBoard({ member, file });
+  const sent = sending ? yield* sentFromQueue() : 0;
+  return { pass: { recorded, sent } };
+}
+function* recordedFromBoard({ member, file }) {
+  let recorded = 0;
+  let after = yield { ask: ASKS3.position };
+  const had = /* @__PURE__ */ new Set([after]);
+  for (; ; ) {
+    const { records: records2, position } = yield* recordsAfter({ member, file, after });
+    if (records2.length === 0 || had.has(position)) return recorded;
+    had.add(position);
+    recorded += yield { ask: ASKS3.apply, rows: rowsOf(records2), position };
+    after = position;
+  }
+}
+function* recordsAfter({ member, file, after }) {
+  try {
+    return yield { ask: ASKS3.records, after };
+  } catch (error) {
+    if (!(error instanceof BoardRefusal && error.code === "bad-position")) throw error;
+    throw new BoardRefusal("bad-view", `the view ${file} holds a position this board does not give ${member} (${error.message}); remove it, and the recorder makes it again from the board`);
+  }
+}
+function* sentFromQueue() {
+  const tried = /* @__PURE__ */ new Set();
+  let sent = 0;
+  for (; ; ) {
+    const rows = yield { ask: ASKS3.unsent, most: SPANS_PER_SEND };
+    if (rows.length === 0 || rows.some(({ id }) => tried.has(id))) return sent;
+    for (const { id } of rows) tried.add(id);
+    try {
+      yield { ask: ASKS3.send, body: spansOf(rows) };
+    } catch (error) {
+      yield { ask: ASKS3.say, line: { spans: { failed: error.message } } };
+      return sent;
+    }
+    yield { ask: ASKS3.sent, ids: rows.map(({ id }) => id) };
+    sent += rows.length;
+  }
 }
 
 // src/recorder/view.mjs
@@ -17414,89 +17638,31 @@ function inTransaction2(database, work) {
 }
 
 // src/recorder/recording.mjs
-var SPANS_PER_SEND = 100;
 async function recordBoard({ port, member, file, where, send: send2, watch, emit: emit2, signal, clock }) {
-  if (await port.mayPost(member)) {
-    throw new BoardRefusal("may-post", `${member} may post on the board, and a recorder posts nothing; give it a grants entry that only reads`);
-  }
-  const view = await openView(file, { clock, signal });
+  const opened = {};
   try {
-    await refuseUnlessTheBoardsView({ port, member, view, file });
-    emit2({ recording: where, view: file });
-    for (; ; ) {
-      const line = await passUnlessUnreachable({ port, member, view, send: send2, emit: emit2, watching: watch !== void 0 });
-      if (watch === void 0) return line;
-      if (line !== void 0 && (line.pass.recorded > 0 || line.pass.sent > 0)) emit2(line);
-      if (!await sleptUnlessStopped(watch, signal, clock)) return { stopped: where };
-    }
+    return await answeredWalk(recorderWalk({ member, where, file, watching: watch !== void 0, sending: send2 !== void 0 }), {
+      [ASKS3.mayPost]: () => port.mayPost(member),
+      [ASKS3.open]: async () => {
+        opened.view = await openView(file, { clock, signal });
+      },
+      [ASKS3.newest]: () => opened.view.newestOfEachSender(),
+      [ASKS3.show]: ({ id }) => port.show(member, BoardId.parse(id)),
+      [ASKS3.say]: ({ line }) => emit2(line),
+      [ASKS3.position]: () => opened.view.position(),
+      [ASKS3.records]: ({ after }) => port.records(member, { after }),
+      [ASKS3.apply]: ({ rows, position }) => opened.view.apply(rows, position),
+      [ASKS3.unsent]: ({ most }) => opened.view.unsent(most),
+      [ASKS3.send]: ({ body }) => send2(body),
+      [ASKS3.sent]: ({ ids }) => opened.view.sent(ids),
+      [ASKS3.sleep]: () => sleptUnlessStopped(watch, signal, clock)
+    }, "the recorder's walk");
   } catch (error) {
-    if (signal?.aborted && error?.name === "AbortError") return { stopped: where };
+    if (opened.view !== void 0 && signal?.aborted && error?.name === "AbortError") return { stopped: where };
     throw error;
   } finally {
-    view.close();
+    opened.view?.close();
   }
-}
-async function refuseUnlessTheBoardsView({ port, member, view, file }) {
-  const newest = view.newestOfEachSender();
-  for (const id of newest) {
-    if (await shownTo(port, member, id)) return;
-  }
-  if (newest.length > 0) {
-    throw new BoardRefusal("bad-view", `the view ${file} holds messages the board does not give ${member}, such as ${newest[0]}: it is another board's view; name another file, or remove it and the recorder makes it again from the board`);
-  }
-}
-async function shownTo(port, member, id) {
-  try {
-    await port.show(member, BoardId.parse(id));
-    return true;
-  } catch (error) {
-    if (!(error instanceof BoardRefusal && error.code === "unknown-message")) throw error;
-    return false;
-  }
-}
-async function passUnlessUnreachable(context) {
-  try {
-    return await pass(context);
-  } catch (error) {
-    if (!(context.watching && error instanceof BoardRefusal && error.code === "no-board")) throw error;
-    context.emit({ refused: error.code, why: error.message });
-    return void 0;
-  }
-}
-async function pass({ port, member, view, send: send2, emit: emit2 }) {
-  const recorded = await recordedFromBoard(port, member, view);
-  const sent = send2 === void 0 ? 0 : await sendQueuedSpans(view, send2, emit2);
-  return { pass: { recorded, sent } };
-}
-async function recordedFromBoard(port, member, view) {
-  let recorded = 0;
-  for (; ; ) {
-    const { records: records2, position } = await recordsAfter(port, member, view);
-    if (records2.length === 0) return recorded;
-    recorded += await view.apply(rowsOf(records2), position);
-  }
-}
-async function recordsAfter(port, member, view) {
-  try {
-    return await port.records(member, { after: view.position() });
-  } catch (error) {
-    if (!(error instanceof BoardRefusal && error.code === "bad-position")) throw error;
-    throw new BoardRefusal("bad-view", `the view ${view.file} holds a position this board does not give ${member} (${error.message}); remove it, and the recorder makes it again from the board`);
-  }
-}
-async function sendQueuedSpans(view, send2, emit2) {
-  let sent = 0;
-  for (let rows = view.unsent(SPANS_PER_SEND); rows.length > 0; rows = view.unsent(SPANS_PER_SEND)) {
-    try {
-      await send2(spansOf(rows));
-    } catch (error) {
-      emit2({ spans: { failed: error.message } });
-      return sent;
-    }
-    await view.sent(rows.map(({ id }) => id));
-    sent += rows.length;
-  }
-  return sent;
 }
 
 // src/recorder/command.mjs
@@ -17505,11 +17671,10 @@ var RECORD3 = subcommand(
   `Reads every record the board gives the member <id>, from the board's start, into the SQLite view --view (on the local board, board.sqlite beside the board's folder where none is named): one row per message and per fact. Where BOARD_OTLP_ENDPOINT names an OTLP/HTTP trace receiver, it also sends one span per message there, its thread as gen_ai.conversation.id, with PHOENIX_API_KEY as its key where set. It prints { "recording", "view" } first; without --watch it makes one pass and prints what it recorded and sent; with --watch it makes a pass every <ms>, printing a line for each that recorded or sent something, until SIGTERM or SIGINT stops it. It refuses a member the board lets post (may-post), and a view holding what the board does not give the member (bad-view): remove that file, and the recorder makes it again from the board.`,
   async ({ as, view, watch }, io2) => {
     const board = await io2.board();
-    const file = view ?? board.view;
-    if (file === void 0) throw new BoardRefusal("bad-invocation", "a NATS board has no folder to keep the view beside, so name its file with --view");
+    const file = viewFileOf({ named: view, board: board.view, cwd: process.cwd() });
     const target = otlpTarget(io2.env ?? {});
     const send2 = target === void 0 ? void 0 : otlpSender(target, { clock: board.timing.clock, lease: board.timing.leases.send });
-    return recordBoard({ port: board.port, member: as, file: path16.resolve(file), where: board.where, send: send2, watch, emit: io2.emit, signal: io2.stopSignal?.(), clock: board.timing.clock });
+    return recordBoard({ port: board.port, member: as, file, where: board.where, send: send2, watch, emit: io2.emit, signal: io2.stopSignal?.(), clock: board.timing.clock });
   }
 );
 
@@ -17517,4 +17682,4 @@ var RECORD3 = subcommand(
 var io = processIo();
 var outcome = await runSingleCommand("board-recorder", RECORD3, process.argv.slice(2), io);
 await io.closeBoard();
-finish(outcome);
+finish(outcome, process);

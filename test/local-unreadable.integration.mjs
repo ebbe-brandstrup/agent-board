@@ -1,11 +1,11 @@
-import { describe, test, beforeEach, afterEach } from './watchdog.mjs';
+import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { chmod } from 'node:fs/promises';
 import path from 'node:path';
-import { GRANTS, MEMBERS } from './contract/members.mjs';
-import { newLocalBoard } from './local/board-factory.mjs';
-import { boardFiles } from './local/board-files.mjs';
-import { acknowledgeRequest, ASKS, MAX_REQUEST_BYTES, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { boardFiles } from './support/places/local/board-files.mjs';
+import { MAX_REQUEST_BYTES, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
@@ -40,6 +40,11 @@ describe("a member's file that the forwarder or another member cannot read", () 
     const { value } = await board.run(['post', '--from', from, '--to', to, `from ${from}`]);
     return typeof (await board.run(['facts', value.id, '--as', to])).value.delivered === 'string';
   };
+  /** What the member is told when it posts again under the id of the request it placed, once a forwarder pass has looked at that request. */
+  const toldWhenAskedAgain = async (asked) => {
+    await board.afterAPass({ from: MEMBERS.critic, to: MEMBERS.orchestrator });
+    return (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, '--id', asked.message.toString(), 'asked again'])).value;
+  };
   const stillForwarding = async () => {
     assert.ok(await delivered(MEMBERS.critic, MEMBERS.builder), 'another member is still forwarded for');
     assert.ok(await delivered(MEMBERS.builder, MEMBERS.critic), 'the member itself is still forwarded for');
@@ -57,20 +62,10 @@ describe("a member's file that the forwarder or another member cannot read", () 
       const asked = { message: BoardId.fresh(systemClock) };
       await make(asked);
       await board.start();
-      assert.equal((await files.refusalOf(builder, asked)).code, 'bad-record');
+      assert.equal((await toldWhenAskedAgain(asked)).refused, 'bad-record');
       await stillForwarding();
     });
   }
-
-  test('an acknowledgement request waits unrefused in its outbox, and the forwarder goes on for every member', async () => {
-    const asked = { message: BoardId.fresh(systemClock), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) };
-    await files.writeToOutbox(critic, asked, serialiseRequest(acknowledgeRequest()));
-    await lock(path.join(files.folder.outbox(critic), requestFileName(asked)));
-    await board.start();
-    await stillForwarding();
-    assert.equal((await board.forwarderLines()).filter(({ pass }) => pass?.refused > 0).length, 0);
-    assert.equal((await files.outboxFiles(critic)).length, 1);
-  });
 
   test("a member whose heartbeat cannot be read is answered as not present, to any member asking", async () => {
     await board.start();

@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { TimeoutError } from '@nats-io/nats-core';
 import { BoardId } from '../src/ids.mjs';
@@ -11,9 +11,9 @@ import { REQUESTS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { unreadOf } from '../src/nats/unread.mjs';
 import { newPost, serialiseRecord } from '../src/records.mjs';
-import { timingOf } from '../src/timing.mjs';
+import { REQUEST_WAIT_MS, timingOf } from '../src/timing.mjs';
 import { EMPTY_WAKE_RECORD } from '../src/wake-record.mjs';
-import { boundedClock } from './clock.mjs';
+import { boundedClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const critic = MemberId.parse('run/critic');
@@ -199,7 +199,7 @@ test('an atomic batch whose commit the server leaves unanswered is sent again wh
       return { json: () => ({}) };
     },
   };
-  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }], async () => null);
+  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }], async () => null, REQUEST_WAIT_MS);
   assert.equal(published.length, 4);
   assert.deepEqual([published[0] === published[1], published[2] === published[3], published[0] === published[2]], [true, true, false]);
 });
@@ -215,7 +215,7 @@ test('an atomic batch whose commit the server left unanswered, and whose last me
       throw new TimeoutError();
     },
   };
-  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }], async (subject) => ({ string: () => (subject === 'b' ? '2' : 'other') }));
+  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }], async (subject) => ({ string: () => (subject === 'b' ? '2' : 'other') }), REQUEST_WAIT_MS);
   assert.equal(sent, 2);
 });
 

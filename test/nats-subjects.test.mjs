@@ -1,10 +1,9 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { longestMemberId, MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { SessionId } from '../src/session-id.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 
 const [critic, studio, run] = ['run/critic', 'studio/agent-board/critic', 'run'].map((id) => MemberId.parse(id));

@@ -1,7 +1,7 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { isLive, leaseUntil } from '../src/lease.mjs';
-import { virtualClock } from './clock.mjs';
+import { virtualClock } from './support/values/clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 
 test('a lease is live strictly before its time and not at it, as the clock moves on', async () => {

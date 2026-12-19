@@ -1,4 +1,4 @@
-import { test } from './watchdog.mjs';
+import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { receiverCommand, stopInstruction } from '../src/agy/receiver-command.mjs';
 import { stopDecision } from '../src/agy/stop.mjs';

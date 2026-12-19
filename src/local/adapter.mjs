@@ -11,15 +11,16 @@ import { boardFolder } from './board-folder.mjs';
 import { textIfPresent, unlessUnreadable } from './files.mjs';
 import { clearStaleInOwnFolders, ownFoldersOf, removeInOwnFolder, trustOf, writeInOwnFolder } from './board-folders.mjs';
 import { membersFolderRefusal } from './folder-owner.mjs';
-import { isDecided, isSettled, isShownTo, messageShownTo, refuseUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
+import { factsShownTo, isSettled, isShownTo, messageShownTo, refuseMarkUnlessRecipient, requestOrUndefined } from './forwarder.mjs';
 import { forwarderStarter } from './forwarder-starter.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { heartbeatFor, isPresent, parseHeartbeat, serialiseHeartbeat } from './heartbeat.mjs';
 import { handedIds, handedTo, lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
 import { commitWakeRecord, readWakeRecord } from './wake-records.mjs';
-import { readOutbox, writeIntoOutbox } from './outbox.mjs';
+import { readOutbox, tidiedAway, writeIntoOutbox } from './outbox.mjs';
 import { answerFromRecord, pollRecord } from './record-reads.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
+import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { leaseSlice } from '../forwarder/liveness.mjs';
 import { acknowledgeRequest, ASKS, parseRequest, postRequest, readRequest, requestFileName, serialiseRequest } from '../forwarder/requests.mjs';
 import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
@@ -151,7 +152,7 @@ async function markRead(folder, id, reader, { timing, starter }) {
   const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
   const grants = await readGrants(folder.grants);
   const addressed = await pollRecord(folder, (record) => ({ post: record.addressed(id) }));
-  if (addressed !== undefined) refuseUnlessRecipient(messageShownTo(grants, reader, addressed.post, id), reader, id);
+  if (addressed !== undefined) refuseMarkUnlessRecipient(grants, reader, addressed.post, id);
   refuseUnlessDefined(grants, reader);
   const held = () => pollRecord(folder, (record) => settledView(record, reader, asked));
   return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: NO_RETRY_MS });
@@ -203,7 +204,7 @@ async function tidyOutbox(folder, own, { clock, leases }) {
   await clearStaleInOwnFolders(own, clock.now(), leases.staleWrite);
   const { names } = await readOutbox(own.outbox);
   if (names.length === 0) return;
-  const decided = await pollRecord(folder, (record) => names.filter((name) => isDecided(record, { owner: own.member, name })));
+  const decided = await pollRecord(folder, (record) => tidiedAway({ record, owner: own.member, names }));
   for (const name of decided ?? []) await removeInOwnFolder(own, path.join(own.outbox, name));
 }
 
@@ -307,7 +308,7 @@ async function changeWakeRecord(folder, member, change, timing) {
 
 async function facts(folder, reader, id, timingAndStarter) {
   const grants = await readGrants(folder.grants);
-  return answerFromRecord(folder, (record) => (isShownTo(grants, reader, record.addressed(id)) ? record.facts(id) : {}), timingAndStarter);
+  return answerFromRecord(folder, (record) => factsShownTo(grants, reader, record, id), timingAndStarter);
 }
 
 async function show(folder, reader, id, timingAndStarter) {
@@ -382,6 +383,6 @@ async function stateFolderRefusal(folder, member) {
 
 async function posts(folder, reader, from, timingAndStarter) {
   await tidyOutbox(folder, await ownFoldersOf(folder, reader), timingAndStarter.timing);
-  if (!mayRead(await readGrants(folder.grants), reader, from)) throw new BoardRefusal('not-granted', `${reader} may not read the posts of ${from}`);
+  refuseUnlessMayListPosts(reader, from, mayRead(await readGrants(folder.grants), reader, from));
   return answerFromRecord(folder, (record) => record.postsFrom(from), timingAndStarter);
 }
