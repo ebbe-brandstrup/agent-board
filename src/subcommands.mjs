@@ -83,7 +83,7 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   revoke: subcommand(
     '--as <id>',
-    'Revokes every credential issued to the member <id> until now, with { "signingKey", "operatorKey", "system" } read from standard input: the signing key that minted them, the operator key and a credential of the system account (NATS board only).',
+    'Revokes every credential issued to the member <id> until now, with { "signingKey", "operatorKey", "system" } read from standard input: the signing key that minted them, the operator key and a credential of a system-account user that may publish to `$SYS.REQ.>`, a permission that also lets it close any connection on the server. Refused `not-granted`, the reason naming the user and what it may not do, where it may not. A refusal that says a credential may still be accepted means the revocation is not known to be made: put right what it names and run it again, until it answers `revoked` (NATS board only).',
     async ({ as }, io) => (await installationOf(io)).revoke({ member: as, input: await io.readStdin() }),
   ),
   provision: subcommand(

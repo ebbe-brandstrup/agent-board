@@ -30,7 +30,7 @@ const PROOF_WAIT_S = 300;
  * certificate is checked against.
  *
  * @param {{ provisioned?: boolean, tls?: boolean }} [options]
- * @returns {Promise<{ url: string, ca?: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, pid: number, pause: Function, restart: Function, stop: Function }>}
+ * @returns {Promise<{ url: string, ca?: string, account: string, signingSeed: string, operatorSeed: string, system: string, systemUserAllowed: (subjects: string[]) => Promise<string>, admin: string, pid: number, pause: Function, restart: Function, stop: Function }>}
  */
 export async function startNatsServer({ provisioned = true, tls = false } = {}) {
   const server = await startedServer({ tls });
@@ -62,7 +62,7 @@ export async function startNatsServer({ provisioned = true, tls = false } = {}) 
  *
  * @param {{ proofWait?: number }} [options] how long the server waits for a connection to prove its
  *   credential, in seconds, `PROOF_WAIT_S` by default
- * @returns {{ account: (options?: { provisioned?: boolean }) => Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, stop: () => Promise<void> }>, url: () => Promise<string> }}
+ * @returns {{ account: (options?: { provisioned?: boolean }) => Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, systemUserAllowed: (subjects: string[]) => Promise<string>, admin: string, stop: () => Promise<void> }>, url: () => Promise<string> }}
  *   whose `stop()` leaves the file's server running; and `url()`, the server's address, for a case
  *   that needs no account on it
  */
@@ -89,7 +89,8 @@ export function natsServerPerFile(options) {
  * the server through its system account, and, unless `provisioned` is false, the board's stream and
  * buckets made in it; it resolves to the keys of an installation: the account's public key and a
  * signing key's seed, the operator's seed, and the credentials of a system-account user and of a
- * board-account user with no limits.
+ * board-account user with no limits; `systemUserAllowed(subjects)` makes the credential of a
+ * system-account user, named `narrowed`, that may publish to `subjects` alone.
  */
 async function startedServer({ proofWait = PROOF_WAIT_S, tls = false } = {}) {
   const folder = await mkdtemp(path.join(tmpdir(), 'board-nats-'));
@@ -131,6 +132,7 @@ async function startedServer({ proofWait = PROOF_WAIT_S, tls = false } = {}) {
         signingSeed: seedOf(signer),
         operatorSeed: seedOf(operator),
         system: systemCredential,
+        systemUserAllowed: (subjects) => credentialOf('narrowed', system, system, { pub: { allow: subjects } }),
         admin: await credentialOf('admin', account, signer),
       };
       if (provisioned) await provisionedAs(url, keys.admin);
@@ -190,10 +192,10 @@ async function killed(started) {
   await settles(NO_CASE, started.exited, `nats-server ${started.pid} exits on SIGKILL`);
 }
 
-/** A credential of a user of `account` with no limits on what it may do, signed by `signer`. */
-async function credentialOf(name, account, signer) {
+/** A credential of a user of `account` signed by `signer`, with no limits on what it may do unless `permissions` gives them. */
+async function credentialOf(name, account, signer, permissions = {}) {
   const user = createUser();
-  const jwt = await encodeUser(name, user, account, {}, { signer });
+  const jwt = await encodeUser(name, user, account, permissions, { signer });
   return new TextDecoder().decode(fmtCreds(jwt, user));
 }
 

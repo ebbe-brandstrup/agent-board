@@ -21,10 +21,9 @@ import { BoardRefusal } from './refusal.mjs';
  *   record unwritten where its read is known to be the latest. It refuses `not-granted` for a
  *   caller that is not the member, and whatever `change` throws, writing nothing. Where the answer
  *   to a write is lost and another write followed it, a store may apply `change` again to that
- *   write's record. An event other than an arming that is earlier than the last change of its layer
- *   of that record leaves it as it is, an arming applies only in place of the waiter it found or
- *   where there is none, and a renewal and a waiter's end only to the record whose waiter they name
- *   (`member-events.mjs`), so the retry does not undo a newer event.
+ *   write's record; which events then leave it as it is, `member-events.mjs` says. A change resolves
+ *   only once its write has landed or been left out, and a write lands only on the record it was made
+ *   on, which is what orders the record's events.
  */
 
 /**
@@ -44,10 +43,12 @@ import { BoardRefusal } from './refusal.mjs';
  *   process checked through `harnessLives` (`stateOf`); `since` is absent where it is unknown.
  * - `present(member)` resolves to `{ present, receiver? }`, both read from one record: whether that
  *   state is `working` or `listening`, and the record's waiter, absent where it holds none.
- * - `heartbeat(member, ttl)` applies a `heartbeat` event whose lease lasts `ttl` milliseconds from
- *   now, with the record's harness process checked, and resolves to the presence the record written
- *   gives at that moment (`presenceOf`), read with the same check the event was decided by:
- *   `{ present: true, until }`, or `{ present: false }` for a lease of no length.
+ * - `heartbeat(member, ttl)` applies a `heartbeat` event, with the record's harness process checked.
+ *   Its lease lasts `ttl` milliseconds from the moment it is made on the record it is written to, so
+ *   one made again, or by a process that was paused, gives no lease of an earlier moment. It resolves
+ *   to the presence the record written gives at that moment (`presenceOf`), read with the same check
+ *   the event was decided by: `{ present: true, until }`, or `{ present: false }` for a lease of no
+ *   length.
  *
  * @param {MemberRecordStore} store
  * @param {{ clock: import('./system-clock.mjs').Clock, harnessLives: HarnessCheck }} reading the
@@ -76,13 +77,13 @@ export function memberRecordOperations(store, { clock, harnessLives }) {
       return receiver === undefined ? { present } : { present, receiver };
     },
     heartbeat: async (member, ttl) => {
-      const at = clock.now();
       let seen;
       const written = await store.change(member, async (record) => {
+        const at = clock.now();
         seen = { record, reading: await readingOf(record, at) };
         return applyBaseline(record, { kind: 'heartbeat', at, until: at + ttl, harnessLives: seen.reading.harnessLives });
       });
-      return presenceOf(written, written === seen.record ? seen.reading : await readingOf(written, at));
+      return presenceOf(written, written === seen.record ? seen.reading : await readingOf(written, seen.reading.now));
     },
   };
 }

@@ -2688,7 +2688,7 @@ var SUBCOMMANDS = Object.freeze({
   ),
   revoke: subcommand(
     "--as <id>",
-    'Revokes every credential issued to the member <id> until now, with { "signingKey", "operatorKey", "system" } read from standard input: the signing key that minted them, the operator key and a credential of the system account (NATS board only).',
+    'Revokes every credential issued to the member <id> until now, with { "signingKey", "operatorKey", "system" } read from standard input: the signing key that minted them, the operator key and a credential of a system-account user that may publish to `$SYS.REQ.>`, a permission that also lets it close any connection on the server. Refused `not-granted`, the reason naming the user and what it may not do, where it may not. A refusal that says a credential may still be accepted means the revocation is not known to be made: put right what it names and run it again, until it answers `revoked` (NATS board only).',
     async ({ as }, io2) => (await installationOf(io2)).revoke({ member: as, input: await io2.readStdin() })
   ),
   provision: subcommand(
@@ -3572,7 +3572,7 @@ async function madeOneFolder(folder, mode) {
 }
 
 // src/member-record.mjs
-var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", harness: "object?", ended: "time?", baselineChangedAt: "time?", layerChangedAt: "time?" };
+var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", harness: "object?", ended: "time?", layerChangedAt: "time?" };
 var RECORD = {
   key: "turn",
   kinds: {
@@ -3591,10 +3591,15 @@ function parseMemberRecord(text2) {
 }
 function recordOf(plain) {
   const fields = kinded(plain, RECORD, REFUSAL4);
+  refuseHalfALease(fields);
   holding(REFUSAL4, () => requireRecordedSession(fields.session));
   if (fields.waiter !== void 0) holding(REFUSAL4, () => BoardId.parse(fields.waiter));
   const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
   return Object.freeze({ ...fields, ...harness });
+}
+function refuseHalfALease({ waiter, waiterEnded: waiterEnded2, until, waiterSince }) {
+  if (waiterEnded2 === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
+  throw new BoardRefusal(REFUSAL4.code, `${REFUSAL4.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
 }
 function harnessProcessOf(value) {
   return Object.freeze(shaped(value, HARNESS, HARNESS_REFUSAL));
@@ -3622,7 +3627,7 @@ function stateOf(record, { now, harnessLives: harnessLives2 }) {
   const waiterAttached = isLive(record.until, now);
   if (isInLiveTurn(record, now)) return stateAnswer("working", record.turnSince, waiterAttached);
   if (waiterAttached) return stateAnswer("listening", latest(lastTurnEnd(record), record.waiterSince), true);
-  return stateAnswer("deaf", latest(record.until, lastTurnEnd(record)), false);
+  return stateAnswer("deaf", latest(waiterEnd(record, now), lastTurnEnd(record)), false);
 }
 function presenceOf(record, reading) {
   if (!PRESENT.has(stateOf(record, reading).state)) return { present: false };
@@ -3633,7 +3638,10 @@ function isOffline(record, harnessLives2) {
   return harnessLives2 === "gone" || record.ended !== void 0;
 }
 function offlineSince(record, now) {
-  if (record.ended !== void 0) return record.ended;
+  return record.ended ?? waiterEnd(record, now);
+}
+function waiterEnd(record, now) {
+  if (record.waiterEnded !== void 0) return record.waiterEnded;
   return isLive(record.until, now) ? void 0 : record.until;
 }
 function isInLiveTurn(record, now) {
@@ -3663,8 +3671,8 @@ var TAKES = {
 };
 var APPLIES_TO = {
   any: () => true,
-  itsWaiter: (record, { waiter }) => record.waiter === waiter,
-  itsHarness: (record, { harness, waiter }) => harness === void 0 ? record.harness === void 0 && record.waiter === waiter : isSameProcess(record.harness, harness)
+  itsWaiter: (record, { waiter }) => record.waiterEnded === void 0 && record.waiter === waiter,
+  itsHarness: (record, { harness, waiter }) => record.ended === void 0 && (harness === void 0 ? record.harness === void 0 && record.waiter === waiter : isSameProcess(record.harness, harness))
 };
 var STARTS = {
   withItsWaiter: ({ waiter }) => ({ waiter }),
@@ -3676,24 +3684,22 @@ var NEEDS = {
   itsHarnessOrWaiter: { holds: ({ harness, waiter }) => harness !== void 0 || waiter !== void 0, what: "a harness end names the harness process that ended or, where it cannot name one, the waiter that saw it end" }
 };
 var ADMITS = {
+  always: () => true,
   inPlaceOfTheWaiter: (record, { replaces }) => record?.waiter === void 0 || record.waiter === replaces,
-  inTimeOrder: (record, { at }, { changedAt }) => record?.[changedAt] === void 0 || at >= msOfTime(record[changedAt]),
-  inTimeOrderBeforeTheWaiterEnded: (record, given, events) => record?.waiterEnded === void 0 && ADMITS.inTimeOrder(record, given, events)
+  inTimeOrder: (record, { at }) => record?.layerChangedAt === void 0 || at >= msOfTime(record.layerChangedAt)
 };
 var BASELINE = {
   name: "a member's record's baseline",
-  changedAt: "baselineChangedAt",
   kinds: {
     "waiter-armed": { times: AT_UNTIL, reads: ["waiter", "harness", "replaces"], needs: NEEDS.nothing, admits: ADMITS.inPlaceOfTheWaiter, takesTheRecord: TAKES.always, appliesTo: APPLIES_TO.any, starts: STARTS.withItsWaiter, change: withWaiterArmed },
-    renewed: { times: AT_UNTIL, reads: ["waiter"], needs: NEEDS.nothing, admits: ADMITS.inTimeOrderBeforeTheWaiterEnded, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, starts: STARTS.noRecord, change: withLeaseRenewed },
-    "waiter-ended": { times: AT, reads: ["waiter"], needs: NEEDS.nothing, admits: ADMITS.inTimeOrderBeforeTheWaiterEnded, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, starts: STARTS.noRecord, change: withWaiterEnded },
-    "harness-ended": { times: AT, reads: ["harness", "waiter"], needs: NEEDS.itsHarnessOrWaiter, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsHarness, starts: STARTS.withNoWaiter, change: withHarnessEnded },
-    heartbeat: { times: AT_UNTIL, reads: ["harnessLives"], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.unlessPresent, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withLeaseRenewed, session: HEARTBEAT_SESSION }
+    renewed: { times: AT_UNTIL, reads: ["waiter"], needs: NEEDS.nothing, admits: ADMITS.always, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, starts: STARTS.noRecord, change: withLeaseRenewed },
+    "waiter-ended": { times: AT, reads: ["waiter"], needs: NEEDS.nothing, admits: ADMITS.always, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, starts: STARTS.noRecord, change: withWaiterEnded },
+    "harness-ended": { times: AT, reads: ["harness", "waiter"], needs: NEEDS.itsHarnessOrWaiter, admits: ADMITS.always, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsHarness, starts: STARTS.withNoWaiter, change: withHarnessEnded },
+    heartbeat: { times: AT_UNTIL, reads: ["harnessLives"], needs: NEEDS.nothing, admits: ADMITS.always, takesTheRecord: TAKES.unlessPresent, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withLeaseRenewed, session: HEARTBEAT_SESSION }
   }
 };
 var LAYER = {
   name: "a member's record's layer",
-  changedAt: "layerChangedAt",
   kinds: {
     "turn-started": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnStarted },
     "in-turn": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnRenewed },
@@ -3709,10 +3715,10 @@ function applyLayer(record, event) {
 function applied(record, event, events) {
   const kind = kindOf(events, event.kind);
   const given = givenOf(event, kind);
-  if (!kind.admits(record, given, events) || record !== void 0 && leavesTheRecord(record, given, kind)) return record;
+  if (!kind.admits(record, given) || record !== void 0 && leavesTheRecord(record, given, kind)) return record;
   const base2 = record?.session === given.session ? record : startedRecord(given, kind);
   if (base2 === void 0) return void 0;
-  return recordOf({ ...kind.change(base2, given), [events.changedAt]: timeText(given.at) });
+  return recordOf(kind.change(base2, given));
 }
 function startedRecord(given, { starts }) {
   const fields = starts(given);
@@ -3760,17 +3766,17 @@ function withHarnessEnded(record, { at, harness }) {
   return { ...record, harness, ended: timeText(at) };
 }
 function withWaiterEnded(record, { at }) {
-  return { ...record, waiterSince: void 0, waiterEnded: timeText(at), until: earliest(record.until, timeText(at)) };
+  return { ...record, until: void 0, waiterSince: void 0, waiterEnded: earliest(record.until, timeText(at)) };
 }
 function withTurnStarted(record, { at, turnLease }) {
-  return { ...record, turn: "in", turnSince: timeText(at), turnUntil: leaseUntil(at, turnLease) };
+  return { ...record, turn: "in", turnSince: timeText(at), turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
 }
 function withTurnRenewed(record, { at, turnLease }) {
   const turnSince = record.turn === "in" ? record.turnSince : timeText(at);
-  return { ...record, turn: "in", turnSince, turnUntil: leaseUntil(at, turnLease) };
+  return { ...record, turn: "in", turnSince, turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
 }
 function withTurnEnded(record, { at }) {
-  return { ...record, turn: "out", turnSince: timeText(at), turnUntil: void 0 };
+  return { ...record, turn: "out", turnSince: timeText(at), turnUntil: void 0, layerChangedAt: timeText(at) };
 }
 function attachedSince(record, at) {
   return isLive(record.until, at) ? record.waiterSince : timeText(at);
@@ -3803,13 +3809,13 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       return receiver === void 0 ? { present } : { present, receiver };
     },
     heartbeat: async (member, ttl) => {
-      const at = clock.now();
       let seen;
       const written = await store.change(member, async (record) => {
+        const at = clock.now();
         seen = { record, reading: await readingOf(record, at) };
         return applyBaseline(record, { kind: "heartbeat", at, until: at + ttl, harnessLives: seen.reading.harnessLives });
       });
-      return presenceOf(written, written === seen.record ? seen.reading : await readingOf(written, at));
+      return presenceOf(written, written === seen.record ? seen.reading : await readingOf(written, seen.reading.now));
     }
   };
 }
@@ -6379,1052 +6385,6 @@ async function grantsAndUsers(folder, userIds) {
   return { grants, userIds: userIds([...grants.members.values()].map(({ user }) => user).filter((user) => user !== void 0)) };
 }
 
-// node_modules/@nats-io/jwt/lib/esm/base64.js
-var Base64Codec = class {
-  static encode(bytes) {
-    if (typeof bytes === "string") {
-      return btoa(bytes);
-    }
-    const a = Array.from(bytes);
-    return btoa(String.fromCharCode(...a));
-  }
-  static decode(s, binary = false) {
-    const bin = atob(s);
-    if (!binary) {
-      return bin;
-    }
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) {
-      bytes[i] = bin.charCodeAt(i);
-    }
-    return bytes;
-  }
-};
-var Base64UrlCodec = class _Base64UrlCodec {
-  static encode(bytes) {
-    return _Base64UrlCodec.toB64URLEncoding(Base64Codec.encode(bytes));
-  }
-  static decode(s, binary = false) {
-    return Base64Codec.decode(_Base64UrlCodec.fromB64URLEncoding(s), binary);
-  }
-  static toB64URLEncoding(b64str) {
-    b64str = b64str.replace(/=/g, "");
-    b64str = b64str.replace(/\+/g, "-");
-    return b64str.replace(/\//g, "_");
-  }
-  static fromB64URLEncoding(b64str) {
-    b64str = b64str.replace(/_/g, "/");
-    b64str = b64str.replace(/-/g, "+");
-    return b64str;
-  }
-};
-
-// node_modules/@nats-io/jwt/lib/esm/types.js
-var Types;
-(function(Types2) {
-  Types2["Operator"] = "operator";
-  Types2["Account"] = "account";
-  Types2["User"] = "user";
-  Types2["Activation"] = "activation";
-  Types2["AuthorizationResponse"] = "authorization_response";
-})(Types || (Types = {}));
-
-// node_modules/@nats-io/jwt/lib/esm/util.js
-function defaultUser(d = {}) {
-  return extend({ data: -1, payload: -1, subs: -1 }, d);
-}
-function extend(a, ...b) {
-  for (let i = 0; i < b.length; i++) {
-    const o = b[i];
-    Object.assign(a, o);
-  }
-  return a;
-}
-function randomValues(array) {
-  for (let i = 0; i < array.length; i++) {
-    array[i] = Math.floor(Math.random() * 255);
-  }
-}
-function randomID() {
-  const buf = new Uint8Array(12);
-  randomValues(buf);
-  const a = Array.from(buf);
-  return btoa(String.fromCharCode(...a));
-}
-
-// node_modules/@nats-io/nkeys/lib/esm/mod.js
-var mod_exports = {};
-__export(mod_exports, {
-  NKeysError: () => NKeysError,
-  NKeysErrorCode: () => NKeysErrorCode,
-  Prefix: () => Prefix,
-  Prefixes: () => Prefixes,
-  createAccount: () => createAccount,
-  createCluster: () => createCluster,
-  createCurve: () => createCurve,
-  createOperator: () => createOperator,
-  createPair: () => createPair,
-  createServer: () => createServer,
-  createUser: () => createUser,
-  decode: () => decode,
-  encode: () => encode,
-  fromCurveSeed: () => fromCurveSeed,
-  fromPublic: () => fromPublic,
-  fromSeed: () => fromSeed,
-  version: () => version
-});
-
-// node_modules/@nats-io/nkeys/lib/esm/crc16.js
-var crc16tab = new Uint16Array([
-  0,
-  4129,
-  8258,
-  12387,
-  16516,
-  20645,
-  24774,
-  28903,
-  33032,
-  37161,
-  41290,
-  45419,
-  49548,
-  53677,
-  57806,
-  61935,
-  4657,
-  528,
-  12915,
-  8786,
-  21173,
-  17044,
-  29431,
-  25302,
-  37689,
-  33560,
-  45947,
-  41818,
-  54205,
-  50076,
-  62463,
-  58334,
-  9314,
-  13379,
-  1056,
-  5121,
-  25830,
-  29895,
-  17572,
-  21637,
-  42346,
-  46411,
-  34088,
-  38153,
-  58862,
-  62927,
-  50604,
-  54669,
-  13907,
-  9842,
-  5649,
-  1584,
-  30423,
-  26358,
-  22165,
-  18100,
-  46939,
-  42874,
-  38681,
-  34616,
-  63455,
-  59390,
-  55197,
-  51132,
-  18628,
-  22757,
-  26758,
-  30887,
-  2112,
-  6241,
-  10242,
-  14371,
-  51660,
-  55789,
-  59790,
-  63919,
-  35144,
-  39273,
-  43274,
-  47403,
-  23285,
-  19156,
-  31415,
-  27286,
-  6769,
-  2640,
-  14899,
-  10770,
-  56317,
-  52188,
-  64447,
-  60318,
-  39801,
-  35672,
-  47931,
-  43802,
-  27814,
-  31879,
-  19684,
-  23749,
-  11298,
-  15363,
-  3168,
-  7233,
-  60846,
-  64911,
-  52716,
-  56781,
-  44330,
-  48395,
-  36200,
-  40265,
-  32407,
-  28342,
-  24277,
-  20212,
-  15891,
-  11826,
-  7761,
-  3696,
-  65439,
-  61374,
-  57309,
-  53244,
-  48923,
-  44858,
-  40793,
-  36728,
-  37256,
-  33193,
-  45514,
-  41451,
-  53516,
-  49453,
-  61774,
-  57711,
-  4224,
-  161,
-  12482,
-  8419,
-  20484,
-  16421,
-  28742,
-  24679,
-  33721,
-  37784,
-  41979,
-  46042,
-  49981,
-  54044,
-  58239,
-  62302,
-  689,
-  4752,
-  8947,
-  13010,
-  16949,
-  21012,
-  25207,
-  29270,
-  46570,
-  42443,
-  38312,
-  34185,
-  62830,
-  58703,
-  54572,
-  50445,
-  13538,
-  9411,
-  5280,
-  1153,
-  29798,
-  25671,
-  21540,
-  17413,
-  42971,
-  47098,
-  34713,
-  38840,
-  59231,
-  63358,
-  50973,
-  55100,
-  9939,
-  14066,
-  1681,
-  5808,
-  26199,
-  30326,
-  17941,
-  22068,
-  55628,
-  51565,
-  63758,
-  59695,
-  39368,
-  35305,
-  47498,
-  43435,
-  22596,
-  18533,
-  30726,
-  26663,
-  6336,
-  2273,
-  14466,
-  10403,
-  52093,
-  56156,
-  60223,
-  64286,
-  35833,
-  39896,
-  43963,
-  48026,
-  19061,
-  23124,
-  27191,
-  31254,
-  2801,
-  6864,
-  10931,
-  14994,
-  64814,
-  60687,
-  56684,
-  52557,
-  48554,
-  44427,
-  40424,
-  36297,
-  31782,
-  27655,
-  23652,
-  19525,
-  15522,
-  11395,
-  7392,
-  3265,
-  61215,
-  65342,
-  53085,
-  57212,
-  44955,
-  49082,
-  36825,
-  40952,
-  28183,
-  32310,
-  20053,
-  24180,
-  11923,
-  16050,
-  3793,
-  7920
-]);
-var crc16 = class _crc16 {
-  // crc16 returns the crc for the data provided.
-  static checksum(data) {
-    let crc = 0;
-    for (let i = 0; i < data.byteLength; i++) {
-      const b = data[i];
-      crc = crc << 8 & 65535 ^ crc16tab[(crc >> 8 ^ b) & 255];
-    }
-    return crc;
-  }
-  // validate will check the calculated crc16 checksum for data against the expected.
-  static validate(data, expected) {
-    const ba = _crc16.checksum(data);
-    return ba == expected;
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/base32.js
-var b32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-var base32 = class {
-  static encode(src) {
-    let bits = 0;
-    let value = 0;
-    const a = new Uint8Array(src);
-    const buf = new Uint8Array(src.byteLength * 2);
-    let j = 0;
-    for (let i = 0; i < a.byteLength; i++) {
-      value = value << 8 | a[i];
-      bits += 8;
-      while (bits >= 5) {
-        const index = value >>> bits - 5 & 31;
-        buf[j++] = b32Alphabet.charAt(index).charCodeAt(0);
-        bits -= 5;
-      }
-    }
-    if (bits > 0) {
-      const index = value << 5 - bits & 31;
-      buf[j++] = b32Alphabet.charAt(index).charCodeAt(0);
-    }
-    return buf.slice(0, j);
-  }
-  static decode(src) {
-    let bits = 0;
-    let byte = 0;
-    let j = 0;
-    const a = new Uint8Array(src);
-    const out = new Uint8Array(a.byteLength * 5 / 8 | 0);
-    for (let i = 0; i < a.byteLength; i++) {
-      const v = String.fromCharCode(a[i]);
-      const vv = b32Alphabet.indexOf(v);
-      if (vv === -1) {
-        throw new Error("Illegal Base32 character: " + a[i]);
-      }
-      byte = byte << 5 | vv;
-      bits += 5;
-      if (bits >= 8) {
-        out[j++] = byte >>> bits - 8 & 255;
-        bits -= 8;
-      }
-    }
-    return out.slice(0, j);
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/codec.js
-var Codec = class _Codec {
-  static encode(prefix, src) {
-    if (!src || !(src instanceof Uint8Array)) {
-      throw new NKeysError(NKeysErrorCode.SerializationError);
-    }
-    if (!Prefixes.isValidPrefix(prefix)) {
-      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
-    }
-    return _Codec._encode(false, prefix, src);
-  }
-  static encodeSeed(role, src) {
-    if (!src) {
-      throw new NKeysError(NKeysErrorCode.ApiError);
-    }
-    if (!Prefixes.isValidPublicPrefix(role)) {
-      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
-    }
-    if (src.byteLength !== 32) {
-      throw new NKeysError(NKeysErrorCode.InvalidSeedLen);
-    }
-    return _Codec._encode(true, role, src);
-  }
-  static decode(expected, src) {
-    if (!Prefixes.isValidPrefix(expected)) {
-      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
-    }
-    const raw = _Codec._decode(src);
-    if (raw[0] !== expected) {
-      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
-    }
-    return raw.slice(1);
-  }
-  static decodeSeed(src) {
-    const raw = _Codec._decode(src);
-    const prefix = _Codec._decodePrefix(raw);
-    if (prefix[0] != Prefix.Seed) {
-      throw new NKeysError(NKeysErrorCode.InvalidSeed);
-    }
-    if (!Prefixes.isValidPublicPrefix(prefix[1])) {
-      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
-    }
-    return { buf: raw.slice(2), prefix: prefix[1] };
-  }
-  // unsafe encode no prefix/role validation
-  static _encode(seed, role, payload) {
-    const payloadOffset = seed ? 2 : 1;
-    const payloadLen = payload.byteLength;
-    const checkLen = 2;
-    const cap = payloadOffset + payloadLen + checkLen;
-    const checkOffset = payloadOffset + payloadLen;
-    const raw = new Uint8Array(cap);
-    if (seed) {
-      const encodedPrefix = _Codec._encodePrefix(Prefix.Seed, role);
-      raw.set(encodedPrefix);
-    } else {
-      raw[0] = role;
-    }
-    raw.set(payload, payloadOffset);
-    const checksum = crc16.checksum(raw.slice(0, checkOffset));
-    const dv = new DataView(raw.buffer);
-    dv.setUint16(checkOffset, checksum, true);
-    return base32.encode(raw);
-  }
-  // unsafe decode - no prefix/role validation
-  static _decode(src) {
-    if (src.byteLength < 4) {
-      throw new NKeysError(NKeysErrorCode.InvalidEncoding);
-    }
-    let raw;
-    try {
-      raw = base32.decode(src);
-    } catch (ex) {
-      throw new NKeysError(NKeysErrorCode.InvalidEncoding, { cause: ex });
-    }
-    const checkOffset = raw.byteLength - 2;
-    const dv = new DataView(raw.buffer);
-    const checksum = dv.getUint16(checkOffset, true);
-    const payload = raw.slice(0, checkOffset);
-    if (!crc16.validate(payload, checksum)) {
-      throw new NKeysError(NKeysErrorCode.InvalidChecksum);
-    }
-    return payload;
-  }
-  static _encodePrefix(kind, role) {
-    const b1 = kind | role >> 5;
-    const b2 = (role & 31) << 3;
-    return new Uint8Array([b1, b2]);
-  }
-  static _decodePrefix(raw) {
-    const b1 = raw[0] & 248;
-    const b2 = (raw[0] & 7) << 5 | (raw[1] & 248) >> 3;
-    return new Uint8Array([b1, b2]);
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/nacl.js
-var import_tweetnacl = __toESM(require_nacl_fast(), 1);
-var nacl_default = import_tweetnacl.default;
-
-// node_modules/@nats-io/nkeys/lib/esm/kp.js
-var KP = class {
-  seed;
-  constructor(seed) {
-    this.seed = seed;
-  }
-  getRawSeed() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const sd = Codec.decodeSeed(this.seed);
-    return sd.buf;
-  }
-  getSeed() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    return this.seed;
-  }
-  getPublicKey() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const sd = Codec.decodeSeed(this.seed);
-    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
-    const buf = Codec.encode(sd.prefix, kp.publicKey);
-    return new TextDecoder().decode(buf);
-  }
-  getPrivateKey() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
-    return Codec.encode(Prefix.Private, kp.secretKey);
-  }
-  sign(input) {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
-    return nacl_default.sign.detached(input, kp.secretKey);
-  }
-  verify(input, sig) {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
-    return nacl_default.sign.detached.verify(input, sig, kp.publicKey);
-  }
-  clear() {
-    if (!this.seed) {
-      return;
-    }
-    this.seed.fill(0);
-    this.seed = void 0;
-  }
-  seal(_, _recipient, _nonce) {
-    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
-  }
-  open(_, _sender) {
-    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/public.js
-var PublicKey = class {
-  publicKey;
-  constructor(publicKey) {
-    this.publicKey = publicKey;
-  }
-  getPublicKey() {
-    if (!this.publicKey) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    return new TextDecoder().decode(this.publicKey);
-  }
-  getPrivateKey() {
-    if (!this.publicKey) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    throw new NKeysError(NKeysErrorCode.PublicKeyOnly);
-  }
-  getSeed() {
-    if (!this.publicKey) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    throw new NKeysError(NKeysErrorCode.PublicKeyOnly);
-  }
-  sign(_) {
-    if (!this.publicKey) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    throw new NKeysError(NKeysErrorCode.CannotSign);
-  }
-  verify(input, sig) {
-    if (!this.publicKey) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const buf = Codec._decode(this.publicKey);
-    return nacl_default.sign.detached.verify(input, sig, buf.slice(1));
-  }
-  clear() {
-    if (!this.publicKey) {
-      return;
-    }
-    this.publicKey.fill(0);
-    this.publicKey = void 0;
-  }
-  seal(_, _recipient, _nonce) {
-    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
-  }
-  open(_, _sender) {
-    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/curve.js
-var curveKeyLen = 32;
-var curveDecodeLen = 35;
-var curveNonceLen = 24;
-var XKeyVersionV1 = [120, 107, 118, 49];
-var CurveKP = class {
-  seed;
-  constructor(seed) {
-    this.seed = seed;
-  }
-  clear() {
-    if (!this.seed) {
-      return;
-    }
-    this.seed.fill(0);
-    this.seed = void 0;
-  }
-  getPrivateKey() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    return Codec.encode(Prefix.Private, this.seed);
-  }
-  getPublicKey() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    const pub = nacl_default.scalarMult.base(this.seed);
-    const buf = Codec.encode(Prefix.Curve, pub);
-    return new TextDecoder().decode(buf);
-  }
-  getSeed() {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    return Codec.encodeSeed(Prefix.Curve, this.seed);
-  }
-  sign() {
-    throw new NKeysError(NKeysErrorCode.InvalidCurveOperation);
-  }
-  verify() {
-    throw new NKeysError(NKeysErrorCode.InvalidCurveOperation);
-  }
-  decodePubCurveKey(src) {
-    try {
-      const raw = base32.decode(new TextEncoder().encode(src));
-      if (raw.byteLength !== curveDecodeLen) {
-        throw new NKeysError(NKeysErrorCode.InvalidCurveKey);
-      }
-      if (raw[0] !== Prefix.Curve) {
-        throw new NKeysError(NKeysErrorCode.InvalidPublicKey);
-      }
-      const checkOffset = raw.byteLength - 2;
-      const dv = new DataView(raw.buffer);
-      const checksum = dv.getUint16(checkOffset, true);
-      const payload = raw.slice(0, checkOffset);
-      if (!crc16.validate(payload, checksum)) {
-        throw new NKeysError(NKeysErrorCode.InvalidChecksum);
-      }
-      return payload.slice(1);
-    } catch (ex) {
-      throw new NKeysError(NKeysErrorCode.InvalidRecipient, { cause: ex });
-    }
-  }
-  seal(message, recipient, nonce) {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    if (!nonce) {
-      nonce = nacl_default.randomBytes(curveNonceLen);
-    }
-    const pub = this.decodePubCurveKey(recipient);
-    const out = new Uint8Array(XKeyVersionV1.length + curveNonceLen);
-    out.set(XKeyVersionV1, 0);
-    out.set(nonce, XKeyVersionV1.length);
-    const encrypted = nacl_default.box(message, nonce, pub, this.seed);
-    const fullMessage = new Uint8Array(out.length + encrypted.length);
-    fullMessage.set(out);
-    fullMessage.set(encrypted, out.length);
-    return fullMessage;
-  }
-  open(message, sender) {
-    if (!this.seed) {
-      throw new NKeysError(NKeysErrorCode.ClearedPair);
-    }
-    if (message.length <= curveNonceLen + XKeyVersionV1.length) {
-      throw new NKeysError(NKeysErrorCode.InvalidEncrypted);
-    }
-    for (let i = 0; i < XKeyVersionV1.length; i++) {
-      if (message[i] !== XKeyVersionV1[i]) {
-        throw new NKeysError(NKeysErrorCode.InvalidEncrypted);
-      }
-    }
-    const pub = this.decodePubCurveKey(sender);
-    message = message.slice(XKeyVersionV1.length);
-    const nonce = message.slice(0, curveNonceLen);
-    message = message.slice(curveNonceLen);
-    return nacl_default.box.open(message, nonce, pub, this.seed);
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/nkeys.js
-function createPair(prefix) {
-  const len = prefix === Prefix.Curve ? curveKeyLen : 32;
-  const rawSeed = nacl_default.randomBytes(len);
-  const str = Codec.encodeSeed(prefix, new Uint8Array(rawSeed));
-  return prefix === Prefix.Curve ? new CurveKP(new Uint8Array(rawSeed)) : new KP(str);
-}
-function createOperator() {
-  return createPair(Prefix.Operator);
-}
-function createAccount() {
-  return createPair(Prefix.Account);
-}
-function createUser() {
-  return createPair(Prefix.User);
-}
-function createCluster() {
-  return createPair(Prefix.Cluster);
-}
-function createServer() {
-  return createPair(Prefix.Server);
-}
-function createCurve() {
-  return createPair(Prefix.Curve);
-}
-function fromPublic(src) {
-  const ba = new TextEncoder().encode(src);
-  const raw = Codec._decode(ba);
-  const prefix = Prefixes.parsePrefix(raw[0]);
-  if (Prefixes.isValidPublicPrefix(prefix)) {
-    return new PublicKey(ba);
-  }
-  throw new NKeysError(NKeysErrorCode.InvalidPublicKey);
-}
-function fromCurveSeed(src) {
-  const sd = Codec.decodeSeed(src);
-  if (sd.prefix !== Prefix.Curve) {
-    throw new NKeysError(NKeysErrorCode.InvalidCurveSeed);
-  }
-  if (sd.buf.byteLength !== curveKeyLen) {
-    throw new NKeysError(NKeysErrorCode.InvalidSeedLen);
-  }
-  return new CurveKP(sd.buf);
-}
-function fromSeed(src) {
-  const sd = Codec.decodeSeed(src);
-  if (sd.prefix === Prefix.Curve) {
-    return fromCurveSeed(src);
-  }
-  return new KP(src);
-}
-var Prefix;
-(function(Prefix2) {
-  Prefix2[Prefix2["Unknown"] = -1] = "Unknown";
-  Prefix2[Prefix2["Seed"] = 144] = "Seed";
-  Prefix2[Prefix2["Private"] = 120] = "Private";
-  Prefix2[Prefix2["Operator"] = 112] = "Operator";
-  Prefix2[Prefix2["Server"] = 104] = "Server";
-  Prefix2[Prefix2["Cluster"] = 16] = "Cluster";
-  Prefix2[Prefix2["Account"] = 0] = "Account";
-  Prefix2[Prefix2["User"] = 160] = "User";
-  Prefix2[Prefix2["Curve"] = 184] = "Curve";
-})(Prefix || (Prefix = {}));
-var Prefixes = class {
-  static isValidPublicPrefix(prefix) {
-    return prefix == Prefix.Server || prefix == Prefix.Operator || prefix == Prefix.Cluster || prefix == Prefix.Account || prefix == Prefix.User || prefix == Prefix.Curve;
-  }
-  static startsWithValidPrefix(s) {
-    const c = s[0];
-    return c == "S" || c == "P" || c == "O" || c == "N" || c == "C" || c == "A" || c == "U" || c == "X";
-  }
-  static isValidPrefix(prefix) {
-    const v = this.parsePrefix(prefix);
-    return v !== Prefix.Unknown;
-  }
-  static parsePrefix(v) {
-    switch (v) {
-      case Prefix.Seed:
-        return Prefix.Seed;
-      case Prefix.Private:
-        return Prefix.Private;
-      case Prefix.Operator:
-        return Prefix.Operator;
-      case Prefix.Server:
-        return Prefix.Server;
-      case Prefix.Cluster:
-        return Prefix.Cluster;
-      case Prefix.Account:
-        return Prefix.Account;
-      case Prefix.User:
-        return Prefix.User;
-      case Prefix.Curve:
-        return Prefix.Curve;
-      default:
-        return Prefix.Unknown;
-    }
-  }
-};
-var NKeysErrorCode;
-(function(NKeysErrorCode2) {
-  NKeysErrorCode2["InvalidPrefixByte"] = "nkeys: invalid prefix byte";
-  NKeysErrorCode2["InvalidKey"] = "nkeys: invalid key";
-  NKeysErrorCode2["InvalidPublicKey"] = "nkeys: invalid public key";
-  NKeysErrorCode2["InvalidSeedLen"] = "nkeys: invalid seed length";
-  NKeysErrorCode2["InvalidSeed"] = "nkeys: invalid seed";
-  NKeysErrorCode2["InvalidCurveSeed"] = "nkeys: invalid curve seed";
-  NKeysErrorCode2["InvalidCurveKey"] = "nkeys: not a valid curve key";
-  NKeysErrorCode2["InvalidCurveOperation"] = "nkeys: curve key is not valid for sign/verify";
-  NKeysErrorCode2["InvalidNKeyOperation"] = "keys: only curve key can seal/open";
-  NKeysErrorCode2["InvalidEncoding"] = "nkeys: invalid encoded key";
-  NKeysErrorCode2["InvalidRecipient"] = "nkeys: not a valid recipient public curve key";
-  NKeysErrorCode2["InvalidEncrypted"] = "nkeys: encrypted input is not valid";
-  NKeysErrorCode2["CannotSign"] = "nkeys: cannot sign, no private key available";
-  NKeysErrorCode2["PublicKeyOnly"] = "nkeys: no seed or private key available";
-  NKeysErrorCode2["InvalidChecksum"] = "nkeys: invalid checksum";
-  NKeysErrorCode2["SerializationError"] = "nkeys: serialization error";
-  NKeysErrorCode2["ApiError"] = "nkeys: api error";
-  NKeysErrorCode2["ClearedPair"] = "nkeys: pair is cleared";
-})(NKeysErrorCode || (NKeysErrorCode = {}));
-var NKeysError = class extends Error {
-  code;
-  constructor(code, options) {
-    super(code, options);
-    this.code = code;
-  }
-};
-
-// node_modules/@nats-io/nkeys/lib/esm/util.js
-function encode(bytes) {
-  return btoa(String.fromCharCode(...bytes));
-}
-function decode(b64str) {
-  const bin = atob(b64str);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return bytes;
-}
-
-// node_modules/@nats-io/nkeys/lib/esm/version.js
-var version = "2.1.0";
-
-// node_modules/@nats-io/jwt/lib/esm/keys.js
-function parseKey(v) {
-  if (v instanceof Uint8Array) {
-    v = new TextDecoder().decode(v);
-  }
-  if (v.charAt(0) === "S") {
-    return fromSeed(new TextEncoder().encode(v));
-  }
-  return fromPublic(v);
-}
-function checkKey(v, type = "", seed = false) {
-  const kp = typeof v === "string" || v instanceof Uint8Array ? parseKey(v) : v;
-  const k = kp.getPublicKey();
-  const types = [];
-  if (!Array.isArray(type)) {
-    if (type !== "") {
-      types.push(type);
-    }
-  } else {
-    types.push(...type);
-  }
-  if (type.length > 0 && types.indexOf(k.charAt(0)) === -1) {
-    throw new Error(`unexpected type ${k.charAt(0)} - wanted ${types}`);
-  }
-  if (seed) {
-    kp.getPrivateKey();
-  }
-  return kp;
-}
-
-// node_modules/@nats-io/jwt/lib/esm/jwt.js
-var Algorithms;
-(function(Algorithms2) {
-  Algorithms2["v1"] = "ed25519";
-  Algorithms2["v2"] = "ed25519-nkey";
-})(Algorithms || (Algorithms = {}));
-function initClaim(opts) {
-  const { exp, nbf, aud } = opts;
-  return extend({}, { exp, nbf, aud });
-}
-function initAlgorithm(opts = {}) {
-  if (!opts.algorithm) {
-    opts.algorithm = Algorithms.v2;
-  }
-  return opts;
-}
-async function encodeAccount(name, akp, account = {}, opts = {}) {
-  akp = checkKey(akp, "A", !opts.signer);
-  let signer = akp;
-  if (opts.signer) {
-    signer = checkKey(opts.signer, ["O", "A"], true);
-  }
-  const claim = initClaim(opts);
-  claim.name = name;
-  claim.sub = akp.getPublicKey();
-  claim.nats = account;
-  const o = initAlgorithm(opts);
-  setVersionType(o.algorithm, Types.Account, claim);
-  return await encode2(o.algorithm, claim, signer);
-}
-async function encodeUser(name, ukp, issuer, user = {}, opts = {}) {
-  issuer = checkKey(issuer, "A", !opts.signer);
-  let signer = issuer;
-  if (opts.signer) {
-    signer = checkKey(opts.signer, "A", true);
-  }
-  ukp = checkKey(ukp, "U");
-  const claim = initClaim(opts);
-  claim.name = name;
-  claim.sub = ukp.getPublicKey();
-  claim.nats = opts.scopedUser ? user : defaultUser(user);
-  if (opts.signer) {
-    claim.nats.issuer_account = issuer.getPublicKey();
-  }
-  const o = initAlgorithm(opts);
-  setVersionType(o.algorithm, Types.User, claim);
-  return await encode2(o.algorithm, claim, signer);
-}
-function setVersionType(version4, type, claim) {
-  claim.aud = claim.aud || "NATS";
-  if (version4 === Algorithms.v2) {
-    claim.nats.type = type;
-  } else {
-    claim.type = type;
-  }
-}
-function decode2(jwt) {
-  const chunks = jwt.split(".");
-  if (chunks.length !== 3) {
-    throw new Error(`invalid jwt - ${chunks.length} chunks`);
-  }
-  const h = JSON.parse(Base64UrlCodec.decode(chunks[0]));
-  if (h.typ !== "jwt" && h.typ !== "JWT") {
-    throw new Error(`not a nats jwt - typ ${h.type}`);
-  }
-  if (h.alg !== Algorithms.v1 && h.alg !== Algorithms.v2) {
-    throw new Error(`not a nats jwt - alg ${h.alg}`);
-  }
-  const b = JSON.parse(Base64UrlCodec.decode(chunks[1]));
-  const ipk = checkKey(b.iss);
-  const sig = Base64UrlCodec.decode(chunks[2], true);
-  const te = new TextEncoder();
-  const payload = h.alg === Algorithms.v2 ? `${chunks[0]}.${chunks[1]}` : chunks[1];
-  if (!ipk.verify(te.encode(payload), sig)) {
-    throw new Error("sig verification failed");
-  }
-  return b;
-}
-async function encode2(version4, claim, kp) {
-  claim.iss = kp.getPublicKey();
-  claim.iat = Math.floor(Date.now() / 1e3);
-  const gc = claim;
-  if (version4 === Algorithms.v2) {
-    gc.nats.version = 2;
-  }
-  const te = new TextEncoder();
-  const data = te.encode(JSON.stringify(claim));
-  if (globalThis.crypto && globalThis.crypto.subtle) {
-    const hash = await globalThis.crypto.subtle.digest("SHA-512", data);
-    claim.jti = Base64Codec.encode(new Uint8Array(hash));
-  } else {
-    claim.jti = randomID();
-  }
-  const header = {
-    typ: "JWT",
-    alg: version4
-  };
-  const hstr = Base64UrlCodec.encode(JSON.stringify(header));
-  const bstr = Base64UrlCodec.encode(JSON.stringify(claim));
-  const payload = version4 === Algorithms.v2 ? `${hstr}.${bstr}` : bstr;
-  const sig = Base64UrlCodec.encode(kp.sign(te.encode(payload)));
-  return `${hstr}.${bstr}.${sig}`;
-}
-function fmtCreds(token, kp) {
-  const s = new TextDecoder().decode(kp.getSeed());
-  const creds = `-----BEGIN NATS USER JWT-----
-${token}
-------END NATS USER JWT------
-
-************************* IMPORTANT *************************
-NKEY Seed printed below can be used sign and prove identity.
-NKEYs are sensitive and should be treated as secrets.
-
------BEGIN USER NKEY SEED-----
-${s}
-------END USER NKEY SEED------
-`;
-  return new TextEncoder().encode(creds);
-}
-async function parseCreds(creds) {
-  const TD2 = new TextDecoder();
-  const CREDS = /\s*(?:(?:[-]{3,}[^\n]*[-]{3,}\n)(.+)(?:\n\s*[-]{3,}[^\n]*[-]{3,}\n))/ig;
-  const s = TD2.decode(creds);
-  let m = CREDS.exec(s);
-  if (!m) {
-    return Promise.reject(new Error("bad credentials"));
-  }
-  const jwt = m[1].trim();
-  const uc = await decode2(jwt);
-  const aid = uc.nats.issuer_account ? uc.nats.issuer_account : uc.iss;
-  m = CREDS.exec(s);
-  if (!m) {
-    return Promise.reject(new Error("bad credentials"));
-  }
-  const key = m[1].trim();
-  return Promise.resolve({ key, jwt, uc, aid });
-}
-
 // node_modules/@nats-io/nats-core/lib/esm/encoders.js
 var Empty = new Uint8Array(0);
 var TE = new TextEncoder();
@@ -7442,7 +6402,7 @@ function concat(...bufs) {
   }
   return out;
 }
-function encode3(...a) {
+function encode(...a) {
   const bufs = [];
   for (let i = 0; i < a.length; i++) {
     bufs.push(TE.encode(a[i]));
@@ -7455,7 +6415,7 @@ function encode3(...a) {
   }
   return concat(...bufs);
 }
-function decode3(a) {
+function decode(a) {
   if (!a || a.length === 0) {
     return "";
   }
@@ -7646,7 +6606,7 @@ var errors = {
 };
 
 // node_modules/@nats-io/nats-core/lib/esm/util.js
-function extend2(a, ...b) {
+function extend(a, ...b) {
   for (let i = 0; i < b.length; i++) {
     const o = b[i];
     Object.keys(o).forEach(function(k) {
@@ -10157,6 +9117,811 @@ var Features = class {
   }
 };
 
+// node_modules/@nats-io/nkeys/lib/esm/mod.js
+var mod_exports = {};
+__export(mod_exports, {
+  NKeysError: () => NKeysError,
+  NKeysErrorCode: () => NKeysErrorCode,
+  Prefix: () => Prefix,
+  Prefixes: () => Prefixes,
+  createAccount: () => createAccount,
+  createCluster: () => createCluster,
+  createCurve: () => createCurve,
+  createOperator: () => createOperator,
+  createPair: () => createPair,
+  createServer: () => createServer,
+  createUser: () => createUser,
+  decode: () => decode2,
+  encode: () => encode2,
+  fromCurveSeed: () => fromCurveSeed,
+  fromPublic: () => fromPublic,
+  fromSeed: () => fromSeed,
+  version: () => version
+});
+
+// node_modules/@nats-io/nkeys/lib/esm/crc16.js
+var crc16tab = new Uint16Array([
+  0,
+  4129,
+  8258,
+  12387,
+  16516,
+  20645,
+  24774,
+  28903,
+  33032,
+  37161,
+  41290,
+  45419,
+  49548,
+  53677,
+  57806,
+  61935,
+  4657,
+  528,
+  12915,
+  8786,
+  21173,
+  17044,
+  29431,
+  25302,
+  37689,
+  33560,
+  45947,
+  41818,
+  54205,
+  50076,
+  62463,
+  58334,
+  9314,
+  13379,
+  1056,
+  5121,
+  25830,
+  29895,
+  17572,
+  21637,
+  42346,
+  46411,
+  34088,
+  38153,
+  58862,
+  62927,
+  50604,
+  54669,
+  13907,
+  9842,
+  5649,
+  1584,
+  30423,
+  26358,
+  22165,
+  18100,
+  46939,
+  42874,
+  38681,
+  34616,
+  63455,
+  59390,
+  55197,
+  51132,
+  18628,
+  22757,
+  26758,
+  30887,
+  2112,
+  6241,
+  10242,
+  14371,
+  51660,
+  55789,
+  59790,
+  63919,
+  35144,
+  39273,
+  43274,
+  47403,
+  23285,
+  19156,
+  31415,
+  27286,
+  6769,
+  2640,
+  14899,
+  10770,
+  56317,
+  52188,
+  64447,
+  60318,
+  39801,
+  35672,
+  47931,
+  43802,
+  27814,
+  31879,
+  19684,
+  23749,
+  11298,
+  15363,
+  3168,
+  7233,
+  60846,
+  64911,
+  52716,
+  56781,
+  44330,
+  48395,
+  36200,
+  40265,
+  32407,
+  28342,
+  24277,
+  20212,
+  15891,
+  11826,
+  7761,
+  3696,
+  65439,
+  61374,
+  57309,
+  53244,
+  48923,
+  44858,
+  40793,
+  36728,
+  37256,
+  33193,
+  45514,
+  41451,
+  53516,
+  49453,
+  61774,
+  57711,
+  4224,
+  161,
+  12482,
+  8419,
+  20484,
+  16421,
+  28742,
+  24679,
+  33721,
+  37784,
+  41979,
+  46042,
+  49981,
+  54044,
+  58239,
+  62302,
+  689,
+  4752,
+  8947,
+  13010,
+  16949,
+  21012,
+  25207,
+  29270,
+  46570,
+  42443,
+  38312,
+  34185,
+  62830,
+  58703,
+  54572,
+  50445,
+  13538,
+  9411,
+  5280,
+  1153,
+  29798,
+  25671,
+  21540,
+  17413,
+  42971,
+  47098,
+  34713,
+  38840,
+  59231,
+  63358,
+  50973,
+  55100,
+  9939,
+  14066,
+  1681,
+  5808,
+  26199,
+  30326,
+  17941,
+  22068,
+  55628,
+  51565,
+  63758,
+  59695,
+  39368,
+  35305,
+  47498,
+  43435,
+  22596,
+  18533,
+  30726,
+  26663,
+  6336,
+  2273,
+  14466,
+  10403,
+  52093,
+  56156,
+  60223,
+  64286,
+  35833,
+  39896,
+  43963,
+  48026,
+  19061,
+  23124,
+  27191,
+  31254,
+  2801,
+  6864,
+  10931,
+  14994,
+  64814,
+  60687,
+  56684,
+  52557,
+  48554,
+  44427,
+  40424,
+  36297,
+  31782,
+  27655,
+  23652,
+  19525,
+  15522,
+  11395,
+  7392,
+  3265,
+  61215,
+  65342,
+  53085,
+  57212,
+  44955,
+  49082,
+  36825,
+  40952,
+  28183,
+  32310,
+  20053,
+  24180,
+  11923,
+  16050,
+  3793,
+  7920
+]);
+var crc16 = class _crc16 {
+  // crc16 returns the crc for the data provided.
+  static checksum(data) {
+    let crc = 0;
+    for (let i = 0; i < data.byteLength; i++) {
+      const b = data[i];
+      crc = crc << 8 & 65535 ^ crc16tab[(crc >> 8 ^ b) & 255];
+    }
+    return crc;
+  }
+  // validate will check the calculated crc16 checksum for data against the expected.
+  static validate(data, expected) {
+    const ba = _crc16.checksum(data);
+    return ba == expected;
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/base32.js
+var b32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+var base32 = class {
+  static encode(src) {
+    let bits = 0;
+    let value = 0;
+    const a = new Uint8Array(src);
+    const buf = new Uint8Array(src.byteLength * 2);
+    let j = 0;
+    for (let i = 0; i < a.byteLength; i++) {
+      value = value << 8 | a[i];
+      bits += 8;
+      while (bits >= 5) {
+        const index = value >>> bits - 5 & 31;
+        buf[j++] = b32Alphabet.charAt(index).charCodeAt(0);
+        bits -= 5;
+      }
+    }
+    if (bits > 0) {
+      const index = value << 5 - bits & 31;
+      buf[j++] = b32Alphabet.charAt(index).charCodeAt(0);
+    }
+    return buf.slice(0, j);
+  }
+  static decode(src) {
+    let bits = 0;
+    let byte = 0;
+    let j = 0;
+    const a = new Uint8Array(src);
+    const out = new Uint8Array(a.byteLength * 5 / 8 | 0);
+    for (let i = 0; i < a.byteLength; i++) {
+      const v = String.fromCharCode(a[i]);
+      const vv = b32Alphabet.indexOf(v);
+      if (vv === -1) {
+        throw new Error("Illegal Base32 character: " + a[i]);
+      }
+      byte = byte << 5 | vv;
+      bits += 5;
+      if (bits >= 8) {
+        out[j++] = byte >>> bits - 8 & 255;
+        bits -= 8;
+      }
+    }
+    return out.slice(0, j);
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/codec.js
+var Codec = class _Codec {
+  static encode(prefix, src) {
+    if (!src || !(src instanceof Uint8Array)) {
+      throw new NKeysError(NKeysErrorCode.SerializationError);
+    }
+    if (!Prefixes.isValidPrefix(prefix)) {
+      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
+    }
+    return _Codec._encode(false, prefix, src);
+  }
+  static encodeSeed(role, src) {
+    if (!src) {
+      throw new NKeysError(NKeysErrorCode.ApiError);
+    }
+    if (!Prefixes.isValidPublicPrefix(role)) {
+      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
+    }
+    if (src.byteLength !== 32) {
+      throw new NKeysError(NKeysErrorCode.InvalidSeedLen);
+    }
+    return _Codec._encode(true, role, src);
+  }
+  static decode(expected, src) {
+    if (!Prefixes.isValidPrefix(expected)) {
+      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
+    }
+    const raw = _Codec._decode(src);
+    if (raw[0] !== expected) {
+      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
+    }
+    return raw.slice(1);
+  }
+  static decodeSeed(src) {
+    const raw = _Codec._decode(src);
+    const prefix = _Codec._decodePrefix(raw);
+    if (prefix[0] != Prefix.Seed) {
+      throw new NKeysError(NKeysErrorCode.InvalidSeed);
+    }
+    if (!Prefixes.isValidPublicPrefix(prefix[1])) {
+      throw new NKeysError(NKeysErrorCode.InvalidPrefixByte);
+    }
+    return { buf: raw.slice(2), prefix: prefix[1] };
+  }
+  // unsafe encode no prefix/role validation
+  static _encode(seed, role, payload) {
+    const payloadOffset = seed ? 2 : 1;
+    const payloadLen = payload.byteLength;
+    const checkLen = 2;
+    const cap = payloadOffset + payloadLen + checkLen;
+    const checkOffset = payloadOffset + payloadLen;
+    const raw = new Uint8Array(cap);
+    if (seed) {
+      const encodedPrefix = _Codec._encodePrefix(Prefix.Seed, role);
+      raw.set(encodedPrefix);
+    } else {
+      raw[0] = role;
+    }
+    raw.set(payload, payloadOffset);
+    const checksum = crc16.checksum(raw.slice(0, checkOffset));
+    const dv = new DataView(raw.buffer);
+    dv.setUint16(checkOffset, checksum, true);
+    return base32.encode(raw);
+  }
+  // unsafe decode - no prefix/role validation
+  static _decode(src) {
+    if (src.byteLength < 4) {
+      throw new NKeysError(NKeysErrorCode.InvalidEncoding);
+    }
+    let raw;
+    try {
+      raw = base32.decode(src);
+    } catch (ex) {
+      throw new NKeysError(NKeysErrorCode.InvalidEncoding, { cause: ex });
+    }
+    const checkOffset = raw.byteLength - 2;
+    const dv = new DataView(raw.buffer);
+    const checksum = dv.getUint16(checkOffset, true);
+    const payload = raw.slice(0, checkOffset);
+    if (!crc16.validate(payload, checksum)) {
+      throw new NKeysError(NKeysErrorCode.InvalidChecksum);
+    }
+    return payload;
+  }
+  static _encodePrefix(kind, role) {
+    const b1 = kind | role >> 5;
+    const b2 = (role & 31) << 3;
+    return new Uint8Array([b1, b2]);
+  }
+  static _decodePrefix(raw) {
+    const b1 = raw[0] & 248;
+    const b2 = (raw[0] & 7) << 5 | (raw[1] & 248) >> 3;
+    return new Uint8Array([b1, b2]);
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/nacl.js
+var import_tweetnacl = __toESM(require_nacl_fast(), 1);
+var nacl_default = import_tweetnacl.default;
+
+// node_modules/@nats-io/nkeys/lib/esm/kp.js
+var KP = class {
+  seed;
+  constructor(seed) {
+    this.seed = seed;
+  }
+  getRawSeed() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const sd = Codec.decodeSeed(this.seed);
+    return sd.buf;
+  }
+  getSeed() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    return this.seed;
+  }
+  getPublicKey() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const sd = Codec.decodeSeed(this.seed);
+    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
+    const buf = Codec.encode(sd.prefix, kp.publicKey);
+    return new TextDecoder().decode(buf);
+  }
+  getPrivateKey() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
+    return Codec.encode(Prefix.Private, kp.secretKey);
+  }
+  sign(input) {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
+    return nacl_default.sign.detached(input, kp.secretKey);
+  }
+  verify(input, sig) {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const kp = nacl_default.sign.keyPair.fromSeed(this.getRawSeed());
+    return nacl_default.sign.detached.verify(input, sig, kp.publicKey);
+  }
+  clear() {
+    if (!this.seed) {
+      return;
+    }
+    this.seed.fill(0);
+    this.seed = void 0;
+  }
+  seal(_, _recipient, _nonce) {
+    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
+  }
+  open(_, _sender) {
+    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/public.js
+var PublicKey = class {
+  publicKey;
+  constructor(publicKey) {
+    this.publicKey = publicKey;
+  }
+  getPublicKey() {
+    if (!this.publicKey) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    return new TextDecoder().decode(this.publicKey);
+  }
+  getPrivateKey() {
+    if (!this.publicKey) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    throw new NKeysError(NKeysErrorCode.PublicKeyOnly);
+  }
+  getSeed() {
+    if (!this.publicKey) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    throw new NKeysError(NKeysErrorCode.PublicKeyOnly);
+  }
+  sign(_) {
+    if (!this.publicKey) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    throw new NKeysError(NKeysErrorCode.CannotSign);
+  }
+  verify(input, sig) {
+    if (!this.publicKey) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const buf = Codec._decode(this.publicKey);
+    return nacl_default.sign.detached.verify(input, sig, buf.slice(1));
+  }
+  clear() {
+    if (!this.publicKey) {
+      return;
+    }
+    this.publicKey.fill(0);
+    this.publicKey = void 0;
+  }
+  seal(_, _recipient, _nonce) {
+    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
+  }
+  open(_, _sender) {
+    throw new NKeysError(NKeysErrorCode.InvalidNKeyOperation);
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/curve.js
+var curveKeyLen = 32;
+var curveDecodeLen = 35;
+var curveNonceLen = 24;
+var XKeyVersionV1 = [120, 107, 118, 49];
+var CurveKP = class {
+  seed;
+  constructor(seed) {
+    this.seed = seed;
+  }
+  clear() {
+    if (!this.seed) {
+      return;
+    }
+    this.seed.fill(0);
+    this.seed = void 0;
+  }
+  getPrivateKey() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    return Codec.encode(Prefix.Private, this.seed);
+  }
+  getPublicKey() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    const pub = nacl_default.scalarMult.base(this.seed);
+    const buf = Codec.encode(Prefix.Curve, pub);
+    return new TextDecoder().decode(buf);
+  }
+  getSeed() {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    return Codec.encodeSeed(Prefix.Curve, this.seed);
+  }
+  sign() {
+    throw new NKeysError(NKeysErrorCode.InvalidCurveOperation);
+  }
+  verify() {
+    throw new NKeysError(NKeysErrorCode.InvalidCurveOperation);
+  }
+  decodePubCurveKey(src) {
+    try {
+      const raw = base32.decode(new TextEncoder().encode(src));
+      if (raw.byteLength !== curveDecodeLen) {
+        throw new NKeysError(NKeysErrorCode.InvalidCurveKey);
+      }
+      if (raw[0] !== Prefix.Curve) {
+        throw new NKeysError(NKeysErrorCode.InvalidPublicKey);
+      }
+      const checkOffset = raw.byteLength - 2;
+      const dv = new DataView(raw.buffer);
+      const checksum = dv.getUint16(checkOffset, true);
+      const payload = raw.slice(0, checkOffset);
+      if (!crc16.validate(payload, checksum)) {
+        throw new NKeysError(NKeysErrorCode.InvalidChecksum);
+      }
+      return payload.slice(1);
+    } catch (ex) {
+      throw new NKeysError(NKeysErrorCode.InvalidRecipient, { cause: ex });
+    }
+  }
+  seal(message, recipient, nonce) {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    if (!nonce) {
+      nonce = nacl_default.randomBytes(curveNonceLen);
+    }
+    const pub = this.decodePubCurveKey(recipient);
+    const out = new Uint8Array(XKeyVersionV1.length + curveNonceLen);
+    out.set(XKeyVersionV1, 0);
+    out.set(nonce, XKeyVersionV1.length);
+    const encrypted = nacl_default.box(message, nonce, pub, this.seed);
+    const fullMessage = new Uint8Array(out.length + encrypted.length);
+    fullMessage.set(out);
+    fullMessage.set(encrypted, out.length);
+    return fullMessage;
+  }
+  open(message, sender) {
+    if (!this.seed) {
+      throw new NKeysError(NKeysErrorCode.ClearedPair);
+    }
+    if (message.length <= curveNonceLen + XKeyVersionV1.length) {
+      throw new NKeysError(NKeysErrorCode.InvalidEncrypted);
+    }
+    for (let i = 0; i < XKeyVersionV1.length; i++) {
+      if (message[i] !== XKeyVersionV1[i]) {
+        throw new NKeysError(NKeysErrorCode.InvalidEncrypted);
+      }
+    }
+    const pub = this.decodePubCurveKey(sender);
+    message = message.slice(XKeyVersionV1.length);
+    const nonce = message.slice(0, curveNonceLen);
+    message = message.slice(curveNonceLen);
+    return nacl_default.box.open(message, nonce, pub, this.seed);
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/nkeys.js
+function createPair(prefix) {
+  const len = prefix === Prefix.Curve ? curveKeyLen : 32;
+  const rawSeed = nacl_default.randomBytes(len);
+  const str = Codec.encodeSeed(prefix, new Uint8Array(rawSeed));
+  return prefix === Prefix.Curve ? new CurveKP(new Uint8Array(rawSeed)) : new KP(str);
+}
+function createOperator() {
+  return createPair(Prefix.Operator);
+}
+function createAccount() {
+  return createPair(Prefix.Account);
+}
+function createUser() {
+  return createPair(Prefix.User);
+}
+function createCluster() {
+  return createPair(Prefix.Cluster);
+}
+function createServer() {
+  return createPair(Prefix.Server);
+}
+function createCurve() {
+  return createPair(Prefix.Curve);
+}
+function fromPublic(src) {
+  const ba = new TextEncoder().encode(src);
+  const raw = Codec._decode(ba);
+  const prefix = Prefixes.parsePrefix(raw[0]);
+  if (Prefixes.isValidPublicPrefix(prefix)) {
+    return new PublicKey(ba);
+  }
+  throw new NKeysError(NKeysErrorCode.InvalidPublicKey);
+}
+function fromCurveSeed(src) {
+  const sd = Codec.decodeSeed(src);
+  if (sd.prefix !== Prefix.Curve) {
+    throw new NKeysError(NKeysErrorCode.InvalidCurveSeed);
+  }
+  if (sd.buf.byteLength !== curveKeyLen) {
+    throw new NKeysError(NKeysErrorCode.InvalidSeedLen);
+  }
+  return new CurveKP(sd.buf);
+}
+function fromSeed(src) {
+  const sd = Codec.decodeSeed(src);
+  if (sd.prefix === Prefix.Curve) {
+    return fromCurveSeed(src);
+  }
+  return new KP(src);
+}
+var Prefix;
+(function(Prefix2) {
+  Prefix2[Prefix2["Unknown"] = -1] = "Unknown";
+  Prefix2[Prefix2["Seed"] = 144] = "Seed";
+  Prefix2[Prefix2["Private"] = 120] = "Private";
+  Prefix2[Prefix2["Operator"] = 112] = "Operator";
+  Prefix2[Prefix2["Server"] = 104] = "Server";
+  Prefix2[Prefix2["Cluster"] = 16] = "Cluster";
+  Prefix2[Prefix2["Account"] = 0] = "Account";
+  Prefix2[Prefix2["User"] = 160] = "User";
+  Prefix2[Prefix2["Curve"] = 184] = "Curve";
+})(Prefix || (Prefix = {}));
+var Prefixes = class {
+  static isValidPublicPrefix(prefix) {
+    return prefix == Prefix.Server || prefix == Prefix.Operator || prefix == Prefix.Cluster || prefix == Prefix.Account || prefix == Prefix.User || prefix == Prefix.Curve;
+  }
+  static startsWithValidPrefix(s) {
+    const c = s[0];
+    return c == "S" || c == "P" || c == "O" || c == "N" || c == "C" || c == "A" || c == "U" || c == "X";
+  }
+  static isValidPrefix(prefix) {
+    const v = this.parsePrefix(prefix);
+    return v !== Prefix.Unknown;
+  }
+  static parsePrefix(v) {
+    switch (v) {
+      case Prefix.Seed:
+        return Prefix.Seed;
+      case Prefix.Private:
+        return Prefix.Private;
+      case Prefix.Operator:
+        return Prefix.Operator;
+      case Prefix.Server:
+        return Prefix.Server;
+      case Prefix.Cluster:
+        return Prefix.Cluster;
+      case Prefix.Account:
+        return Prefix.Account;
+      case Prefix.User:
+        return Prefix.User;
+      case Prefix.Curve:
+        return Prefix.Curve;
+      default:
+        return Prefix.Unknown;
+    }
+  }
+};
+var NKeysErrorCode;
+(function(NKeysErrorCode2) {
+  NKeysErrorCode2["InvalidPrefixByte"] = "nkeys: invalid prefix byte";
+  NKeysErrorCode2["InvalidKey"] = "nkeys: invalid key";
+  NKeysErrorCode2["InvalidPublicKey"] = "nkeys: invalid public key";
+  NKeysErrorCode2["InvalidSeedLen"] = "nkeys: invalid seed length";
+  NKeysErrorCode2["InvalidSeed"] = "nkeys: invalid seed";
+  NKeysErrorCode2["InvalidCurveSeed"] = "nkeys: invalid curve seed";
+  NKeysErrorCode2["InvalidCurveKey"] = "nkeys: not a valid curve key";
+  NKeysErrorCode2["InvalidCurveOperation"] = "nkeys: curve key is not valid for sign/verify";
+  NKeysErrorCode2["InvalidNKeyOperation"] = "keys: only curve key can seal/open";
+  NKeysErrorCode2["InvalidEncoding"] = "nkeys: invalid encoded key";
+  NKeysErrorCode2["InvalidRecipient"] = "nkeys: not a valid recipient public curve key";
+  NKeysErrorCode2["InvalidEncrypted"] = "nkeys: encrypted input is not valid";
+  NKeysErrorCode2["CannotSign"] = "nkeys: cannot sign, no private key available";
+  NKeysErrorCode2["PublicKeyOnly"] = "nkeys: no seed or private key available";
+  NKeysErrorCode2["InvalidChecksum"] = "nkeys: invalid checksum";
+  NKeysErrorCode2["SerializationError"] = "nkeys: serialization error";
+  NKeysErrorCode2["ApiError"] = "nkeys: api error";
+  NKeysErrorCode2["ClearedPair"] = "nkeys: pair is cleared";
+})(NKeysErrorCode || (NKeysErrorCode = {}));
+var NKeysError = class extends Error {
+  code;
+  constructor(code, options) {
+    super(code, options);
+    this.code = code;
+  }
+};
+
+// node_modules/@nats-io/nkeys/lib/esm/util.js
+function encode2(bytes) {
+  return btoa(String.fromCharCode(...bytes));
+}
+function decode2(b64str) {
+  const bin = atob(b64str);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+// node_modules/@nats-io/nkeys/lib/esm/version.js
+var version = "2.1.0";
+
 // node_modules/@nats-io/nats-core/lib/esm/authenticator.js
 function isAsyncAuth(a) {
   return typeof a?.then === "function";
@@ -10321,7 +10086,7 @@ function parseOptions(opts) {
   if (opts.servers && opts.servers.length === 0) {
     opts.servers = [dhp];
   }
-  const options = extend2(defaultOptions(), opts);
+  const options = extend(defaultOptions(), opts);
   if (options.timeout === void 0 || options.timeout === 0) {
     options.timeout = DEFAULT_CONNECT_TIMEOUT;
   }
@@ -10624,8 +10389,8 @@ var RequestOne = class extends BaseRequest {
 // node_modules/@nats-io/nats-core/lib/esm/protocol.js
 var FLUSH_THRESHOLD = 1024 * 32;
 var INFO = /^INFO\s+([^\r\n]+)\r\n/i;
-var PONG_CMD = encode3("PONG\r\n");
-var PING_CMD = encode3("PING\r\n");
+var PONG_CMD = encode("PONG\r\n");
+var PING_CMD = encode("PING\r\n");
 var DEFAULT_CLOSE_TIMEOUT = 2e3;
 var ERR_RECONNECT_HANDLER_FAILED = "client option reconnectToServer handler failed";
 var ERR_RECONNECT_HANDLER_NOT_IN_POOL = "returned server is not in the pool";
@@ -10658,7 +10423,7 @@ var Connect = class {
     this.pedantic = opts.pedantic;
     this.tls_required = opts.tls ? true : void 0;
     this.name = opts.name;
-    extend2(this, auth || {});
+    extend(this, auth || {});
   }
 };
 var SlowNotifier = class {
@@ -10697,7 +10462,7 @@ var SubscriptionImpl = class extends QueuedIteratorImpl {
   slow;
   constructor(protocol, subject, opts = {}) {
     super();
-    extend2(this, opts);
+    extend(this, opts);
     this.protocol = protocol;
     this.subject = subject;
     this.draining = false;
@@ -10911,7 +10676,7 @@ function traceHeaders(options) {
   return h;
 }
 function parseInfo(m, ignoreClusterUpdates) {
-  const info = JSON.parse(decode3(m));
+  const info = JSON.parse(decode(m));
   parseSemVer(info.version);
   if (ignoreClusterUpdates) {
     delete info.connect_urls;
@@ -11374,7 +11139,7 @@ var ProtocolHandler = class _ProtocolHandler {
     }
   }
   processError(m) {
-    let s = decode3(m);
+    let s = decode(m);
     if (s.startsWith("'") && s.endsWith("'")) {
       s = s.slice(1, s.length - 1);
     }
@@ -11490,7 +11255,7 @@ var ProtocolHandler = class _ProtocolHandler {
       c.no_responders = true;
     }
     const cs = JSON.stringify(c);
-    this.transport.send(encode3(`CONNECT ${cs}${CR_LF}`));
+    this.transport.send(encode(`CONNECT ${cs}${CR_LF}`));
     this.transport.send(PING_CMD);
   }
   push(e) {
@@ -11540,7 +11305,7 @@ var ProtocolHandler = class _ProtocolHandler {
     const len = this.outbound.length();
     let buf;
     if (typeof cmd === "string") {
-      buf = encode3(cmd);
+      buf = encode(cmd);
     } else {
       buf = cmd;
     }
@@ -11703,7 +11468,7 @@ var ProtocolHandler = class _ProtocolHandler {
       }
     });
     if (cmds.length) {
-      this.transport.send(encode3(cmds.join("")));
+      this.transport.send(encode(cmds.join("")));
     }
   }
   async close(err) {
@@ -12920,7 +12685,7 @@ function defaultJsOptions(opts) {
     opts.apiPrefix = `$JS.${opts.domain}.API`;
     delete opts.domain;
   }
-  return extend2({ apiPrefix: defaultPrefix, timeout: defaultTimeout }, opts);
+  return extend({ apiPrefix: defaultPrefix, timeout: defaultTimeout }, opts);
 }
 var BaseApiClientImpl = class {
   nc;
@@ -16967,7 +16732,7 @@ var NodeTransport = class {
     if (this.options.tls && typeof this.options.tls === "object") {
       try {
         const certOpts = await this.loadClientCerts() || {};
-        tlsOpts = extend2(tlsOpts, this.options.tls, certOpts);
+        tlsOpts = extend(tlsOpts, this.options.tls, certOpts);
       } catch (err) {
         return Promise.reject(new errors.ConnectionError(err.message, { cause: err }));
       }
@@ -17018,7 +16783,7 @@ var NodeTransport = class {
     if (this.options.tls && typeof this.options.tls === "object") {
       try {
         const certOpts = await this.loadClientCerts() || {};
-        tlsOpts = extend2(tlsOpts, this.options.tls, certOpts);
+        tlsOpts = extend(tlsOpts, this.options.tls, certOpts);
       } catch (err) {
         return Promise.reject(new errors.ConnectionError(err.message, {
           cause: err
@@ -17332,16 +17097,256 @@ function isOfTheBoard(error) {
 function asRefusal2(error, server) {
   if (error instanceof BoardRefusal || !isOfTheBoard(error)) return error;
   const causes = withItsCauses(error);
-  if (causes.some((one) => one instanceof PermissionViolationError)) return answered(new BoardRefusal("not-granted", "the board's server refused a request its credential does not permit; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
+  if (requestNotPermitted(error) !== void 0) return answered(new BoardRefusal("not-granted", "the board's server refused a request its credential does not permit; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
   if (causes.some((one) => one instanceof JetStreamApiError || one instanceof JetStreamError)) return answered(new BoardRefusal("board-failed", error.message));
   if (causes.some((one) => CREDENTIAL_JUDGED.has(one.message.toLowerCase()))) return new BoardRefusal("not-granted", `the board's server refused the credential: ${error.message}`);
   const reached = causes.some((one) => one.message === NO_TLS_OFFERED) ? "reached encrypted" : "reached";
   return new BoardRefusal("no-board", `the NATS board at ${server} cannot be ${reached}: ${error.message}`);
 }
+function requestNotPermitted(error) {
+  return withItsCauses(error).find((one) => one instanceof PermissionViolationError);
+}
 function withItsCauses(error) {
   const causes = [];
   for (let one = error; one instanceof Error && !causes.includes(one); one = one.cause) causes.push(one);
   return causes;
+}
+
+// node_modules/@nats-io/jwt/lib/esm/base64.js
+var Base64Codec = class {
+  static encode(bytes) {
+    if (typeof bytes === "string") {
+      return btoa(bytes);
+    }
+    const a = Array.from(bytes);
+    return btoa(String.fromCharCode(...a));
+  }
+  static decode(s, binary = false) {
+    const bin = atob(s);
+    if (!binary) {
+      return bin;
+    }
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  }
+};
+var Base64UrlCodec = class _Base64UrlCodec {
+  static encode(bytes) {
+    return _Base64UrlCodec.toB64URLEncoding(Base64Codec.encode(bytes));
+  }
+  static decode(s, binary = false) {
+    return Base64Codec.decode(_Base64UrlCodec.fromB64URLEncoding(s), binary);
+  }
+  static toB64URLEncoding(b64str) {
+    b64str = b64str.replace(/=/g, "");
+    b64str = b64str.replace(/\+/g, "-");
+    return b64str.replace(/\//g, "_");
+  }
+  static fromB64URLEncoding(b64str) {
+    b64str = b64str.replace(/_/g, "/");
+    b64str = b64str.replace(/-/g, "+");
+    return b64str;
+  }
+};
+
+// node_modules/@nats-io/jwt/lib/esm/types.js
+var Types;
+(function(Types2) {
+  Types2["Operator"] = "operator";
+  Types2["Account"] = "account";
+  Types2["User"] = "user";
+  Types2["Activation"] = "activation";
+  Types2["AuthorizationResponse"] = "authorization_response";
+})(Types || (Types = {}));
+
+// node_modules/@nats-io/jwt/lib/esm/util.js
+function defaultUser(d = {}) {
+  return extend2({ data: -1, payload: -1, subs: -1 }, d);
+}
+function extend2(a, ...b) {
+  for (let i = 0; i < b.length; i++) {
+    const o = b[i];
+    Object.assign(a, o);
+  }
+  return a;
+}
+function randomValues(array) {
+  for (let i = 0; i < array.length; i++) {
+    array[i] = Math.floor(Math.random() * 255);
+  }
+}
+function randomID() {
+  const buf = new Uint8Array(12);
+  randomValues(buf);
+  const a = Array.from(buf);
+  return btoa(String.fromCharCode(...a));
+}
+
+// node_modules/@nats-io/jwt/lib/esm/keys.js
+function parseKey(v) {
+  if (v instanceof Uint8Array) {
+    v = new TextDecoder().decode(v);
+  }
+  if (v.charAt(0) === "S") {
+    return fromSeed(new TextEncoder().encode(v));
+  }
+  return fromPublic(v);
+}
+function checkKey(v, type = "", seed = false) {
+  const kp = typeof v === "string" || v instanceof Uint8Array ? parseKey(v) : v;
+  const k = kp.getPublicKey();
+  const types = [];
+  if (!Array.isArray(type)) {
+    if (type !== "") {
+      types.push(type);
+    }
+  } else {
+    types.push(...type);
+  }
+  if (type.length > 0 && types.indexOf(k.charAt(0)) === -1) {
+    throw new Error(`unexpected type ${k.charAt(0)} - wanted ${types}`);
+  }
+  if (seed) {
+    kp.getPrivateKey();
+  }
+  return kp;
+}
+
+// node_modules/@nats-io/jwt/lib/esm/jwt.js
+var Algorithms;
+(function(Algorithms2) {
+  Algorithms2["v1"] = "ed25519";
+  Algorithms2["v2"] = "ed25519-nkey";
+})(Algorithms || (Algorithms = {}));
+function initClaim(opts) {
+  const { exp, nbf, aud } = opts;
+  return extend2({}, { exp, nbf, aud });
+}
+function initAlgorithm(opts = {}) {
+  if (!opts.algorithm) {
+    opts.algorithm = Algorithms.v2;
+  }
+  return opts;
+}
+async function encodeUser(name, ukp, issuer, user = {}, opts = {}) {
+  issuer = checkKey(issuer, "A", !opts.signer);
+  let signer = issuer;
+  if (opts.signer) {
+    signer = checkKey(opts.signer, "A", true);
+  }
+  ukp = checkKey(ukp, "U");
+  const claim = initClaim(opts);
+  claim.name = name;
+  claim.sub = ukp.getPublicKey();
+  claim.nats = opts.scopedUser ? user : defaultUser(user);
+  if (opts.signer) {
+    claim.nats.issuer_account = issuer.getPublicKey();
+  }
+  const o = initAlgorithm(opts);
+  setVersionType(o.algorithm, Types.User, claim);
+  return await encode3(o.algorithm, claim, signer);
+}
+function setVersionType(version4, type, claim) {
+  claim.aud = claim.aud || "NATS";
+  if (version4 === Algorithms.v2) {
+    claim.nats.type = type;
+  } else {
+    claim.type = type;
+  }
+}
+function decode3(jwt) {
+  const chunks = jwt.split(".");
+  if (chunks.length !== 3) {
+    throw new Error(`invalid jwt - ${chunks.length} chunks`);
+  }
+  const h = JSON.parse(Base64UrlCodec.decode(chunks[0]));
+  if (h.typ !== "jwt" && h.typ !== "JWT") {
+    throw new Error(`not a nats jwt - typ ${h.type}`);
+  }
+  if (h.alg !== Algorithms.v1 && h.alg !== Algorithms.v2) {
+    throw new Error(`not a nats jwt - alg ${h.alg}`);
+  }
+  const b = JSON.parse(Base64UrlCodec.decode(chunks[1]));
+  const ipk = checkKey(b.iss);
+  const sig = Base64UrlCodec.decode(chunks[2], true);
+  const te = new TextEncoder();
+  const payload = h.alg === Algorithms.v2 ? `${chunks[0]}.${chunks[1]}` : chunks[1];
+  if (!ipk.verify(te.encode(payload), sig)) {
+    throw new Error("sig verification failed");
+  }
+  return b;
+}
+async function encode3(version4, claim, kp) {
+  claim.iss = kp.getPublicKey();
+  claim.iat = Math.floor(Date.now() / 1e3);
+  const gc = claim;
+  if (version4 === Algorithms.v2) {
+    gc.nats.version = 2;
+  }
+  const te = new TextEncoder();
+  const data = te.encode(JSON.stringify(claim));
+  if (globalThis.crypto && globalThis.crypto.subtle) {
+    const hash = await globalThis.crypto.subtle.digest("SHA-512", data);
+    claim.jti = Base64Codec.encode(new Uint8Array(hash));
+  } else {
+    claim.jti = randomID();
+  }
+  const header = {
+    typ: "JWT",
+    alg: version4
+  };
+  const hstr = Base64UrlCodec.encode(JSON.stringify(header));
+  const bstr = Base64UrlCodec.encode(JSON.stringify(claim));
+  const payload = version4 === Algorithms.v2 ? `${hstr}.${bstr}` : bstr;
+  const sig = Base64UrlCodec.encode(kp.sign(te.encode(payload)));
+  return `${hstr}.${bstr}.${sig}`;
+}
+function fmtCreds(token, kp) {
+  const s = new TextDecoder().decode(kp.getSeed());
+  const creds = `-----BEGIN NATS USER JWT-----
+${token}
+------END NATS USER JWT------
+
+************************* IMPORTANT *************************
+NKEY Seed printed below can be used sign and prove identity.
+NKEYs are sensitive and should be treated as secrets.
+
+-----BEGIN USER NKEY SEED-----
+${s}
+------END USER NKEY SEED------
+`;
+  return new TextEncoder().encode(creds);
+}
+async function parseCreds(creds) {
+  const TD2 = new TextDecoder();
+  const CREDS = /\s*(?:(?:[-]{3,}[^\n]*[-]{3,}\n)(.+)(?:\n\s*[-]{3,}[^\n]*[-]{3,}\n))/ig;
+  const s = TD2.decode(creds);
+  let m = CREDS.exec(s);
+  if (!m) {
+    return Promise.reject(new Error("bad credentials"));
+  }
+  const jwt = m[1].trim();
+  const uc = await decode3(jwt);
+  const aid = uc.nats.issuer_account ? uc.nats.issuer_account : uc.iss;
+  m = CREDS.exec(s);
+  if (!m) {
+    return Promise.reject(new Error("bad credentials"));
+  }
+  const key = m[1].trim();
+  return Promise.resolve({ key, jwt, uc, aid });
+}
+
+// src/nats/jwt-claims.mjs
+function claimsOf(jwt) {
+  decode3(jwt);
+  const payload = Buffer.from(jwt.split(".")[1], "base64url").toString("utf8");
+  return JSON.parse(payload, asWritten);
+}
+function asWritten(_key, value, { source }) {
+  return typeof value === "number" && !Number.isSafeInteger(value) ? JSON.rawJSON(source) : value;
 }
 
 // src/nats/keeper.mjs
@@ -17456,6 +17461,7 @@ function unreadSources() {
 // src/nats/subjects.mjs
 import { createHash } from "node:crypto";
 var END = "=";
+var REVOKING = `${END}.revoking`;
 var tokens = (member) => member.toSubjectTokens();
 var digest = (member) => createHash("sha256").update(member.toString()).digest("hex").slice(0, 40);
 var VIEWS = 4;
@@ -17483,7 +17489,8 @@ var SUBJECTS = Object.freeze({
   unreadOf: (member) => `${tokens(member)}.${END}.>`,
   issued: (member, user) => `${tokens(member)}.${END}.${user}`,
   issuedTo: (member) => `${tokens(member)}.${END}.*`,
-  issuedMember: (key) => MemberId.fromSubjectTokens(key.split(`.${END}.`)[0]),
+  revoking: REVOKING,
+  issuedMember: (key) => key === REVOKING ? void 0 : MemberId.fromSubjectTokens(key.split(`.${END}.`)[0]),
   listener: (member) => `listener-${digest(member)}`,
   views: (member) => Array.from({ length: VIEWS }, (_, index) => `view-${digest(member)}-${index}`),
   inboxPrefix: (member) => `_INBOX.${tokens(member)}.${END}`
@@ -17520,7 +17527,7 @@ var STORE_REFUSED = 10077;
 var WRONG_LAST_SEQUENCE = 10071;
 async function connectBoard(config, keeper, timing) {
   if (keeper === void 0 || keeper === "") throw new BoardRefusal("no-credential", "the NATS board takes a member's credential from its keeper; start one with `board keep` and name its socket in BOARD_KEEPER");
-  const claims = decode2((await askKeeper(keeper)).jwt);
+  const claims = claimsOf((await askKeeper(keeper)).jwt);
   const member = MemberId.parse(claims.name);
   const authenticator = async (nonce) => askKeeper(keeper, { nonce });
   const client = await openClient(config, { authenticator, inboxPrefix: SUBJECTS.inboxPrefix(member), views: () => SUBJECTS.views(member) }, timing, transportFor(config.server));
@@ -17640,6 +17647,9 @@ function isConditional(options) {
 }
 function reasking(nc) {
   const request = (subject, data, options) => isConditional(options) ? nc.request(subject, data, options) : askedAgain(nc, () => nc.request(subject, data, options));
+  return requestingBy(nc, request);
+}
+function requestingBy(nc, request) {
   return new Proxy(nc, {
     get: (target, name) => {
       if (name === "request") return request;
@@ -17934,7 +17944,7 @@ function refuseLongerThanALine(jwt, name) {
 async function credentialFrom(text2, { account }) {
   try {
     const { jwt, key, aid } = await parseCreds(new TextEncoder().encode(text2));
-    const claims = decode2(jwt);
+    const claims = claimsOf(jwt);
     const user = fromSeed(new TextEncoder().encode(key));
     if (aid !== account) throw new Error(`it is issued for the account ${aid}, not ${account}`);
     if (claims.sub !== user.getPublicKey()) throw new Error("its seed is not its user");
@@ -17942,6 +17952,11 @@ async function credentialFrom(text2, { account }) {
   } catch (error) {
     throw new BoardRefusal("bad-credential", `not a member's credential for this board: ${error.message}`);
   }
+}
+async function userOf2(text2) {
+  const { jwt } = await parseCreds(new TextEncoder().encode(text2));
+  const { name, sub } = claimsOf(jwt);
+  return `${name} (${sub})`;
 }
 function accountKey(seed) {
   try {
@@ -18699,25 +18714,34 @@ async function bucketMade(kvm, bucket, options) {
 }
 
 // src/nats/revocation.mjs
-function revokedClaims(accountJwt, users, at) {
+import { createHash as createHash2 } from "node:crypto";
+var ANY_ISSUE_TIME = 864e10;
+function revokedClaims(accountJwt, users, now) {
   const claims = accountClaimsOf(accountJwt);
-  const revoked = Object.fromEntries(users.map((user) => [user, Math.floor(at.getTime() / 1e3)]));
-  const revocations = { ...claims.nats.revocations ?? {}, ...revoked };
-  return { name: claims.name, account: claims.sub, claims: { ...claims.nats, revocations } };
+  const revocations = { ...claims.nats.revocations ?? {}, ...Object.fromEntries(users.map((user) => [user, ANY_ISSUE_TIME])) };
+  return { ...claims, iat: Math.max(Math.floor(now / 1e3), claims.iat + 1), nats: { ...claims.nats, revocations } };
 }
-async function signedAccount({ name, account, claims }, operatorSeed) {
+function signedAccount({ jti: _replaced, ...claims }, operatorSeed) {
+  const operator = operatorKey(operatorSeed);
+  const issued = { ...claims, iss: operator.getPublicKey() };
+  const jti = createHash2("sha512").update(JSON.stringify(issued)).digest("base64");
+  const signed = `${base64url({ typ: "JWT", alg: Algorithms.v2 })}.${base64url({ ...issued, jti })}`;
+  return `${signed}.${Buffer.from(operator.sign(new TextEncoder().encode(signed))).toString("base64url")}`;
+}
+var base64url = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+function operatorKey(seed) {
   let operator;
   try {
-    operator = fromSeed(new TextEncoder().encode(operatorSeed));
+    operator = fromSeed(new TextEncoder().encode(seed));
   } catch (error) {
     throw new BoardRefusal("bad-credential", `the operator key is not a key's seed: ${error.message}`);
   }
   if (!operator.getPublicKey().startsWith("O")) throw new BoardRefusal("bad-credential", "the operator key is not an operator's key");
-  return encodeAccount(name, account, claims, { signer: operator });
+  return operator;
 }
 function accountClaimsOf(jwt) {
   try {
-    const claims = decode2(jwt);
+    const claims = claimsOf(jwt);
     if (claims.nats?.type !== "account") throw new Error(`it is a ${claims.nats?.type} JWT`);
     return claims;
   } catch (error) {
@@ -18725,25 +18749,117 @@ function accountClaimsOf(jwt) {
   }
 }
 
+// src/nats/revocation-turn.mjs
+var HOLDER = { server: "text", client: "positive-integer" };
+var REFUSAL9 = { code: "bad-record", what: "the turn to revoke" };
+var LOOK_MS2 = 50;
+var NO_CLIENT = Number.MAX_SAFE_INTEGER;
+async function turnTaken(client, nc, timing) {
+  await askedForNothing(nc);
+  const read = () => heldTurn(client);
+  const text2 = JSON.stringify({ server: nc.info.server_id, client: nc.info.client_id });
+  for (; ; ) {
+    const turn = await read();
+    if (turn.holder !== void 0) await connectionClosed(nc, turn.holder, timing);
+    if (await writtenOnRevision(client, { bucket: BUCKETS.issued, key: SUBJECTS.revoking, revision: turn.revision, text: text2 }, read)) return;
+  }
+}
+async function askedForNothing(nc) {
+  for (const request of ["CONNZ", "KICK"]) await askedOfServer(nc, { server: nc.info.server_id, client: NO_CLIENT }, request);
+}
+async function connectionClosed(nc, holder, { clock, lease }) {
+  const kept = lasting(clock, lease);
+  try {
+    while (!await isClosed(nc, holder)) {
+      if (kept.isOver()) await askedOfServer(nc, holder, "KICK");
+      else await clock.sleep(LOOK_MS2);
+    }
+  } finally {
+    kept.stop();
+  }
+}
+function lasting(clock, ms) {
+  const stopped = new AbortController();
+  let over = false;
+  clock.sleep(ms, { signal: stopped.signal }).then(() => {
+    over = true;
+  }, () => {
+  });
+  return { isOver: () => over, stop: () => stopped.abort() };
+}
+async function heldTurn(client) {
+  const entry = await (await client.bucket(BUCKETS.issued)).get(SUBJECTS.revoking);
+  if (entry === null) return { text: void 0, revision: 0, holder: void 0 };
+  const text2 = entry.string();
+  return { text: text2, revision: entry.revision, holder: holderOf(text2) };
+}
+function holderOf(text2) {
+  try {
+    return shaped(parsedJson(text2, REFUSAL9), HOLDER, REFUSAL9);
+  } catch (error) {
+    if (error instanceof BoardRefusal) return void 0;
+    throw error;
+  }
+}
+async function isClosed(nc, holder) {
+  const answer2 = await askedOfServer(nc, holder, "CONNZ");
+  return answer2 === void 0 || answer2.data?.connections?.length === 0;
+}
+async function askedOfServer(nc, { server, client }, request) {
+  try {
+    return (await nc.request(`$SYS.REQ.SERVER.${server}.${request}`, JSON.stringify({ cid: client }))).json();
+  } catch (error) {
+    if (error instanceof RequestError && error.isNoResponders()) return void 0;
+    throw error;
+  }
+}
+
 // src/nats/installation.mjs
-var REVOKING = { signingKey: "text", operatorKey: "text", system: "text" };
+var REVOKING2 = { signingKey: "text", operatorKey: "text", system: "text" };
 async function issue(config, { member, grants, input }, timing) {
   const signingSeed = input.trim();
   const { credential, user } = await mintCredential({ account: config.issuer, signingSeed, grants: await readGrants(grants), member });
   await asInstallation(config, signingSeed, async (client) => (await client.bucket(BUCKETS.issued)).put(SUBJECTS.issued(member, user), ""), timing);
   return { member: member.toString(), credential };
 }
-async function revoke(config, { member, input }, timing, { transport = connect, usersOf = (keys) => asInstallation(config, keys.signingKey.trim(), (client) => usersIssuedTo(client, member), timing) } = {}) {
-  const now = dateAt(timing.clock.now());
-  const keys = shaped(jsonOf(input), REVOKING, { code: "bad-credential", what: "the keys of a revocation" });
-  const users = await usersOf(keys);
-  await asSystem(config, keys.system, async (nc) => {
-    const current = (await nc.request(`$SYS.REQ.ACCOUNT.${config.issuer}.CLAIMS.LOOKUP`, "")).string();
-    const revised = await signedAccount(revokedClaims(current, users, now), keys.operatorKey.trim());
-    const answer2 = (await nc.request("$SYS.REQ.CLAIMS.UPDATE", revised)).json();
-    if (answer2.error !== void 0) throw new BoardRefusal("board-failed", `the server did not take the revised account: ${answer2.error.description}`);
-  }, timing, transport);
-  return { revoked: member.toString(), users };
+var LEASES_TO_REVOKE = 2;
+var REVOKING_NEEDS = "a revocation takes a system user that may publish to `$SYS.REQ.>`";
+var PROVISIONING_NEEDS = "provisioning takes a user that may make streams and buckets";
+var INSTALLATION_NEEDS = "the board mints that user for this command alone, with the account signing key it was given";
+async function revoke(config, { member, input }, timing, { transport = connect, usersOf = (client) => usersIssuedTo(client, member) } = {}) {
+  const keys = shaped(jsonOf(input), REVOKING2, { code: "bad-credential", what: "the keys of a revocation" });
+  try {
+    const users = await asInstallation(config, keys.signingKey.trim(), (client) => asSystem(config, keys.system, (nc) => withinTheLeases(timing, async () => {
+      const issued = await usersOf(client);
+      await turnTaken(client, nc, { clock: timing.clock, lease: timing.leases.connection });
+      await accountRevised(config, nc, (accountJwt) => signedAccount(revokedClaims(accountJwt, issued, timing.clock.now()), keys.operatorKey.trim()));
+      return issued;
+    }), timing, { needs: REVOKING_NEEDS, transport }), timing);
+    return { revoked: member.toString(), users };
+  } catch (error) {
+    throw unconfirmed2(error, member);
+  }
+}
+async function accountRevised({ issuer }, nc, revise) {
+  const held = (await nc.request(`$SYS.REQ.ACCOUNT.${issuer}.CLAIMS.LOOKUP`, "")).string();
+  const answer2 = (await nc.request("$SYS.REQ.CLAIMS.UPDATE", revise(held))).json();
+  if (answer2.error !== void 0) throw new BoardRefusal("board-failed", `the server did not take the revised account: ${answer2.error.description}`);
+}
+async function withinTheLeases({ clock, leases }, work) {
+  const bound = LEASES_TO_REVOKE * leases.connection;
+  const done = new AbortController();
+  const tooLate = clock.sleep(bound, { signal: done.signal }).then(() => {
+    throw new BoardRefusal("board-failed", `the revocation was not made within ${bound} ms`);
+  });
+  try {
+    return await Promise.race([work(), tooLate]);
+  } finally {
+    done.abort();
+  }
+}
+function unconfirmed2(error, member) {
+  if (!(error instanceof BoardRefusal) || error.code === "bad-credential") return error;
+  return new BoardRefusal(error.code, `${error.message}; a credential of ${member} may still be accepted, so run \`board revoke --as ${member}\` again, until it answers \`revoked\``);
 }
 async function usersIssuedTo(client, member) {
   const prefix = `$KV.${BUCKETS.issued}.${SUBJECTS.issuedTo(member).slice(0, -1)}`;
@@ -18752,7 +18868,7 @@ async function usersIssuedTo(client, member) {
 }
 async function asInstallation(config, signingSeed, work, timing) {
   const { credential } = await mintUser({ account: config.issuer, signingSeed, name: "installation", permissions: installationPermissions() });
-  const client = await connectWith(config, credential, timing);
+  const client = await connectWith(config, credential, timing, namingItsUser(transportFor(config.server), credential, INSTALLATION_NEEDS));
   try {
     return await client.whileOpen(work(client));
   } finally {
@@ -18760,16 +18876,35 @@ async function asInstallation(config, signingSeed, work, timing) {
   }
 }
 async function provision(config, { input }, timing) {
-  await asSystem(config, input, (nc) => provisionBoard(nc, config.server), timing);
+  await asSystem(config, input, (nc) => provisionBoard(nc, config.server), timing, { needs: PROVISIONING_NEEDS });
   return { provisioned: config.server };
 }
-async function asSystem({ server, ca }, credential, work, { leases }, transport = connect) {
-  const nc = await connecting(server, () => transport({ servers: server, authenticator: authenticatorOf(credential), ...connectionLimits(leases.connection), reconnect: false, ...ca === void 0 ? {} : { tls: { caFile: ca } } }));
+async function asSystem({ server, ca }, credential, work, { leases }, { needs, transport = connect } = {}) {
+  const nc = await connecting(server, () => namingItsUser(transport, credential, needs)({ servers: server, authenticator: authenticatorOf(credential), ...connectionLimits(leases.connection), reconnect: false, ...ca === void 0 ? {} : { tls: { caFile: ca } } }));
   try {
     return await whileOpenOn(nc, closingOf(nc, server), server)(work(reasking(nc)));
   } finally {
     await nc.close();
   }
+}
+function namingItsUser(transport, credential, needs) {
+  return async (options) => {
+    const nc = await transport(options);
+    const request = async (...asked) => {
+      try {
+        return await nc.request(...asked);
+      } catch (error) {
+        throw await notPermitted(error, credential, needs) ?? error;
+      }
+    };
+    return requestingBy(nc, request);
+  };
+}
+async function notPermitted(error, credential, needs) {
+  const refused2 = requestNotPermitted(error);
+  if (refused2 === void 0) return void 0;
+  const asking = refused2.operation === "subscription" ? "subscribe" : "publish";
+  return new BoardRefusal("not-granted", `the user ${await userOf2(credential)} may not ${asking} to \`${refused2.subject}\`; ${needs}`);
 }
 function jsonOf(input) {
   try {

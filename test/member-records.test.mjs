@@ -58,6 +58,29 @@ test('a heartbeat of no lease ends the listening a heartbeat began', async () =>
   assert.deepEqual(await ops.memberState(critic), { state: 'deaf', since: timeText(START + 10) });
 });
 
+test("the member's presence follows its last heartbeat, though the clock stepped back since the one before", async () => {
+  const { clock, ops } = operations();
+  await ops.heartbeat(critic, 3_600_000);
+  clock.advance(-2000);
+  assert.deepEqual(await ops.heartbeat(critic, 1), { present: true, until: timeText(START - 1999) });
+  clock.advance(1);
+  assert.equal((await ops.present(critic)).present, false);
+});
+
+test('a heartbeat whose write is made again, as where another write came first, gives a lease from the moment it is made again', async () => {
+  const { clock, store } = operations();
+  const madeTwice = {
+    ...store,
+    change: async (member, changeOf) => {
+      await changeOf(undefined);
+      clock.advance(5000);
+      return store.change(member, changeOf);
+    },
+  };
+  const ops = memberRecordOperations(madeTwice, { clock, harnessLives: async () => 'unknown' });
+  assert.deepEqual(await ops.heartbeat(critic, 1000), { present: true, until: timeText(START + 6000) });
+});
+
 test("a heartbeat leaves a listening receiver's record as it is, and answers the presence that record gives", async () => {
   const { store, ops } = operations();
   const receivers = await ops.recordBaseline(critic, armed(START + 5000));
@@ -82,7 +105,7 @@ test('a receiver arming after heartbeats takes the record', async () => {
   const { ops } = operations();
   await ops.heartbeat(critic, 60_000);
   await ops.recordBaseline(critic, armed(START + 5000));
-  assert.deepEqual(await ops.memberRecord(critic), { session: 'the-session', waiter: waiter.toString(), until: timeText(START + 5000), waiterSince: timeText(START), harness, turn: 'out', baselineChangedAt: timeText(START) });
+  assert.deepEqual(await ops.memberRecord(critic), { session: 'the-session', waiter: waiter.toString(), until: timeText(START + 5000), waiterSince: timeText(START), harness, turn: 'out' });
 });
 
 test("the state is read with the recorded harness process checked, so a gone harness is offline and not present", async () => {

@@ -94,24 +94,24 @@ test('no record is deaf with no since', () => {
 
 test('a waiter armed with no record starts the session\'s record out of a turn, listening from its arming', () => {
   const armed = applyBaseline(undefined, { kind: 'waiter-armed', session, at: at(1), waiter, until: at(6), harness });
-  assert.deepEqual(armed, { session: 'the-session', waiter: waiter.toString(), until: text(6), waiterSince: text(1), harness, turn: 'out', baselineChangedAt: text(1) });
+  assert.deepEqual(armed, { session: 'the-session', waiter: waiter.toString(), until: text(6), waiterSince: text(1), harness, turn: 'out' });
   assert.deepEqual(stateOf(armed, alive(2)), { state: 'listening', since: text(1), waiterAttached: true });
 });
 
 test('a waiter armed for a new session takes the record, keeping nothing of the old session', () => {
   const old = attached({ ended: text(9), turn: 'in', turnSince: text(2), turnUntil: text(12) });
   const taken = applyBaseline(old, { kind: 'waiter-armed', session: newer, at: at(10), waiter: newerWaiter, replaces: waiter, until: at(15), harness: otherHarness });
-  assert.deepEqual(taken, { session: 'a-newer-session', waiter: newerWaiter.toString(), until: text(15), waiterSince: text(10), harness: otherHarness, turn: 'out', baselineChangedAt: text(10) });
+  assert.deepEqual(taken, { session: 'a-newer-session', waiter: newerWaiter.toString(), until: text(15), waiterSince: text(10), harness: otherHarness, turn: 'out' });
 });
 
 test('a waiter armed again for the same session keeps the turn, and keeps the harness\'s end only where the harness is the same process', () => {
   const old = attached({ until: text(5), ended: text(9), turn: 'in', turnSince: text(2), turnUntil: text(12) });
   const rearmed = (process) => applyBaseline(old, { kind: 'waiter-armed', session, at: at(10), waiter: newerWaiter, replaces: waiter, until: at(15), harness: process });
   const { ended: _ended, ...oldWithoutEnd } = old;
-  assert.deepEqual(rearmed({ ...harness }), { ...old, waiter: newerWaiter.toString(), until: text(15), waiterSince: text(10), baselineChangedAt: text(10) });
+  assert.deepEqual(rearmed({ ...harness }), { ...old, waiter: newerWaiter.toString(), until: text(15), waiterSince: text(10) });
   const others = { 'another start time': otherHarness, 'another host': { ...harness, host: 'another-host' }, 'another process id': { ...harness, pid: 4243 } };
   for (const [what, process] of Object.entries(others)) {
-    assert.deepEqual(rearmed(process), { ...oldWithoutEnd, waiter: newerWaiter.toString(), until: text(15), waiterSince: text(10), harness: process, baselineChangedAt: text(10) }, what);
+    assert.deepEqual(rearmed(process), { ...oldWithoutEnd, waiter: newerWaiter.toString(), until: text(15), waiterSince: text(10), harness: process }, what);
   }
 });
 
@@ -147,12 +147,12 @@ test('an arming made again once it has landed leaves the record it made', () => 
 
 test('a renewal moves the lease and leaves everything else', () => {
   const given = attached({ until: text(5), ended: text(3), turn: 'in', turnSince: text(2), turnUntil: text(12) });
-  assert.deepEqual(applyBaseline(given, { kind: 'renewed', session, at: at(4), waiter, until: at(9) }), { ...given, until: text(9), baselineChangedAt: text(4) });
+  assert.deepEqual(applyBaseline(given, { kind: 'renewed', session, at: at(4), waiter, until: at(9) }), { ...given, until: text(9) });
 });
 
 test('a renewal of a live lease whose attaching the record does not hold leaves the attaching unknown', () => {
   const unknownSince = record({ waiter: waiter.toString(), until: text(5) });
-  assert.deepEqual(applyBaseline(unknownSince, { kind: 'renewed', session, at: at(4), waiter, until: at(9) }), { ...unknownSince, until: text(9), baselineChangedAt: text(4) });
+  assert.deepEqual(applyBaseline(unknownSince, { kind: 'renewed', session, at: at(4), waiter, until: at(9) }), { ...unknownSince, until: text(9) });
 });
 
 test("a renewal or a waiter's end from a receiver other than the record's waiter leaves the record, so a newer one stays attached, and with no record starts none", () => {
@@ -166,10 +166,10 @@ test("a renewal or a waiter's end from a receiver other than the record's waiter
   assert.deepEqual(stateOf(newers, alive(8)), { state: 'listening', since: text(0), waiterAttached: true });
 });
 
-test("a waiter that ends sets the lease to its end, is marked ended, and stays the member's receiver", () => {
+test("a waiter that ends is recorded as ended, holds no lease, and stays the member's receiver", () => {
   const live = attached({ turnSince: text(1) });
   const ended = applyBaseline(live, { kind: 'waiter-ended', session, at: at(7), waiter });
-  assert.deepEqual(ended, { session: 'the-session', waiter: waiter.toString(), until: text(7), waiterEnded: text(7), harness, turn: 'out', turnSince: text(1), baselineChangedAt: text(7) });
+  assert.deepEqual(ended, { session: 'the-session', waiter: waiter.toString(), waiterEnded: text(7), harness, turn: 'out', turnSince: text(1) });
   assert.deepEqual(stateOf(ended, alive(8)), { state: 'deaf', since: text(7), waiterAttached: false });
   assert.ok(armedReceiverOf(ended).equals(waiter));
 });
@@ -198,7 +198,7 @@ test("an ended waiter's renewal or end, however late, leaves the record, and an 
 test('a waiter that ends after its lease lapsed stays deaf from the lapse', () => {
   const lapsed = attached({ until: text(5) });
   const ended = applyBaseline(lapsed, { kind: 'waiter-ended', session, at: at(7), waiter });
-  assert.equal(ended.until, text(5));
+  assert.deepEqual([ended.until, ended.waiterEnded], [undefined, text(5)]);
   assert.deepEqual(stateOf(ended, alive(8)), { state: 'deaf', since: text(5), waiterAttached: false });
 });
 
@@ -210,7 +210,7 @@ test("the member's armed receiver is the record's waiter, and none where the rec
 
 test('a harness that ends is recorded as ended at that time, and nothing else changes', () => {
   const live = attached({ turn: 'in', turnSince: text(2), turnUntil: text(12) });
-  assert.deepEqual(applyBaseline(live, { kind: 'harness-ended', session, at: at(7), harness }), { ...live, ended: text(7), baselineChangedAt: text(7) });
+  assert.deepEqual(applyBaseline(live, { kind: 'harness-ended', session, at: at(7), harness }), { ...live, ended: text(7) });
 });
 
 test('a renewal, a waiter\'s end or a harness\'s end of another session leaves the record', () => {
@@ -304,7 +304,7 @@ test('a layer event that starts a record holds no waiter, whatever the event nam
 });
 
 test('a harness\'s end with no record starts one holding the harness it names, ended, and no waiter', () => {
-  assert.deepEqual(applyBaseline(undefined, { kind: 'harness-ended', session, at: at(7), harness, waiter }), { session: 'the-session', harness, ended: text(7), turn: 'out', baselineChangedAt: text(7) });
+  assert.deepEqual(applyBaseline(undefined, { kind: 'harness-ended', session, at: at(7), harness, waiter }), { session: 'the-session', harness, ended: text(7), turn: 'out' });
 });
 
 test('a harness\'s end leaves a record of the session whose harness is another process, or that names none', () => {
@@ -336,9 +336,9 @@ test('a change gives a frozen record and leaves the record it was given as it wa
 });
 
 test('the record is written as JSON of its fields, and read back from that text', () => {
-  const written = `{"session":"the-session","waiter":"${waiter}","until":"${text(30)}","waiterSince":"${text(0)}","harness":{"host":"the-host","pid":4242,"startedAt":"Tue Dec  1 09:59:00 2026"},"ended":"${text(20)}","baselineChangedAt":"${text(20)}","layerChangedAt":"${text(9)}","turn":"in","turnSince":"${text(2)}","turnUntil":"${text(12)}"}`;
+  const written = `{"session":"the-session","waiter":"${waiter}","until":"${text(30)}","waiterSince":"${text(0)}","harness":{"host":"the-host","pid":4242,"startedAt":"Tue Dec  1 09:59:00 2026"},"ended":"${text(20)}","layerChangedAt":"${text(9)}","turn":"in","turnSince":"${text(2)}","turnUntil":"${text(12)}"}`;
   const parsed = parseMemberRecord(written);
-  assert.deepEqual(parsed, { session: 'the-session', waiter: waiter.toString(), until: text(30), waiterSince: text(0), harness, ended: text(20), baselineChangedAt: text(20), layerChangedAt: text(9), turn: 'in', turnSince: text(2), turnUntil: text(12) });
+  assert.deepEqual(parsed, { session: 'the-session', waiter: waiter.toString(), until: text(30), waiterSince: text(0), harness, ended: text(20), layerChangedAt: text(9), turn: 'in', turnSince: text(2), turnUntil: text(12) });
   assert.equal(Object.isFrozen(parsed), true);
   assert.equal(Object.isFrozen(parsed.harness), true);
   assert.deepEqual(JSON.parse(serialiseMemberRecord(parsed)), JSON.parse(written));
@@ -354,14 +354,16 @@ test('text that is not a record is refused bad-record', () => {
     `{"session":"s","turn":"out","turnSince":"${text(1)}","turnUntil":"${text(2)}"}`,
     pid(0), pid(1.5), pid('"4242"'), '{"session":"s","turn":"out","harness":{"host":"h","pid":1}}', '{"session":"s","turn":"out","harness":{"host":"h","pid":1,"startedAt":"t","more":1}}',
     '{"session":"s","turn":"out","harness":{"host":"","pid":1,"startedAt":"t"}}', '{"session":"s","turn":"out","harness":[]}',
-    '{"session":"s","turn":"out","baselineChangedAt":"then"}', '{"session":"s","turn":"out","layerChangedAt":1}',
+    `{"session":"s","turn":"out","waiter":"${waiter}","until":"${text(2)}","waiterEnded":"${text(2)}"}`, `{"session":"s","turn":"out","waiter":"${waiter}","waiterSince":"${text(1)}","waiterEnded":"${text(2)}"}`,
+    `{"session":"s","turn":"out","waiterEnded":"${text(2)}"}`, `{"session":"s","turn":"out","waiter":"${waiter}","waiterSince":"${text(1)}"}`,
+    '{"session":"s","turn":"out","layerChangedAt":1}',
   ]) {
     assert.throws(() => parseMemberRecord(refused), refusedAsBadRecord, refused);
   }
 });
 
 const heartbeat = (minutes, until, harnessLives = 'alive') => ({ kind: 'heartbeat', at: at(minutes), until: at(until), harnessLives });
-const heartbeats = (fields = {}) => Object.freeze({ session: HEARTBEAT_SESSION, until: text(6), waiterSince: text(1), turn: 'out', baselineChangedAt: text(1), ...fields });
+const heartbeats = (fields = {}) => Object.freeze({ session: HEARTBEAT_SESSION, until: text(6), waiterSince: text(1), turn: 'out', ...fields });
 
 test("a heartbeat with no record starts the heartbeat's own record, listening from the heartbeat", () => {
   const started = applyBaseline(undefined, heartbeat(1, 6));
@@ -370,12 +372,12 @@ test("a heartbeat with no record starts the heartbeat's own record, listening fr
 });
 
 test("a heartbeat on its own record renews its lease, and one of no lease ends it", () => {
-  assert.deepEqual(applyBaseline(heartbeats(), heartbeat(4, 9)), heartbeats({ until: text(9), baselineChangedAt: text(4) }));
+  assert.deepEqual(applyBaseline(heartbeats(), heartbeat(4, 9)), heartbeats({ until: text(9) }));
   assert.equal(stateOf(applyBaseline(heartbeats(), heartbeat(4, 4)), alive(4)).state, 'deaf');
 });
 
 test("a heartbeat takes a record that is deaf or offline, keeping nothing of it", () => {
-  const taken = (minutes) => heartbeats({ until: text(minutes + 5), waiterSince: text(minutes), baselineChangedAt: text(minutes) });
+  const taken = (minutes) => heartbeats({ until: text(minutes + 5), waiterSince: text(minutes) });
   const lapsed = attached({ until: text(5), turnSince: text(2) });
   const ended = attached({ ended: text(5), turn: 'in', turnSince: text(2), turnUntil: text(20) });
   assert.deepEqual(applyBaseline(lapsed, heartbeat(10, 15)), taken(10), 'deaf');
@@ -393,7 +395,7 @@ test("a heartbeat leaves a record whose waiter is attached or whose turn claim i
 
 test("a receiver arming takes the heartbeat's record back", () => {
   const armed = applyBaseline(heartbeats(), { kind: 'waiter-armed', session, at: at(3), waiter, until: at(30), harness });
-  assert.deepEqual(armed, { session: 'the-session', waiter: waiter.toString(), until: text(30), waiterSince: text(3), harness, turn: 'out', baselineChangedAt: text(3) });
+  assert.deepEqual(armed, { session: 'the-session', waiter: waiter.toString(), until: text(30), waiterSince: text(3), harness, turn: 'out' });
 });
 
 test("a heartbeat names no session of its own, and is refused bad-record for a harness check that is not alive, gone or unknown", () => {
@@ -461,25 +463,25 @@ const everyKind = (minutes) => [
 ];
 const applying = (layer) => (layer === 'baseline' ? applyBaseline : applyLayer);
 
-const isArming = ([, { kind }]) => kind === 'waiter-armed';
-
-test("an event of any kind but an arming earlier than its layer's last change leaves the record, and one no earlier changes it", () => {
-  const changed = attached({ turn: 'in', turnSince: text(2), turnUntil: text(15), baselineChangedAt: text(10), layerChangedAt: text(10) });
-  for (const [layer, event] of everyKind(9).filter((entry) => !isArming(entry))) assert.equal(applying(layer)(changed, event), changed, `${event.kind} at 9`);
+test("a turn event earlier than the layer's last change leaves the record, and an event no earlier changes it, as does any event of the baseline", () => {
+  const changed = attached({ turn: 'in', turnSince: text(2), turnUntil: text(15), layerChangedAt: text(10) });
+  for (const [layer, event] of everyKind(9)) {
+    if (layer === 'layer') assert.equal(applyLayer(changed, event), changed, event.kind);
+    else assert.notDeepEqual(applyBaseline(changed, event), changed, event.kind);
+  }
   for (const [layer, event] of everyKind(10)) assert.notDeepEqual(applying(layer)(changed, event), changed, `${event.kind} at 10`);
 });
 
-test("an event's change records its time as its layer's last change, keeps the other layer's, and a take keeps none of it", () => {
-  const given = attached({ baselineChangedAt: text(3), layerChangedAt: text(4) });
+test("a turn event records its time as the layer's last change, which an event of the baseline keeps and a take does not", () => {
+  const given = attached({ layerChangedAt: text(4) });
   for (const [layer, event] of everyKind(10)) {
     const changed = applying(layer)(given, event);
-    const [own, other] = layer === 'baseline' ? ['baselineChangedAt', 'layerChangedAt'] : ['layerChangedAt', 'baselineChangedAt'];
-    assert.equal(changed[own], text(10), event.kind);
-    assert.equal(changed[other], changed.session === given.session ? given[other] : undefined, event.kind);
+    const kept = changed.session === given.session ? text(4) : undefined;
+    assert.equal(changed.layerChangedAt, layer === 'layer' ? text(10) : kept, event.kind);
   }
 });
 
-test('a record of the shape without the last changes reads back, and takes every event', () => {
+test("a record without the layer's last change reads back, and takes every event", () => {
   const earlier = parseMemberRecord(JSON.stringify(attached()));
   assert.deepEqual(earlier, attached());
   for (const [layer, event] of everyKind(1)) assert.notDeepEqual(applying(layer)(earlier, event), earlier, event.kind);
@@ -507,17 +509,10 @@ test("an event at the same time as its layer's last change applies, as it does a
   assert.deepEqual(applyLayer(endedAtOnce, { kind: 'turn-ended', session, at: at(2) }), endedAtOnce);
 });
 
-test("an arming applies though it is earlier than the baseline's last change", () => {
-  const later = attached({ baselineChangedAt: text(20) });
-  const arming = { kind: 'waiter-armed', session: newer, at: at(10), waiter: newerWaiter, replaces: waiter, until: at(40), harness: otherHarness };
-  const armed = applyBaseline(later, arming);
-  assert.deepEqual([armed.session, armed.waiter, armed.baselineChangedAt], [newer.toString(), newerWaiter.toString(), text(10)]);
-});
-
 test("a harness's end that names no process ends the record of the waiter it carries where that record names no process either", () => {
   const noHarness = record({ waiter: waiter.toString(), until: text(30), waiterSince: text(0) });
   const ended = applyBaseline(noHarness, { kind: 'harness-ended', session, at: at(7), waiter });
-  assert.deepEqual(ended, { ...noHarness, ended: text(7), baselineChangedAt: text(7) });
+  assert.deepEqual(ended, { ...noHarness, ended: text(7) });
   assert.equal(stateOf(ended, { now: at(8), harnessLives: 'unknown' }).state, 'offline');
 });
 
@@ -534,7 +529,7 @@ test("a harness's end that names no process leaves a record of its own waiter th
 
 test("a harness's end that names a process ends the record of that process, whichever waiter it carries", () => {
   const live = attached();
-  assert.deepEqual(applyBaseline(live, { kind: 'harness-ended', session, at: at(7), harness, waiter: newerWaiter }), { ...live, ended: text(7), baselineChangedAt: text(7) });
+  assert.deepEqual(applyBaseline(live, { kind: 'harness-ended', session, at: at(7), harness, waiter: newerWaiter }), { ...live, ended: text(7) });
 });
 
 test("a harness's end that names neither a process nor a waiter is refused bad-record, as it is about no record", () => {

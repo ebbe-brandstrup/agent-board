@@ -15,15 +15,16 @@ const PRESENT = new Set(['working', 'listening']);
 /**
  * A member's state at `now`, from its record and whether the recorded harness process lives.
  *
- * - `offline` where the harness ended or is `gone`: since it ended, or else since the waiter's
- *   lease lapsed, where it has.
+ * - `offline` where the harness ended or is `gone`: since it ended, or else since the waiter ended or
+ *   its lease lapsed, where either has.
  * - `working` where a turn claim has not lapsed: since the turn started.
  * - `listening` where a waiter is attached: since the later of the last turn's end, or its claim's
  *   lapse, and the waiter's attaching.
  * - `deaf` otherwise: since the later of the waiter's end and the last turn's end or lapse, and with
  *   no since where the record holds neither, as for no record at all.
  *
- * A waiter is attached while its lease is live and its harness process is not known to have ended.
+ * A waiter is attached while its lease is live and its harness process is not known to have ended. A
+ * waiter recorded as ended has no lease, so it is not attached whatever `now` is.
  *
  * @param {MemberRecord | undefined} record undefined where the member has none, or none that parses
  * @param {{ now: number, harnessLives: 'alive' | 'gone' | 'unknown' }} reading `now` in milliseconds
@@ -37,7 +38,7 @@ export function stateOf(record, { now, harnessLives }) {
   const waiterAttached = isLive(record.until, now);
   if (isInLiveTurn(record, now)) return stateAnswer('working', record.turnSince, waiterAttached);
   if (waiterAttached) return stateAnswer('listening', latest(lastTurnEnd(record), record.waiterSince), true);
-  return stateAnswer('deaf', latest(record.until, lastTurnEnd(record)), false);
+  return stateAnswer('deaf', latest(waiterEnd(record, now), lastTurnEnd(record)), false);
 }
 
 /**
@@ -59,9 +60,13 @@ function isOffline(record, harnessLives) {
   return harnessLives === 'gone' || record.ended !== undefined;
 }
 
-/** When the harness ended, or else when the waiter's lease lapsed, where it has by `now`. */
 function offlineSince(record, now) {
-  if (record.ended !== undefined) return record.ended;
+  return record.ended ?? waiterEnd(record, now);
+}
+
+/** When the waiter ended, or when its lease lapsed, where it has by `now`. */
+function waiterEnd(record, now) {
+  if (record.waiterEnded !== undefined) return record.waiterEnded;
   return isLive(record.until, now) ? undefined : record.until;
 }
 

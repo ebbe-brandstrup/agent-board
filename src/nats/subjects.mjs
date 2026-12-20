@@ -10,6 +10,7 @@ import { BoardRefusal } from '../refusal.mjs';
  * member's.
  */
 const END = '=';
+const REVOKING = `${END}.revoking`;
 
 const tokens = (member) => member.toSubjectTokens();
 const digest = (member) => createHash('sha256').update(member.toString()).digest('hex').slice(0, 40);
@@ -45,7 +46,10 @@ const stars = (length) => '*.'.repeat(length);
  * - `memberKey(member)`: a member's key in the `presence` and `wakes` buckets.
  * - `unreadOf(member)`: a member's entries in the `unread` bucket, keyed by their message's address.
  * - `issued(member, user)`, `issuedTo(member)`: the installation's record of the user keys issued to
- *   a member, in the `issued` bucket; `issuedMember(key)` reads the member back from such a key.
+ *   a member, in the `issued` bucket; `issuedMember(key)` reads the member back from such a key, and
+ *   gives undefined for `revoking`.
+ * - `revoking`: the key of the `issued` bucket that names the run whose turn it is to revoke
+ *   (`revocation-turn.mjs`). It begins with the token no member's does, so it is no member's key.
  * - `listener(member)`: the name of the member's durable listener, which its permissions bind to it.
  * - `views(member)`: the names of the consumers a member may make for a listing or a follow, `VIEWS`
  *   of them, which its permissions bind to it; each is used by one listing at a time.
@@ -74,7 +78,8 @@ export const SUBJECTS = Object.freeze({
   unreadOf: (member) => `${tokens(member)}.${END}.>`,
   issued: (member, user) => `${tokens(member)}.${END}.${user}`,
   issuedTo: (member) => `${tokens(member)}.${END}.*`,
-  issuedMember: (key) => MemberId.fromSubjectTokens(key.split(`.${END}.`)[0]),
+  revoking: REVOKING,
+  issuedMember: (key) => (key === REVOKING ? undefined : MemberId.fromSubjectTokens(key.split(`.${END}.`)[0])),
   listener: (member) => `listener-${digest(member)}`,
   views: (member) => Array.from({ length: VIEWS }, (_, index) => `view-${digest(member)}-${index}`),
   inboxPrefix: (member) => `_INBOX.${tokens(member)}.${END}`,

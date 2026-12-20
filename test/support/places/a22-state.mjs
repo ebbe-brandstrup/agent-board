@@ -115,7 +115,7 @@ export function a22State(openBoard) {
       await armedOn(port);
       await port.recordBaseline(critic, { kind: 'waiter-ended', session, at: AT_MS + 1, waiter });
       const ended = await port.memberRecord(critic);
-      assert.deepEqual([ended.waiter, ended.until, (await port.armedReceiver(critic))?.toString()], [waiter.toString(), timeText(AT_MS + 1), waiter.toString()]);
+      assert.deepEqual([ended.waiter, ended.until, ended.waiterEnded, (await port.armedReceiver(critic))?.toString()], [waiter.toString(), undefined, timeText(AT_MS + 1), waiter.toString()]);
       await armedOn(port, newerSession, newerWaiter);
       assert.deepEqual([(await port.memberRecord(critic)).waiter, (await port.armedReceiver(critic))?.toString()], [newerWaiter.toString(), newerWaiter.toString()]);
     });
@@ -125,7 +125,7 @@ export function a22State(openBoard) {
       await armedOn(port);
       await port.recordLayer(critic, turnStarted(1));
       await armedOn(port, newerSession, newerWaiter);
-      assert.deepEqual(await port.memberRecord(critic), { session: newerSession.toString(), waiter: newerWaiter.toString(), until: timeText(FAR_AHEAD_MS), waiterSince: timeText(AT_MS), turn: 'out', baselineChangedAt: timeText(AT_MS) });
+      assert.deepEqual(await port.memberRecord(critic), { session: newerSession.toString(), waiter: newerWaiter.toString(), until: timeText(FAR_AHEAD_MS), waiterSince: timeText(AT_MS), turn: 'out' });
     });
   });
 

@@ -105,7 +105,7 @@ export function forwarderPermissions() {
 
 /**
  * The permissions of the installation's own doors, `board issue` and `board revoke`: the record of
- * the user keys issued to each member, and nothing of the board's.
+ * the user keys issued to each member, whose turn it is to revoke, and nothing of the board's.
  *
  * @returns {{ pub: { allow: string[] }, sub: { allow: string[] } }}
  */

@@ -132,7 +132,7 @@ kind of writer:
 | Layer | Field | Written by | Meaning |
 | --- | --- | --- | --- |
 | baseline | `session` | the receiver as it arms | the session the record is about |
-| baseline | `waiter`, `until` | the receiver: armed, each renewal, ended | the member's one receiver, kept once its lease ends, and when that lease lapses; an end while attached sets `until` to its end and marks the waiter ended; a renewal attaches a lapsed lease again, and only an arming attaches an ended waiter again |
+| baseline | `waiter`, `until` | the receiver: armed, each renewal, ended | the member's one receiver, kept once its lease ends, and when that lease lapses; an end leaves the waiter an end and no lease, so no reader's clock can take it for attached; a renewal attaches a lapsed lease again, and only an arming attaches an ended waiter again |
 | baseline | `harness` | the receiver as it arms | the harness process: the receiver's parent, by host, process id and start time |
 | baseline | `ended` | the receiver, seeing its parent go | when the harness process ended |
 | layer | `turn`, `turnSince`, `turnUntil` | the harness's events through its door | in a turn or not, since when, and the time the turn claim lapses unless an event within the turn renews it |
@@ -166,6 +166,11 @@ refused `not-granted` otherwise. A record that does not parse is read as no reco
 record's waiter: the member's one receiver, attached while its lease is live and kept once it ends. The arming names the receiver it found armed, and lands only
 where the record's waiter is still that one or there is none, so the first of two armings wins and an arming made again after a newer one is
 left out. Only the armed receiver's renewal and end are admitted.
+
+**The baseline is ordered by the record, not by a clock.** Each change is committed on the record it read, so the
+events land one after another. A receiver's events apply while the record names it and holds no end of it, a harness's
+end applies once to the record of its process, and the last heartbeat to land is the one presence follows. A turn's
+events come from hooks that nothing shows to run one after another, so the layer keeps their clock's order.
 
 It replaces the heartbeat file and key; `board heartbeat` remains as a renewal of the waiter lease, for a member with
 no harness. A board written before this effort has no records, so every member reads `deaf` until its next receiver

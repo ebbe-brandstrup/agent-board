@@ -69,10 +69,10 @@ test("a member's own receiver is read from a listing of its key, which the bucke
 });
 
 /**
- * A bucket holding one key, whose first `put` is taken and its answer lost: before the timeout
+ * A bucket holding one key, holding `heldAtFirst` where given, whose first `put` is taken and its answer lost: before the timeout
  * reaches the writer, `between` is written by another writer.
  */
-function bucketLosingAnswer(between) {
+function bucketLosingAnswer(between, heldAtFirst) {
   let entry = null;
   let revision = 0;
   let answerLost = false;
@@ -80,6 +80,7 @@ function bucketLosingAnswer(between) {
     revision += 1;
     entry = { operation: 'PUT', revision, string: () => text };
   };
+  if (heldAtFirst !== undefined) stored(heldAtFirst);
   return {
     held: () => entry && JSON.parse(entry.string()),
     bucket: {
@@ -112,10 +113,22 @@ test("a harness's end whose answer is lost, made again after a resumed harness a
 test("a receiver's arming whose answer is lost, made again after a newer receiver armed, leaves the newer receiver's record", async () => {
   const START = 1_797_064_718_000;
   const [older, newer] = [BoardId.parse('01JF0000000000000000000000'), BoardId.parse('01JF0000000000000000000001')];
-  const newerArming = { session: 'a-newer-session', waiter: newer.toString(), until: timeText(START + 60_000), waiterSince: timeText(START + 1), harness: { host: 'the-host', pid: 4243, startedAt: 'resumed' }, turn: 'out', baselineChangedAt: timeText(START + 1) };
+  const newerArming = { session: 'a-newer-session', waiter: newer.toString(), until: timeText(START + 60_000), waiterSince: timeText(START + 1), harness: { host: 'the-host', pid: 4243, startedAt: 'resumed' }, turn: 'out' };
   const { bucket, held } = bucketLosingAnswer(() => serialiseMemberRecord(newerArming));
   const client = { member: critic, bucket: async () => bucket };
   const ops = memberRecordOperations(storeOver(client), { clock: { now: () => START + 2 }, harnessLives: async () => 'alive' });
   await ops.recordBaseline(critic, { kind: 'waiter-armed', session: SessionId.parse('the-session'), at: START, waiter: older, until: START + 60_000, harness: { host: 'the-host', pid: 4242, startedAt: 'first' } });
+  assert.deepEqual(held(), newerArming);
+});
+
+test("a renewal whose answer is lost, made again after a newer receiver armed on a clock that stepped back, leaves the newer receiver's record", async () => {
+  const START = 1_797_064_718_000;
+  const session = SessionId.parse('the-session');
+  const [older, newer] = [BoardId.parse('01JF0000000000000000000000'), BoardId.parse('01JF0000000000000000000001')];
+  const armedBy = (waiter, at) => ({ session: session.toString(), waiter: waiter.toString(), until: timeText(at + 60_000), waiterSince: timeText(at), turn: 'out' });
+  const newerArming = armedBy(newer, START - 2000);
+  const { bucket, held } = bucketLosingAnswer(() => serialiseMemberRecord(newerArming), serialiseMemberRecord(armedBy(older, START - 1000)));
+  const ops = memberRecordOperations(storeOver({ member: critic, bucket: async () => bucket }), { clock: { now: () => START }, harnessLives: async () => 'alive' });
+  await ops.recordBaseline(critic, { kind: 'renewed', session, at: START, waiter: older, until: START + 60_000 });
   assert.deepEqual(held(), newerArming);
 });

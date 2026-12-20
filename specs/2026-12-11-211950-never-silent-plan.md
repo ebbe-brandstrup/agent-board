@@ -308,7 +308,7 @@ Two cases also skip on Linux, because their fixture path `/private/etc/shells` e
 
 - [ ] **Fix each**, with the Linux run as its failing check. The whole set passes on Linux and on macOS. **Commit.**
 
-### T4g: A receiver's end is recorded whatever the clock does (P-STATE, A21, A22)
+### [x] T4g: A receiver's end is recorded whatever the clock does (P-STATE, A21, A22)
 
 A Linux run showed a receiver that had ended, its member still read as present. The machine's clock stepped back about
 2 s every 30 s, and each failure fell within a second of a step. Two things in the state core let the clock decide:
@@ -332,7 +332,7 @@ of its own, so a key once revoked can be refused for good, whatever any clock sh
 cases with a clock that steps back before an end, before a renewal and before a read, each red first; the receiver's
 signal case repeated on the Linux machine whose clock steps, with no failure.
 
-- [ ] **State the rules, then fix**, for both boards through the shared core. **Commit.**
+- [x] **State the rules, then fix**, for both boards through the shared core. **Commit.**
 
 ### T4h: A damaged record harms only those it concerns (P-DECIDE)
 
@@ -404,6 +404,12 @@ the damage made by each board's own place, each red first.
       record by a list of columns that record lacks, which grows with each change of form, and this task changes the
       form again. Candidate: SQLite's `user_version`. A record of any other form is refused as an earlier build's, and
       the list is gone. **Commit.**
+- [ ] **Then, the recorder's view keeps the order the board gave its messages in.** The view orders a thread by each
+      message's `at`, which its sender's clock wrote, so a clock that steps back, or two senders whose clocks disagree,
+      puts an answer before its question. README promises that a thread reads back in order. A Linux run whose clock
+      stepped showed it, on case A11 of the recorder's flow. Candidate: a column holding the order the messages were
+      taken in, with README's query and the thread's index using it. The failing case gives the messages falling times.
+      **Commit.**
 - [ ] **Write the failing cases:** `board facts for an undeliverable message says it waits for the member's next
       session, that a plain re-post is a second message and the same --id is the same message, and that a later read
       means it was read`; `board state says what each state means`; `an undeliverable fact round-trips with its state and since`; `a read fact carrying

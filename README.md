@@ -363,9 +363,12 @@ operator, accounts and keys will do.
    `board revoke --as <id>` refuses every credential the member was issued until then, and a credential issued after it
    is honoured. A command of the member's waiting on the board then, such as `board listen` or its receiver, ends at
    once, refused `not-granted`, or `no-board` where the revocation met it in the middle of a request, and every command
-   after it is refused `not-granted`. It takes one JSON object on standard input, its values the texts themselves: `signingKey` the account
-   signing key's seed, `operatorKey` the seed of the operator's own key or one of its signing keys, and `system` the text of a
-   system-account user's `.creds` file.
+   after it is refused `not-granted`. Several may run at once: each waits for the one before it, and answers `revoked`
+   only once the server holds its revocation. One that cannot be made in time, or whose answer is lost, is refused and
+   says to run it again. It takes one JSON object on standard input, its values the texts themselves: `signingKey` the
+   account signing key's seed, `operatorKey` the seed of the operator's own key or one of its signing keys, and `system`
+   the text of the `.creds` file of a system-account user that may publish to `$SYS.REQ.>`. Guard that credential: the
+   permission also lets its user close any connection on the server.
 
 ## Messages reaching a session
 

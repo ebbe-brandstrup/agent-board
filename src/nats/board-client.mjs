@@ -1,4 +1,3 @@
-import { decode } from '@nats-io/jwt';
 import { createInbox, credsAuthenticator, headers, nanos, NoRespondersError, nuid, TimeoutError, wsconnect } from '@nats-io/nats-core';
 import { JetStreamApiError, jetstream, jetstreamManager } from '@nats-io/jetstream';
 import { Kvm } from '@nats-io/kv';
@@ -6,6 +5,7 @@ import { connect } from '@nats-io/transport-node';
 import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { clockWhileOpen, closingOf, connecting, whileOpenOn } from './failures.mjs';
+import { claimsOf } from './jwt-claims.mjs';
 import { askKeeper } from './keeper.mjs';
 import { BUCKETS, bucketOptions, MARKER_TTL, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -41,7 +41,7 @@ const WRONG_LAST_SEQUENCE = 10071;
  */
 export async function connectBoard(config, keeper, timing) {
   if (keeper === undefined || keeper === '') throw new BoardRefusal('no-credential', 'the NATS board takes a member\'s credential from its keeper; start one with `board keep` and name its socket in BOARD_KEEPER');
-  const claims = decode((await askKeeper(keeper)).jwt);
+  const claims = claimsOf((await askKeeper(keeper)).jwt);
   const member = MemberId.parse(claims.name);
   const authenticator = async (nonce) => askKeeper(keeper, { nonce });
   const client = await openClient(config, { authenticator, inboxPrefix: SUBJECTS.inboxPrefix(member), views: () => SUBJECTS.views(member) }, timing, transportFor(config.server));
@@ -258,6 +258,11 @@ export function isConditional(options) {
  */
 export function reasking(nc) {
   const request = (subject, data, options) => (isConditional(options) ? nc.request(subject, data, options) : askedAgain(nc, () => nc.request(subject, data, options)));
+  return requestingBy(nc, request);
+}
+
+/** The connection `nc` with `request` in place of its own, and everything else the connection's own. */
+export function requestingBy(nc, request) {
   return new Proxy(nc, {
     get: (target, name) => {
       if (name === 'request') return request;
@@ -285,7 +290,8 @@ function tlsFor(server, ca) {
   return { tls: ca === undefined ? {} : { caFile: ca } };
 }
 
-function transportFor(server) {
+/** @returns {(options: object) => Promise<object>} what makes a connection to `server`, over the protocol its URL names */
+export function transportFor(server) {
   return /^wss?:\/\//.test(server) ? wsconnect : connect;
 }
 

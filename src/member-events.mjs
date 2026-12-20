@@ -16,38 +16,35 @@ import { msOfTime, timeText } from './time-forms.mjs';
  * record, so it replaces both layers. Every change gives a new frozen record and leaves the one it
  * was given as it was.
  *
- * Every event but an arming is applied in the order of its own time, whatever order it arrives in:
- * one whose `at` is earlier than its layer's last change leaves the record as it is, so a late event,
- * or one a store makes again after a newer one, does not undo the newer one. An event at the same
- * time as its layer's last change applies: applied again, every kind gives the record it gave, and
- * two different events of one layer in the same millisecond are applied in the order they arrive.
- * A record without a last change, as one written before these fields, takes any event.
+ * **The baseline's events are ordered by the record, and no clock decides.** A store commits a change
+ * only on the record it read, so the events land one after another, and each is judged by what it
+ * names on the record it lands on:
  *
- * The record's waiter is the member's receiver: the one armed last, attached while its lease is
- * live and kept once its lease ends. Only an arming changes who it is. A waiter's end marks it
- * ended (`waiterEnded`): a renewal attaches a lapsed lease again, and only an arming attaches an
- * ended waiter again. An arming (`waiter-armed`) names the receiver it found as the waiter
- * (`replaces`, absent where it found none) and is let in, whatever its time, where the record still
- * holds that one or holds none, as where a heartbeat took the record. So of armings made on one
- * record the first to land is the member's receiver, an arming made again after a newer one landed,
- * or by a process resumed after one did, is left out, and no clock decides it. A renewal or a
- * waiter's end applies only to the record whose waiter it names, so a receiver a newer arming
- * retired renews and ends nothing, however late its event is applied. The waiter is read from the
- * record the change is made on, so a store that commits a change only on the record it read lets no
- * arming land between the read and the commit.
+ * - **A receiver's own events** (`waiter-armed`, `renewed`, `waiter-ended`). The record's waiter is
+ *   the member's receiver: the one armed last, kept once its lease ends. An arming names the receiver
+ *   it found as the waiter (`replaces`, absent where it found none) and is let in where the record
+ *   still holds that one or holds none, as where a heartbeat took the record, so of armings made on
+ *   one record the first to land is the member's receiver. A renewal or an end applies only to the
+ *   record whose waiter it names, until that waiter's end is recorded. So an event of a receiver that
+ *   was retired or has ended changes nothing, however late it lands or however often it is made
+ *   again. A receiver makes its next event only once the last was recorded or refused, so its own
+ *   land in the order it made them, and the lease is always the one its latest renewal gave, even
+ *   where that ends earlier, as after the clock stepped back.
+ * - **A harness's end** names the process that ended, or the waiter that saw it end. A process ends
+ *   once, so it applies to the record of that process until its end is recorded.
+ * - **A heartbeat** names nothing, and the one that lands last is the one the member's presence
+ *   follows.
  *
- * The times come from the clocks of the record's writers, which are one member's receiver and its
- * harness's hooks, processes on one host. The order assumes that host's clock does not step back by
- * more than the gap between two of these events. Where it steps back further, the renewals, waiter
- * ends, harness ends, turn events and heartbeats stamped within the step are left out until the
- * clock passes the last change again, so for no longer than the step the record lags what its
- * writers wrote: a member can read deaf while its receiver listens, or working after its turn
- * ended, until the first event after the step.
+ * **The layer's events are ordered by their time.** Each comes from a hook's own process, and nothing
+ * says one hook has ended before its harness runs the next. One whose `at` is earlier than the
+ * layer's last change leaves the record as it is, so a late event, or one a store makes again after a
+ * newer one, does not undo the newer one. One at the same time as that change applies, so two in one
+ * millisecond are applied in the order they land, and a record without a last change takes any. This
+ * assumes the clock of their host does not step back by more than the gap between two of them: those
+ * stamped within a step are left out until the clock passes the last change again.
  *
- * The order and the receiver an arming replaces say whether an event is let in, not which record it
- * is about. Each kind's own rule still decides that: a `renewed` or `waiter-ended` from a waiter a
- * newer one retired, a `harness-ended` of another harness process, and a `heartbeat` while the
- * member is present can each be later than the last change, and are left out by their rule.
+ * Every kind but an arming applied again to the record it gave gives that record, and an arming made
+ * again is left out.
  *
  * @typedef {import('./member-record.mjs').MemberRecord} MemberRecord
  * @typedef {import('./member-record.mjs').HarnessProcess} HarnessProcess
@@ -71,16 +68,18 @@ const TAKES = {
 
 /**
  * Which records of its own session an event applies to: any; the one whose waiter is the one the
- * event names; or the one whose harness process is the one the event names, and, where the event
- * names none, the one that names none either and whose waiter is the one the event names, since a
- * harness-less record of the session armed by another waiter is another run's.
+ * event names, while no end of that waiter is recorded; or, while no harness's end is recorded, the
+ * one whose harness process is the one the event names, and, where the event names none, the one that
+ * names none either and whose waiter is the one the event names, since a harness-less record of the
+ * session armed by another waiter is another run's.
  * An event of the session applies to no other record, as one of another session that does not take
  * it.
  */
 const APPLIES_TO = {
   any: () => true,
-  itsWaiter: (record, { waiter }) => record.waiter === waiter,
-  itsHarness: (record, { harness, waiter }) => (harness === undefined ? record.harness === undefined && record.waiter === waiter : isSameProcess(record.harness, harness)),
+  itsWaiter: (record, { waiter }) => record.waiterEnded === undefined && record.waiter === waiter,
+  itsHarness: (record, { harness, waiter }) => record.ended === undefined
+    && (harness === undefined ? record.harness === undefined && record.waiter === waiter : isSameProcess(record.harness, harness)),
 };
 
 /**
@@ -101,14 +100,13 @@ const NEEDS = {
 
 /**
  * Whether an event is let in at all, before its kind's rules about which record it is about: an
- * arming in place of the receiver it found as the waiter, or where the record holds none, whatever
- * its time; a waiter's renewal or end only before the waiter ended, and in the order of its time;
- * any other event in the order of its time, so one earlier than its layer's last change is left out.
+ * arming in place of the receiver it found as the waiter, or where the record holds none; an event of
+ * the layer in the order of its time; any other always.
  */
 const ADMITS = {
+  always: () => true,
   inPlaceOfTheWaiter: (record, { replaces }) => record?.waiter === undefined || record.waiter === replaces,
-  inTimeOrder: (record, { at }, { changedAt }) => record?.[changedAt] === undefined || at >= msOfTime(record[changedAt]),
-  inTimeOrderBeforeTheWaiterEnded: (record, given, events) => record?.waiterEnded === undefined && ADMITS.inTimeOrder(record, given, events),
+  inTimeOrder: (record, { at }) => record?.layerChangedAt === undefined || at >= msOfTime(record.layerChangedAt),
 };
 
 /**
@@ -116,24 +114,21 @@ const ADMITS = {
  * kind reads a waiter or a harness) and which of them it must name (`NEEDS`), whether it is let in
  * (`ADMITS`), when it takes a record of another session (`TAKES`), which records of its session it
  * applies to (`APPLIES_TO`), what a record it starts holds (`STARTS`), its change to a record it
- * applies to, and, for a kind that names no session, the session it is about. Each table names the
- * field its layer's last change is kept in.
+ * applies to, and, for a kind that names no session, the session it is about.
  */
 const BASELINE = {
   name: "a member's record's baseline",
-  changedAt: 'baselineChangedAt',
   kinds: {
     'waiter-armed': { times: AT_UNTIL, reads: ['waiter', 'harness', 'replaces'], needs: NEEDS.nothing, admits: ADMITS.inPlaceOfTheWaiter, takesTheRecord: TAKES.always, appliesTo: APPLIES_TO.any, starts: STARTS.withItsWaiter, change: withWaiterArmed },
-    renewed: { times: AT_UNTIL, reads: ['waiter'], needs: NEEDS.nothing, admits: ADMITS.inTimeOrderBeforeTheWaiterEnded, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, starts: STARTS.noRecord, change: withLeaseRenewed },
-    'waiter-ended': { times: AT, reads: ['waiter'], needs: NEEDS.nothing, admits: ADMITS.inTimeOrderBeforeTheWaiterEnded, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, starts: STARTS.noRecord, change: withWaiterEnded },
-    'harness-ended': { times: AT, reads: ['harness', 'waiter'], needs: NEEDS.itsHarnessOrWaiter, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsHarness, starts: STARTS.withNoWaiter, change: withHarnessEnded },
-    heartbeat: { times: AT_UNTIL, reads: ['harnessLives'], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.unlessPresent, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withLeaseRenewed, session: HEARTBEAT_SESSION },
+    renewed: { times: AT_UNTIL, reads: ['waiter'], needs: NEEDS.nothing, admits: ADMITS.always, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, starts: STARTS.noRecord, change: withLeaseRenewed },
+    'waiter-ended': { times: AT, reads: ['waiter'], needs: NEEDS.nothing, admits: ADMITS.always, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsWaiter, starts: STARTS.noRecord, change: withWaiterEnded },
+    'harness-ended': { times: AT, reads: ['harness', 'waiter'], needs: NEEDS.itsHarnessOrWaiter, admits: ADMITS.always, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsHarness, starts: STARTS.withNoWaiter, change: withHarnessEnded },
+    heartbeat: { times: AT_UNTIL, reads: ['harnessLives'], needs: NEEDS.nothing, admits: ADMITS.always, takesTheRecord: TAKES.unlessPresent, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withLeaseRenewed, session: HEARTBEAT_SESSION },
   },
 };
 
 const LAYER = {
   name: "a member's record's layer",
-  changedAt: 'layerChangedAt',
   kinds: {
     'turn-started': { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnStarted },
     'in-turn': { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnRenewed },
@@ -145,13 +140,11 @@ const LAYER = {
  * The record once a baseline event is applied: `waiter-armed` (a receiver armed in place of the
  * waiter it found, `replaces`, made the record's waiter, with its lease's end `until` and the
  * harness process it serves), `renewed` (the waiter's lease moved to `until`), `waiter-ended` (the
- * waiter ended while attached, so its lease ends at `at` or at its lapse, the earlier, and it stays
- * the record's waiter, marked ended), `harness-ended` (the harness process `harness`, or where it names none, the harness the
- * `waiter` served, ended at `at`) or `heartbeat` (a member with no harness renewed its lease to
- * `until`, as `board heartbeat` does). An event other than an arming that is earlier than the
- * baseline's last change leaves the record as it is; an arming whose `replaces` is not the record's
- * waiter, where it has one, leaves it as it is, as does a renewal or a waiter's end whose waiter is
- * not, or whose waiter has ended; one that changes the record makes `at` the baseline's last change.
+ * waiter ended at `at`, or at its lease's lapse where that came first, and holds no lease from then,
+ * while it stays the record's waiter), `harness-ended` (the harness process `harness`, or where it
+ * names none, the harness the `waiter` served, ended at `at`) or `heartbeat` (a member with no harness
+ * renewed its lease to `until`, as `board heartbeat` does). The rules above say which events leave the
+ * record as it is.
  *
  * An event of a session other than the record's leaves the record as it is, except `waiter-armed`,
  * which takes the record for its session and keeps nothing of the old one. A waiter armed again for
@@ -215,10 +208,10 @@ export function applyLayer(record, event) {
 function applied(record, event, events) {
   const kind = kindOf(events, event.kind);
   const given = givenOf(event, kind);
-  if (!kind.admits(record, given, events) || (record !== undefined && leavesTheRecord(record, given, kind))) return record;
+  if (!kind.admits(record, given) || (record !== undefined && leavesTheRecord(record, given, kind))) return record;
   const base = record?.session === given.session ? record : startedRecord(given, kind);
   if (base === undefined) return undefined;
-  return recordOf({ ...kind.change(base, given), [events.changedAt]: timeText(given.at) });
+  return recordOf(kind.change(base, given));
 }
 
 function startedRecord(given, { starts }) {
@@ -282,20 +275,20 @@ function withHarnessEnded(record, { at, harness }) {
 }
 
 function withWaiterEnded(record, { at }) {
-  return { ...record, waiterSince: undefined, waiterEnded: timeText(at), until: earliest(record.until, timeText(at)) };
+  return { ...record, until: undefined, waiterSince: undefined, waiterEnded: earliest(record.until, timeText(at)) };
 }
 
 function withTurnStarted(record, { at, turnLease }) {
-  return { ...record, turn: 'in', turnSince: timeText(at), turnUntil: leaseUntil(at, turnLease) };
+  return { ...record, turn: 'in', turnSince: timeText(at), turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
 }
 
 function withTurnRenewed(record, { at, turnLease }) {
   const turnSince = record.turn === 'in' ? record.turnSince : timeText(at);
-  return { ...record, turn: 'in', turnSince, turnUntil: leaseUntil(at, turnLease) };
+  return { ...record, turn: 'in', turnSince, turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
 }
 
 function withTurnEnded(record, { at }) {
-  return { ...record, turn: 'out', turnSince: timeText(at), turnUntil: undefined };
+  return { ...record, turn: 'out', turnSince: timeText(at), turnUntil: undefined, layerChangedAt: timeText(at) };
 }
 
 /** When the waiter renewed at `at` was attached: kept while its lease is live, `at` where it had lapsed. */

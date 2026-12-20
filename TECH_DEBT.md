@@ -380,16 +380,43 @@ of that conversation hands it again. The message stays unread and reaches the me
 time between a commit and an exit, milliseconds. Revisit if agy gives a hook a sign that a conversation is taken up in
 a new process: the row would then start a new run there, as the Claude Code row does on `SessionStart`.
 
-## A member's record orders its events by its writers' clocks
+## A member's record orders a turn's events by their writers' clocks
 
-A member's record applies each event other than an arming in the order of the time its writer stamped on it, and leaves
-out one older than the last event that changed its layer. An arming is applied whatever its time, in place of the
-receiver it found armed, so of armings made at once the first to land is armed and no clock decides it. The writers are
-one member's receiver and its harness's hooks, on one host. Where that host's clock steps back, the events stamped
-within the step are left out until the clock passes the last change again: for no longer than the step, a member can
-read deaf while its receiver listens, or working after its turn ended. Writers on hosts whose clocks disagree would be
-reordered the same way, by the size of the disagreement. Revisit when a member's record is written from more than one
-host, or when a clock step is seen to leave a member's state wrong for longer than its next event.
+Each event of a turn is written by a process of its own, a harness's hook, and nothing says one hook has ended before
+its harness runs the next. So the record leaves out an event of a turn stamped earlier than the last one it took, and
+a late event does not undo a newer one. Every other event is ordered by the record itself. Where the host's clock
+steps back, a turn's events stamped within the step are left out until the clock passes the last one again. A turn's
+start left out reads as listening until the turn's next event after the step. A turn's end left out has no later event
+to repair it, so the member reads working until its next turn or until the turn's claim lapses, ten minutes by
+default. Writers on hosts whose clocks disagree would be reordered the same way, by the size of the disagreement.
+Revisit when every supported harness is seen to wait for one hook before it runs the next, which would let these
+events be ordered by the record too, when a harness gives its hooks something that orders a session's events, or when
+a member is seen reading working after its turn ended because of a clock step.
+
+## A receiver's waits are counted on the wall clock
+
+A receiver decides when to renew its lease, when to look again and when to stop from times on the machine's clock, so
+a clock that steps back lengthens each wait by the size of the step. Seen on both boards with a lease of 6 s and the
+clock an hour back: the receiver did not renew in 9 s, and once killed outright, its member still read listening more
+than a lease later. Asked to stop by SIGTERM after a step of 0, 5 and 30 s, it ended after 24 ms, 5.5 s and 30.0 s on
+the local board, and 0.5, 5.0 and 30.0 s on a NATS board. Once written, its end is right. It goes away where
+durations are counted on elapsed time, which no step moves, and the wall clock only stamps what is recorded: the
+clock every part is given would offer both, and every wait with a deadline would use the first. Revisit when a member
+is seen reading present long after its receiver was killed, when a receiver is seen slow to stop, or when members run
+on machines whose clocks step by more than a presence lease.
+
+## On a cluster of NATS servers, revocations made one after another may meet a server that lags
+
+Revocations take turns, and each reads the account from whichever server answers first. On one server the read shows
+every revocation before it. On a cluster, a server that has not yet taken the last one could answer, and the revised
+account would then lack it, though the earlier run answered `revoked`. This was reasoned from how the servers share
+accounts and not seen. A turn can also pass too early there: a run takes the one before it for ended when that run's
+server does not answer, and a server cut off from the others does not answer while it still runs. This too was
+reasoned and not seen. A tool other than `board revoke` that replaces the account takes no turn and can undo a
+revocation in the same way. Revisit when a board runs on a cluster: a run could pass on the issue time of the account
+it wrote, and the next wait until the account it reads is no older.
+
+## On a host that gives no process start times, a harness's late end is taken for its successor's
 
 A host that cannot read a process's start time records no harness process for a receiver, and ends it by an
 end that names none. A late end of the old process that arrives after the same session was resumed on such a host

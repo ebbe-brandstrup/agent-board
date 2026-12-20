@@ -242,11 +242,21 @@ export function isOfTheBoard(error) {
 function asRefusal(error, server) {
   if (error instanceof BoardRefusal || !isOfTheBoard(error)) return error;
   const causes = withItsCauses(error);
-  if (causes.some((one) => one instanceof PermissionViolationError)) return answered(new BoardRefusal('not-granted', "the board's server refused a request its credential does not permit; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
+  if (requestNotPermitted(error) !== undefined) return answered(new BoardRefusal('not-granted', "the board's server refused a request its credential does not permit; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
   if (causes.some((one) => one instanceof JetStreamApiError || one instanceof JetStreamError)) return answered(new BoardRefusal('board-failed', error.message));
   if (causes.some((one) => CREDENTIAL_JUDGED.has(one.message.toLowerCase()))) return new BoardRefusal('not-granted', `the board's server refused the credential: ${error.message}`);
   const reached = causes.some((one) => one.message === NO_TLS_OFFERED) ? 'reached encrypted' : 'reached';
   return new BoardRefusal('no-board', `the NATS board at ${server} cannot be ${reached}: ${error.message}`);
+}
+
+/**
+ * The server's refusal of a request its connection's user may not make.
+ *
+ * @param {unknown} error a failure of work on a connection
+ * @returns {PermissionViolationError | undefined} undefined for any other failure
+ */
+export function requestNotPermitted(error) {
+  return withItsCauses(error).find((one) => one instanceof PermissionViolationError);
 }
 
 /** @returns {Error[]} the error, the one that caused it, the one that caused that, and so on */
