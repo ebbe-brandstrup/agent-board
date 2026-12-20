@@ -21,7 +21,7 @@ const thread = (which, records, member = owner) => threadFor(member, { id: which
 
 test('a thread is its first and last post, who wrote last, what its member has not read, and what its first post was stamped with', () => {
   assert.deepEqual(thread(A, [asks(A), answers(B, A), read(B), answers(C, A)]), {
-    id: A, project: 'agent-board', effort: 'owner-threads', first: A, last: C, lastFrom: agent, unread: 1, finished: false, filings: { agent: 0, default: 0, unfiled: 0 }, participants: [owner, agent],
+    id: A, project: 'agent-board', effort: 'owner-threads', first: A, last: C, lastFrom: agent, unread: 1, finished: false, filings: { agent: 0, default: 0, unfiled: 0 }, unfiled: false, participants: [owner, agent],
   });
 });
 
@@ -137,4 +137,13 @@ test('a new record touches the threads it changes: a filing the one left and the
   assert.deepEqual(['finished', 'reopened'].map((kind) => threadsTouched(fact(kind, D), { facts: [] }).map(String)), [[D], [D]].map((ids) => ids.map(String)));
   assert.deepEqual(threadsTouched(fact('placed', D, { effort: 'x' }), { facts: [] }).map(String), [D].map(String));
   assert.deepEqual(['delivered', 'answered'].flatMap((kind) => touched(newFact({ fact: kind, about: B, by: owner, at: AT }))), []);
+});
+
+test('a thread is unfiled while it holds nothing but replies nobody has placed, and a conversation once the owner writes in it or files a post into it', () => {
+  const stray = answers(A, A, { filedBy: 'unfiled' });
+  assert.equal(thread(A, [stray]).unfiled, true);
+  assert.equal(thread(A, [stray, asks(B, A)]).unfiled, false);
+  assert.equal(thread(A, [stray, answers(B, B, { filedBy: 'unfiled' }), filed(B, A)]).unfiled, false);
+  assert.equal(thread(C, [asks(C), stray, filed(A, C)]).unfiled, false);
+  assert.equal(thread(A, [answers(A, A, { filedBy: 'default' })]).unfiled, false);
 });

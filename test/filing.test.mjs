@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { filing } from '../src/filing.mjs';
 
 /** A turn with nothing in it, in a session the owner has written to, and what a case sets over it. */
-const turn = (given) => ({ asked: [], declared: [], said: {}, latest: {}, reply: { text: 'done', ids: ['r1', 'r2', 'r3', 'r4'] }, startedBy: 'owner', ownerKnown: true, ...given });
+const turn = (given) => ({ asked: [], declared: [], said: {}, latest: {}, reply: { text: 'done', ids: ['r1', 'r2', 'r3', 'r4'] }, ownerKnown: true, ...given });
 const typed = (...ids) => ids.map((id) => ({ id, text: `text of ${id}` }));
 const handed = (id, thread, answered = false) => ({ id, thread, answered });
 
@@ -58,7 +58,7 @@ const cases = {
     { asked: [handed('h1', 'A', true), ...typed('m1')], said: { messages: { m1: 'A' } } },
     ['m1 in A agent', 'r1 in A to m1 default']],
   'a reply the agent says starts a new ask, in a turn with no prompt, heads it': [
-    { startedBy: 'background', said: { reply: ['new'] } },
+    { said: { reply: ['new'] } },
     ['r1 in r1 agent']],
   'an ask named by a later prompt of the turn is headed by that prompt, posted before the one that joins it': [
     { asked: typed('m1', 'm2'), said: { reply: ['m2'] } },
@@ -67,7 +67,7 @@ const cases = {
     { asked: typed('m1', 'm2'), said: { messages: { m1: 'm2', m2: 'm1' } } },
     ['m1 in m1 agent', 'm2 in m1 agent', 'r1 in m1 to m2 default']],
   'A40: a message from a reader stays in its thread, posts nothing again, and is answered there': [
-    { startedBy: 'member', asked: [handed('h1', 'A')] },
+    { asked: [handed('h1', 'A')] },
     ['r1 in A to h1 default']],
   'a message from a reader stays in its thread when the agent files the prompts of the turn elsewhere': [
     { asked: [handed('h1', 'A'), ...typed('m1')], said: { reply: ['B'] }, latest: { B: 'b1' } },
@@ -76,31 +76,37 @@ const cases = {
     { asked: [handed('h1', 'A'), ...typed('m1')] },
     ['m1 in m1 default', 'r1 in A to h1 default', 'r2 in m1 to m1 default']],
   'A40: messages from a reader on two threads are answered each in its own, at its latest': [
-    { startedBy: 'member', asked: [handed('h1', 'A'), handed('h2', 'B'), handed('h3', 'A')] },
+    { asked: [handed('h1', 'A'), handed('h2', 'B'), handed('h3', 'A')] },
     ['r1 in A to h3 default', 'r2 in B to h2 default']],
   'A40: asks the agent answered itself get no copy of the reply': [
-    { startedBy: 'member', asked: [handed('h1', 'A', true), handed('h2', 'B', true)] },
+    { asked: [handed('h1', 'A', true), handed('h2', 'B', true)] },
     []],
   'A40: a turn filed again once its first reply is posted, and so answers, gives the next ask the reply under the same id as before': [
-    { startedBy: 'member', asked: [handed('h1', 'A', true), handed('h2', 'B')] },
+    { asked: [handed('h1', 'A', true), handed('h2', 'B')] },
     ['r2 in B to h2 default']],
   'an ask with a message the agent has not answered gets the reply, though a later one there is answered': [
-    { startedBy: 'member', asked: [handed('h1', 'A'), handed('h2', 'A', true), handed('h3', 'B', true), handed('h4', 'B', true)] },
+    { asked: [handed('h1', 'A'), handed('h2', 'A', true), handed('h3', 'B', true), handed('h4', 'B', true)] },
     ['r1 in A to h2 default']],
   'an ask the agent answered itself gets the reply when the agent names it': [
-    { startedBy: 'member', asked: [handed('h1', 'A', true)], said: { reply: ['A'] } },
+    { asked: [handed('h1', 'A', true)], said: { reply: ['A'] } },
     ['r1 in A to h1 agent']],
-  'A40: the reply of a turn background work began, with nothing said, heads an unfiled thread': [
-    { startedBy: 'background' },
+  'A40: the reply of a turn with no message of the owner’s and nothing said heads an unfiled thread': [
+    {},
     ['r1 in r1 unfiled']],
-  'the reply of a turn background work began goes to the ask the agent names, at its latest message': [
-    { startedBy: 'background', said: { reply: ['B'] }, latest: { B: 'm2' } },
+  'A40: a reply the agent says is for no ask of the owner’s is not posted': [
+    { said: { reply: ['none'] } },
+    []],
+  'a reply to the owner’s own message is posted though the agent says it is for no ask of his': [
+    { asked: typed('m1'), said: { reply: ['none'] } },
+    ['m1 in m1 default', 'r1 in m1 to m1 default']],
+  'a reply the agent says is for no ask and also for one goes to that one': [
+    { said: { reply: ['none', 'B'] }, latest: { B: 'm2' } },
+    ['r1 in B to m2 agent']],
+  'the reply of a turn with no message of the owner’s goes to the ask the agent names, at its latest message': [
+    { said: { reply: ['B'] }, latest: { B: 'm2' } },
     ['r1 in B to m2 agent']],
   'a session the owner has never written to posts nothing': [
-    { startedBy: 'background', ownerKnown: false },
-    []],
-  'A40: a turn another member’s message began, with nothing said, posts nothing': [
-    { startedBy: 'member' },
+    { ownerKnown: false },
     []],
   'A40: an interrupted turn posts its prompts, filed as they would have been, and no reply': [
     { asked: typed('m1', 'm2'), said: { messages: { m2: 'A' } }, reply: undefined },
@@ -119,12 +125,12 @@ for (const [title, [given, expected]] of Object.entries(cases)) {
 test('a declared text leaves out one prompt and not the next like it', () => {
   const twice = [{ id: 'm1', text: 'go on' }, { id: 'm2', text: 'go on' }];
   assert.deepEqual(posts({ asked: twice, declared: ['go on'] }), ['m2 in m2 default', 'r1 in m2 to m2 default']);
-  assert.deepEqual(posts({ asked: twice, declared: ['go on', 'go on'], startedBy: 'background' }), ['r1 in r1 unfiled']);
+  assert.deepEqual(posts({ asked: twice, declared: ['go on', 'go on'] }), ['r1 in r1 unfiled']);
   assert.deepEqual(posts({ asked: twice, declared: ['go'] }).length, 3);
 });
 
-test('a turn the owner began whose only prompt was declared files its reply as background work’s is', () => {
-  assert.deepEqual(posts({ asked: typed('m1'), declared: ['text of m1'], startedBy: 'owner' }), ['r1 in r1 unfiled']);
+test('a turn whose only prompt was declared has no message of the owner’s, so its silent reply is unfiled', () => {
+  assert.deepEqual(posts({ asked: typed('m1'), declared: ['text of m1'] }), ['r1 in r1 unfiled']);
 });
 
 test('filing gives back the declarations no prompt spent, for a later turn', () => {
@@ -132,7 +138,7 @@ test('filing gives back the declarations no prompt spent, for a later turn', () 
 });
 
 test('a declared text matches its prompt whatever white space the terminal left around it or at its line ends', () => {
-  assert.deepEqual(posts({ asked: [{ id: 'm1', text: 'one\ntwo' }], declared: ['one\r\ntwo\n'], startedBy: 'member' }), []);
+  assert.deepEqual(posts({ asked: [{ id: 'm1', text: 'one\ntwo' }], declared: ['one\r\ntwo\n'] }), ['r1 in r1 unfiled']);
 });
 
 test('an ask named by a prompt a program typed is a new one, since no post will head it', () => {

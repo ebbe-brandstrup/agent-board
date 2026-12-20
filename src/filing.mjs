@@ -1,6 +1,9 @@
 /** What the agent says in place of a thread for an ask that has none yet. */
 export const NEW_ASK = 'new';
 
+/** What the agent says of a reply that is for no ask of the owner's. */
+export const NO_ASK = 'none';
+
 /**
  * @typedef {{ id: string, text: string }} Prompt what the harness records as typed by a person, with
  *   the id minted for it
@@ -12,13 +15,13 @@ export const NEW_ASK = 'new';
  * @property {{ reply?: string[], messages?: Record<string, string> }} said what the agent said: the
  *   asks its reply answers, and the ask each prompt it named belongs to. An ask is a thread on the
  *   board, the id of a prompt of this turn for the ask that prompt is in, or `NEW_ASK`: for a prompt,
- *   one it heads, and for the reply, each ask the turn's prompts open
+ *   one it heads, and for the reply, each ask the turn's prompts open. A reply may instead be
+ *   `NO_ASK`, which counts only where no ask is named and the owner wrote nothing in the turn, so it
+ *   never withholds an answer to him
  * @property {Record<string, string>} latest the owner's latest message in each thread the agent named
  * @property {{ text: string, ids: string[] } | undefined} reply the turn's closing reply, with an id
  *   for each ask it may go to: as many as `asked` and `said.reply` together, and one more, is always
  *   enough. Undefined where the turn was interrupted
- * @property {'owner' | 'member' | 'background'} startedBy what began the turn: a prompt, a wake the
- *   board gave it, or work of the session's own
  * @property {boolean} ownerKnown whether the owner has ever written to the session
  * @typedef {{ id: string, from: 'owner' | 'agent', thread: string, replyTo?: string, text: string,
  *   filedBy: 'agent' | 'default' | 'unfiled' }} Filed one post to make
@@ -34,8 +37,9 @@ export const NEW_ASK = 'new';
  *   the agent gave it, and the others are one ask: the first the agent named for the reply, else a new one.
  * - The reply goes to each ask the agent named for it, else to each ask with a message of this turn
  *   that the agent has not answered itself, and answers that ask's latest message from the owner.
- * - With no message from the owner and nothing said, the reply heads a thread of its own, unfiled, in
- *   a session the owner has written to whose turn no wake of the board's began. Otherwise it is not posted.
+ * - With no message from the owner and nothing said, the reply heads a thread of its own, unfiled,
+ *   whatever began the turn. It is not posted where the agent said it is for no ask, nor in a session
+ *   the owner has never written to.
  *
  * A thread that is not on the board yet is the id of the first post into it, in the order given. A
  * turn filed again gives no id to another post, though some of its posts are on the board by then and
@@ -86,7 +90,8 @@ function asksAsSaid({ asked, said }, owners) {
   const programs = new Set(asked.filter(isPrompt).map(({ id }) => id).filter((id) => !ownersIds.has(id)));
   const named = (ask) => (programs.has(ask) ? NEW_ASK : ask);
   const messages = new Map(Object.entries(said.messages ?? {}).filter(([id]) => ownersIds.has(id)).map(([id, ask]) => [id, named(ask)]));
-  return { reply: (said.reply ?? []).map(named), messages };
+  const reply = said.reply ?? [];
+  return { reply: reply.filter((ask) => ask !== NO_ASK).map(named), forNoAsk: reply.includes(NO_ASK), messages };
 }
 
 function filedPrompts(prompts, asks) {
@@ -129,7 +134,7 @@ function filedReplies(turn, { asks, messages }) {
   if (messages.length > 0) {
     return threadsOf(messages).flatMap((thread, index) => (isAnswered(thread, messages) ? [] : [post(index, thread, 'default')]));
   }
-  return turn.ownerKnown && turn.startedBy !== 'member' ? [post(0, undefined, 'unfiled')] : [];
+  return turn.ownerKnown && !asks.forNoAsk ? [post(0, undefined, 'unfiled')] : [];
 }
 
 /** The thread of each ask the agent named for its reply, each once; undefined for one the reply itself heads. */

@@ -8,10 +8,11 @@ import { FILED_BY } from './records.mjs';
  * @typedef {import('./records.mjs').RecurringFact} RecurringFact
  * @typedef {Readonly<{ id: BoardId, project?: string, effort?: string, first: BoardId, last: BoardId,
  *   lastFrom: MemberId, unread: number, finished: boolean,
- *   filings: { agent: number, default: number, unfiled: number }, participants: MemberId[] }>} Thread
+ *   filings: { agent: number, default: number, unfiled: number }, unfiled: boolean, participants: MemberId[] }>} Thread
  *   one thread as one member has it: what it is about; its first post, the one it is named for while
  *   that is in it, and its last, and who wrote the last; how many posts to the member it has not read; whether it is finished for the member; how
- *   many posts stand where each way of filing a turn put them; and the members its posts are from
+ *   many posts stand where each way of filing a turn put them; whether it holds nothing but unfiled
+ *   replies, so a reader can keep it apart from the conversations; and the members its posts are from
  *   and to, the member included, in id order
  *
  * Wherever this module takes records it takes them in the order the board recorded them, and that
@@ -43,6 +44,7 @@ export function threadFor(member, { id, records }) {
   const filed = filings(records);
   const posts = own.filter((post) => (filed.get(post.id.toString())?.thread ?? post.thread).equals(id));
   if (posts.length === 0) return undefined;
+  const unmoved = posts.filter((post) => !filed.has(post.id.toString()));
   const [first, last] = [headOf(id, posts), posts.at(-1)];
   return Object.freeze({
     id,
@@ -52,7 +54,8 @@ export function threadFor(member, { id, records }) {
     lastFrom: last.from,
     unread: unreadBy(member, posts, records),
     finished: isFinishedFor(member, { id, own, records }),
-    filings: filingMarks(posts.filter((post) => !filed.has(post.id.toString()))),
+    filings: filingMarks(unmoved),
+    unfiled: unmoved.length === posts.length && posts.every(({ filedBy }) => filedBy === 'unfiled'),
     participants: participantsOf(posts),
   });
 }

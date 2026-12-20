@@ -106,11 +106,11 @@ its section 4, criteria A34 to A47 in section 6, what is left to the builder in 
 
 - `currentThread(post, records)` gives a `BoardId`.
 - `threadFor(member, { id, records })` gives `undefined` for a thread with no post from or to `member`, else `{ id,
-  project?, effort?, first, last, lastFrom, unread, finished, filings, participants }`: `unread` the count of posts to
-  `member` with no read, `filings` the count of each `filedBy` among posts nobody has moved, `participants` the member
-  included. `first` is the post the thread is named for while it is there, and gives the thread its project and effort
-  until it is placed; once moved out, the earliest left. Posts between two others are not
-  counted, since the member may not be shown them.
+  project?, effort?, first, last, lastFrom, unread, finished, filings, unfiled, participants }`: `unread` the count of
+  posts to `member` with no read, `filings` the count of each `filedBy` among posts nobody has moved, `participants`
+  the member included. `first` is the post the thread is named for while it is there, and gives the thread its project
+  and effort until it is placed; once moved out, the earliest left. Posts between two others are not counted, since
+  the member may not be shown them.
 - `threadsTouched(record, { post, facts })` gives the ids of the threads a new record changes: for a `filed` fact, the
   one left and the one joined.
 
@@ -134,10 +134,10 @@ ordered list of `{ id, from: 'owner' | 'agent', thread, replyTo?, text, filedBy
 { asked: [{ id, text } | { id, thread, answered }],  // the owner's messages, oldest first: typed, each with its
                                           // minted id, or sent from a reader and handed over this turn
   declared: ['text'],                     // what programs said they typed, not yet matched
-  said: { reply: [ask], messages: { [id]: ask } },  // as `board ask` was given it: a thread, a prompt's id or `new`
+  said: { reply: [ask], messages: { [id]: ask } },  // as `board ask` was given it, `new` and `none` included
   latest: { [thread]: id },               // the owner's latest message in each ask named
   reply: { text, ids: [id] } | undefined, // undefined where the turn was interrupted; an id for each ask, and one more
-  startedBy: 'owner' | 'member' | 'background', ownerKnown: true }
+  ownerKnown: true }
 ```
 
 - [x] **Failing cases:** a case for each row of the design's "Worked examples" and each turn A40 lists; `a declared
@@ -208,8 +208,9 @@ covers nobody yet counts as one that may post.
 `src/subcommands.mjs`, `src/local/publication.mjs`, `src/nats/forwarding.mjs`; tests the units beside them, the port
 suite.
 
-**Produces:** port `threads(reader, { open?, after?, limit? })` gives `{ threads, next? }`, the latest activity first,
-and `thread(reader, id)` gives its posts. The forwarder rewrites `threadFor` of each thread `threadsTouched` names, for
+**Produces:** port `threads(reader, { open?, unfiled?, after?, limit? })` gives `{ threads, next? }`, the latest
+activity first, `unfiled` true or false limiting it to unfiled threads or to conversations before it is paged, and
+`thread(reader, id)` gives its posts. The forwarder rewrites `threadFor` of each thread `threadsTouched` names, for
 each participant, in the publication that records the change. Member state is added as the read answers, never stored.
 
 - [ ] **Failing cases:** A43 with agents of two efforts and no read grant; `a listing reads one entry a thread however
@@ -238,13 +239,13 @@ left it.
 **Files:** create `src/turn-record.mjs`; modify `src/subcommands.mjs` and each board's member-owned records; tests
 `test/turn-record.test.mjs`, the port suite.
 
-**Produces:** pure `withPrompt`, `withSaid`, `withDeclared`, `withReplyIds` and `consumed`, each `(record, ...)` giving
-a new record, kept by compare-and-set as never-silent keeps a member's record. Prompts a turn did not use stay for the
-next; asks kept are bounded. `board ask <thread|new> [--message <id>]` and `board typed`, each `--as <member>`. The ids
-of a turn's posts are in the record before the first is posted, and leave it once the last is. `board ask` records
-what it was given, a prompt's id and `new` included, since `filing` resolves both once it is known who typed what. A
-declaration may be made before the session it is for has started. Everything `filing` is given stays as it was for a
-second run of the same turn's end but `answered`: `latest` is kept in the record with the ids.
+**Produces:** pure `withPrompt`, `withSaid`, `withDeclared`, `withReplyIds` and `consumed`, each `(record, ...)`
+giving a new record, kept by compare-and-set as never-silent keeps a member's record. Prompts a turn did not use stay
+for the next; asks kept are bounded. `board ask <thread|new|none> [--message <id>]` and `board typed`, each `--as
+<member>`. The ids of a turn's posts are in the record before the first is posted, and leave it once the last is.
+`board ask` records what it was given, a prompt's id and `new` included, since `filing` resolves both once it is known
+who typed what. A declaration may be made before the session it is for has started. Everything `filing` is given stays
+as it was for a second run of the same turn's end but `answered`: `latest` is kept in the record with the ids.
 
 - [ ] **Failing cases:** `ids minted for a reply survive a second run of the turn's end`; `a declaration is spent by one
   prompt`; `board ask refuses a message the turn does not hold and a thread the board does not hold`; on both boards,
@@ -262,13 +263,17 @@ and one reader per harness under `src/turns/`; tests `test/turns-<harness>.test.
 record holds) and `tell(text)`, the answer in that harness's shape. One turn door, shared by all four, reads them, runs
 `filing` and posts. The sources are the design's P-DOORS table and facts F1 to F5.
 
+- [ ] **The turn's end is read outside the hook.** Claude Code writes `turn_duration` right after `stop_hook_summary`,
+  so it probably waits for every `Stop` hook, and a door waiting inside its own would wait for itself. Leaving it to
+  the next event would hold the reply back while the session idles, which is when the owner waits for it.
+- [ ] **A turn begun by a renewal wake alone** is not filed; a case holds it.
 - [ ] **Measure first** (T11, T12): for Codex and agy, what their own record holds when another hook refuses a turn's
-  end and when the turn then ends; for Claude Code, that `turn_duration` is written under every setting, and how the door
-  can wait for it without holding the turn open. A harness that records no end goes to the owner before its door is
-  built.
-- [ ] **Recordings:** copy each probe's events, and the transcript entries a reader needs, into `test/recordings/`, with
-  personal paths, names and ids replaced. They include a refused end followed by a real one, a
-  Claude Code prompt typed during the final text, a Codex interrupt, a Claude Code interrupt followed by a turn that ends, and agy's
+  end and when the turn then ends; for Claude Code, that `turn_duration` is written under every setting, and how the
+  door can wait for it without holding the turn open. A harness that records no end goes to the owner before its door
+  is built.
+- [ ] **Recordings:** copy each probe's events, and the transcript entries a reader needs, into `test/recordings/`,
+  with personal paths, names and ids replaced. They include a refused end followed by a real one, a Claude Code prompt
+  typed during the final text, a Codex interrupt, a Claude Code interrupt followed by a turn that ends, and agy's
   `/compact`, which its transcript marks as typed and which is no message of the owner's.
 - [ ] **Failing cases:** A41 for each recording, the expected filing written by hand; `an end another hook refused posts
   nothing, and the end that follows posts its own reply once`; A42 for each harness; `a second
