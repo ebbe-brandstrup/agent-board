@@ -262,11 +262,16 @@ and one reader per harness under `src/turns/`; tests `test/turns-<harness>.test.
 record holds) and `tell(text)`, the answer in that harness's shape. One turn door, shared by all four, reads them, runs
 `filing` and posts. The sources are the design's P-DOORS table and facts F1 to F5.
 
+- [ ] **Measure first** (T11, T12): for Codex and agy, what their own record holds when another hook refuses a turn's
+  end and when the turn then ends; for Claude Code, that `turn_duration` is written under every setting, and how the door
+  can wait for it without holding the turn open. A harness that records no end goes to the owner before its door is
+  built.
 - [ ] **Recordings:** copy each probe's events, and the transcript entries a reader needs, into `test/recordings/`, with
-  personal paths, names and ids replaced. They include a Claude Code prompt typed during the final text, a Codex
-  interrupt, a Claude Code interrupt followed by a turn that ends, and agy's
+  personal paths, names and ids replaced. They include a refused end followed by a real one, a
+  Claude Code prompt typed during the final text, a Codex interrupt, a Claude Code interrupt followed by a turn that ends, and agy's
   `/compact`, which its transcript marks as typed and which is no message of the owner's.
-- [ ] **Failing cases:** A41 for each recording, the expected filing written by hand; A42 for each harness; `a second
+- [ ] **Failing cases:** A41 for each recording, the expected filing written by hand; `an end another hook refused posts
+  nothing, and the end that follows posts its own reply once`; A42 for each harness; `a second
   run of the turn's end posts nothing twice`; `a board refusal leaves the harness's answer valid`; `without
   BOARD_MEMBER the door touches no board`.
 - [ ] **Run**, see them fail, implement, run green; `node --run build`, `node --run check:dist`. **Commit** per harness.

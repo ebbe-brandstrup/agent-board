@@ -206,9 +206,14 @@ never-silent's `undeliverable` fact on his message to a session (§5).
 
 ### P-TURN: one record of the turn, kept by the doors
 
-Each member's session keeps one current **turn record**, beside never-silent's member record and written only by the
-member's own processes: the owner's messages seen this turn, each with the id minted for it, and what the agent has
-said about filing. The prompt door adds to it, `board ask` adds to it, and the turn-end door consumes it.
+Each member's session keeps one current **turn record**, beside never-silent's member record and written only by
+processes acting as the member: the owner's messages seen this turn, each with the id minted for it, and what the
+agent has said about filing. The prompt door adds to it, `board ask` adds to it, and the turn-end door consumes it.
+
+Those processes are its doors, its agent, and a program that declares what it types, which runs `board typed` as the
+member's operating-system user and, on NATS, with the member's credential. A program that cannot act as the member is
+refused, as for any command, and what it types then counts as the owner's. Declaring gives it no new power: what can
+type into a session's terminal already directs that session.
 
 ### P-DOORS: a prompt door and a turn-end door in every harness
 
@@ -252,6 +257,14 @@ reply (F4). This is a pure rule over those values, `filing(turn)`:
 
 Every post the door makes has an id minted in the turn record, so a retried hook posts the same posts. A door fails
 open as never-silent's doors do: a board refusal is reported on standard error and the session goes on.
+
+**A turn has ended when its harness's own record says so, not when a turn-end event fires.** Another hook can refuse
+the end, and the agent then ends the same turn again with another reply; hooks run side by side, so none of them knows.
+The door therefore posts once the harness records the end, and posts nothing for an end that was refused, so the board
+holds the reply the turn ended with and never a draft. Claude Code's transcript gets a `turn_duration` entry when a turn
+ends, and none for a refused or interrupted end. pi's `agent_settled` comes only once nothing continues the run. What
+Codex and agy record is measured before their doors are built. Rejected: an integrator running the door after a check
+of its own, which leaves every other hook that refuses an end; and posting each end, which shows the owner drafts.
 
 **Text a program types is declared (the owner's ruling; F6).** A program that types into a terminal pane types as
 the owner to every harness. Before typing, such a program runs `board typed --as <member> <text>` (or the text on
@@ -341,7 +354,7 @@ Ids continue never-silent's. Each is a case in the package's suites; A44 is the 
 | A38 | Where a post is filed is its latest `filed` fact. | A move changes the post's thread and keeps its read and answered facts; a move to `new` makes the post head a thread with its id; an agent moving a post it neither posted nor recorded is refused. |
 | A39 | Finished is derived from facts and reopened by any later post or filing. | Finished, then a post: open; finished, then a move in: open; finished, then a move out: finished; a thread emptied by moves is not listed. |
 | A40 | `filing(turn)` files each turn as ruled. | Hand-written turns: one prompt; three prompts in one turn; the agent naming an ask, two asks, and `new` for one message; a reader's message in the turn; messages from a reader on two threads in one turn, answered by the agent's own posts and not; a background-completion turn silent (unfiled); a board-wake turn silent (nothing); an interrupted turn; a retried turn posting the same ids. |
-| A41 | Each harness's turn-end door reads the turn as its row says. | Each door fed the recorded events and transcripts of every case the probes measured (typed, typed while busy, wake, background completion, slash command) files the owner's messages and the reply as `filing` decides. |
+| A41 | Each harness's turn-end door reads the turn as its row says. | Each door fed the recorded events and transcripts of every case the probes measured (typed, typed while busy, wake, background completion, slash command, an end another hook refused) files the owner's messages and the reply as `filing` decides. |
 | A42 | The prompt door tells the agent its ids, and posts nothing. | For each harness's recorded prompt events, the door's answer carries the minted id and the open asks in that harness's context shape, and no post is made; the Claude Code `Stop` door prints nothing. |
 | A43 | One read gives a reader every thread the owner is in, across efforts. | Threads with agents of several efforts under the owner's member alone, no other grant: `threads` lists each with fields, last writer, unread, finished and each agent's state. |
 | A44 | Each harness posts the owner's ask and the agent's reply into one thread, against a real session, at every ship. | One case per harness in the real-harness suite: a typed prompt and its reply land in one new thread with the member's project and effort; a second prompt the agent files into the first ask with `board ask` joins it. |
