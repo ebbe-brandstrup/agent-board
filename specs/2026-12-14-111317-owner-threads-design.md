@@ -304,17 +304,25 @@ A, B and C are thread ids; *by agent* and *by default* are the filing marks a re
 - **`board members --as <member>`**: whom the member may address, with fields and state (P-MEMBER).
 - **`board threads --as <member>`**: each thread the member is in, with its project and effort, its first and last
   post, who wrote last, the member's unread count, whether it is finished for the member, how its posts were filed, and
-  the fields and state of each other participant. It can be limited to threads not finished, and to conversations or to
-  unfiled threads, those holding nothing but unfiled replies; one the owner writes in or files into is a conversation.
-  The board applies the limits before it pages, so a reader can ask often on a board that has been used for years.
+  the fields and state of each other participant. It can be limited to threads not finished; to conversations or to
+  unfiled threads, those holding nothing but unfiled replies, where one the owner writes in or files into is a
+  conversation; to a project; and to an effort. Limits combine, a thread matching all of them, and project and effort
+  are the thread's present ones. The board applies them before it pages. Limited to threads not finished, the first
+  page also says how many threads match and how many of those hold a post the member has not read, so a reader can
+  label a list it has not opened. Over finished threads no count is given, since they only grow.
 - **`board thread <id> --as <member>`**: its posts in order, each with its own fields, its attachments, its facts and
   how it was filed.
 - **`board file <post> <thread|new>`**, **`board place <thread> [--project <id>] [--effort <id>]`**, **`board finish
   <thread>`** and **`board reopen <thread>`**, each with `--as <member>`, write the facts above; `board read` writes
-  read, as today.
+  read, as today. Dismissing an unfiled thread is `board finish` on it: it leaves the listing of threads not finished,
+  and can be reopened.
 
 What `threads` gives for one thread and one member is derived from that thread's posts and facts alone. The forwarder
-publishes it whenever one of them changes, so a listing reads one entry per thread and never the board's history.
+publishes it whenever one of them changes, so a listing reads one entry per thread and never the board's history. In
+the same publication it keeps each member's counts of threads not finished, by project, effort and whether they are
+unfiled. They are derived from those entries and can be made again from them. So a count costs the same however many
+threads match, which matters where unfiled threads are left to gather. Rejected: counting as the read answers, which
+reads every match to label a list nobody opened.
 
 The recorder's view gains the fields, the given thread and the new facts, so a view holds threads as the board does.
 
@@ -364,7 +372,7 @@ Ids continue never-silent's. Each is a case in the package's suites; A44 is the 
 | A40 | `filing(turn)` files each turn as ruled. | Hand-written turns: one prompt; three prompts in one turn; the agent naming an ask, two asks, and `new` for one message; a reader's message in the turn; messages from a reader on two threads in one turn, answered by the agent's own posts and not; a turn with no message of the owner's silent (unfiled), and said to be for no ask (nothing); an interrupted turn; a retried turn posting the same ids. |
 | A41 | Each harness's turn-end door reads the turn as its row says. | Each door fed the recorded events and transcripts of every case the probes measured (typed, typed while busy, wake, background completion, slash command, an end another hook refused) files the owner's messages and the reply as `filing` decides. |
 | A42 | The prompt door tells the agent its ids, and posts nothing. | For each harness's recorded prompt events, the door's answer carries the minted id and the open asks in that harness's context shape, and no post is made; the Claude Code `Stop` door prints nothing. |
-| A43 | One read gives a reader every thread the owner is in, across efforts. | Threads with agents of several efforts under the owner's member alone, no other grant: `threads` lists each with fields, last writer, unread, finished and each agent's state; limited to his conversations it lists no thread of unfiled replies alone, and limited to those it lists nothing else, page by page. |
+| A43 | One read gives a reader every thread the owner is in, across efforts. | Threads with agents of several efforts under the owner's member alone, no other grant: `threads` lists each with fields, last writer, unread, finished and each agent's state; limited to his conversations it lists no thread of unfiled replies alone, and limited to those it lists nothing else, page by page. Limited to one effort's unfinished conversations, it lists those alone, and its first page counts them and those with an unread post; a finish, a read and a placing each change the count. |
 | A44 | Each harness posts the owner's ask and the agent's reply into one thread, against a real session, at every ship. | One case per harness in the real-harness suite: a typed prompt and its reply land in one new thread with the member's project and effort; a second prompt the agent files into the first ask with `board ask` joins it. |
 | A45 | A member's entry says who it is, and every post is stamped from it. | `members` lists only whom the member may address, with fields and state, on both boards; a post by `board post` and one from the owner both carry the agent's project and effort; changing the entry changes no earlier post; two tables giving a member different fields are a fault; a member and a thread with no fields are listed. |
 | A46 | What a thread is about is its latest `placed` fact. | A thread with no effort, placed in one, is listed under it; placed again, under the other; its posts keep their stamps; a member with no post in it is refused. |

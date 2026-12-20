@@ -208,13 +208,19 @@ covers nobody yet counts as one that may post.
 `src/subcommands.mjs`, `src/local/publication.mjs`, `src/nats/forwarding.mjs`; tests the units beside them, the port
 suite.
 
-**Produces:** port `threads(reader, { open?, unfiled?, after?, limit? })` gives `{ threads, next? }`, the latest
-activity first, `unfiled` true or false limiting it to unfiled threads or to conversations before it is paged, and
-`thread(reader, id)` gives its posts. The forwarder rewrites `threadFor` of each thread `threadsTouched` names, for
-each participant, in the publication that records the change. Member state is added as the read answers, never stored.
+**Produces:** port `threads(reader, { open?, unfiled?, project?, effort?, after?, limit? })` gives `{ threads, next?,
+total? }`, the latest activity first. Every limit given applies, before paging; `unfiled` true or false limits it to
+unfiled threads or to conversations. `total` is `{ threads, unread }`, on the first page of a listing limited to `open`:
+how many threads match, and how many of them hold a post unread by the reader. `thread(reader, id)` gives its posts.
 
-- [ ] **Failing cases:** A43 with agents of two efforts and no read grant; `a listing reads one entry a thread however
-  many posts it holds`, counting reads in a unit case; `a page goes on from the last and repeats none when nothing has
+The forwarder rewrites `threadFor` of each thread `threadsTouched` names, for each participant, in the publication that
+records the change, and with it the reader's counts of open threads by project, effort and `unfiled`, from the entry it
+replaces and the one it writes. Member state is added as the read answers, never stored.
+
+- [ ] **Failing cases:** A43 with agents of two efforts and no read grant; `limits combine`; `a listing limited to open
+  threads reads no finished one, and its total is one read however many match`, counting reads in a unit case; `counts
+  made again from the entries are those kept`, after a finish, a read, a placing, a move and a thread emptied; `a
+  listing reads one entry a thread however many posts it holds`, counting reads in a unit case; `a page goes on from the last and repeats none when nothing has
   changed`; `a forwarder killed before it published a move publishes it when the next one runs`.
 - [ ] **Run**, see them fail, implement, run green. **Commit.**
 
