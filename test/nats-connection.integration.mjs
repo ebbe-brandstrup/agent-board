@@ -10,7 +10,7 @@ import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { grantsFrom } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { openNatsBoard } from '../src/nats/adapter.mjs';
-import { connectWith } from '../src/nats/board-client.mjs';
+import { connectWith } from '../src/nats/connect.mjs';
 import { credentialFrom, mintCredential, mintUser } from '../src/nats/credential.mjs';
 import { runNatsForwarder } from '../src/nats/forwarding.mjs';
 import { revoke } from '../src/nats/installation.mjs';

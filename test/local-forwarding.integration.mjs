@@ -6,7 +6,7 @@ import { ownFoldersOf, writeInBoard } from '../src/local/board-folders.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { readOwnedRecord } from '../src/local/owned-record.mjs';
 import { timingOf } from '../src/timing.mjs';
-import { RecordUnavailable } from '../src/local/record-store.mjs';
+import { RecordUnavailable } from '../src/local/record-hold.mjs';
 import { writeIntoOutbox } from '../src/local/outbox.mjs';
 import { postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';

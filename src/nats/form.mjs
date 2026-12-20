@@ -1,6 +1,8 @@
 import { JetStreamApiError, jetstream } from '@nats-io/jetstream';
 import { BoardRefusal } from '../refusal.mjs';
-import { askedAgain, isWrongLastSequence } from './board-client.mjs';
+import { askedAgain } from './asking-again.mjs';
+import { lastOn } from './stored-messages.mjs';
+import { isWrongLastSequence } from './stream-writes.mjs';
 import { BOARD_FORM, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
@@ -66,7 +68,7 @@ export async function refuseToProvisionAnotherForm(jsm, server) {
 async function heldBy(jsm) {
   try {
     const { state } = await jsm.streams.info(STREAM);
-    return { records: state.messages, form: (await jsm.direct.getMessage(STREAM, { last_by_subj: SUBJECTS.form }))?.string() };
+    return { records: state.messages, form: (await lastOn(jsm, STREAM, SUBJECTS.form))?.string() };
   } catch (error) {
     if (error instanceof JetStreamApiError && error.code === STREAM_NOT_FOUND) return { records: 0 };
     throw error;

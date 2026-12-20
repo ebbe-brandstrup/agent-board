@@ -8,7 +8,8 @@ import { isLive, readForwarderLease, takeForwarderLease } from '../src/local/for
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { readViews } from '../src/local/view-reads.mjs';
 import { writeIntoOutbox } from '../src/local/outbox.mjs';
-import { openRecordForWriting, RecordUnavailable } from '../src/local/record-store.mjs';
+import { RecordUnavailable } from '../src/local/record-hold.mjs';
+import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { acknowledgeRequest, ASKS, parseRequestFileName, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';

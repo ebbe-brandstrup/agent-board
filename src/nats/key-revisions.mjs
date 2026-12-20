@@ -1,4 +1,5 @@
-import { isUnansweredInTime, isWrongLastSequence } from './board-client.mjs';
+import { isUnansweredInTime } from './asking-again.mjs';
+import { isWrongLastSequence } from './stream-writes.mjs';
 
 /**
  * Writes `text` under `key` in `bucket` where the key's last entry is still `revision`, 0 meaning

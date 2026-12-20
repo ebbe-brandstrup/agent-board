@@ -2,7 +2,7 @@ import { requireMemberId } from '../member-id.mjs';
 import { memberRecordOrNone } from '../member-records.mjs';
 import { serialiseMemberRecord } from '../member-record.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { isLive } from './board-client.mjs';
+import { isLive } from './stream-views.mjs';
 import { BUCKETS } from './layout.mjs';
 import { writtenOnRevision } from './key-revisions.mjs';
 import { SUBJECTS } from './subjects.mjs';

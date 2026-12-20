@@ -364,7 +364,7 @@ its others, while the member is told which one it was.
 **Files:** `src/local/`, `src/nats/forwarding.mjs`, `src/nats/permissions.mjs`, the readers on both boards, the port suite. Tests: a port case per rule on both boards, with
 the damage made by each board's own place, each red first.
 
-- [ ] **First, split the files this task works in that are over 400 lines,** by responsibility and with no change of
+- [x] **First, split the files this task works in that are over 400 lines,** by responsibility and with no change of
       behaviour: `src/nats/board-client.mjs`, `src/local/record-store.mjs`, `src/local/adapter.mjs`. **Commit.**
 - [ ] **Reproduce what was only read, then fix.** **Commit.**
 

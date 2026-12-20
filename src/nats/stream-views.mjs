@@ -1,0 +1,160 @@
+import { createInbox, nanos } from '@nats-io/nats-core';
+import { dateAt } from '../time-forms.mjs';
+
+/** How long a consumer made for one listing is kept once no one listens on it, before the server removes it. */
+const LAPSE_MS = 5000;
+/** JetStream's error code for a consumer made under a name another consumer of a different configuration holds. */
+const CONSUMER_EXISTS = 10148;
+/** How long a view waits before asking again whether it has caught up. */
+const CATCH_UP_POLL_MS = 10;
+/** How long a view waits before trying its names again while every one is held. */
+const VIEW_RETRY_MS = 50;
+
+/**
+ * A consumer delivering to an inbox of the connection's own, so its permissions need name only the
+ * filter it may read: from the start, or each subject's last, and on from there. Its name is one of
+ * the member's few (`views`), held from when it is made until `stop()` resolves, so it is held no
+ * longer than the operation that made it; one whose maker went away without stopping it lapses on
+ * the server after `LAPSE_MS`.
+ *
+ * @returns {Promise<{ caughtUp: () => Promise<void>, stop: () => Promise<void> } | undefined>}
+ *   undefined where every name stays held until `deadline`, never where it is `Infinity`
+ */
+async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter, { deliverPolicy, startSeq, onMessage, deadline }) {
+  const inbox = createInbox(inboxPrefix);
+  let received = 0;
+  const subscription = nc.subscribe(inbox, {
+    callback: (error, message) => {
+      if (error) return;
+      received += 1;
+      onMessage(message);
+    },
+  });
+  let name;
+  try {
+    name = await createdOnAFreeName(jsm, stream, views(), { filter_subject: filter, deliver_subject: inbox, ack_policy: 'none', deliver_policy: deliverPolicy, ...(startSeq === undefined ? {} : { opt_start_seq: startSeq }), inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline });
+  } finally {
+    if (name === undefined) subscription.unsubscribe();
+  }
+  if (name === undefined) return undefined;
+  return {
+    caughtUp: (enough) => caughtUp(jsm, stream, name, () => received, { clock, enough }),
+    stop: async () => {
+      subscription.unsubscribe();
+      await jsm.consumers.delete(stream, name).catch(() => {});
+    },
+  };
+}
+
+/**
+ * Makes the consumer under the first of `names`, from a random one on, that no other consumer
+ * holds. While every one is held, by views of the member's other operations or by ones whose maker
+ * went away before stopping them, it tries again, on the clock, until `deadline`, trying each name at
+ * least once. A name held by a view whose maker is gone is free again once the server lapses it.
+ *
+ * @returns {Promise<string | undefined>} the name, or undefined at the deadline
+ */
+async function createdOnAFreeName(jsm, stream, names, config, { clock, deadline }) {
+  for (;;) {
+    const start = Math.floor(Math.random() * names.length);
+    for (let offset = 0; offset < names.length; offset += 1) {
+      const name = names[(start + offset) % names.length];
+      try {
+        await jsm.consumers.add(stream, { ...config, name });
+        return name;
+      } catch (error) {
+        if (!isHeld(error)) throw error;
+      }
+    }
+    if (clock.now() >= deadline) return undefined;
+    await clock.sleep(Math.min(VIEW_RETRY_MS, Math.max(0, deadline - clock.now())));
+  }
+}
+
+/**
+ * Resolves once a view has been handed everything its filter holds: the server has nothing pending
+ * for its consumer, and every message the consumer delivered has arrived. Both are the server's
+ * answers at the moment they are asked, so a message that lapses before it is delivered is simply
+ * no longer pending.
+ */
+export async function caughtUp(jsm, stream, name, received, { clock, enough = () => false }) {
+  for (;;) {
+    if (enough()) return;
+    const info = await jsm.consumers.info(stream, name);
+    if (info.num_pending === 0 && received() >= info.delivered.consumer_seq) return;
+    await clock.sleep(CATCH_UP_POLL_MS);
+  }
+}
+
+/** @returns {boolean} whether `error` is the server's refusal to make a consumer under a name another of a different configuration holds */
+function isHeld(error) {
+  const code = error?.api_error?.err_code ?? error?.code;
+  return code === CONSUMER_EXISTS;
+}
+
+/**
+ * Every message on `filter` in `stream`, oldest first; with `lastPerSubject`, only each subject's
+ * last, as a bucket's current entries; with `after`, only those after that sequence, and with
+ * `most`, the oldest `most` of them. It waits for a view as long as every one of the member's is
+ * held, since a view is held no longer than the operation that made it, or until the server lapses
+ * the one a gone maker left.
+ *
+ * @returns {Promise<object[]>} the messages, each with `subject`, `seq`, `time`, `headers` and `data`
+ */
+export async function listing(connection, stream, filter, { lastPerSubject = false, after, most = Infinity } = {}) {
+  const messages = [];
+  const view = await delivering(connection, stream, filter, {
+    ...deliveryFrom({ lastPerSubject, after }),
+    onMessage: (message) => messages.push(stored(message)),
+    deadline: Infinity,
+  });
+  try {
+    await view.caughtUp(() => messages.length >= most);
+  } finally {
+    await view.stop();
+  }
+  return messages.sort((a, b) => a.seq - b.seq).slice(0, most);
+}
+
+function deliveryFrom({ lastPerSubject, after }) {
+  if (lastPerSubject) return { deliverPolicy: 'last_per_subject' };
+  return after === undefined ? { deliverPolicy: 'all' } : { deliverPolicy: 'by_start_sequence', startSeq: after + 1 };
+}
+
+/**
+ * Follows `filter` in `stream` until it is stopped, through one consumer: each subject's last
+ * message first, then each one written after, each handed to `onEntry` as it arrives. The caller
+ * stops it when the operation that needs it ends.
+ *
+ * @returns {Promise<{ caughtUp: () => Promise<void>, stop: () => Promise<void> } | undefined>}
+ *   `caughtUp` resolves once `onEntry` has been handed everything the filter held; undefined where
+ *   no view could be made by `deadline`
+ */
+export async function following(connection, stream, filter, onEntry, deadline) {
+  return delivering(connection, stream, filter, { deliverPolicy: 'last_per_subject', onMessage: (message) => onEntry(stored(message)), deadline });
+}
+
+/**
+ * A delivered message with its place in its stream, read from its acknowledgement subject:
+ * `$JS.ACK.<stream>.<consumer>.<delivered>.<stream seq>.<consumer seq>.<time>.<pending>`, with a
+ * domain and an account hash after `$JS.ACK.` in the longer form.
+ */
+function stored(message) {
+  const tokens = message.reply.split('.');
+  const at = tokens.length === 9 ? 5 : 7;
+  return Object.freeze({
+    subject: message.subject,
+    seq: Number(tokens[at]),
+    time: dateAt(Number(BigInt(tokens[at + 2]) / 1_000_000n)),
+    headers: message.headers,
+    data: message.data,
+    string: () => message.string(),
+    json: () => message.json(),
+  });
+}
+
+/** @returns {boolean} whether a key-value bucket's message, as a listing gives it, holds a value rather than marking its key deleted or purged */
+export function isLive(message) {
+  const operation = message.headers?.get('KV-Operation');
+  return operation === undefined || operation === '' || operation === 'PUT';
+}

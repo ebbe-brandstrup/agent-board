@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { reconnecting } from '../src/nats/board-client.mjs';
+import { reconnecting } from '../src/nats/reconnecting.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
 /** Connections that run work as given and close when `closeAll()` is called, each counted as it is made. */

@@ -2,7 +2,7 @@ import { idsDecisionReads, requestOrUndefined } from '../forwarder/decisions.mjs
 import { parseRecord, serialiseRecord } from '../records.mjs';
 import { BoardRefusal, isOfOneMessage, ofOneMessage, recordedRefusal } from '../refusal.mjs';
 import { parsedJson, shaped } from '../shape.mjs';
-import { isWrittenOnce } from './board-client.mjs';
+import { isWrittenOnce } from './stream-writes.mjs';
 import { isOfTheBoard } from './failures.mjs';
 import { STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';

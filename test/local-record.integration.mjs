@@ -15,6 +15,7 @@ import { isRunning, runProcess } from './support/places/run-board.mjs';
  */
 const SHORT_FORWARDER_LEASE_MS = 5000;
 const STORE = new URL('../src/local/record-store.mjs', import.meta.url).href;
+const HOLD = new URL('../src/local/record-hold.mjs', import.meta.url).href;
 const RECORDS = new URL('../src/records.mjs', import.meta.url).href;
 const IDS = new URL('../src/ids.mjs', import.meta.url).href;
 const MEMBER_IDS = new URL('../src/member-id.mjs', import.meta.url).href;
@@ -28,7 +29,8 @@ function decidedInOwnProcess(file, id) {
     const { mkdirSync } = await import('node:fs');
     const path = await import('node:path');
     mkdirSync(path.dirname(${JSON.stringify(file)}), { recursive: true });
-    const { openRecordForWriting, RecordUnavailable } = await import(${JSON.stringify(STORE)});
+    const { openRecordForWriting } = await import(${JSON.stringify(STORE)});
+    const { RecordUnavailable } = await import(${JSON.stringify(HOLD)});
     const { newFact, newPost } = await import(${JSON.stringify(RECORDS)});
     const { BoardId } = await import(${JSON.stringify(IDS)});
     const { MemberId } = await import(${JSON.stringify(MEMBER_IDS)});

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { holdsBytes, textIfPresent } from './files.mjs';
 import { readWholeOwnedRecord } from './owned-record.mjs';
 import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from './view-answers.mjs';
-import { badView, headAt, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS, unreadableView } from './views.mjs';
+import { badView, headAt, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS, unreadableView, ViewNotRead } from './views.mjs';
 
 /**
  * Every read of the local board's views (`views.mjs`), by a member and by the forwarder's
@@ -48,6 +48,21 @@ export async function readViews(folder, read, { afterListingTheHeads = async () 
     } catch (error) {
       if (!(error instanceof HeadRemoved)) throw error;
     }
+  }
+}
+
+/**
+ * What `read` gives, or `otherwise` where a view it reads is lost or damaged (`ViewNotRead`). Only a
+ * read on the way to writing a request, or one that waits for the forwarder's decision, takes it so:
+ * the forwarder decides from the record and publishes the view again, so such a read writes its
+ * request and waits, rather than refusing a request the forwarder could decide.
+ */
+export async function unlessTheViewsCannotBeRead(read, otherwise) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof ViewNotRead) return otherwise;
+    throw error;
   }
 }
 
@@ -102,6 +117,15 @@ export async function readLookUp(folder, member, { names, ids }) {
     for (const name of names) refusals.set(name, await views.refusal(member, name));
     return lookUpOf({ member, head, messages, refusals });
   });
+}
+
+/**
+ * @param {object} [reader] the member it is read for, where one asks: its read is refused where its
+ *   head lists the message and the views link no post to it (`messageAsSeenBy`)
+ * @returns {Promise<object | undefined>} the post the views hold under `id`
+ */
+export async function readPost(folder, id, reader) {
+  return (await readViews(folder, (views) => (reader === undefined ? views.message(id, ['post']) : views.messageAsSeenBy(reader, id, ['post'])))).post;
 }
 
 /**

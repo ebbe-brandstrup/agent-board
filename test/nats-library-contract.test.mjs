@@ -1,7 +1,8 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { AuthorizationError, TimeoutError, UserAuthenticationExpiredError } from '@nats-io/nats-core';
-import { clientOver, connectWith } from '../src/nats/board-client.mjs';
+import { clientOver } from '../src/nats/board-client.mjs';
+import { connectWith } from '../src/nats/connect.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { apiReply, connectionToSlowServer, notFound } from './support/values/nats/stub-connection.mjs';

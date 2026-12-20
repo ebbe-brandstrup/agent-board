@@ -1,0 +1,88 @@
+import { untilSettledOrDeadline } from '../deadline.mjs';
+import { forwarderAskDue, leaseSlice } from '../forwarder/liveness.mjs';
+import { unlessTheViewsCannotBeRead } from './view-reads.mjs';
+
+/** How long a wait for a message sleeps from one look at the views to the next. */
+const POLL_MS = 20;
+
+/**
+ * The board's starter as every ask of this board reaches it: each ask is waited for no later than
+ * the command's `deadline` (`untilSettledOrDeadline`), and one the deadline cuts off answers that no
+ * forwarder could be had by then. The start it asked for goes on, and the next ask meets what it did.
+ * The board hands no other starter to anything that asks, so no ask can miss the deadline.
+ */
+export function byTheDeadline(starter, { clock, deadline }) {
+  return { ensure: async () => (await untilSettledOrDeadline(starter.ensure(), deadline, clock)) ?? false };
+}
+
+/**
+ * The board's operations, each waiting first for the one start of a forwarder the board asks of its
+ * starter when it is opened, that is, at its first operation. An ask that fails is not kept: the
+ * operation it failed is refused with its error, and the next operation asks again, so a fault
+ * that passes does not refuse every operation of a process that keeps the board open.
+ */
+export function afterOpening(starter, operations) {
+  let opening;
+  const opened = () => (opening ??= starter.ensure().catch((error) => {
+    opening = undefined;
+    throw error;
+  }));
+  return Object.fromEntries(Object.entries(operations).map(([name, operation]) => [name, async (...args) => {
+    await opened();
+    return operation(...args);
+  }]));
+}
+
+/** The end of a wait given `timeout`: its timeout from now, or the command's deadline where that comes first. */
+function waitsUntil(timeout, { clock, deadline }) {
+  return Math.min(timeout === undefined ? Infinity : clock.now() + timeout, deadline);
+}
+
+/**
+ * Asks the board's starter for a forwarder where an ask is due (`forwarderAskDue`), once each slice
+ * of the forwarder lease across every wait of this board, so a listen or a receiver that waits on a
+ * board with no forwarder has one started, as a post's wait does, where its user may start one. The
+ * ask is waited for no later than the wait's `deadline` (`untilSettledOrDeadline`), so a wait with a
+ * timeout ends at its timeout however long a start takes; a start still running then goes on, and
+ * the next ask meets what it did.
+ */
+export function forwarderAskedForEachSlice(starter, { clock, leases }) {
+  let askedAt;
+  return async (deadline) => {
+    if (!forwarderAskDue({ askedAt, now: clock.now(), every: leaseSlice(leases.forwarder) })) return;
+    askedAt = clock.now();
+    await untilSettledOrDeadline(starter.ensure(), deadline, clock);
+  };
+}
+
+/**
+ * @typedef {import('../timing.mjs').Timing & { askForForwarder: (deadline: number) => Promise<void> }} Waiting
+ *   what a wait for a message needs: the command's timing, and what asks for a forwarder where an ask
+ *   is due (`forwarderAskedForEachSlice`)
+ */
+
+/**
+ * Waits for what `look` finds in the views, as a listen and a receiver wait for a message. It looks
+ * at once, whatever the time, and again after each sleep of `POLL_MS`, asking for a forwarder before
+ * the sleep, until a look ends with no time left: `timeout` from now, or the command's deadline
+ * where that comes first. A look that meets a view which is lost or damaged has found nothing
+ * (`unlessTheViewsCannotBeRead`).
+ *
+ * @template T
+ * @param {() => Promise<T | undefined>} look undefined where it finds nothing
+ * @param {number | undefined} timeout milliseconds; undefined for no time limit of the wait's own
+ * @param {Waiting} waiting
+ * @returns {Promise<T | undefined>} undefined where nothing was found in time
+ * @throws what `look` throws for anything but such a view
+ */
+export async function firstFound(look, timeout, waiting) {
+  const { clock } = waiting;
+  const deadline = waitsUntil(timeout, waiting);
+  for (;;) {
+    const found = await unlessTheViewsCannotBeRead(look, undefined);
+    if (found !== undefined) return found;
+    if (clock.now() >= deadline) return undefined;
+    await waiting.askForForwarder(deadline);
+    await clock.sleep(Math.max(0, Math.min(POLL_MS, deadline - clock.now())));
+  }
+}

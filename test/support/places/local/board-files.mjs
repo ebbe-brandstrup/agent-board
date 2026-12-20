@@ -3,7 +3,7 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../../../../src/local/board-folder.mjs';
 import { ownFoldersOf, writeInOwnFolder } from '../../../../src/local/board-folders.mjs';
-import { RecordUnavailable } from '../../../../src/local/record-store.mjs';
+import { RecordUnavailable } from '../../../../src/local/record-hold.mjs';
 import { HELD_CODES, loadSqlite } from '../../../../src/local/sqlite.mjs';
 import { readMark } from '../../../../src/local/view-reads.mjs';
 import { parseRecord } from '../../../../src/records.mjs';

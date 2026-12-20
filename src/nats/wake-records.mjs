@@ -1,5 +1,5 @@
 import { EMPTY_WAKE_RECORD, handedIds, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
-import { isLive } from './board-client.mjs';
+import { isLive } from './stream-views.mjs';
 import { writtenOnRevision } from './key-revisions.mjs';
 import { BUCKETS } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';

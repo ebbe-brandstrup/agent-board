@@ -52,7 +52,7 @@ export function pointerText({ commit, at, length }) {
  * The views a publication of one commit writes, in the order it writes them: what a reference
  * names is written before the reference, and the mark last.
  *
- * @param {import('./record-store.mjs').PublishedCommit} rows what the commit changed, as the record's
+ * @param {import('./record-reads.mjs').PublishedCommit} rows what the commit changed, as the record's
  *   `publication` reads it
  * @returns {{ commit: { number: number, text: string }, links: { name: string, target: string }[],
  *   pointers: Map<string, { commit: number, at: number, length: number }>, pages: { source: object, page: number }[],

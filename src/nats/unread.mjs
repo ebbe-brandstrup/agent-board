@@ -1,6 +1,6 @@
 import { handedMessage, parseRecord } from '../records.mjs';
 import { handedTo } from '../wake-record.mjs';
-import { isLive } from './board-client.mjs';
+import { isLive } from './stream-views.mjs';
 import { BUCKETS, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { addressOrUndefined, ASKS, LOOK_WALK, lookWalk } from './unread-walk.mjs';

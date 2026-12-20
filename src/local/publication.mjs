@@ -56,13 +56,13 @@ import { badView, headsBefore, isReplacedBy, linkName, markText, nextToCheck, pa
  * folder is gone it is refused `no-board`.
  *
  * @param {object} folder the board folder, as `boardFolder` gives it
- * @param {import('./record-store.mjs').RecordStore} record the record, open for writing
+ * @param {import('./record-reads.mjs').RecordStore} record the record, open for writing
  * @param {{ now: () => number, progressed?: () => Promise<void>, syncFolder?: (folder: string) => Promise<void> }} options
  *   the clock that stamps the writes' temporaries; `progressed`, called after each write and each read
  *   of the record, as a forwarder's pass reports its progress; and `syncFolder`, as `writerInBoard`
  *   takes it, which a case passes to observe the syncs
  * @returns {Promise<{ commit: number, token?: string }>} the mark it leaves
- * @throws {import('./record-store.mjs').RecordUnavailable} where another connection holds the record,
+ * @throws {import('./record-hold.mjs').RecordUnavailable} where another connection holds the record,
  *   no view written
  * @throws {BoardRefusal} `bad-record` where a view of the board cannot be read by this process, or a
  *   view could not be written in `MAX_COMMIT_TRIES` tries; `no-board` where the board folder is gone
@@ -101,7 +101,7 @@ const markOf = (record, commit) => ({ commit, token: record.commitToken(commit) 
  * @param {object} folder the board folder, as `boardFolder` gives it
  * @param {{ clock: import('../system-clock.mjs').Clock, progressed?: () => Promise<void> }} options
  *   the clock that stamps the writes' temporaries, and `progressed` as `publish` takes it
- * @throws {import('./record-store.mjs').RecordUnavailable} where another connection holds the record
+ * @throws {import('./record-hold.mjs').RecordUnavailable} where another connection holds the record
  * @throws {BoardRefusal} as `publish` refuses
  */
 export async function recordMadeWhereThereIsNone(folder, { clock, progressed }) {
@@ -117,11 +117,11 @@ export async function recordMadeWhereThereIsNone(folder, { clock, progressed }) 
  * whole.
  *
  * @param {object} folder the board folder, as `boardFolder` gives it
- * @param {import('./record-store.mjs').RecordStore} record the record, open for writing
+ * @param {import('./record-reads.mjs').RecordStore} record the record, open for writing
  * @param {number | undefined} previous the commit checked last, undefined for none
  * @param {{ now: () => number, progressed?: () => Promise<void>, syncFolder?: (folder: string) => Promise<void> }} options as `publish` takes them
  * @returns {Promise<number | undefined>} the commit it checked; `previous` where the mark covers none
- * @throws {import('./record-store.mjs').RecordUnavailable} as `publish` throws it
+ * @throws {import('./record-hold.mjs').RecordUnavailable} as `publish` throws it
  * @throws {BoardRefusal} `bad-record` as `publish` refuses, and where the mark cannot be read
  */
 export async function checkNext(folder, record, previous, options) {

@@ -6,7 +6,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { forwarderRecord, serialiseForwarderRecord } from '../src/forwarder/liveness.mjs';
 import { decidedUnder, hasForwarder, sayingOnce } from '../src/nats/forwarding.mjs';
-import { askedAgain } from '../src/nats/board-client.mjs';
+import { askedAgain } from '../src/nats/asking-again.mjs';
 import { REQUEST_NAME_HEADER } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';

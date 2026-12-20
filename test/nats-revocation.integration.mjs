@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { jetstream } from '@nats-io/jetstream';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { MemberId } from '../src/member-id.mjs';
-import { connectWith } from '../src/nats/board-client.mjs';
+import { connectWith } from '../src/nats/connect.mjs';
 import { mintUser } from '../src/nats/credential.mjs';
 import { revoke } from '../src/nats/installation.mjs';
 import { turnTaken } from '../src/nats/revocation-turn.mjs';

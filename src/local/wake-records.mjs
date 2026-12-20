@@ -1,7 +1,9 @@
+import { BoardId } from '../ids.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { EMPTY_WAKE_RECORD, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
-import { requireOwnFolders, writerInOwnFolders } from './board-folders.mjs';
+import { EMPTY_WAKE_RECORD, handedIds, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
+import { ownFoldersOf, requireOwnFolders, writerInOwnFolders } from './board-folders.mjs';
 import { commitOwnedRecord, readWholeOwnedRecord } from './owned-record.mjs';
+import { readViews } from './view-reads.mjs';
 
 /**
  * A member's wake record on the local board (`wake-record.mjs`), kept in the member's state folder
@@ -12,9 +14,9 @@ import { commitOwnedRecord, readWholeOwnedRecord } from './owned-record.mjs';
  * the member's other receivers. The place keeps the latest version alone, so the record does not
  * grow with the commits made.
  *
- * Every operation takes the member's own folders, as `ownFoldersOf` gives them, and refuses
- * `bad-record` for a record whose text the board did not write, and for a place that holds no whole
- * version where something other than a commit left it so.
+ * A read and a commit take the member's own folders, as `ownFoldersOf` gives them; a change asks for
+ * them itself. Each refuses `bad-record` for a record whose text the board did not write, and for a
+ * place that holds no whole version where something other than a commit left it so.
  */
 
 /**
@@ -45,4 +47,38 @@ export async function readWakeRecord(own) {
  */
 export async function commitWakeRecord(own, version, record, now) {
   return commitOwnedRecord(writerInOwnFolders(own), own.wakes, version, serialiseWakeRecord(record), now);
+}
+
+/**
+ * Changes the member's wake record and commits it whole, reading it again and changing it again
+ * where another of the member's receivers committed first.
+ *
+ * @param {(record: object, read: Set<string>) => object | undefined} change the record changed, given
+ *   the ids it holds whose read the views show; undefined refuses the change
+ * @returns {Promise<boolean>} whether the change was committed
+ */
+export async function changeWakeRecord(folder, member, change, timing) {
+  const own = await ownFoldersOf(folder, member);
+  for (;;) {
+    const { record, version } = await readWakeRecord(own);
+    const changed = change(record, await readAmong(folder, own.member, handedIds(record)));
+    if (changed === undefined) return false;
+    if (await commitWakeRecord(own, version, changed, timing.clock.now)) return true;
+  }
+}
+
+/**
+ * The ids among `ids` whose read the views show. An id the member's head lists unread is not read,
+ * so only the others are looked up: a member handed thousands of messages it has not read reads one
+ * head, not thousands of messages.
+ */
+async function readAmong(folder, member, ids) {
+  return readViews(folder, async (views) => {
+    const listedUnread = new Set((await views.head(member)).unread);
+    const read = new Set();
+    for (const id of ids.filter((each) => !listedUnread.has(each))) {
+      if ((await views.message(BoardId.parse(id), ['post', 'read'])).facts.read !== undefined) read.add(id);
+    }
+    return read;
+  });
 }
