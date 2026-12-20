@@ -16,12 +16,13 @@ import { answeredWalk } from '../walk.mjs';
  * looks once the server has nothing more of the member's entries pending for the follow. What a
  * session's run was handed is read from the member's wake record (`wake-records.mjs`) at each look.
  *
- * @param {object} client a member's client
+ * @param {object} client a member's client, on whose `clock` a look's deadline is read and its waits
+ *   are slept, so they end with its connection
  * @param {import('../member-id.mjs').MemberId} member
  * @param {{ read: () => Promise<{ record: object }> }} wakes the member's wake record
- * @param {import('../system-clock.mjs').Clock} clock what a look's deadline is read on, and what it waits on
  */
-export function unreadOf(client, member, wakes, clock) {
+export function unreadOf(client, member, wakes) {
+  const { clock } = client;
   const handedToRun = async (session) => handedTo((await wakes.read()).record, session);
 
   /**

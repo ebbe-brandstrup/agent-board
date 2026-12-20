@@ -8,23 +8,32 @@ import { createAccount, createOperator, createUser } from '@nats-io/nkeys';
 import { MAX_CONTROL_LINE_BYTES, MAX_PAYLOAD_BYTES } from '../../../../src/nats/layout.mjs';
 import { provisionBoard } from '../../../../src/nats/provision.mjs';
 import { startWatched } from '../run-board.mjs';
+import { selfSignedCertificate } from '../../values/self-signed.mjs';
 import { after, eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
 
 const UNLIMITED = { conn: -1, subs: -1, data: -1, payload: -1, imports: -1, exports: -1, wildcards: true, leaf: -1, mem_storage: -1, disk_storage: -1, streams: -1, consumer: -1 };
 const seedOf = (key) => new TextDecoder().decode(key.getSeed());
 
 /**
+ * How long the server waits for a connection to prove its credential, in seconds: far longer than a
+ * loaded machine takes, so no case's connection is refused for the load. The server's own default is 2.
+ */
+const PROOF_WAIT_S = 300;
+
+/**
  * A NATS server of its own for one test, run by `nats-server` from the path, with one board account
  * on it (`account()` of `startedServer`). It gives that account's keys, and `pid`; `stop()` kills
  * the server by its process id and removes its folder; `pause()` stops the server's process and
  * resolves to a function that resumes it; `restart()` kills the server and starts it again on the
- * same port and store, as an operator's restart does.
+ * same port and store, as an operator's restart does. With `tls`, it also takes encrypted
+ * connections, at the same address under `tls://`, and `ca` is the file of the authority its
+ * certificate is checked against.
  *
- * @param {{ provisioned?: boolean }} [options]
- * @returns {Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, pid: number, pause: Function, restart: Function, stop: Function }>}
+ * @param {{ provisioned?: boolean, tls?: boolean }} [options]
+ * @returns {Promise<{ url: string, ca?: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, pid: number, pause: Function, restart: Function, stop: Function }>}
  */
-export async function startNatsServer({ provisioned = true } = {}) {
-  const server = await startedServer();
+export async function startNatsServer({ provisioned = true, tls = false } = {}) {
+  const server = await startedServer({ tls });
   let board;
   try {
     board = await server.account({ provisioned });
@@ -34,6 +43,7 @@ export async function startNatsServer({ provisioned = true } = {}) {
   }
   return {
     ...board,
+    ca: server.ca,
     get pid() {
       return server.pid;
     },
@@ -50,19 +60,24 @@ export async function startNatsServer({ provisioned = true } = {}) {
  * stream, bucket or subject with another case's: the accounts' JetStream and subjects are kept apart
  * by the server.
  *
- * @returns {{ account: (options?: { provisioned?: boolean }) => Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, stop: () => Promise<void> }> }}
- *   whose `stop()` leaves the file's server running
+ * @param {{ proofWait?: number }} [options] how long the server waits for a connection to prove its
+ *   credential, in seconds, `PROOF_WAIT_S` by default
+ * @returns {{ account: (options?: { provisioned?: boolean }) => Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, stop: () => Promise<void> }>, url: () => Promise<string> }}
+ *   whose `stop()` leaves the file's server running; and `url()`, the server's address, for a case
+ *   that needs no account on it
  */
-export function natsServerPerFile() {
+export function natsServerPerFile(options) {
   let starting;
   after(async () => {
-    const started = await starting?.catch(() => undefined);
-    await started?.stop();
+    const server = await starting?.catch(() => undefined);
+    await server?.stop();
   });
+  const started = () => (starting ??= startedServer(options));
   return {
-    account: async (options) => {
-      const server = await (starting ??= startedServer());
-      return { ...(await server.account(options)), stop: async () => {} };
+    url: async () => (await started()).url,
+    account: async (accountOptions) => {
+      const server = await started();
+      return { ...(await server.account(accountOptions)), stop: async () => {} };
     },
   };
 }
@@ -76,14 +91,16 @@ export function natsServerPerFile() {
  * signing key's seed, the operator's seed, and the credentials of a system-account user and of a
  * board-account user with no limits.
  */
-async function startedServer() {
+async function startedServer({ proofWait = PROOF_WAIT_S, tls = false } = {}) {
   const folder = await mkdtemp(path.join(tmpdir(), 'board-nats-'));
   const [operator, system] = [createOperator(), createAccount()];
   const operatorJwt = await encodeOperator('board-test', operator, { system_account: system.getPublicKey() });
   const systemJwt = await encodeAccount('SYS', system, { limits: { conn: -1, subs: -1, data: -1, payload: -1, imports: -1, exports: -1, wildcards: true } }, { signer: operator });
   await writeFile(path.join(folder, 'operator.jwt'), operatorJwt);
+  const encrypted = tls ? await certificateIn(folder) : undefined;
   await writeFile(path.join(folder, 'server.conf'), [
     'listen: 127.0.0.1:-1',
+    `authorization: { timeout: ${proofWait} }`,
     `max_payload: ${MAX_PAYLOAD_BYTES}`,
     `max_control_line: ${MAX_CONTROL_LINE_BYTES}`,
     `jetstream: { store_dir: ${JSON.stringify(path.join(folder, 'js'))} }`,
@@ -91,12 +108,15 @@ async function startedServer() {
     `system_account: ${system.getPublicKey()}`,
     `resolver: { type: full, dir: ${JSON.stringify(path.join(folder, 'accounts'))} }`,
     `resolver_preload: { ${system.getPublicKey()}: ${JSON.stringify(systemJwt)} }`,
+    ...(encrypted === undefined ? [] : ['allow_non_tls: true', `tls: { cert_file: ${JSON.stringify(encrypted.cert)}, key_file: ${JSON.stringify(encrypted.key)} }`]),
   ].join('\n'));
   let server = await launched(folder);
   const url = server.url;
   const systemCredential = await credentialOf('system', system, system);
   let accounts = 0;
   return {
+    url,
+    ca: encrypted?.ca,
     get pid() {
       return server.started.pid;
     },
@@ -134,9 +154,20 @@ async function startedServer() {
   };
 }
 
+/** Writes a certificate of the server's own, its key, and the authority it is checked against into `folder`, the authority in a file of its own, which a case may take away from the server's clients alone. */
+async function certificateIn(folder) {
+  const files = { cert: path.join(folder, 'server.crt'), key: path.join(folder, 'server.key'), ca: path.join(folder, 'authority.crt') };
+  const { cert, key } = selfSignedCertificate();
+  await Promise.all([writeFile(files.cert, cert), writeFile(files.key, key), writeFile(files.ca, cert)]);
+  return files;
+}
+
+/** A connection that stays unencrypted where the server offers encryption too, so it needs no authority to check the server against. */
+const connectedInTheClear = (url, credential) => connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(credential)), tls: null });
+
 /** Gives the server an account's JWT through its system account, as an operator pushes one to a full resolver. */
 async function givenToTheServer(url, systemCredential, accountJwt) {
-  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(systemCredential)) });
+  const nc = await connectedInTheClear(url, systemCredential);
   try {
     const answer = (await nc.request('$SYS.REQ.CLAIMS.UPDATE', accountJwt)).json();
     if (answer.error !== undefined) throw new Error(`the server did not take the account: ${answer.error.description}`);
@@ -167,9 +198,9 @@ async function credentialOf(name, account, signer) {
 }
 
 async function provisionedAs(url, credential) {
-  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(credential)) });
+  const nc = await connectedInTheClear(url, credential);
   try {
-    await provisionBoard(nc);
+    await provisionBoard(nc, url);
   } finally {
     await nc.close();
   }

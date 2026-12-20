@@ -474,3 +474,18 @@ cores, setup has run past that budget, and the case then fails on its preconditi
 end … and only its cleanup failed"), not on its claim. The bound can't be removed, because the inner file's setup is
 timed by the watchdog the case tests. Revisit if the case fails below that load, or if the suites move to a machine
 reserved for them.
+
+## A watching forwarder repeats its line where one cause is worded two ways
+
+A forwarder with `--watch` says why it cannot reach its board whenever the reason changes, and compares reasons by their
+text. One server that is down can be worded two ways, `read ECONNRESET` as the connection goes and `connect ECONNRESET`
+with an address as it is made again, so a reader sees a second line for the same cause. It costs a line, never a missed
+one. Revisit if such lines crowd out others in a forwarder's output: the reason would then carry a kind to compare by.
+
+## On NATS, an endless listen does not say that the server refuses every pull
+
+A pull the server ends with a status hands over no message, whichever status it is, and a listen with no `--timeout`
+looks again at its pace. A status that refused every pull for good would leave such a listen waiting with nothing said.
+No such status is known for the listener the board makes: the ones seen pass once the listener is stated again or its
+waiting pulls end. Revisit if a listen is found waiting while its server refuses each pull: a status that cannot pass
+would then be the listen's refusal.

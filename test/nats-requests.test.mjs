@@ -1,21 +1,26 @@
-import { test } from './support/values/watchdog.mjs';
+import { eventually, settles, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { TimeoutError } from '@nats-io/nats-core';
+import { NoRespondersError, PermissionViolationError, ProtocolError, RequestError, TimeoutError } from '@nats-io/nats-core';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { take } from '../src/nats/adapter.mjs';
+import { append, recordFor } from '../src/nats/record.mjs';
 import { requestsOf } from '../src/nats/request-slots.mjs';
+import { isDecided } from '../src/forwarder/decisions.mjs';
+import { ASKS, requestFileName } from '../src/forwarder/requests.mjs';
 import { submitPost } from '../src/forwarder/submission.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
-import { askedAgain, atomicBatch, connectionLimits, listing, reasking } from '../src/nats/board-client.mjs';
+import { BoardRefusal, isOfOneMessage, ofOneMessage } from '../src/refusal.mjs';
+import { askedAgain, atomicBatch, clientOver, connectionLimits, listing, reasking } from '../src/nats/board-client.mjs';
+import { connecting } from '../src/nats/failures.mjs';
 import { REQUESTS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { unreadOf } from '../src/nats/unread.mjs';
 import { newPost, serialiseRecord } from '../src/records.mjs';
 import { REQUEST_WAIT_MS, timingOf } from '../src/timing.mjs';
 import { EMPTY_WAKE_RECORD } from '../src/wake-record.mjs';
-import { boundedClock } from './support/values/clock.mjs';
+import { boundedClock, otherWorkFirst, steppedClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { apiReply, connectionFailing, notFound } from './support/values/nats/stub-connection.mjs';
 
 const critic = MemberId.parse('run/critic');
 const builder = MemberId.parse('run/builder');
@@ -113,13 +118,13 @@ test('a listing whose views are all held waits for one, however long, and lists 
 
 /** The member's own client for a listener, whose pulls answer from `pulls`. */
 function listenerClient({ pulls = [], clock }) {
-  const calls = { made: [], published: [], flushed: 0, pulled: 0, waits: [] };
+  const calls = { made: [], pulled: 0, waits: [] };
   const client = {
     member: critic,
-    jsm: {
-      consumers: {
-        addOrUpdate: async (stream, config) => { calls.made.push(config); },
-      },
+    clock,
+    stateConsumer: async (stream, config) => {
+      calls.made.push(config);
+      return true;
     },
     pullOne: async (stream, consumer, wait) => {
       calls.waits.push(wait);
@@ -131,7 +136,6 @@ function listenerClient({ pulls = [], clock }) {
       }
       return pulls.shift();
     },
-    nc: { publish: (subject, data) => calls.published.push([subject, data]), flush: async () => { calls.flushed += 1; } },
   };
   return { client, calls };
 }
@@ -148,23 +152,147 @@ test('a listener is made or updated redelivering after the redelivery lease, in 
   assert.deepEqual(calls.made.map((config) => config.ack_wait), [9_000_000_000]);
 });
 
-test('a failure to make the listener is thrown', async () => {
-  const clock = boundedClock();
-  const { client } = listenerClient({ clock });
-  const fault = new Error('stream not found');
-  client.jsm.consumers.addOrUpdate = async () => { throw fault; };
-  await assert.rejects(take(client, critic, {}, timingOf(undefined, clock)), fault);
-});
-
 test('a message taken is acknowledged by publishing the acknowledgement and flushing it, not by a request that waits for an answer', async () => {
-  const clock = boundedClock();
+  const timing = timingOf(undefined, boundedClock());
   const pulled = pulledPost();
-  const { client, calls } = listenerClient({ clock, pulls: [pulled] });
-  client.nc.request = () => assert.fail('the acknowledgement waited for an answer');
-  const taken = await take(client, critic, {}, timingOf(undefined, clock));
+  const sent = [];
+  const wire = connectionFailing({ request: () => assert.fail('the acknowledgement waited for an answer'), flush: async () => { sent.push('flushed'); } });
+  wire.publish = (subject, data) => sent.push([subject, data]);
+  const { acknowledge } = await clientOver(wire, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timing);
+  const { client } = listenerClient({ clock: timing.clock, pulls: [pulled] });
+  const taken = await take({ ...client, acknowledge }, critic, {}, timing);
   assert.equal(taken.message.text, 'hello');
   await taken.ack();
-  assert.deepEqual([calls.published, calls.flushed], [[[pulled.reply, '+ACK']], 1]);
+  assert.deepEqual(sent, [[pulled.reply, '+ACK'], 'flushed']);
+});
+
+test('a wait states its listener before each pull, so one removed while it waits is made again', async () => {
+  const clock = boundedClock();
+  const { client, calls } = listenerClient({ clock, pulls: [undefined, pulledPost()] });
+  await take(client, critic, {}, timingOf(undefined, clock));
+  assert.equal(calls.made.length, 2);
+});
+
+test('a wait whose pulls are answered at once with no message pauses before each next one', async () => {
+  const clock = boundedClock();
+  const { client } = listenerClient({ clock, pulls: [undefined, undefined, undefined, pulledPost()] });
+  await take(client, critic, {}, timingOf(undefined, clock));
+  assert.deepEqual(clock.slept, [500, 500, 500]);
+});
+
+const LISTENER_STATED = { type: 'io.nats.jetstream.api.v1.consumer_create_response', stream_name: 'BOARD', name: 'listener', config: {}, delivered: {}, ack_floor: {} };
+const isStatement = (subject) => subject.startsWith('$JS.API.CONSUMER.CREATE.');
+const pullEnded = () => ({ headers: { code: 408, description: 'Request Timeout' } });
+
+/** The member's own client over a connection whose server answers each request as `answer(subject, options)` says. */
+async function memberClient({ answer, closed }, clock) {
+  const asked = [];
+  const nc = connectionFailing({ closed, request: async (subject, _, options) => {
+    if (asked.length > MOST_ASKS) assert.fail('asked again without end');
+    asked.push(subject);
+    return answer(subject, options);
+  } });
+  const client = await clientOver(nc, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, clock));
+  return { client: { ...client, member: critic }, asked };
+}
+
+/** An answer the server never gives: the request fails once the time it waits for one has passed. */
+const neverAnswered = (clock) => async (subject, { timeout }) => {
+  await clock.sleep(timeout);
+  throw new TimeoutError();
+};
+
+test('a wait whose connection closes settles and leaves nothing sleeping on its clock', async (t) => {
+  const clock = steppedClock();
+  let close;
+  const closed = new Promise((resolve) => { close = resolve; });
+  const { client } = await memberClient({ closed, answer: (subject) => (isStatement(subject) ? apiReply(LISTENER_STATED) : pullEnded()) }, clock);
+  const waiting = client.whileOpen(take(client, critic, { timeout: 25_000 }, timingOf(undefined, clock)));
+  waiting.catch(() => {});
+  await eventually(t.signal, clock.sleeping, (sleeping) => sleeping > 0, 'the wait pauses between two pulls');
+  close();
+  await assert.rejects(settles(t.signal, waiting, 'the wait ends with its connection'), (error) => error instanceof BoardRefusal && error.code === 'no-board');
+  await otherWorkFirst();
+  assert.equal(clock.sleeping(), 0);
+});
+
+test('a wait for a server that answers nothing ends one request wait past its timeout at most, having pulled nothing', async (t) => {
+  const clock = boundedClock();
+  const { client, asked } = await memberClient({ answer: neverAnswered(clock) }, clock);
+  const started = clock.now();
+  assert.equal(await settles(t.signal, take(client, critic, { timeout: 3000 }, timingOf(undefined, clock)), 'the wait ends'), undefined);
+  assert.ok(clock.now() - started <= 3000 + REQUEST_WAIT_MS, `${clock.now() - started} ms`);
+  assert.ok(asked.length > 0 && asked.every(isStatement), JSON.stringify(asked));
+});
+
+test('a wait whose last look the server answers as late as it may ends at most 10.25 s past its timeout', async (t) => {
+  const clock = boundedClock();
+  const late = neverAnswered(clock);
+  const { client } = await memberClient({ answer: async (subject, options) => {
+    if (!isStatement(subject)) return late(subject, options);
+    await clock.sleep(REQUEST_WAIT_MS);
+    return apiReply(LISTENER_STATED);
+  } }, clock);
+  const started = clock.now();
+  assert.equal(await settles(t.signal, take(client, critic, { timeout: 100 }, timingOf(undefined, clock)), 'the wait ends'), undefined);
+  assert.ok(clock.now() - started <= 100 + 10_250, `${clock.now() - started} ms`);
+});
+
+test('a wait whose time passes while the server has yet to answer asks nothing more of it once the wait has answered', async () => {
+  const clock = steppedClock();
+  const asked = [];
+  let answered = false;
+  const { client } = await memberClient({ answer: async (subject) => {
+    asked.push({ subject, answered });
+    await clock.sleep(1000);
+    return isStatement(subject) ? apiReply(LISTENER_STATED) : pullEnded();
+  } }, clock);
+  const taking = take(client, critic, { timeout: 100 }, timingOf(undefined, clock)).then(() => { answered = true; });
+  for (let step = 0; step < 20; step += 1) {
+    clock.advance(250);
+    await otherWorkFirst();
+  }
+  await taking;
+  assert.deepEqual(asked.map((one) => [isStatement(one.subject), one.answered]), [[true, false], [false, false]]);
+});
+
+test('a wait whose listener the server refuses to make fails with its refusal', async () => {
+  const clock = boundedClock();
+  const { client, asked } = await memberClient({ answer: () => apiReply({ type: LISTENER_STATED.type, error: { code: 404, err_code: 10059, description: 'stream not found' } }) }, clock);
+  await assert.rejects(take(client, critic, {}, timingOf(undefined, clock)), /stream not found/);
+  assert.equal(asked.length, 1);
+});
+
+test('a wait whose listener the server left unstated states it again, and hears the message waiting', async () => {
+  const clock = boundedClock();
+  const late = neverAnswered(clock);
+  const post = pulledPost();
+  let statements = 0;
+  const { client } = await memberClient({ answer: (subject, options) => {
+    if (!isStatement(subject)) return post;
+    statements += 1;
+    return statements === 1 ? late(subject, options) : apiReply(LISTENER_STATED);
+  } }, clock);
+  assert.equal((await take(client, critic, {}, timingOf(undefined, clock))).message.text, 'hello');
+});
+
+test('a wait with no time looks once, giving the server a quarter of a second to hand a message over', async () => {
+  const clock = boundedClock();
+  const { client, calls } = listenerClient({ clock });
+  assert.equal(await take(client, critic, { timeout: 0 }, timingOf(undefined, clock)), undefined);
+  assert.deepEqual(calls.waits, [250]);
+});
+
+test('a pull ends with no message where the server gives none, where it leaves the pull unanswered in time, and where no listener is there to answer it', async () => {
+  const unanswered = async () => { throw new TimeoutError(); };
+  const noListener = async () => { throw new RequestError("no responders: 'x'", { cause: new NoRespondersError('x') }); };
+  const ended = async () => ({ headers: { code: 409, description: 'Consumer Deleted' } });
+  for (const request of [unanswered, noListener, ended]) {
+    let asks = 0;
+    const nc = connectionFailing({ request: async (subject) => { asks += 1; if (asks > 1) assert.fail('asked again'); return request(subject); } });
+    const client = await clientOver(nc, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, boundedClock()));
+    assert.equal(await client.pullOne('S', 'c', 100), undefined);
+  }
 });
 
 test('a wait for a message that stays empty ends at its timeout on the clock', async () => {
@@ -174,14 +302,90 @@ test('a wait for a message that stays empty ends at its timeout on the clock', a
   assert.deepEqual(calls.waits, [2500, 1500, 500]);
 });
 
+/** The member's own client over a board that holds the records written to it, by subject, and nothing else. */
+function recordingClient() {
+  const stored = new Map();
+  const client = {
+    member: critic,
+    writeOnce: async (subject, text) => { stored.set(subject, text); },
+    get: async (_, subject) => (stored.has(subject) ? { string: () => stored.get(subject), json: () => JSON.parse(stored.get(subject)) } : null),
+    whileOpen: (work) => work,
+  };
+  return { client, stored, door: requestsOf({ open: async () => client }, boundedClock(), { held: async () => null }) };
+}
+const readRequestName = () => requestFileName({ message: BoardId.fresh(systemClock), fact: ASKS.read, attempt: BoardId.fresh(systemClock) });
+
+test('a refusal the forwarder recorded reads back to the member with its code, its reason and whether it is of the one message, and a later pass finds the request refused', async () => {
+  const { client, door } = recordingClient();
+  for (const refusal of [ofOneMessage(new BoardRefusal('not-granted', 'sent to someone else')), new BoardRefusal('not-granted', 'not a member the grants define')]) {
+    const name = readRequestName();
+    assert.equal(isDecided(await recordFor(client, { owner: critic, name }, () => assert.fail('every record is read')), { owner: critic, name }), false);
+    await append(client, undefined, { outcome: 'refused', owner: critic, name, refusal });
+    const read = await door.refusal(name);
+    assert.deepEqual([read.code, read.message, isOfOneMessage(read)], [refusal.code, refusal.message, isOfOneMessage(refusal)]);
+    assert.equal(isDecided(await recordFor(client, { owner: critic, name }, () => assert.fail('every record is read')), { owner: critic, name }), true);
+  }
+});
+
+test('a recorded refusal that cannot be read answers its member bad-record, as the refusal of the request, and a later pass finds the request refused', async () => {
+  const { client, stored, door } = recordingClient();
+  for (const text of ['{"code":', '[]', '{"code":"not-granted","why":"no"}', '{"code":"not-granted","why":"no","ofOneMessage":"yes"}']) {
+    const name = readRequestName();
+    stored.set(SUBJECTS.refused(critic, name), text);
+    const read = await door.refusal(name);
+    assert.deepEqual([read instanceof BoardRefusal, read.code, isOfOneMessage(read)], [true, 'bad-record', false], text);
+    assert.equal(isDecided(await recordFor(client, { owner: critic, name }, () => assert.fail('every record is read')), { owner: critic, name }), true);
+  }
+});
+
+test("a message whose records cannot be read is looked up all the same: who it is between where its post is there at its address, and the reason only where the post or the facts are asked for", async () => {
+  const id = BoardId.fresh(systemClock);
+  const entry = { owner: critic, name: requestFileName({ message: id, fact: ASKS.read, attempt: BoardId.fresh(systemClock) }) };
+  const address = { to: critic, id, from: builder };
+  const another = { ...address, id: BoardId.fresh(systemClock) };
+  const addressText = (of) => SUBJECTS.post(of).slice('board.post.'.length);
+  const post = newPost({ id, from: builder, to: critic, text: 'held', verifiedBy: 'credential', at: '2026-12-08T10:00:00.000Z', threadOf: () => undefined });
+  const held = { [SUBJECTS.id(id)]: addressText(address), [SUBJECTS.post(address)]: serialiseRecord(post) };
+  const { client, stored } = recordingClient();
+  const lookedUp = async (records) => {
+    const unread = [];
+    stored.clear();
+    for (const [subject, text] of Object.entries(records)) if (text !== undefined) stored.set(subject, text);
+    const record = await recordFor(client, entry, (subject, error) => unread.push([subject, error.code]));
+    const { from, to } = record.addressed(id);
+    return { record, unread, between: [from?.toString(), to?.toString()] };
+  };
+  const refusedAsDamaged = (ask, quoted) => assert.throws(ask, (error) => error.code === 'bad-record' && isOfOneMessage(error) && error.message.includes(id.toString()) && !error.message.includes(quoted));
+  const intact = await lookedUp(held);
+  assert.deepEqual([intact.record.post(id).text, intact.between, intact.unread], ['held', ['run/builder', 'run/critic'], []]);
+  for (const damaged of ['SECRET', '{', serialiseRecord(post).replace('run/builder', 'SECRET member')]) {
+    const { record, unread, between } = await lookedUp({ ...held, [SUBJECTS.post(address)]: damaged });
+    assert.deepEqual([between, unread], [['run/builder', 'run/critic'], [[SUBJECTS.post(address), unread[0]?.[1]]]], damaged);
+    refusedAsDamaged(() => record.post(id), 'SECRET');
+  }
+  const answered = SUBJECTS.fact('answered', address);
+  const { record, unread } = await lookedUp({ ...held, [answered]: '{"kind":"SECRET"}' });
+  assert.deepEqual([record.post(id).text, unread], ['held', [[answered, 'bad-record']]]);
+  refusedAsDamaged(() => record.facts(id), 'SECRET');
+  for (const [what, records] of Object.entries({
+    'an address that is none': { ...held, [SUBJECTS.id(id)]: 'SECRET' },
+    'the address of another message': { ...held, [SUBJECTS.id(id)]: addressText(another), [SUBJECTS.post(another)]: serialiseRecord(post) },
+    'no post at the address': { ...held, [SUBJECTS.post(address)]: undefined },
+  })) {
+    const looked = await lookedUp(records);
+    assert.deepEqual([looked.between, looked.unread.length], [[undefined, undefined], 1], what);
+    refusedAsDamaged(() => looked.record.post(id), 'SECRET');
+  }
+});
+
 /** What `unreadOf` asks of a client whose follow has nothing to report. */
-function quietClient() {
-  return { follow: async () => ({ caughtUp: async () => {}, stop: async () => {} }) };
+function quietClient(clock) {
+  return { clock, follow: async () => ({ caughtUp: async () => {}, stop: async () => {} }) };
 }
 
 test('a look for an unread message with nothing to find ends at its deadline on the clock, having waited on it', async () => {
   const clock = boundedClock();
-  const unread = unreadOf(quietClient(), critic, { read: async () => ({ record: EMPTY_WAKE_RECORD }) }, clock);
+  const unread = unreadOf(quietClient(clock), critic, { read: async () => ({ record: EMPTY_WAKE_RECORD }) });
   const started = clock.now();
   assert.equal(await unread.next('session', started + 4000, []), undefined);
   assert.deepEqual(clock.slept, [4000]);
@@ -222,8 +426,9 @@ test('an atomic batch whose commit the server left unanswered, and whose last me
 
 test("a post whose write the server refuses for the member's permissions, nothing having been written, is refused not-granted with no wait, saying to issue the credential again", async () => {
   const clock = boundedClock();
-  const violation = new Error(`Permissions Violation for Publish to "$JS.API.DIRECT.GET.${REQUESTS}.${SUBJECTS.request(builder, 0)}"`);
-  const client = { member: builder, whileOpen: (work) => work, get: async () => { throw violation; }, writeOnce: async () => assert.fail('wrote after the server refused a request of the write') };
+  const violation = PermissionViolationError.parse(`Permissions Violation for Publish to "$JS.API.DIRECT.GET.${REQUESTS}.${SUBJECTS.request(builder, 0)}"`);
+  const nc = connectionFailing({ request: async (subject) => { if (subject.startsWith('req.')) assert.fail('wrote after the server refused a request of the write'); throw violation; } });
+  const client = { ...(await clientOver(await connecting('nats://stub', async () => nc), { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, clock))), member: builder };
   const door = requestsOf({ open: async () => client }, clock, { held: async () => undefined, posted: async () => undefined });
   await assert.rejects(
     submitPost(door, { message: BoardId.fresh(systemClock) }, { to: 'run/critic', text: 'hi' }, { from: builder, timing: timingOf({ forwarder: 4000 }, clock), reachWithin: 60_000 }),
@@ -235,14 +440,29 @@ test("a post whose write the server refuses for the member's permissions, nothin
 test('a post whose connection the server closes for its credential while the write is under way, the write perhaps landed, is not answered as writing nothing: it is found out by reading, as any unknown outcome', async () => {
   const clock = boundedClock();
   let writes = 0;
-  const client = { member: builder, whileOpen: (work) => work, get: async () => null, writeOnce: async () => { writes += 1; throw new Error('Authorization Violation'); } };
-  const door = requestsOf({ open: async () => client }, clock, { held: async () => undefined, posted: async () => undefined });
+  const closing = Promise.withResolvers();
+  const nc = connectionFailing({
+    closed: closing.promise,
+    request: async (subject) => {
+      if (!subject.startsWith('req.')) return notFound();
+      writes += 1;
+      closing.resolve(new ProtocolError('User Authentication Revoked'));
+      throw new RequestError('connection closed');
+    },
+  });
+  const client = { ...(await clientOver(await connecting('nats://stub', async () => nc), { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, clock))), member: builder };
+  const open = async () => {
+    if (writes > 0) throw new BoardRefusal('not-granted', "the board's server refused the credential: Authorization Violation");
+    return client;
+  };
+  const door = requestsOf({ open }, clock, { held: async () => undefined, posted: async () => undefined });
   const message = BoardId.fresh(systemClock);
   await assert.rejects(
     submitPost(door, { message }, { to: 'run/critic', text: 'hi' }, { from: builder, timing: timingOf({ forwarder: 4000 }, clock), reachWithin: 60_000 }),
     (error) => error.code === 'unconfirmed' && error.details.id === String(message),
   );
-  assert.ok(writes > 1, 'the write was asked again');
+  assert.equal(writes, 1);
+  assert.ok(clock.slept.length > 0, 'it was looked for again');
 });
 
 test('a post whose connection cannot be opened for its write, nothing having been written, is refused no-board with no id and no wait', async () => {

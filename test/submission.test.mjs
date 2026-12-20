@@ -1,11 +1,11 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { nextStep, submitPost, submitRead, wroteNothing } from '../src/forwarder/submission.mjs';
+import { answerOfPost, nextStep, submitPost, submitRead, wroteNothing } from '../src/forwarder/submission.mjs';
 import { ASKS } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { isLive, leaseUntil } from '../src/lease.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { BoardRefusal, isOfOneMessage, ofOneMessage } from '../src/refusal.mjs';
 import { boundedClock, virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -164,7 +164,7 @@ test("a post whose write keeps failing ends at the command's deadline, unconfirm
 test('a post whose wait for its outcome fails once its request is written, the board staying out of reach for the whole of `reachWithin`, answers queued as unreachable, never writing it twice', async () => {
   const clock = boundedClock();
   const { door, writes } = doorAnswering({ clock, held: async () => { throw closed(); } });
-  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { queued: 'unreachable' });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { queued: 'unreachable', why: 'the connection to the board closed' });
   assert.equal(writes.length, 1);
   assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) >= REACH_WITHIN);
 });
@@ -173,7 +173,7 @@ test('a post whose look at the board answers while the check for a live forwarde
   const clock = boundedClock();
   const { door, writes } = doorAnswering({ clock });
   door.hasForwarder = async () => { throw closed(); };
-  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { queued: 'unreachable' });
+  assert.deepEqual(await submitPost(door, { message: BoardId.fresh(systemClock) }, request, posting(clock)), { queued: 'unreachable', why: 'the connection to the board closed' });
   assert.equal(writes.length, 1);
   assert.ok(clock.slept.reduce((total, ms) => total + ms, 0) >= REACH_WITHIN);
 });
@@ -329,10 +329,32 @@ test('a read the board already holds is recorded, writing nothing', async () => 
   assert.equal(writes.length, 0);
 });
 
-test('a read whose wait for its outcome fails once its request is written answers queued as unreachable', async () => {
+test('a read the forwarder refused is refused with the refusal it recorded, for what that is about: the message or the member', async () => {
+  const ofTheMessage = ofOneMessage(new BoardRefusal('not-granted', 'sent to someone else'));
+  const ofTheMember = new BoardRefusal('not-granted', 'not a member the grants define');
+  for (const refusal of [ofTheMessage, ofTheMember]) {
+    const { door, clock } = doorAnswering({ refusal: async () => refusal });
+    await assert.rejects(submitRead(door, readAsked(), { kind: 'read' }, reading(clock)), (error) => error === refusal);
+  }
+  assert.deepEqual([isOfOneMessage(ofTheMessage), isOfOneMessage(ofTheMember)], [true, false]);
+});
+
+test("a post's answer is its id and thread once the board holds it, and otherwise its id and why it waits, with the board's own reason where there is one", () => {
+  assert.deepEqual(answerOfPost('M', { held: sentBy(builder) }), { id: 'M', thread: 'T' });
+  assert.deepEqual(answerOfPost('M', { queued: 'no-forwarder' }), { id: 'M', queued: 'no-forwarder' });
+  assert.deepEqual(answerOfPost('M', { queued: 'unreachable', why: 'the bucket is gone' }), { id: 'M', queued: 'unreachable', why: 'the bucket is gone' });
+});
+
+test("a read a board that answers refuses to let be checked, once its request is written, answers queued as unreachable with the board's reason", async () => {
+  const clock = boundedClock();
+  const { door } = doorAnswering({ clock, held: async () => { throw new BoardRefusal('bad-grants', 'the grants cannot be read'); } });
+  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, reading(clock)), { recorded: false, queued: 'unreachable', why: 'the grants cannot be read' });
+});
+
+test('a read whose wait for its outcome fails once its request is written answers queued as unreachable, with the failure as why', async () => {
   const clock = boundedClock();
   const { door } = doorAnswering({ clock, held: async () => { throw closed(); } });
-  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, reading(clock)), { recorded: false, queued: 'unreachable' });
+  assert.deepEqual(await submitRead(door, readAsked(), { kind: 'read' }, reading(clock)), { recorded: false, queued: 'unreachable', why: 'the connection to the board closed' });
 });
 
 test('a waiting post asks whether a forwarder is live once a quarter of the lease, not at each poll', async () => {

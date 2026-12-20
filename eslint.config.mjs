@@ -84,7 +84,7 @@ const CASES = { name: 'node:test', message: 'Declare cases and hooks through `te
  * The test modules whose work is the time, so the rules on the time do not reach them: the watchdog,
  * which holds the bound on every wait; the programs that stand in for a harness and the hook runner
  * they share, which keep running, each named so a fixture placed beside them gets the rules;
- * and the stand-in network that cuts a client off a while after its write.
+ * and the stand-in networks, one that cuts a client off a while after its write and one that is slow.
  */
 const TIME_BY_DESIGN = [
   'test/support/values/watchdog.mjs',
@@ -92,6 +92,7 @@ const TIME_BY_DESIGN = [
   'test/support/places/harness/stand-in-claude.mjs',
   'test/support/places/harness/hook.mjs',
   'test/support/places/nats/cutting-proxy.mjs',
+  'test/support/places/nats/delaying-proxy.mjs',
 ];
 
 

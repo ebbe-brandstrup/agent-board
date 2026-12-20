@@ -1,4 +1,4 @@
-import { test } from './support/values/watchdog.mjs';
+import { eventually, settles, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { clientOver } from '../src/nats/board-client.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
@@ -8,12 +8,13 @@ import { answeredWalk } from '../src/walk.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { EMPTY_WAKE_RECORD, withWake } from '../src/wake-record.mjs';
-import { virtualClock } from './support/values/clock.mjs';
+import { otherWorkFirst, steppedClock, virtualClock } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { MEMBERS } from './support/values/members.mjs';
-import { connectionToUnreadBucket } from './support/values/nats/stub-connection.mjs';
+import { apiReply, connectionToUnreadBucket } from './support/values/nats/stub-connection.mjs';
 
 const [critic, builder] = [MemberId.parse(MEMBERS.critic), MemberId.parse(MEMBERS.builder)];
 const session = SessionId.parse('s');
@@ -103,8 +104,49 @@ const entriesOf = (ids) => ids.map((id, index) => ({ subject: `$KV.unread.${keyO
 const unreadOver = async (connection, handed, clock) => {
   const client = await clientOver(connection, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, clock));
   const record = withWake(EMPTY_WAKE_RECORD, { session, ids: handed.map(String), at: 0 }, new Set());
-  return unreadOf(client, critic, { read: async () => ({ record }) }, clock);
+  return unreadOf(client, critic, { read: async () => ({ record }) });
 };
+
+const viewHeld = () => apiReply({ type: 'io.nats.jetstream.api.v1.consumer_create_response', error: { code: 400, err_code: 10148, description: 'consumer already exists' } });
+/** The three waits of a look, each with the connection whose server keeps the look in it. */
+const WAITS = {
+  'for a new message': connectionToUnreadBucket({ entries: [] }),
+  'for a view name that is free': { ...connectionToUnreadBucket({ entries: [] }), request: async () => viewHeld() },
+  'for its view to catch up': connectionToUnreadBucket({ entries: entriesOf(idsOf(1)), handedAtOnce: 0 }),
+};
+for (const [what, connection] of Object.entries(WAITS)) {
+  test(`a look waiting ${what} settles once its connection closes, and leaves nothing sleeping on its clock`, async (t) => {
+    const clock = steppedClock();
+    let close;
+    const closed = new Promise((resolve) => { close = resolve; });
+    const client = await clientOver({ ...connection, closed: () => closed }, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, clock));
+    const unread = unreadOf(client, critic, { read: async () => ({ record: EMPTY_WAKE_RECORD }) });
+    const looking = client.whileOpen(unread.next(session, clock.now() + 25_000, []));
+    looking.catch(() => {});
+    await eventually(t.signal, clock.sleeping, (sleeping) => sleeping > 0, `the look waits ${what}`);
+    close();
+    await assert.rejects(settles(t.signal, looking, 'the look ends with its connection'), (error) => error instanceof BoardRefusal && error.code === 'no-board');
+    await otherWorkFirst();
+    assert.equal(clock.sleeping(), 0);
+  });
+}
+
+test('a look that hears a message while it waits leaves nothing sleeping on its clock', async (t) => {
+  const clock = steppedClock();
+  const [id] = idsOf(1);
+  const post = newPost({ id, from: builder, to: critic, text: 'during the look', verifiedBy: 'credential', at, threadOf: () => undefined });
+  const connection = connectionToUnreadBucket({ entries: [], stored: new Map([[SUBJECTS.post(addressOf(id)), serialiseRecord(post)]]) });
+  let hear;
+  const listening = { ...connection, subscribe: (inbox, options) => {
+    hear = ({ subject, seq }) => options.callback(null, { subject, reply: `$JS.ACK.KV_unread.v.1.${seq}.1.1765188000000000000.0`, headers: undefined, data: new Uint8Array(), string: () => '' });
+    return connection.subscribe(inbox, options);
+  } };
+  const looking = (await unreadOver(listening, [], clock)).next(session, clock.now() + 25_000, []);
+  await eventually(t.signal, clock.sleeping, (sleeping) => sleeping > 0, 'the look waits for a new message');
+  hear(entriesOf([id])[0]);
+  assert.equal((await settles(t.signal, looking, 'the look hears the message')).text, 'during the look');
+  assert.equal(clock.sleeping(), 0);
+});
 
 test('each look past a backlog already handed to the run asks the server only to make its view, ask about it and remove it, never a request per message', async () => {
   const ids = idsOf(1000);

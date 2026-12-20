@@ -54,4 +54,21 @@ describe('board-read on a local board', () => {
     assert.deepEqual([status, JSON.parse(stdout)], [0, { read: [posted.id], queued: [], refused: [] }]);
     assert.equal(typeof (await board.run(['facts', posted.id, '--as', critic])).value.read, 'string');
   });
+
+  const { [critic]: asGranted, ...others } = GRANTS.members;
+  for (const [whom, members, why] of [
+    ['the grants do not define', others, /^run\/critic is not a member the grants define$/],
+    ['the grants give to another user', { ...others, [critic]: { ...asGranted, user: 'root' } }, /owned by the user with id \d+, not by "root"/],
+  ]) {
+    test(`for a member ${whom} it is refused for the member, exit 1, rather than answering that each message is`, async () => {
+      const shown = [];
+      for (const text of ['one', 'two']) shown.push(frameOf((await board.run(['post', '--from', builder, '--to', critic, text])).value, text));
+      await board.grant({ ...GRANTS, members });
+      const { status, stdout, stderr } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], board.envOf(critic), { stdin: shown.join('\n') });
+      const answer = JSON.parse(stdout);
+      assert.deepEqual([status, answer.refused], [1, 'not-granted'], stdout);
+      assert.match(answer.why, why);
+      assert.ok(stderr.includes(answer.why), stderr);
+    });
+  }
 });

@@ -2284,6 +2284,18 @@ var BoardRefusal = class extends Error {
     this.details = Object.freeze({ ...details });
   }
 };
+var OF_ONE_MESSAGE = /* @__PURE__ */ new WeakSet();
+function ofOneMessage(refusal) {
+  OF_ONE_MESSAGE.add(refusal);
+  return refusal;
+}
+function recordedRefusal({ code, why, ofOneMessage: isOfTheMessage }) {
+  const refusal = new BoardRefusal(code, why);
+  return isOfTheMessage ? ofOneMessage(refusal) : refusal;
+}
+function isOfOneMessage(error) {
+  return OF_ONE_MESSAGE.has(error);
+}
 
 // src/ids.mjs
 var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -2594,7 +2606,7 @@ async function listenOnce(port, member, wait2) {
 var SUBCOMMANDS = Object.freeze({
   post: subcommand(
     "--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>",
-    "Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, where no forwarder could be had, or `unreachable` where the board could not be reached again once the request was written); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`.",
+    "Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board's own reason as `why`, where the request was written and the board then could not be reached, or answered and refused every check of it); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`.",
     async ({ from, to, id, replyTo, text: text2 }, io2) => {
       const message = { from, to, id, replyTo, text: text2 === "-" ? await io2.readStdin() : text2 };
       return postMessage(await io2.port(), message);
@@ -2602,15 +2614,15 @@ var SUBCOMMANDS = Object.freeze({
   ),
   listen: subcommand(
     "--as <id> [--timeout <ms>]",
-    'Waits for the next message to <id> and prints it, or { "none": true } at the timeout.',
+    'Waits for the next message to <id> and prints it, or { "none": true } at the timeout. It looks at least once, so a message already waiting is printed whatever --timeout is, 0 included. On a NATS board the wait may run past --timeout, until the server has answered the look under way: by up to a quarter of a second with a server that answers at once, and by 10.25 seconds at most with a slow one or one that does not answer. Both --timeout and that limit are counted once the server is reached; reaching it has a limit of its own, the board\'s connection lease, 60 seconds unless the configuration sets it, after which the command exits refused `no-board`.',
     async ({ as, timeout: timeout2 }, io2) => listenOnce(await io2.port({ timeout: timeout2 }), as, { timeout: timeout2 })
   ),
   read: subcommand(
     "<msg> --as <id>",
-    "Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`, where no forwarder could be had, or `unreachable` where the board was lost while waiting for its outcome) where the board has the request and records it once a forwarder takes it.",
+    "Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board's own reason as `why`, where the board was lost, or answered and refused every check, while waiting for its outcome) where the board has the request and records it once a forwarder takes it.",
     async ({ msg, as }, io2) => {
-      const { recorded, queued } = await (await io2.port()).markRead(msg, as);
-      return recorded ? { read: msg } : { read: msg, queued };
+      const { recorded, ...waiting } = await (await io2.port()).markRead(msg, as);
+      return recorded ? { read: msg } : { read: msg, ...waiting };
     }
   ),
   heartbeat: subcommand(
@@ -2648,7 +2660,7 @@ var SUBCOMMANDS = Object.freeze({
   ),
   forward: subcommand(
     "[--watch <ms>] [--idle <ms>] [--grants <name>]",
-    'Runs the board\u2019s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, once its passes have taken no request for that many milliseconds, printing its start line, its grants lines and its stop line, and no line for each pass. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input.',
+    'Runs the board\u2019s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, once its passes have taken no request for that many milliseconds, printing its start line, its grants lines and its stop line, and no line for each pass. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input, and with --watch it keeps running while it cannot reach the server, printing { "refused": "no-board", "why" } when that starts and whenever the reason changes, and { "forwarding" } again once it reaches the server: while it cannot, posts wait, so put right what the reason names. It ends, refused `not-granted`, where the server refuses its credential, and does not start, refused `bad-record`, on a board whose records do not name the form this build reads: run `board provision`, which finishes a board not yet provisioned whole and says how to start a new one where another build made it. On a NATS board it also prints, once each, { "unreadable": { "record", "why" } } for what the board holds and it cannot read, and { "failed": { "at", "why" } } for what a fault of its own stopped it doing: either refuses at most the request that met it, and it goes on.',
     async ({ watch, idle, grants }, io2) => (await io2.board()).forward({ watch, idle, grants, readInput: io2.readStdin, emit: io2.emit, signal: io2.stopSignal?.() })
   ),
   keep: subcommand(
@@ -2672,7 +2684,7 @@ var SUBCOMMANDS = Object.freeze({
   ),
   provision: subcommand(
     "",
-    "Makes the stream and buckets the board writes, where they are not made already, as the user whose credential is read from standard input (NATS board only).",
+    "Makes the streams and buckets the board writes, where they are not made already, as the user whose credential is read from standard input; run again, it finishes a board it was stopped in making, which no forwarder serves until then, and changes nothing on a whole one; refused `bad-record`, with nothing changed, for a board that holds another build\u2019s records, which this build does not read, its reason giving the steps that start a new one (NATS board only).",
     async (_, io2) => (await installationOf(io2)).provision({ input: await io2.readStdin() })
   )
 });
@@ -2755,6 +2767,7 @@ function dateAt(ms) {
 var TYPES = {
   text: { accepts: (value) => typeof value === "string" && value !== "", described: "non-empty text" },
   string: { accepts: (value) => typeof value === "string", described: "text" },
+  boolean: { accepts: (value) => typeof value === "boolean", described: "true or false" },
   list: { accepts: Array.isArray, described: "a list" },
   object: { accepts: isJsonObject, described: "a JSON object" },
   time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" },
@@ -4171,13 +4184,15 @@ var KINDS2 = {
 };
 function isSettled(view, owner, asked) {
   const rule = kindAsking(asked.fact)?.settledBy;
-  return rule !== void 0 && view.post?.[rule.member].equals(owner) === true && rule.holds(view);
+  return rule !== void 0 && view.post?.[rule.member]?.equals(owner) === true && rule.holds(view);
 }
 function decideRequest({ record, grants, entry, origin, now }) {
-  if (isDecided(record, entry)) return samePostHeld(record, entry) ? { outcome: "settled" } : refusedDecision(entry, idReused(parseRequestFileName(entry.name).message));
+  const before = decidedBefore(record, entry);
+  if (before.decision !== void 0) return before.decision;
   const judgement = judgementOf({ record, grants, entry, origin });
   if (waitsForLaterPass(judgement)) return { outcome: "deferred" };
-  if (judgement.refusal !== void 0) return refusedDecision(entry, judgement.refusal);
+  const refusal = judgement.refusal ?? before.unreadable;
+  if (refusal !== void 0) return refusedDecision(entry, refusal);
   try {
     return judgement.kind.decide({ ...judgement.judged, now });
   } catch (error) {
@@ -4185,11 +4200,22 @@ function decideRequest({ record, grants, entry, origin, now }) {
     return refusedDecision(entry, error);
   }
 }
+function decidedBefore(record, entry) {
+  try {
+    if (!isDecided(record, entry)) return {};
+    return { decision: samePostHeld(record, entry) ? { outcome: "settled" } : refusedDecision(entry, idReused(parseRequestFileName(entry.name).message)) };
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return { unreadable: error };
+  }
+}
 function isDeferred({ record, grants, entry, origin }) {
-  return !isDecided(record, entry) && waitsForLaterPass(judgementOf({ record, grants, entry, origin }));
+  return decidedBefore(record, entry).decision === void 0 && waitsForLaterPass(judgementOf({ record, grants, entry, origin }));
 }
 var waitsForLaterPass = ({ kind, refusal }) => refusal !== void 0 && kind?.awaited === false;
-var refusedDecision = ({ owner, name }, refusal) => ({ outcome: "refused", owner, name, refusal });
+function refusedDecision({ owner, name }, refusal) {
+  return { outcome: "refused", owner, name, refusal };
+}
 function judgementOf({ record, grants, entry, origin }) {
   let kind;
   try {
@@ -4234,14 +4260,14 @@ function messageShownTo(grants, reader, post3, id) {
   return post3;
 }
 function isShownTo(grants, reader, post3) {
-  return post3 !== void 0 && mayShow(grants, reader, post3);
+  return post3?.to !== void 0 && mayShow(grants, reader, post3);
 }
 function noMessage(id) {
-  return new BoardRefusal("unknown-message", `the board holds no message ${id}`);
+  return ofOneMessage(new BoardRefusal("unknown-message", `the board holds no message ${id}`));
 }
 function refuseUnlessRecipient(post3, reader, id) {
   if (post3 === void 0) throw noMessage(id);
-  if (!post3.to.equals(reader)) throw new BoardRefusal("not-granted", `${id} is not a message the board delivered to ${reader}`);
+  if (!post3.to.equals(reader)) throw ofOneMessage(new BoardRefusal("not-granted", `${id} is not a message the board delivered to ${reader}`));
 }
 function refuseMarkUnlessRecipient(grants, reader, post3, id) {
   refuseUnlessRecipient(messageShownTo(grants, reader, post3, id), reader, id);
@@ -4251,7 +4277,9 @@ function isDecided(record, { owner, name }) {
   const asked = requestOrUndefined(name);
   if (asked === void 0) return false;
   const addressed = record.addressed(asked.message);
-  return isSettled({ post: addressed, facts: record.facts(asked.message), acknowledged: addressed?.acknowledged }, owner, asked);
+  return isSettled({ post: addressed, get facts() {
+    return record.facts(asked.message);
+  }, acknowledged: addressed?.acknowledged }, owner, asked);
 }
 function kindNamed(asked, name) {
   const kind = kindAsking(asked.fact);
@@ -4272,11 +4300,13 @@ function kindAsking(asks) {
 }
 function checkPost({ record, grants, owner, id, request }) {
   refuseUnlessMayAddress(owner, request.to, mayPost(grants, owner, request.to));
-  const recorded = record.post(id);
-  if (recorded !== void 0 && !samePost(recorded, { from: owner, request })) throw idReused(id);
+  const held = record.addressed(id);
+  if (held === void 0) return;
+  const isTheirs = held.from?.equals(owner) === true;
+  if (!isTheirs || !samePost(record.post(id), { from: owner, request })) throw idReused(id);
 }
 function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
-  const threadOf = (parent) => parentShownTo(grants, owner, record.post(parent))?.thread;
+  const threadOf = (parent) => isShownTo(grants, owner, record.addressed(parent)) ? record.post(parent).thread : void 0;
   const post3 = newPost({ id, from: owner, to: request.to, text: request.text, verifiedBy, replyTo: request.replyTo, at: now, threadOf });
   return { outcome: "recorded", records: [post3, newFact({ fact: "delivered", about: id, by: owner, at: now }), ...answeredBy(record, post3)] };
 }
@@ -4287,11 +4317,8 @@ function samePost(post3, { from, request }) {
 function idReused(id) {
   return new BoardRefusal("id-reused", `the board holds a different post under the id ${id}; post again under another id, or under this id with the same sender, recipient, parent and text`);
 }
-function parentShownTo(grants, sender, parent) {
-  return isShownTo(grants, sender, parent) ? parent : void 0;
-}
 function answeredBy(record, post3) {
-  if (post3.replyTo === void 0 || record.post(post3.replyTo) === void 0) return [];
+  if (post3.replyTo === void 0) return [];
   if (record.facts(post3.replyTo).answered !== void 0) return [];
   return [newFact({ fact: "answered", about: post3.replyTo, by: post3.from, at: post3.at })];
 }
@@ -4675,13 +4702,14 @@ async function submitPost(door, asked, request, { from, timing, reachWithin }) {
   return settled;
 }
 function answerOfPost(id, settled) {
-  return settled.held === void 0 ? { id, queued: settled.queued } : { id, thread: settled.held.thread };
+  const { held, ...waiting } = settled;
+  return held === void 0 ? { id, ...waiting } : { id, thread: held.thread };
 }
 async function submitRead(door, asked, request, { timing, reachWithin }) {
   const settled = await submitted(door, asked, request, paceOf(timing, reachWithin), () => void 0);
   if (settled.unconfirmed !== void 0) throw settled.unconfirmed;
   if (settled.held !== void 0) return { recorded: true };
-  return { recorded: false, queued: settled.queued };
+  return { recorded: false, ...settled };
 }
 function paceOf(timing, reachWithin) {
   return { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin, deadline: timing.deadline ?? Infinity };
@@ -4728,7 +4756,7 @@ async function writtenAndDecided(door, name, request, clash, pace) {
       failed ??= { at: pace.clock.now() };
       const now = pace.clock.now();
       if (now >= pace.deadline) return written === void 0 ? { unconfirmed: failure } : { queued: TIME_LIMIT };
-      if (now - failed.at >= pace.reachWithin) return written === void 0 ? { unconfirmed: failure } : { queued: UNREACHABLE };
+      if (now - failed.at >= pace.reachWithin) return written === void 0 ? { unconfirmed: failure } : { queued: UNREACHABLE, why: failure.message };
       await pace.clock.sleep(Math.min(REACH_RETRY_MS, pace.deadline - now));
     }
   }
@@ -4865,8 +4893,8 @@ function lookUpOf({ member, head, messages, refusals }) {
     refusal: (owner, name) => owner.equals(member) ? refusals.get(name) : void 0
   };
 }
-function refusalIn(refusal, mark) {
-  return refusal === void 0 || refusal.commit > mark.commit ? void 0 : new BoardRefusal(refusal.code, refusal.why);
+function refusalIn(view, mark) {
+  return view === void 0 || view.commit > mark.commit ? void 0 : recordedRefusal(view);
 }
 function entriesAfter(pages, { after, mark, limit }) {
   return pages.flatMap(({ entries }) => entries).filter(({ seq, commit }) => seq > after && commit <= mark.commit).slice(0, limit);
@@ -4940,7 +4968,7 @@ function headsOf(rows) {
   return rows.heads.map(({ member, unread, unacknowledged }) => ({ member, text: viewText({ commit: rows.commit, unread, unacknowledged }) }));
 }
 function refusalsOf(rows) {
-  return rows.refusals.map(({ owner, request, code, why }) => ({ owner, request, text: viewText({ commit: rows.commit, code, why }) }));
+  return rows.refusals.map(({ owner, request, code, why, ofOneMessage: ofOneMessage2 }) => ({ owner, request, text: viewText({ commit: rows.commit, code, why, ofOneMessage: ofOneMessage2 }) }));
 }
 function isReplacedBy(written, { commit, text: text2 }) {
   if (written === void 0 || written === text2) return written === void 0;
@@ -4977,9 +5005,10 @@ function parseHead(text2) {
   return { commit: plain.commit, unread: idList(plain.unread), unacknowledged: idList(plain.unacknowledged) };
 }
 function parseRefusal(text2) {
-  const plain = parsedView(text2, ["code", "why"]);
+  const plain = parsedView(text2, ["code", "why", "ofOneMessage"]);
   if (typeof plain.code !== "string" || typeof plain.why !== "string") throw badView(`a refusal holds a code and a why, as text, not ${JSON.stringify([plain.code, plain.why])}`);
-  return { commit: plain.commit, code: plain.code, why: plain.why };
+  if (typeof plain.ofOneMessage !== "boolean") throw badView(`a refusal says whether it is of one message as true or false, not ${JSON.stringify(plain.ofOneMessage)}`);
+  return { commit: plain.commit, code: plain.code, why: plain.why, ofOneMessage: plain.ofOneMessage };
 }
 function parsePage(text2) {
   const plain = parsedView(text2, ["entries"]);
@@ -5359,9 +5388,9 @@ async function markRead(folder, id, reader, { timing, starter }) {
   await tidyOutbox(folder, own, timing);
   const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
   const grants = await readGrants(folder.grants);
+  refuseUnlessDefined(grants, reader);
   const post3 = await unlessTheViewsCannotBeRead(() => readPost(folder, id, reader), NOT_READ);
   if (post3 !== NOT_READ) refuseMarkUnlessRecipient(grants, reader, post3, id);
-  refuseUnlessDefined(grants, reader);
   const held = () => unlessTheViewsCannotBeRead(async () => settledView(await readViews(folder, (views) => views.message(asked.message)), reader, asked), void 0);
   return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { timing, reachWithin: NO_RETRY_MS });
 }
@@ -5531,15 +5560,16 @@ async function runForwarding(door, { watch, idle, emit: emit2, signal, timing })
 }
 async function forwardWhileHeld(door, { watch, idle, emit: emit2, signal, timing }) {
   const renewal = renewalOf(door, timing, signal);
-  const said = { faults: [] };
+  const said = { faults: [], unreached: void 0 };
   const { clock } = timing;
   let busyAt = clock.now();
   try {
     await door.open(renewal.progressed);
     emit2({ forwarding: door.where });
     for (; ; ) {
-      const { faults, stoppedShort, stopped, quiet, ...line } = await door.pass(renewal.stepDone, (error) => isTheRunsAbort(error, signal));
-      if (!stoppedShort && !stopped) await renewal.progressed();
+      const { faults, unreached, stopped, quiet, ...line } = await passOutlived(door, { watch, renewal, signal });
+      if (unreached === void 0 && !stopped) await renewal.progressed();
+      if (watch !== void 0) sayReachWhereChanged(said, unreached ?? renewal.unreached(), { where: door.where, emit: emit2 });
       sayFaultsWhereChanged(said, faults, emit2);
       if (watch === void 0) return stopped ? { stopped: door.where } : line;
       if (idle === void 0 && didSomething(line)) emit2(line);
@@ -5549,10 +5579,19 @@ async function forwardWhileHeld(door, { watch, idle, emit: emit2, signal, timing
         if (!await carriedOnAfterLastLook(door)) return { stopped: door.where };
         busyAt = clock.now();
       }
-      if (!await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: !stoppedShort })) return { stopped: door.where };
+      if (!await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: unreached === void 0 })) return { stopped: door.where };
     }
   } finally {
     await door.release();
+  }
+}
+var NOTHING_DECIDED = Object.freeze({ recorded: 0, acknowledged: 0, refused: 0 });
+async function passOutlived(door, { watch, renewal, signal }) {
+  try {
+    return await door.pass(renewal.stepDone, (error) => isTheRunsAbort(error, signal));
+  } catch (error) {
+    if (watch === void 0 || !door.outlives(error)) throw error;
+    return { pass: NOTHING_DECIDED, unreached: error };
   }
 }
 async function carriedOnAfterLastLook(door) {
@@ -5573,23 +5612,31 @@ function sayFaultsWhereChanged(said, faults, emit2) {
   said.faults = reported;
   emit2({ grants: { faults: reported } });
 }
+function sayReachWhereChanged(said, unreached, { where, emit: emit2 }) {
+  if (unreached?.message === said.unreached?.message) return;
+  said.unreached = unreached;
+  emit2(unreached === void 0 ? { forwarding: where } : { refused: unreached.code, why: unreached.message });
+}
 function renewalOf(door, { clock, leases }, signal) {
   const every = leaseSlice(leases.forwarder);
   let renewedAt = clock.now();
+  let failed;
   const progressed = async () => {
     if (clock.now() - renewedAt < every) return;
     try {
       await door.renew();
       renewedAt = clock.now();
+      failed = void 0;
     } catch (error) {
       if (!door.outlives(error)) throw error;
+      failed = error;
     }
   };
   const stepDone = async () => {
     signal?.throwIfAborted();
     await progressed();
   };
-  return { every, progressed, stepDone };
+  return { every, progressed, stepDone, unreached: () => failed };
 }
 async function waitBetweenPasses(watch, { signal, clock, renewal, renewing }) {
   const end = clock.now() + watch;
@@ -5739,7 +5786,7 @@ var SCHEMA = `
   CREATE INDEX IF NOT EXISTS facts_received ON facts (recipient, recipient_ordinal);
   CREATE TRIGGER IF NOT EXISTS a_read_settles_its_post AFTER INSERT ON facts WHEN NEW.kind = 'read'
     BEGIN UPDATE posts SET read_in = NEW.recorded_in WHERE id = NEW.about AND read_in IS NULL; END;
-  CREATE TABLE IF NOT EXISTS refusals (owner TEXT NOT NULL, request TEXT NOT NULL, code TEXT NOT NULL, why TEXT NOT NULL, recorded_in INTEGER NOT NULL, PRIMARY KEY (owner, request)) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS refusals (owner TEXT NOT NULL, request TEXT NOT NULL, code TEXT NOT NULL, why TEXT NOT NULL, of_one_message INTEGER NOT NULL, recorded_in INTEGER NOT NULL, PRIMARY KEY (owner, request)) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS refusals_by_commit ON refusals (recorded_in);
   CREATE TABLE IF NOT EXISTS commits (only INTEGER PRIMARY KEY CHECK (only = 1), number INTEGER NOT NULL);
   INSERT OR IGNORE INTO commits (only, number) VALUES (1, 0);
@@ -5753,7 +5800,7 @@ var PUBLICATION = {
   commit: "SELECT number FROM commits WHERE only = 1",
   posts: "SELECT seq, id, sender, recipient, record, sent_ordinal, received_ordinal FROM posts WHERE recorded_in = ? ORDER BY seq",
   facts: "SELECT seq, about, kind, record, sender, recipient, sender_ordinal, recipient_ordinal FROM facts WHERE recorded_in = ? ORDER BY seq",
-  refusals: "SELECT owner, request, code, why FROM refusals WHERE recorded_in = ?1 ORDER BY owner, request",
+  refusals: "SELECT owner, request, code, why, of_one_message FROM refusals WHERE recorded_in = ?1 ORDER BY owner, request",
   touched: `SELECT recipient FROM posts WHERE recorded_in = ?1 UNION SELECT recipient FROM posts WHERE acknowledged_in = ?1
     UNION SELECT recipient FROM posts WHERE read_in = ?1 ORDER BY recipient`,
   unread: `SELECT seq, id FROM posts INDEXED BY unread WHERE recipient = ?1 AND read_in IS NULL AND recorded_in <= ?2
@@ -5792,7 +5839,7 @@ var OUTCOMES = {
     for (const record of records2) statements.insert[record.kind].run(...INSERTS[record.kind].values(record));
   },
   acknowledged: (statements, { id }) => statements.acknowledge.run(id.toString()),
-  refused: (statements, { owner, name, refusal }) => statements.refuse.run(owner.toString(), name, refusal.code, refusal.message),
+  refused: (statements, { owner, name, refusal }) => statements.refuse.run(owner.toString(), name, refusal.code, refusal.message, isOfOneMessage(refusal) ? 1 : 0),
   settled: () => {
   },
   deferred: () => {
@@ -5809,7 +5856,7 @@ function openRecordForWriting(file, { clock, signal }) {
   try {
     orUnavailable(() => {
       database.exec(WRITER_PRAGMAS);
-      refuseARecordWithoutPlaces(database, file);
+      refuseAnEarlierBuildsRecord(database, file);
       inTransaction(database, () => makeTables(database));
     });
   } catch (error) {
@@ -5837,10 +5884,17 @@ function makeTables(database) {
   database.exec(SCHEMA);
   database.prepare("INSERT OR IGNORE INTO tokens (number, token) VALUES (0, ?)").run(newToken());
 }
-function refuseARecordWithoutPlaces(database, file) {
-  const columns = database.prepare("SELECT name FROM pragma_table_info('facts')").all().map(({ name }) => name);
-  if (columns.length > 0 && !columns.includes("recipient_ordinal")) {
-    throw new BoardRefusal("bad-record", `the board's record ${file} was made by an earlier build, whose records hold no ordinals in their members' histories; this build does not read it, so start a new board folder`);
+var LACKING_IN_EARLIER_BUILDS = [
+  { table: "facts", column: "recipient_ordinal", holds: "ordinals in their members' histories" },
+  { table: "refusals", column: "of_one_message", holds: "word of whether a refusal is of one message" }
+];
+function refuseAnEarlierBuildsRecord(database, file) {
+  const columnsOf = database.prepare("SELECT name FROM pragma_table_info(?)");
+  for (const { table, column, holds } of LACKING_IN_EARLIER_BUILDS) {
+    const columns = columnsOf.all(table).map(({ name }) => name);
+    if (columns.length > 0 && !columns.includes(column)) {
+      throw new BoardRefusal("bad-record", `the board's record ${file} was made by an earlier build, whose records hold no ${holds}; this build does not read it, so start a new board folder`);
+    }
   }
 }
 function open4(file) {
@@ -5851,7 +5905,7 @@ function readerOf(database) {
     post: database.prepare("SELECT record FROM posts WHERE id = ?"),
     addressed: database.prepare("SELECT sender, recipient, acknowledged_in IS NOT NULL AS acknowledged FROM posts WHERE id = ?"),
     facts: database.prepare("SELECT record FROM facts WHERE about = ?"),
-    refusal: database.prepare("SELECT code, why FROM refusals WHERE owner = ? AND request = ?"),
+    refusal: database.prepare("SELECT code, why, of_one_message FROM refusals WHERE owner = ? AND request = ?"),
     available: database.prepare("SELECT 1 FROM refusals LIMIT 1"),
     publication: Object.fromEntries(Object.entries(PUBLICATION).map(([name, sql]) => [name, database.prepare(sql)])),
     pages: Object.fromEntries(Object.entries(PAGES).map(([name, sql]) => [name, database.prepare(sql)])),
@@ -5870,7 +5924,7 @@ function readerOf(database) {
     facts: factsOf,
     refusal: (owner, name) => {
       const row = orUnavailable(() => statements.refusal.get(owner.toString(), name));
-      return row === void 0 ? void 0 : new BoardRefusal(row.code, row.why);
+      return row === void 0 ? void 0 : recordedRefusal({ code: row.code, why: row.why, ofOneMessage: row.of_one_message === 1 });
     },
     commitNumber: () => orUnavailable(() => statements.publication.commit.get()).number,
     commitToken: (commit) => orUnavailable(() => statements.token.get(commit))?.token,
@@ -5892,7 +5946,7 @@ function publicationRows({ publication: statements, token }, commit, headKept) {
     token: token.get(commit)?.token,
     posts: statements.posts.all(commit).map((row) => ({ seq: row.seq, id: row.id, kind: "post", ...addressed(row), text: row.record, ordinals: { sender: row.sent_ordinal, recipient: row.received_ordinal } })),
     facts: statements.facts.all(commit).map((row) => ({ seq: row.seq, id: row.about, kind: row.kind, ...addressed(row), text: row.record, ordinals: { sender: row.sender_ordinal, recipient: row.recipient_ordinal } })),
-    refusals: statements.refusals.all(commit).map((row) => ({ owner: MemberId.parse(row.owner), request: row.request, code: row.code, why: row.why })),
+    refusals: statements.refusals.all(commit).map((row) => ({ owner: MemberId.parse(row.owner), request: row.request, code: row.code, why: row.why, ofOneMessage: row.of_one_message === 1 })),
     heads: statements.touched.all(commit).filter(({ recipient }) => headKept(recipient)).map(({ recipient }) => ({
       member: MemberId.parse(recipient),
       unread: idsOf(statements.unread, recipient),
@@ -5906,7 +5960,7 @@ function writerOf(database, { clock, signal }) {
     tokened: database.prepare(`INSERT INTO tokens (number, token) VALUES (${THIS_COMMIT}, ?)`),
     changes: database.prepare("SELECT total_changes() AS changes"),
     insert: Object.fromEntries(Object.entries(INSERTS).map(([kind, { sql }]) => [kind, database.prepare(sql)])),
-    refuse: database.prepare(`INSERT OR IGNORE INTO refusals (owner, request, code, why, recorded_in) VALUES (?, ?, ?, ?, ${THIS_COMMIT})`),
+    refuse: database.prepare(`INSERT OR IGNORE INTO refusals (owner, request, code, why, of_one_message, recorded_in) VALUES (?, ?, ?, ?, ?, ${THIS_COMMIT})`),
     acknowledge: database.prepare(`UPDATE posts SET acknowledged_in = ${THIS_COMMIT} WHERE id = ? AND acknowledged_in IS NULL`)
   };
   const reader = readerOf(database);
@@ -17153,6 +17207,134 @@ function connect(opts = {}) {
   return NatsConnectionImpl.connect(opts);
 }
 
+// src/nats/failures.mjs
+var CREDENTIAL_JUDGED = /* @__PURE__ */ new Set(["authorization violation", "account authentication expired", "user authentication expired", "user authentication revoked"]);
+var NO_TLS_OFFERED = "server does not support 'tls'";
+var MADE_WRONGLY = [TypeError, RangeError, ReferenceError, InvalidArgumentError, InvalidOperationError, InvalidSubjectError];
+var CLOSED_UNDER_A_REQUEST = "connection closed";
+var RAISED = /* @__PURE__ */ new WeakSet();
+var ANSWERS = /* @__PURE__ */ new WeakSet();
+function raisedByACall(error) {
+  return MADE_WRONGLY.some((kind) => error instanceof kind) ? error : raisedByTheConnection(error);
+}
+function raisedByTheConnection(error) {
+  const raised = error instanceof Error ? error : new ConnectionError(String(error), { cause: error });
+  RAISED.add(raised);
+  return raised;
+}
+async function connecting(server, connect2) {
+  try {
+    return notingWhatItRaises(await connect2());
+  } catch (error) {
+    throw asRefusal2(raisedByACall(error), server);
+  }
+}
+function notingWhatItRaises(nc) {
+  return withCallsReplaced(nc, (call) => {
+    let result;
+    try {
+      result = call();
+    } catch (error) {
+      throw raisedByACall(error);
+    }
+    if (typeof result?.then !== "function") return result;
+    return result.then(notingWhileIterated, (error) => {
+      throw raisedByACall(error);
+    });
+  });
+}
+function notingWhileIterated(result) {
+  if (typeof result?.[Symbol.asyncIterator] !== "function") return result;
+  return withCallsReplaced(result, (call, name) => name === Symbol.asyncIterator ? iterated(call()) : call());
+}
+async function* iterated(replies) {
+  try {
+    yield* { [Symbol.asyncIterator]: () => replies };
+  } catch (error) {
+    throw raisedByACall(error);
+  }
+}
+function withCallsReplaced(object, replace) {
+  return new Proxy(object, {
+    get: (target, name) => {
+      const value = Reflect.get(target, name, target);
+      return typeof value === "function" ? (...args) => replace(() => value.apply(target, args), name) : value;
+    }
+  });
+}
+function closingOf(nc, server) {
+  const closing = new AbortController();
+  nc.closed().then((error) => closing.abort(asRefusal2(raisedByTheConnection(error ?? new ClosedConnectionError()), server)));
+  return closing.signal;
+}
+function whileOpenOn(nc, closing, server) {
+  return async (work) => {
+    const closed = Promise.withResolvers();
+    const leave = onceAborted(closing, closed.reject);
+    try {
+      return await Promise.race([work, closed.promise]);
+    } catch (error) {
+      if (saysOnlyThatItClosed(error) || nc.isClosed() && isUnanswered(error)) await closed.promise;
+      throw asRefusal2(error, server);
+    } finally {
+      leave();
+    }
+  };
+}
+function clockWhileOpen(closing, clock) {
+  return {
+    now: clock.now,
+    sleep: async (ms, { signal } = {}) => {
+      const ending = new AbortController();
+      const leaveClosing = onceAborted(closing, () => ending.abort(new ClosedConnectionError()));
+      const leaveSignal = onceAborted(signal, (reason) => ending.abort(reason));
+      try {
+        await clock.sleep(ms, { signal: ending.signal });
+      } finally {
+        leaveClosing();
+        leaveSignal();
+      }
+    }
+  };
+}
+function onceAborted(signal, react) {
+  const aborted = () => react(signal.reason);
+  if (signal?.aborted) aborted();
+  else signal?.addEventListener("abort", aborted, { once: true });
+  return () => signal?.removeEventListener("abort", aborted);
+}
+function saysOnlyThatItClosed(error) {
+  return withItsCauses(error).some((one) => one instanceof ClosedConnectionError || one instanceof RequestError && one.message === CLOSED_UNDER_A_REQUEST);
+}
+function isUnanswered(error) {
+  return withItsCauses(error).some((one) => one instanceof TimeoutError);
+}
+function isAnswered(refusal) {
+  return ANSWERS.has(refusal);
+}
+function answered(refusal) {
+  ANSWERS.add(refusal);
+  return refusal;
+}
+function isOfTheBoard(error) {
+  if (error instanceof BoardRefusal) return true;
+  return withItsCauses(error).some((one) => one instanceof PermissionViolationError || one instanceof JetStreamApiError || one instanceof JetStreamError || RAISED.has(one));
+}
+function asRefusal2(error, server) {
+  if (error instanceof BoardRefusal || !isOfTheBoard(error)) return error;
+  const causes = withItsCauses(error);
+  if (causes.some((one) => one instanceof PermissionViolationError)) return answered(new BoardRefusal("not-granted", "the board's server refused a request its credential does not permit; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
+  if (causes.some((one) => one instanceof JetStreamApiError || one instanceof JetStreamError)) return answered(new BoardRefusal("board-failed", error.message));
+  if (causes.some((one) => CREDENTIAL_JUDGED.has(one.message.toLowerCase()))) return new BoardRefusal("not-granted", `the board's server refused the credential: ${error.message}`);
+  const reached = causes.some((one) => one.message === NO_TLS_OFFERED) ? "reached encrypted" : "reached";
+  return new BoardRefusal("no-board", `the NATS board at ${server} cannot be ${reached}: ${error.message}`);
+}
+function withItsCauses(error) {
+  const causes = [];
+  for (let one = error; one instanceof Error && !causes.includes(one); one = one.cause) causes.push(one);
+  return causes;
+}
+
 // src/nats/keeper.mjs
 import { mkdtemp, rm as rm5 } from "node:fs/promises";
 import { createConnection as createConnection2, createServer as createServer2 } from "node:net";
@@ -17232,6 +17414,7 @@ async function askKeeper(socket, request = {}) {
 // src/nats/layout.mjs
 var STREAM = "BOARD";
 var REQUESTS2 = "REQUESTS";
+var BOARD_FORM = "1";
 var BUCKETS = Object.freeze({ presence: "presence", unread: "unread", wakes: "wakes", forwarders: "forwarders", issued: "issued" });
 var MARKER_TTL = "1s";
 var REQUEST_NAME_HEADER = "Board-Request";
@@ -17269,6 +17452,7 @@ var digest = (member) => createHash("sha256").update(member.toString()).digest("
 var VIEWS = 4;
 var stars = (length) => "*.".repeat(length);
 var SUBJECTS = Object.freeze({
+  form: "board.form",
   post: (address) => `board.post.${addressText(address)}`,
   fact: (kind, address) => `board.fact.${kind}.${addressText(address)}`,
   id: (id) => `board.id.${id}`,
@@ -17334,7 +17518,17 @@ async function connectBoard(config, keeper, timing) {
   return Object.freeze({ ...client, member, permissions: { pub: claims.nats.pub ?? { allow: [] } } });
 }
 async function connectWith(config, credential, timing, transport = transportFor(config.server)) {
-  return openClient(config, { authenticator: credsAuthenticator(new TextEncoder().encode(credential)), inboxPrefix: "_INBOX" }, timing, transport);
+  return openClient(config, { authenticator: authenticatorOf(credential), inboxPrefix: "_INBOX" }, timing, transport);
+}
+function authenticatorOf(credential) {
+  const answer2 = credsAuthenticator(new TextEncoder().encode(credential));
+  return (nonce) => {
+    try {
+      return answer2(nonce);
+    } catch (error) {
+      throw new BoardRefusal("bad-credential", `not a credential a server can be reached with: ${error.message}`);
+    }
+  };
 }
 function reconnecting(connect2, where) {
   let made;
@@ -17354,14 +17548,9 @@ function reconnecting(connect2, where) {
   };
   return {
     open: open5,
-    whileOpen: async (work, lost) => {
-      try {
-        const client = await open5();
-        return await client.whileOpen(work(client));
-      } catch (error) {
-        if (asRefusal2(error)?.code !== "no-board") throw error;
-        return lost;
-      }
+    whileOpen: async (work) => {
+      const client = await open5();
+      return client.whileOpen(work(client));
     },
     close: async () => {
       closed = true;
@@ -17371,32 +17560,37 @@ function reconnecting(connect2, where) {
   };
 }
 async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, timing, transport) {
-  const nc = await reaching(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(timing.leases.connection), reconnect: false, ...tlsFor(server, ca) }));
+  const nc = await connecting(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(timing.leases.connection), reconnect: false, ...tlsFor(server, ca) }));
   return clientOver(nc, { server, inboxPrefix, views }, timing);
 }
-async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid2.next()}`] }, { clock, requestWait }) {
-  const closed = nc.closed().then((error) => {
-    throw new BoardRefusal("no-board", `the connection to the NATS board at ${server} closed${error ? `: ${error.message}` : ""}`);
-  });
-  closed.catch(() => {
-  });
+async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid2.next()}`] }, { clock: given, requestWait }) {
+  const closing = closingOf(nc, server);
+  const whileOpen = whileOpenOn(nc, closing, server);
+  const clock = clockWhileOpen(closing, given);
   const asking = reasking(nc);
   const js = jetstream(asking, { timeout: requestWait });
+  const writing = jetstream(nc, { timeout: requestWait });
   const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: requestWait });
+  const askingOnce = await jetstreamManager(nc, { checkAPI: false, timeout: requestWait });
   const kvm = new Kvm(js);
   const buckets = {};
   const bucket = async (name) => buckets[name] ??= await kvm.open(name, { allow_direct: bucketOptions()[name].allow_direct });
   return {
-    nc,
     jsm,
-    whileOpen: (work) => Promise.race([work, closed]),
+    clock,
+    whileOpen,
     get: (stream, subject) => jsm.direct.getMessage(stream, { last_by_subj: subject }),
     first: (stream, filter, seq = 1) => jsm.direct.getMessage(stream, { next_by_subj: filter, seq }),
     list: (stream, filter, options) => listing({ nc, jsm, inboxPrefix, views, clock }, stream, filter, options),
     follow: (stream, filter, onEntry, deadline2) => following({ nc, jsm, inboxPrefix, views, clock }, stream, filter, onEntry, deadline2),
-    writeOnce: async (subject, payload, options = {}) => {
+    /**
+     * Writes to a subject that takes one message; resolves to undefined where it holds one already.
+     * `unanswered()` is called for each ask the server leaves unanswered in time, which may have
+     * landed whatever a later ask is answered.
+     */
+    writeOnce: async (subject, payload, options = {}, unanswered = void 0) => {
       try {
-        return await js.publish(subject, payload, options);
+        return await askedAgain(nc, () => writing.publish(subject, payload, options), unanswered);
       } catch (error) {
         if (isWrittenOnce(error)) return void 0;
         throw error;
@@ -17404,8 +17598,11 @@ async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid
     },
     lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(jsm, stream, filter)),
     batch: (messages) => atomicBatch(nc, messages, (subject) => jsm.direct.getMessage(STREAM, { last_by_subj: subject }), requestWait),
-    pullOne: (stream, consumer, wait2) => pullOne(asking, stream, consumer, wait2, requestWait),
+    stateConsumer: (stream, config) => stateConsumer(askingOnce, stream, config),
+    pullOne: (stream, consumer, wait2) => pullOne(nc, stream, consumer, wait2, requestWait),
     bucket,
+    /** Publishes an acknowledgement and flushes it to the server, run through `whileOpen` here, since its caller holds no client. */
+    acknowledge: (reply) => whileOpen(publishedAndFlushed(nc, reply, "+ACK")),
     removeKey: async (name, key) => (await bucket(name)).purge(key, { ttl: MARKER_TTL }),
     isClosed: () => nc.isClosed(),
     close: () => nc.close()
@@ -17417,12 +17614,14 @@ function connectionLimits(lease) {
 function isUnansweredInTime(error) {
   return error instanceof TimeoutError || error?.cause instanceof TimeoutError;
 }
-async function askedAgain(nc, work) {
+async function askedAgain(nc, work, unanswered = () => {
+}) {
   for (; ; ) {
     try {
       return await work();
     } catch (error) {
       if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
+      unanswered();
     }
   }
 }
@@ -17476,12 +17675,30 @@ async function batched(nc, messages, requestWait) {
   messages.slice(0, -1).forEach(({ subject, payload }, index) => nc.publish(subject, payload, { headers: headed2(index) }));
   const last = messages.at(-1);
   const answer2 = (await nc.request(last.subject, last.payload, { headers: headed2(messages.length - 1), timeout: requestWait })).json();
-  if (answer2.error !== void 0) throw Object.assign(new Error(answer2.error.description), { code: answer2.error.err_code });
+  if (answer2.error !== void 0) throw new JetStreamApiError(answer2.error);
+}
+async function publishedAndFlushed(nc, subject, payload) {
+  nc.publish(subject, payload);
+  await nc.flush();
+}
+async function stateConsumer(askingOnce, stream, config) {
+  try {
+    await askingOnce.consumers.addOrUpdate(stream, config);
+    return true;
+  } catch (error) {
+    if (isUnansweredInTime(error)) return false;
+    throw error;
+  }
 }
 async function pullOne(nc, stream, consumer, wait2, requestWait) {
   const expires = Math.max(Math.ceil(wait2), 1);
-  const answer2 = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + requestWait, noMux: true });
-  return answer2.headers?.code > 0 ? void 0 : answer2;
+  try {
+    const answer2 = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + requestWait, noMux: true });
+    return answer2.headers?.code > 0 ? void 0 : answer2;
+  } catch (error) {
+    if (isUnansweredInTime(error) || error?.cause instanceof NoRespondersError) return void 0;
+    throw error;
+  }
 }
 function isLive3(message) {
   const operation = message.headers?.get("KV-Operation");
@@ -17584,24 +17801,6 @@ function stored(message) {
     json: () => message.json()
   });
 }
-async function reaching(server, work) {
-  try {
-    return await work();
-  } catch (error) {
-    throw asRefusal2(error, server);
-  }
-}
-function asRefusal2(error, server = "the NATS board") {
-  if (error instanceof BoardRefusal) return error;
-  const text2 = `${error?.message ?? error} ${error?.cause?.message ?? ""}`;
-  if (/does not support 'tls'/i.test(text2)) return new BoardRefusal("no-board", `the NATS board at ${server} cannot be reached encrypted: ${error.message}`);
-  if (/permissions? violation/i.test(text2)) return wroteNothing(new BoardRefusal("not-granted", "the board's server refused a request its credential does not permit, so nothing was done; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
-  if (/authorization violation|authentication/i.test(text2)) return new BoardRefusal("not-granted", `the board's server refused the credential: ${error.message}`);
-  if (/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|timeout|timed out|closed|CONNECTION_REFUSED|no responders/i.test(text2)) {
-    return new BoardRefusal("no-board", `the NATS board at ${server} cannot be reached: ${error.message}`);
-  }
-  return error;
-}
 
 // src/nats/permissions.mjs
 var API = "$JS.API";
@@ -17650,6 +17849,7 @@ function forwarderPermissions() {
       allow: [
         "board.>",
         `$KV.${BUCKETS.forwarders}.>`,
+        `${API}.STREAM.INFO.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}.>`,
         `${API}.DIRECT.GET.${REQUESTS2}`,
@@ -17745,42 +17945,119 @@ function accountKey(seed) {
   }
 }
 
+// src/nats/form.mjs
+var STREAM_NOT_FOUND = 10059;
+async function nameFormOfWholeBoard(nc) {
+  try {
+    await askedAgain(nc, () => jetstream(nc).publish(SUBJECTS.form, BOARD_FORM, { expect: { lastSequence: 0 } }));
+  } catch (error) {
+    if (!isWrongLastSequence(error)) throw error;
+  }
+}
+async function refuseToServeAnotherForm(jsm, server) {
+  const held = await heldBy(jsm);
+  if (held.form !== BOARD_FORM) throw anotherForm(server, held, "run `board provision`, which finishes a board that holds nothing yet, and for one another build made says how to start a new board");
+}
+async function refuseToProvisionAnotherForm(jsm, server) {
+  const held = await heldBy(jsm);
+  if (held.records > 0 && held.form !== BOARD_FORM) throw anotherForm(server, held, "another build made it and this build does not read it, so start a new board: make a new account, name it as `issuer` in the configuration of every member and of the installation, run `board provision` as a user of it, give the forwarder its signing key, and give each member a credential from `board issue` under it, held by a `board keep` started anew");
+}
+async function heldBy(jsm) {
+  try {
+    const { state } = await jsm.streams.info(STREAM);
+    return { records: state.messages, form: (await jsm.direct.getMessage(STREAM, { last_by_subj: SUBJECTS.form }))?.string() };
+  } catch (error) {
+    if (error instanceof JetStreamApiError && error.code === STREAM_NOT_FOUND) return { records: 0 };
+    throw error;
+  }
+}
+function anotherForm(server, { form }, advice) {
+  const says = form === void 0 ? "does not name the form of its records" : `names the form ${JSON.stringify(form)} for its records, not ${JSON.stringify(BOARD_FORM)}`;
+  return new BoardRefusal("bad-record", `the board at ${server} ${says}: ${advice}`);
+}
+
 // src/nats/record.mjs
-async function recordFor(client, entry) {
+async function recordFor(client, entry, unread) {
   const messages = /* @__PURE__ */ new Map();
-  for (const id of idsDecisionReads(entry)) messages.set(id.toString(), await messageAt(client, id));
-  const refusal = requestOrUndefined(entry.name) === void 0 ? void 0 : await refusalOf(client, entry.owner, entry.name);
+  for (const id of idsDecisionReads(entry)) messages.set(id.toString(), await messageAt(client, id, unread));
+  const refusal = requestOrUndefined(entry.name) === void 0 ? void 0 : await storedAt(client, SUBJECTS.refused(entry.owner, entry.name), () => true, unread);
   const read = (id) => {
     if (!messages.has(id.toString())) throw new Error(`a decision read the message ${id}, which was not read ahead of it`);
     return messages.get(id.toString());
   };
   return {
-    post: (id) => read(id)?.post,
+    post: (id) => read(id)?.post(),
     addressed: (id) => {
-      const post3 = read(id)?.post;
-      return post3 === void 0 ? void 0 : { from: post3.from, to: post3.to, acknowledged: false };
+      const message = read(id);
+      return message === void 0 ? void 0 : { from: message.address?.from, to: message.address?.to, acknowledged: false };
     },
-    facts: (id) => read(id)?.facts ?? {},
+    facts: (id) => read(id)?.facts() ?? {},
     refusal: (owner, name) => owner.equals(entry.owner) && name === entry.name ? refusal : void 0
   };
 }
-async function messageAt(client, id) {
-  const indexed = await client.get(STREAM, SUBJECTS.id(id));
-  if (indexed === null) return void 0;
-  const address = SUBJECTS.parseAddress(indexed.string());
-  const post3 = parseRecord((await client.get(STREAM, SUBJECTS.post(address))).string());
-  const facts4 = {};
-  for (const kind of ["delivered", "read", "answered"]) {
-    const fact = await client.get(STREAM, SUBJECTS.fact(kind, address));
-    if (fact !== null) facts4[kind] = parseRecord(fact.string()).at;
+async function messageAt(client, id, unread) {
+  const indexed = await storedAt(client, SUBJECTS.id(id), (text2) => addressOfMessage(id, text2), unread);
+  if (indexed === void 0) return void 0;
+  const given = ({ value, error }) => {
+    if (error === void 0) return value;
+    throw error instanceof BoardRefusal ? unreadableMessage(id) : error;
+  };
+  if (indexed.error !== void 0) return { post: () => given(indexed), facts: () => given(indexed) };
+  const address = indexed.value;
+  const post3 = await storedAt(client, SUBJECTS.post(address), parseRecord, unread);
+  if (post3 === void 0) {
+    const error = new BoardRefusal("bad-record", `the board holds no post at the address ${SUBJECTS.id(id)} names`);
+    unread(SUBJECTS.id(id), error);
+    return { post: () => given({ error }), facts: () => given({ error }) };
   }
-  return { post: post3, address, facts: facts4 };
+  const facts4 = [];
+  for (const kind of ["delivered", "read", "answered"]) {
+    const fact = await storedAt(client, SUBJECTS.fact(kind, address), (text2) => parseRecord(text2).at, unread);
+    if (fact !== void 0) facts4.push([kind, fact]);
+  }
+  return { address, post: () => given(post3), facts: () => Object.fromEntries(facts4.map(([kind, fact]) => [kind, given(fact)])) };
+}
+function addressOfMessage(id, text2) {
+  const address = SUBJECTS.parseAddress(text2);
+  if (!address.id.equals(id)) throw new BoardRefusal("bad-record", `the address is another message's, ${address.id}`);
+  return address;
+}
+function unreadableMessage(id) {
+  return ofOneMessage(new BoardRefusal("bad-record", `the board cannot read its record of the message ${id}; the output of its forwarder says why`));
+}
+async function storedAt(client, subject, parse, unread) {
+  let stored2;
+  try {
+    stored2 = await client.get(STREAM, subject);
+  } catch (error) {
+    if (isOfTheBoard(error)) throw error;
+    return readOr(subject, () => {
+      throw error;
+    }, unread);
+  }
+  return stored2 === null ? void 0 : readOr(subject, () => parse(stored2.string()), unread);
+}
+function readOr(at, read, unread) {
+  try {
+    return { value: read() };
+  } catch (error) {
+    unread(at, error);
+    return { error };
+  }
 }
 async function refusalOf(client, owner, name) {
   const stored2 = await client.get(STREAM, SUBJECTS.refused(owner, name));
-  if (stored2 === null) return void 0;
-  const { code, why } = stored2.json();
-  return new BoardRefusal(code, why);
+  return stored2 === null ? void 0 : readRefusal(stored2.string(), { owner, name });
+}
+var REFUSAL8 = { code: "text", why: "string", ofOneMessage: "boolean" };
+function readRefusal(text2, { owner, name }) {
+  const unreadable = { code: "bad-record", what: "the recorded refusal" };
+  try {
+    return recordedRefusal(shaped(parsedJson(text2, unreadable), REFUSAL8, unreadable));
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return new BoardRefusal("bad-record", `the board refused ${owner}'s request ${name}, and cannot read the reason it recorded (${error.message}); a new request, such as a post under another id, is decided afresh`);
+  }
 }
 async function append(client, record, decision) {
   try {
@@ -17794,7 +18071,7 @@ var APPEND = {
   recorded: async (client, record, { records: records2 }) => {
     const post3 = records2.find((one) => one.kind === "post");
     if (post3 === void 0) {
-      for (const fact of records2) await client.writeOnce(SUBJECTS.fact(fact.fact, addressOf(record.post(fact.about))), serialiseRecord(fact));
+      for (const fact of records2) await client.writeOnce(SUBJECTS.fact(fact.fact, { ...record.addressed(fact.about), id: fact.about }), serialiseRecord(fact));
       return true;
     }
     await client.batch(postRecords(record, post3, records2));
@@ -17802,7 +18079,7 @@ var APPEND = {
   },
   refused: async (client, record, { owner, name, refusal }) => {
     if (requestOrUndefined(name) === void 0) return true;
-    await client.writeOnce(SUBJECTS.refused(owner, name), JSON.stringify({ code: refusal.code, why: refusal.message }));
+    await client.writeOnce(SUBJECTS.refused(owner, name), JSON.stringify({ code: refusal.code, why: refusal.message, ofOneMessage: isOfOneMessage(refusal) }));
     return true;
   },
   acknowledged: async () => true,
@@ -17810,17 +18087,14 @@ var APPEND = {
   deferred: async () => false
 };
 function postRecords(record, post3, records2) {
-  const address = addressOf(post3);
-  const about = (fact) => fact.about.equals(post3.id) ? address : addressOf(record.post(fact.about));
+  const address = { to: post3.to, id: post3.id, from: post3.from };
+  const about = (fact) => fact.about.equals(post3.id) ? address : { ...record.addressed(fact.about), id: fact.about };
   const facts4 = records2.filter((one) => one.kind === "fact").map((fact) => ({ subject: SUBJECTS.fact(fact.fact, about(fact)), payload: serialiseRecord(fact) }));
   return [
     { subject: SUBJECTS.id(post3.id), payload: SUBJECTS.post(address).slice("board.post.".length) },
     ...facts4,
     { subject: SUBJECTS.post(address), payload: serialiseRecord(post3) }
   ];
-}
-function addressOf({ to, id, from }) {
-  return { to, id, from };
 }
 
 // src/nats/forwarding.mjs
@@ -17830,27 +18104,33 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
   const holder = randomBytes6(8).toString("hex");
   const connection = reconnecting(() => connectWith(config, credential, timing), config.server);
   const issued = issuedMembers();
-  const putRecord = async () => (await (await connection.open()).bucket(BUCKETS.forwarders)).put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock.now(), leases.forwarder)));
+  const unread = sayingOnce(emit2);
+  const putRecord = () => connection.whileOpen(async (client) => {
+    const records2 = await client.bucket(BUCKETS.forwarders);
+    await records2.put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock.now(), leases.forwarder)));
+  });
+  const isAnotherRunning = () => connection.whileOpen((client) => hasForwarder(client, clock.now()));
   return runForwarding({
     where: config.server,
     take: async () => {
-      if (await hasForwarder(await connection.open(), clock.now())) throw new BoardRefusal("forwarder-running", "a forwarder already runs for this board; its record in the forwarders bucket is live");
+      await connection.whileOpen((client) => refuseToServeAnotherForm(client.jsm, config.server));
+      if (await isAnotherRunning()) throw new BoardRefusal("forwarder-running", "a forwarder already runs for this board; its record in the forwarders bucket is live");
       await putRecord();
     },
     open: async () => {
     },
-    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsFolder: grants, issued, progressed, stopped }, clock), { pass: { recorded: 0, acknowledged: 0, refused: 0 }, stoppedShort: true }),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsFolder: grants, issued, unread, progressed, stopped }, clock)),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
-      await connection.whileOpen(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder), void 0).catch(() => {
+      await connection.whileOpen(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder)).catch(() => {
       });
     },
     close: () => connection.close()
   }, { watch, emit: emit2, signal, timing });
 }
 function isConnectionLost(error) {
-  return asRefusal2(error)?.code === "no-board";
+  return error instanceof BoardRefusal && error.code === "no-board";
 }
 async function hasForwarder(client, now) {
   return hasLiveForwarder(await forwarderRecords(client), now);
@@ -17867,16 +18147,19 @@ async function forwarderRecords(client) {
   }
   return found;
 }
-async function forwardOnce2(client, { grantsFolder, issued, progressed, stopped }, clock) {
+async function forwardOnce2(client, { grantsFolder, issued, unread, progressed, stopped }, clock) {
   const grants = await readGrants(grantsFolder);
-  return { ...await decidedUnder(client, { grants, issued, progressed, stopped, now: timeText(clock.now()) }), faults: grants.faults };
+  return { ...await decidedUnder(client, { grants, issued, unread, progressed, stopped, now: timeText(clock.now()) }), faults: grants.faults };
 }
-async function decidedUnder(client, { grants, issued, progressed, stopped, now }) {
+async function decidedUnder(client, { grants, issued, unread, progressed, stopped, now }) {
   const pass2 = { recorded: 0, acknowledged: 0, refused: 0 };
   try {
-    for (const owner of membersToDecide(requesters(grants), await issued.since(client))) {
-      for (const request of await requestsOf2(client, owner)) {
-        const outcome2 = await decideAndRemove(client, request, { owner, grants, now });
+    for (const owner of membersToDecide(requesters(grants), await issued.since(client, unread))) {
+      const requests = await pastFaults(() => requestsOf2(client, owner), { at: `the requests of ${owner}`, unread, otherwise: async () => [] });
+      for (const request of requests) {
+        const at = `a request of ${owner}`;
+        const refused2 = () => pastFaults(() => refuseForAFault(client, request, owner), { at, unread, otherwise: async () => void 0 });
+        const outcome2 = await pastFaults(() => decideAndRemove(client, request, { owner, grants, now, unread }), { at, unread, otherwise: refused2 });
         if (Object.hasOwn(pass2, outcome2)) pass2[outcome2] += 1;
         await progressed();
       }
@@ -17887,6 +18170,25 @@ async function decidedUnder(client, { grants, issued, progressed, stopped, now }
   }
   return { pass: pass2 };
 }
+async function pastFaults(work, { at, unread, otherwise }) {
+  try {
+    return await work();
+  } catch (error) {
+    if (isOfTheBoard(error)) throw error;
+    unread(at, error);
+    return otherwise();
+  }
+}
+function sayingOnce(emit2) {
+  const said = /* @__PURE__ */ new Set();
+  return (at, error) => {
+    const line = error instanceof BoardRefusal ? { unreadable: { record: at, why: error.message } } : { failed: { at, why: error?.stack ?? String(error) } };
+    const text2 = JSON.stringify(line);
+    if (said.has(text2)) return;
+    said.add(text2);
+    emit2(line);
+  };
+}
 function membersToDecide(fromGrants, fromIssued) {
   const named = new Set(fromGrants.map(String));
   return [...fromGrants, ...fromIssued.filter((member) => !named.has(member.toString()))];
@@ -17895,28 +18197,35 @@ function issuedMembers() {
   const members = /* @__PURE__ */ new Map();
   let next = 1;
   return {
-    since: async (client) => {
+    since: async (client, unread) => {
       for (; ; ) {
         const entry = await client.first(`KV_${BUCKETS.issued}`, `$KV.${BUCKETS.issued}.>`, next);
         if (entry === null) break;
         next = entry.seq + 1;
-        const member = SUBJECTS.issuedMember(entry.subject.slice(`$KV.${BUCKETS.issued}.`.length));
-        members.set(member.toString(), member);
+        const { value: member } = readOr(entry.subject, () => SUBJECTS.issuedMember(entry.subject.slice(`$KV.${BUCKETS.issued}.`.length)), unread);
+        if (member !== void 0) members.set(member.toString(), member);
       }
       return [...members.values()];
     }
   };
 }
 var CREDENTIAL = Object.freeze({ verifiedBy: "credential" });
-async function decideAndRemove(client, request, { owner, grants, now }) {
-  const entry = { owner, name: request.header?.get(REQUEST_NAME_HEADER) || "", text: request.string() };
-  const record = await recordFor(client, entry);
-  const decision = decideRequest({ record, grants, entry, origin: CREDENTIAL, now });
+async function decideAndRemove(client, request, { owner, grants, now, unread }) {
+  const entry = { owner, name: nameOf(request), text: request.string() };
+  const record = await recordFor(client, entry, unread);
+  return appendAndRemove(client, request, { record, decision: decideRequest({ record, grants, entry, origin: CREDENTIAL, now }) });
+}
+async function refuseForAFault(client, request, owner) {
+  const refusal = new BoardRefusal("board-failed", "the board's forwarder failed in deciding this request, a fault of the forwarder's that its output says; a new request, such as a post under another id, is decided afresh");
+  return appendAndRemove(client, request, { decision: refusedDecision({ owner, name: nameOf(request) }, refusal) });
+}
+async function appendAndRemove(client, request, { record, decision }) {
   if (!await append(client, record, decision)) return void 0;
   await client.jsm.streams.deleteMessage(REQUESTS2, request.seq, false).catch(() => {
   });
   return decision.outcome;
 }
+var nameOf = (request) => request.header?.get(REQUEST_NAME_HEADER) || "";
 async function requestsOf2(client, owner) {
   const requests = [];
   let seq = 1;
@@ -17932,37 +18241,31 @@ async function requestsOf2(client, owner) {
 // src/nats/request-slots.mjs
 function requestsOf3(connection, clock, { held, posted }) {
   const step = (work) => async (...args) => {
-    try {
-      const client = await connection.open();
-      return await client.whileOpen(work(client, ...args));
-    } catch (error) {
-      throw asRefusal2(error);
-    }
+    const client = await connection.open();
+    return client.whileOpen(work(client, ...args));
   };
   return {
     held: step(async (client) => await held(client) ?? void 0),
     ...posted === void 0 ? {} : { posted: step(async (client) => await posted(client) ?? void 0) },
-    refusal: step(async (client, name) => {
-      const refused2 = await client.get(STREAM, SUBJECTS.refused(client.member, name));
-      if (refused2 === null) return void 0;
-      const { code, why } = refused2.json();
-      return new BoardRefusal(code, why);
-    }),
+    refusal: step((client, name) => refusalOf(client, client.member, name)),
     hasForwarder: step((client) => hasForwarder(client, clock.now())),
     write: async (name, request) => {
       let client;
       try {
         client = await connection.open();
       } catch (error) {
-        throw wroteNothing(asRefusal2(error));
+        throw wroteNothing(error);
       }
+      let mayBeWritten = false;
       try {
         const existing = await client.whileOpen(queuedUnder(client, name));
-        if (existing === void 0) await client.whileOpen(send(client, name, serialiseRequest(request)));
+        if (existing === void 0) await client.whileOpen(send(client, name, serialiseRequest(request), () => {
+          mayBeWritten = true;
+        }));
         return { remove: async () => {
         }, existing };
       } catch (error) {
-        throw asRefusal2(error);
+        throw (isAnswered(error) || isOutboxFull(error)) && !mayBeWritten ? wroteNothing(error) : error;
       }
     }
   };
@@ -17979,13 +18282,16 @@ async function queuedUnder(client, name) {
     throw error;
   }
 }
-async function send(client, name, text2) {
+async function send(client, name, text2, unanswered) {
   const start = Math.floor(Math.random() * SLOTS);
   for (let offset = 0; offset < SLOTS; offset += 1) {
-    const sent = await client.writeOnce(SUBJECTS.request(client.member, (start + offset) % SLOTS), text2, { headers: headed(name) });
+    const sent = await client.writeOnce(SUBJECTS.request(client.member, (start + offset) % SLOTS), text2, { headers: headed(name) }, unanswered);
     if (sent !== void 0) return;
   }
-  throw wroteNothing(new BoardRefusal("outbox-full", `${client.member} has ${SLOTS} requests waiting for the forwarder, the most it may; wait for the forwarder to take them`));
+  throw new BoardRefusal("outbox-full", `${client.member} has ${SLOTS} requests waiting for the forwarder, the most it may; wait for the forwarder to take them`);
+}
+function isOutboxFull(error) {
+  return error instanceof BoardRefusal && error.code === "outbox-full";
 }
 function headed(name) {
   const named = headers();
@@ -18022,7 +18328,8 @@ function addressOrUndefined(key) {
 }
 
 // src/nats/unread.mjs
-function unreadOf(client, member, wakes, clock) {
+function unreadOf(client, member, wakes) {
+  const { clock } = client;
   const handedToRun = async (session) => handedTo((await wakes.read()).record, session);
   async function next(session, deadline2, except) {
     const entries = /* @__PURE__ */ new Map();
@@ -18185,18 +18492,12 @@ function requireOwn(client, member, what) {
 
 // src/nats/adapter.mjs
 var PULL_MS = 3e4;
+var LEAST_PULL_MS = 250;
+var LOOK_PACE_MS = 500;
 function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harnessLives } = {}) {
-  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then((made) => withReceiversParts(made, timing.clock)), config.server);
-  const run2 = (operation, settled) => async (...args) => {
-    try {
-      const opened = await connection.open();
-      return await settled(opened, operation(opened, ...args));
-    } catch (error) {
-      throw asRefusal2(error, config.server);
-    }
-  };
-  const as = (operation) => run2(operation, (opened, work) => opened.whileOpen(work));
-  const submitting = (operation) => run2(operation, (_, work) => work);
+  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server);
+  const as = (operation) => (...args) => connection.whileOpen((opened) => operation(opened, ...args));
+  const submitting = (operation) => async (...args) => operation(await connection.open(), ...args);
   const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives: harnessLives2 });
   const port = asPort({
     post: submitting((client, message) => post2(client, connection, message, timing)),
@@ -18211,7 +18512,7 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     present: members.present,
     posts: as(posts2),
     show: as(show2),
-    nextUnread: as((client, member, options) => nextUnread2(client, member, options, timing.clock)),
+    nextUnread: as(nextUnread2),
     startRun: as(startRun),
     commitWake: as(commitWake),
     releaseHandOver: as(releaseHandOver),
@@ -18223,10 +18524,10 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
   });
   return { port, close: connection.close };
 }
-function withReceiversParts(made, clock) {
+function withReceiversParts(made) {
   const unreadRef = {};
   const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
-  unreadRef.unread = unreadOf(made, made.member, wakes, clock);
+  unreadRef.unread = unreadOf(made, made.member, wakes);
   return { ...made, unread: unreadRef.unread, wakes };
 }
 function requireCaller(client, member) {
@@ -18299,40 +18600,44 @@ async function posts2(client, reader, from) {
   const stored2 = (await Promise.all(filters.map((filter) => client.list(STREAM, filter)))).flat().sort((a, b) => a.seq - b.seq);
   return stored2.map((one) => parseRecord(one.string()));
 }
-async function take2(client, member, { timeout: timeout2 } = {}, { clock, leases }) {
+async function take2(client, member, { timeout: timeout2 } = {}, { leases }) {
   requireCaller(client, member);
-  const listener = SUBJECTS.listener(member);
-  await listenerAfter(client, listener, member, leases.redelivery);
+  const { clock } = client;
   const deadline2 = timeout2 === void 0 ? Infinity : clock.now() + timeout2;
   for (; ; ) {
-    const pulled = await client.pullOne(STREAM, listener, Math.min(PULL_MS, deadline2 - clock.now()));
+    const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline2);
+    const pulled = await lookedOnce(client, member, deadline2, leases.redelivery);
     if (pulled !== void 0) return taken2(client, pulled);
+    if (clock.now() < paced) await clock.sleep(paced - clock.now());
     if (clock.now() >= deadline2) return void 0;
   }
 }
-async function listenerAfter(client, listener, member, redelivery) {
-  await client.jsm.consumers.addOrUpdate(STREAM, {
-    durable_name: listener,
+async function lookedOnce(client, member, deadline2, redelivery) {
+  const config = listenerOf(member, redelivery);
+  if (!await client.stateConsumer(STREAM, config)) return void 0;
+  const left = deadline2 - client.clock.now();
+  return client.pullOne(STREAM, config.durable_name, Math.max(LEAST_PULL_MS, Math.min(PULL_MS, left)));
+}
+function listenerOf(member, redelivery) {
+  return {
+    durable_name: SUBJECTS.listener(member),
     filter_subject: SUBJECTS.postsTo(member),
     ack_policy: "explicit",
     ack_wait: redelivery * 1e6,
     max_ack_pending: 1,
     deliver_policy: "all"
-  });
+  };
 }
 function taken2(client, pulled) {
   return {
     message: handedMessage(parseRecord(pulled.string())),
-    ack: async () => {
-      client.nc.publish(pulled.reply, "+ACK");
-      await client.nc.flush();
-    }
+    ack: () => client.acknowledge(pulled.reply)
   };
 }
-async function nextUnread2(client, member, { session, timeout: timeout2, except = [] } = {}, clock) {
+async function nextUnread2(client, member, { session, timeout: timeout2, except = [] } = {}) {
   requireCaller(client, member);
   requireSessionId(session);
-  return client.unread.next(session, timeout2 === void 0 ? Infinity : clock.now() + timeout2, except.map(String));
+  return client.unread.next(session, timeout2 === void 0 ? Infinity : client.clock.now() + timeout2, except.map(String));
 }
 async function unreadCount2(client, member, session) {
   requireCaller(client, member);
@@ -18364,14 +18669,24 @@ async function mayPost2(client, member) {
 }
 
 // src/nats/provision.mjs
-async function provisionBoard(nc) {
+var STREAM_CONFIGURED_OTHERWISE = 10058;
+async function provisionBoard(nc, server) {
   const jsm = await jetstreamManager(nc);
+  await refuseToProvisionAnotherForm(jsm, server);
   for (const stream of streams()) await jsm.streams.add(stream);
   const kvm = new Kvm(nc);
-  for (const [bucket, options] of Object.entries(bucketOptions())) await kvm.create(bucket, options);
-  const unread = `KV_${BUCKETS.unread}`;
-  const { config } = await jsm.streams.info(unread);
-  await jsm.streams.update(unread, { ...config, sources: unreadSources() });
+  for (const [bucket, options] of Object.entries(bucketOptions())) await bucketMade(kvm, bucket, options);
+  await jsm.streams.update(`KV_${BUCKETS.unread}`, { sources: unreadSources() });
+  await nameFormOfWholeBoard(nc);
+  await refuseToProvisionAnotherForm(jsm, server);
+}
+async function bucketMade(kvm, bucket, options) {
+  try {
+    await kvm.create(bucket, options);
+  } catch (error) {
+    if (!(error instanceof JetStreamApiError && error.code === STREAM_CONFIGURED_OTHERWISE)) throw error;
+    await kvm.create(bucket, options);
+  }
 }
 
 // src/nats/revocation.mjs
@@ -18430,19 +18745,19 @@ async function asInstallation(config, signingSeed, work, timing) {
   const { credential } = await mintUser({ account: config.issuer, signingSeed, name: "installation", permissions: installationPermissions() });
   const client = await connectWith(config, credential, timing);
   try {
-    return await reaching(config.server, () => work(client));
+    return await client.whileOpen(work(client));
   } finally {
     await client.close();
   }
 }
 async function provision(config, { input }, timing) {
-  await asSystem(config, input, provisionBoard, timing);
+  await asSystem(config, input, (nc) => provisionBoard(nc, config.server), timing);
   return { provisioned: config.server };
 }
 async function asSystem({ server, ca }, credential, work, { leases }, transport = connect) {
-  const nc = await reaching(server, () => transport({ servers: server, authenticator: credsAuthenticator(new TextEncoder().encode(credential)), ...connectionLimits(leases.connection), reconnect: false, ...ca === void 0 ? {} : { tls: { caFile: ca } } }));
+  const nc = await connecting(server, () => transport({ servers: server, authenticator: authenticatorOf(credential), ...connectionLimits(leases.connection), reconnect: false, ...ca === void 0 ? {} : { tls: { caFile: ca } } }));
   try {
-    return await reaching(server, () => work(reasking(nc)));
+    return await whileOpenOn(nc, closingOf(nc, server), server)(work(reasking(nc)));
   } finally {
     await nc.close();
   }

@@ -162,7 +162,7 @@ function headsOf(rows) {
 }
 
 function refusalsOf(rows) {
-  return rows.refusals.map(({ owner, request, code, why }) => ({ owner, request, text: viewText({ commit: rows.commit, code, why }) }));
+  return rows.refusals.map(({ owner, request, code, why, ofOneMessage }) => ({ owner, request, text: viewText({ commit: rows.commit, code, why, ofOneMessage }) }));
 }
 
 /**
@@ -235,11 +235,12 @@ export function parseHead(text) {
   return { commit: plain.commit, unread: idList(plain.unread), unacknowledged: idList(plain.unacknowledged) };
 }
 
-/** @param {string} text a refusal's text @returns {{ commit: number, code: string, why: string }} */
+/** @param {string} text a refusal's text @returns {{ commit: number, code: string, why: string, ofOneMessage: boolean }} */
 export function parseRefusal(text) {
-  const plain = parsedView(text, ['code', 'why']);
+  const plain = parsedView(text, ['code', 'why', 'ofOneMessage']);
   if (typeof plain.code !== 'string' || typeof plain.why !== 'string') throw badView(`a refusal holds a code and a why, as text, not ${JSON.stringify([plain.code, plain.why])}`);
-  return { commit: plain.commit, code: plain.code, why: plain.why };
+  if (typeof plain.ofOneMessage !== 'boolean') throw badView(`a refusal says whether it is of one message as true or false, not ${JSON.stringify(plain.ofOneMessage)}`);
+  return { commit: plain.commit, code: plain.code, why: plain.why, ofOneMessage: plain.ofOneMessage };
 }
 
 /** @param {string} text a page's text @returns {{ commit: number, entries: { seq: number, id: string, kind: string, commit: number, at: number, length: number }[] }} */

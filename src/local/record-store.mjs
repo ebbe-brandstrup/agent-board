@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { whileBusy } from '../busy.mjs';
 import { facts, parseRecord, serialiseRecord } from '../records.mjs';
 import { MemberId } from '../member-id.mjs';
-import { BoardRefusal } from '../refusal.mjs';
+import { BoardRefusal, isOfOneMessage, recordedRefusal } from '../refusal.mjs';
 import { HELD_CODES, loadSqlite } from './sqlite.mjs';
 import { PAGE_SIZE } from './views.mjs';
 
@@ -65,7 +65,7 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS facts_received ON facts (recipient, recipient_ordinal);
   CREATE TRIGGER IF NOT EXISTS a_read_settles_its_post AFTER INSERT ON facts WHEN NEW.kind = 'read'
     BEGIN UPDATE posts SET read_in = NEW.recorded_in WHERE id = NEW.about AND read_in IS NULL; END;
-  CREATE TABLE IF NOT EXISTS refusals (owner TEXT NOT NULL, request TEXT NOT NULL, code TEXT NOT NULL, why TEXT NOT NULL, recorded_in INTEGER NOT NULL, PRIMARY KEY (owner, request)) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS refusals (owner TEXT NOT NULL, request TEXT NOT NULL, code TEXT NOT NULL, why TEXT NOT NULL, of_one_message INTEGER NOT NULL, recorded_in INTEGER NOT NULL, PRIMARY KEY (owner, request)) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS refusals_by_commit ON refusals (recorded_in);
   CREATE TABLE IF NOT EXISTS commits (only INTEGER PRIMARY KEY CHECK (only = 1), number INTEGER NOT NULL);
   INSERT OR IGNORE INTO commits (only, number) VALUES (1, 0);
@@ -102,7 +102,7 @@ const PUBLICATION = {
   commit: 'SELECT number FROM commits WHERE only = 1',
   posts: 'SELECT seq, id, sender, recipient, record, sent_ordinal, received_ordinal FROM posts WHERE recorded_in = ? ORDER BY seq',
   facts: 'SELECT seq, about, kind, record, sender, recipient, sender_ordinal, recipient_ordinal FROM facts WHERE recorded_in = ? ORDER BY seq',
-  refusals: 'SELECT owner, request, code, why FROM refusals WHERE recorded_in = ?1 ORDER BY owner, request',
+  refusals: 'SELECT owner, request, code, why, of_one_message FROM refusals WHERE recorded_in = ?1 ORDER BY owner, request',
   touched: `SELECT recipient FROM posts WHERE recorded_in = ?1 UNION SELECT recipient FROM posts WHERE acknowledged_in = ?1
     UNION SELECT recipient FROM posts WHERE read_in = ?1 ORDER BY recipient`,
   unread: `SELECT seq, id FROM posts INDEXED BY unread WHERE recipient = ?1 AND read_in IS NULL AND recorded_in <= ?2
@@ -153,7 +153,7 @@ const OUTCOMES = {
     for (const record of records) statements.insert[record.kind].run(...INSERTS[record.kind].values(record));
   },
   acknowledged: (statements, { id }) => statements.acknowledge.run(id.toString()),
-  refused: (statements, { owner, name, refusal }) => statements.refuse.run(owner.toString(), name, refusal.code, refusal.message),
+  refused: (statements, { owner, name, refusal }) => statements.refuse.run(owner.toString(), name, refusal.code, refusal.message, isOfOneMessage(refusal) ? 1 : 0),
   settled: () => {},
   deferred: () => {},
 };
@@ -188,14 +188,14 @@ export class RecordUnavailable extends Error {
  *   writer waits on, and the signal that ends its wait
  * @returns {RecordStore & RecordWriter}
  * @throws {RecordUnavailable} where another connection holds the record when it is opened
- * @throws {BoardRefusal} `bad-record` for a record an earlier build made, whose records hold no ordinals
+ * @throws {BoardRefusal} `bad-record` for a record an earlier build made
  */
 export function openRecordForWriting(file, { clock, signal }) {
   const database = open(file);
   try {
     orUnavailable(() => {
       database.exec(WRITER_PRAGMAS);
-      refuseARecordWithoutPlaces(database, file);
+      refuseAnEarlierBuildsRecord(database, file);
       inTransaction(database, () => makeTables(database));
     });
   } catch (error) {
@@ -273,7 +273,8 @@ function makeTables(database) {
  * @property {{ seq: number, id: string, kind: string, sender: MemberId, recipient: MemberId, text: string, ordinals: { sender: number, recipient: number } }[]} facts
  *   the facts it recorded, each with its message's sender and recipient and its ordinals in the facts
  *   about each's posts
- * @property {{ owner: MemberId, request: string, code: string, why: string }[]} refusals the refusals it recorded
+ * @property {{ owner: MemberId, request: string, code: string, why: string, ofOneMessage: boolean }[]} refusals the refusals it
+ *   recorded, each with whether it is of the one message asked about
  * @property {{ member: MemberId, unread: string[], unacknowledged: string[] }[]} heads the head, as of
  *   the commit, of each member the commit recorded a post to, or a read or acknowledgement of a post
  *   to: the ids of its unread and of its unacknowledged posts, oldest first
@@ -296,14 +297,23 @@ function makeTables(database) {
  * @template T
  */
 
+/** What a record an earlier build made lacks: each a column of a table it has, and what it holds. */
+const LACKING_IN_EARLIER_BUILDS = [
+  { table: 'facts', column: 'recipient_ordinal', holds: "ordinals in their members' histories" },
+  { table: 'refusals', column: 'of_one_message', holds: 'word of whether a refusal is of one message' },
+];
+
 /**
- * Refuses a record whose facts hold no ordinals, as one an earlier build made: the board has no
- * upgrade path, so it is refused saying so rather than failing at the first statement that reads one.
+ * Refuses a record an earlier build made, told by a column it lacks: the board has no upgrade path,
+ * so it is refused saying so rather than failing at the first statement that reads the column.
  */
-function refuseARecordWithoutPlaces(database, file) {
-  const columns = database.prepare("SELECT name FROM pragma_table_info('facts')").all().map(({ name }) => name);
-  if (columns.length > 0 && !columns.includes('recipient_ordinal')) {
-    throw new BoardRefusal('bad-record', `the board's record ${file} was made by an earlier build, whose records hold no ordinals in their members' histories; this build does not read it, so start a new board folder`);
+function refuseAnEarlierBuildsRecord(database, file) {
+  const columnsOf = database.prepare('SELECT name FROM pragma_table_info(?)');
+  for (const { table, column, holds } of LACKING_IN_EARLIER_BUILDS) {
+    const columns = columnsOf.all(table).map(({ name }) => name);
+    if (columns.length > 0 && !columns.includes(column)) {
+      throw new BoardRefusal('bad-record', `the board's record ${file} was made by an earlier build, whose records hold no ${holds}; this build does not read it, so start a new board folder`);
+    }
   }
 }
 
@@ -316,7 +326,7 @@ function readerOf(database) {
     post: database.prepare('SELECT record FROM posts WHERE id = ?'),
     addressed: database.prepare('SELECT sender, recipient, acknowledged_in IS NOT NULL AS acknowledged FROM posts WHERE id = ?'),
     facts: database.prepare('SELECT record FROM facts WHERE about = ?'),
-    refusal: database.prepare('SELECT code, why FROM refusals WHERE owner = ? AND request = ?'),
+    refusal: database.prepare('SELECT code, why, of_one_message FROM refusals WHERE owner = ? AND request = ?'),
     available: database.prepare('SELECT 1 FROM refusals LIMIT 1'),
     publication: Object.fromEntries(Object.entries(PUBLICATION).map(([name, sql]) => [name, database.prepare(sql)])),
     pages: Object.fromEntries(Object.entries(PAGES).map(([name, sql]) => [name, database.prepare(sql)])),
@@ -335,7 +345,7 @@ function readerOf(database) {
     facts: factsOf,
     refusal: (owner, name) => {
       const row = orUnavailable(() => statements.refusal.get(owner.toString(), name));
-      return row === undefined ? undefined : new BoardRefusal(row.code, row.why);
+      return row === undefined ? undefined : recordedRefusal({ code: row.code, why: row.why, ofOneMessage: row.of_one_message === 1 });
     },
     commitNumber: () => orUnavailable(() => statements.publication.commit.get()).number,
     commitToken: (commit) => orUnavailable(() => statements.token.get(commit))?.token,
@@ -359,7 +369,7 @@ function publicationRows({ publication: statements, token }, commit, headKept) {
     token: token.get(commit)?.token,
     posts: statements.posts.all(commit).map((row) => ({ seq: row.seq, id: row.id, kind: 'post', ...addressed(row), text: row.record, ordinals: { sender: row.sent_ordinal, recipient: row.received_ordinal } })),
     facts: statements.facts.all(commit).map((row) => ({ seq: row.seq, id: row.about, kind: row.kind, ...addressed(row), text: row.record, ordinals: { sender: row.sender_ordinal, recipient: row.recipient_ordinal } })),
-    refusals: statements.refusals.all(commit).map((row) => ({ owner: MemberId.parse(row.owner), request: row.request, code: row.code, why: row.why })),
+    refusals: statements.refusals.all(commit).map((row) => ({ owner: MemberId.parse(row.owner), request: row.request, code: row.code, why: row.why, ofOneMessage: row.of_one_message === 1 })),
     heads: statements.touched.all(commit).filter(({ recipient }) => headKept(recipient)).map(({ recipient }) => ({
       member: MemberId.parse(recipient),
       unread: idsOf(statements.unread, recipient),
@@ -374,7 +384,7 @@ function writerOf(database, { clock, signal }) {
     tokened: database.prepare(`INSERT INTO tokens (number, token) VALUES (${THIS_COMMIT}, ?)`),
     changes: database.prepare('SELECT total_changes() AS changes'),
     insert: Object.fromEntries(Object.entries(INSERTS).map(([kind, { sql }]) => [kind, database.prepare(sql)])),
-    refuse: database.prepare(`INSERT OR IGNORE INTO refusals (owner, request, code, why, recorded_in) VALUES (?, ?, ?, ?, ${THIS_COMMIT})`),
+    refuse: database.prepare(`INSERT OR IGNORE INTO refusals (owner, request, code, why, of_one_message, recorded_in) VALUES (?, ?, ?, ?, ?, ${THIS_COMMIT})`),
     acknowledge: database.prepare(`UPDATE posts SET acknowledged_in = ${THIS_COMMIT} WHERE id = ? AND acknowledged_in IS NULL`),
   };
   const reader = readerOf(database);

@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { TimeoutError } from '@nats-io/nats-core';
+import { AuthorizationError, TimeoutError, UserAuthenticationExpiredError } from '@nats-io/nats-core';
 import { clientOver, connectWith } from '../src/nats/board-client.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
@@ -81,4 +81,9 @@ test('every request the client makes waits for its answer as long as its timing 
     Object.fromEntries(['board.post.x', '$JS.API.CONSUMER.INFO.S.c', 'board.post.b', '$JS.API.CONSUMER.MSG.NEXT.S.c'].map((subject) => [subject, nc.waited.get(subject)])),
     { 'board.post.x': 250, '$JS.API.CONSUMER.INFO.S.c': 250, 'board.post.b': 250, '$JS.API.CONSUMER.MSG.NEXT.S.c': 350 },
   );
+});
+
+test("the library gives a credential the server refused and one it gave up waiting for the same class, and a revoked one none, so the server's text is what tells them apart", () => {
+  for (const text of ['Authorization Violation', 'Account Authentication Expired', 'Authentication Timeout']) assert.ok(AuthorizationError.parse(text) instanceof AuthorizationError, text);
+  assert.deepEqual([AuthorizationError.parse('User Authentication Revoked'), UserAuthenticationExpiredError.parse('User Authentication Revoked')], [null, null]);
 });

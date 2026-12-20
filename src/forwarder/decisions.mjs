@@ -1,7 +1,7 @@
 import { refuseUnlessMayAddress } from '../addressing.mjs';
 import { mayPost, mayShow, refuseUnlessDefined } from '../grants.mjs';
 import { newFact, newPost } from '../records.mjs';
-import { BoardRefusal } from '../refusal.mjs';
+import { BoardRefusal, ofOneMessage } from '../refusal.mjs';
 import { ASKS, parseRequest, parseRequestFileName } from './requests.mjs';
 
 /**
@@ -28,11 +28,16 @@ const KINDS = {
  *   message: its sender and recipient, its facts, and whether its recipient's acknowledgement is held
  * @typedef {object} RecordLookUp the board's record as a decision reads it, by key
  * @property {(id: import('../ids.mjs').BoardId) => import('../records.mjs').Post | undefined} post
- * @property {(id: import('../ids.mjs').BoardId) => { from: MemberId, to: MemberId, acknowledged: boolean } | undefined} addressed
- *   a post's sender and recipient and whether its acknowledgement is held, read without its text
- * @property {(id: import('../ids.mjs').BoardId) => MessageView['facts']} facts
- * @property {(owner: MemberId, name: string) => BoardRefusal | undefined} refusal the refusal
- *   recorded for the request of that name in that member's outbox
+ *   throws a `BoardRefusal` for a post it holds and cannot read
+ * @property {(id: import('../ids.mjs').BoardId) => { from?: MemberId, to?: MemberId, acknowledged: boolean } | undefined} addressed
+ *   a post's sender and recipient and whether its acknowledgement is held, read without its text;
+ *   with neither sender nor recipient for an id it holds and cannot say whose
+ * @property {(id: import('../ids.mjs').BoardId) => MessageView['facts']} facts throws as `post` does.
+ *   A decision asks for a post or its facts only once `addressed` says its request's member may know
+ *   of them, so what cannot be read is told to no one else
+ * @property {(owner: MemberId, name: string) => unknown} refusal what the record holds as the refusal
+ *   of the request of that name in that member's outbox, undefined for none; a decision asks only
+ *   whether there is one, so a refusal that cannot be read decides its request all the same
  * @typedef {{ owner: MemberId, name: string, text?: string, unreadable?: string }} Entry
  *   an outbox entry: its name; its text, which a request of a kind that is its name alone does not
  *   need, or why it could not be taken; and the member whose outbox holds it
@@ -56,7 +61,7 @@ const KINDS = {
  */
 export function isSettled(view, owner, asked) {
   const rule = kindAsking(asked.fact)?.settledBy;
-  return rule !== undefined && view.post?.[rule.member].equals(owner) === true && rule.holds(view);
+  return rule !== undefined && view.post?.[rule.member]?.equals(owner) === true && rule.holds(view);
 }
 
 /**
@@ -82,15 +87,35 @@ export function isSettled(view, owner, asked) {
  * @returns {Decision}
  */
 export function decideRequest({ record, grants, entry, origin, now }) {
-  if (isDecided(record, entry)) return samePostHeld(record, entry) ? { outcome: 'settled' } : refusedDecision(entry, idReused(parseRequestFileName(entry.name).message));
+  const before = decidedBefore(record, entry);
+  if (before.decision !== undefined) return before.decision;
   const judgement = judgementOf({ record, grants, entry, origin });
   if (waitsForLaterPass(judgement)) return { outcome: 'deferred' };
-  if (judgement.refusal !== undefined) return refusedDecision(entry, judgement.refusal);
+  const refusal = judgement.refusal ?? before.unreadable;
+  if (refusal !== undefined) return refusedDecision(entry, refusal);
   try {
     return judgement.kind.decide({ ...judgement.judged, now });
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
     return refusedDecision(entry, error);
+  }
+}
+
+/**
+ * What the record says of a request it already holds the outcome of: the decision that records
+ * nothing more, or refuses another post under its id; nothing for a request still to decide; and
+ * `unreadable`, the refusal of a record that cannot say, which refuses the request only where nothing
+ * of its member or its ask does.
+ *
+ * @returns {{ decision?: Decision, unreadable?: BoardRefusal }}
+ */
+function decidedBefore(record, entry) {
+  try {
+    if (!isDecided(record, entry)) return {};
+    return { decision: samePostHeld(record, entry) ? { outcome: 'settled' } : refusedDecision(entry, idReused(parseRequestFileName(entry.name).message)) };
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return { unreadable: error };
   }
 }
 
@@ -104,12 +129,15 @@ export function decideRequest({ record, grants, entry, origin, now }) {
  * @returns {boolean}
  */
 export function isDeferred({ record, grants, entry, origin }) {
-  return !isDecided(record, entry) && waitsForLaterPass(judgementOf({ record, grants, entry, origin }));
+  return decidedBefore(record, entry).decision === undefined && waitsForLaterPass(judgementOf({ record, grants, entry, origin }));
 }
 
 const waitsForLaterPass = ({ kind, refusal }) => refusal !== undefined && kind?.awaited === false;
 
-const refusedDecision = ({ owner, name }, refusal) => ({ outcome: 'refused', owner, name, refusal });
+/** The decision that refuses an entry's request, to its outbox's owner, with `refusal`. */
+export function refusedDecision({ owner, name }, refusal) {
+  return { outcome: 'refused', owner, name, refusal };
+}
 
 /**
  * A request judged without a time: its kind, where its name has one, and either the refusal of it
@@ -189,7 +217,8 @@ export function messageShownTo(grants, reader, post, id) {
 
 /**
  * Whether the board holds a message and the reader may read it: its recipient or sender, or
- * granted its sender's traffic. Every answer about a message by its id, a reply's parent
+ * granted its sender's traffic; one the board cannot say who it is between is shown to no one.
+ * Every answer about a message by its id, a reply's parent
  * included, is given as for no message where this is false.
  *
  * @param {Map<string, object>} grants
@@ -198,7 +227,7 @@ export function messageShownTo(grants, reader, post, id) {
  * @returns {boolean}
  */
 export function isShownTo(grants, reader, post) {
-  return post !== undefined && mayShow(grants, reader, post);
+  return post?.to !== undefined && mayShow(grants, reader, post);
 }
 
 /**
@@ -217,7 +246,7 @@ export function factsShownTo(grants, reader, record, id) {
 
 /** The answer about an id the board does not hold, or one the asker may not read. */
 export function noMessage(id) {
-  return new BoardRefusal('unknown-message', `the board holds no message ${id}`);
+  return ofOneMessage(new BoardRefusal('unknown-message', `the board holds no message ${id}`));
 }
 
 /**
@@ -232,7 +261,7 @@ export function noMessage(id) {
  */
 export function refuseUnlessRecipient(post, reader, id) {
   if (post === undefined) throw noMessage(id);
-  if (!post.to.equals(reader)) throw new BoardRefusal('not-granted', `${id} is not a message the board delivered to ${reader}`);
+  if (!post.to.equals(reader)) throw ofOneMessage(new BoardRefusal('not-granted', `${id} is not a message the board delivered to ${reader}`));
 }
 
 /**
@@ -254,13 +283,14 @@ export function refuseMarkUnlessRecipient(grants, reader, post, id) {
  * @param {RecordLookUp} record
  * @param {{ owner: MemberId, name: string }} request an outbox request by its owner and its file's name
  * @returns {boolean} whether the record holds its outcome: the fact it asks for, or a refusal of this attempt
+ * @throws {BoardRefusal} where the record cannot say, and the message is the member's to ask about
  */
 export function isDecided(record, { owner, name }) {
   if (record.refusal(owner, name) !== undefined) return true;
   const asked = requestOrUndefined(name);
   if (asked === undefined) return false;
   const addressed = record.addressed(asked.message);
-  return isSettled({ post: addressed, facts: record.facts(asked.message), acknowledged: addressed?.acknowledged }, owner, asked);
+  return isSettled({ post: addressed, get facts() { return record.facts(asked.message); }, acknowledged: addressed?.acknowledged }, owner, asked);
 }
 
 /** The kind of request a file's name says it holds. */
@@ -288,12 +318,14 @@ export function kindAsking(asks) {
 
 function checkPost({ record, grants, owner, id, request }) {
   refuseUnlessMayAddress(owner, request.to, mayPost(grants, owner, request.to));
-  const recorded = record.post(id);
-  if (recorded !== undefined && !samePost(recorded, { from: owner, request })) throw idReused(id);
+  const held = record.addressed(id);
+  if (held === undefined) return;
+  const isTheirs = held.from?.equals(owner) === true;
+  if (!isTheirs || !samePost(record.post(id), { from: owner, request })) throw idReused(id);
 }
 
 function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
-  const threadOf = (parent) => parentShownTo(grants, owner, record.post(parent))?.thread;
+  const threadOf = (parent) => (isShownTo(grants, owner, record.addressed(parent)) ? record.post(parent).thread : undefined);
   const post = newPost({ id, from: owner, to: request.to, text: request.text, verifiedBy, replyTo: request.replyTo, at: now, threadOf });
   return { outcome: 'recorded', records: [post, newFact({ fact: 'delivered', about: id, by: owner, at: now }), ...answeredBy(record, post)] };
 }
@@ -316,14 +348,9 @@ export function idReused(id) {
   return new BoardRefusal('id-reused', `the board holds a different post under the id ${id}; post again under another id, or under this id with the same sender, recipient, parent and text`);
 }
 
-/** A reply's parent as its sender is shown it, so one it may not read is refused as one the board does not hold. */
-function parentShownTo(grants, sender, parent) {
-  return isShownTo(grants, sender, parent) ? parent : undefined;
-}
-
-/** A reply's answered fact about its parent: none where the parent is not on the board or is already answered, so a message is answered once, by its first reply. */
+/** A reply's answered fact about its parent, which its sender is shown: none where the parent is already answered, so a message is answered once, by its first reply. */
 function answeredBy(record, post) {
-  if (post.replyTo === undefined || record.post(post.replyTo) === undefined) return [];
+  if (post.replyTo === undefined) return [];
   if (record.facts(post.replyTo).answered !== undefined) return [];
   return [newFact({ fact: 'answered', about: post.replyTo, by: post.from, at: post.at })];
 }

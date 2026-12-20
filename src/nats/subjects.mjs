@@ -28,12 +28,14 @@ const stars = (length) => '*.'.repeat(length);
  * records of messages to it, and of messages from each member it may read. Beside them the
  * forwarder keeps, by id, `board.id.<id>`, the message's address, for itself alone, so a member
  * learns nothing of a message it may not read, not even that its id is on the board; and, by the
- * request they answer, `board.refused.<owner>.=.<request name>`. A member writes nothing there: its requests
+ * request they answer, `board.refused.<owner>.=.<request name>`. `board.form` is the board's first record, which names
+ * the form of the others (`form.mjs`). A member writes nothing there: its requests
  * go to its own slots, `req.<digest of the member>.<slot>`, named by a digest so a member's grants
  * can name each of its slots and stay one size whatever the length of its id.
  *
  * - `post`, `fact(kind, address)`, `id`, `refused(owner, name)`, `request(owner, slot)`:
  *   single subjects.
+ * - `form`: the one subject that names the form of the board's records.
  * - `parsePost(subject)`, `parseAddress(text)`: what they name, read back.
  * - `postsTo`, `factsTo`, `postsFrom(from, length)`, `factsFrom(from, length)`: the filters of the
  *   records of messages to one member, and of one sender's messages to every recipient whose id has
@@ -50,6 +52,7 @@ const stars = (length) => '*.'.repeat(length);
  * - `inboxPrefix(member)`: the prefix of the subjects replies and deliveries to the member reach it on.
  */
 export const SUBJECTS = Object.freeze({
+  form: 'board.form',
   post: (address) => `board.post.${addressText(address)}`,
   fact: (kind, address) => `board.fact.${kind}.${addressText(address)}`,
   id: (id) => `board.id.${id}`,

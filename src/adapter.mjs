@@ -30,15 +30,17 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   nothing written. Where the board cannot be reached before the request is written, it is
  *   refused `no-board`, with no id: nothing was posted. Where the board cannot be reached once the
  *   request is written, the post tries to reach it again for the connection lease, and resolves
- *   `{ id, queued: 'unreachable' }` where the request is known to be written and the board stays
- *   out of reach; where the write itself may or may not have landed, it first looks for the post
+ *   `{ id, queued: 'unreachable', why }` where the request is known to be written and the board stays
+ *   out of reach, or answers and refuses every check of it, `why` being the board's own reason; where the write itself may or may not have landed, it first looks for the post
  *   and for the forwarder's refusal of it, writes it again under the same request name, and where
  *   the board stays out of reach it is refused `unconfirmed` with its `id`, saying to post again
  *   with `--id <id>`, which is the same post whether or not the first reached the board.
  * - `take(member, { timeout? })` resolves to the member's next message not yet acknowledged, as
  *   `{ message: { id, from, thread, text, verifiedBy }, ack() }`, `verifiedBy` being what the
  *   board verified the sender by (`VERIFIED_BY`), waiting at most `timeout` milliseconds where
- *   given; `undefined` when the wait ends with none. Until `ack()` resolves, no later message is
+ *   given, and on NATS past it by as long as the server takes to answer the look under way, 10.25 s
+ *   at most, counted once the board is reached; `undefined` when the wait ends with none. A message that waits already is taken
+ *   whatever the `timeout`, 0 included, on NATS where the server answers in that time. Until `ack()` resolves, no later message is
  *   taken, and the same message is taken again: at once on the local board, and on NATS once its
  *   acknowledgement wait has passed.
  * - `nextUnread(member, { session, timeout?, except? })` resolves to the oldest message to the member
@@ -67,12 +69,15 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   the run again; the member's last wake, the run's other hand-overs and other sessions' runs stay.
  *   Only the member releases its hand-overs.
  * - `markRead(id, reader)` resolves to `{ recorded: true }` once the board holds a read of the
- *   message, or to `{ recorded: false, queued }` once the board has the reader's request for it and
- *   will record it later, `queued` saying why it waits (`no-forwarder`, or `unreachable` where
- *   waiting for the outcome failed); refuses `unknown-message` for a message
+ *   message, or to `{ recorded: false, queued, why? }` once the board has the reader's request for it and
+ *   will record it later, `queued` saying why it waits (`no-forwarder`, or `unreachable` where the
+ *   board was lost, or answered and refused every check, before the outcome was seen, with the
+ *   board's own reason as `why`); refuses `unknown-message` for a message
  *   the board does not hold or the reader may not read, the one answer for both, and `not-granted`
  *   for a reader that may read it and is not its recipient, whether or not it can record anything
- *   now. A second read changes nothing.
+ *   now. Those two are marked as of the one message (`ofOneMessage`), whether the board
+ *   refused them at once or the forwarder recorded them; any other, such as `not-granted` for the
+ *   credential or for a reader the grants do not define, would refuse every message alike. A second read changes nothing.
  * - `lastWake(member)` resolves to the time the member's session was last woken, as the last
  *   `commitWake` committed it, or undefined where none was. It answers every reader after a commit
  *   with that time or a later one.
@@ -157,7 +162,7 @@ export function asPort(implementation) {
  * @param {BoardPort} port
  * @param {{ from: MemberId, to: MemberId, text: string, replyTo?: string, id?: BoardId }} message `id` is the
  *   caller's own id for the post, which makes posting again after an uncertain answer safe
- * @returns {Promise<{ id: string, thread: string } | { id: string, queued: string }>} the post's id and thread
+ * @returns {Promise<{ id: string, thread: string } | { id: string, queued: string, why?: string }>} the post's id and thread
  *   once the board holds it, or its id and why it waits queued
  * @throws {BoardRefusal} `too-large` for a text over the limit; any refusal of the port's `post`
  */

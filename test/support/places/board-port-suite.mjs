@@ -4,7 +4,7 @@ import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from '../values/members.mj
 import { afterAWholePass } from './pass-marker.mjs';
 import { BoardId } from '../../../src/ids.mjs';
 import { MemberId } from '../../../src/member-id.mjs';
-import { BoardRefusal } from '../../../src/refusal.mjs';
+import { BoardRefusal, isOfOneMessage } from '../../../src/refusal.mjs';
 import { SessionId } from '../../../src/session-id.mjs';
 import { systemClock } from '../../../src/system-clock.mjs';
 import { msOfTime } from '../../../src/time-forms.mjs';
@@ -316,7 +316,7 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       const posted = await post('to the critic');
       await board.stop();
       await assert.rejects(portAs(critic).posts(critic, orchestrator), refusedAs('not-granted'));
-      await assert.rejects(portAs(orchestrator).markRead(asId(posted.id), orchestrator), refusedAs('not-granted'));
+      await assert.rejects(portAs(orchestrator).markRead(asId(posted.id), orchestrator), (error) => refusedAs('not-granted')(error) && isOfOneMessage(error));
     });
 
     test("a read the forwarder has not decided by its command's deadline is answered queued for the time limit, and the forwarder records it once it may", async ({ signal }) => {
@@ -335,10 +335,10 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       const absent = absentId();
       const port = portAs(critic);
       await assert.rejects(port.show(critic, absent), refusedAs('unknown-message'));
-      await assert.rejects(port.markRead(absent, critic), refusedAs('unknown-message'));
+      await assert.rejects(port.markRead(absent, critic), (error) => refusedAs('unknown-message')(error) && isOfOneMessage(error));
       await board.stop();
       await assert.rejects(port.show(critic, absent), refusedAs('unknown-message'));
-      await assert.rejects(port.markRead(absent, critic), refusedAs('unknown-message'));
+      await assert.rejects(port.markRead(absent, critic), (error) => refusedAs('unknown-message')(error) && isOfOneMessage(error));
       assert.deepEqual(await port.facts(critic, absent), {});
     });
 

@@ -2,7 +2,7 @@ import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { BoardRefusal, ofOneMessage } from '../src/refusal.mjs';
 import { framed } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { readForReceiver, readFromPrompt } from '../src/receiver/read-door.mjs';
@@ -15,13 +15,13 @@ const messageSaying = (text) => {
   return { id, from: builder, thread: id, text, verifiedBy: 'credential' };
 };
 
-/** A board that refuses the reads in `refusals`, by code, and holds for later the reads in `queued`. */
+/** A board that refuses each read in `refusals` with the refusal it holds for the id, and holds for later the reads in `queued`. */
 function boardRefusing(refusals = {}, queued = []) {
   const reads = [];
   const port = {
     markRead: async (id, reader) => {
-      const code = refusals[id.toString()];
-      if (code !== undefined) throw new BoardRefusal(code, `refused ${id}`);
+      const refusal = refusals[id.toString()];
+      if (refusal !== undefined) throw refusal;
       reads.push([id.toString(), reader.toString()]);
       return { recorded: !queued.includes(id.toString()) };
     },
@@ -50,16 +50,19 @@ test('a prompt holding no frame marks nothing read', async () => {
 
 test('a frame the board refuses to mark read, such as one sent to another member, is reported refused and the others are still read', async () => {
   const [theirs, mine] = [messageSaying('for someone else'), messageSaying('for me')];
-  const board = boardRefusing({ [theirs.id.toString()]: 'not-granted' });
+  const board = boardRefusing({ [theirs.id.toString()]: ofOneMessage(new BoardRefusal('not-granted', 'sent to someone else')) });
   const outcome = await readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.pi, input: `${framed(theirs, { reader: critic })}\n${framed(mine, { reader: critic })}` });
   assert.deepEqual(outcome, { read: [mine.id.toString()], queued: [], refused: [{ id: theirs.id.toString(), refused: 'not-granted' }] });
 });
 
-test('a refusal that concerns the door rather than a message, such as no credential, refuses the whole read', async () => {
-  const [first, second] = [messageSaying('one'), messageSaying('two')];
-  const board = boardRefusing({ [first.id.toString()]: 'no-credential', [second.id.toString()]: 'no-credential' });
-  await assert.rejects(readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.pi, input: `${framed(first, { reader: critic })}\n${framed(second, { reader: critic })}` }), (error) => error instanceof BoardRefusal && error.code === 'no-credential');
-});
+for (const code of ['no-credential', 'not-granted']) {
+  test(`a refusal of the door rather than of a message refuses the whole read, as where the credential is refused ${code}`, async () => {
+    const [first, second] = [messageSaying('one'), messageSaying('two')];
+    const refusal = new BoardRefusal(code, 'the credential is refused');
+    const board = boardRefusing({ [first.id.toString()]: refusal, [second.id.toString()]: refusal });
+    await assert.rejects(readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.pi, input: `${framed(first, { reader: critic })}\n${framed(second, { reader: critic })}` }), (error) => error === refusal);
+  });
+}
 
 test('an error that is not a refusal is not taken for one', async () => {
   const port = { markRead: async () => { throw new Error('disk on fire'); } };

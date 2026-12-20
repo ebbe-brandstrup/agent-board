@@ -1,11 +1,11 @@
 import { decode } from '@nats-io/jwt';
-import { createInbox, credsAuthenticator, headers, nanos, nuid, TimeoutError, wsconnect } from '@nats-io/nats-core';
-import { jetstream, jetstreamManager } from '@nats-io/jetstream';
+import { createInbox, credsAuthenticator, headers, nanos, NoRespondersError, nuid, TimeoutError, wsconnect } from '@nats-io/nats-core';
+import { JetStreamApiError, jetstream, jetstreamManager } from '@nats-io/jetstream';
 import { Kvm } from '@nats-io/kv';
 import { connect } from '@nats-io/transport-node';
-import { wroteNothing } from '../forwarder/submission.mjs';
 import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
+import { clockWhileOpen, closingOf, connecting, whileOpenOn } from './failures.mjs';
 import { askKeeper } from './keeper.mjs';
 import { BUCKETS, bucketOptions, MARKER_TTL, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -58,10 +58,28 @@ export async function connectBoard(config, keeper, timing) {
  *   and how long a request waits for its answer before it is asked again
  * @param {(options: object) => Promise<object>} [transport] what makes the connection, the library's own unless a case gives one
  * @returns {Promise<object>} the client, as `openClient` makes it
- * @throws {BoardRefusal} `no-board` where the server cannot be reached; `not-granted` where it refuses the credential
+ * @throws {BoardRefusal} `no-board` where the server cannot be reached; `not-granted` where it refuses the credential;
+ *   `bad-credential` for text that is not a credentials file's
  */
 export async function connectWith(config, credential, timing, transport = transportFor(config.server)) {
-  return openClient(config, { authenticator: credsAuthenticator(new TextEncoder().encode(credential)), inboxPrefix: '_INBOX' }, timing, transport);
+  return openClient(config, { authenticator: authenticatorOf(credential), inboxPrefix: '_INBOX' }, timing, transport);
+}
+
+/**
+ * What answers a server's nonce with a credential, as a connect takes it.
+ *
+ * @param {string} credential a credentials file's text
+ * @returns {(nonce?: string) => object} which throws `bad-credential` where the text is not a credentials file's
+ */
+export function authenticatorOf(credential) {
+  const answer = credsAuthenticator(new TextEncoder().encode(credential));
+  return (nonce) => {
+    try {
+      return answer(nonce);
+    } catch (error) {
+      throw new BoardRefusal('bad-credential', `not a credential a server can be reached with: ${error.message}`);
+    }
+  };
 }
 
 /**
@@ -74,12 +92,14 @@ export async function connectWith(config, credential, timing, transport = transp
  * - `open()` resolves to the open connection, making it where there is none; it rejects as `connect`
  *   does where it cannot be made, and the next `open()` tries again; after `close()`, it rejects
  *   `no-board`.
- * - `whileOpen(work, lost)` runs `work` on the connection and resolves to `lost` where the
- *   connection closes, or cannot be made, first; any other failure of `work` is thrown.
+ * - `whileOpen(work)` runs `work` on the connection, and rejects as `open()` does where the connection
+ *   cannot be made, and as the connection's own `whileOpen` does where the work fails or the
+ *   connection closes first.
  * - `close()` closes the connection, waiting for one still being made.
  *
  * @param {() => Promise<{ isClosed: () => boolean, close: () => Promise<void>, whileOpen: (work: Promise<unknown>) => Promise<unknown> }>} connect
- * @param {string} where the board, as a refusal after `close()` names it
+ *   refuses `no-board` where the server cannot be reached
+ * @param {string} where the board, as a refusal names it
  */
 export function reconnecting(connect, where) {
   let made;
@@ -99,14 +119,9 @@ export function reconnecting(connect, where) {
   };
   return {
     open,
-    whileOpen: async (work, lost) => {
-      try {
-        const client = await open();
-        return await client.whileOpen(work(client));
-      } catch (error) {
-        if (asRefusal(error)?.code !== 'no-board') throw error;
-        return lost;
-      }
+    whileOpen: async (work) => {
+      const client = await open();
+      return client.whileOpen(work(client));
     },
     close: async () => {
       closed = true;
@@ -118,48 +133,54 @@ export function reconnecting(connect, where) {
 
 /**
  * A connection and the few ways the board uses it: a get by subject, a listing by filter, a write
- * once, an atomic batch, a pull of one message, a key-value bucket. Every failure leaves here as a
- * board refusal: `not-granted` for one the server's permissions refuse, `no-board` for a server
- * that cannot be reached. `whileOpen(work)` settles as `no-board` once the connection closes,
- * whatever `work` was waiting on, so no wait outlives its connection.
+ * once, an atomic batch, a pull of one message, a key-value bucket. `whileOpen(work)` is the one way
+ * to run them: it gives what fails as a board refusal, and ends with the connection (`whileOpenOn`).
  */
 async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, timing, transport) {
-  const nc = await reaching(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(timing.leases.connection), reconnect: false, ...tlsFor(server, ca) }));
+  const nc = await connecting(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(timing.leases.connection), reconnect: false, ...tlsFor(server, ca) }));
   return clientOver(nc, { server, inboxPrefix, views }, timing);
 }
 
 /**
- * The client over a connection already made. Every request the libraries make goes through the
+ * The client over a connection `connecting` made. Every request the libraries make goes through the
  * one door `reasking` makes of the connection, and so does the lookup of a bucket's last messages
- * (`lastMessages`), which the libraries make another way.
+ * (`lastMessages`), which the libraries make another way. A wait with a time limit of its own asks
+ * once instead (`stateConsumer`, `pullOne`), so each of its requests ends in a stated time. What
+ * waits between two requests waits on the client's `clock`, whose sleeps end with the connection.
  *
  * @param {object} nc
  * @param {{ server: string, inboxPrefix: string, views?: () => string[] }} where
  * @param {{ clock: import('../system-clock.mjs').Clock, requestWait: number }} timing the clock the
  *   client waits on, and how long a request waits for its answer before it is asked again
  */
-export async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid.next()}`] }, { clock, requestWait }) {
-  const closed = nc.closed().then((error) => {
-    throw new BoardRefusal('no-board', `the connection to the NATS board at ${server} closed${error ? `: ${error.message}` : ''}`);
-  });
-  closed.catch(() => {});
+export async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid.next()}`] }, { clock: given, requestWait }) {
+  const closing = closingOf(nc, server);
+  const whileOpen = whileOpenOn(nc, closing, server);
+  const clock = clockWhileOpen(closing, given);
   const asking = reasking(nc);
   const js = jetstream(asking, { timeout: requestWait });
+  const writing = jetstream(nc, { timeout: requestWait });
   const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: requestWait });
+  const askingOnce = await jetstreamManager(nc, { checkAPI: false, timeout: requestWait });
   const kvm = new Kvm(js);
   const buckets = {};
   const bucket = async (name) => (buckets[name] ??= await kvm.open(name, { allow_direct: bucketOptions()[name].allow_direct }));
   return {
-    nc,
     jsm,
-    whileOpen: (work) => Promise.race([work, closed]),
+    clock,
+    whileOpen,
     get: (stream, subject) => jsm.direct.getMessage(stream, { last_by_subj: subject }),
     first: (stream, filter, seq = 1) => jsm.direct.getMessage(stream, { next_by_subj: filter, seq }),
     list: (stream, filter, options) => listing({ nc, jsm, inboxPrefix, views, clock }, stream, filter, options),
     follow: (stream, filter, onEntry, deadline) => following({ nc, jsm, inboxPrefix, views, clock }, stream, filter, onEntry, deadline),
-    writeOnce: async (subject, payload, options = {}) => {
+    /**
+     * Writes to a subject that takes one message; resolves to undefined where it holds one already.
+     * `unanswered()` is called for each ask the server leaves unanswered in time, which may have
+     * landed whatever a later ask is answered.
+     */
+    writeOnce: async (subject, payload, options = {}, unanswered = undefined) => {
       try {
-        return await js.publish(subject, payload, options);
+        return await askedAgain(nc, () => writing.publish(subject, payload, options), unanswered);
       } catch (error) {
         if (isWrittenOnce(error)) return undefined;
         throw error;
@@ -167,8 +188,11 @@ export async function clientOver(nc, { server, inboxPrefix, views = () => [`view
     },
     lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(jsm, stream, filter)),
     batch: (messages) => atomicBatch(nc, messages, (subject) => jsm.direct.getMessage(STREAM, { last_by_subj: subject }), requestWait),
-    pullOne: (stream, consumer, wait) => pullOne(asking, stream, consumer, wait, requestWait),
+    stateConsumer: (stream, config) => stateConsumer(askingOnce, stream, config),
+    pullOne: (stream, consumer, wait) => pullOne(nc, stream, consumer, wait, requestWait),
     bucket,
+    /** Publishes an acknowledgement and flushes it to the server, run through `whileOpen` here, since its caller holds no client. */
+    acknowledge: (reply) => whileOpen(publishedAndFlushed(nc, reply, '+ACK')),
     removeKey: async (name, key) => (await bucket(name)).purge(key, { ttl: MARKER_TTL }),
     isClosed: () => nc.isClosed(),
     close: () => nc.close(),
@@ -201,15 +225,17 @@ export function isUnansweredInTime(error) {
  * @template T
  * @param {{ isClosed: () => boolean }} nc
  * @param {() => Promise<T>} work
+ * @param {() => void} [unanswered] called before each time it asks again
  * @returns {Promise<T>}
  * @throws what `work` throws that is not an unanswered request, and any failure once the connection is closed
  */
-export async function askedAgain(nc, work) {
+export async function askedAgain(nc, work, unanswered = () => {}) {
   for (;;) {
     try {
       return await work();
     } catch (error) {
       if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
+      unanswered();
     }
   }
 }
@@ -271,7 +297,7 @@ function transportFor(server) {
  * @param {{ subject: string, payload: string }[]} messages
  * @param {(subject: string) => Promise<{ string: () => string } | null>} readLast the message last stored at a subject
  * @param {number} requestWait how long the commit waits for its answer before the board is read
- * @throws {Error} with `code` JetStream's error code where the stream refuses the batch
+ * @throws {JetStreamApiError} where the stream refuses the batch
  */
 export async function atomicBatch(nc, messages, readLast, requestWait) {
   const last = messages.at(-1);
@@ -303,23 +329,52 @@ async function batched(nc, messages, requestWait) {
   messages.slice(0, -1).forEach(({ subject, payload }, index) => nc.publish(subject, payload, { headers: headed(index) }));
   const last = messages.at(-1);
   const answer = (await nc.request(last.subject, last.payload, { headers: headed(messages.length - 1), timeout: requestWait })).json();
-  if (answer.error !== undefined) throw Object.assign(new Error(answer.error.description), { code: answer.error.err_code });
+  if (answer.error !== undefined) throw new JetStreamApiError(answer.error);
+}
+
+async function publishedAndFlushed(nc, subject, payload) {
+  nc.publish(subject, payload);
+  await nc.flush();
 }
 
 /**
- * Asks a pull consumer for its next message, waiting at most `wait` milliseconds.
+ * Asks once for a consumer to be made, or to be given `config` where it is there already. Its caller
+ * states it again where the server left it unanswered, since only the caller knows how long it may wait.
+ *
+ * @returns {Promise<boolean>} whether the server answered within the time a request waits; where it
+ *   did not, the consumer may or may not be as stated
+ */
+async function stateConsumer(askingOnce, stream, config) {
+  try {
+    await askingOnce.consumers.addOrUpdate(stream, config);
+    return true;
+  } catch (error) {
+    if (isUnansweredInTime(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Asks a pull consumer for its next message once, waiting at most `wait` milliseconds. Its caller
+ * asks again, since only the caller knows how long it may wait.
  *
  * The request is not multiplexed: a pulled message arrives on its own subject rather than the
  * request's reply subject, which a multiplexed request matches its answers by, so it would wait for
  * a message it had already been sent.
  *
  * @returns {Promise<object | undefined>} the message, its `reply` the subject that acknowledges it;
- *   `undefined` where the wait ends with none
+ *   `undefined` where the pull ends with none: the server says so, with whatever status; it leaves
+ *   the pull unanswered `requestWait` past its wait; or no consumer is there to answer it
  */
 async function pullOne(nc, stream, consumer, wait, requestWait) {
   const expires = Math.max(Math.ceil(wait), 1);
-  const answer = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + requestWait, noMux: true });
-  return answer.headers?.code > 0 ? undefined : answer;
+  try {
+    const answer = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + requestWait, noMux: true });
+    return answer.headers?.code > 0 ? undefined : answer;
+  } catch (error) {
+    if (isUnansweredInTime(error) || error?.cause instanceof NoRespondersError) return undefined;
+    throw error;
+  }
 }
 
 /** @returns {boolean} whether a key-value bucket's message, as a listing gives it, holds a value rather than marking its key deleted or purged */
@@ -488,49 +543,6 @@ function stored(message) {
     string: () => message.string(),
     json: () => message.json(),
   });
-}
-
-/**
- * Runs `work` against the server, making its failures board refusals.
- *
- * @template T
- * @param {string} server
- * @param {() => Promise<T>} work
- * @returns {Promise<T>}
- */
-export async function reaching(server, work) {
-  try {
-    return await work();
-  } catch (error) {
-    throw asRefusal(error, server);
-  }
-}
-
-/**
- * The refusal a failure of a request to the board is, classified here once for every caller.
- *
- * The server's refusal of one request for the credential's permissions is `not-granted`, and is
- * marked `wroteNothing`: the server refuses such a request before acting on it, so it did nothing,
- * and asking again under the same credential is refused the same way. The server's refusal of the
- * credential itself is `not-granted` and is not so marked: it can close a connection while a write
- * is under way, which may have landed; a refusal while connecting is marked where the connection
- * is opened, since nothing was written then. Every
- * request the board makes as a member is one `permissionsFor` admits, so a member's credential the
- * server refuses one of was issued under other grants or by a board that asked less of it, and is
- * issued again, which the refusal says in the board's own words rather than the server's.
- *
- * @returns {Error}
- */
-export function asRefusal(error, server = 'the NATS board') {
-  if (error instanceof BoardRefusal) return error;
-  const text = `${error?.message ?? error} ${error?.cause?.message ?? ''}`;
-  if (/does not support 'tls'/i.test(text)) return new BoardRefusal('no-board', `the NATS board at ${server} cannot be reached encrypted: ${error.message}`);
-  if (/permissions? violation/i.test(text)) return wroteNothing(new BoardRefusal('not-granted', "the board's server refused a request its credential does not permit, so nothing was done; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
-  if (/authorization violation|authentication/i.test(text)) return new BoardRefusal('not-granted', `the board's server refused the credential: ${error.message}`);
-  if (/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|timeout|timed out|closed|CONNECTION_REFUSED|no responders/i.test(text)) {
-    return new BoardRefusal('no-board', `the NATS board at ${server} cannot be reached: ${error.message}`);
-  }
-  return error;
 }
 
 export { BUCKETS };

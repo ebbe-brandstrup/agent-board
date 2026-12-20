@@ -11,7 +11,10 @@ const REACH_RETRY_MS = 500;
 export const NO_FORWARDER = 'no-forwarder';
 /** Why a request waits queued: the command's deadline came before the forwarder decided it. */
 export const TIME_LIMIT = 'time-limit';
-/** Why a read waits queued where the wait for its outcome failed once its request was written. */
+/**
+ * Why a request waits queued where its outcome could not be checked once it was written: the board was
+ * lost, or it answered and refused every check. The last failure's reason goes beside it, as `why`.
+ */
 export const UNREACHABLE = 'unreachable';
 
 /**
@@ -85,9 +88,10 @@ export function nextStep({ held, refused, hasForwarder, deadlineCome = false }) 
  * @param {{ from: import('../member-id.mjs').MemberId, timing: import('../timing.mjs').Timing, reachWithin: number }} context
  *   the sender; the opened board's timing (`paceOf`), which paces the wait and holds the command's
  *   deadline; and how long it tries to reach the board again after a failure
- * @returns {Promise<{ held: import('../records.mjs').Post } | { queued: string }>} the post the board holds for it,
+ * @returns {Promise<{ held: import('../records.mjs').Post } | { queued: string, why?: string }>} the post the board holds for it,
  *   or why it waits queued: `unreachable` where its request is written and the board could not be
- *   reached again to see it decided; `time-limit` where the deadline came before its decision
+ *   reached again to see it decided, or answered and refused every check, with the last failure's
+ *   reason as `why`; `time-limit` where the deadline came before its decision
  * @throws {BoardRefusal} `id-reused`; `no-board`, with no id, where the board cannot be reached
  *   before the request is written; `unconfirmed`, with the post's `id`, where the request may or may
  *   not be written and the board stayed out of reach; the door's refusal where it wrote nothing; the
@@ -101,14 +105,16 @@ export async function submitPost(door, asked, request, { from, timing, reachWith
 }
 
 /**
- * What a post prints: its id and thread once the board holds it, otherwise its id and why it waits queued.
+ * What a post prints: its id and thread once the board holds it, otherwise its id and why it waits
+ * queued, with the board's own reason where `submitPost` gave one.
  *
  * @param {unknown} id the post's id, as the adapter gives it
- * @param {{ held: import('../records.mjs').Post } | { queued: string }} settled what `submitPost` answered
- * @returns {{ id: unknown, thread: unknown } | { id: unknown, queued: string }}
+ * @param {{ held: import('../records.mjs').Post } | { queued: string, why?: string }} settled what `submitPost` answered
+ * @returns {{ id: unknown, thread: unknown } | { id: unknown, queued: string, why?: string }}
  */
 export function answerOfPost(id, settled) {
-  return settled.held === undefined ? { id, queued: settled.queued } : { id, thread: settled.held.thread };
+  const { held, ...waiting } = settled;
+  return held === undefined ? { id, ...waiting } : { id, thread: held.thread };
 }
 
 /**
@@ -122,20 +128,20 @@ export function answerOfPost(id, settled) {
  * @param {object} request
  * @param {{ timing: import('../timing.mjs').Timing, reachWithin: number }} context the opened board's timing (`paceOf`), which
  *   paces the wait and holds the command's deadline, and how long it tries to reach the board again after a failure
- * @returns {Promise<{ recorded: true } | { recorded: false, queued: string }>} whether the board holds the read, or
- *   why it waits queued: `time-limit` where the deadline came before its decision, the request left on the board for the forwarder
- * @throws {BoardRefusal} the refusal the forwarder recorded; the board's failure where the read
+ * @returns {Promise<{ recorded: true } | { recorded: false, queued: string, why?: string }>} whether the board holds the read, or
+ *   why it waits queued: `unreachable`, with `why`, as `submitPost` answers it; `time-limit` where the deadline came before its decision, the request left on the board for the forwarder
+ * @throws {BoardRefusal} the refusal the forwarder recorded, as the door reads it back; the board's failure where the read
  *   may or may not be written and the board stayed out of reach
  */
 export async function submitRead(door, asked, request, { timing, reachWithin }) {
   const settled = await submitted(door, asked, request, paceOf(timing, reachWithin), () => undefined);
   if (settled.unconfirmed !== undefined) throw settled.unconfirmed;
   if (settled.held !== undefined) return { recorded: true };
-  return { recorded: false, queued: settled.queued };
+  return { recorded: false, ...settled };
 }
 
 /**
- * @returns {Promise<{ held: unknown } | { queued: string } | { unconfirmed: BoardRefusal }>}
+ * @returns {Promise<{ held: unknown } | { queued: string, why?: string } | { unconfirmed: BoardRefusal }>}
  * @throws {BoardRefusal} the one `clash` finds in what the board already holds, or the forwarder's refusal
  */
 /**
@@ -177,10 +183,10 @@ async function submitted(door, asked, request, pace, clash) {
  * other failure. A fault that is not the board's is thrown as it is. Reaching the board again also
  * ends at the command's deadline, where that comes first, as every wait of the submission does.
  *
- * @returns {Promise<{ held?: unknown, refused?: BoardRefusal, queued?: string, unconfirmed?: BoardRefusal }>}
+ * @returns {Promise<{ held?: unknown, refused?: BoardRefusal, queued?: string, why?: string, unconfirmed?: BoardRefusal }>}
  *   `unconfirmed` is the failure of a write the board stayed out of reach of, so that it is not known
  *   to have landed; a request known to be written, whose decision could not be seen, is `queued`
- *   as `unreachable`, or as `time-limit` where the deadline came first
+ *   as `unreachable`, with why the board was not reached, or as `time-limit` where the deadline came first
  */
 async function writtenAndDecided(door, name, request, clash, pace) {
   let written;
@@ -209,7 +215,7 @@ async function writtenAndDecided(door, name, request, clash, pace) {
       failed ??= { at: pace.clock.now() };
       const now = pace.clock.now();
       if (now >= pace.deadline) return written === undefined ? { unconfirmed: failure } : { queued: TIME_LIMIT };
-      if (now - failed.at >= pace.reachWithin) return written === undefined ? { unconfirmed: failure } : { queued: UNREACHABLE };
+      if (now - failed.at >= pace.reachWithin) return written === undefined ? { unconfirmed: failure } : { queued: UNREACHABLE, why: failure.message };
       await pace.clock.sleep(Math.min(REACH_RETRY_MS, pace.deadline - now));
     }
   }

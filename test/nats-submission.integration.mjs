@@ -1,14 +1,10 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { MemberId } from '../src/member-id.mjs';
-import { openNatsBoard } from '../src/nats/adapter.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
-import { cuttingProxy } from './support/places/nats/cutting-proxy.mjs';
+import { cuttingProxy, portThrough } from './support/places/nats/cutting-proxy.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
-import { timingOf } from '../src/timing.mjs';
-import { systemClock } from '../src/system-clock.mjs';
 
 const natsServer = natsServerPerFile();
 
@@ -17,11 +13,8 @@ const STORED_WITHIN_MS = 300;
 
 /** A post made through a proxy in front of the board's server, as a member of the board. */
 async function postingThrough(t, board, proxy, { leases, text }) {
-  const { BOARD_CONFIG, BOARD_KEEPER } = board.envOf(MEMBERS.builder);
-  const config = { ...JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), server: proxy.url };
-  const builder = openNatsBoard(config, { BOARD_KEEPER }, timingOf(leases, systemClock));
-  t.after(() => builder.close().catch(() => {}));
-  return builder.port.post({ from: MemberId.parse(MEMBERS.builder), to: MemberId.parse(MEMBERS.critic), text }).then(
+  const port = await portThrough(t, proxy, board.envOf(MEMBERS.builder), leases);
+  return port.post({ from: MemberId.parse(MEMBERS.builder), to: MemberId.parse(MEMBERS.critic), text }).then(
     (posted) => ({ posted }),
     (refused) => ({ refused }),
   );
@@ -44,4 +37,19 @@ test('a post whose connection closes after its request reached the board, before
   assert.equal((await board.run(['listen', '--as', MEMBERS.critic])).value.id, id);
   const { posts } = (await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value;
   assert.deepEqual(posts.map((one) => one.id), [id]);
+});
+
+test('a post whose connection is reset after its request reached the board, and again as it connects anew, reaches the board once more and answers with its id, delivered once', async (t) => {
+  const board = await newNatsBoard({ account: await natsServer.account() });
+  t.after(() => board.close());
+  await board.grant(GRANTS);
+  await board.start();
+  const proxy = await cuttingProxy(board.server.url, { prefix: 'req.', afterMs: STORED_WITHIN_MS, limit: 1, resets: 1 });
+  t.after(() => proxy.close());
+  const { posted, refused } = await postingThrough(t, board, proxy, { text: 'reset before the answer' });
+  assert.deepEqual([proxy.cuts(), proxy.connectsReset()], [1, 1]);
+  assert.equal(typeof posted?.id, 'string', String(refused));
+  assert.equal((await board.run(['listen', '--as', MEMBERS.critic])).value.id, posted.id);
+  const { posts } = (await board.run(['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder])).value;
+  assert.deepEqual(posts.map((one) => one.id), [posted.id]);
 });

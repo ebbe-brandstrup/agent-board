@@ -272,7 +272,7 @@ The owner approves the build after that.
       choice: a user-facing file that the README points to in one line, kept out of the agents' entry file). Failing
       cases first; the whole set green twice. **Commit.**
 
-### T4e: A NATS connection failure is answered as what it is (P-SELF-EXPLAINING)
+### [x] T4e: A NATS connection failure is answered as what it is (P-SELF-EXPLAINING)
 
 Three sightings, each in a different operation, share one cause: a failure of the NATS connection is not mapped, in
 one place, to the board's own answer.
@@ -287,7 +287,7 @@ versus authentication refused) to the board's answer, and every NATS operation g
 **Files:** `src/nats/board-client.mjs` and what it names. Tests: unit cases over the mapping, one per connection error
 the client can raise, including a stand-in no one listed; a door case for a reset mid-operation.
 
-- [ ] **Write the failing cases.** **Run**; see them fail. **Implement**; NATS port suite and door files green.
+- [x] **Write the failing cases.** **Run**; see them fail. **Implement**; NATS port suite and door files green.
       **Commit.**
 
 ### T4f: The suites pass on Linux as on macOS
@@ -307,6 +307,66 @@ Two cases also skip on Linux, because their fixture path `/private/etc/shells` e
 **Files:** the test support and the cases named. Tests: each fix seen red on Linux first.
 
 - [ ] **Fix each**, with the Linux run as its failing check. The whole set passes on Linux and on macOS. **Commit.**
+
+### T4g: A receiver's end is recorded whatever the clock does (P-STATE, A21, A22)
+
+A Linux run showed a receiver that had ended, its member still read as present. The machine's clock stepped back about
+2 s every 30 s, and each failure fell within a second of a step. Two things in the state core let the clock decide:
+- A waiter's end stamped earlier than the record's last change is left out, so the member reads `listening` until its
+  lease lapses. Nothing repairs it sooner, since an ended receiver writes no later event.
+- A waiter recorded as ended reads as attached while its `until` is later than the reader's clock.
+
+`TECH_DEBT.md` records the first, to be revisited when a step leaves a state wrong for longer than its next event.
+
+What must hold: a waiter's own events are ordered by that waiter, one process, and not by a clock; an end that is
+recorded is an end, whatever time the reader's clock shows; and an event of a retired or ended waiter still changes
+nothing. The same question is put to a harness's end, which names its process. Turn events come from separate hook
+processes, so their order stays by the clock, and the debt entry is narrowed to them.
+
+The same fault is in `board revoke`. It stamps the revocation with the clock, and the server refuses only credentials
+issued at or before that time. Where the clock stepped back after the credential was issued, `revoke` answers `revoked`
+and the credential goes on working: a Linux run had a revoked member's `board-read` served. Each issue makes a user key
+of its own, so a key once revoked can be refused for good, whatever any clock shows.
+
+**Files:** `src/member-events.mjs`, `src/member-state.mjs`, `src/nats/revocation.mjs`, `src/nats/installation.mjs`, their tests, the port suite, `TECH_DEBT.md`. Tests: pure
+cases with a clock that steps back before an end, before a renewal and before a read, each red first; the receiver's
+signal case repeated on the Linux machine whose clock steps, with no failure.
+
+- [ ] **State the rules, then fix**, for both boards through the shared core. **Commit.**
+
+### T4h: A damaged record harms only those it concerns (P-DECIDE)
+
+T4e made this hold for the NATS board's forwarder: a decision is given what could be read and why the rest could not,
+and asks in its own order. The local board does not meet it yet. Observed, with its record edited through SQLite:
+- `facts` and `show` of a damaged message answer a member that may not read it `bad-record`, with part of its text.
+- A damaged sender ends the forwarder, and another member's post is not answered.
+- A member repeating its own damaged post with `--id` waits, and nothing says why.
+
+The NATS board has one way left. A member with a client of its own can write an empty request whose headers the client
+library refuses to read. The library reads the headers of an empty reply inside its own callback, where no caller can
+catch what it throws, so the read is never answered: the forwarder asks for ever, no member's post is delivered, and
+SIGTERM does not end it. The same message at a member's own `presence` key leaves `board present` of that member
+unanswered. Seen on a real server, also before T4e. Candidate, its read alone tried: read what members write through the
+stream's leader rather than by direct get, which needs `$JS.API.STREAM.MSG.GET.REQUESTS` for the forwarder, and the
+like for `presence`. Whatever the mechanism, a read that is never answered ends within a stated bound and harms only
+the request it was for, and a stop is obeyed while a read waits.
+
+A delivered fact with no post under its id leaves a post made under that id unanswered, on a NATS board damaged by hand.
+
+On both boards, a member's `listen`, `posts` or recorder may also fail whole on one damaged post it may read; this was
+read in the code and not run.
+
+What must hold, on both boards: what a member is told of a message it may not read is the same whether the message is
+intact, damaged or absent; no record or request ends a serving forwarder or holds up another member; a member's own
+request that meets a damaged record is answered with that reason; and one damaged message does not keep a member from
+its others, while the member is told which one it was.
+
+**Files:** `src/local/`, `src/nats/forwarding.mjs`, `src/nats/permissions.mjs`, the readers on both boards, the port suite. Tests: a port case per rule on both boards, with
+the damage made by each board's own place, each red first.
+
+- [ ] **First, split the files this task works in that are over 400 lines,** by responsibility and with no change of
+      behaviour: `src/nats/board-client.mjs`, `src/local/record-store.mjs`, `src/local/adapter.mjs`. **Commit.**
+- [ ] **Reproduce what was only read, then fix.** **Commit.**
 
 ### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
 
@@ -340,6 +400,10 @@ Two cases also skip on Linux, because their fixture path `/private/etc/shells` e
   the board's wording lives; `board state` (T3) answers with `means` from it (A32).
 - Produces: the view's facts table with nullable `state` and `since`.
 
+- [ ] **First, the local board names its form as one value,** as the NATS board does. It recognises an earlier build's
+      record by a list of columns that record lacks, which grows with each change of form, and this task changes the
+      form again. Candidate: SQLite's `user_version`. A record of any other form is refused as an earlier build's, and
+      the list is gone. **Commit.**
 - [ ] **Write the failing cases:** `board facts for an undeliverable message says it waits for the member's next
       session, that a plain re-post is a second message and the same --id is the same message, and that a later read
       means it was read`; `board state says what each state means`; `an undeliverable fact round-trips with its state and since`; `a read fact carrying
@@ -377,6 +441,12 @@ through the port on both boards).
       member keeps forwarding until the undeliverable fact is written, then ends`.
 - [ ] **Run**; see it fail. **Implement** the pass's idle count treating such a message as work; run green.
       **Commit.**
+- [ ] **A post whose forwarder cannot serve the board says why.** A post on a local board whose record an earlier build
+      made waits with nothing said, stopped by hand at 240 s: each forwarder started for it refuses the record and
+      ends, and the reason reaches only `forwarder.log`. What must hold: a command waiting for a forwarder that starts
+      and refuses ends with that refusal's reason, its request left on the board or not written, and says which. A
+      forwarder lost for any other reason is still waited on or replaced. Failing door case first, over a record in an
+      earlier form. **Commit.**
 
 ### T9: One built door per harness (P-DOORS, A27, A28)
 

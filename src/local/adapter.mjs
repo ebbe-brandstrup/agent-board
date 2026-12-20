@@ -186,8 +186,8 @@ async function post(folder, { from, to, text, replyTo, id }, { timing, starter }
 }
 
 /**
- * Asks for the reader's read of a message (`submitRead`), once the views show the read is one the
- * forwarder takes: of a message the board holds, by its recipient.
+ * Asks for the reader's read of a message (`submitRead`), once the grants define the reader and the
+ * views show the read is one the forwarder takes: of a message the board holds, by its recipient.
  *
  * @returns {Promise<{ recorded: boolean }>}
  * @throws {BoardRefusal} `unknown-message` and `not-granted` as the forwarder refuses them
@@ -197,9 +197,9 @@ async function markRead(folder, id, reader, { timing, starter }) {
   await tidyOutbox(folder, own, timing);
   const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
   const grants = await readGrants(folder.grants);
+  refuseUnlessDefined(grants, reader);
   const post = await unlessTheViewsCannotBeRead(() => readPost(folder, id, reader), NOT_READ);
   if (post !== NOT_READ) refuseMarkUnlessRecipient(grants, reader, post, id);
-  refuseUnlessDefined(grants, reader);
   const held = () => unlessTheViewsCannotBeRead(async () => settledView(await readViews(folder, (views) => views.message(asked.message)), reader, asked), undefined);
   return submitRead(requestsOf(folder, own, held, { timing, starter }), asked, readRequest(), { timing, reachWithin: NO_RETRY_MS });
 }

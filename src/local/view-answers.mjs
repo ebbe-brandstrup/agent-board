@@ -1,5 +1,5 @@
 import { facts as factTimes } from '../records.mjs';
-import { BoardRefusal } from '../refusal.mjs';
+import { recordedRefusal } from '../refusal.mjs';
 
 /**
  * What a member reads from the local board's published views (`views.mjs`), as values. A message's
@@ -51,12 +51,12 @@ export function lookUpOf({ member, head, messages, refusals }) {
 }
 
 /**
- * @param {{ commit: number, code: string, why: string } | undefined} refusal a refusal's view, undefined for none
+ * @param {{ commit: number, code: string, why: string, ofOneMessage: boolean } | undefined} view a refusal's view, undefined for none
  * @param {{ commit: number }} mark the publication mark
- * @returns {BoardRefusal | undefined} the refusal, where the mark covers it
+ * @returns {BoardRefusal | undefined} the refusal, marked as of one message where its view says so, where the mark covers it
  */
-export function refusalIn(refusal, mark) {
-  return refusal === undefined || refusal.commit > mark.commit ? undefined : new BoardRefusal(refusal.code, refusal.why);
+export function refusalIn(view, mark) {
+  return view === undefined || view.commit > mark.commit ? undefined : recordedRefusal(view);
 }
 
 /**

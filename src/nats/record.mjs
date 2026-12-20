@@ -1,7 +1,9 @@
 import { idsDecisionReads, requestOrUndefined } from '../forwarder/decisions.mjs';
 import { parseRecord, serialiseRecord } from '../records.mjs';
-import { BoardRefusal } from '../refusal.mjs';
+import { BoardRefusal, isOfOneMessage, ofOneMessage, recordedRefusal } from '../refusal.mjs';
+import { parsedJson, shaped } from '../shape.mjs';
 import { isWrittenOnce } from './board-client.mjs';
+import { isOfTheBoard } from './failures.mjs';
 import { STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
@@ -15,48 +17,144 @@ import { SUBJECTS } from './subjects.mjs';
  * now, as the shared decision reads a record (`RecordLookUp`). Asked about any other message, it
  * throws, since a decision that reads one would be deciding on what was not read.
  *
+ * It never refuses for a record that cannot be read: it says so to `unread`, and the look-up gives the
+ * reason only where the decision asks for what the record held, so the decision's own order says who
+ * is told. An id whose address cannot be read, or has no post of that id, is held and nobody's
+ * (`addressed`). The reason a member is given names the message and quotes nothing stored.
+ *
  * @param {object} client a forwarder's client
  * @param {{ owner: import('../member-id.mjs').MemberId, name: string, text?: string }} entry
- * @returns {Promise<import('../forwarder/decisions.mjs').RecordLookUp>}
+ * @param {(at: string, error: unknown) => void} unread told each record that cannot be read, by its
+ *   subject, with what reading it threw (`readOr`)
+ * @returns {Promise<import('../forwarder/decisions.mjs').RecordLookUp>} whose `refusal` is the stored
+ *   message, unread, since a decision asks only whether there is one
+ * @throws what the server or the connection raised, and nothing for what the board holds
  */
-export async function recordFor(client, entry) {
+export async function recordFor(client, entry, unread) {
   const messages = new Map();
-  for (const id of idsDecisionReads(entry)) messages.set(id.toString(), await messageAt(client, id));
-  const refusal = requestOrUndefined(entry.name) === undefined ? undefined : await refusalOf(client, entry.owner, entry.name);
+  for (const id of idsDecisionReads(entry)) messages.set(id.toString(), await messageAt(client, id, unread));
+  const refusal = requestOrUndefined(entry.name) === undefined ? undefined : await storedAt(client, SUBJECTS.refused(entry.owner, entry.name), () => true, unread);
   const read = (id) => {
     if (!messages.has(id.toString())) throw new Error(`a decision read the message ${id}, which was not read ahead of it`);
     return messages.get(id.toString());
   };
   return {
-    post: (id) => read(id)?.post,
+    post: (id) => read(id)?.post(),
     addressed: (id) => {
-      const post = read(id)?.post;
-      return post === undefined ? undefined : { from: post.from, to: post.to, acknowledged: false };
+      const message = read(id);
+      return message === undefined ? undefined : { from: message.address?.from, to: message.address?.to, acknowledged: false };
     },
-    facts: (id) => read(id)?.facts ?? {},
+    facts: (id) => read(id)?.facts() ?? {},
     refusal: (owner, name) => (owner.equals(entry.owner) && name === entry.name ? refusal : undefined),
   };
 }
 
-/** @returns {Promise<{ post: import('../records.mjs').Post, facts: object } | undefined>} a message by its id */
-async function messageAt(client, id) {
-  const indexed = await client.get(STREAM, SUBJECTS.id(id));
-  if (indexed === null) return undefined;
-  const address = SUBJECTS.parseAddress(indexed.string());
-  const post = parseRecord((await client.get(STREAM, SUBJECTS.post(address))).string());
-  const facts = {};
-  for (const kind of ['delivered', 'read', 'answered']) {
-    const fact = await client.get(STREAM, SUBJECTS.fact(kind, address));
-    if (fact !== null) facts[kind] = parseRecord(fact.string()).at;
+/**
+ * A message by its id: its address, and its post and the times of its facts, each given where asked
+ * for, or thrown why it cannot be.
+ *
+ * @returns {Promise<{ address?: object, post: () => import('../records.mjs').Post, facts: () => object } | undefined>}
+ *   no address where the id's cannot be read, or names no post of that id; undefined for an id the board does not hold
+ */
+async function messageAt(client, id, unread) {
+  const indexed = await storedAt(client, SUBJECTS.id(id), (text) => addressOfMessage(id, text), unread);
+  if (indexed === undefined) return undefined;
+  const given = ({ value, error }) => {
+    if (error === undefined) return value;
+    throw error instanceof BoardRefusal ? unreadableMessage(id) : error;
+  };
+  if (indexed.error !== undefined) return { post: () => given(indexed), facts: () => given(indexed) };
+  const address = indexed.value;
+  const post = await storedAt(client, SUBJECTS.post(address), parseRecord, unread);
+  if (post === undefined) {
+    const error = new BoardRefusal('bad-record', `the board holds no post at the address ${SUBJECTS.id(id)} names`);
+    unread(SUBJECTS.id(id), error);
+    return { post: () => given({ error }), facts: () => given({ error }) };
   }
-  return { post, address, facts };
+  const facts = [];
+  for (const kind of ['delivered', 'read', 'answered']) {
+    const fact = await storedAt(client, SUBJECTS.fact(kind, address), (text) => parseRecord(text).at, unread);
+    if (fact !== undefined) facts.push([kind, fact]);
+  }
+  return { address, post: () => given(post), facts: () => Object.fromEntries(facts.map(([kind, fact]) => [kind, given(fact)])) };
 }
 
-async function refusalOf(client, owner, name) {
+function addressOfMessage(id, text) {
+  const address = SUBJECTS.parseAddress(text);
+  if (!address.id.equals(id)) throw new BoardRefusal('bad-record', `the address is another message's, ${address.id}`);
+  return address;
+}
+
+function unreadableMessage(id) {
+  return ofOneMessage(new BoardRefusal('bad-record', `the board cannot read its record of the message ${id}; the output of its forwarder says why`));
+}
+
+/**
+ * The record stored at a subject, read by `parse`.
+ *
+ * @template T
+ * @param {object} client
+ * @param {string} subject
+ * @param {(text: string) => T} parse
+ * @param {(at: string, error: unknown) => void} unread
+ * @returns {Promise<{ value: T } | { error: unknown } | undefined>} as `readOr` reads it; undefined where none is stored
+ * @throws what the server or the connection raised
+ */
+async function storedAt(client, subject, parse, unread) {
+  let stored;
+  try {
+    stored = await client.get(STREAM, subject);
+  } catch (error) {
+    if (isOfTheBoard(error)) throw error;
+    return readOr(subject, () => { throw error; }, unread);
+  }
+  return stored === null ? undefined : readOr(subject, () => parse(stored.string()), unread);
+}
+
+/**
+ * Reads something the board holds, giving whatever reading it throws as a value, and saying it: what
+ * is held may be anything, so a reading may fail in a way nobody foresaw.
+ *
+ * @template T
+ * @param {string} at where the board holds it
+ * @param {() => T} read refuses, as a `BoardRefusal`, what is not in its form; anything else it throws is a fault of its own
+ * @param {(at: string, error: unknown) => void} unread
+ * @returns {{ value: T } | { error: unknown }}
+ */
+export function readOr(at, read, unread) {
+  try {
+    return { value: read() };
+  } catch (error) {
+    unread(at, error);
+    return { error };
+  }
+}
+
+/**
+ * The refusal recorded for a member's request, marked as of one message where it was recorded so. A
+ * refusal whose record cannot be read is one all the same, so its member is told that its request was
+ * refused and why the reason is not known.
+ *
+ * @param {object} client the member's own client
+ * @param {import('../member-id.mjs').MemberId} owner
+ * @param {string} name the request's name
+ * @returns {Promise<BoardRefusal | undefined>} undefined where none is recorded; `bad-record` for one that cannot be read
+ */
+export async function refusalOf(client, owner, name) {
   const stored = await client.get(STREAM, SUBJECTS.refused(owner, name));
-  if (stored === null) return undefined;
-  const { code, why } = stored.json();
-  return new BoardRefusal(code, why);
+  return stored === null ? undefined : readRefusal(stored.string(), { owner, name });
+}
+
+const REFUSAL = { code: 'text', why: 'string', ofOneMessage: 'boolean' };
+
+function readRefusal(text, { owner, name }) {
+  const unreadable = { code: 'bad-record', what: 'the recorded refusal' };
+  try {
+    return recordedRefusal(shaped(parsedJson(text, unreadable), REFUSAL, unreadable));
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return new BoardRefusal('bad-record', `the board refused ${owner}'s request ${name}, and cannot read the reason it recorded (${error.message}); a new request, such as a post under another id, is decided afresh`);
+  }
 }
 
 /**
@@ -86,7 +184,7 @@ const APPEND = {
   recorded: async (client, record, { records }) => {
     const post = records.find((one) => one.kind === 'post');
     if (post === undefined) {
-      for (const fact of records) await client.writeOnce(SUBJECTS.fact(fact.fact, addressOf(record.post(fact.about))), serialiseRecord(fact));
+      for (const fact of records) await client.writeOnce(SUBJECTS.fact(fact.fact, { ...record.addressed(fact.about), id: fact.about }), serialiseRecord(fact));
       return true;
     }
     await client.batch(postRecords(record, post, records));
@@ -94,7 +192,7 @@ const APPEND = {
   },
   refused: async (client, record, { owner, name, refusal }) => {
     if (requestOrUndefined(name) === undefined) return true;
-    await client.writeOnce(SUBJECTS.refused(owner, name), JSON.stringify({ code: refusal.code, why: refusal.message }));
+    await client.writeOnce(SUBJECTS.refused(owner, name), JSON.stringify({ code: refusal.code, why: refusal.message, ofOneMessage: isOfOneMessage(refusal) }));
     return true;
   },
   acknowledged: async () => true,
@@ -103,16 +201,12 @@ const APPEND = {
 };
 
 function postRecords(record, post, records) {
-  const address = addressOf(post);
-  const about = (fact) => (fact.about.equals(post.id) ? address : addressOf(record.post(fact.about)));
+  const address = { to: post.to, id: post.id, from: post.from };
+  const about = (fact) => (fact.about.equals(post.id) ? address : { ...record.addressed(fact.about), id: fact.about });
   const facts = records.filter((one) => one.kind === 'fact').map((fact) => ({ subject: SUBJECTS.fact(fact.fact, about(fact)), payload: serialiseRecord(fact) }));
   return [
     { subject: SUBJECTS.id(post.id), payload: SUBJECTS.post(address).slice('board.post.'.length) },
     ...facts,
     { subject: SUBJECTS.post(address), payload: serialiseRecord(post) },
   ];
-}
-
-function addressOf({ to, id, from }) {
-  return { to, id, from };
 }

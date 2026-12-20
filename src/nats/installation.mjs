@@ -1,10 +1,10 @@
-import { credsAuthenticator } from '@nats-io/nats-core';
 import { connect } from '@nats-io/transport-node';
 import { readGrants } from '../local/grants-folder.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { shaped } from '../shape.mjs';
-import { connectionLimits, connectWith, reaching, reasking } from './board-client.mjs';
+import { authenticatorOf, connectionLimits, connectWith, reasking } from './board-client.mjs';
 import { mintCredential, mintUser } from './credential.mjs';
+import { closingOf, connecting, whileOpenOn } from './failures.mjs';
 import { BUCKETS } from './layout.mjs';
 import { installationPermissions } from './permissions.mjs';
 import { provisionBoard } from './provision.mjs';
@@ -82,7 +82,7 @@ async function asInstallation(config, signingSeed, work, timing) {
   const { credential } = await mintUser({ account: config.issuer, signingSeed, name: 'installation', permissions: installationPermissions() });
   const client = await connectWith(config, credential, timing);
   try {
-    return await reaching(config.server, () => work(client));
+    return await client.whileOpen(work(client));
   } finally {
     await client.close();
   }
@@ -96,17 +96,19 @@ async function asInstallation(config, signingSeed, work, timing) {
  * @param {{ input: string }} request
  * @param {import('../timing.mjs').Timing} timing the connection lease the connect takes
  * @returns {Promise<{ provisioned: string }>} the server
+ * @throws {BoardRefusal} `bad-credential` for text that is not a credentials file's; `no-board` where the server cannot be reached;
+ *   `bad-record` for a board that holds another build's records
  */
 export async function provision(config, { input }, timing) {
-  await asSystem(config, input, provisionBoard, timing);
+  await asSystem(config, input, (nc) => provisionBoard(nc, config.server), timing);
   return { provisioned: config.server };
 }
 
 /** Runs `work` on a connection as the system account's user, its requests asked again where the server leaves one unanswered. */
 export async function asSystem({ server, ca }, credential, work, { leases }, transport = connect) {
-  const nc = await reaching(server, () => transport({ servers: server, authenticator: credsAuthenticator(new TextEncoder().encode(credential)), ...connectionLimits(leases.connection), reconnect: false, ...(ca === undefined ? {} : { tls: { caFile: ca } }) }));
+  const nc = await connecting(server, () => transport({ servers: server, authenticator: authenticatorOf(credential), ...connectionLimits(leases.connection), reconnect: false, ...(ca === undefined ? {} : { tls: { caFile: ca } }) }));
   try {
-    return await reaching(server, () => work(reasking(nc)));
+    return await whileOpenOn(nc, closingOf(nc, server), server)(work(reasking(nc)));
   } finally {
     await nc.close();
   }

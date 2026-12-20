@@ -8,7 +8,7 @@ import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { BoardRefusal, isOfOneMessage, ofOneMessage } from '../src/refusal.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { boundedClock, systemTiming, virtualClock } from './support/values/clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
@@ -51,6 +51,26 @@ test('a decision that records nothing makes no commit: one deferred or settled, 
   await record.decide(() => recorded(fact('read', P1, 3, critic)));
   assert.equal(record.commitNumber(), 2);
   record.close();
+});
+
+test('a refusal reads back, and is published, saying whether it is of the one message, as it was refused', async () => {
+  const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
+  for (const [name, refusal] of [['a.json', ofOneMessage(new BoardRefusal('not-granted', 'sent to someone else'))], ['b.json', new BoardRefusal('not-granted', 'not a member the grants define')]]) {
+    await record.decide(() => ({ outcome: 'refused', owner: builder, name, refusal }));
+  }
+  assert.deepEqual(['a.json', 'b.json'].map((name) => isOfOneMessage(record.refusal(builder, name))), [true, false]);
+  assert.deepEqual([1, 2].map((commit) => record.publication(commit).refusals[0].ofOneMessage), [true, false]);
+  record.close();
+});
+
+test('a record whose refusals do not say whether they are of one message is refused as an earlier build\'s', async () => {
+  const file = await newRecordFile();
+  openRecordForWriting(file, { clock: systemTiming.clock }).close();
+  const { DatabaseSync } = await loadSqlite();
+  const database = new DatabaseSync(file);
+  database.exec('ALTER TABLE refusals DROP COLUMN of_one_message');
+  database.close();
+  assert.throws(() => openRecordForWriting(file, { clock: systemTiming.clock }), (error) => error instanceof BoardRefusal && error.code === 'bad-record' && /earlier build/.test(error.message));
 });
 
 test("a refusal reads back by its request's owner and name, and answers no other request", async () => {

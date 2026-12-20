@@ -88,6 +88,7 @@ export function forwarderPermissions() {
       allow: [
         'board.>',
         `$KV.${BUCKETS.forwarders}.>`,
+        `${API}.STREAM.INFO.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}.>`,
         `${API}.DIRECT.GET.${REQUESTS}`,

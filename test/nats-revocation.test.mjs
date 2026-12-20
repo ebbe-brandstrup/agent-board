@@ -49,6 +49,7 @@ function systemConnection() {
   const options = [];
   const nc = {
     isClosed: () => false,
+    closed: () => new Promise(() => {}),
     close: async () => {},
     request: async (subject, data) => {
       asked.push(subject);

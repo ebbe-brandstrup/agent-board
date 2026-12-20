@@ -8,7 +8,7 @@ import { grantsFrom, grantsFromTables } from '../src/grants.mjs';
 import { decideRequest as decideByTheRule } from '../src/forwarder/decisions.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
 
 const [builder, critic, lead] = ['run/builder', 'run/critic', 'run/lead'].map((id) => MemberId.parse(id));
 const grants = grantsFrom({
@@ -86,6 +86,41 @@ test('a post to a member its grants do not let it address is refused as not-gran
 
 test('a post from a member the tables do not define is refused as not-granted', () => {
   assert.equal(refusedWith(decide(recordOf([]), postEntry(MemberId.parse('run/stranger'), P2, postText(critic, 'x')))), 'not-granted');
+});
+
+test('a read is refused as of the one message where the message was sent to someone else, and not where the grants do not define its reader', () => {
+  for (const [reader, ofTheMessage] of [[builder, true], [MemberId.parse('run/stranger'), false]]) {
+    const decided = decide(withLoggedPost(), readEntry(reader, P1));
+    assert.deepEqual([refusedWith(decided), isOfOneMessage(decided.refusal)], ['not-granted', ofTheMessage], reader.toString());
+  }
+});
+
+/** The board's record `held`, whose post P1 and its facts cannot be read, and which says it is between `between`. */
+const unreadable = (held, between) => {
+  const damaged = new BoardRefusal('bad-record', 'the record cannot be read');
+  const refusing = (lookUp) => (id) => { if (id.equals(P1)) throw damaged; return lookUp(id); };
+  return { ...held, post: refusing(held.post), facts: refusing(held.facts), addressed: (id) => (id.equals(P1) ? { ...between, acknowledged: false } : held.addressed(id)) };
+};
+const told = (decision) => (decision.outcome === 'refused' ? [decision.refusal.code, decision.refusal.message, isOfOneMessage(decision.refusal)] : decision.outcome);
+
+test('a member is told the same of a message it may not read whether the board can read its record, cannot, or cannot say who it is between, and the damage only of one it may read', () => {
+  const asksOf = (member) => [postEntry(member, P2, postText(critic, 'a reply', P1)), postEntry(member, P1, postText(critic, 'again')), readEntry(member, P1)];
+  const elsewhere = { members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/lead'] }, 'run/lead': { address: ['run/critic'], read: ['run/critic'] } } };
+  const given = grantsFrom(elsewhere);
+  const between = { from: critic, to: lead };
+  const post = newPost({ id: P1, ...between, text: 'first', verifiedBy: 'grants-alone', at: earlier, threadOf: () => undefined });
+  const intact = recordOf([post, newFact({ fact: 'delivered', about: P1, by: critic, at: earlier })]);
+  const answers = (record, member) => asksOf(member).map((entry) => told(decide(record, entry, { given })));
+  const toldOfIntact = answers(intact, builder);
+  assert.deepEqual(toldOfIntact.map(([code]) => code), ['unknown-parent', 'id-reused', 'unknown-message']);
+  for (const who of [between, { from: undefined, to: undefined }]) assert.deepEqual(answers(unreadable(intact, who), builder), toldOfIntact);
+  assert.deepEqual(answers(unreadable(intact, between), lead).map(([code]) => code), ['bad-record', 'id-reused', 'bad-record']);
+});
+
+test('a request of a member the grants do not define is refused for the member, where the record of what it asks about cannot be read either', () => {
+  const stranger = MemberId.parse('run/stranger');
+  const decided = decide(unreadable(withLoggedPost(), { from: stranger, to: stranger }), readEntry(stranger, P1));
+  assert.deepEqual(told(decided), ['not-granted', 'run/stranger is not a member the grants define', false]);
 });
 
 for (const [name, entry, code] of [

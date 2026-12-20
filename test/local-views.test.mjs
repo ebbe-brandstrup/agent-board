@@ -88,9 +88,12 @@ test("a member's head as of a commit is its newest head at or before it, and the
 });
 
 test('each refusal the commit recorded is written under its request, with the commit', () => {
-  const refusals = [{ owner: builder, request: 'a.json', code: 'not-granted', why: 'no' }];
+  const refusals = [{ owner: builder, request: 'a.json', code: 'not-granted', why: 'no', ofOneMessage: true }, { owner: builder, request: 'b.json', code: 'not-granted', why: 'no', ofOneMessage: false }];
   const written = publicationOf(commitOfOnePost({ refusals })).refusals;
-  assert.deepEqual(written.map(({ owner, request, text }) => [owner.toString(), request, parseRefusal(text)]), [['run/builder', 'a.json', { commit: 3, code: 'not-granted', why: 'no' }]]);
+  assert.deepEqual(written.map(({ owner, request, text }) => [owner.toString(), request, parseRefusal(text)]), [
+    ['run/builder', 'a.json', { commit: 3, code: 'not-granted', why: 'no', ofOneMessage: true }],
+    ['run/builder', 'b.json', { commit: 3, code: 'not-granted', why: 'no', ofOneMessage: false }],
+  ]);
 });
 
 test('the mark names the commit published, and a board with no mark reads as covering none', () => {
@@ -155,9 +158,11 @@ test('a view whose text the forwarder did not publish is refused bad-record', ()
     [parseHead, head({ unread: 'x' })],
     [parseHead, head({ unacknowledged: [1] })],
     [parseHead, JSON.stringify({ commit: 1, unread: [] })],
-    [parseRefusal, JSON.stringify({ commit: 1, code: 7, why: 'no' })],
-    [parseRefusal, JSON.stringify({ commit: 1, code: 'not-granted', why: null })],
-    [parseRefusal, JSON.stringify({ commit: 1, code: 'not-granted' })],
+    [parseRefusal, JSON.stringify({ commit: 1, code: 7, why: 'no', ofOneMessage: true })],
+    [parseRefusal, JSON.stringify({ commit: 1, code: 'not-granted', why: null, ofOneMessage: true })],
+    [parseRefusal, JSON.stringify({ commit: 1, code: 'not-granted', ofOneMessage: true })],
+    [parseRefusal, JSON.stringify({ commit: 1, code: 'not-granted', why: 'no' })],
+    [parseRefusal, JSON.stringify({ commit: 1, code: 'not-granted', why: 'no', ofOneMessage: 1 })],
     [parsePage, JSON.stringify({ commit: -1, entries: [] })],
     [parsePage, page('x')],
     [parsePage, page([null])],

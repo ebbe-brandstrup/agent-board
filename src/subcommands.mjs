@@ -10,7 +10,7 @@ import { BoardRefusal } from './refusal.mjs';
 export const SUBCOMMANDS = Object.freeze({
   post: subcommand(
     '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>',
-    'Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, where no forwarder could be had, or `unreachable` where the board could not be reached again once the request was written); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`.',
+    'Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board\'s own reason as `why`, where the request was written and the board then could not be reached, or answered and refused every check of it); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`.',
     async ({ from, to, id, replyTo, text }, io) => {
       const message = { from, to, id, replyTo, text: text === '-' ? await io.readStdin() : text };
       return postMessage(await io.port(), message);
@@ -18,15 +18,15 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   listen: subcommand(
     '--as <id> [--timeout <ms>]',
-    'Waits for the next message to <id> and prints it, or { "none": true } at the timeout.',
+    'Waits for the next message to <id> and prints it, or { "none": true } at the timeout. It looks at least once, so a message already waiting is printed whatever --timeout is, 0 included. On a NATS board the wait may run past --timeout, until the server has answered the look under way: by up to a quarter of a second with a server that answers at once, and by 10.25 seconds at most with a slow one or one that does not answer. Both --timeout and that limit are counted once the server is reached; reaching it has a limit of its own, the board\'s connection lease, 60 seconds unless the configuration sets it, after which the command exits refused `no-board`.',
     async ({ as, timeout }, io) => listenOnce(await io.port({ timeout }), as, { timeout }),
   ),
   read: subcommand(
     '<msg> --as <id>',
-    'Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`, where no forwarder could be had, or `unreachable` where the board was lost while waiting for its outcome) where the board has the request and records it once a forwarder takes it.',
+    'Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board\'s own reason as `why`, where the board was lost, or answered and refused every check, while waiting for its outcome) where the board has the request and records it once a forwarder takes it.',
     async ({ msg, as }, io) => {
-      const { recorded, queued } = await (await io.port()).markRead(msg, as);
-      return recorded ? { read: msg } : { read: msg, queued };
+      const { recorded, ...waiting } = await (await io.port()).markRead(msg, as);
+      return recorded ? { read: msg } : { read: msg, ...waiting };
     },
   ),
   heartbeat: subcommand(
@@ -64,7 +64,7 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   forward: subcommand(
     '[--watch <ms>] [--idle <ms>] [--grants <name>]',
-    'Runs the board’s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, once its passes have taken no request for that many milliseconds, printing its start line, its grants lines and its stop line, and no line for each pass. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input.',
+    'Runs the board’s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, once its passes have taken no request for that many milliseconds, printing its start line, its grants lines and its stop line, and no line for each pass. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input, and with --watch it keeps running while it cannot reach the server, printing { "refused": "no-board", "why" } when that starts and whenever the reason changes, and { "forwarding" } again once it reaches the server: while it cannot, posts wait, so put right what the reason names. It ends, refused `not-granted`, where the server refuses its credential, and does not start, refused `bad-record`, on a board whose records do not name the form this build reads: run `board provision`, which finishes a board not yet provisioned whole and says how to start a new one where another build made it. On a NATS board it also prints, once each, { "unreadable": { "record", "why" } } for what the board holds and it cannot read, and { "failed": { "at", "why" } } for what a fault of its own stopped it doing: either refuses at most the request that met it, and it goes on.',
     async ({ watch, idle, grants }, io) => (await io.board()).forward({ watch, idle, grants, readInput: io.readStdin, emit: io.emit, signal: io.stopSignal?.() }),
   ),
   keep: subcommand(
@@ -88,7 +88,7 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   provision: subcommand(
     '',
-    'Makes the stream and buckets the board writes, where they are not made already, as the user whose credential is read from standard input (NATS board only).',
+    'Makes the streams and buckets the board writes, where they are not made already, as the user whose credential is read from standard input; run again, it finishes a board it was stopped in making, which no forwarder serves until then, and changes nothing on a whole one; refused `bad-record`, with nothing changed, for a board that holds another build’s records, which this build does not read, its reason giving the steps that start a new one (NATS board only).',
     async (_, io) => (await installationOf(io)).provision({ input: await io.readStdin() }),
   ),
 });

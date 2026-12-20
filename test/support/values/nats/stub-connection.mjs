@@ -136,3 +136,24 @@ export function connectionToUnreadBucket({ entries, stored = new Map(), handedAt
     },
   };
 }
+
+/**
+ * A connection whose parts fail or answer as the case gives them: `request` answers each request,
+ * `replies` gives the replies to a request for many, `flush` flushes, and `closed` resolves once the
+ * connection has closed, with the error that closed it.
+ *
+ * @param {{ request?: Function, replies?: () => AsyncIterable<object>, flush?: Function, closed?: Promise<Error | undefined> }} parts
+ */
+export function connectionFailing({ request = async () => notFound(), replies = async function* none() { yield noResults(); }, flush = async () => {}, closed = new Promise(() => {}) }) {
+  return {
+    options: { inboxPrefix: '_INBOX' },
+    features: { get: () => ({ min: '0', ok: true }) },
+    isClosed: () => false,
+    closed: () => closed,
+    close: async () => {},
+    publish: () => {},
+    flush,
+    request,
+    requestMany: async () => Object.assign(replies(), { stop: () => {} }),
+  };
+}

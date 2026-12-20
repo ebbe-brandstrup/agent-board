@@ -2,9 +2,10 @@ import { headers } from '@nats-io/nats-core';
 import { parseRequest, serialiseRequest } from '../forwarder/requests.mjs';
 import { wroteNothing } from '../forwarder/submission.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { asRefusal } from './board-client.mjs';
+import { isAnswered } from './failures.mjs';
 import { hasForwarder } from './forwarding.mjs';
-import { REQUEST_NAME_HEADER, REQUESTS, SLOTS, STREAM } from './layout.mjs';
+import { REQUEST_NAME_HEADER, REQUESTS, SLOTS } from './layout.mjs';
+import { refusalOf } from './record.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 /**
@@ -13,8 +14,10 @@ import { SUBJECTS } from './subjects.mjs';
  * removes it once the board holds its outcome; `held` gets what settles it. Each step is made on the
  * connection as it is then, made again where it closed, settles `no-board` once that connection
  * closes, and reports every failure of the server's as a board refusal, as the submission reads
- * them. A write whose connection cannot be opened has written nothing, so it is marked `wroteNothing`,
- * as `asRefusal` marks a request the server refused for the credential's permissions.
+ * them. Only the write knows what it asked before it failed, so it alone marks a refusal
+ * `wroteNothing`: where its connection could not be opened, and where the server answered it with a
+ * refusal, or it found every slot taken, with no earlier ask of it left unanswered, which may have
+ * landed. A connection that failed under it, its credential refused included, leaves it unknown.
  *
  * @param {{ open: () => Promise<object> }} connection
  * @param {import('../system-clock.mjs').Clock} clock
@@ -23,36 +26,28 @@ import { SUBJECTS } from './subjects.mjs';
  */
 export function requestsOf(connection, clock, { held, posted }) {
   const step = (work) => async (...args) => {
-    try {
-      const client = await connection.open();
-      return await client.whileOpen(work(client, ...args));
-    } catch (error) {
-      throw asRefusal(error);
-    }
+    const client = await connection.open();
+    return client.whileOpen(work(client, ...args));
   };
   return {
     held: step(async (client) => (await held(client)) ?? undefined),
     ...(posted === undefined ? {} : { posted: step(async (client) => (await posted(client)) ?? undefined) }),
-    refusal: step(async (client, name) => {
-      const refused = await client.get(STREAM, SUBJECTS.refused(client.member, name));
-      if (refused === null) return undefined;
-      const { code, why } = refused.json();
-      return new BoardRefusal(code, why);
-    }),
+    refusal: step((client, name) => refusalOf(client, client.member, name)),
     hasForwarder: step((client) => hasForwarder(client, clock.now())),
     write: async (name, request) => {
       let client;
       try {
         client = await connection.open();
       } catch (error) {
-        throw wroteNothing(asRefusal(error));
+        throw wroteNothing(error);
       }
+      let mayBeWritten = false;
       try {
         const existing = await client.whileOpen(queuedUnder(client, name));
-        if (existing === undefined) await client.whileOpen(send(client, name, serialiseRequest(request)));
+        if (existing === undefined) await client.whileOpen(send(client, name, serialiseRequest(request), () => { mayBeWritten = true; }));
         return { remove: async () => {}, existing };
       } catch (error) {
-        throw asRefusal(error);
+        throw (isAnswered(error) || isOutboxFull(error)) && !mayBeWritten ? wroteNothing(error) : error;
       }
     },
   };
@@ -78,17 +73,22 @@ async function queuedUnder(client, name) {
 }
 
 /**
- * Sends a request to the first of the member's slots that holds none.
+ * Sends a request to the first of the member's slots that holds none, calling `unanswered()` for each
+ * ask the server leaves unanswered in time, whose slot may hold the request from then on.
  *
- * @throws {BoardRefusal} `outbox-full`, marked `wroteNothing`, where every slot holds a request
+ * @throws {BoardRefusal} `outbox-full` where every slot holds a request
  */
-async function send(client, name, text) {
+async function send(client, name, text, unanswered) {
   const start = Math.floor(Math.random() * SLOTS);
   for (let offset = 0; offset < SLOTS; offset += 1) {
-    const sent = await client.writeOnce(SUBJECTS.request(client.member, (start + offset) % SLOTS), text, { headers: headed(name) });
+    const sent = await client.writeOnce(SUBJECTS.request(client.member, (start + offset) % SLOTS), text, { headers: headed(name) }, unanswered);
     if (sent !== undefined) return;
   }
-  throw wroteNothing(new BoardRefusal('outbox-full', `${client.member} has ${SLOTS} requests waiting for the forwarder, the most it may; wait for the forwarder to take them`));
+  throw new BoardRefusal('outbox-full', `${client.member} has ${SLOTS} requests waiting for the forwarder, the most it may; wait for the forwarder to take them`);
+}
+
+function isOutboxFull(error) {
+  return error instanceof BoardRefusal && error.code === 'outbox-full';
 }
 
 function headed(name) {

@@ -1,13 +1,6 @@
-import { BoardRefusal } from '../refusal.mjs';
+import { isOfOneMessage } from '../refusal.mjs';
 import { framedIds } from './frame.mjs';
 import { promptOf } from './harness-rows.mjs';
-
-/**
- * The refusals `markRead` gives about one message: it is not one the reader may mark, or not one
- * the board holds. Any other refusal, such as a missing credential or an unreachable board, is the
- * door's and would refuse every message alike.
- */
-const REFUSALS_OF_A_MESSAGE = new Set(['unknown-message', 'not-granted']);
 
 /**
  * Writes read for the messages a session shows it has: each message framed in the text of the
@@ -21,11 +14,12 @@ const REFUSALS_OF_A_MESSAGE = new Set(['unknown-message', 'not-granted']);
  * @param {string} input.input what the prompt-side event gave on standard input
  * @param {(path: string) => Promise<string>} [input.readFile] reads the file a row's event names, which only a row that reads a transcript needs
  * @returns {Promise<{ read: string[], queued: string[], refused: { id: string, refused: string }[] }>}
- *   the ids the board recorded read, the ids whose read it holds to record later, and each id the
+ *   the ids the board recorded read, the ids whose read it holds to record later, whatever the reason it waits, and each id the
  *   board refused to mark with the refusal's code, such as `not-granted` for a message to another
  *   member; one id's refusal does not stop the others
  * @throws {BoardRefusal} `bad-invocation` for input the row's event does not give; a refusal that
- *   concerns the door rather than one message, such as `no-credential` or `no-board`, as it is; any
+ *   concerns the door rather than one message (`isOfOneMessage`), which would refuse every message
+ *   alike, such as `no-board`, or `not-granted` for a credential the server refuses, as it is; any
  *   error that is not a refusal
  */
 export async function readFromPrompt({ port, member, harness, input, readFile }) {
@@ -35,7 +29,7 @@ export async function readFromPrompt({ port, member, harness, input, readFile })
       const { recorded } = await port.markRead(id, member);
       outcome[recorded ? 'read' : 'queued'].push(id.toString());
     } catch (error) {
-      if (!(error instanceof BoardRefusal && REFUSALS_OF_A_MESSAGE.has(error.code))) throw error;
+      if (!isOfOneMessage(error)) throw error;
       outcome.refused.push({ id: id.toString(), refused: error.code });
     }
   }

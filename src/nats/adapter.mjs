@@ -8,7 +8,7 @@ import { requireMemberId } from '../member-id.mjs';
 import { handedMessage, parseRecord } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
-import { asRefusal, connectBoard, reconnecting } from './board-client.mjs';
+import { connectBoard, reconnecting } from './board-client.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { STREAM } from './layout.mjs';
@@ -24,6 +24,14 @@ import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
 
 /** How long one pull of the listener's consumer waits for a message before it is made again. */
 const PULL_MS = 30_000;
+/**
+ * The least a pull asks the server to wait, however little time its caller has left. The server may
+ * let a pull that waits a moment end before it hands over a message it holds, so this is the time it
+ * has for that, counted from when the pull reaches it and not shortened by a slow link.
+ */
+const LEAST_PULL_MS = 250;
+/** The least time from one look to the next, so a server that answers each at once is not asked without pause. */
+const LOOK_PACE_MS = 500;
 
 /**
  * The NATS board's port. It reaches the server as the member whose keeper `BOARD_KEEPER` names, so
@@ -45,8 +53,9 @@ const PULL_MS = 30_000;
  * `nats/member-records.mjs` says, and read and written through the operations `member-records.mjs`
  * gives every board, with its harness process checked through `harnessLives`.
  *
- * Every operation settles `no-board` once the connection closes, whatever it waits on. A post and a
- * read settle so step by step, through their door, so a request that may have been written is
+ * Every operation settles once the connection closes, whatever it waits on: `not-granted` where the
+ * server closed it for the credential, as when the member is revoked, and `no-board` otherwise. A
+ * post and a read settle so step by step, through their door, so a request that may have been written is
  * answered queued rather than as though nothing were sent (`submission.mjs`). An operation begun
  * after the connection was lost, or could not be made, makes it again, so a process that goes on
  * past a `no-board`, such as a watching recorder, reaches a server that is back. Once `close` is
@@ -61,19 +70,11 @@ const PULL_MS = 30_000;
  * @returns {{ port: import('../adapter.mjs').BoardPort, close: () => Promise<void> }}
  */
 export function openNatsBoard(config, env, timing, { harnessLives = harnessLivesHere } = {}) {
-  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then((made) => withReceiversParts(made, timing.clock)), config.server);
-  const run = (operation, settled) => async (...args) => {
-    try {
-      const opened = await connection.open();
-      return await settled(opened, operation(opened, ...args));
-    } catch (error) {
-      throw asRefusal(error, config.server);
-    }
-  };
-  /** An operation that settles `no-board` as a whole once the connection closes. */
-  const as = (operation) => run(operation, (opened, work) => opened.whileOpen(work));
+  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server);
+  /** An operation that settles as a whole once the connection closes. */
+  const as = (operation) => (...args) => connection.whileOpen((opened) => operation(opened, ...args));
   /** A submission, whose door settles each step itself, on the connection as it is then, so it knows whether its request may be written. */
-  const submitting = (operation) => run(operation, (_, work) => work);
+  const submitting = (operation) => async (...args) => operation(await connection.open(), ...args);
   const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives });
   const port = asPort({
     post: submitting((client, message) => post(client, connection, message, timing)),
@@ -88,7 +89,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     present: members.present,
     posts: as(posts),
     show: as(show),
-    nextUnread: as((client, member, options) => nextUnread(client, member, options, timing.clock)),
+    nextUnread: as(nextUnread),
     startRun: as(startRun),
     commitWake: as(commitWake),
     releaseHandOver: as(releaseHandOver),
@@ -102,10 +103,10 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
 }
 
 /** A connection's client, with the member's unread messages and wake record kept over it. */
-function withReceiversParts(made, clock) {
+function withReceiversParts(made) {
   const unreadRef = {};
   const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
-  unreadRef.unread = unreadOf(made, made.member, wakes, clock);
+  unreadRef.unread = unreadOf(made, made.member, wakes);
   return { ...made, unread: unreadRef.unread, wakes };
 }
 
@@ -203,43 +204,62 @@ async function posts(client, reader, from) {
 }
 
 /**
+ * The member's next message from its listener, looked for until `timeout` has passed and once at
+ * least. Each look states the listener before it pulls, so one removed from the server while the
+ * wait goes on is made again, and hands over the board's messages to the member from the first.
+ *
+ * Each request of a look waits for its answer only so long (`requestWait`) and is waited for until
+ * then, so a message the server hands over is not left untaken, and nothing is asked once this has
+ * answered. So the wait runs past `timeout` by the rest of the look under way as it passes: the
+ * server's answers to a statement and a pull of `LEAST_PULL_MS` at least, 10.25 s at most. A message
+ * that waits as the wait begins is heard, whatever `timeout` is, where the server answers in that time.
+ *
  * @param {object} client a member's client
  * @param {import('../member-id.mjs').MemberId} member
  * @param {{ timeout?: number }} [wait]
- * @param {import('../timing.mjs').Timing} timing the clock the wait is read on, and the redelivery lease
+ * @param {{ leases: { redelivery: number } }} timing
+ * @returns {Promise<{ message: object, ack: () => Promise<void> } | undefined>} undefined where the
+ *   wait ends with no message
  */
-export async function take(client, member, { timeout } = {}, { clock, leases }) {
+export async function take(client, member, { timeout } = {}, { leases }) {
   requireCaller(client, member);
-  const listener = SUBJECTS.listener(member);
-  await listenerAfter(client, listener, member, leases.redelivery);
+  const { clock } = client;
   const deadline = timeout === undefined ? Infinity : clock.now() + timeout;
   for (;;) {
-    const pulled = await client.pullOne(STREAM, listener, Math.min(PULL_MS, deadline - clock.now()));
+    const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline);
+    const pulled = await lookedOnce(client, member, deadline, leases.redelivery);
     if (pulled !== undefined) return taken(client, pulled);
+    if (clock.now() < paced) await clock.sleep(paced - clock.now());
     if (clock.now() >= deadline) return undefined;
   }
 }
 
+/** One look for the member's next message; undefined where it finds none, or the server left its listener unstated. */
+async function lookedOnce(client, member, deadline, redelivery) {
+  const config = listenerOf(member, redelivery);
+  if (!(await client.stateConsumer(STREAM, config))) return undefined;
+  const left = deadline - client.clock.now();
+  return client.pullOne(STREAM, config.durable_name, Math.max(LEAST_PULL_MS, Math.min(PULL_MS, left)));
+}
+
 /**
- * Makes the member's durable listener, which hands a taken message again once `redelivery`
- * milliseconds have passed without its acknowledgement, or, where it exists already under another
- * length, as one made under another setting, gives it this one.
- *
- * Both are one request, which states the listener's whole configuration and asks the server to make
- * it or update it, on the subject that makes the member's listener and nothing else. The library's
+ * The member's durable listener, which hands a taken message again once `redelivery` milliseconds
+ * have passed without its acknowledgement. It is the whole configuration, stated in one request that
+ * makes the listener or, where it exists under another length, as one made under another setting,
+ * gives it this one, on the subject that makes the member's listener and nothing else. The library's
  * `update` would first ask for the consumer's information, a request the member's permissions do not
  * admit for its listener and need not: the board states every field of the listener, so it has
  * nothing to read back.
  */
-async function listenerAfter(client, listener, member, redelivery) {
-  await client.jsm.consumers.addOrUpdate(STREAM, {
-    durable_name: listener,
+function listenerOf(member, redelivery) {
+  return {
+    durable_name: SUBJECTS.listener(member),
     filter_subject: SUBJECTS.postsTo(member),
     ack_policy: 'explicit',
     ack_wait: redelivery * 1_000_000,
     max_ack_pending: 1,
     deliver_policy: 'all',
-  });
+  };
 }
 
 /**
@@ -250,17 +270,14 @@ async function listenerAfter(client, listener, member, redelivery) {
 function taken(client, pulled) {
   return {
     message: handedMessage(parseRecord(pulled.string())),
-    ack: async () => {
-      client.nc.publish(pulled.reply, '+ACK');
-      await client.nc.flush();
-    },
+    ack: () => client.acknowledge(pulled.reply),
   };
 }
 
-async function nextUnread(client, member, { session, timeout, except = [] } = {}, clock) {
+async function nextUnread(client, member, { session, timeout, except = [] } = {}) {
   requireCaller(client, member);
   requireSessionId(session);
-  return client.unread.next(session, timeout === undefined ? Infinity : clock.now() + timeout, except.map(String));
+  return client.unread.next(session, timeout === undefined ? Infinity : client.clock.now() + timeout, except.map(String));
 }
 
 async function unreadCount(client, member, session) {

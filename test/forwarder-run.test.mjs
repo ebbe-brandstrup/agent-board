@@ -13,6 +13,8 @@ const RENEWAL_MS = LEASE_MS / RENEWALS_PER_LEASE;
 const timingOn = (clock) => timingOf({ forwarder: LEASE_MS }, clock);
 /** A run's options on a clock of its own, with `watch` of 20 ms unless given. */
 const optionsOf = ({ emit = () => {}, ...more } = {}) => ({ watch: 20, emit, timing: timingOn(virtualClock()), ...more });
+const outOfReach = (why) => new BoardRefusal('no-board', why);
+const isNoBoard = (error) => error instanceof BoardRefusal && error.code === 'no-board';
 const idle = { pass: { recorded: 0, acknowledged: 0, refused: 0 } };
 
 /** A store that records what the run asks of it, its passes answered from `passes` in turn and then idle. */
@@ -223,31 +225,35 @@ test('a pass that completes renews the record at once where a renewal is due, be
   assert.equal(record.renewals, 1);
 });
 
-test('passes that always stop short, as on a server that does not answer, let the record lapse, however many are made', async () => {
+test('passes the store outlives the failure of, as on a server that does not answer, let the record lapse, however many are made', async () => {
   const clock = virtualClock();
   const timing = timingOn(clock);
   const { door, record, live } = leasedDoor(timing);
   const stopping = new AbortController();
   let passes = 0;
+  door.outlives = isNoBoard;
   door.pass = async () => {
     passes += 1;
     if (passes === 50) stopping.abort();
-    return { ...idle, stoppedShort: true };
+    throw outOfReach('the server does not answer');
   };
   await runForwarding(door, { watch: LEASE_MS / 2, emit: () => {}, signal: stopping.signal, timing });
   assert.deepEqual([record.renewals, live()], [0, false]);
 });
 
-test('a pass that stops short but made progress meanwhile keeps the record live through those steps', async () => {
+test('a pass that ends out of reach of the board but made progress meanwhile keeps the record live through those steps', async () => {
   const clock = virtualClock();
   const timing = timingOn(clock);
   const { door, record } = leasedDoor(timing);
   door.pass = async (progressed) => {
     clock.advance(RENEWAL_MS);
     await progressed();
-    return { ...idle, stoppedShort: true };
+    stopping.abort();
+    throw outOfReach('the server went');
   };
-  await runForwarding(door, { emit: () => {}, timing });
+  door.outlives = isNoBoard;
+  const stopping = new AbortController();
+  await runForwarding(door, { watch: 20, emit: () => {}, signal: stopping.signal, timing });
   assert.equal(record.renewals, 1);
 });
 
@@ -281,6 +287,65 @@ test('a renewal that fails ends the run after the pass in progress, with its err
   });
   assert.deepEqual(await runForwarding(outlived.door, optionsOf({ signal: stopping.signal })), { stopped: 'the-board' });
   assert.ok(outlived.asked.filter((step) => step === 'renew').length >= 2);
+});
+
+test('a watching run says why it cannot reach its board when that starts and when it changes, and that it forwards once it reaches it again', async () => {
+  const busy = { pass: { recorded: 1, acknowledged: 0, refused: 0 } };
+  const answers = [idle, outOfReach('reset'), outOfReach('refused'), outOfReach('refused'), outOfReach('no authority file'), busy, idle, outOfReach('refused'), idle];
+  const { door } = doorOf({ outlives: isNoBoard });
+  const stopping = new AbortController();
+  door.pass = async () => {
+    const answer = answers.shift();
+    if (answers.length === 0) stopping.abort();
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  const lines = [];
+  await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
+  const unreached = (why) => ({ refused: 'no-board', why });
+  const forwarding = { forwarding: 'the-board' };
+  assert.deepEqual(lines, [forwarding, unreached('reset'), unreached('refused'), unreached('no authority file'), forwarding, busy, unreached('refused'), forwarding]);
+});
+
+test('a watching run whose passes go through while its renewals fail says why its record is not renewed, once', async () => {
+  const { door, asked } = doorOf({ outlives: isNoBoard, renew: async () => { throw outOfReach('the bucket is gone'); } });
+  const stopping = new AbortController();
+  const renew = door.renew;
+  door.renew = async () => {
+    if (asked.filter((step) => step === 'renew').length === 5) stopping.abort();
+    return renew();
+  };
+  const lines = [];
+  await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
+  assert.deepEqual(lines, [{ forwarding: 'the-board' }, { refused: 'no-board', why: 'the bucket is gone' }]);
+});
+
+test('a run of one pass whose renewal alone fails says no line of it: what the pass did is its answer', async () => {
+  const { door } = doorOf({ outlives: isNoBoard, renew: async () => { throw outOfReach('the bucket is gone'); } });
+  const clock = virtualClock();
+  const { pass } = door;
+  door.pass = async (...args) => {
+    clock.advance(LEASE_MS);
+    return pass(...args);
+  };
+  const lines = [];
+  const answer = await runForwarding(door, optionsOf({ watch: undefined, timing: timingOn(clock), emit: (line) => lines.push(line) }));
+  assert.deepEqual([lines, typeof answer.pass], [[{ forwarding: 'the-board' }], 'object']);
+});
+
+test('a run of one pass that cannot reach its board is refused, rather than answered as a pass that found nothing', async () => {
+  const unreached = outOfReach('the server went');
+  const { door, asked } = doorOf({ outlives: isNoBoard });
+  door.pass = async () => { throw unreached; };
+  await assert.rejects(runForwarding(door, optionsOf({ watch: undefined })), unreached);
+  assert.deepEqual(asked.slice(-2), ['release', 'close']);
+});
+
+test('a pass whose failure the store does not outlive ends the run with it', async () => {
+  const refused = new BoardRefusal('not-granted', 'the server refused the credential');
+  const { door } = doorOf({ outlives: isNoBoard });
+  door.pass = async () => { throw refused; };
+  await assert.rejects(runForwarding(door, optionsOf()), refused);
 });
 
 test('a run refused its record lets the store go and takes no pass', async () => {

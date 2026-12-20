@@ -7,7 +7,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from '../src/local/view-answers.mjs';
 import { NO_HEAD } from '../src/local/views.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const ID = BoardId.parse('01KCB6Y0P0000000000000000A');
@@ -40,8 +40,12 @@ test("a message to the member is acknowledged once its head no longer lists it u
   assert.equal(lookUpOf({ member: builder, head: NO_HEAD, messages, refusals: new Map() }).addressed(ID).acknowledged, false);
 });
 
+test('a refusal read from its view says whether it is of the one message, as the view does', () => {
+  for (const ofOneMessage of [true, false]) assert.equal(isOfOneMessage(refusalIn({ commit: 3, code: 'not-granted', why: 'because', ofOneMessage }, { commit: 3 })), ofOneMessage);
+});
+
 test("a refusal counts once the mark covers the commit that recorded it, and is the member's own request's alone", () => {
-  const view = { commit: 3, code: 'not-granted', why: 'because' };
+  const view = { commit: 3, code: 'not-granted', why: 'because', ofOneMessage: true };
   const counted = (mark) => refusalIn(view, { commit: mark });
   assert.deepEqual([counted(2), counted(3)?.code, counted(3)?.message, refusalIn(undefined, { commit: 9 })], [undefined, 'not-granted', 'because', undefined]);
   const lookUp = lookUpOf({ member: builder, head: NO_HEAD, messages: new Map(), refusals: new Map([['the-request', new BoardRefusal('not-granted', 'because')]]) });

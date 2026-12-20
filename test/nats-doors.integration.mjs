@@ -1,13 +1,34 @@
-import { test } from './support/values/watchdog.mjs';
+import { test, WATCHDOG_MS } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { stat } from 'node:fs/promises';
+import { once } from 'node:events';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import path from 'node:path';
-import { MEMBERS } from './support/values/members.mjs';
+import { jetstream, jetstreamManager } from '@nats-io/jetstream';
+import { createAccount } from '@nats-io/nkeys';
+import { connect, credsAuthenticator } from '@nats-io/transport-node';
+import { requestFileName } from '../src/forwarder/requests.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { mintUser } from '../src/nats/credential.mjs';
+import { BoardId } from '../src/ids.mjs';
+import { provision } from '../src/nats/installation.mjs';
+import { streams } from '../src/nats/layout.mjs';
+import { SUBJECTS } from '../src/nats/subjects.mjs';
+import { newPost, serialiseRecord } from '../src/records.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
+import { systemClock } from '../src/system-clock.mjs';
+import { systemTiming } from './support/values/clock.mjs';
+import { frameShown } from './support/values/frames.mjs';
+import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { natsInstallations } from './support/places/nats/installation.mjs';
 import { listenWaiting } from './support/places/nats/listen-waiting.mjs';
+import { runCommand } from './support/places/run-board.mjs';
 
-const { builder, critic } = MEMBERS;
+const { builder, critic, orchestrator } = MEMBERS;
 const installation = natsInstallations();
+const ACCOUNT = createAccount();
+/** A listen's `--timeout` past the watchdog, which fails the case where the listen's process stays for its own timeout rather than ending with its connection. */
+const LONGER_THAN_A_CASE_WAITS = String(10 * WATCHDOG_MS);
 
 test("an issued credential, kept by `board keep`, lets the member's commands post as that member, and the keeper's socket goes when it stops", async (t) => {
   const { server, run, grants, forward, keep } = await installation(t);
@@ -54,14 +75,184 @@ test('provision makes the streams and buckets on a bare installation, which issu
   assert.equal(typeof (await run(['facts', posted.value.id, '--as', builder], '', asBuilder)).value.delivered, 'string');
 });
 
-test("a member's listen waiting on the board settles as no-board, exit 1, once the member is revoked", async (t) => {
+test("a member's listen waiting on the board is refused not-granted, exit 1, as soon as the member is revoked, its process ending long before its own timeout", async (t) => {
   const { server, run, grants, keep } = await installation(t);
   const kept = await keep(JSON.stringify((await run(['issue', '--as', critic, '--grants', grants], server.signingSeed)).value));
   const { waits } = await listenWaiting(t, server, critic);
-  const listening = run(['listen', '--as', critic, '--timeout', '60000'], '', { BOARD_KEEPER: kept.first.keeper });
+  const listening = run(['listen', '--as', critic, '--timeout', LONGER_THAN_A_CASE_WAITS], '', { BOARD_KEEPER: kept.first.keeper });
   await waits(listening);
   const keys = JSON.stringify({ signingKey: server.signingSeed, operatorKey: server.operatorSeed, system: server.system });
   assert.equal((await run(['revoke', '--as', critic], keys)).status, 0);
   const { status, value } = await listening;
-  assert.deepEqual([status, value.refused], [1, 'no-board']);
+  assert.deepEqual([status, value.refused], [1, 'not-granted'], JSON.stringify(value));
+});
+
+test("board-read whose credential is another member's, or was revoked, is refused not-granted, exit 1, rather than answering that each message is", async (t) => {
+  const { server, run, env, grants, keep } = await installation(t);
+  const keeperOf = async (member) => (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper;
+  const [another, revoked] = [await keeperOf(builder), await keeperOf(critic)];
+  const keys = JSON.stringify({ signingKey: server.signingSeed, operatorKey: server.operatorSeed, system: server.system });
+  assert.equal((await run(['revoke', '--as', critic], keys)).status, 0);
+  const message = BoardId.fresh(systemClock).toString();
+  const shown = frameShown({ id: message, thread: message }, { from: builder, text: 'handed over', verifiedBy: 'credential' });
+  for (const keeper of [another, revoked]) {
+    const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], { ...env, BOARD_KEEPER: keeper }, { stdin: shown });
+    assert.deepEqual([status, JSON.parse(stdout).refused], [1, 'not-granted'], stdout);
+  }
+});
+
+test("board-read for a member dropped from the grants tables, its credential still valid, is refused for the member with the board's reason, exit 1, rather than answering that each message is", async (t) => {
+  const { server, run, env, grants, forward, keep } = await installation(t);
+  await forward();
+  const asMember = async (member) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper });
+  const [asBuilder, asCritic] = [await asMember(builder), await asMember(critic)];
+  const shown = [];
+  for (const text of ['one', 'two']) {
+    const { value } = await run(['post', '--from', builder, '--to', critic, text], '', asBuilder);
+    shown.push(frameShown(value, { from: builder, text, verifiedBy: 'credential' }));
+  }
+  const { [critic]: dropped, ...members } = GRANTS.members;
+  assert.ok(dropped);
+  await writeFile(path.join(grants, 'members.json'), JSON.stringify({ ...GRANTS, members }));
+  const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], { ...env, ...asCritic }, { stdin: shown.join('\n') });
+  assert.deepEqual([status, JSON.parse(stdout)], [1, { refused: 'not-granted', why: `${critic} is not a member the grants define` }]);
+});
+
+/** A connection as the board account's own user, for what a case writes or changes on the server itself. */
+async function adminOf(t, { url, admin }) {
+  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(admin)) });
+  t.after(() => nc.close());
+  return nc;
+}
+
+/** The board's streams made again by the account's own user, holding `records` from their subjects to their texts and no others, as a board another build made holds its own. */
+async function streamsMadeAgainHolding(admin, records) {
+  const jsm = await jetstreamManager(admin);
+  for (const stream of streams()) {
+    await jsm.streams.delete(stream.name);
+    await jsm.streams.add(stream);
+  }
+  for (const [subject, text] of Object.entries(records)) await jetstream(admin).publish(subject, text);
+}
+
+const refusedFor = (member) => SUBJECTS.refused(MemberId.parse(member), requestFileName({ message: BoardId.fresh(systemClock) }));
+
+const oneRefusal = () => ({ [refusedFor(builder)]: JSON.stringify({ code: 'not-granted', why: 'no' }) });
+
+for (const [what, records] of [
+  ['that names no form, as an earlier build left it,', oneRefusal()],
+  ['that names another form', { [SUBJECTS.form]: 'another', ...oneRefusal() }],
+]) {
+  test(`a board ${what} is refused whole as its forwarder starts, its members' posts answered no-forwarder, and the steps the refusals name make a board that delivers, under the same configuration`, async (t) => {
+    const { server, env, run, grants, keep } = await installation(t);
+    const keeperOf = async (member, signingSeed) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], signingSeed)).value))).first.keeper });
+    await streamsMadeAgainHolding(await adminOf(t, server), records);
+    const forwarded = await run(['forward', '--watch', '20', '--grants', grants], server.signingSeed);
+    assert.deepEqual([forwarded.status, forwarded.value.refused], [1, 'bad-record'], JSON.stringify(forwarded.value));
+    assert.match(forwarded.value.why, /run `board provision`, which .* says how to start a new board/);
+    const provisioned = await run(['provision'], server.admin);
+    assert.deepEqual([provisioned.status, provisioned.value.refused], [1, 'bad-record'], JSON.stringify(provisioned.value));
+    assert.match(provisioned.value.why, /new account.*`issuer`.*`board provision`.*signing key.*`board issue`.*`board keep`/);
+    const before = await run(['post', '--from', builder, '--to', critic, 'waits'], '', await keeperOf(builder, server.signingSeed));
+    assert.deepEqual([before.status, before.value.queued], [0, 'no-forwarder'], JSON.stringify(before.value));
+
+    const { server: made } = await installation(t, { provisioned: false });
+    await writeFile(env.BOARD_CONFIG, JSON.stringify({ adapter: 'nats', server: made.url, issuer: made.account }));
+    assert.equal((await run(['provision'], made.admin)).status, 0);
+    const asBuilder = await keeperOf(builder, made.signingSeed);
+    const { value: waiting } = await run(['post', '--from', builder, '--to', critic, 'on the new board'], '', asBuilder);
+    const passed = await runCommand('board', ['forward', '--grants', grants], env, { stdin: made.signingSeed });
+    assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+    assert.equal(typeof (await run(['facts', waiting.id, '--as', builder], '', asBuilder)).value.delivered, 'string');
+  });
+}
+
+test('a board whose provisioning was cut short is refused as its forwarder starts, and provisioning it again, as the refusal says, makes a board its forwarder serves', async (t) => {
+  const { server, run, grants, forward } = await installation(t, { provisioned: false });
+  const jsm = await jetstreamManager(await adminOf(t, server));
+  for (const stream of streams()) await jsm.streams.add(stream);
+  const { status, value } = await run(['forward', '--grants', grants], server.signingSeed);
+  assert.deepEqual([status, value.refused], [1, 'bad-record'], JSON.stringify(value));
+  assert.match(value.why, /run `board provision`, which finishes a board/);
+  assert.deepEqual(await run(['provision'], server.admin), { status: 0, value: { provisioned: server.url } });
+  await forward();
+});
+
+/** A request's headers as a program other than the board's may write them: a name the client library refuses to read. */
+const UNREADABLE_HEADERS = { encode: () => new TextEncoder().encode('NATS/1.0\r\nno name(: at all\r\n\r\n') };
+
+test("what the forwarder cannot read, of a message, a request, a refusal or whom credentials were issued to, refuses at most the request that meets it, is said in its output, and the same forwarder goes on to deliver its members' posts", async (t) => {
+  const { server, run, grants, forward, keep } = await installation(t);
+  const keeperOf = async (member) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper });
+  const [asBuilder, asCritic] = [await keeperOf(builder), await keeperOf(critic)];
+  const [refusedBefore, damagedParent, absentParent] = Array.from({ length: 3 }, () => BoardId.fresh(systemClock));
+  const addressOf = (id) => SUBJECTS.post({ to: MemberId.parse(critic), id, from: MemberId.parse(builder) });
+  const js = jetstream(await adminOf(t, server));
+  await js.publish(SUBJECTS.refused(MemberId.parse(builder), requestFileName({ message: refusedBefore })), JSON.stringify({ code: 'not-granted', why: 'no' }));
+  for (const id of [damagedParent, absentParent]) await js.publish(SUBJECTS.id(id), addressOf(id).slice('board.post.'.length));
+  await js.publish(addressOf(damagedParent), 'not a record');
+  await js.publish('$KV.issued.no/member.=.UX', '');
+  const { output } = await forward();
+  const meetingOne = [
+    [await run(['post', '--from', builder, '--to', critic, '--id', refusedBefore.toString(), 'again'], '', asBuilder), 'bad-record'],
+    [await run(['post', '--from', critic, '--to', builder, '--reply-to', damagedParent.toString(), 'a reply'], '', asCritic), 'bad-record'],
+    [await run(['post', '--from', critic, '--to', builder, '--reply-to', absentParent.toString(), 'a reply'], '', asCritic), 'unknown-parent'],
+  ];
+  for (const [{ status, value }, code] of meetingOne) assert.deepEqual([status, value.refused], [1, code], JSON.stringify(value));
+  await js.publish(SUBJECTS.request(MemberId.parse(orchestrator), 0), 'x', { headers: UNREADABLE_HEADERS });
+  const others = [await run(['post', '--from', builder, '--to', critic, 'under another id'], '', asBuilder), await run(['post', '--from', critic, '--to', builder, 'no reply'], '', asCritic)];
+  for (const { status, value } of others) assert.deepEqual([status, Object.keys(value).sort()], [0, ['id', 'thread']], JSON.stringify(value));
+  const lines = (await readFile(output, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line));
+  const said = lines.flatMap(({ unreadable, failed }) => [unreadable?.record ?? failed?.at ?? []]).flat();
+  assert.deepEqual(said.sort(), [addressOf(damagedParent), SUBJECTS.id(absentParent), '$KV.issued.no/member.=.UX', `the requests of ${orchestrator}`].sort(), JSON.stringify(lines));
+});
+
+test('what a member is told of a message it may not read, as it replies to it, reads it, or asks for it or its facts, is the same whether the message is intact, damaged or absent, and its id is in use alike where the message is intact or damaged', async (t) => {
+  const { server, run, grants, forward, keep } = await installation(t);
+  const { value: issued } = await run(['issue', '--as', builder, '--grants', grants], server.signingSeed);
+  const asBuilder = { BOARD_KEEPER: (await keep(JSON.stringify(issued))).first.keeper };
+  const [from, to] = [critic, orchestrator].map((id) => MemberId.parse(id));
+  const js = jetstream(await adminOf(t, server));
+  const placed = async (recordsOf) => {
+    const id = BoardId.fresh(systemClock);
+    const post = SUBJECTS.post({ to, id, from });
+    const intact = { [SUBJECTS.id(id)]: post.slice('board.post.'.length), [post]: serialiseRecord(newPost({ id, from, to, text: 'SECRET words', verifiedBy: 'credential', at: '2026-12-08T10:00:00.000Z', threadOf: () => undefined })) };
+    for (const [subject, text] of Object.entries(recordsOf(intact, { id, post }))) if (text !== undefined) await js.publish(subject, text);
+    return id.toString();
+  };
+  await forward();
+  const answersAbout = async (id) => {
+    const asked = [];
+    for (const args of [['post', '--from', builder, '--to', critic, '--reply-to', id, 'a reply'], ['read', id, '--as', builder], ['facts', id, '--as', builder], ['show', id, '--as', builder]]) asked.push(await run(args, '', asBuilder));
+    return JSON.stringify(asked).replaceAll(id, '<id>');
+  };
+  const underItsId = async (id) => JSON.stringify(await run(['post', '--from', builder, '--to', critic, '--id', id, 'mine'], '', asBuilder)).replaceAll(id, '<id>');
+  const intact = await placed((records) => records);
+  const toldOfIntact = [await answersAbout(intact), await underItsId(intact)];
+  assert.deepEqual(['unknown-parent', 'unknown-message'].map((code) => toldOfIntact[0].includes(code)), [true, true], toldOfIntact[0]);
+  assert.match(toldOfIntact[1], /id-reused/);
+  for (const [what, recordsOf] of Object.entries({
+    'a post that is no record': (records, { post }) => ({ ...records, [post]: 'SECRET words' }),
+    'an address that is none': (records, { id }) => ({ ...records, [SUBJECTS.id(id)]: 'SECRET words' }),
+    'no post at its address': (records, { post }) => ({ ...records, [post]: undefined }),
+  })) {
+    const damaged = await placed(recordsOf);
+    assert.deepEqual([await answersAbout(damaged), await underItsId(damaged)], toldOfIntact, what);
+  }
+  assert.equal(await answersAbout(await placed(() => ({}))), toldOfIntact[0], 'a message the board does not hold');
+});
+
+test('provision given text that is no credential is refused bad-credential, not as a server out of reach', async (t) => {
+  const { run } = await installation(t, { provisioned: false });
+  const { status, value } = await run(['provision'], 'not a credentials file');
+  assert.deepEqual([status, value.refused], [1, 'bad-credential'], JSON.stringify(value));
+});
+
+test('provision with no server at its address is refused no-board, naming the address', async () => {
+  const nobodyThere = createServer().listen(0, '127.0.0.1');
+  await once(nobodyThere, 'listening');
+  const server = `nats://127.0.0.1:${nobodyThere.address().port}`;
+  await new Promise((resolve) => nobodyThere.close(resolve));
+  const { credential } = await mintUser({ account: ACCOUNT.getPublicKey(), signingSeed: new TextDecoder().decode(ACCOUNT.getSeed()), name: 'installation', permissions: {} });
+  await assert.rejects(provision({ server }, { input: credential }, systemTiming), (error) => error instanceof BoardRefusal && error.code === 'no-board' && error.message.includes(server));
 });
