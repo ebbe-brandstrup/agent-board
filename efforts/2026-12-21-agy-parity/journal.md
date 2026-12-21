@@ -98,3 +98,16 @@ grow with tasks so every commit is green, A1 gets its own unit test, T8 baseline
 made checkable (6), fail-open answers moved into the pure answer function, process identity a door read (7, 8),
 stale PreToolUse cases deleted, A25 labelled (integration notes). Pattern: stated parity wider than mechanism; every
 difference is now a visible mechanism kind.
+
+## R7 permission rule shapes (agy 1.6.1, accept-edits, `--settings` rules)
+Rules `command(echo --session abc123 hello)` and `command(echo post)`. Observed: `echo --session abc123 hello` ran
+unprompted; `echo --session zzz999 hello` prompted; `echo post 'a; b $(date) "q"'` ran unprompted; `echo post x; echo y`
+prompted. So an exact rule is exact, a prefix rule covers quoted metacharacters, an unquoted chain prompts. A receiver
+command with `--session <id>` cannot be named before the conversation exists, so the agy session is taken from the
+command environment (`conversationId` in `ANTIGRAVITY_SOURCE_METADATA`, R3): plan T4.
+
+## Review round 4 judged
+Incorporated: receiver rule unmatchable (1, plan T4), quoted metacharacters measured and A24 extended (2), recipe check
+moved to the task that builds the recipe (3), checks built failing-first in the task that needs them (4), A17/A18
+preserved-behaviour treatment and parent-watch wording (5), `ask` kept as owner-threads' row (6; the checker's
+second-to-land rule already refuses a missing statement). Pattern: a stated approval shape wider than the case measured.
