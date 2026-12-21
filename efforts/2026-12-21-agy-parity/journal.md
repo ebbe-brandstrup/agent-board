@@ -131,3 +131,7 @@ it is a probe observation.
 Incorporated: run supersession is a fact the agy door appends at start/first model call, held per process in the wake
 record (receiver only reads); not-offered surfaces (desktop app, IDE, swarm) stated by a check in T10; per-criterion
 invocation and baseline table; recording sanitisation keeps id equality.
+
+## Review round 8 judged
+Incorporated: supersession is part of the receiver's wait condition and A25 asserts exit with no message (A17c); the
+told-record is keyed by run key so a resumed conversation under a new process is told again (A14b).
