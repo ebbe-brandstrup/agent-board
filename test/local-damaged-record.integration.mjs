@@ -87,6 +87,13 @@ describe("damage to the board's record, or to a view of it, anywhere but a post'
     });
   }
 
+  test("a post whose delivered fact the record lost is said in the forwarder's output, and the posts beside it are delivered as ever", async ({ signal }) => {
+    const lost = await posted('its delivered fact lost');
+    await editedInRecord(board, (database) => database.prepare(`DELETE FROM facts WHERE about = '${lost}' AND kind = 'delivered'`).run());
+    await settles(signal, posted('next'), 'the next post is delivered');
+    await eventually(signal, unreadableSaid, (said) => said.includes(`the delivered fact of ${lost}`), 'the lost delivered fact is said');
+  });
+
   const listened = async (signal, length) => {
     const handed = [];
     for (let index = 0; index < length; index += 1) {

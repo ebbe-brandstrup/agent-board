@@ -1,5 +1,7 @@
 import { givenOr, readOr } from '../forwarder/faults-said.mjs';
+import { BoardId } from '../ids.mjs';
 import { MemberId } from '../member-id.mjs';
+import { OUTCOME_KINDS } from '../records.mjs';
 import { recordedRefusal } from '../refusal.mjs';
 import { heldFacts, unreadableMessage } from '../unreadable.mjs';
 import { orUnavailable } from './record-hold.mjs';
@@ -47,6 +49,11 @@ const PAGES = Object.fromEntries(['sender', 'recipient'].flatMap((of) => {
 /** The last commit, through one, that recorded a post to a member, or a read or an acknowledgement of one: the commit of its head then. */
 const LAST_TOUCH = `SELECT MAX(touched) AS 'commit' FROM (${['recorded_in', 'acknowledged_in', 'read_in'].map((column) => lastCommitIn(column, 'recipient = ?1')).join(' UNION ALL ')})`;
 
+/** The posts without an outcome, oldest first: their read is not held and they hold no undeliverable fact. */
+/** The posts after one and up to another, by `seq`, that hold no fact of the kinds given as a JSON array. */
+const POSTED_BETWEEN = `SELECT id, sender, recipient FROM posts WHERE seq > ?1 AND seq <= ?2
+  AND NOT EXISTS (SELECT 1 FROM facts WHERE facts.about = posts.id AND facts.kind IN (SELECT value FROM json_each(?3))) ORDER BY seq`;
+
 /** The count of the board's commits, and the last commit it made a token for, which it does in the transaction that raises the count. */
 const COUNT = 'SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM tokens) AS tokened FROM commits WHERE only = 1';
 
@@ -75,6 +82,10 @@ const COUNT = 'SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM t
  * @property {(member: MemberId, commit: number) => number} headCommit the commit of the member's
  *   head as of `commit`: the last, through it, that recorded a post to the member or a read or an
  *   acknowledgement of one; 0 for none
+ * @property {(after: number) => { posts: { id: import('../ids.mjs').BoardId, to?: MemberId }[], last: number }} postedSince
+ *   the posts recorded after the one numbered `after`, oldest first, that hold no fact of `OUTCOME_KINDS`,
+ *   each with its recipient where its row names one that can be read, and the number of the last post
+ *   the record holds, which a later look starts after; none whose id the record cannot say
  * @property {() => void} available throws `RecordUnavailable` where another connection holds the
  *   record now, and reads nothing else: the cheapest look at whether a pass can read it
  * @property {() => void} close
@@ -119,6 +130,8 @@ export function readerOf(database, sayFault) {
     pages: Object.fromEntries(Object.entries(PAGES).map(([name, sql]) => [name, prepared(sql)])),
     lastTouch: prepared(LAST_TOUCH),
     token: prepared('SELECT token FROM tokens WHERE number = ?'),
+    lastPost: prepared('SELECT COALESCE(MAX(seq), 0) AS seq FROM posts'),
+    postedBetween: prepared(POSTED_BETWEEN),
   };
   const headCommit = (member, commit) => orUnavailable(() => statements.lastTouch.get(member.toString(), commit)).commit ?? 0;
   const rowOf = (statement, id) => orUnavailable(() => statement.get(id.toString()));
@@ -149,6 +162,11 @@ export function readerOf(database, sayFault) {
       if (row === undefined) return undefined;
       const { sender, recipient } = postRow(row, sayFault);
       return { from: sender, to: recipient, acknowledged: row.acknowledged === 1 };
+    },
+    postedSince: (after) => {
+      const last = orUnavailable(() => statements.lastPost.get()).seq;
+      const rows = orUnavailable(() => statements.postedBetween.all(after, last, JSON.stringify(OUTCOME_KINDS))).filter(({ id }) => isNamed(id, 'post', sayFault));
+      return { posts: rows.map((row) => ({ id: BoardId.parse(row.id), to: postRow(row, sayFault).recipient })), last };
     },
     close: () => database.close(),
   };

@@ -221,7 +221,7 @@ test("what the forwarder cannot read, of a message, a request, a refusal or whom
   for (const { status, value } of others) assert.deepEqual([status, Object.keys(value).sort()], [0, ['id', 'thread']], JSON.stringify(value));
   const lines = (await readFile(output, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line));
   const said = lines.flatMap(({ unreadable, failed }) => [unreadable?.record ?? failed?.at ?? []]).flat();
-  assert.deepEqual(said.sort(), [addressOf(damagedParent), SUBJECTS.id(absentParent), '$KV.issued.no/member.=.UX', `a request of ${orchestrator}`].sort(), JSON.stringify(lines));
+  assert.deepEqual(said.sort(), [addressOf(damagedParent), `the delivered fact of ${damagedParent}`, SUBJECTS.id(absentParent), '$KV.issued.no/member.=.UX', `a request of ${orchestrator}`].sort(), JSON.stringify(lines));
 });
 
 test('what a member is told of a message it may not read, as it replies to it, reads it, or asks for it or its facts, is the same whether the message is intact, damaged or absent, and its id is in use alike where the message is intact or damaged', async (t) => {

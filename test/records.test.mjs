@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { FACT_KINDS, factAnswer, meaningOfState, meaningOfUndeliverable, newFact, newPost, outcomeOf, parseRecord, serialiseRecord } from '../src/records.mjs';
+import { FACT_KINDS, factAnswer, meaningOfState, meaningOfUndeliverable, newFact, newPost, outcomeOf, outcomesOutranking, parseRecord, serialiseRecord } from '../src/records.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -185,14 +185,15 @@ test("A32 an undeliverable message's meaning names the state it was written in",
   for (const state of STATES) assert.match(meaningOfUndeliverable(state), new RegExp(`\\b${state}\\b`));
 });
 
-test("A32 an undeliverable message is said to be one no session of the member could be handed for the board's bound", () => {
-  for (const state of STATES) assert.match(meaningOfUndeliverable(state), /No session of the member could be handed this message for the board's bound/);
+test("A32 an undeliverable message is said to be one no session of the member was in reach to read for the board's bound", () => {
+  for (const state of STATES) assert.match(meaningOfUndeliverable(state), /^No session of the member was in reach to read this message for the board's bound/);
+  for (const state of STATES) assert.doesNotMatch(meaningOfUndeliverable(state), /could be handed/);
 });
 
-test('A32 an undeliverable message is said to wait on the board unread for the member\'s next session, without being sent again', () => {
+test('A32 an undeliverable message is said to wait on the board unread for the member\'s next session that may read it, without being sent again', () => {
   for (const state of STATES) {
     assert.match(meaningOfUndeliverable(state), /stays on the board unread/);
-    assert.match(meaningOfUndeliverable(state), /next session or run without being sent again/);
+    assert.match(meaningOfUndeliverable(state), /next session or run that may read it, without being sent again/);
   }
 });
 
@@ -237,4 +238,10 @@ test("a post's outcome is read where its read is held, otherwise undeliverable w
   assert.equal(outcomeOf({ delivered: at, undeliverable: factAnswer(undeliverable()) }), 'undeliverable');
   assert.equal(outcomeOf({ delivered: at, answered: at }), undefined);
   assert.equal(outcomeOf({}), undefined);
+});
+
+test('an undeliverable fact is outranked by a read alone, and a kind that is no outcome is refused', () => {
+  assert.deepEqual(outcomesOutranking('undeliverable'), ['read']);
+  assert.deepEqual(outcomesOutranking('read'), []);
+  assert.throws(() => outcomesOutranking('delivered'), RangeError);
 });

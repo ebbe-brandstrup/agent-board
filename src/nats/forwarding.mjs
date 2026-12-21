@@ -18,6 +18,9 @@ import { append, recordFor } from './record.mjs';
 import { textOf } from './stored-messages.mjs';
 import { timeText } from '../time-forms.mjs';
 import { SUBJECTS } from './subjects.mjs';
+import { awaitedMessages, undeliverableDecided } from '../forwarder/undeliverable-pass.mjs';
+import { natsUndeliverableStore } from './undeliverable.mjs';
+import { THIS_HOST } from '../harness-process.mjs';
 
 /**
  * Runs the NATS board's forwarder, the only writer of the board's record, with the rule and the run
@@ -27,7 +30,9 @@ import { SUBJECTS } from './subjects.mjs';
  * forwarder's permissions, so it holds no credential anywhere else. Each pass reads the grants tables in the
  * folder `grants`, and decides, for each member they define, the requests in that member's slots,
  * one at a time: each is decided against what the record holds about it, read just before, and its
- * outcome appended; a request is removed once the record holds its outcome. Records are written once
+ * outcome appended; a request is removed once the record holds its outcome. Each pass then writes
+ * the undeliverable fact of each message no session of its recipient was in reach to read for the board's
+ * bound (`undeliverableDecided`). Records are written once
  * at the subjects their identities give them, so a forwarder stopped at any point and started again,
  * or two forwarders running at once, record each decision once. Its record is renewed as its work
  * progresses, after each request it decides (`runForwarding`). A request the server does not answer
@@ -59,6 +64,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
   const holder = randomBytes(8).toString('hex');
   const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server);
   const issued = issuedMembers();
+  const awaited = awaitedMessages();
   const sayFault = sayingOnce(emit);
   const putRecord = () => connection.whileOpen(async (client) => {
     const records = await client.bucket(BUCKETS.forwarders);
@@ -73,7 +79,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
       await putRecord();
     },
     open: async () => {},
-    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, sayFault, progressed, stopped }, clock)),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, awaited, sayFault, progressed, stopped }, timing)),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
@@ -114,16 +120,20 @@ async function forwarderRecords(client) {
 
 /**
  * One pass: decides every request in the slots of each member the grants define or a fault in them
- * left out (`requesters`), and of each member the installation issued a credential to, and says
- * what the grants left out. A member issued a credential and since dropped from the tables can still
+ * left out (`requesters`), and of each member the installation issued a credential to, then writes
+ * the undeliverable facts that are due (`undeliverableDecided`), counted among what it recorded, and
+ * says what the grants left out. A member issued a credential and since dropped from the tables can still
  * write its slots while that credential lasts, so its requests are refused, as from a member the
  * grants do not define, rather than left to wait. A pass the connection's closing cuts short keeps
  * what it decided, and the next pass goes on from there; each record is written once, so a
  * decision cut short is made again whole.
  */
-async function forwardOnce(client, { grantsFolder, issued, sayFault, progressed, stopped }, clock) {
+async function forwardOnce(client, { grantsFolder, issued, awaited, sayFault, progressed, stopped }, timing) {
   const grants = await readGrants(grantsFolder);
-  return { ...(await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(clock.now()) })), faults: grants.faults };
+  const decided = await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) });
+  const undeliverable = () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault });
+  if (!decided.stopped) decided.pass.recorded += await pastFaults(undeliverable, { at: 'the messages no session was in reach to read', sayFault, otherwise: () => 0 });
+  return { ...decided, faults: grants.faults };
 }
 
 /**

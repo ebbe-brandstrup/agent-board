@@ -39,7 +39,7 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   facts: subcommand(
     '<msg> --as <id>',
-    'Prints when the message <msg> was delivered, read and answered, when <id> is its recipient or may read its sender’s posts, and, where the board holds that no session of its recipient could be handed it, `undeliverable`: { at, state, since, means }, the recipient’s state then and since when, and what that means and what to do; nothing otherwise, as for a message the board does not hold. Refused `bad-record` where one of those facts is held and cannot be read.',
+    'Prints when the message <msg> was delivered, read and answered, when <id> is its recipient or may read its sender’s posts, and, where the board holds that no session of its recipient was in reach to read it, `undeliverable`: { at, state, since, means }, the recipient’s state then and since when, and what that means and what to do; nothing otherwise, as for a message the board does not hold. Refused `bad-record` where one of those facts is held and cannot be read.',
     async ({ msg, as }, io) => (await io.port()).facts(as, msg),
   ),
   present: subcommand(

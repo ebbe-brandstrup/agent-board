@@ -165,7 +165,10 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
   return board;
 }
 
-newNatsBoard.capabilities = Object.freeze({ refusesImpersonation: true });
+/** Why a NATS member dropped from the grants is not refused a listen by them. */
+const CREDENTIAL_CARRIES_GRANTS = "a NATS member listens under the credential it was issued, which carries the grants it was issued under and is refused once revoked, as the board's revocation cases show; the grants tables are the forwarder's alone, so no member's listen reads them";
+
+newNatsBoard.capabilities = Object.freeze({ refusesImpersonation: true, refusesListenOutsideGrants: CREDENTIAL_CARRIES_GRANTS });
 
 /** What this board verifies a sender by, where its grants entry names an operating-system user and where it does not. */
 newNatsBoard.verifiesSenders = Object.freeze({ withUser: 'credential', withoutUser: 'credential' });

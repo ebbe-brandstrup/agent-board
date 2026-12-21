@@ -136,15 +136,34 @@ export function carriedFields(kind) {
 }
 
 /**
- * A post's outcome, from the facts held of it as `facts` answers them: `read` where its read is held,
- * otherwise `undeliverable` where that is held, and otherwise none yet. A read after an undeliverable
- * fact is the outcome, as the message was read after all.
+ * The kinds of fact that are a post's outcome, the one that wins first: a read after an undeliverable
+ * fact is the outcome, as the message was read after all. Every store finds a post's outcome by
+ * these kinds and leaves the choice among them to `outcomeOf`.
+ */
+export const OUTCOME_KINDS = Object.freeze(['read', 'undeliverable']);
+
+/**
+ * A post's outcome, from the facts held of it as `facts` answers them: the first of `OUTCOME_KINDS`
+ * held, and otherwise none yet.
  *
  * @param {Record<string, unknown>} facts
  * @returns {'read' | 'undeliverable' | undefined}
  */
 export function outcomeOf(facts) {
-  return ['read', 'undeliverable'].find((kind) => kind in facts);
+  return OUTCOME_KINDS.find((kind) => kind in facts);
+}
+
+/**
+ * The outcome kinds that win over `kind`: a fact of `kind` is written only where none of them is held.
+ *
+ * @param {string} kind one of `OUTCOME_KINDS`
+ * @returns {string[]}
+ * @throws {RangeError} for a kind that is no outcome
+ */
+export function outcomesOutranking(kind) {
+  const rank = OUTCOME_KINDS.indexOf(kind);
+  if (rank === -1) throw new RangeError(`${kind} is not one of the outcome kinds, ${OUTCOME_KINDS.join(', ')}`);
+  return OUTCOME_KINDS.slice(0, rank);
 }
 
 /**
@@ -160,16 +179,17 @@ export function meaningOfState(state) {
 
 /**
  * What an undeliverable fact means, in one sentence naming the state its member was in, for a sender
- * that learns of it from an answer: no session could be handed the message for the board's bound;
- * it stays on the board unread and reaches the member's next session or run unsent; a plain post again
- * is a second message, and one with the same `--id` is the same message; and a later read means it
- * was read after all.
+ * that learns of it from an answer: no session of the member was in reach to read the message for the
+ * board's bound, whether none was there to be handed it, the one handed it did not read it, or the
+ * member may no longer read it; it stays on the board unread and reaches the member's next session
+ * that may read it unsent; a plain post again is a second message, and one with the same `--id` is the
+ * same message; and a later read means it was read after all.
  *
  * @param {'working' | 'listening' | 'deaf' | 'offline'} state
  * @returns {string}
  */
 export function meaningOfUndeliverable(state) {
-  return `No session of the member could be handed this message for the board's bound while the member was ${state}: it stays on the board unread and reaches the member's next session or run without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
+  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread and reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
 }
 
 /**

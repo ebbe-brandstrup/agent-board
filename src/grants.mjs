@@ -100,6 +100,16 @@ export function mayRead(grants, reader, whose) {
 }
 
 /**
+ * @param {Grants} grants
+ * @param {MemberId} member
+ * @returns {boolean} whether the grants define the member, so it may make requests of the board and be
+ *   handed what is posted to it
+ */
+export function isDefined(grants, member) {
+  return permissionsOfMember(grants, member) !== undefined;
+}
+
+/**
  * The rule for who may make a request of the board at all: a member the grants define.
  *
  * @param {Grants} grants
@@ -109,7 +119,7 @@ export function mayRead(grants, reader, whose) {
  *   be read; `bad-member` for an argument that is not a `MemberId`
  */
 export function refuseUnlessDefined(grants, member) {
-  if (permissionsOfMember(grants, member) !== undefined) return;
+  if (isDefined(grants, member)) return;
   const text = member.toString();
   const causes = grants.faults.filter(({ members }) => members === undefined || members.includes(text)).map(({ why }) => `; ${why}`);
   throw new BoardRefusal('not-granted', `${member} is not a member the grants define${causes.join('')}`);

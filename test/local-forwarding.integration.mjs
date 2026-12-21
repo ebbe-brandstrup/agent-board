@@ -15,11 +15,13 @@ import { MemberId } from '../src/member-id.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { facts } from '../src/local/shown-messages.mjs';
 
 const newScratch = scratchFolders('board-forwarding-');
 const LEASE_MS = 1000;
 const TICK_MS = 100;
 const MEMBERS = 12;
+const UNDELIVERABLE_MS = 60_000;
 
 /** A clock that moves on by `tick` each time it is read. */
 function tickingClock(tick = TICK_MS) {
@@ -57,4 +59,21 @@ test("a pass whose reads of the record are met by a record another connection ho
   assert.equal(ended.pass.recorded, 0);
   const renewals = await renewalsOf(folder);
   assert.ok(renewals >= 1, `${renewals} renewals made: the held pass renewed nothing`);
+});
+
+test("an undeliverable fact a pass writes is published by that pass, so a forwarder that ends after it leaves the fact readable", async () => {
+  const root = path.join(await newScratch(), 'board');
+  const folder = boardFolder(root);
+  const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
+  await boardFolderInThisForm(root, () => 0);
+  await writeInBoard(root, path.join(folder.grants, 'members.json'), JSON.stringify({ members: { [builder]: { address: [critic] }, [critic]: {} } }), () => 0);
+  const asked = { message: BoardId.fresh(systemClock) };
+  await writeIntoOutbox(await ownFoldersOf(folder, builder), { name: requestFileName(asked), text: serialiseRequest(postRequest({ to: critic, text: 'to a member with no session' })) }, { now: () => 0 });
+  const clock = virtualClock();
+  const timing = timingOf({ forwarder: LEASE_MS, undeliverable: UNDELIVERABLE_MS }, clock);
+  await runForwarder(root, { emit: () => {}, timing });
+  assert.deepEqual(Object.keys(await facts(folder, builder, asked.message)), ['delivered']);
+  clock.advance(UNDELIVERABLE_MS);
+  await runForwarder(root, { emit: () => {}, timing });
+  assert.equal((await facts(folder, builder, asked.message)).undeliverable?.state, 'deaf');
 });

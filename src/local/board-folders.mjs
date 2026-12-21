@@ -1,7 +1,7 @@
 import { chmod, mkdir, stat } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
-import { userOf } from '../grants.mjs';
+import { refuseUnlessDefined, userOf } from '../grants.mjs';
 import { MemberId } from '../member-id.mjs';
 import { boardFolder, modeOf } from './board-folder.mjs';
 import { makingRefusal } from './folder-owner.mjs';
@@ -47,7 +47,27 @@ export class OwnFolders {
  *   on the machine
  */
 export async function ownFoldersOf(folder, member) {
+  return ownFoldersUnder(folder, member, await trustOf(folder.root, member));
+}
+
+/**
+ * The member's own folders, as `ownFoldersOf` gives them, for a member the grants define: what reads
+ * the messages posted to it, as a listen does, is had only by a member the board would also let read
+ * them, so a member dropped from the grants is refused as its every request is.
+ *
+ * @param {ReturnType<typeof import('./board-folder.mjs').boardFolder>} folder the board's folder
+ * @param {MemberId} member
+ * @returns {Promise<OwnFolders>}
+ * @throws {import('../refusal.mjs').BoardRefusal} `not-granted` for a member the grants do not define
+ *   (`refuseUnlessDefined`), and as `ownFoldersOf` refuses
+ */
+export async function definedMembersFolders(folder, member) {
   const trust = await trustOf(folder.root, member);
+  refuseUnlessDefined(trust.grants, member);
+  return ownFoldersUnder(folder, member, trust);
+}
+
+async function ownFoldersUnder(folder, member, trust) {
   const maker = userInfo().uid;
   for (const [owned, what] of [[folder.outbox(member), 'the outbox'], [folder.state(member), 'the state folder']]) {
     const uid = await ownerOf(owned);

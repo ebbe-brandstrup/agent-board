@@ -567,3 +567,14 @@ them twice. The rows were added each time, but nothing compares the tables with 
 be missed the same way. A reader then looks for a fixture by its row and does not find it; no test or behaviour is
 affected. A check in `check:docs` that each file under `test/support/` has a row would close it; it is new tooling,
 which the owner decides. Revisit if a missing row is found a third time, or when `check:docs` is next extended.
+
+## A message whose recipient or delivery cannot be read gets no undeliverable fact
+
+The forwarder decides a message's undeliverable fact from its recipient and the moment of its delivered fact, never
+its post's text, so a post whose text is damaged gets its fact as any other. Where the record cannot say who the
+message is to, or its delivered fact cannot be read, the forwarder says so in its output once and writes no fact, and
+the sender's `board facts` shows the message delivered, or refuses its facts, without an outcome. Each takes damage
+to the board's record in the few fields every other answer about the message also needs, so it is unlikely, and the
+damage is told the same way the board tells every other. Revisit when such damage is seen on a working board: the
+delivery would then be read from what the record keeps of the post's commit, and a message whose recipient cannot be
+read would be answered to its sender by its own outcome rather than left followed.

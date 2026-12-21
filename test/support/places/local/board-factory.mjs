@@ -43,7 +43,8 @@ const NOT_AS_ROOT = "the local board's cases keep a board's commands from starti
  *   board written by an earlier version, or a damaged one, holds it.
  * - The factory's `capabilities` name what only some boards do, each `true` where its boards do it
  *   and otherwise the reason they do not: `refusesImpersonation`, refusing a member's caller acting
- *   as another member, such as posting as it or committing or reading its wake.
+ *   as another member, such as posting as it or committing or reading its wake; and
+ *   `refusesListenOutsideGrants`, refusing a listen by a member the grants no longer define.
  * - `holdDelivery({ against }?)` keeps the board from deciding anything while its forwarders keep
  *   running and counting as running, by holding the record against their writing (`IMMEDIATE`, the
  *   default) or their reading too (`EXCLUSIVE`), and resolves to a function that lets the board go
@@ -193,7 +194,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
   return board;
 }
 
-newLocalBoard.capabilities = Object.freeze({ refusesImpersonation: ONE_USER });
+newLocalBoard.capabilities = Object.freeze({ refusesImpersonation: ONE_USER, refusesListenOutsideGrants: true });
 
 /** What this board verifies a sender by, where its grants entry names an operating-system user and where it does not. */
 newLocalBoard.verifiesSenders = Object.freeze({ withUser: 'os-user', withoutUser: 'grants-alone' });

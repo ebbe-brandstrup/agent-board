@@ -95,8 +95,10 @@ export function postFiltersUnder(grants, member) {
  * The permissions of a forwarder, the installation's writer of the board: it reads every request and
  * removes each once decided, reads and writes the board's record, from its leader where a message's
  * place or a write just refused is asked about, keeps its own record in
- * `forwarders`, and reads which members the installation issued credentials to in `issued`. It
- * makes no stream, and writes no member's keys.
+ * `forwarders`, and reads which members the installation issued credentials to in `issued`. To
+ * decide which messages no session was in reach to read, it reads the posts not yet read in `unread`, and
+ * each member's record in `presence` and wake record in `wakes`. It makes no stream, and writes no
+ * member's keys.
  *
  * @returns {{ pub: { allow: string[] }, sub: { allow: string[] } }}
  */
@@ -110,7 +112,8 @@ export function forwarderPermissions() {
         `${API}.DIRECT.GET.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}.>`,
         `${API}.STREAM.MSG.DELETE.${REQUESTS}`,
-        ...[STREAM, REQUESTS, `KV_${BUCKETS.issued}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
+        ...[STREAM, REQUESTS, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
+        `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}.>`,
       ],

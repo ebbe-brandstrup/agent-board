@@ -1,4 +1,4 @@
-import { describe, test, beforeEach, afterEach, settles } from '../values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually, settles } from '../values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from '../values/members.mjs';
 import { BoardId } from '../../../src/ids.mjs';
@@ -20,7 +20,8 @@ export const STORED_TEXT = 'SECRET words';
  * Each case opens a board of its own, holding a message of the builder's to the critic for each
  * damage there is, between two whole ones.
  *
- * @param {() => Promise<object>} openBoard as `boardPortSuite` takes it, its board also giving
+ * @param {(options?: { leases?: object }) => Promise<object>} openBoard as `boardPortSuite` takes it,
+ *   under the board factory's `options` where given, its board also giving
  *   `placeDamaged(damages, { from, to })`, which leaves the board holding a message for each of
  *   `damages`, its post damaged so where the board keeps it, and resolves to their ids in order; `damageFact(id, fact, { from, to })`,
  *   which leaves the board holding that fact of a message as text that is no record
@@ -160,6 +161,51 @@ export function damagedRecordsSuite(openBoard, damages) {
         const { id, thread } = await settles(signal, portOf(from).post({ from, to, text: 'still delivered' }), `a post of ${from} is delivered`);
         assert.equal(thread.toString(), id.toString());
       }
+    });
+  });
+}
+
+/** The board's bound on a message out of reach in the case that waits for it, short so the case sees it pass. */
+const SHORT_BOUND_MS = 1000;
+
+/**
+ * What every real board promises of the undeliverable fact of a message it cannot read: the decision
+ * needs the message's recipient and delivery, never its text.
+ *
+ * @param {(options?: { leases?: object }) => Promise<object>} openBoard as `damagedRecordsSuite` takes it,
+ *   its board also giving `placeRecordText(member, text)`, which puts `text` where the board keeps the
+ *   member's record, and `forwarderLines()`, the lines its first forwarder printed
+ * @param {string[]} damages as `damagedRecordsSuite` takes them
+ */
+export function damagedUndeliverableSuite(openBoard, damages) {
+  describe('the undeliverable fact of a message the board holds and cannot read', () => {
+    let board;
+    afterEach(async () => {
+      await board?.close();
+    });
+
+    test('a message whose post cannot be read, to a member no session of which is in reach, gets its undeliverable fact as a whole one beside it does', async ({ signal }) => {
+      board = await openBoard({ leases: { undeliverable: SHORT_BOUND_MS } });
+      await board.grant(GRANTS);
+      await board.start();
+      const whole = asId((await board.portAs(builder).post({ from: builder, to: critic, text: 'whole' })).id);
+      const damaged = await board.placeDamaged(damages, { from: builder, to: critic });
+      for (const id of [whole, ...damaged]) {
+        const facts = await eventually(signal, () => board.portAs(builder).facts(builder, id), (held) => 'undeliverable' in held, `the message ${id} gets its undeliverable fact`);
+        assert.equal(facts.undeliverable.state, 'deaf', id.toString());
+      }
+    });
+
+    test("a member's record that cannot be read is said in the forwarder's output, and a message to the member gets its fact as one to a member with no record, deaf since a moment unknown", async ({ signal }) => {
+      board = await openBoard({ leases: { undeliverable: SHORT_BOUND_MS } });
+      await board.grant(GRANTS);
+      await board.start();
+      await board.placeRecordText(critic.toString(), 'not a record');
+      const id = asId((await board.portAs(builder).post({ from: builder, to: critic, text: 'to a member whose record is damaged' })).id);
+      const { undeliverable } = await eventually(signal, () => board.portAs(builder).facts(builder, id), (held) => 'undeliverable' in held, 'the message gets its undeliverable fact');
+      assert.deepEqual([undeliverable.state, 'since' in undeliverable], ['deaf', false]);
+      const said = (await board.forwarderLines()).flatMap(({ unreadable }) => (unreadable === undefined ? [] : [unreadable.record]));
+      assert.ok(said.includes(`the record of ${critic}`), JSON.stringify(said));
     });
   });
 }

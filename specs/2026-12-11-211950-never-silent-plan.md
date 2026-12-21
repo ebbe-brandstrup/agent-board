@@ -417,7 +417,7 @@ the damage made by each board's own place, each red first.
       since`; `a span carries the undeliverable fact`; `an old view gets the answer the README states`.
 - [x] **Run**; see them fail. **Implement**; run green. **Commit.**
 
-### T7: The forwarder writes it (P-DECIDE, A24)
+### [x] T7: The forwarder writes it (P-DECIDE, A24)
 
 **Files:** Create `src/forwarder/undeliverable.mjs`; modify `src/forwarder/run.mjs`, each board's forwarding pass,
 `src/config.mjs` (`leases.undeliverable`, default 300000). Tests: `test/undeliverable.test.mjs`, a could-not-deliver
@@ -428,16 +428,16 @@ through the port on both boards).
 - Consumes: T3's `memberRecord` and `harnessLives`, T2's `stateOf`, the wake record's hand-overs, T6's fact.
 - Produces: `undeliverableNow({ message, handedAt?, state, now, bound }) -> { state, since } | undefined`.
 
-- [ ] **Write the failing unit cases** over values written by hand: no waiter past the bound writes it; a dropped
+- [x] **Write the failing unit cases** over values written by hand: no waiter past the bound writes it; a dropped
       hand-over with a waiter writes it; `working` holds it back and a lapsed claim does not; `with no layer event ever
       written, every out-of-reach message still gets it`; the bound counts from the latest of delivery, the state's
       since and the hand-over; a read or an earlier undeliverable means none.
-- [ ] **Write the failing flow and port cases** (see Test layout): the flow, on each board, `a message to a member
+- [x] **Write the failing flow and port cases** (see Test layout): the flow, on each board, `a message to a member
       whose receiver ended gets one undeliverable after the bound, and a later read is recorded as well`; port-suite
       cases for what the store guarantees: `a second pass writes no second`, `a message read between the forwarder's
       record read and its append gets none`. `a waiter whose harness process is gone does not hold the fact back` and
       `a message read before the bound gets none` are unit cases of `undeliverableNow`.
-- [ ] **Run**; see them fail. **Implement**; run the unit file and both boards' suites green. **Commit.**
+- [x] **Run**; see them fail. **Implement**; run the unit file and both boards' suites green. **Commit.**
 
 ### T8: The forwarder stays while a message waits for its outcome (A25)
 

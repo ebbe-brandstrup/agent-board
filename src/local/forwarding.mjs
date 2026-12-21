@@ -21,6 +21,8 @@ import { checkNext, publish, recordMadeWhereThereIsNone } from './publication.mj
 import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 import { holderDecision, leaseSlice, stillCarried } from '../forwarder/liveness.mjs';
 import { THIS_HOST } from '../harness-process.mjs';
+import { awaitedMessages, undeliverableDecided } from '../forwarder/undeliverable-pass.mjs';
+import { localUndeliverableStore } from './undeliverable.mjs';
 
 /**
  * Lets the work already queued on the event loop run before the next member's outbox is read. It
@@ -48,7 +50,8 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  * transaction, waiting for the record while another connection holds it, however long, until
  * `signal` aborts, recording each post and its delivered fact, read, acknowledgement or refusal
  * (`decideRequest`). A request deferred, or met by a record that is not available, waits in its
- * outbox for a later pass. It looks up the user id of each user the grants name once per run, so a
+ * outbox for a later pass. Each pass then writes the undeliverable fact of each message no session of
+ * its recipient was in reach to read for the board's bound (`undeliverableDecided`). It looks up the user id of each user the grants name once per run, so a
  * user added to the machine later is found after a restart.
  *
  * Records are keyed by the ids they were given and two forwarders' transactions are serialised by
@@ -105,7 +108,7 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
   const folder = boardFolder(root);
   const lease = { holder: randomBytes(8).toString('hex'), length: timing.leases.forwarder, pid: String(process.pid) };
   const { clock, leases } = timing;
-  const run = { record: undefined, userIds: userIdCache(), clock, lease, sayFault: sayingOnce(emit), endEarlierHolders: () => earlierHoldersEnded(lease, here) };
+  const run = { record: undefined, awaited: undefined, userIds: userIdCache(), clock, timing, here, lease, sayFault: sayingOnce(emit), endEarlierHolders: () => earlierHoldersEnded(lease, here) };
   let held;
   return runForwarding({
     where: root,
@@ -118,6 +121,7 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
       await readiedBeforeItHoldsTheRecord(lease, held, here);
       await clearStaleTemporaries([folder.root, folder.forwarders, folder.views.staging], clock.now(), leases.staleWrite);
       run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { progressed, clock: waitingOnTheRecord(clock, { progressed, run }), signal, lease: lease.length, sayFault: run.sayFault });
+      run.awaited = awaitedMessages();
     },
     pass: (progressed, stopped) => forwardOnce(folder, run, { progressed, stopped }),
     look: () => lookForRequests(folder, run),
@@ -236,8 +240,11 @@ async function recordOnceAvailable(folder, watch, openRecord, { progressed, cloc
 }
 
 /**
- * One pass: decides the undecided requests, then publishes the record's views where a commit is
- * not yet published (`publish`), ending without either where the record is not available now, and
+ * One pass: decides the undecided requests, publishes the record's views where a commit is not yet
+ * published (`publish`), then writes the undeliverable facts that are due (`undeliverableDecided`),
+ * counted among what it recorded, and publishes those too, so a forwarder that ends after the pass
+ * leaves them readable;
+ * ending without any of these where the record is not available now, and
  * says what the grants it decided by left out, and whether it took no request (`quiet`): a pass
  * that could not look is not quiet. It reports its progress after each member's outbox it reads,
  * after the decision and after each write of the publication, so a long pass keeps its forwarder's
@@ -250,6 +257,10 @@ async function forwardOnce(folder, run, { progressed, stopped }) {
     const taken = await decideRequests(folder, run, judged, pass, progressed);
     await progressed();
     await publish(folder, run.record, { now: run.clock.now, progressed });
+    const undeliverable = await undeliverableDecided(localUndeliverableStore({ folder, record: run.record, sayFault: run.sayFault }), run.awaited, { grants: judged.grants, timing: run.timing, here: run.here, sayFault: run.sayFault });
+    pass.recorded += undeliverable;
+    await progressed();
+    if (undeliverable > 0) await publish(folder, run.record, { now: run.clock.now, progressed });
     run.lease.checked = await checkNext(folder, run.record, run.lease.checked, { now: run.clock.now, progressed });
     return { pass, faults: judged.grants.faults, quiet: taken === 0 };
   } catch (error) {

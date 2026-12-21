@@ -1,5 +1,5 @@
 import { requireMemberId } from '../member-id.mjs';
-import { memberRecordOrNone } from '../member-records.mjs';
+import { memberRecordAsRead, memberRecordOrNone } from '../member-records.mjs';
 import { serialiseMemberRecord } from '../member-record.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { textOf } from './stored-messages.mjs';
@@ -29,16 +29,42 @@ import { SUBJECTS } from './subjects.mjs';
  */
 export function natsMemberRecords(as) {
   return {
-    read: as(async (client, member) => {
-      const { bucket, key } = keyOf(requireMemberId(member));
-      return recordIn(await client.get(`KV_${bucket}`, `$KV.${bucket}.${key}`));
-    }),
+    read: as(readMemberRecord),
     readOwn: as(async (client, member) => {
       requireOwn(client, member, 'read through its leader');
       return recordIn(await listedEntryOf(client, keyOf(member)));
     }),
     change: as((client, member, change) => changed(client, member, change)),
   };
+}
+
+/**
+ * A member's record as any reader of the `presence` bucket reads it, such as a member.
+ *
+ * @param {object} client a client that may read the bucket directly
+ * @param {import('../member-id.mjs').MemberId} member
+ * @returns {Promise<import('../member-record.mjs').MemberRecord | undefined>} undefined where the key
+ *   holds no record, or none that can be read
+ */
+async function readMemberRecord(client, member) {
+  const read = await memberRecordAsTheForwarderReadsIt(client, member);
+  return 'record' in read ? read.record : undefined;
+}
+
+/**
+ * A member's record as a reader that says damage reads it, such as the board's forwarder.
+ *
+ * @param {object} client a client that may read the bucket directly
+ * @param {import('../member-id.mjs').MemberId} member
+ * @returns {Promise<{ record: import('../member-record.mjs').MemberRecord | undefined } | { unreadable: string }>}
+ *   the record, undefined where the key holds none; or why what it holds cannot be read
+ */
+export async function memberRecordAsTheForwarderReadsIt(client, member) {
+  const { bucket, key } = keyOf(requireMemberId(member));
+  const entry = await client.get(`KV_${bucket}`, `$KV.${bucket}.${key}`);
+  if (entry === undefined || entry === null || !isLive(entry)) return { record: undefined };
+  const text = textOf(entry);
+  return text === undefined ? { unreadable: "the member's record is held under headers that cannot be read" } : memberRecordAsRead(text);
 }
 
 async function changed(client, member, change) {

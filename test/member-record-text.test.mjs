@@ -1,6 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { parseMemberRecord, serialiseMemberRecord } from '../src/member-record.mjs';
+import { memberRecordAsRead } from '../src/member-records.mjs';
 import { waiter, harness, refusedAsBadRecord, text } from './support/values/member-records.mjs';
 
 test('the record is written as JSON of its fields, and read back from that text', () => {
@@ -28,4 +29,11 @@ test('text that is not a record is refused bad-record', () => {
   ]) {
     assert.throws(() => parseMemberRecord(refused), refusedAsBadRecord, refused);
   }
+});
+
+test("a member's record as read is the record, none where none is held, and otherwise why its text is no record, which is not thrown", () => {
+  const written = '{"session":"the-session","turn":"out"}';
+  assert.deepEqual(memberRecordAsRead(written), { record: parseMemberRecord(written) });
+  assert.deepEqual(memberRecordAsRead(undefined), { record: undefined });
+  assert.match(memberRecordAsRead('not json').unreadable, /JSON/);
 });

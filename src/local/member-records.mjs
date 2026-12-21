@@ -1,5 +1,5 @@
 import { serialiseMemberRecord } from '../member-record.mjs';
-import { memberRecordOrNone } from '../member-records.mjs';
+import { memberRecordAsRead, memberRecordOrNone } from '../member-records.mjs';
 import { ownFoldersOf, writerInOwnFolders } from './board-folders.mjs';
 import { commitOwnedRecord, readOwnedRecord, readWholeOwnedRecord } from './owned-record.mjs';
 import { stateFolderRefusal } from './state-folder.mjs';
@@ -47,6 +47,26 @@ export function localMemberRecords(folder, { clock }) {
 }
 
 /** The member's record's text, where it can be read and the state folder is the member's; undefined otherwise. */
+/**
+ * The member's record as a reader that writes nothing and says damage reads it, such as the board's
+ * forwarder: a record is taken only from a state folder that is the member's, as every read takes it.
+ *
+ * @param {ReturnType<typeof import('./board-folder.mjs').boardFolder>} folder the board's folder
+ * @param {import('../member-id.mjs').MemberId} member
+ * @returns {Promise<{ record: import('../member-record.mjs').MemberRecord | undefined } | { unreadable: string }>}
+ *   the record, undefined where none is held; or why what is held cannot be read: its place holds no
+ *   whole version, may not be read, or holds text that is no record, or the state folder is not the
+ *   member's
+ */
+export async function memberRecordAsTheForwarderReadsIt(folder, member) {
+  const { text, damaged, unreadable } = await readOwnedRecord(folder.memberRecord(member));
+  const why = damaged ?? unreadable;
+  if (why !== undefined) return { unreadable: `the member's record ${why}` };
+  if (text === undefined) return { record: undefined };
+  const refusal = await stateFolderRefusal(folder, member);
+  return refusal === undefined ? memberRecordAsRead(text) : { unreadable: refusal.message };
+}
+
 async function membersRecordText(folder, member) {
   const { text } = await readOwnedRecord(folder.memberRecord(member));
   if (text === undefined) return undefined;

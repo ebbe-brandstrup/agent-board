@@ -13,6 +13,12 @@ import { systemClock } from '../src/system-clock.mjs';
 
 const [orchestrator, builder, critic, studioCritic] = [MEMBERS.orchestrator, MEMBERS.builder, MEMBERS.critic, MEMBERS.studioCritic].map((id) => MemberId.parse(id));
 const AT = '2026-12-08T10:00:00.000Z';
+/**
+ * The board's bound on a message out of reach in these cases: a century. The messages they place are
+ * dated `AT`, earlier than the cases run, and their recipient has no receiver, so under the default
+ * bound each would get an undeliverable fact these cases are not about.
+ */
+const PLACED_STAY_IN_REACH_MS = 100 * 365 * 24 * 60 * 60 * 1000;
 const addressText = (address) => SUBJECTS.post(address).slice('board.post.'.length);
 /** What heads an empty message no program of the board's writes: headers the client library refuses to read, and none. */
 const DAMAGED_HEADERS = { 'headers nobody can read': UNREADABLE_HEADERS, 'no headers': undefined };
@@ -20,7 +26,7 @@ const DAMAGED_HEADERS = { 'headers nobody can read': UNREADABLE_HEADERS, 'no hea
 describe("a message of a stream's or a bucket's, other than a post, that cannot be read", () => {
   let board;
   beforeEach(async () => {
-    board = await newNatsBoard();
+    board = await newNatsBoard({ leases: { undeliverable: PLACED_STAY_IN_REACH_MS } });
     await board.grant(GRANTS);
   });
   afterEach(async () => {

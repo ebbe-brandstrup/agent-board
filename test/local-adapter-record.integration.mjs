@@ -100,6 +100,8 @@ test("a taken message's acknowledgement is a request in its recipient's outbox, 
   await boardFolderInThisForm(root, systemTiming.clock.now);
   const folder = boardFolder(root);
   const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
+  await mkdir(folder.grants, { recursive: true });
+  await writeFile(path.join(folder.grants, 'members.json'), JSON.stringify({ members: { [builder]: { address: [critic] }, [critic]: {} } }));
   const id = BoardId.fresh(systemClock);
   await recordedAndPublished(folder, { id, from: builder, to: critic, text: 'take me' });
   const board = openLocalBoard(root, systemTiming, withoutBoardEntry(scratch));

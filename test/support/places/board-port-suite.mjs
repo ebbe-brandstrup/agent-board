@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { GRANTS, MEMBERS } from '../values/members.mjs';
 import { afterAWholePass } from './pass-marker.mjs';
 import { BoardId } from '../../../src/ids.mjs';
-import { meaningOfUndeliverable, newFact } from '../../../src/records.mjs';
 import { MemberId } from '../../../src/member-id.mjs';
 import { BoardRefusal, isOfOneMessage } from '../../../src/refusal.mjs';
 import { SessionId } from '../../../src/session-id.mjs';
@@ -46,12 +45,11 @@ const asId = (text) => BoardId.parse(text);
  *   and resolves to a function that lets them go on; `grant(table, name?)`
  *   writes a grants table; `start()` starts a forwarder and `stop()` stops every one; `fillOutbox(member)`
  *   places as many requests for the member as the board holds waiting, while no forwarder runs;
- *   `recordAsDecided(records, { from, to })` records facts about a message between `from` and `to` as
- *   one decision of the board's forwarder, as its own rules record one no member asks for;
  *   `close()` closes the ports and the board
- * @param {{ capabilities: { refusesImpersonation: true | string }, verifiesSenders: { withoutUser: string } }} traits
+ * @param {{ capabilities: { refusesImpersonation: true | string, refusesListenOutsideGrants: true | string }, verifiesSenders: { withoutUser: string } }} traits
  *   the board factory's own: whether one member's caller is refused acting as another, or the reason it
- *   is not, and what the board verifies a sender whose grants entry names no user by
+ *   is not; whether a member the grants no longer define is refused a listen by the grants, or the
+ *   reason it is not; and what the board verifies a sender whose grants entry names no user by
  */
 export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
   describe('the board port', () => {
@@ -240,23 +238,6 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.deepEqual((await portAs(critic).posts(critic, builder)).map(({ id, text }) => [id.toString(), text]), [[asked.id, 'ready for review'], [later.id, 'another']]);
     });
 
-    const undeliverableOf = (id) => newFact({ fact: 'undeliverable', about: asId(id), by: critic, at: '2026-12-01T10:05:00.000Z', state: 'deaf', since: '2026-12-01T10:00:00.000Z' });
-
-    test('an undeliverable fact round-trips with its state and since, and its message\'s facts give it beside the others, with what it means', async () => {
-      const { id } = await post('not handed to any session');
-      await board.recordAsDecided([undeliverableOf(id)], { from: builder, to: critic });
-      const facts = await portAs(critic).facts(critic, asId(id));
-      assert.deepEqual([Object.keys(facts).sort(), facts.undeliverable], [['delivered', 'undeliverable'], { at: '2026-12-01T10:05:00.000Z', state: 'deaf', since: '2026-12-01T10:00:00.000Z', means: meaningOfUndeliverable('deaf') }]);
-    });
-
-    test('a read recorded after an undeliverable fact is recorded as any read is, and the message\'s facts give both', async () => {
-      const { id } = await post('read after all');
-      await board.recordAsDecided([undeliverableOf(id)], { from: builder, to: critic });
-      await read(id);
-      const facts = await portAs(critic).facts(critic, asId(id));
-      assert.deepEqual([Object.keys(facts).sort(), facts.undeliverable.state, typeof facts.read], [['delivered', 'read', 'undeliverable'], 'deaf', 'string']);
-    });
-
     test('a member the grants let address someone may post, and one they let address no one may not', async () => {
       assert.deepEqual([await portAs(builder).mayPost(builder), await portAs(outsider).mayPost(outsider)], [true, false]);
     });
@@ -289,6 +270,17 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       const armed = (await portAs().armedReceiver(critic))?.toString();
       assert.equal(receivers.filter((receiver) => receiver.toString() === armed).length, 1);
       assert.equal((await portAs().armedReceiver(critic))?.toString(), armed);
+    });
+
+    test('a listen and a look for unread messages by a member the grants no longer define are refused not-granted, as its read is', { skip: capabilities.refusesListenOutsideGrants === true ? false : capabilities.refusesListenOutsideGrants }, async () => {
+      const port = portAs(critic);
+      const { id } = await post('to a member about to be dropped');
+      const { [critic.toString()]: _dropped, ...others } = GRANTS.members;
+      await board.grant({ members: others });
+      await assert.rejects(port.take(critic, { timeout: NONE_WITHIN_MS }), refusedAs('not-granted'));
+      await assert.rejects(port.nextUnread(critic, { session, timeout: NONE_WITHIN_MS }), refusedAs('not-granted'));
+      await assert.rejects(port.unreadCount(critic, session), refusedAs('not-granted'));
+      await assert.rejects(port.markRead(asId(id), critic), refusedAs('not-granted'));
     });
 
     test("a member may not commit another member's wake, release its hand-overs, nor read its wake record", { skip: capabilities.refusesImpersonation === true ? false : capabilities.refusesImpersonation }, async () => {

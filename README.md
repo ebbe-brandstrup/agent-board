@@ -27,8 +27,9 @@ one that is not (10 s); `idle`, a board in use from one that is not (5 min), the
 `board forward --idle <ms>` sets one for a forwarder run by hand; `presence`, a member whose receiver runs from one whose receiver does not (30 s);
 `redelivery`, on NATS, a listener that took a message from one that did not (30 s); `connection`, a NATS server that is there from one
 that is not (60 s); `staleWrite`, a write in progress from one a crashed command left (60 s); `send`, a trace
-receiver that takes a batch from one that does not (10 s); and `turn`, a session in a turn from one whose turn's events
-stopped coming (10 min). A lease shorter than it should be costs repeated work, never
+receiver that takes a batch from one that does not (10 s); `turn`, a session in a turn from one whose turn's events
+stopped coming (10 min); and `undeliverable`, a message that may yet reach a session of its recipient from one that no
+session was in reach to read, which then gets its undeliverable fact (5 min). A lease shorter than it should be costs repeated work, never
 a lost message, and nothing the board holds is refused or dropped for being slow:
 
 ```json
@@ -70,7 +71,7 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 | `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }`; a message the board holds and cannot read comes in its turn as `{ "id", "unreadable" }`, saying why; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to; a message comes again where the board did not get the listen's acknowledgement of it, and on a NATS board every message comes again, from the first, where the member's listener was removed from the server |
 | `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": "no-forwarder" }` (or `"unreachable"` with a `"why"`, the board's own reason, where the board was lost, or answered and refused every check, while waiting for the outcome) once the board holds the request to record it when a forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
 | `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }`, or `{ "present": false }` where a `--ttl` of 0 ends the listening a heartbeat gave; a member whose receiver listens stays present |
-| `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it, and, where the board holds that no session of its recipient could be handed it, `"undeliverable": { "at", "state", "since", "means" }`: the recipient's state then and since when, and what that means and what to do; `{}` otherwise, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
+| `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it, and, where the board holds that no session of its recipient was in reach to read it, `"undeliverable": { "at", "state", "since", "means" }`: the recipient's state then and since when, and what that means and what to do; `{}` otherwise, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
 | `board present <id>` | `{ "present": true }` or `{ "present": false }` |
 | `board state <id>` | `{ "state", "since", "means" }`: `working`, `listening`, `deaf` or `offline`, since when, where the board knows, and what the state means for a message posted to the member and what to do |
 | `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them, one the board holds and cannot read as `{ "id", "unreadable" }` in its place |
@@ -412,13 +413,21 @@ the model newly saw from the session's transcript. A read the board cannot recor
 member's requests until it is.
 
 **An answer that carries a fact or a state says what it means.** An agent learns the board from its answers, not
-from this document. Where the board holds that no session of a message's recipient could be handed it, `board facts`
+from this document. Where the board holds that no session of a message's recipient was in reach to read it, `board facts`
 gives the message's `undeliverable` fact, with the recipient's state at that moment, since when, and `means`, the
 board's own sentence naming that state: the message stays on the board unread and reaches the member's next session or
-run without being sent again; posting it again makes a second message the member will read as well, while posting it
+run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it
 with the same `--id` is the same message and changes nothing; and a read recorded later means it was read after all.
 A message's outcome is its read where one is held, and otherwise its undeliverable fact; a read after the fact is
 recorded as any read is, and both stand. `board state` gives each state's `means` the same way.
+
+**No message ends in silence.** The forwarder writes a message's undeliverable fact once, for as long as the board's
+`undeliverable` lease, no session of its recipient was in reach to read it: no receiver or heartbeat of the member's
+was attached, or the session its receiver serves was handed the message and did not read it, or the grants no longer
+define the member.
+A session in a turn holds the fact back while its turn lasts, since a turn reads what reached it; nothing else does, so
+a harness that reports no turns still gets every fact. A member dropped from the grants is handed nothing more on a
+local board, and on a NATS board once its credential is revoked.
 
 **A run of a session is handed each message once.** A receiver learns its session from its harness. Before each wake
 it commits, in one write somewhere only the member writes, which messages it hands to the session's run and when, so a

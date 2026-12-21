@@ -97,11 +97,23 @@ export function memberRecordOperations(store, { clock, harnessLives }) {
  * @returns {MemberRecord | undefined}
  */
 export function memberRecordOrNone(text) {
-  if (text === undefined) return undefined;
+  return memberRecordAsRead(text).record;
+}
+
+/**
+ * A member's record as a board holds it, or why what is held is no record, for a reader that says
+ * damage rather than only reading past it.
+ *
+ * @param {string | undefined} text the record's text, undefined where the board holds none
+ * @returns {{ record: MemberRecord | undefined } | { unreadable: string }} the record, undefined
+ *   where none is held; or why the text does not parse
+ */
+export function memberRecordAsRead(text) {
+  if (text === undefined) return { record: undefined };
   try {
-    return parseMemberRecord(text);
+    return { record: parseMemberRecord(text) };
   } catch (error) {
-    if (error instanceof BoardRefusal) return undefined;
+    if (error instanceof BoardRefusal) return { unreadable: error.message };
     throw error;
   }
 }

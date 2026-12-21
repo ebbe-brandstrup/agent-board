@@ -113,7 +113,7 @@ function addressOfMessage(id, text) {
  * @returns {Promise<{ value: T } | { error: unknown } | undefined>} as `readOr` reads it; undefined where none is stored
  * @throws what the server or the connection raised
  */
-async function storedAt(client, subject, parse, sayFault) {
+export async function storedAt(client, subject, parse, sayFault) {
   const stored = await client.get(STREAM, subject);
   return stored === null ? undefined : readOr(subject, () => parse(stored.string()), sayFault);
 }

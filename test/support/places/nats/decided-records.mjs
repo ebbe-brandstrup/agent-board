@@ -2,6 +2,7 @@ import { connectWith } from '../../../../src/nats/connect.mjs';
 import { mintUser } from '../../../../src/nats/credential.mjs';
 import { forwarderPermissions } from '../../../../src/nats/permissions.mjs';
 import { append } from '../../../../src/nats/record.mjs';
+import { appendUndeliverable, wakeRecordAsRead } from '../../../../src/nats/undeliverable.mjs';
 import { systemTiming } from '../../values/clock.mjs';
 
 /**
@@ -26,4 +27,42 @@ export async function recordedAsDecided(server, records, between) {
   } finally {
     await client.close();
   }
+}
+
+/** Runs `work` with a client of a user minted with a forwarder's permissions on the board's server, closing it after. */
+async function asAForwarder(server, work) {
+  const { credential } = await mintUser({ account: server.account, signingSeed: server.signingSeed, name: 'forwarder', permissions: forwarderPermissions() });
+  const client = await connectWith({ server: server.url, ca: server.ca }, credential, systemTiming);
+  try {
+    return await work(client);
+  } finally {
+    await client.close();
+  }
+}
+
+/**
+ * Appends undeliverable facts about one message on a NATS board as its forwarder's pass appends
+ * those it decided (`appendUndeliverable`), under a user minted with a forwarder's permissions.
+ *
+ * @param {{ url: string, ca?: string, account: string, signingSeed: string }} server as `newNatsBoard` gives it
+ * @param {import('../../../../src/records.mjs').Fact[]} facts
+ * @param {{ from: import('../../../../src/member-id.mjs').MemberId, to: import('../../../../src/member-id.mjs').MemberId }} between
+ *   whom the message the facts are about is between
+ */
+export function undeliverableAppended(server, facts, between) {
+  const sayFault = (subject, error) => {
+    throw new Error(`${subject}: ${error.message}`);
+  };
+  return asAForwarder(server, (client) => appendUndeliverable(client, facts.map((fact) => ({ fact, address: { ...between, id: fact.about } })), sayFault));
+}
+
+/**
+ * The member's wake record as a NATS board's forwarder reads it (`wakeRecordAsRead`), under a user
+ * minted with a forwarder's permissions.
+ *
+ * @param {{ url: string, ca?: string, account: string, signingSeed: string }} server
+ * @param {import('../../../../src/member-id.mjs').MemberId} member
+ */
+export function wakeRecordAsTheForwarderReadsIt(server, member) {
+  return asAForwarder(server, (client) => wakeRecordAsRead(client, member));
 }

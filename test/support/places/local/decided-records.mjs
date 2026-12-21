@@ -1,6 +1,8 @@
 import { boardFolder } from '../../../../src/local/board-folder.mjs';
 import { readOwnedRecord } from '../../../../src/local/owned-record.mjs';
 import { openRecordForWriting } from '../../../../src/local/record-store.mjs';
+import { appendUndeliverable } from '../../../../src/local/undeliverable.mjs';
+import { wakeRecordAsRead } from '../../../../src/local/wake-records.mjs';
 import { systemTiming } from '../../values/clock.mjs';
 import { eventually, NO_CASE } from '../../values/watchdog.mjs';
 
@@ -26,4 +28,39 @@ export async function recordedAsDecided(board, records) {
   }
   await board.start();
   await eventually(NO_CASE, () => readOwnedRecord(folder.views.mark), ({ text }) => text !== undefined && JSON.parse(text).commit >= commit, 'the decided records are published');
+}
+
+/**
+ * Appends undeliverable facts on a local board as its forwarder's pass appends those it decided
+ * (`appendUndeliverable`), with the board's forwarders stopped meanwhile, and resolves once the
+ * forwarder started again has published the record as it then is.
+ *
+ * @param {object} board as `newLocalBoard` makes it
+ * @param {import('../../../../src/records.mjs').Fact[]} facts
+ */
+export async function undeliverableAppended(board, facts) {
+  const folder = boardFolder(board.folder);
+  await board.stop();
+  const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
+  let commit;
+  try {
+    await appendUndeliverable(record, facts, (at, error) => {
+      throw new Error(`${at}: ${error.message}`);
+    });
+    commit = record.commitNumber();
+  } finally {
+    record.close();
+  }
+  await board.start();
+  await eventually(NO_CASE, () => readOwnedRecord(folder.views.mark), ({ text }) => text !== undefined && JSON.parse(text).commit >= commit, 'the appended facts are published');
+}
+
+/**
+ * The member's wake record as a local board's forwarder reads it (`wakeRecordAsRead`).
+ *
+ * @param {object} board as `newLocalBoard` makes it
+ * @param {import('../../../../src/member-id.mjs').MemberId} member
+ */
+export function wakeRecordAsTheForwarderReadsIt(board, member) {
+  return wakeRecordAsRead(boardFolder(board.folder), member);
 }

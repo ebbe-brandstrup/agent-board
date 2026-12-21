@@ -21,6 +21,12 @@ export const DEFAULT_LEASES = Object.freeze({
   send: 10_000,
   /** A member's turn claim, as each event of its turn renews it: a session in a turn from one whose turn's events stopped coming. */
   turn: 600_000,
+  /**
+   * A message out of reach of every session of its recipient: one that may yet be handed over from one
+   * that gets its undeliverable fact. Longer than the gap between a wake and the turn that re-arms its
+   * receiver, and long enough that a person answering a held session usually comes first.
+   */
+  undeliverable: 300_000,
 });
 
 /**

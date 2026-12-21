@@ -1,7 +1,7 @@
 import { BoardId } from '../ids.mjs';
 import { handedItem, readOrStandIn } from '../unreadable.mjs';
 import { handedTo } from '../wake-record.mjs';
-import { ownFoldersOf } from './board-folders.mjs';
+import { definedMembersFolders } from './board-folders.mjs';
 import { firstFound } from './board-waits.mjs';
 import { readViews } from './view-reads.mjs';
 import { readWakeRecord } from './wake-records.mjs';
@@ -11,20 +11,21 @@ import { readWakeRecord } from './wake-records.mjs';
  * to the current run of `session` and is not in `except`. The head is read before the wake record,
  * so a message read and dropped from the wake record between the two can be given here; the
  * receiver's check of the read once its wake is committed is what keeps it from a run that has read
- * it. One the board holds and cannot read is given as its stand-in, in its turn.
+ * it. One the board holds and cannot read is given as its stand-in, in its turn. Refused
+ * `not-granted` for a member the grants do not define, as `unreadCount` is (`definedMembersFolders`).
  *
  * @param {import('./board-waits.mjs').Waiting} waiting
  * @returns {Promise<object | undefined>} undefined where none came by `timeout` or the command's deadline
  */
 export async function nextUnread(folder, member, session, timeout, except, waiting) {
-  const own = await ownFoldersOf(folder, member);
+  const own = await definedMembersFolders(folder, member);
   const post = await firstFound(() => firstWaiting(folder, own, session, except), timeout, waiting);
   return post === undefined ? undefined : handedItem(post);
 }
 
 /** @returns {Promise<number>} how many unread messages `nextUnread` would give `session`'s run now, one after another */
 export async function unreadCount(folder, member, session) {
-  const own = await ownFoldersOf(folder, member);
+  const own = await definedMembersFolders(folder, member);
   return readViews(folder, async (views) => (await waitingFor(views, own, session, new Set())).length);
 }
 

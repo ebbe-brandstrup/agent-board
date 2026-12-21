@@ -2,7 +2,8 @@ import { BoardId } from '../ids.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { EMPTY_WAKE_RECORD, handedIds, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
 import { ownFoldersOf, requireOwnFolders, writerInOwnFolders } from './board-folders.mjs';
-import { commitOwnedRecord, readWholeOwnedRecord } from './owned-record.mjs';
+import { commitOwnedRecord, readOwnedRecord, readWholeOwnedRecord } from './owned-record.mjs';
+import { stateFolderRefusal } from './state-folder.mjs';
 import { readViews } from './view-reads.mjs';
 
 /**
@@ -82,4 +83,31 @@ async function readAmong(folder, member, ids) {
     }
     return read;
   });
+}
+
+/**
+ * The member's wake record as a reader that writes nothing reads it, such as the board's forwarder,
+ * which runs as whichever user owns the board and is not the member's. A record is taken only from a
+ * state folder that is the member's.
+ *
+ * @param {ReturnType<typeof import('./board-folder.mjs').boardFolder>} folder the board's folder
+ * @param {import('../member-id.mjs').MemberId} member
+ * @returns {Promise<{ record: import('../wake-record.mjs').WakeRecord } | { unreadable: string }>} the
+ *   record, the empty one where none was ever committed; or why it cannot be read: its place holds no
+ *   whole version, may not be read, or holds text the board did not write, or the state folder is
+ *   not the member's
+ */
+export async function wakeRecordAsRead(folder, member) {
+  const { text, damaged, unreadable } = await readOwnedRecord(folder.wakes(member));
+  const why = damaged ?? unreadable;
+  if (why !== undefined) return { unreadable: `the member's wake record ${why}` };
+  if (text === undefined) return { record: EMPTY_WAKE_RECORD };
+  const refusal = await stateFolderRefusal(folder, member);
+  if (refusal !== undefined) return { unreadable: refusal.message };
+  try {
+    return { record: parseWakeRecord(text) };
+  } catch (error) {
+    if (error instanceof BoardRefusal) return { unreadable: error.message };
+    throw error;
+  }
 }
