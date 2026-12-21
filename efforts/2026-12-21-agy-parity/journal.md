@@ -126,3 +126,8 @@ Round 6 judged: stale receiver after `/new` (plan A17b: receiver ends once super
 old receiver gone), approval claim narrowed to prefix naming command, verb and member with the six operators measured,
 A24 baseline setup noted. The "48 events" count was replaced by "the same value on every hook event" is acceptable since
 it is a probe observation.
+
+## Review round 7 judged
+Incorporated: run supersession is a fact the agy door appends at start/first model call, held per process in the wake
+record (receiver only reads); not-offered surfaces (desktop app, IDE, swarm) stated by a check in T10; per-criterion
+invocation and baseline table; recording sanitisation keeps id equality.
