@@ -1,7 +1,8 @@
-import { handedMessage, parseRecord } from '../records.mjs';
+import { handedItem, standInWhereUnreadable } from '../unreadable.mjs';
 import { handedTo } from '../wake-record.mjs';
 import { isLive } from './stream-views.mjs';
-import { BUCKETS, STREAM } from './layout.mjs';
+import { BUCKETS } from './layout.mjs';
+import { isHeldAt, postAt } from './messages.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { addressOrUndefined, ASKS, LOOK_WALK, lookWalk } from './unread-walk.mjs';
 import { answeredWalk } from '../walk.mjs';
@@ -23,6 +24,8 @@ import { answeredWalk } from '../walk.mjs';
  */
 export function unreadOf(client, member, wakes) {
   const { clock } = client;
+  /** Whether the board holds the read of the message at `address`. */
+  const isRead = (address) => isHeldAt(client, SUBJECTS.fact('read', address));
   const handedToRun = async (session) => handedTo((await wakes.read()).record, session);
 
   /**
@@ -75,14 +78,14 @@ export function unreadOf(client, member, wakes) {
   function firstNotIn(passing, entries, deadline) {
     return answeredWalk(lookWalk(entries, passing), {
       [ASKS.timeLeft]: () => clock.now() < deadline,
-      [ASKS.read]: async ({ address }) => (await client.get(STREAM, SUBJECTS.fact('read', address))) !== null,
+      [ASKS.read]: ({ address }) => isRead(address),
       [ASKS.settle]: async ({ key }) => {
         await client.removeKey(BUCKETS.unread, key);
         entries.delete(key);
       },
       [ASKS.post]: async ({ address }) => {
-        const stored = await client.get(STREAM, SUBJECTS.post(address));
-        return stored === null ? undefined : handedMessage(parseRecord(stored.string()));
+        const post = await postAt(client, address).catch(standInWhereUnreadable(address.id));
+        return post === undefined ? undefined : handedItem(post);
       },
     }, LOOK_WALK);
   }
@@ -96,7 +99,7 @@ export function unreadOf(client, member, wakes) {
     let waiting = 0;
     for (const address of await liveAddresses()) {
       if (known.has(address.id.toString())) continue;
-      if ((await client.get(STREAM, SUBJECTS.fact('read', address))) === null) waiting += 1;
+      if (!(await isRead(address))) waiting += 1;
     }
     return waiting;
   }
@@ -111,7 +114,7 @@ export function unreadOf(client, member, wakes) {
     const read = new Set();
     for (const id of ids) {
       const address = live.get(id);
-      if (address === undefined || (await client.get(STREAM, SUBJECTS.fact('read', address))) !== null) read.add(id);
+      if (address === undefined || await isRead(address)) read.add(id);
     }
     return read;
   }

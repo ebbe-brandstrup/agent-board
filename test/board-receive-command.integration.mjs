@@ -1,7 +1,7 @@
 import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import path from 'node:path';
 import { commandPath } from './support/places/commands.mjs';
@@ -40,9 +40,9 @@ const BOARDS = {
 /** A message as a session is shown it on the local board, its sender's entry naming no user. */
 const frameOf = (posted, text) => frameShown(posted, { from: builder, text, verifiedBy: 'grants-alone' });
 
-/** Starts an agy-row receiver of the critic on `session`, which runs until it ends or the case does; `stdout` resolves to what it printed. */
-async function agyReceiver(env, session) {
-  const receiver = await startWatched(process.execPath, [RECEIVE, '--as', critic, '--harness', 'agy', '--session', session], { env, stdio: ['ignore', 'pipe', 'ignore'] });
+/** Starts an agy-row receiver of `member`, the critic unless given, on `session`, which runs until it ends or the case does; `stdout` resolves to what it printed. */
+async function agyReceiver(env, session, member = critic) {
+  const receiver = await startWatched(process.execPath, [RECEIVE, '--as', member, '--harness', 'agy', '--session', session], { env, stdio: ['ignore', 'pipe', 'ignore'] });
   return { ...receiver, stdout: textOf(receiver.child.stdout) };
 }
 
@@ -190,6 +190,31 @@ describe('board-receive on a local board', () => {
     } finally {
       paused.kill('SIGCONT');
     }
+  });
+
+  test("receivers started before a forwarder failed on the record, and while it had, and a listen started while it had, wait through it, and each gives the post made once the record is put back", async ({ signal }) => {
+    const { record } = boardFolder(board.folder);
+    const before = await waitingReceiver('before-the-failure');
+    await eventually(signal, isPresent, (present) => present, 'the receiver started before the failure makes its member present');
+    await board.stop();
+    const putBack = path.join(await scratch(), 'record.sqlite');
+    await copyFile(record, putBack);
+    await writeFile(record, 'not the record'.repeat(64));
+    await board.allowForwarders();
+    const { value: queued } = await board.run(['post', '--from', builder, '--to', critic, 'while it fails']);
+    assert.deepEqual([queued.queued, /the board's forwarder ended/.test(queued.why)], ['unreachable', true], JSON.stringify(queued));
+    const during = await agyReceiver(env(), 'during-the-failure', MEMBERS.orchestrator);
+    started.push(during);
+    await eventually(signal, () => board.present(MEMBERS.orchestrator), (present) => present, 'the receiver started during the failure makes its member present');
+    const listening = runCommand('board', ['listen', '--as', builder, '--timeout', '120000'], env());
+    await copyFile(putBack, record);
+    const forBuilder = (await board.run(['post', '--from', critic, '--to', builder, 'for the listen'])).value;
+    const forOrchestrator = (await board.run(['post', '--from', critic, '--to', MEMBERS.orchestrator, 'once it is put back'])).value;
+    const [[beforeStatus], [duringStatus]] = await Promise.all([settles(signal, before.exited, 'the receiver started before hands over'), settles(signal, during.exited, 'the receiver started during hands over')]);
+    assert.deepEqual([beforeStatus, (await before.stdout).startsWith('Message '), (await before.stdout).includes('while it fails')], [0, true, true]);
+    const listened = await settles(signal, listening, 'the listen gives the post');
+    assert.deepEqual([listened.status, JSON.parse(listened.stdout).id, JSON.parse(listened.stdout).text], [0, forBuilder.id, 'for the listen']);
+    assert.deepEqual([duringStatus, (await during.stdout).startsWith(`Message ${forOrchestrator.id} `), (await during.stdout).includes('once it is put back')], [0, true, true]);
   });
 
   test('a receiver whose wake record the local board cannot open refuses as board-failed with exit 1, handing nothing over, and leaves the message for a receiver that can open it', async () => {

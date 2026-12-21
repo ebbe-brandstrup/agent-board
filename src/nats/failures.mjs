@@ -29,6 +29,28 @@ const MADE_WRONGLY = [TypeError, RangeError, ReferenceError, InvalidArgumentErro
 /** The client library's text for a request whose connection closed under it, which says nothing of why. */
 const CLOSED_UNDER_A_REQUEST = 'connection closed';
 
+/**
+ * A request's answer that is a message of a stream's whose headers cannot be read, or are the
+ * server's own words, which no writer of the board's gives one (`settlingEveryRequest`): what the
+ * board holds and cannot read, and no failure of the server's or the connection's. `answer` is the
+ * message as it arrived, which `stored-messages.mjs` gives the request's asker as a message like any other.
+ */
+export class UnreadableAnswer extends BoardRefusal {
+  constructor(answer, why) {
+    super('bad-record', `the board's stream holds a message whose headers cannot be read: ${why}`);
+    this.answer = answer;
+  }
+}
+
+/** The stops of the runs a connection is made for, as a wait on it ends with them. */
+const STOPS = new WeakSet();
+
+/** @returns {unknown} `reason`, the reason the run's signal aborted with, noted as ending all the work on the run's connection */
+export function stopOfTheRun(reason) {
+  STOPS.add(reason);
+  return reason;
+}
+
 /** The errors a connection raised. */
 const RAISED = new WeakSet();
 
@@ -65,9 +87,9 @@ export async function connecting(server, connect) {
   }
 }
 
-/** The connection `nc`, its properties and calls its own, with what a call raises, at once, later or among its replies, noted as the connection's. */
+/** The connection `nc`, its properties and calls its own, with what a call raises, at once or later, noted as the connection's. */
 function notingWhatItRaises(nc) {
-  return withCallsReplaced(nc, (call) => {
+  const noting = (call) => {
     let result;
     try {
       result = call();
@@ -75,31 +97,14 @@ function notingWhatItRaises(nc) {
       throw raisedByACall(error);
     }
     if (typeof result?.then !== 'function') return result;
-    return result.then(notingWhileIterated, (error) => {
+    return result.then((value) => value, (error) => {
       throw raisedByACall(error);
     });
-  });
-}
-
-/** The replies to a request for many, which fail as they are iterated, with what that raises noted; any other result as it is. */
-function notingWhileIterated(result) {
-  if (typeof result?.[Symbol.asyncIterator] !== 'function') return result;
-  return withCallsReplaced(result, (call, name) => (name === Symbol.asyncIterator ? iterated(call()) : call()));
-}
-
-async function* iterated(replies) {
-  try {
-    yield* { [Symbol.asyncIterator]: () => replies };
-  } catch (error) {
-    throw raisedByACall(error);
-  }
-}
-
-function withCallsReplaced(object, replace) {
-  return new Proxy(object, {
+  };
+  return new Proxy(nc, {
     get: (target, name) => {
       const value = Reflect.get(target, name, target);
-      return typeof value === 'function' ? (...args) => replace(() => value.apply(target, args), name) : value;
+      return typeof value === 'function' ? (...args) => noting(() => value.apply(target, args)) : value;
     },
   });
 }
@@ -140,7 +145,7 @@ export function whileOpenOn(nc, closing, server) {
     try {
       return await Promise.race([work, closed.promise]);
     } catch (error) {
-      if (saysOnlyThatItClosed(error) || (nc.isClosed() && isUnanswered(error))) await closed.promise;
+      if (saysOnlyThatItClosed(error) || (nc.isClosed() && isTimedOut(error))) await closed.promise;
       throw asRefusal(error, server);
     } finally {
       leave();
@@ -180,7 +185,7 @@ export function clockWhileOpen(closing, clock) {
  *
  * @returns {() => void} takes `react` off the signal
  */
-function onceAborted(signal, react) {
+export function onceAborted(signal, react) {
   const aborted = () => react(signal.reason);
   if (signal?.aborted) aborted();
   else signal?.addEventListener('abort', aborted, { once: true });
@@ -191,7 +196,7 @@ function saysOnlyThatItClosed(error) {
   return withItsCauses(error).some((one) => one instanceof ClosedConnectionError || (one instanceof RequestError && one.message === CLOSED_UNDER_A_REQUEST));
 }
 
-function isUnanswered(error) {
+function isTimedOut(error) {
   return withItsCauses(error).some((one) => one instanceof TimeoutError);
 }
 
@@ -207,14 +212,16 @@ function answered(refusal) {
 
 /**
  * Whether a failure of work on the board is one the server or the connection to it raised, or a
- * refusal made of one, rather than a fault met in the board's own code, which `whileOpenOn` gives
- * back as it is.
+ * refusal made of one, or the stop of the run the connection was made for, any of which ends the
+ * work, rather than a record that cannot be read (`UnreadableAnswer`) or a fault met in the board's own
+ * code, which `whileOpenOn` gives back as it is.
  *
  * @param {unknown} error
  * @returns {boolean}
  */
 export function isOfTheBoard(error) {
-  if (error instanceof BoardRefusal) return true;
+  if (error instanceof UnreadableAnswer) return false;
+  if (error instanceof BoardRefusal || STOPS.has(error)) return true;
   return withItsCauses(error).some((one) => one instanceof PermissionViolationError || one instanceof JetStreamApiError || one instanceof JetStreamError || RAISED.has(one));
 }
 
@@ -240,7 +247,7 @@ export function isOfTheBoard(error) {
  * @returns {unknown} a `BoardRefusal`, or `error` itself
  */
 function asRefusal(error, server) {
-  if (error instanceof BoardRefusal || !isOfTheBoard(error)) return error;
+  if (error instanceof BoardRefusal || STOPS.has(error) || !isOfTheBoard(error)) return error;
   const causes = withItsCauses(error);
   if (requestNotPermitted(error) !== undefined) return answered(new BoardRefusal('not-granted', "the board's server refused a request its credential does not permit; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
   if (causes.some((one) => one instanceof JetStreamApiError || one instanceof JetStreamError)) return answered(new BoardRefusal('board-failed', error.message));

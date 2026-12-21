@@ -7,15 +7,16 @@ import { take } from '../src/nats/adapter.mjs';
 import { append, recordFor } from '../src/nats/record.mjs';
 import { requestsOf } from '../src/nats/request-slots.mjs';
 import { isDecided } from '../src/forwarder/decisions.mjs';
-import { ASKS, requestFileName } from '../src/forwarder/requests.mjs';
+import { ASKS, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { submitPost } from '../src/forwarder/submission.mjs';
 import { BoardRefusal, isOfOneMessage, ofOneMessage } from '../src/refusal.mjs';
-import { askedAgain, reasking } from '../src/nats/asking-again.mjs';
+import { askedAgain, NeverAnswered, reasking } from '../src/nats/asking-again.mjs';
 import { clientOver } from '../src/nats/board-client.mjs';
 import { connectionLimits } from '../src/nats/connect.mjs';
 import { listing } from '../src/nats/stream-views.mjs';
+import { storedMessage } from '../src/nats/stored-messages.mjs';
 import { atomicBatch } from '../src/nats/stream-writes.mjs';
-import { connecting } from '../src/nats/failures.mjs';
+import { connecting, isOfTheBoard } from '../src/nats/failures.mjs';
 import { REQUESTS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { unreadOf } from '../src/nats/unread.mjs';
@@ -55,6 +56,26 @@ test('work a server leaves unanswered in time while its connection is open is as
   const nc = connectionAnswering({ unanswered: 2 });
   assert.equal(await askedAgain(nc, () => nc.request()), 'answered');
   assert.equal(nc.asked(), 3);
+});
+
+test('work a server never answers stops being asked again once its bound has passed, as no-board, and not before', async () => {
+  const clock = boundedClock();
+  const nc = connectionAnswering({ unanswered: Infinity });
+  const asked = askedAgain(nc, async () => { await clock.sleep(1000); return nc.request(); }, { clock, within: 3500 });
+  await assert.rejects(asked, (error) => error instanceof NeverAnswered && error.code === 'no-board' && error.message.includes('3500'));
+  assert.deepEqual([nc.asked(), clock.slept.length], [4, 4]);
+});
+
+test("a run's stop ends an ask under way with the stop's own reason, and work begun after the stop is asked once", async (t) => {
+  const stop = new AbortController();
+  const reason = new Error('stopped');
+  const waiting = askedAgain(connectionAnswering({ unanswered: 0 }), () => new Promise(() => {}), { signal: stop.signal });
+  stop.abort(reason);
+  await assert.rejects(settles(t.signal, waiting, 'the ask ends with the run'), (error) => error === reason && isOfTheBoard(error));
+  assert.equal(await askedAgain(connectionAnswering({ unanswered: 0 }), async () => 'released', { signal: stop.signal }), 'released');
+  const silent = connectionAnswering({ unanswered: Infinity });
+  await assert.rejects(askedAgain(silent, () => silent.request(), { signal: stop.signal }), (error) => error === reason);
+  assert.equal(silent.asked(), 1);
 });
 
 test('work stops being asked again once the connection has closed, and fails as the work did', async () => {
@@ -144,10 +165,14 @@ function listenerClient({ pulls = [], clock }) {
   return { client, calls };
 }
 
-const pulledPost = () => ({
-  reply: '$JS.ACK.board.listener.1.1.1.1.0',
-  string: () => serialiseRecord(newPost({ id: BoardId.fresh(systemClock), from: builder, to: critic, text: 'hello', verifiedBy: 'credential', at: '2026-12-08T10:00:00.000Z', threadOf: () => undefined })),
-});
+const pulledPost = () => {
+  const id = BoardId.fresh(systemClock);
+  return {
+    subject: SUBJECTS.post({ to: critic, id, from: builder }),
+    reply: '$JS.ACK.board.listener.1.1.1.1.0',
+    string: () => serialiseRecord(newPost({ id, from: builder, to: critic, text: 'hello', verifiedBy: 'credential', at: '2026-12-08T10:00:00.000Z', threadOf: () => undefined })),
+  };
+};
 
 test('a listener is made or updated redelivering after the redelivery lease, in nanoseconds', async () => {
   const clock = boundedClock();
@@ -175,6 +200,15 @@ test('a wait states its listener before each pull, so one removed while it waits
   const { client, calls } = listenerClient({ clock, pulls: [undefined, pulledPost()] });
   await take(client, critic, {}, timingOf(undefined, clock));
   assert.equal(calls.made.length, 2);
+});
+
+test('a message pulled from a subject that names no message is acknowledged, so it is given no more, and the next is handed over', async () => {
+  const clock = boundedClock();
+  const unnamed = { ...pulledPost(), subject: 'board.post.no/member.=.x.y', reply: '$JS.ACK.board.listener.1.1.1.1.1' };
+  const { client } = listenerClient({ clock, pulls: [unnamed, pulledPost()] });
+  const acknowledged = [];
+  const taken = await take({ ...client, acknowledge: async (reply) => { acknowledged.push(reply); } }, critic, {}, timingOf(undefined, clock));
+  assert.deepEqual([taken.message.text, acknowledged], ['hello', [unnamed.reply]]);
 });
 
 test('a wait whose pulls are answered at once with no message pauses before each next one', async () => {
@@ -312,22 +346,38 @@ function recordingClient() {
   const client = {
     member: critic,
     writeOnce: async (subject, text) => { stored.set(subject, text); },
-    get: async (_, subject) => (stored.has(subject) ? { string: () => stored.get(subject), json: () => JSON.parse(stored.get(subject)) } : null),
+    get: async (_, subject) => (stored.has(subject) ? { string: () => stored.get(subject) } : null),
+    first: async (_, filter) => [...stored.keys()].filter((subject) => filter.endsWith('>') && subject.startsWith(filter.slice(0, -1))).map((subject) => ({ subject }))[0] ?? null,
     whileOpen: (work) => work,
   };
   return { client, stored, door: requestsOf({ open: async () => client }, boundedClock(), { held: async () => null }) };
 }
+/** How a look-up reads a record it can read whole, led to each message by the record of its id. */
+const READ_WHOLE = { filters: () => assert.fail('every message is found by its id'), sayFault: () => assert.fail('every record is read') };
 const readRequestName = () => requestFileName({ message: BoardId.fresh(systemClock), fact: ASKS.read, attempt: BoardId.fresh(systemClock) });
+
+test("a member's slot that cannot be read holds no request under any name, so a post beside it is written and one queued already is found", async () => {
+  const unreadable = storedMessage({ get headers() { throw new Error('no name is read'); }, string: () => 'SECRET' });
+  const queued = BoardId.fresh(systemClock);
+  const slots = new Map([[SUBJECTS.request(critic, 0), unreadable], [SUBJECTS.request(critic, 1), { headers: { get: () => requestFileName({ message: queued }) }, string: () => serialiseRequest(postRequest({ to: builder, text: 'queued' })) }]]);
+  const written = [];
+  const client = { member: critic, get: async (_, subject) => slots.get(subject) ?? null, writeOnce: async (subject) => { written.push(subject); return {}; }, whileOpen: (work) => work };
+  const door = requestsOf({ open: async () => client }, boundedClock(), { held: async () => null });
+  const asking = (id) => door.write(requestFileName({ message: id }), postRequest({ to: builder, text: 'asked' }));
+  assert.equal((await asking(queued)).existing.text, 'queued');
+  assert.equal((await asking(BoardId.fresh(systemClock))).existing, undefined);
+  assert.equal(written.length, 1);
+});
 
 test('a refusal the forwarder recorded reads back to the member with its code, its reason and whether it is of the one message, and a later pass finds the request refused', async () => {
   const { client, door } = recordingClient();
   for (const refusal of [ofOneMessage(new BoardRefusal('not-granted', 'sent to someone else')), new BoardRefusal('not-granted', 'not a member the grants define')]) {
     const name = readRequestName();
-    assert.equal(isDecided(await recordFor(client, { owner: critic, name }, () => assert.fail('every record is read')), { owner: critic, name }), false);
+    assert.equal(isDecided(await recordFor(client, { owner: critic, name }, READ_WHOLE), { owner: critic, name }), false);
     await append(client, undefined, { outcome: 'refused', owner: critic, name, refusal });
     const read = await door.refusal(name);
     assert.deepEqual([read.code, read.message, isOfOneMessage(read)], [refusal.code, refusal.message, isOfOneMessage(refusal)]);
-    assert.equal(isDecided(await recordFor(client, { owner: critic, name }, () => assert.fail('every record is read')), { owner: critic, name }), true);
+    assert.equal(isDecided(await recordFor(client, { owner: critic, name }, READ_WHOLE), { owner: critic, name }), true);
   }
 });
 
@@ -338,11 +388,11 @@ test('a recorded refusal that cannot be read answers its member bad-record, as t
     stored.set(SUBJECTS.refused(critic, name), text);
     const read = await door.refusal(name);
     assert.deepEqual([read instanceof BoardRefusal, read.code, isOfOneMessage(read)], [true, 'bad-record', false], text);
-    assert.equal(isDecided(await recordFor(client, { owner: critic, name }, () => assert.fail('every record is read')), { owner: critic, name }), true);
+    assert.equal(isDecided(await recordFor(client, { owner: critic, name }, READ_WHOLE), { owner: critic, name }), true);
   }
 });
 
-test("a message whose records cannot be read is looked up all the same: who it is between where its post is there at its address, and the reason only where the post or the facts are asked for", async () => {
+test("a message whose records cannot be read is looked up all the same: who it is between where its post is there, and the reason only where the post or the facts are asked for", async () => {
   const id = BoardId.fresh(systemClock);
   const entry = { owner: critic, name: requestFileName({ message: id, fact: ASKS.read, attempt: BoardId.fresh(systemClock) }) };
   const address = { to: critic, id, from: builder };
@@ -355,7 +405,7 @@ test("a message whose records cannot be read is looked up all the same: who it i
     const unread = [];
     stored.clear();
     for (const [subject, text] of Object.entries(records)) if (text !== undefined) stored.set(subject, text);
-    const record = await recordFor(client, entry, (subject, error) => unread.push([subject, error.code]));
+    const record = await recordFor(client, entry, { filters: () => [SUBJECTS.postsTo(critic)], sayFault: (subject, error) => unread.push([subject, error.code]) });
     const { from, to } = record.addressed(id);
     return { record, unread, between: [from?.toString(), to?.toString()] };
   };
@@ -370,13 +420,18 @@ test("a message whose records cannot be read is looked up all the same: who it i
   const answered = SUBJECTS.fact('answered', address);
   const { record, unread } = await lookedUp({ ...held, [answered]: '{"kind":"SECRET"}' });
   assert.deepEqual([record.post(id).text, unread], ['held', [[answered, 'bad-record']]]);
-  refusedAsDamaged(() => record.facts(id), 'SECRET');
+  assert.ok('answered' in record.facts(id), 'a fact that cannot be read is held all the same');
+  refusedAsDamaged(() => record.facts(id).answered, 'SECRET');
   for (const [what, records] of Object.entries({
     'an address that is none': { ...held, [SUBJECTS.id(id)]: 'SECRET' },
     'the address of another message': { ...held, [SUBJECTS.id(id)]: addressText(another), [SUBJECTS.post(another)]: serialiseRecord(post) },
-    'no post at the address': { ...held, [SUBJECTS.post(address)]: undefined },
+    'an address that holds no post': { ...held, [SUBJECTS.id(id)]: addressText({ ...address, from: critic }) },
   })) {
     const looked = await lookedUp(records);
+    assert.deepEqual([looked.between, looked.record.post(id).text, looked.unread], [['run/builder', 'run/critic'], 'held', [[SUBJECTS.id(id), 'bad-record']]], `${what}: the post is found among those the member may read`);
+  }
+  for (const [what, records] of Object.entries({ 'no post': {}, "another message's post": { [SUBJECTS.post(another)]: serialiseRecord(post) } })) {
+    const looked = await lookedUp({ [SUBJECTS.id(id)]: addressText(address), ...records });
     assert.deepEqual([looked.between, looked.unread.length], [[undefined, undefined], 1], what);
     refusedAsDamaged(() => looked.record.post(id), 'SECRET');
   }
@@ -408,7 +463,7 @@ test('an atomic batch whose commit the server leaves unanswered is sent again wh
       return { json: () => ({}) };
     },
   };
-  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }], async () => null, REQUEST_WAIT_MS);
+  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }], { readLast: async () => null, requestWait: REQUEST_WAIT_MS });
   assert.equal(published.length, 4);
   assert.deepEqual([published[0] === published[1], published[2] === published[3], published[0] === published[2]], [true, true, false]);
 });
@@ -424,7 +479,7 @@ test('an atomic batch whose commit the server left unanswered, and whose last me
       throw new TimeoutError();
     },
   };
-  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }], async (subject) => ({ string: () => (subject === 'b' ? '2' : 'other') }), REQUEST_WAIT_MS);
+  await atomicBatch(nc, [{ subject: 'a', payload: '1' }, { subject: 'b', payload: '2' }], { readLast: async (subject) => ({ string: () => (subject === 'b' ? '2' : 'other') }), requestWait: REQUEST_WAIT_MS });
   assert.equal(sent, 2);
 });
 

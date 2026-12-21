@@ -5,6 +5,7 @@ import { statSync } from 'node:fs';
 import path from 'node:path';
 import { RecordUnavailable } from '../src/local/record-hold.mjs';
 import { makeRecordWhereThereIsNone, openRecordForWriting } from '../src/local/record-store.mjs';
+import { NotRecorded } from '../src/local/record-writes.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -35,23 +36,89 @@ test('a recorded decision reads back by key: the post and its facts', async () =
   record.close();
 });
 
-test('a record recorded twice keeps its first form', async () => {
+test('a decision whose record collides with one the record holds is not taken: nothing of the transaction is recorded, and the error says what was not taken', async () => {
   const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
   await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));
-  await record.decide(() => recorded(post(P1, 'second', 5), fact('delivered', P1, 5)));
-  assert.deepEqual([record.post(P1).text, record.facts(P1)], ['first', { delivered: at(0) }]);
+  await assert.rejects(record.decideAll([() => recorded(post(P2, 'beside it', 1)), () => recorded(post(P1, 'second', 5), fact('delivered', P1, 5))]), (error) => error instanceof NotRecorded && /post/.test(error.message));
+  assert.deepEqual([record.post(P1).text, record.post(P2), record.commitNumber()], ['first', undefined, 1]);
   record.close();
 });
 
-test('a decision that records nothing makes no commit: one deferred or settled, or one whose records the record holds already', async () => {
+/** A refusal of the request at `index`, as a forwarder writes in place of a decision the record does not take. */
+const refusedInstead = (index) => ({ outcome: 'refused', owner: builder, name: `request-${index}.json`, refusal: new BoardRefusal('board-failed', 'not taken') });
+
+test('a decision the record does not take whole is replaced by the one given instead, nothing of it written, and every decision beside it is recorded', async () => {
+  const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
+  await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));
+  const notTaken = [];
+  const decisions = await record.decideAll([
+    () => recorded(post(P2, 'its own', 1), fact('delivered', P2, 1)),
+    () => recorded(post(P3, 'colliding', 2), fact('delivered', P1, 2)),
+    () => recorded(fact('read', BoardId.parse('01JDQ00000000000000000000X'), 3, critic)),
+  ], { instead: (index, fault) => {
+    notTaken.push([index, fault instanceof NotRecorded]);
+    return refusedInstead(index);
+  } });
+  assert.deepEqual(decisions.map(({ outcome }) => outcome), ['recorded', 'refused', 'refused']);
+  assert.deepEqual(notTaken, [[1, true], [2, true]]);
+  assert.deepEqual([record.post(P2).text, record.post(P3), record.facts(P1), record.commitNumber()], ['its own', undefined, { delivered: at(0) }, 2]);
+  assert.deepEqual(['request-1.json', 'request-2.json'].map((name) => record.refusal(builder, name)?.code), ['board-failed', 'board-failed']);
+  record.close();
+});
+
+test('an acknowledgement of a post the record does not hold changes nothing, so it is not taken, and the decision given instead is written', async () => {
+  const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
+  await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));
+  const notHeld = () => ({ outcome: 'acknowledged', id: P2 });
+  await assert.rejects(record.decide(notHeld), (error) => error instanceof NotRecorded && /acknowledgement/.test(error.message));
+  const [decision] = await record.decideAll([notHeld], { instead: refusedInstead });
+  assert.deepEqual([decision.outcome, record.refusal(builder, 'request-0.json')?.code, record.commitNumber()], ['refused', 'board-failed', 2]);
+  record.close();
+});
+
+test('a post after a row at the last place a board reads is not taken, as no place is left for it, and is not recorded at a place past it', async () => {
+  const { DatabaseSync } = await loadSqlite();
+  const file = await newRecordFile();
+  const record = openRecordForWriting(file, { clock: systemTiming.clock });
+  await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));
+  const byHand = new DatabaseSync(file);
+  byHand.exec(`UPDATE posts SET seq = ${2 ** 52 - 1} WHERE id = '${P1}'`);
+  byHand.close();
+  for (const id of [P2, P3]) {
+    const [decision] = await record.decideAll([() => recorded(post(id, 'after it', 1), fact('delivered', id, 1))], { instead: () => refusedInstead(id) });
+    assert.equal(decision.outcome, 'refused');
+  }
+  const seen = new DatabaseSync(file);
+  assert.deepEqual(seen.prepare('SELECT id FROM posts').all().map(({ id }) => id), [P1.toString()]);
+  seen.close();
+  record.close();
+});
+
+test('a decision that records nothing makes no commit: one deferred or settled', async () => {
   const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
   await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));
   await record.decideAll([() => ({ outcome: 'deferred' }), () => ({ outcome: 'settled' })]);
-  await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));
   assert.equal(record.commitNumber(), 1);
   await record.decide(() => recorded(fact('read', P1, 3, critic)));
   assert.equal(record.commitNumber(), 2);
   record.close();
+});
+
+test("a record whose count of its commits is not its own, or that holds no count, records nothing more, and is refused in words that say what is damaged and what to do", async () => {
+  const { DatabaseSync } = await loadSqlite();
+  for (const count of ['-5', '0', '7', "'SECRET'", "X'00FF'", 'removed']) {
+    const file = await newRecordFile();
+    const record = openRecordForWriting(file, { clock: systemTiming.clock });
+    await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));
+    const byHand = new DatabaseSync(file);
+    byHand.exec(count === 'removed' ? 'DELETE FROM commits' : `UPDATE commits SET number = ${count}`);
+    byHand.close();
+    const isRefused = ({ code, message }) => code === 'bad-record' && /does not count its commits .* put back a copy/.test(message);
+    await assert.rejects(record.decide(() => recorded(post(P2, 'second', 1), fact('delivered', P2, 1))), isRefused, count);
+    assert.throws(() => record.commitNumber(), isRefused, count);
+    assert.equal(record.post(P2), undefined, count);
+    record.close();
+  }
 });
 
 test('a refusal reads back, and is published, saying whether it is of the one message, as it was refused', async () => {

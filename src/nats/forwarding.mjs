@@ -1,18 +1,21 @@
 import { randomBytes } from 'node:crypto';
-import { decideRequest, refusedDecision } from '../forwarder/decisions.mjs';
+import { decideRequest, faultedDecision } from '../forwarder/decisions.mjs';
 import { forwarderRecord, hasLiveForwarder, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
 import { runForwarding } from '../forwarder/run.mjs';
+import { readOr, sayingOnce } from '../forwarder/faults-said.mjs';
 import { readGrants } from '../local/grants-folder.mjs';
 import { requesters } from '../grants.mjs';
 import { BoardRefusal } from '../refusal.mjs';
+import { NeverAnswered } from './asking-again.mjs';
 import { connectWith } from './connect.mjs';
 import { reconnecting } from './reconnecting.mjs';
 import { mintUser } from './credential.mjs';
 import { refuseToServeAnotherForm } from './form.mjs';
 import { BUCKETS, REQUEST_NAME_HEADER, REQUESTS, SLOTS } from './layout.mjs';
-import { forwarderPermissions } from './permissions.mjs';
+import { forwarderPermissions, postFiltersUnder } from './permissions.mjs';
 import { isOfTheBoard } from './failures.mjs';
-import { append, readOr, recordFor } from './record.mjs';
+import { append, recordFor } from './record.mjs';
+import { textOf } from './stored-messages.mjs';
 import { timeText } from '../time-forms.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
@@ -28,8 +31,9 @@ import { SUBJECTS } from './subjects.mjs';
  * at the subjects their identities give them, so a forwarder stopped at any point and started again,
  * or two forwarders running at once, record each decision once. Its record is renewed as its work
  * progresses, after each request it decides (`runForwarding`). A request the server does not answer
- * in time is asked again while the connection is open, so a slow server holds the forwarder, whose
- * record then lapses, and refuses it nothing; a connection that closes, as a server restarted or a
+ * in time is asked again for the connection lease, so a slow server holds the forwarder, whose
+ * record then lapses; a read it leaves unanswered for that long refuses the one request whose decision
+ * needs it, and `signal` ends any wait for an answer at once; a connection that closes, as a server restarted or a
  * network dropped closes it, is made again at the next pass or renewal, so it does not stop a
  * watching forwarder, which says why it cannot reach the server (`runForwarding`). A credential the
  * server refuses stops it, with that refusal. A board that does not name this build's form, as one
@@ -53,9 +57,9 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
   const { clock, leases } = timing;
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: 'forwarder', permissions: forwarderPermissions() });
   const holder = randomBytes(8).toString('hex');
-  const connection = reconnecting(() => connectWith(config, credential, timing), config.server);
+  const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server);
   const issued = issuedMembers();
-  const unread = sayingOnce(emit);
+  const sayFault = sayingOnce(emit);
   const putRecord = () => connection.whileOpen(async (client) => {
     const records = await client.bucket(BUCKETS.forwarders);
     await records.put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock.now(), leases.forwarder)));
@@ -69,7 +73,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
       await putRecord();
     },
     open: async () => {},
-    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, unread, progressed, stopped }, clock)),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, sayFault, progressed, stopped }, clock)),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
@@ -117,9 +121,9 @@ async function forwarderRecords(client) {
  * what it decided, and the next pass goes on from there; each record is written once, so a
  * decision cut short is made again whole.
  */
-async function forwardOnce(client, { grantsFolder, issued, unread, progressed, stopped }, clock) {
+async function forwardOnce(client, { grantsFolder, issued, sayFault, progressed, stopped }, clock) {
   const grants = await readGrants(grantsFolder);
-  return { ...(await decidedUnder(client, { grants, issued, unread, progressed, stopped, now: timeText(clock.now()) })), faults: grants.faults };
+  return { ...(await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(clock.now()) })), faults: grants.faults };
 }
 
 /**
@@ -132,18 +136,18 @@ async function forwardOnce(client, { grantsFolder, issued, unread, progressed, s
  * met in is refused, so its member is told at once rather than left waiting on a forwarder that runs.
  *
  * @param {object} client a forwarder's client
- * @param {{ grants: object, issued: { since: (client: object, unread: Function) => Promise<object[]> }, unread: (at: string, error: unknown) => void, progressed: () => Promise<void>, stopped: (error: unknown) => boolean, now: string }} pass
+ * @param {{ grants: object, issued: { since: (client: object, sayFault: Function) => Promise<object[]> }, sayFault: (at: string, error: unknown) => void, progressed: () => Promise<void>, stopped: (error: unknown) => boolean, now: string }} pass
  * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number }, stopped?: true }>}
  */
-export async function decidedUnder(client, { grants, issued, unread, progressed, stopped, now }) {
+export async function decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now }) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
+  const run = { grants, sayFault, now };
   try {
-    for (const owner of membersToDecide(requesters(grants), await issued.since(client, unread))) {
-      const requests = await pastFaults(() => requestsOf(client, owner), { at: `the requests of ${owner}`, unread, otherwise: async () => [] });
+    const fromIssued = await ofAReadPastFaults(() => issued.since(client, sayFault), { at: 'whom credentials were issued to', sayFault, otherwise: () => [] });
+    for (const owner of membersToDecide(requesters(grants), fromIssued)) {
+      const requests = await ofAReadPastFaults(() => requestsOf(client, owner), { at: `the requests of ${owner}`, sayFault, otherwise: () => [] });
       for (const request of requests) {
-        const at = `a request of ${owner}`;
-        const refused = () => pastFaults(() => refuseForAFault(client, request, owner), { at, unread, otherwise: async () => undefined });
-        const outcome = await pastFaults(() => decideAndRemove(client, request, { owner, grants, now, unread }), { at, unread, otherwise: refused });
+        const outcome = await settledPastFaults(client, request, owner, run);
         if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
         await progressed();
       }
@@ -155,44 +159,45 @@ export async function decidedUnder(client, { grants, issued, unread, progressed,
   return { pass };
 }
 
-/**
- * Does `work`, and where it meets a fault that is neither the server's nor the connection's, says it
- * and does `otherwise` instead.
- *
- * @template T
- * @param {() => Promise<T>} work
- * @param {{ at: string, unread: (at: string, error: unknown) => void, otherwise: () => Promise<T> }} met
- * @returns {Promise<T>}
- */
-async function pastFaults(work, { at, unread, otherwise }) {
-  try {
-    return await work();
-  } catch (error) {
-    if (isOfTheBoard(error)) throw error;
-    unread(at, error);
-    return otherwise();
-  }
+/** Decides a request and appends its outcome, or the refusal of one a fault was met in; resolves to what was appended, if anything. */
+async function settledPastFaults(client, request, owner, { grants, sayFault, now }) {
+  const met = { at: `a request of ${owner}`, sayFault };
+  const appended = (decided) => appendAndRemove(client, request, decided, sayFault);
+  const refusedFor = (error) => ({ decision: faultedDecision({ owner, name: nameOf(request, { owner, sayFault }) }, error) });
+  const refusalAppended = (error) => pastFaults(() => appended(refusedFor(error)), { ...met, otherwise: () => undefined });
+  const decided = await ofAReadPastFaults(() => decisionOf(client, request, { owner, grants, now, sayFault }), { ...met, otherwise: refusedFor });
+  return pastFaults(() => appended(decided), { ...met, otherwise: refusalAppended });
 }
 
 /**
- * Says what a forwarder could not read or failed at on its output, each once however often it is met.
- * What tells the two apart is what was thrown: the board's readers refuse what is not in its form, as
- * a `BoardRefusal`, so that is a record that cannot be read, `{ unreadable: { record, why } }`, in the
- * reader's words. Anything else is a fault of the forwarder's own code, whatever it was reading,
- * `{ failed: { at, why } }`, with where in the code it arose.
+ * Does `work`, and where it meets a fault that does not end the pass, says it and does `otherwise`
+ * instead, given the fault. What ends the pass is the run's stop, and what the server or the connection raised.
  *
- * @param {(value: unknown) => void} emit
- * @returns {(at: string, error: unknown) => void}
+ * @template T
+ * @param {() => Promise<T>} work
+ * @param {{ at: string, sayFault: import('../forwarder/faults-said.mjs').SayFault, otherwise: (error: unknown) => T | Promise<T> }} met
+ * @returns {Promise<T>}
  */
-export function sayingOnce(emit) {
-  const said = new Set();
-  return (at, error) => {
-    const line = error instanceof BoardRefusal ? { unreadable: { record: at, why: error.message } } : { failed: { at, why: error?.stack ?? String(error) } };
-    const text = JSON.stringify(line);
-    if (said.has(text)) return;
-    said.add(text);
-    emit(line);
-  };
+async function pastFaults(work, met) {
+  return pastFaultsBut(isOfTheBoard, work, met);
+}
+
+/**
+ * `pastFaults` of work that only reads, where a request never answered is the fault of the one read it
+ * was met in: a read left unanswered changed nothing, where a write left unanswered may have landed.
+ */
+async function ofAReadPastFaults(work, met) {
+  return pastFaultsBut((error) => isOfTheBoard(error) && !(error instanceof NeverAnswered), work, met);
+}
+
+async function pastFaultsBut(endsThePass, work, { at, sayFault, otherwise }) {
+  try {
+    return await work();
+  } catch (error) {
+    if (endsThePass(error)) throw error;
+    sayFault(at, error);
+    return otherwise(error);
+  }
 }
 
 function membersToDecide(fromGrants, fromIssued) {
@@ -206,20 +211,20 @@ function membersToDecide(fromGrants, fromIssued) {
  * nothing was issued. A member stays once issued. Its credentials may have been revoked since, and
  * then the server refuses whatever it would write, so it costs each pass one look at its empty
  * slots, and any request it wrote before the revocation is refused once and removed. A key that names
- * no member names nobody whose requests could be decided, so it is said to `unread` and passed over.
+ * no member names nobody whose requests could be decided, so it is said to `sayFault` and passed over.
  *
- * @returns {{ since: (client: object, unread: (at: string, error: unknown) => void) => Promise<import('../member-id.mjs').MemberId[]> }}
+ * @returns {{ since: (client: object, sayFault: (at: string, error: unknown) => void) => Promise<import('../member-id.mjs').MemberId[]> }}
  */
 function issuedMembers() {
   const members = new Map();
   let next = 1;
   return {
-    since: async (client, unread) => {
+    since: async (client, sayFault) => {
       for (;;) {
         const entry = await client.first(`KV_${BUCKETS.issued}`, `$KV.${BUCKETS.issued}.>`, next);
         if (entry === null) break;
         next = entry.seq + 1;
-        const { value: member } = readOr(entry.subject, () => SUBJECTS.issuedMember(entry.subject.slice(`$KV.${BUCKETS.issued}.`.length)), unread);
+        const { value: member } = readOr(entry.subject, () => SUBJECTS.issuedMember(entry.subject.slice(`$KV.${BUCKETS.issued}.`.length)), sayFault);
         if (member !== undefined) members.set(member.toString(), member);
       }
       return [...members.values()];
@@ -233,26 +238,29 @@ function issuedMembers() {
  */
 const CREDENTIAL = Object.freeze({ verifiedBy: 'credential' });
 
-/** Decides one request, appends its outcome, and removes the request once the record holds it; resolves to the outcome appended, if any. */
-async function decideAndRemove(client, request, { owner, grants, now, unread }) {
-  const entry = { owner, name: nameOf(request), text: request.string() };
-  const record = await recordFor(client, entry, unread);
-  return appendAndRemove(client, request, { record, decision: decideRequest({ record, grants, entry, origin: CREDENTIAL, now }) });
+/** What a request read from its slot is decided as, with the record its decision read. */
+async function decisionOf(client, request, { owner, grants, now, sayFault }) {
+  const entry = { owner, name: nameOf(request, { owner, sayFault }), text: textOf(request) };
+  const record = await recordFor(client, entry, { filters: () => postFiltersUnder(grants, owner), sayFault });
+  return { record, decision: decideRequest({ record, grants, entry, origin: CREDENTIAL, now }) };
 }
 
-/** Refuses a request the forwarder met a fault of its own in deciding, so its member is told, and is told it is no fault of the request's. */
-async function refuseForAFault(client, request, owner) {
-  const refusal = new BoardRefusal('board-failed', "the board's forwarder failed in deciding this request, a fault of the forwarder's that its output says; a new request, such as a post under another id, is decided afresh");
-  return appendAndRemove(client, request, { decision: refusedDecision({ owner, name: nameOf(request) }, refusal) });
-}
-
-async function appendAndRemove(client, request, { record, decision }) {
-  if (!(await append(client, record, decision))) return undefined;
+/** Appends a request's decision, and removes the request once the record holds its outcome; resolves to the outcome appended, if any. */
+async function appendAndRemove(client, request, { record, decision }, sayFault) {
+  const outcome = await append(client, record, decision, sayFault);
+  if (outcome === undefined) return undefined;
   await client.jsm.streams.deleteMessage(REQUESTS, request.seq, false).catch(() => {});
-  return decision.outcome;
+  return outcome;
 }
 
-const nameOf = (request) => request.header?.get(REQUEST_NAME_HEADER) || '';
+/** The name a request is under, none where its headers do not give one or cannot be read, which is said. */
+function nameOf(request, { owner, sayFault }) {
+  return readOr(`a request of ${owner}`, () => {
+    const name = request.headers?.get(REQUEST_NAME_HEADER);
+    if (!name) throw new BoardRefusal('bad-record', 'its headers do not name it, as every request of a member\'s is named');
+    return name;
+  }, sayFault).value ?? '';
+}
 
 /** The requests in a member's slots, oldest first. */
 async function requestsOf(client, owner) {

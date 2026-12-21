@@ -28,3 +28,23 @@ export async function writtenOnRevision(client, { bucket, key, revision, text },
     return now.revision > revision && now.text === text;
   }
 }
+
+/**
+ * The last entry of a key, its place, which is the key's revision, among what it says: only the
+ * headers of an answer to a get say it, so one whose headers cannot be read is read again from a listing.
+ *
+ * @param {object} client one whose credential may get the key, and list it
+ * @param {{ bucket: string, key: string }} where
+ * @returns {Promise<Readonly<import('./stored-messages.mjs').StoredMessage> | undefined>} undefined for a key that never held anything
+ */
+export async function lastEntryOf(client, { bucket, key }) {
+  const entry = await client.get(`KV_${bucket}`, `$KV.${bucket}.${key}`);
+  if (entry === null) return undefined;
+  return entry.seq === undefined ? listedEntryOf(client, { bucket, key }) : entry;
+}
+
+/** As `lastEntryOf`, as the bucket's leader has it, which a listing is answered from. */
+export async function listedEntryOf(client, { bucket, key }) {
+  const [entry] = await client.list(`KV_${bucket}`, `$KV.${bucket}.${key}`, { lastPerSubject: true });
+  return entry;
+}

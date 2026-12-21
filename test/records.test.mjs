@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { newPost, newFact, facts, serialiseRecord, parseRecord } from '../src/records.mjs';
+import { newPost, newFact, serialiseRecord, parseRecord } from '../src/records.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -92,40 +92,7 @@ test('a fact of an unknown kind is refused as bad-fact', () => {
   assert.throws(() => newFact({ fact: 'liked', about: m1, by: critic, at: '2026-11-27T10:01:00.000Z' }), refusedAs('bad-fact'));
 });
 
-const delivered = newFact({ fact: 'delivered', about: m1, by: builder, at: '2026-11-27T10:00:00.010Z' });
 const read = newFact({ fact: 'read', about: m1, by: critic, at: '2026-11-27T10:01:00.000Z' });
-
-test('the facts of a message report it delivered, read and answered at the time of each fact, and a reply alone answers nothing', () => {
-  const answered = newFact({ fact: 'answered', about: m1, by: critic, at: '2026-11-27T10:05:00.000Z' });
-  assert.deepEqual(facts([first, delivered, read, reply, answered], m1), {
-    delivered: '2026-11-27T10:00:00.010Z',
-    read: '2026-11-27T10:01:00.000Z',
-    answered: '2026-11-27T10:05:00.000Z',
-  });
-  assert.deepEqual(facts([first, delivered, reply], m1), { delivered: '2026-11-27T10:00:00.010Z' });
-});
-
-test('a message with no facts and no reply has no times', () => {
-  assert.deepEqual(facts([first, reply], m2), {});
-});
-
-test('a time is the earliest fact of its kind about the message', () => {
-  const answeredEarlier = newFact({ fact: 'answered', about: m1, by: critic, at: '2026-11-27T10:04:00.000Z' });
-  const answeredLater = newFact({ fact: 'answered', about: m1, by: critic, at: '2026-11-27T10:09:00.000Z' });
-  assert.equal(facts([first, answeredLater, answeredEarlier], m1).answered, '2026-11-27T10:04:00.000Z');
-  assert.equal(facts([first, answeredEarlier, answeredLater], m1).answered, '2026-11-27T10:04:00.000Z');
-});
-
-test('a repeated fact reports its earliest time, whatever order the records are in', () => {
-  const readAgain = newFact({ fact: 'read', about: m1, by: critic, at: '2026-11-27T10:00:30.000Z' });
-  assert.equal(facts([read, readAgain], m1).read, '2026-11-27T10:00:30.000Z');
-  assert.equal(facts([readAgain, read], m1).read, '2026-11-27T10:00:30.000Z');
-});
-
-test('facts about other messages do not count', () => {
-  const readOther = newFact({ fact: 'read', about: m2, by: builder, at: '2026-11-27T10:06:00.000Z' });
-  assert.deepEqual(facts([first, readOther], m1), {});
-});
 
 test('a record serialises to one JSON line holding member ids as text, and parses back equal', () => {
   for (const record of [first, reply, read]) {

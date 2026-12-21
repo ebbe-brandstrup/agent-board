@@ -1,5 +1,6 @@
 import { createInbox, nanos } from '@nats-io/nats-core';
 import { dateAt } from '../time-forms.mjs';
+import { headerOf, storedMessage } from './stored-messages.mjs';
 
 /** How long a consumer made for one listing is kept once no one listens on it, before the server removes it. */
 const LAPSE_MS = 5000;
@@ -99,7 +100,7 @@ function isHeld(error) {
  * held, since a view is held no longer than the operation that made it, or until the server lapses
  * the one a gone maker left.
  *
- * @returns {Promise<object[]>} the messages, each with `subject`, `seq`, `time`, `headers` and `data`
+ * @returns {Promise<Readonly<import('./stored-messages.mjs').StoredMessage>[]>}
  */
 export async function listing(connection, stream, filter, { lastPerSubject = false, after, most = Infinity } = {}) {
   const messages = [];
@@ -142,19 +143,15 @@ export async function following(connection, stream, filter, onEntry, deadline) {
 function stored(message) {
   const tokens = message.reply.split('.');
   const at = tokens.length === 9 ? 5 : 7;
-  return Object.freeze({
-    subject: message.subject,
-    seq: Number(tokens[at]),
-    time: dateAt(Number(BigInt(tokens[at + 2]) / 1_000_000n)),
-    headers: message.headers,
-    data: message.data,
-    string: () => message.string(),
-    json: () => message.json(),
-  });
+  return storedMessage(message, { seq: Number(tokens[at]), time: dateAt(Number(BigInt(tokens[at + 2]) / 1_000_000n)) });
 }
 
-/** @returns {boolean} whether a key-value bucket's message, as a listing gives it, holds a value rather than marking its key deleted or purged */
+/**
+ * @returns {boolean} whether a key-value bucket's message, as a listing gives it, holds a value rather
+ *   than marking its key deleted or purged; one whose headers cannot be read is no such mark, which
+ *   the server and the client library write
+ */
 export function isLive(message) {
-  const operation = message.headers?.get('KV-Operation');
+  const operation = headerOf(message, 'KV-Operation');
   return operation === undefined || operation === '' || operation === 'PUT';
 }

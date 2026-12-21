@@ -6,6 +6,7 @@ import { clientOver } from './board-client.mjs';
 import { connecting } from './failures.mjs';
 import { claimsOf } from './jwt-claims.mjs';
 import { askKeeper } from './keeper.mjs';
+import { settling } from './settled-requests.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 /** How many of the connection's pings may go unanswered before the connection is taken as gone. */
@@ -40,8 +41,9 @@ export async function connectBoard(config, keeper, timing) {
  * @param {{ server: string, ca?: string }} config
  * @param {string} credential a credentials file's text
  * @param {import('../timing.mjs').Timing} timing the clock the client waits on, the connection lease,
- *   and how long a request waits for its answer before it is asked again
- * @param {(options: object) => Promise<object>} [transport] what makes the connection, the library's own unless a case gives one
+ *   how long a request waits for its answer before it is asked again, and the signal that stops the
+ *   run the connection is for, where it has one
+ * @param {(options: object) => Promise<object>} [transport] what makes the connection, as `transportFor` gives it unless the caller makes more of it
  * @returns {Promise<object>} the client, as `openClient` makes it
  * @throws {BoardRefusal} `no-board` where the server cannot be reached; `not-granted` where it refuses the credential;
  *   `bad-credential` for text that is not a credentials file's
@@ -94,7 +96,7 @@ function tlsFor(server, ca) {
   return { tls: ca === undefined ? {} : { caFile: ca } };
 }
 
-/** @returns {(options: object) => Promise<object>} what makes a connection to `server`, over the protocol its URL names */
+/** @returns {(options: object) => Promise<object>} what makes a connection to `server`, over the protocol its URL names, every request over it settled (`settling`) */
 export function transportFor(server) {
-  return /^wss?:\/\//.test(server) ? wsconnect : connect;
+  return settling(/^wss?:\/\//.test(server) ? wsconnect : connect);
 }

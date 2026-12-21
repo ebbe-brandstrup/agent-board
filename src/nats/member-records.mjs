@@ -2,9 +2,10 @@ import { requireMemberId } from '../member-id.mjs';
 import { memberRecordOrNone } from '../member-records.mjs';
 import { serialiseMemberRecord } from '../member-record.mjs';
 import { BoardRefusal } from '../refusal.mjs';
+import { textOf } from './stored-messages.mjs';
 import { isLive } from './stream-views.mjs';
 import { BUCKETS } from './layout.mjs';
-import { writtenOnRevision } from './key-revisions.mjs';
+import { lastEntryOf, listedEntryOf, writtenOnRevision } from './key-revisions.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 /**
@@ -18,7 +19,7 @@ import { SUBJECTS } from './subjects.mjs';
  * `read` makes, may be answered by a replica of the bucket where it has more than one.
  *
  * A key that holds no record that parses, such as the `{ until }` a heartbeat of an earlier board
- * wrote, is read as none, and a write replaces it.
+ * wrote, or one under headers that cannot be read, is read as none, and a write replaces it.
  *
  * @param {(work: (client: object, ...args: unknown[]) => Promise<unknown>) => (...args: unknown[]) => Promise<unknown>} as
  *   runs an operation on the port's client, as the adapter runs each of its operations
@@ -28,10 +29,13 @@ import { SUBJECTS } from './subjects.mjs';
  */
 export function natsMemberRecords(as) {
   return {
-    read: as(async (client, member) => (await recordAt(client, requireMemberId(member))).record),
+    read: as(async (client, member) => {
+      const { bucket, key } = keyOf(requireMemberId(member));
+      return recordIn(await client.get(`KV_${bucket}`, `$KV.${bucket}.${key}`));
+    }),
     readOwn: as(async (client, member) => {
       requireOwn(client, member, 'read through its leader');
-      return memberRecordOrNone(await latestTextOf(client, member));
+      return recordIn(await listedEntryOf(client, keyOf(member)));
     }),
     change: as((client, member, change) => changed(client, member, change)),
   };
@@ -39,35 +43,21 @@ export function natsMemberRecords(as) {
 
 async function changed(client, member, change) {
   requireOwn(client, member, 'write');
-  const key = SUBJECTS.memberKey(member);
   for (;;) {
-    const { record, revision } = await recordAt(client, member);
-    const next = await change(record);
+    const entry = await lastEntryOf(client, keyOf(member));
+    const next = await change(recordIn(entry));
     if (next === undefined) return undefined;
-    const text = serialiseMemberRecord(next);
-    if (await writtenOnRevision(client, { bucket: BUCKETS.presence, key, revision, text }, () => textAt(client, member))) return next;
+    const write = { ...keyOf(member), revision: revisionOf(entry), text: serialiseMemberRecord(next) };
+    if (await writtenOnRevision(client, write, async () => writtenIn(await lastEntryOf(client, keyOf(member))))) return next;
   }
 }
 
-/** @returns {Promise<{ record: import('../member-record.mjs').MemberRecord | undefined, revision: number }>} */
-async function recordAt(client, member) {
-  const { text, revision } = await textAt(client, member);
-  return { record: memberRecordOrNone(text), revision };
-}
-
-/** @returns {Promise<{ text: string | undefined, revision: number }>} what the member's key holds, and its last entry's revision, 0 where it has none */
-async function textAt(client, member) {
-  const entry = await (await client.bucket(BUCKETS.presence)).get(SUBJECTS.memberKey(member));
-  if (entry === null) return { text: undefined, revision: 0 };
-  return { text: entry.operation === 'PUT' ? entry.string() : undefined, revision: entry.revision };
-}
-
-/** @returns {Promise<string | undefined>} what the member's key holds as its leader has it, undefined where it holds nothing */
-async function latestTextOf(client, member) {
-  const key = SUBJECTS.memberKey(member);
-  const [entry] = await client.list(`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`, { lastPerSubject: true });
-  return entry !== undefined && isLive(entry) ? new TextDecoder().decode(entry.data) : undefined;
-}
+const keyOf = (member) => ({ bucket: BUCKETS.presence, key: SUBJECTS.memberKey(member) });
+const revisionOf = (entry) => entry?.seq ?? 0;
+/** What a key's last entry holds; undefined for none, for a key deleted, and for what cannot be read. */
+const heldIn = (entry) => (entry !== undefined && entry !== null && isLive(entry) ? textOf(entry) : undefined);
+const recordIn = (entry) => memberRecordOrNone(heldIn(entry));
+const writtenIn = (entry) => ({ text: heldIn(entry), revision: revisionOf(entry) });
 
 /** @throws {BoardRefusal} `not-granted` where `member` is not the member whose credential the board was reached with */
 function requireOwn(client, member, what) {

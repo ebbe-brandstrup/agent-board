@@ -145,7 +145,7 @@ test('a forwarder asked to stop while it decides ends at the next step of its pa
   assert.deepEqual([ended, published, await holds(folder, post), await liveHolderAt(folder, clock.now())], [{ stopped: root }, false, true, undefined]);
   assert.deepEqual(lines.at(-1), { pass: { recorded: 1, acknowledged: 0, refused: 0 } }, 'the stopped pass says what it decided');
   await runForwarder(root, { emit: () => {}, timing });
-  assert.equal((await readViews(folder, (views) => views.message(parseRequestFileName(post.name).message))).post?.text, `to ${critic}`);
+  assert.equal((await readViews(folder, (views) => views.message(parseRequestFileName(post.name).message))).post()?.text, `to ${critic}`);
 });
 
 test("a forwarder whose lease another claimed once it lapsed ends at its next renewal, refused forwarder-running, and the other's lease is left live", async () => {
@@ -403,7 +403,7 @@ async function decidedAndTidied(root, folder, timing) {
 /** What `member` reads: its unread, and the text of `post`'s message where it is read at all, or the code a read of it is refused with. */
 async function readsOf(member, folder, post) {
   const { message } = parseRequestFileName(post.name);
-  return readViews(folder, async (views) => ({ unread: (await views.head(member)).unread, posted: await views.message(message).then(({ post: read }) => read?.text, (error) => error.code) }));
+  return readViews(folder, async (views) => ({ unread: (await views.head(member)).unread, posted: await views.message(message).then((held) => held.post()?.text, (error) => error.code) }));
 }
 const criticReads = (folder, post) => readsOf(critic, folder, post);
 

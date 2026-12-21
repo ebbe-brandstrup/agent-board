@@ -1,21 +1,133 @@
+import { UnreadableAnswer } from './failures.mjs';
+import { refuseUnreadableHeaders } from './settled-requests.mjs';
+
+/** The headers a direct get's answer says the message's subject and its place in its stream in. */
+const [STORED_ON, STORED_AT] = ['Nats-Subject', 'Nats-Sequence'];
+
 /**
- * Direct reads of a stream's or a bucket's stored messages: the last on a subject, the first on a
- * filter from a sequence, and the last on each subject a filter matches.
+ * A stream's or a bucket's stored messages as every read of the board's gives them, and the reads that
+ * ask for them by their place: the last on a subject, the first on a filter from a sequence, and the
+ * last on each subject a filter matches. Whether a message's headers can be read is judged here alone.
+ *
+ * @typedef {object} StoredMessage a message a stream holds, given whatever it holds: a read fails
+ *   only for the server's or the connection's sake, and what cannot be read is refused where it is read
+ * @property {string | undefined} subject undefined where only its headers say it and they cannot be read
+ * @property {number | undefined} seq its place in the stream; undefined where only its headers say it and they cannot be read
+ * @property {Date} [time] when it was stored, where the read gives it
+ * @property {string} [reply] the subject that acknowledges it, where it was pulled
+ * @property {Uint8Array} data its bytes, judged by nothing
+ * @property {object | undefined} headers refused `bad-record` where they cannot be read, or are the server's own words, as no writer of the board's leaves them
+ * @property {() => string} string its text, refused as its headers are
  */
 
-/** @returns {Promise<object | null>} the last message on `subject` in `stream`; null where it holds none */
-export function lastOn(jsm, stream, subject) {
-  return jsm.direct.getMessage(stream, { last_by_subj: subject });
+/**
+ * @param {object} message as a client library gives it
+ * @param {{ subject?: string, seq?: number, time?: Date }} place what the read knows of it beside its headers; its subject is the message's own where `place` names none
+ * @returns {Readonly<StoredMessage>}
+ */
+export function storedMessage(message, place = {}) {
+  const { seq, time } = place;
+  return Object.freeze({
+    subject: 'subject' in place ? place.subject : message.subject,
+    seq,
+    time,
+    reply: message.reply,
+    data: message.data,
+    get headers() {
+      refuseUnreadableHeaders(message);
+      return message.headers;
+    },
+    string() {
+      refuseUnreadableHeaders(message);
+      return message.string();
+    },
+  });
 }
 
-/** @returns {Promise<object | null>} the first message on `filter` in `stream` from the sequence `seq` on; null where it holds none */
-export function firstFrom(jsm, stream, filter, seq) {
-  return jsm.direct.getMessage(stream, { next_by_subj: filter, seq });
+/** @returns {string | undefined} the value of the header `name`; undefined where the message has none, or its headers cannot be read and so say nothing */
+export function headerOf(message, name) {
+  return whereReadable(() => message.headers?.get(name));
 }
 
-/** The last message on each subject `filter` matches in `stream`, which the library asks of many replies. */
-export async function lastMessages(jsm, stream, filter) {
-  const found = [];
-  for await (const message of await jsm.direct.getLastMessagesFor(stream, { multi_last: [filter] })) found.push(message);
-  return found;
+/** @returns {string | undefined} the message's text; undefined where it cannot be read, for a read that takes such a message for none */
+export function textOf(message) {
+  return whereReadable(message.string);
+}
+
+function whereReadable(read) {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof UnreadableAnswer) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The message a request is answered with, one whose headers the request could not read among them.
+ *
+ * @param {() => Promise<object | undefined>} ask gives the message as the library does, or fails with `UnreadableAnswer`
+ * @param {(message: object) => object} [placeOf] what the answer says of its place, asked only where its headers are read
+ * @returns {Promise<Readonly<StoredMessage> | undefined>}
+ */
+export async function answeredAsStored(ask, { subject, placeOf = () => ({}) } = {}) {
+  const at = subject === undefined ? {} : { subject };
+  try {
+    const message = await ask();
+    return message === undefined || message === null ? undefined : storedMessage(message, { ...at, ...placeOf(message) });
+  } catch (error) {
+    if (error instanceof UnreadableAnswer) return storedMessage(error.answer, at);
+    throw error;
+  }
+}
+
+/** @returns {Promise<Readonly<StoredMessage> | null>} the last message on `subject` in `stream`; null where it holds none */
+export async function lastOn(jsm, stream, subject) {
+  const ask = async () => withItsHeaders(await jsm.direct.getMessage(stream, { last_by_subj: subject }));
+  return (await answeredAsStored(ask, { subject, placeOf: ({ seq }) => ({ seq }) })) ?? null;
+}
+
+/**
+ * The first message on `filter` in `stream` from the sequence `seq` on. It is asked of the stream's
+ * leader, whose answer gives the message's place beside its headers rather than among them, so a
+ * message whose headers cannot be read can still be passed over and removed.
+ *
+ * @returns {Promise<Readonly<StoredMessage> | null>} null where the stream holds none
+ */
+export async function firstFrom(jsm, stream, filter, seq) {
+  const message = await jsm.streams.getMessage(stream, { next_by_subj: filter, seq });
+  return message === null ? null : storedMessage(withItsHeaders(message), { seq: message.seq });
+}
+
+/**
+ * @param {object} nc a connection `settlingEveryRequest` made
+ * @param {{ clock: import('../system-clock.mjs').Clock, within: number }} how as its `requestStored` takes it
+ * @returns {Promise<Readonly<StoredMessage>[]>} the last message on each subject `filter` matches in
+ *   `stream`. Each arrives on the asker's inbox, and only its headers say its subject and its place,
+ *   so where they cannot be read it has neither
+ */
+export async function lastMessages(nc, stream, filter, how) {
+  const answers = await nc.requestStored(`$JS.API.DIRECT.GET.${stream}`, JSON.stringify({ multi_last: [filter] }), how);
+  return answers.map(asStoredWhereItSays);
+}
+
+/** A message answered by a direct get, at the subject and place its headers say. */
+function asStoredWhereItSays(answer) {
+  const said = (name) => headerOf(storedMessage(answer), name);
+  const seq = said(STORED_AT);
+  return storedMessage(answer, { subject: said(STORED_ON), seq: seq === undefined ? undefined : Number(seq) });
+}
+
+/** A message the library gives by its place, whose headers it names `header`, as one it delivers, whose headers it names `headers`. */
+function withItsHeaders(message) {
+  if (message === null) return null;
+  return {
+    subject: message.subject,
+    seq: message.seq,
+    data: message.data,
+    get headers() {
+      return message.header;
+    },
+    string: () => message.string(),
+  };
 }

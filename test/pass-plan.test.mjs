@@ -1,5 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { RecordUnavailable } from '../src/local/record-hold.mjs';
 import { PASS_ASKS, forwardingPass, requestsTaken } from '../src/local/pass-plan.mjs';
 import { MAX_SERVED_OUTBOX_ENTRIES, outboxOf } from '../src/local/outbox.mjs';
 import { acknowledgeRequest, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
@@ -7,6 +8,7 @@ import { grantsFrom } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { notTakenDecision } from '../src/forwarder/decisions.mjs';
 import { answeredWalk } from '../src/walk.mjs';
 import { countingLookups, recordOf } from './support/values/record-lookup.mjs';
 
@@ -26,15 +28,16 @@ const acknowledgementFile = (id, attempt) => ({ name: requestFileName({ message:
 /**
  * One pass's walk, its asks answered from values: each member's outbox, as `{ uid, files }` (its
  * files in the order its folder lists them) or `{ uid, entries }` (a listing alone, for an outbox
- * past the bound); `untaken`, the names whose files cannot be taken. Every ask is logged as
+ * past the bound); `untaken`, the names whose files cannot be taken; `notTaken`, the indexes of the
+ * choices whose decisions the record does not take, which the decision call answers through `instead`. Every ask is logged as
  * `<ask> <member>` or `<ask> <member> <name>`, and every lookup in the record counted.
  */
-async function onePass({ outboxes, record = recordOf([]), given = grants, userIds = new Map(), untaken = [], walk = forwardingPass, at = now }) {
+async function onePass({ outboxes, record = recordOf([]), given = grants, userIds = new Map(), untaken = [], notTaken = [], walk = forwardingPass, at = now, sayFault = (_, error) => { throw error; } }) {
   const counted = countingLookups(record);
   const asks = [];
   const decisions = [];
   const filesOf = (owner) => outboxes[owner.toString()]?.files ?? [];
-  const result = await answeredWalk(walk({ grants: given, userIds, record: counted.record, now: at }), {
+  const result = await answeredWalk(walk({ grants: given, userIds, record: counted.record, now: at, sayFault }), {
     [PASS_ASKS.owner]: ({ owner }) => (asks.push(`owner ${owner}`), outboxes[owner.toString()]?.uid),
     [PASS_ASKS.list]: ({ owner }) => {
       asks.push(`list ${owner}`);
@@ -47,9 +50,9 @@ async function onePass({ outboxes, record = recordOf([]), given = grants, userId
       return body ? { text: filesOf(entry.owner).find(({ name }) => name === entry.name).text } : {};
     },
     [PASS_ASKS.progressed]: () => void asks.push('progressed'),
-    [PASS_ASKS.decide]: ({ choices }) => {
+    [PASS_ASKS.decide]: ({ choices, instead }) => {
       asks.push(`decide ${choices.length}`);
-      const decided = choices.map((choose) => choose(counted.record));
+      const decided = choices.map((choose, index) => (notTaken.includes(index) ? instead(index, new Error('the record did not take it')) : choose(counted.record)));
       decisions.push(...decided);
       return decided;
     },
@@ -71,6 +74,19 @@ test("a pass decides the requests it takes from every member's outbox in one dec
   assert.deepEqual(decideAsks(asks), [`decide ${builders.length + critics.length}`]);
   assert.deepEqual(recordedPosts(decisions).map(({ id }) => requestFileName({ message: id })), [...builders, ...critics].map(({ name }) => name));
   assert.equal(result.taken, builders.length + critics.length);
+});
+
+test("a request whose decision the record does not take is said and refused board-failed, saying that asking again may meet the same and to tell whoever runs the board, while the request beside it is decided, and one nobody waits on is deferred", async () => {
+  const [mine, other] = idsOf(2);
+  const said = [];
+  const files = [postFile(mine, critic), postFile(other, critic)];
+  const { decisions } = await onePass({ outboxes: { 'run/builder': { uid: UID, files }, 'run/critic': { uid: UID, files: [] } }, record: recordOf([]), notTaken: [0], sayFault: (at, error) => said.push([at, error.message]) });
+  const [refused, recorded] = decisions;
+  assert.deepEqual([refused.outcome, refused.name, refused.refusal.code, recorded.outcome], ['refused', postFile(mine, critic).name, 'board-failed', 'recorded']);
+  assert.match(refused.refusal.message, /asking again may be refused the same way until the record is put right.*tell whoever runs the board/);
+  assert.deepEqual(said, [['a request of run/builder', 'the record did not take it']]);
+  const acknowledgement = { owner: builder, name: acknowledgementFile(mine, BoardId.parse('01JDQ0000000000000000000A1')).name };
+  assert.deepEqual(notTakenDecision(acknowledgement), { outcome: 'deferred' });
 });
 
 test('a pass that takes no request makes no decision call', async () => {
@@ -172,4 +188,25 @@ test("a pass takes and decides every request of an outbox holding as many as the
   assert.deepEqual(decideAsks(asks), [`decide ${MAX_SERVED_OUTBOX_ENTRIES + 1}`]);
   assert.deepEqual(decisions.map(decidedName), [...files.map(({ name }) => name), postFile(othersPost, builder).name]);
   assert.ok(decisions.every(({ outcome }) => outcome === 'recorded'));
+});
+
+/** A record that answers as one holding nothing, but fails as `error` wherever it is asked about the message `id`. */
+const failingAbout = (id, error) => {
+  const held = recordOf([]);
+  return { ...held, addressed: (asked) => { if (asked.equals(id)) throw error; return held.addressed(asked); } };
+};
+
+test("a fault of the board's own met in one request is said, refuses that request as board-failed, and holds up no request beside it", async () => {
+  const [first, second, third] = idsOf(3);
+  const fault = new RangeError('a kind nobody listed');
+  const said = [];
+  const { decisions } = await onePass({ outboxes: { 'run/builder': { uid: UID, files: [first, second, third].map((id) => postFile(id, critic)) } }, record: failingAbout(second, fault), sayFault: (at, error) => said.push([at, error]) });
+  assert.deepEqual(decisions.map(({ outcome, refusal }) => [outcome, refusal?.code]), [['recorded', undefined], ['refused', 'board-failed'], ['recorded', undefined]]);
+  assert.ok(said.length > 0 && said.every(([at, error]) => at === 'a request of run/builder' && error === fault), JSON.stringify(said));
+});
+
+test("a failure of the record's own ends the pass, as it is of the board and not of one request", async () => {
+  const [id] = idsOf(1);
+  const held = new RecordUnavailable(new Error('database is locked'));
+  await assert.rejects(onePass({ outboxes: { 'run/builder': { uid: UID, files: [postFile(id, critic)] } }, record: failingAbout(id, held), sayFault: () => {} }), (error) => error === held);
 });

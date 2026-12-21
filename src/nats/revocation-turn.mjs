@@ -1,8 +1,9 @@
 import { RequestError } from '@nats-io/nats-core';
 import { BoardRefusal } from '../refusal.mjs';
 import { parsedJson, shaped } from '../shape.mjs';
-import { writtenOnRevision } from './key-revisions.mjs';
+import { lastEntryOf, writtenOnRevision } from './key-revisions.mjs';
 import { BUCKETS } from './layout.mjs';
+import { textOf } from './stored-messages.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 const HOLDER = { server: 'text', client: 'positive-integer' };
@@ -77,14 +78,15 @@ function lasting(clock, ms) {
 
 /** @returns {Promise<{ text: string | undefined, revision: number, holder: { server: string, client: number } | undefined }>} whose turn it is or last was */
 async function heldTurn(client) {
-  const entry = await (await client.bucket(BUCKETS.issued)).get(SUBJECTS.revoking);
-  if (entry === null) return { text: undefined, revision: 0, holder: undefined };
-  const text = entry.string();
-  return { text, revision: entry.revision, holder: holderOf(text) };
+  const entry = await lastEntryOf(client, { bucket: BUCKETS.issued, key: SUBJECTS.revoking });
+  if (entry === undefined) return { text: undefined, revision: 0, holder: undefined };
+  const text = textOf(entry);
+  return { text, revision: entry.seq, holder: holderOf(text) };
 }
 
-/** @returns {{ server: string, client: number } | undefined} undefined for a text no run wrote, which holds no turn */
+/** @returns {{ server: string, client: number } | undefined} undefined for a text no run wrote, or none that can be read, which holds no turn */
 function holderOf(text) {
+  if (text === undefined) return undefined;
   try {
     return shaped(parsedJson(text, REFUSAL), HOLDER, REFUSAL);
   } catch (error) {

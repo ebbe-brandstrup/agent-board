@@ -1,17 +1,22 @@
 import { FACT_KINDS, recordFromJson } from '../records.mjs';
+import { BoardId } from '../ids.mjs';
+import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
+import { standInFor } from '../unreadable.mjs';
 
 /**
- * The local board's views, as values: what the forwarder publishes from one commit of the record,
- * and the text each view is kept as. Every view is a function of the record at its commit, and
- * carries the number of that commit.
+ * The local board's views, as values: the form each view of one commit of the record takes, and how
+ * a reader reads it back. Every view is a function of the record at its commit, and carries the
+ * number of that commit. What the forwarder writes in that form is `view-publication.mjs`'s.
  *
  * - A commit file holds the posts and then the facts the commit recorded, one line each, with each
- *   record's place in the record (`seq`) and its text as the record holds it. It is named by the
+ *   record's place in the record (`seq`) and its text as the record holds it. One the forwarder could
+ *   not read has no line: what points at it points at no bytes (`isHeldUnread`). It is named by the
  *   commit and written once.
  * - A record's link, named by its message's id and its kind (`linkName`), says where in a commit
- *   file the record sits (`pointerText`): the commit and the record's line, as a byte offset and
- *   length, so a reader reads that line alone. Each is written once.
+ *   file the record sits (`pointerText`, in `view-publication.mjs`): the commit and the record's line, as a byte offset and
+ *   length, so a reader reads that line alone; and whom its message is between, so who may know of
+ *   the message is known whatever its line holds. Each is written once.
  * - A member's head, one for each commit that changed it, named by that commit and written once,
  *   holds the ids of the member's unread and of its unacknowledged posts as of that commit, oldest
  *   first. The member's head as of a commit is its newest head at or before it (`headAt`).
@@ -43,78 +48,6 @@ export function linkName(id, kind) {
   return `${id}.${kind}`;
 }
 
-/** @param {{ commit: number, at: number, length: number }} where @returns {string} the text of a link saying where a record sits */
-export function pointerText({ commit, at, length }) {
-  return `${commit}.${at}.${length}`;
-}
-
-/**
- * The views a publication of one commit writes, in the order it writes them: what a reference
- * names is written before the reference, and the mark last.
- *
- * @param {import('./record-reads.mjs').PublishedCommit} rows what the commit changed, as the record's
- *   `publication` reads it
- * @returns {{ commit: { number: number, text: string }, links: { name: string, target: string }[],
- *   pointers: Map<string, { commit: number, at: number, length: number }>, pages: { source: object, page: number }[],
- *   heads: { member: object, text: string }[], refusals: { owner: object, request: string, text: string }[], mark: string }}
- *   `pointers` says where each record sits in the commit's file, by its link's name; `pages`, the pages
- *   of the sources that hold the commit's records, which `pageOf` makes from the record
- */
-export function publicationOf(rows) {
-  const { text, placed } = placedRecords(rows);
-  return {
-    commit: { number: rows.commit, text },
-    links: linksOf(placed),
-    pointers: new Map(placed.map(({ id, kind, where }) => [linkName(id, kind), where])),
-    pages: pagesHolding(placed),
-    heads: headsOf(rows),
-    refusals: refusalsOf(rows),
-    mark: markText(rows.commit, rows.token),
-  };
-}
-
-/**
- * A page of a source: its records in place order, each a pointer to where it sits in its commit's
- * file, named by its first record's place in the record and carrying the commit of its last, the
- * commit whose publication last changed it.
- *
- * @param {{ seq: number, id: string, kind: string, commit: number, at: number, length: number }[]} entries at least one
- * @returns {{ first: number, commit: number, text: string }}
- */
-export function pageOf(entries) {
-  const commit = entries.at(-1).commit;
-  return { first: entries[0].seq, commit, text: viewText({ commit, entries: entries.map(pageEntryOf) }) };
-}
-
-/**
- * The commit file's text, a line for each post and then each fact, and each record with where its
- * line sits, counted in bytes. A record's text goes in as the record holds it, which is JSON.
- */
-function placedRecords(rows) {
-  const lines = [];
-  const placed = [];
-  let at = 0;
-  for (const row of [...rows.posts, ...rows.facts]) {
-    const line = `{"seq":${row.seq},"record":${row.text}}`;
-    const length = Buffer.byteLength(line);
-    placed.push({ ...row, where: { commit: rows.commit, at, length } });
-    lines.push(line);
-    at += length + 1;
-  }
-  return { text: lines.map((line) => `${line}\n`).join(''), placed };
-}
-
-/**
- * @param {number} commit
- * @param {string} token the record's token for the commit (`commitToken`)
- * @param {{ commit: number, token: string }} [next] the commit whose views are being written past
- *   it, with its token, where the mark says one is
- * @returns {string} the text of a publication mark naming `commit` of the record's history
- */
-export function markText(commit, token, next) {
-  return viewText({ commit, token, ...(next === undefined ? {} : { next }) });
-}
-
 /**
  * Whether the views describe the record's history. The mark vouches for every view there is: for the
  * views up to the commit it names, by that commit's token, and for the views past it, which only a
@@ -134,35 +67,6 @@ export function markText(commit, token, next) {
 export function describesTheRecord(mark, tokenOf) {
   const vouched = ({ commit, token }) => token !== undefined && token === tokenOf(commit);
   return vouched(mark) && (mark.next === undefined || vouched(mark.next));
-}
-
-/** A page's pointer to a record, its fields in the one order every page is written in. */
-const pageEntryOf = ({ seq, id, kind, commit, at, length }) => ({ seq, id, kind, commit, at, length });
-
-function linksOf(placed) {
-  return placed.map(({ id, kind, where }) => ({ name: linkName(id, kind), target: pointerText(where) }));
-}
-
-/** The pages of each source the records belong to that hold them, each once. */
-function pagesHolding(placed) {
-  const pages = new Map();
-  for (const record of placed) {
-    const records = record.kind === 'post' ? 'posts' : 'facts';
-    for (const of of ['sender', 'recipient']) {
-      const source = { records, of, member: record[of] };
-      const page = Math.floor(record.ordinals[of] / PAGE_SIZE);
-      pages.set(`${records} ${of} ${source.member} ${page}`, { source, page });
-    }
-  }
-  return [...pages.values()];
-}
-
-function headsOf(rows) {
-  return rows.heads.map(({ member, unread, unacknowledged }) => ({ member, text: viewText({ commit: rows.commit, unread, unacknowledged }) }));
-}
-
-function refusalsOf(rows) {
-  return rows.refusals.map(({ owner, request, code, why, ofOneMessage }) => ({ owner, request, text: viewText({ commit: rows.commit, code, why, ofOneMessage }) }));
 }
 
 /**
@@ -205,28 +109,47 @@ export function nextToCheck(previous, mark) {
   return following >= 1 && following <= mark ? following : mark;
 }
 
+/** @returns {boolean} whether a pointer is to no bytes, as one is to a record the board holds and the forwarder could not read */
+export const isHeldUnread = ({ length }) => length === 0;
+
 /**
  * The record a commit file's line holds, where it is the record of kind `kind` of message `id`.
  *
  * @param {string} text one line of a commit file
  * @param {{ id: string, kind: string }} named what the link or page that pointed here says it holds
  * @returns {{ seq: number, record: object }}
- * @throws {BoardRefusal} `bad-record` where the line is not a record's, or holds another record
+ * @throws {ViewNotRead} where the line is not a record's, or holds another record. It quotes nothing
+ *   of the line, which where a link or a page is damaged may be another message's
  */
 export function recordInLine(text, { id, kind }) {
   const plain = parsedJson(text);
-  const read = { seq: wholeNumber(plain?.seq, 'seq'), record: recordFromJson(plain.record) };
-  const [heldId, heldKind] = read.record.kind === 'post' ? [read.record.id.toString(), 'post'] : [read.record.about.toString(), read.record.fact];
-  if (heldId !== id || heldKind !== kind) throw badView(`a link or page names ${kind} of ${id}, and the line it points at holds ${heldKind} of ${heldId}`);
-  return read;
+  const seq = wholeNumber(plain?.seq, 'seq');
+  const record = asView(() => recordFromJson(plain.record), 'a line of a commit file is a record');
+  const [heldId, heldKind] = record.kind === 'post' ? [record.id.toString(), 'post'] : [record.about.toString(), record.fact];
+  if (heldId !== id || heldKind !== kind) throw badView(`a link or page names the ${kind} of ${id}, and the line it points at holds another record`);
+  return { seq, record };
 }
 
-/** @param {string} text a record's link @returns {{ commit: number, at: number, length: number }} where the record sits */
+/** @returns {object} the stand-in of the message `id` a link or page names @throws {ViewNotRead} where it is no message's id */
+export const standInNamed = ({ id }) => standInFor(asView(() => BoardId.parse(id), 'a page names a message by its id'));
+
+/** What `read` gives of a view's text; where it refuses, the view is none the forwarder published, as `rule` says. */
+function asView(read, rule) {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof BoardRefusal) throw badView(`${rule}, and this is not`);
+    throw error;
+  }
+}
+
+/** @param {string} text a record's link @returns {{ commit: number, at: number, length: number, from?: MemberId, to?: MemberId }} where the record sits, and whom its message is between, each where the link says */
 export function parsePointer(text) {
-  const parts = text.split('.');
-  if (parts.length !== 3 || !parts.every((part) => /^\d+$/.test(part))) throw badView(`a link says where a record sits as commit.at.length, not ${JSON.stringify(text)}`);
-  const [commit, at, length] = parts.map(Number);
-  return { commit: wholeNumber(commit, 'commit'), at: wholeNumber(at, 'at'), length: wholeNumber(length, 'length') };
+  const rule = 'a link says where a record sits and whom its message is between, as commit.at.length:from:to';
+  const [, commit, at, length, from, to] = /^(\d+)\.(\d+)\.(\d+):([^:]*):([^:]*)$/.exec(text) ?? [];
+  if (commit === undefined) throw badView(`${rule}, and this is not`);
+  const member = (id) => (id === '' ? undefined : asView(() => MemberId.parse(id), rule));
+  return { commit: wholeNumber(Number(commit), 'commit'), at: wholeNumber(Number(at), 'at'), length: wholeNumber(Number(length), 'length'), from: member(from), to: member(to) };
 }
 
 /** @param {string} text a head's text @returns {typeof NO_HEAD} */
@@ -238,15 +161,15 @@ export function parseHead(text) {
 /** @param {string} text a refusal's text @returns {{ commit: number, code: string, why: string, ofOneMessage: boolean }} */
 export function parseRefusal(text) {
   const plain = parsedView(text, ['code', 'why', 'ofOneMessage']);
-  if (typeof plain.code !== 'string' || typeof plain.why !== 'string') throw badView(`a refusal holds a code and a why, as text, not ${JSON.stringify([plain.code, plain.why])}`);
-  if (typeof plain.ofOneMessage !== 'boolean') throw badView(`a refusal says whether it is of one message as true or false, not ${JSON.stringify(plain.ofOneMessage)}`);
+  if (typeof plain.code !== 'string' || typeof plain.why !== 'string') throw badView(`a refusal holds a code and a why, as text, and this does not`);
+  if (typeof plain.ofOneMessage !== 'boolean') throw badView(`a refusal says whether it is of one message as true or false, and this does not`);
   return { commit: plain.commit, code: plain.code, why: plain.why, ofOneMessage: plain.ofOneMessage };
 }
 
 /** @param {string} text a page's text @returns {{ commit: number, entries: { seq: number, id: string, kind: string, commit: number, at: number, length: number }[] }} */
 export function parsePage(text) {
   const plain = parsedView(text, ['entries']);
-  if (!Array.isArray(plain.entries)) throw badView(`a page's entries are a list, not ${JSON.stringify(plain.entries)}`);
+  if (!Array.isArray(plain.entries)) throw badView(`a page's entries are a list, and these are not`);
   return { commit: plain.commit, entries: plain.entries.map(pageEntry) };
 }
 
@@ -258,7 +181,7 @@ export function parsePage(text) {
 export function parseMark(text) {
   if (text === undefined) return NO_MARK;
   const { commit, token, next } = parsedView(text, []);
-  if (token !== undefined && typeof token !== 'string') throw badView(`a mark's token is text, not ${JSON.stringify(token)}`);
+  if (token !== undefined && typeof token !== 'string') throw badView(`a mark's token is text, and this is not`);
   const announced = next === undefined ? {} : { next: nextOf(next) };
   return token === undefined ? { commit, ...announced } : { commit, token, ...announced };
 }
@@ -299,18 +222,14 @@ function wholeNumbersAmong(names) {
 }
 
 function nextOf(next) {
-  if (next === null || typeof next !== 'object' || typeof next.token !== 'string') throw badView(`a mark's next commit names a commit and its token, not ${JSON.stringify(next)}`);
+  if (next === null || typeof next !== 'object' || typeof next.token !== 'string') throw badView(`a mark's next commit names a commit and its token, and this does not`);
   return { commit: wholeNumber(next.commit, 'next commit'), token: next.token };
 }
 
 function pageEntry(entry) {
-  if (entry === null || typeof entry !== 'object' || typeof entry.id !== 'string' || !RECORD_KINDS.includes(entry.kind)) throw badView(`a page's pointer names a message and a kind of record, not ${JSON.stringify(entry)}`);
+  if (entry === null || typeof entry !== 'object' || typeof entry.id !== 'string' || !RECORD_KINDS.includes(entry.kind)) throw badView(`a page's pointer names a message and a kind of record, and this does not`);
   const [seq, commit, at, length] = ['seq', 'commit', 'at', 'length'].map((name) => wholeNumber(entry[name], name));
   return { seq, id: entry.id, kind: entry.kind, commit, at, length };
-}
-
-function viewText(view) {
-  return JSON.stringify(view);
 }
 
 /** A view's text parsed, holding a commit and each of `fields`. */
@@ -325,18 +244,18 @@ function parsedView(text, fields) {
 function parsedJson(text) {
   try {
     return JSON.parse(text);
-  } catch (error) {
-    throw badView(`a view is JSON: ${error.message}`);
+  } catch {
+    throw badView('a view is JSON, and this is not');
   }
 }
 
 function wholeNumber(value, name) {
-  if (!Number.isSafeInteger(value) || value < 0) throw badView(`a view's ${name} is a whole number, not ${JSON.stringify(value)}`);
+  if (!Number.isSafeInteger(value) || value < 0) throw badView(`a view's ${name} is a whole number, and this is not`);
   return value;
 }
 
 function idList(value) {
-  if (!Array.isArray(value) || !value.every((id) => typeof id === 'string')) throw badView(`a head's ids are a list of ids, not ${JSON.stringify(value)}`);
+  if (!Array.isArray(value) || !value.every((id) => typeof id === 'string')) throw badView(`a head's ids are a list of ids, and these are not`);
   return value;
 }
 
@@ -351,10 +270,12 @@ export class ViewNotRead extends BoardRefusal {}
 
 /**
  * @returns {ViewNotRead} `bad-record`, for a view of the board that is lost, or holds what the
- *   forwarder did not publish, saying that the forwarder publishes it again from the record
+ *   forwarder did not publish, saying that the forwarder publishes it again from the record, where
+ *   the record still holds what it names. `why`
+ *   quotes nothing the view holds, since whoever asked may not be one who may read it
  */
 export function badView(why) {
-  return new ViewNotRead('bad-record', `the board's views hold what the forwarder did not publish: ${why}. The forwarder checks the views against the board's record and publishes such a view again; ask again once it has`);
+  return new ViewNotRead('bad-record', `the board's views hold what the forwarder did not publish: ${why}. The forwarder checks the views against the board's record and publishes such a view again from what the record holds; ask again once it has. Where the record no longer holds what the view names, as where a row was removed from it by hand, the forwarder does not publish it again and asking again gives this answer, so tell whoever runs the board`);
 }
 
 /**

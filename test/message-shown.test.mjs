@@ -1,12 +1,13 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { factsShownTo, messageShownTo, refuseMarkUnlessRecipient } from '../src/forwarder/decisions.mjs';
+import { factsShownTo, messageShownTo, refuseMarkUnlessRecipient } from '../src/forwarder/message-shown.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { facts, newFact, newPost } from '../src/records.mjs';
+import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { recordOf } from './support/values/record-lookup.mjs';
 
 const { orchestrator, builder, critic, outsider } = Object.fromEntries(Object.entries(MEMBERS).map(([name, id]) => [name, MemberId.parse(id)]));
 const undefinedReader = MemberId.parse('run/nobody');
@@ -19,10 +20,7 @@ const post = newPost({ id: SENT, from: critic, to: builder, text: 'between us', 
 const records = [post, newFact({ fact: 'delivered', about: SENT, by: critic, at }), newFact({ fact: 'read', about: SENT, by: builder, at })];
 
 /** The record as a decision looks it up by key, holding the critic's post and its facts. */
-const record = {
-  addressed: (id) => (id.equals(SENT) ? { from: post.from, to: post.to, acknowledged: false } : undefined),
-  facts: (id) => facts(records, id),
-};
+const record = recordOf(records);
 
 /** What a call answers, or the code and why of what it throws, so two answers compare whole. */
 const answerOf = (call) => {

@@ -5,9 +5,11 @@ import { grantsFrom } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { forwarderRecord, serialiseForwarderRecord } from '../src/forwarder/liveness.mjs';
-import { decidedUnder, hasForwarder, sayingOnce } from '../src/nats/forwarding.mjs';
-import { askedAgain } from '../src/nats/asking-again.mjs';
+import { sayingOnce } from '../src/forwarder/faults-said.mjs';
+import { decidedUnder, hasForwarder } from '../src/nats/forwarding.mjs';
+import { askedAgain, NeverAnswered } from '../src/nats/asking-again.mjs';
 import { REQUEST_NAME_HEADER } from '../src/nats/layout.mjs';
+import { storedMessage } from '../src/nats/stored-messages.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { JetStreamApiError } from '@nats-io/jetstream';
@@ -18,13 +20,13 @@ import { msOfTime } from '../src/time-forms.mjs';
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const grants = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'] } } });
 const noneIssued = { since: async () => [] };
-const unread = (at, error) => { throw error; };
+const sayFault = (at, error) => { throw error; };
 const NOW = '2026-12-08T10:00:00.000Z';
 
 /** A request in a slot, as the stream gives it: its name in a header, its text, and its place `seq`. */
 const requested = (seq, text, { id = BoardId.fresh(systemClock), replyTo } = {}) => ({
   seq,
-  header: { get: (name) => (name === REQUEST_NAME_HEADER ? requestFileName({ message: id }) : undefined) },
+  headers: { get: (name) => (name === REQUEST_NAME_HEADER ? requestFileName({ message: id }) : undefined) },
   string: () => serialiseRequest(postRequest({ to: critic, text, replyTo })),
 });
 
@@ -51,7 +53,7 @@ function clientHolding(requests, events, { closesAt = Infinity } = {}) {
 test('a pass reports its progress after each request it decides, once the request\'s outcome is held, and not before', async () => {
   const events = [];
   const client = clientHolding([1, 2, 3].map((seq) => requested(seq, `post ${seq}`)), events);
-  const { pass } = await decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); }, stopped: () => false, unread });
+  const { pass } = await decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); }, stopped: () => false, sayFault });
   assert.deepEqual(events, ['recorded', 'removed', 'progressed', 'recorded', 'removed', 'progressed', 'recorded', 'removed', 'progressed']);
   assert.equal(pass.recorded, 3);
 });
@@ -59,7 +61,7 @@ test('a pass reports its progress after each request it decides, once the reques
 test('a pass the connection\'s closing cuts short has reported progress for the requests it finished and no more', async () => {
   const events = [];
   const client = clientHolding([1, 2, 3].map((seq) => requested(seq, `post ${seq}`)), events, { closesAt: 2 });
-  await assert.rejects(decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); }, stopped: () => false, unread }), (error) => error.code === 'no-board');
+  await assert.rejects(decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); }, stopped: () => false, sayFault }), (error) => error.code === 'no-board');
   assert.deepEqual(events, ['recorded', 'removed', 'progressed']);
 });
 
@@ -72,7 +74,7 @@ test('a pass whose progress report throws the run\'s stop ends there, saying wha
     events.push('progressed');
     stop.signal.throwIfAborted();
   };
-  assert.deepEqual(await decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed, stopped: (error) => error === stop.signal.reason, unread }), { pass: { recorded: 1, acknowledged: 0, refused: 0 }, stopped: true });
+  assert.deepEqual(await decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed, stopped: (error) => error === stop.signal.reason, sayFault }), { pass: { recorded: 1, acknowledged: 0, refused: 0 }, stopped: true });
   assert.deepEqual(events, ['recorded', 'removed', 'progressed']);
 });
 
@@ -81,28 +83,32 @@ test('a pass that throws an abort while the run goes on fails with it, rather th
   const abortedElsewhere = new AbortController();
   abortedElsewhere.abort();
   const progressed = async () => abortedElsewhere.signal.throwIfAborted();
-  await assert.rejects(decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed, stopped: () => false, unread }), (error) => error.name === 'AbortError');
+  await assert.rejects(decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed, stopped: () => false, sayFault }), (error) => error.name === 'AbortError');
 });
 
 test('a pass with no request to decide reports no progress', async () => {
   const events = [];
-  await decidedUnder(clientHolding([], events), { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); }, stopped: () => false, unread });
+  await decidedUnder(clientHolding([], events), { grants, issued: noneIssued, now: NOW, progressed: async () => { events.push('progressed'); }, stopped: () => false, sayFault });
   assert.deepEqual(events, []);
 });
 
-/** A client whose builder has asked for a reply to each message `replies` names, for a post under each id `under` names, and after them for one post, over `records`, which gives what a get of each subject gives; `refused` collects what it records of refusals, by their code. */
+/** A client whose builder has asked for a reply to each message `replies` names, for a post under each id `under` names, and after them for one post, over `records`, which gives what a get of each subject gives; `refused` and `whys` collect the code and the reason of each refusal it records. */
 function clientAskedToReply(replies, records, { under = [], readingSlots = () => {} } = {}) {
   const events = [];
-  const refused = [];
+  const [refused, whys] = [[], []];
   const asks = [...replies.map((replyTo) => ({ text: 'a reply', replyTo })), ...under.map((id) => ({ text: 'under an id', id })), { text: 'a post' }];
   const requests = asks.map(({ id, ...post }, index) => requested(index + 1, post.text, { id, replyTo: post.replyTo }));
   const client = {
     ...clientHolding(requests, events),
     get: async (_, subject) => records.get(subject)?.() ?? null,
-    writeOnce: async (subject, text) => { refused.push(JSON.parse(text).code); },
+    writeOnce: async (subject, text) => {
+      const { code, why } = JSON.parse(text);
+      refused.push(code);
+      whys.push(why);
+    },
   };
   const { first } = client;
-  return { events, refused, client: { ...client, first: async (stream, filter, seq) => { readingSlots(filter); return first(stream, filter, seq); } } };
+  return { events, refused, whys, client: { ...client, first: async (stream, filter, seq) => { readingSlots(filter); return first(stream, filter, seq); } } };
 }
 
 const text = (value) => () => ({ string: () => value });
@@ -115,12 +121,13 @@ function heldBeyondReading({ from, to }, gettingPost) {
   return { id, address, records: [[SUBJECTS.id(id), text(address.slice('board.post.'.length))], [address, gettingPost]] };
 }
 
-const deciding = (client, lines, issued = noneIssued) => decidedUnder(client, { grants, issued, now: NOW, progressed: async () => {}, stopped: () => false, unread: sayingOnce((line) => lines.push(line)) });
+const deciding = (client, lines, issued = noneIssued) => decidedUnder(client, { grants, issued, now: NOW, progressed: async () => {}, stopped: () => false, sayFault: sayingOnce((line) => lines.push(line)) });
 
 test('a record whose reading fails in a way nobody foresaw is said as a failure of the forwarder, refuses only the request of a member that may know of it, as board-failed, and holds up nothing else', async () => {
   const lead = MemberId.parse('run/lead');
-  const [mine, others] = [heldBeyondReading({ from: critic, to: builder }, () => ({ string: failingAsNobodyForesaw })), heldBeyondReading({ from: critic, to: lead }, failingAsNobodyForesaw)];
-  const { client, events, refused } = clientAskedToReply([mine.id, others.id], new Map([...mine.records, ...others.records, [others.address.replace('board.post.', 'board.fact.delivered.'), failingAsNobodyForesaw]]), { under: [others.id] });
+  const beyondReading = () => ({ string: failingAsNobodyForesaw });
+  const [mine, others] = [heldBeyondReading({ from: critic, to: builder }, beyondReading), heldBeyondReading({ from: critic, to: lead }, beyondReading)];
+  const { client, events, refused } = clientAskedToReply([mine.id, others.id], new Map([...mine.records, ...others.records, [others.address.replace('board.post.', 'board.fact.delivered.'), beyondReading]]), { under: [others.id] });
   const lines = [];
   assert.deepEqual(await deciding(client, lines), { pass: { recorded: 1, acknowledged: 0, refused: 3 } });
   assert.deepEqual([refused, events], [['board-failed', 'unknown-parent', 'id-reused'], ['removed', 'removed', 'removed', 'recorded', 'removed']]);
@@ -142,8 +149,46 @@ test("a member's requests that cannot be read are said and hold up no other memb
   const lines = [];
   const before = { since: async () => [critic] };
   const onlyTheBuilder = grantsFrom({ members: { 'run/critic': { address: ['run/builder'] }, 'run/builder': { address: ['run/critic'] } } });
-  await decidedUnder(client, { grants: onlyTheBuilder, issued: before, now: NOW, progressed: async () => {}, stopped: () => false, unread: sayingOnce((line) => lines.push(line)) });
+  await decidedUnder(client, { grants: onlyTheBuilder, issued: before, now: NOW, progressed: async () => {}, stopped: () => false, sayFault: sayingOnce((line) => lines.push(line)) });
   assert.deepEqual([events, lines.length, lines[0].failed.at], [['recorded', 'removed'], 1, 'the requests of run/critic']);
+});
+
+test('a read the server never answers refuses the one request whose decision needs it, as board-failed saying the server did not answer, and is said as what failed and not as a damaged record', async () => {
+  const unanswered = heldBeyondReading({ from: critic, to: builder }, () => { throw new NeverAnswered(10_000); });
+  const { client, events, refused, whys } = clientAskedToReply([unanswered.id], new Map(unanswered.records));
+  const lines = [];
+  assert.deepEqual(await deciding(client, lines), { pass: { recorded: 1, acknowledged: 0, refused: 1 } });
+  assert.deepEqual([refused, events], [['board-failed'], ['removed', 'recorded', 'removed']]);
+  assert.match(whys[0], /server did not answer/);
+  assert.deepEqual(lines, [{ failed: { at: 'a request of run/builder', why: new NeverAnswered(10_000).message } }]);
+});
+
+test("a read of whom credentials were issued to, or of a member's slots, that the server never answers is said and holds up no request that can be read", async () => {
+  const neverAnswers = () => { throw new NeverAnswered(10_000); };
+  const { client, events } = clientAskedToReply([], new Map(), { readingSlots: (filter) => { if (filter === SUBJECTS.requestsOf(critic)) neverAnswers(); } });
+  const lines = [];
+  assert.deepEqual((await deciding(client, lines, { since: async () => neverAnswers() })).pass, { recorded: 1, acknowledged: 0, refused: 0 });
+  assert.deepEqual([events, lines.map(({ failed }) => failed?.at)], [['recorded', 'removed'], ['whom credentials were issued to', 'the requests of run/critic']]);
+});
+
+test('a write the server never answers ends the pass, as it may have landed', async () => {
+  const { client } = clientAskedToReply([], new Map());
+  await assert.rejects(deciding({ ...client, batch: async () => { throw new NeverAnswered(10_000); } }, []), (error) => error instanceof NeverAnswered);
+});
+
+test('a request whose headers, which name it, cannot be read is said as unreadable and removed, and the next is decided', async () => {
+  const { client, events } = clientAskedToReply([], new Map());
+  const { first } = client;
+  let given = false;
+  const damaged = storedMessage({ get headers() { return failingAsNobodyForesaw(); }, string: () => 'SECRET' }, { seq: 0 });
+  const lines = [];
+  const damagedFirst = async (stream, filter, seq) => {
+    if (given || filter !== SUBJECTS.requestsOf(builder)) return first(stream, filter, seq);
+    given = true;
+    return damaged;
+  };
+  const { pass } = await deciding({ ...client, first: damagedFirst }, lines);
+  assert.deepEqual([pass.recorded, events, lines.map(({ unreadable }) => unreadable?.record)], [1, ['removed', 'recorded', 'removed'], ['a request of run/builder']]);
 });
 
 test("the server's refusal of a write ends the pass, as it is of the board and not of one request", async () => {

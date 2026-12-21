@@ -6,6 +6,7 @@ import { isAnswered } from './failures.mjs';
 import { hasForwarder } from './forwarding.mjs';
 import { REQUEST_NAME_HEADER, REQUESTS, SLOTS } from './layout.mjs';
 import { refusalOf } from './record.mjs';
+import { headerOf } from './stored-messages.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 /**
@@ -55,13 +56,13 @@ export function requestsOf(connection, clock, { held, posted }) {
 
 /**
  * What the request already queued under `name` in the member's own slots asks for, as a post of the
- * member's, as the local board's outbox gives it back; undefined where none is queued under the
- * name, or the one queued asks for no post. The member's credential reads its own slots and no one's
- * else.
+ * member's, as the local board's outbox gives it back; undefined where none is queued under the name, as
+ * none is by a message whose headers cannot be read, or the one queued asks for no post. The member's
+ * credential reads its own slots and no one's else.
  */
 async function queuedUnder(client, name) {
   const slots = await Promise.all(Array.from({ length: SLOTS }, (_, slot) => client.get(REQUESTS, SUBJECTS.request(client.member, slot))));
-  const queued = slots.find((message) => message !== null && message.header.get(REQUEST_NAME_HEADER) === name);
+  const queued = slots.find((message) => message !== null && headerOf(message, REQUEST_NAME_HEADER) === name);
   if (queued === undefined) return undefined;
   try {
     const { to, text, replyTo } = parseRequest(queued.string());

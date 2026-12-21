@@ -76,32 +76,6 @@ export function newFact({ fact, about, by, at }) {
 }
 
 /**
- * The times at which a post was delivered, read and answered, from the given records alone: each
- * the earliest fact of its kind about the post. A time with no fact is absent.
- *
- * @param {Iterable<Post | Fact>} records
- * @param {BoardId} id the post's id
- * @returns {{ delivered?: string, read?: string, answered?: string }}
- */
-export function facts(records, id) {
-  const times = {};
-  for (const record of records) {
-    const kind = factKindAbout(record, id);
-    if (kind !== undefined && isEarlier(record.at, times[kind])) times[kind] = record.at;
-  }
-  return times;
-}
-
-/** Times are compared as text, which orders them because every record's time has one form. */
-function isEarlier(time, than) {
-  return than === undefined || time < than;
-}
-
-function factKindAbout(record, id) {
-  return record.kind === 'fact' && record.about.equals(id) ? record.fact : undefined;
-}
-
-/**
  * A post as the board hands it to its recipient: its id, sender, thread and text, and what the board
  * verified its sender by.
  *
@@ -152,6 +126,37 @@ export function parseRecord(line) {
  */
 export function recordFromJson(plain) {
   return checkedRecord(plain);
+}
+
+/**
+ * Reads the post a board holds as the message `held` names. A whole record that is another message's
+ * is no record of this one, so it is refused as any other damage is.
+ *
+ * @param {string} text
+ * @param {{ id: BoardId, from?: MemberId, to?: MemberId }} held whose post it is held as, as far as the board knows it
+ * @returns {Post}
+ * @throws {BoardRefusal} as `parseRecord`, and `bad-record` for any other record
+ */
+export function parsePostOf(text, { id, from, to }) {
+  const post = parseRecord(text);
+  if (post.kind !== 'post' || !post.id.equals(id) || from?.equals(post.from) === false || to?.equals(post.to) === false) {
+    throw new BoardRefusal('bad-record', `the record held as the post of ${id} is another's`);
+  }
+  return post;
+}
+
+/**
+ * Reads the fact a board holds as `kind` of the message `id`.
+ *
+ * @param {string} text
+ * @param {{ id: BoardId, kind: string }} held
+ * @returns {Fact}
+ * @throws {BoardRefusal} as `parseRecord`, and `bad-record` for any other record
+ */
+export function parseFactOf(text, { id, kind }) {
+  const fact = parseRecord(text);
+  if (fact.kind !== 'fact' || fact.fact !== kind || !fact.about.equals(id)) throw new BoardRefusal('bad-record', `the record held as the ${kind} fact of ${id} is another's`);
+  return fact;
 }
 
 function checkedRecord(plain) {

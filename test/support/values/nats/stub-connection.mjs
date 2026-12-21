@@ -157,3 +157,50 @@ export function connectionFailing({ request = async () => notFound(), replies = 
     requestMany: async () => Object.assign(replies(), { stop: () => {} }),
   };
 }
+
+/**
+ * The connection `nc`, a stand-in or a live one, whose `request` answers the requests the board makes
+ * over it by a subscription and a publish: what is published with that subscription's reply is asked by
+ * `nc.request`, or by `nc.requestMany` where the subscription hears more than one answer, its failure
+ * given to the subscription as the library gives one.
+ * Everything else is the connection's own.
+ */
+export function answeringWhatIsPublished(nc) {
+  const waiting = new Map();
+  const many = new Map();
+  const askedForMany = async (subject, data, inbox) => {
+    try {
+      for await (const answer of await nc.requestMany(subject, data, { strategy: () => true })) many.get(inbox)?.(null, answer);
+    } catch (error) {
+      many.get(inbox)?.(error, {});
+    }
+  };
+  const asked = {
+    subscribe: (inbox, options) => {
+      if (options?.max !== 1) {
+        many.set(inbox, options.callback);
+        const heard = nc.subscribe?.(inbox, options);
+        return { closed: new Promise(() => {}), ...heard, unsubscribe: () => { many.delete(inbox); heard?.unsubscribe(); } };
+      }
+      const { callback, max: _, ...how } = options;
+      const closed = Promise.withResolvers();
+      const stop = () => { waiting.delete(inbox); closed.resolve(); };
+      const settle = (error, message) => { callback(error, message); stop(); };
+      waiting.set(inbox, { settle, how });
+      return { closed: closed.promise, unsubscribe: stop };
+    },
+    publish: (subject, data, options = {}) => {
+      const one = waiting.get(options.reply);
+      if (many.has(options.reply)) return askedForMany(subject, data, options.reply);
+      if (one === undefined) return nc.publish(subject, data, options);
+      nc.request(subject, data, { headers: options.headers, ...one.how }).then((answer) => one.settle(null, answer), (error) => one.settle(error, {}));
+    },
+  };
+  return new Proxy(nc, {
+    get: (target, name) => {
+      if (Object.hasOwn(asked, name)) return asked[name];
+      const value = Reflect.get(target, name, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}

@@ -16,6 +16,15 @@ import { requireWithinLimit } from './text-limit.mjs';
  * least once until it is read, and read once. Whether a run is handed a message again
  * never depends on its read being recorded.
  *
+ * A message the board holds and cannot read, as where its record was damaged, harms only those it
+ * concerns. Where the board gives messages one after another (`take`, `nextUnread`, `posts`, `records`),
+ * it gives in the message's place `{ id, unreadable }`, `unreadable` saying so without quoting anything
+ * stored, and goes on to the next; it is acknowledged and marked read as any other, and given until it
+ * is. A request that names the one message and needs what cannot be read is refused `bad-record`, as
+ * of the one message (`ofOneMessage`), at once, where the member may read the message, and is otherwise answered
+ * as of a message the board does not hold. A fact the board holds and cannot read is held: a message
+ * whose read cannot be read has been read.
+ *
  * - `post({ from, to, text, replyTo?, id? })` resolves to `{ id, thread }` once the board has stored
  *   the post and its delivered fact; refuses a post the grants do not allow, and `unknown-parent` a
  *   reply to a message the sender may not read, as to one the board does not hold. It waits for the
@@ -106,7 +115,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   resolves to the presence the record written gives then (`presenceOf`): `{ present: true, until }`,
  *   or `{ present: false }` for a lease of no length.
  * - `facts(reader, id)` resolves to `{ delivered?, read?, answered? }`, and to `{}` for a message
- *   the board does not hold and for one the reader may not read, the same answer for both.
+ *   the board does not hold and for one the reader may not read, the same answer for both. A message
+ *   whose post alone cannot be read has its facts; one with a fact that cannot be read is refused `bad-record`.
  * - `present(member)` resolves to `{ present, receiver? }`, read from one state of the member's
  *   record: whether the member's state is `working` or `listening`, and the receiver that record
  *   holds as its waiter, absent where it holds none. So a receiver's arming, which makes it armed
@@ -180,7 +190,7 @@ export async function postMessage(port, { from, to, text, replyTo, id }) {
  * @param {BoardPort} port
  * @param {MemberId} member
  * @param {{ timeout?: number }} wait
- * @returns {Promise<{ id: string, from: MemberId, thread: string, text: string, verifiedBy: string } | { none: true }>}
+ * @returns {Promise<{ id: string, from: MemberId, thread: string, text: string, verifiedBy: string } | { id: string, unreadable: string } | { none: true }>}
  */
 export async function listenOnce(port, member, wait) {
   const taken = await port.take(member, wait);

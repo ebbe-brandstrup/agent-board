@@ -6,6 +6,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { standInFor, unreadableMessage } from '../src/unreadable.mjs';
 import { answeredWalk } from '../src/walk.mjs';
 import { msOfTime, timeText } from '../src/time-forms.mjs';
 
@@ -101,6 +102,18 @@ test('one pass reads the board until it gives nothing more, says where it record
   assert.deepEqual(result, { pass: { recorded: 5, sent: 0 } });
   assert.deepEqual(reads(asks), ['records undefined', 'records 2', 'records 4', 'records 5']);
   assert.deepEqual(view.applied, [rowsOf(records.slice(0, 2)), rowsOf(records.slice(2, 4)), rowsOf(records.slice(4))]);
+});
+
+test('a message the board cannot read makes no row, is said once a run by its id, and holds back no record after it', async () => {
+  const damaged = standInFor(idOf(2));
+  const { result, lines, view } = await walkOf({ records: [postAt(1), damaged, damaged, postAt(3)], ignoresAfter: false });
+  assert.deepEqual([result, view.applied], [{ pass: { recorded: 2, sent: 0 } }, [rowsOf([postAt(1)]), rowsOf([postAt(3)])]]);
+  assert.deepEqual(lines.slice(1), [{ unreadable: { message: idOf(2).toString(), why: damaged.unreadable } }]);
+});
+
+test("a view whose newest message the board holds and cannot read is the board's view", async () => {
+  const { result } = await walkOf({ newest: [idOf(1)], fail: { show: () => unreadableMessage(idOf(1)) } });
+  assert.deepEqual(result, { pass: { recorded: 0, sent: 0 } });
 });
 
 test('a pass asks the view for its position once, and reads on from the position each read gave, so it ends with the board\'s records whatever the view answers', async () => {

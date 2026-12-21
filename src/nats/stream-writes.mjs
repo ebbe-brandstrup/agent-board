@@ -1,6 +1,6 @@
 import { headers, nuid } from '@nats-io/nats-core';
 import { JetStreamApiError } from '@nats-io/jetstream';
-import { isUnansweredInTime } from './asking-again.mjs';
+import { askedAgain } from './asking-again.mjs';
 
 /** JetStream's error code for a message a stream refuses to store, for any of its limits. */
 const STORE_REFUSED = 10077;
@@ -9,25 +9,29 @@ const WRONG_LAST_SEQUENCE = 10071;
 
 /**
  * Writes messages to the stream all together or not at all: every message but the last carries the
- * batch's id and its place, and the last commits it.
+ * batch's id and its place, and the last commits it. A batch left unanswered may have landed, so it is
+ * asked again without a bound, as any write is (`askedAgain`), each time once the board is read for it,
+ * until the connection closes or the run is stopped, which leaves it not known whether it landed.
  *
  * @param {object} nc
  * @param {{ subject: string, payload: string }[]} messages
- * @param {(subject: string) => Promise<{ string: () => string } | null>} readLast the message last stored at a subject
- * @param {number} requestWait how long the commit waits for its answer before the board is read
- * @throws {JetStreamApiError} where the stream refuses the batch
+ * @param {{ readLast: (subject: string) => Promise<{ string: () => string } | null>, requestWait: number, signal?: AbortSignal }} how
+ *   `readLast` gives the message last stored at a subject; `requestWait` is how long the commit waits
+ *   for its answer before the board is read; `signal` stops the run the write is for
+ * @throws {JetStreamApiError} where the stream refuses the batch; the reason of `signal` as it aborts
  */
-export async function atomicBatch(nc, messages, readLast, requestWait) {
+export async function atomicBatch(nc, messages, { readLast, requestWait, signal }) {
   const last = messages.at(-1);
-  for (;;) {
-    try {
-      return await batched(nc, messages, requestWait);
-    } catch (error) {
-      if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
-    }
+  const isHeld = async () => {
     const held = await readLast(last.subject);
-    if (held !== null && held.string() === last.payload) return;
-  }
+    return held !== null && held.string() === last.payload;
+  };
+  let mayHaveLanded = false;
+  const writtenOnce = async () => {
+    if (mayHaveLanded && await isHeld()) return;
+    await batched(nc, messages, requestWait);
+  };
+  await askedAgain(nc, writtenOnce, { signal, unanswered: () => { mayHaveLanded = true; } });
 }
 
 /**

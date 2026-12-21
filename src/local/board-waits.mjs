@@ -1,5 +1,6 @@
 import { untilSettledOrDeadline } from '../deadline.mjs';
 import { forwarderAskDue, leaseSlice } from '../forwarder/liveness.mjs';
+import { ForwarderFailed } from './forwarder-starter.mjs';
 import { unlessTheViewsCannotBeRead } from './view-reads.mjs';
 
 /** How long a wait for a message sleeps from one look at the views to the next. */
@@ -19,11 +20,13 @@ export function byTheDeadline(starter, { clock, deadline }) {
  * The board's operations, each waiting first for the one start of a forwarder the board asks of its
  * starter when it is opened, that is, at its first operation. An ask that fails is not kept: the
  * operation it failed is refused with its error, and the next operation asks again, so a fault
- * that passes does not refuse every operation of a process that keeps the board open.
+ * that passes does not refuse every operation of a process that keeps the board open. A forwarder
+ * that failed (`ForwarderFailed`) refuses no operation here: one that waits on a forwarder meets it
+ * there, and one that reads the views answers from them.
  */
 export function afterOpening(starter, operations) {
   let opening;
-  const opened = () => (opening ??= starter.ensure().catch((error) => {
+  const opened = () => (opening ??= starter.ensure().catch(unlessTheForwarderFailed).catch((error) => {
     opening = undefined;
     throw error;
   }));
@@ -44,15 +47,24 @@ function waitsUntil(timeout, { clock, deadline }) {
  * board with no forwarder has one started, as a post's wait does, where its user may start one. The
  * ask is waited for no later than the wait's `deadline` (`untilSettledOrDeadline`), so a wait with a
  * timeout ends at its timeout however long a start takes; a start still running then goes on, and
- * the next ask meets what it did.
+ * the next ask meets what it did. A forwarder that failed (`ForwarderFailed`) does not end the wait:
+ * a wait reads the views, which the failure leaves as they were, and the next ask meets the
+ * forwarder started once the failure has passed, so a message posted after the record is put right
+ * still reaches it.
  */
 export function forwarderAskedForEachSlice(starter, { clock, leases }) {
   let askedAt;
   return async (deadline) => {
     if (!forwarderAskDue({ askedAt, now: clock.now(), every: leaseSlice(leases.forwarder) })) return;
     askedAt = clock.now();
-    await untilSettledOrDeadline(starter.ensure(), deadline, clock);
+    await untilSettledOrDeadline(starter.ensure().catch(unlessTheForwarderFailed), deadline, clock);
   };
+}
+
+/** Nothing, for a forwarder that failed; any other failure as it is. */
+function unlessTheForwarderFailed(error) {
+  if (error instanceof ForwarderFailed) return false;
+  throw error;
 }
 
 /**
@@ -66,7 +78,9 @@ export function forwarderAskedForEachSlice(starter, { clock, leases }) {
  * at once, whatever the time, and again after each sleep of `POLL_MS`, asking for a forwarder before
  * the sleep, until a look ends with no time left: `timeout` from now, or the command's deadline
  * where that comes first. A look that meets a view which is lost or damaged has found nothing
- * (`unlessTheViewsCannotBeRead`).
+ * (`unlessTheViewsCannotBeRead`): the forwarder publishes the view again from the record, so waiting
+ * gives the message itself, whole and in its turn. A message the record itself cannot be read for
+ * never comes whole, so `look` gives its stand-in and the wait ends with it.
  *
  * @template T
  * @param {() => Promise<T | undefined>} look undefined where it finds nothing

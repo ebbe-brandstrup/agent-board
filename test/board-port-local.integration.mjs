@@ -1,6 +1,8 @@
 import { a22State } from './support/places/a22-state.mjs';
 import { boardPortSuite } from './support/places/board-port-suite.mjs';
+import { damagedRecordsSuite } from './support/places/damaged-records-suite.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { damagesOnDisk, damageFact, placeDamaged } from './support/places/local/damaged-record.mjs';
 import { placeInOutbox } from './support/places/local/outbox-files.mjs';
 import { postTo } from './support/values/local/outbox-requests.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
@@ -21,12 +23,15 @@ async function openLocalBoard() {
     stop: () => board.stop(),
     fillOutbox: (member) => placeInOutbox(boardFolder(board.folder), member, Array.from({ length: MAX_OUTBOX_ENTRIES }, () => postTo(MemberId.parse(MEMBERS.critic), 'waiting'))),
     placeRecordText: (member, text) => board.placeRecordText(member, text),
+    placeDamaged: (damages, between) => placeDamaged(board, damages, between),
+    damageFact: (id, fact, between) => damageFact(board, id, fact, between),
     close: () => board.close(),
   };
 }
 
 boardPortSuite(openLocalBoard, { capabilities: newLocalBoard.capabilities, verifiesSenders: newLocalBoard.verifiesSenders });
 a22State(openLocalBoard);
+damagedRecordsSuite(openLocalBoard, damagesOnDisk);
 
 /** The timing a command opens the board with: the machine's clock, and the deadline its time limit sets from now, where it has one. */
 function timingFor(command) {

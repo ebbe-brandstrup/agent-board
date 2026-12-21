@@ -49,7 +49,10 @@ import { nextUnread, unreadCount } from './unread.mjs';
  * while the board has a forwarder, and a `take`'s or a `nextUnread`'s for a message, as a listen or
  * a receiver waits, the last two no later than their timeout. Every wait, the opening's included, ends by
  * the command's deadline where it gives one. So a wait ends unanswered only where no
- * forwarder could be had, and a long wait has a forwarder started for it whenever none runs.
+ * forwarder could be had, and a long wait has a forwarder started for it whenever none runs. Where
+ * the board's last forwarder failed lately (`ForwarderFailed`), a post or a read is answered queued
+ * with why, the opening refuses nothing, and a `take` or a `nextUnread` goes on waiting, as it reads
+ * the views, which the failure leaves as they were.
  *
  * @param {string} root the board folder
  * @param {import('../timing.mjs').Timing} timing the clock the port reads, the length of the

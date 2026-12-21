@@ -1,26 +1,37 @@
-import { facts as factTimes } from '../records.mjs';
 import { recordedRefusal } from '../refusal.mjs';
+import { factTimesOf } from '../unreadable.mjs';
 
 /**
  * What a member reads from the local board's published views (`views.mjs`), as values. A message's
  * records count only once the publication mark covers the commit each was published from, so a member
  * sees nothing a whole publication has not shown every member: once its own post or read shows here,
- * every member's head shows it too.
+ * every member's head shows it too. Whom a message is between is known without its post, so who may
+ * know of it is judged before anything it holds is read.
  */
 
+/** A message the board does not hold, or does not show yet. */
+const NOT_SHOWN = Object.freeze({ address: undefined, post: () => undefined, facts: () => ({}) });
+
 /**
- * @param {{ post: { commit: number, record: object } | undefined, facts: { commit: number, record: object }[] }} files
- *   a message's records as its links name them, each with the commit it was published from
+ * @param {{ post: { commit: number, address: { from?: object, to?: object } | undefined, record: () => object } | undefined,
+ *   facts: { kind: string, commit: number, record: () => object }[] }} files a message's records as its
+ *   links name them, each with the commit it was published from and what gives its record, or throws
+ *   why it cannot be read
  * @param {{ commit: number }} mark the publication mark
- * @returns {{ post: object | undefined, facts: { delivered?: string, read?: string, answered?: string } }}
- *   the post and the times of its facts, of the records the mark covers; no post and no facts where it
- *   does not cover the post's
+ * @returns {{ address: { from?: object, to?: object } | undefined, post: () => object | undefined, facts: () => { delivered?: string, read?: string, answered?: string } }}
+ *   whom the message is between, and what reads its post and its facts (`factTimesOf`), of the records
+ *   the mark covers; none of them where it does not cover the post's. Where the post's link does not
+ *   say whom the message is between, `address` is undefined, and nobody may know of it. `post()`
+ *   throws where the post cannot be read
  */
 export function publishedMessage(files, mark) {
   const covered = (file) => file !== undefined && file.commit <= mark.commit;
-  if (!covered(files.post)) return { post: undefined, facts: {} };
-  const post = files.post.record;
-  return { post, facts: factTimes(files.facts.filter(covered).map(({ record }) => record), post.id) };
+  if (!covered(files.post)) return NOT_SHOWN;
+  return {
+    address: files.post.address,
+    post: () => files.post.record(),
+    facts: () => factTimesOf(files.facts.filter(covered).map(({ kind, record }) => [kind, () => record().at])),
+  };
 }
 
 /**
@@ -32,20 +43,19 @@ export function publishedMessage(files, mark) {
  *
  * @param {{ member: object, head: { unacknowledged: string[] }, messages: Map<string, ReturnType<typeof publishedMessage>>,
  *   refusals: Map<string, BoardRefusal | undefined> }} views
- * @returns {import('../forwarder/decisions.mjs').RecordLookUp & { view: (id: object) => object }}
+ * @returns {import('../forwarder/decisions.mjs').RecordLookUp}
  */
 export function lookUpOf({ member, head, messages, refusals }) {
-  const messageOf = (id) => messages.get(id.toString()) ?? { post: undefined, facts: {} };
+  const messageOf = (id) => messages.get(id.toString()) ?? NOT_SHOWN;
   const addressed = (id) => {
-    const { post } = messageOf(id);
-    if (post === undefined) return undefined;
-    return { from: post.from, to: post.to, acknowledged: post.to.equals(member) && !head.unacknowledged.includes(id.toString()) };
+    const { address } = messageOf(id);
+    if (address === undefined) return undefined;
+    return { ...address, acknowledged: address.to?.equals(member) === true && !head.unacknowledged.includes(id.toString()) };
   };
   return {
-    post: (id) => messageOf(id).post,
+    post: (id) => messageOf(id).post(),
     addressed,
-    facts: (id) => messageOf(id).facts,
-    view: (id) => ({ ...messageOf(id), acknowledged: addressed(id)?.acknowledged }),
+    facts: (id) => messageOf(id).facts(),
     refusal: (owner, name) => (owner.equals(member) ? refusals.get(name) : undefined),
   };
 }

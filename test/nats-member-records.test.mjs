@@ -16,20 +16,21 @@ const RECORD = JSON.stringify({ session: 'the-session', turn: 'out' });
 /** A client of `member`'s credential whose `presence` bucket holds `held` under every key, and the bucket's calls. */
 function clientOf(member, held) {
   const calls = [];
+  const entry = { seq: 3, headers: undefined, string: () => held };
+  const get = async (stream, subject) => {
+    calls.push(['get', stream, subject]);
+    return held === undefined ? null : entry;
+  };
   const bucket = {
-    get: async (key) => {
-      calls.push(['get', key]);
-      return held === undefined ? null : { operation: 'PUT', revision: 3, string: () => held };
-    },
     put: async (key, text, options) => {
       calls.push(['put', key, text, options]);
     },
   };
   const list = async (stream, filter, options) => {
     calls.push(['list', stream, filter, options]);
-    return held === undefined ? [] : [{ data: new TextEncoder().encode(held) }];
+    return held === undefined ? [] : [entry];
   };
-  return { calls, client: { member, bucket: async () => bucket, list } };
+  return { calls, client: { member, get, bucket: async () => bucket, list } };
 }
 
 /** The store over one client, run as the adapter runs each operation on its client. */
@@ -58,6 +59,13 @@ test("a change of the credential's own record is written against the revision it
   assert.deepEqual(calls.map(([name, , , options]) => [name, options?.previousSeq]), [['get', undefined], ['put', 3]]);
 });
 
+test("a change of a record whose headers cannot be read, which alone give a get its revision, is written against the revision a listing gives", async () => {
+  const { calls, client } = clientOf(critic, RECORD);
+  const unplaced = async (...asked) => ({ ...await client.get(...asked), seq: undefined });
+  await storeOver({ ...client, get: unplaced }).change(critic, () => ({ session: 'the-session', turn: 'out' }));
+  assert.deepEqual(calls.map(([name, , , options]) => [name, options?.previousSeq]), [['get', undefined], ['list', undefined], ['put', 3]]);
+});
+
 test("a member's own receiver is read from a listing of its key, which the bucket's leader answers, and another member's is refused not-granted unread", async () => {
   const receiver = BoardId.parse('01JF0000000000000000000000');
   const { calls, client } = clientOf(critic, JSON.stringify({ session: 'the-session', waiter: receiver.toString(), turn: 'out' }));
@@ -78,15 +86,15 @@ function bucketLosingAnswer(between, heldAtFirst) {
   let answerLost = false;
   const stored = (text) => {
     revision += 1;
-    entry = { operation: 'PUT', revision, string: () => text };
+    entry = { seq: revision, headers: undefined, string: () => text };
   };
   if (heldAtFirst !== undefined) stored(heldAtFirst);
   return {
     held: () => entry && JSON.parse(entry.string()),
+    get: async () => entry,
     bucket: {
-      get: async () => entry,
       put: async (key, text, { previousSeq }) => {
-        if (previousSeq !== (entry?.revision ?? 0)) throw Object.assign(new Error('wrong last sequence'), { api_error: { err_code: 10071 } });
+        if (previousSeq !== (entry?.seq ?? 0)) throw Object.assign(new Error('wrong last sequence'), { api_error: { err_code: 10071 } });
         stored(text);
         if (answerLost) return;
         answerLost = true;
@@ -102,8 +110,8 @@ test("a harness's end whose answer is lost, made again after a resumed harness a
   const [first, resumed] = [{ host: 'the-host', pid: 4242, startedAt: 'first' }, { host: 'the-host', pid: 4243, startedAt: 'resumed' }];
   const START = 1_797_064_718_000;
   const armedByResumed = { session: session.toString(), waiter: BoardId.parse('01JF0000000000000000000001').toString(), until: timeText(START + 60_000), waiterSince: timeText(START + 1), harness: resumed, turn: 'out' };
-  const { bucket, held } = bucketLosingAnswer(() => serialiseMemberRecord(armedByResumed));
-  const client = { member: critic, bucket: async () => bucket };
+  const { bucket, get, held } = bucketLosingAnswer(() => serialiseMemberRecord(armedByResumed));
+  const client = { member: critic, get, bucket: async () => bucket };
   const ops = memberRecordOperations(storeOver(client), { clock: { now: () => START + 2 }, harnessLives: async () => 'alive' });
   await ops.recordBaseline(critic, { kind: 'harness-ended', session, at: START, harness: first });
   assert.deepEqual(held(), armedByResumed);
@@ -114,8 +122,8 @@ test("a receiver's arming whose answer is lost, made again after a newer receive
   const START = 1_797_064_718_000;
   const [older, newer] = [BoardId.parse('01JF0000000000000000000000'), BoardId.parse('01JF0000000000000000000001')];
   const newerArming = { session: 'a-newer-session', waiter: newer.toString(), until: timeText(START + 60_000), waiterSince: timeText(START + 1), harness: { host: 'the-host', pid: 4243, startedAt: 'resumed' }, turn: 'out' };
-  const { bucket, held } = bucketLosingAnswer(() => serialiseMemberRecord(newerArming));
-  const client = { member: critic, bucket: async () => bucket };
+  const { bucket, get, held } = bucketLosingAnswer(() => serialiseMemberRecord(newerArming));
+  const client = { member: critic, get, bucket: async () => bucket };
   const ops = memberRecordOperations(storeOver(client), { clock: { now: () => START + 2 }, harnessLives: async () => 'alive' });
   await ops.recordBaseline(critic, { kind: 'waiter-armed', session: SessionId.parse('the-session'), at: START, waiter: older, until: START + 60_000, harness: { host: 'the-host', pid: 4242, startedAt: 'first' } });
   assert.deepEqual(held(), newerArming);
@@ -127,8 +135,8 @@ test("a renewal whose answer is lost, made again after a newer receiver armed on
   const [older, newer] = [BoardId.parse('01JF0000000000000000000000'), BoardId.parse('01JF0000000000000000000001')];
   const armedBy = (waiter, at) => ({ session: session.toString(), waiter: waiter.toString(), until: timeText(at + 60_000), waiterSince: timeText(at), turn: 'out' });
   const newerArming = armedBy(newer, START - 2000);
-  const { bucket, held } = bucketLosingAnswer(() => serialiseMemberRecord(newerArming), serialiseMemberRecord(armedBy(older, START - 1000)));
-  const ops = memberRecordOperations(storeOver({ member: critic, bucket: async () => bucket }), { clock: { now: () => START }, harnessLives: async () => 'alive' });
+  const { bucket, get, held } = bucketLosingAnswer(() => serialiseMemberRecord(newerArming), serialiseMemberRecord(armedBy(older, START - 1000)));
+  const ops = memberRecordOperations(storeOver({ member: critic, get, bucket: async () => bucket }), { clock: { now: () => START }, harnessLives: async () => 'alive' });
   await ops.recordBaseline(critic, { kind: 'renewed', session, at: START, waiter: older, until: START + 60_000 });
   assert.deepEqual(held(), newerArming);
 });

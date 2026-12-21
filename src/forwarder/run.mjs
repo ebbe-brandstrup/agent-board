@@ -57,7 +57,9 @@ import { leaseSlice } from './liveness.mjs';
  *   where it looked everywhere and took no request for a decision.
  * - `look()`: only for a run with `idle`: whether requests are waiting to be taken, looked at
  *   without deciding any.
- * - `renew()`, `release()`: renews and removes the record. A renewal that fails ends the run, with
+ * - `renew()`, `release(failure)`: renews and removes the record, `failure` being what ended the run,
+ *   where a failure did and not the run's own stop, for a store that tells it to whoever waits on the
+ *   board. A renewal that fails ends the run, with
  *   its error, unless the store `outlives` it; a store whose renewal finds another forwarder's
  *   record live fails it with `forwarder-running`, which ends the run, the forwarder's own record
  *   let go by `release()`. `close()`: lets the store go, last, whether or not the record was taken.
@@ -96,6 +98,7 @@ async function forwardWhileHeld(door, { watch, idle, emit, signal, timing }) {
   const said = { faults: [], unreached: undefined };
   const { clock } = timing;
   let busyAt = clock.now();
+  let failure;
   try {
     await door.open(renewal.progressed);
     emit({ forwarding: door.where });
@@ -114,8 +117,11 @@ async function forwardWhileHeld(door, { watch, idle, emit, signal, timing }) {
       }
       if (!(await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: unreached === undefined }))) return { stopped: door.where };
     }
+  } catch (error) {
+    if (!isTheRunsAbort(error, signal)) failure = error;
+    throw error;
   } finally {
-    await door.release();
+    await door.release(failure);
   }
 }
 

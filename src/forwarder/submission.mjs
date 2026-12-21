@@ -1,4 +1,4 @@
-import { BoardRefusal } from '../refusal.mjs';
+import { BoardRefusal, isOfOneMessage } from '../refusal.mjs';
 import { idReused, samePost } from './decisions.mjs';
 import { requestFileName } from './requests.mjs';
 import { forwarderAskDue, leaseSlice } from './liveness.mjs';
@@ -180,7 +180,9 @@ async function submitted(door, asked, request, pace, clash) {
  * name, which the forwarder decides once. A refusal the door marked `wroteNothing` is thrown as it
  * is where it is the first write's and no failure came before it; once the request is written, the
  * same mark on a failure of the wait says only that the look did nothing, so it is met as any
- * other failure. A fault that is not the board's is thrown as it is. Reaching the board again also
+ * other failure. A refusal of the one message, as where what the board holds of it cannot be read, is
+ * the board's answer and no failure to reach it, so it settles the request at once. A fault that is
+ * not the board's is thrown as it is. Reaching the board again also
  * ends at the command's deadline, where that comes first, as every wait of the submission does.
  *
  * @returns {Promise<{ held?: unknown, refused?: BoardRefusal, queued?: string, why?: string, unconfirmed?: BoardRefusal }>}
@@ -209,6 +211,7 @@ async function writtenAndDecided(door, name, request, clash, pace) {
       if (decision.queued === undefined) await written.remove().catch(() => {});
       return decision;
     } catch (failure) {
+      if (isOfOneMessage(failure)) return { refused: failure };
       const wroteNothingYet = written === undefined && !everFailed && isUnwritten(failure);
       if (!(failure instanceof BoardRefusal) || wroteNothingYet) throw failure;
       everFailed = true;

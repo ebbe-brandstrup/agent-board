@@ -20,6 +20,7 @@ const idle = { pass: { recorded: 0, acknowledged: 0, refused: 0 } };
 /** A store that records what the run asks of it, its passes answered from `passes` in turn and then idle. */
 function doorOf({ passes = [], renew = async () => {}, outlives = () => false } = {}) {
   const asked = [];
+  const releasedFailing = [];
   const door = {
     where: 'the-board',
     take: async () => asked.push('take'),
@@ -39,15 +40,18 @@ function doorOf({ passes = [], renew = async () => {}, outlives = () => false } 
       await renew();
     },
     outlives,
-    release: async () => asked.push('release'),
+    release: async (failure) => {
+      asked.push('release');
+      releasedFailing.push(failure);
+    },
     close: async () => asked.push('close'),
   };
-  return { door, asked };
+  return { door, asked, releasedFailing };
 }
 
-test('a run says where it forwards, then each pass that did something, then that it stopped, and lets its record go', async () => {
+test('a run says where it forwards, then each pass that did something, then that it stopped, and lets its record go saying no failure', async () => {
   const busy = { pass: { recorded: 1, acknowledged: 0, refused: 0 } };
-  const { door, asked } = doorOf({ passes: [idle, busy, idle] });
+  const { door, asked, releasedFailing } = doorOf({ passes: [idle, busy, idle] });
   const stopping = new AbortController();
   const pass = door.pass;
   let passes = 0;
@@ -60,6 +64,28 @@ test('a run says where it forwards, then each pass that did something, then that
   const ended = await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
   assert.deepEqual([lines, ended], [[{ forwarding: 'the-board' }, busy], { stopped: 'the-board' }]);
   assert.deepEqual(asked.filter((step) => step !== 'renew'), ['take', 'open', 'release', 'close']);
+  assert.deepEqual(releasedFailing, [undefined]);
+});
+
+test('a run that a failure ends lets its record go saying the failure, whether opening failed or a pass did', async () => {
+  const failing = new BoardRefusal('bad-record', 'the record is damaged');
+  for (const fails of ['open', 'pass']) {
+    const { door, asked, releasedFailing } = doorOf({});
+    door[fails] = async () => { throw failing; };
+    await assert.rejects(runForwarding(door, optionsOf({ emit: () => {} })), (error) => error === failing);
+    assert.deepEqual([asked.at(-2), releasedFailing], ['release', [failing]], fails);
+  }
+});
+
+test('a run stopped while it opens the store lets its record go saying no failure', async () => {
+  const { door, releasedFailing } = doorOf({});
+  const stopping = new AbortController();
+  door.open = async () => {
+    stopping.abort();
+    throw stopping.signal.reason;
+  };
+  assert.deepEqual(await runForwarding(door, optionsOf({ emit: () => {}, signal: stopping.signal })), { stopped: 'the-board' });
+  assert.deepEqual(releasedFailing, [undefined]);
 });
 
 test("a run says what the board left out of the grants when that first differs from what it last said, and when it clears", async () => {

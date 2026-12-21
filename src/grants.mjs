@@ -242,10 +242,11 @@ function parsedMemberText(text) {
  *
  * @param {Grants} grants
  * @param {MemberId} reader
- * @param {{ from: MemberId, to: MemberId }} message
+ * @param {{ from?: MemberId, to?: MemberId }} message a sender or recipient the board cannot say is nobody's
  * @returns {boolean}
  */
 export function mayShow(grants, reader, message) {
   if (permissionsOfMember(grants, reader) === undefined) return false;
-  return requireMemberId(message.to).equals(reader) || mayRead(grants, reader, message.from);
+  const { from, to } = message;
+  return (to !== undefined && requireMemberId(to).equals(reader)) || (from !== undefined && mayRead(grants, reader, from));
 }

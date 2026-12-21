@@ -3,16 +3,20 @@ import assert from 'node:assert/strict';
 import { jetstream } from '@nats-io/jetstream';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { MemberId } from '../src/member-id.mjs';
+import { requestingBy } from '../src/nats/asking-again.mjs';
 import { connectWith } from '../src/nats/connect.mjs';
 import { mintUser } from '../src/nats/credential.mjs';
 import { revoke } from '../src/nats/installation.mjs';
 import { turnTaken } from '../src/nats/revocation-turn.mjs';
+import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { steppedClock, systemTiming } from './support/values/clock.mjs';
 import { MEMBERS } from './support/values/members.mjs';
+import { answeringWhatIsPublished } from './support/values/nats/stub-connection.mjs';
+import { asAdministrator, UNREADABLE_HEADERS } from './support/places/nats/damaged-record.mjs';
 import { delayingProxy } from './support/places/nats/delaying-proxy.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
 
@@ -56,13 +60,7 @@ const connectionAsking = (before, answered = () => {}) => async (options) => {
     answered(subject, answer);
     return answer;
   };
-  return new Proxy(nc, {
-    get: (target, name) => {
-      if (name === 'request') return request;
-      const value = Reflect.get(target, name, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
+  return answeringWhatIsPublished(requestingBy(nc, request));
 };
 
 /** Whether a request looks whether the connection of the client numbered `client` is open. */
@@ -95,6 +93,16 @@ test('a credential revoked by a clock behind the one that issued it is refused f
   await revoking(second, { timing: behind });
   for (const revoked of [first, second]) await assert.rejects(connects(revoked), isNotGranted);
   await connects(await issued());
+});
+
+test("a turn to revoke that cannot be read is no turn: the next revocation writes over it, and revokes", async () => {
+  const { server, issued, revoking, connects } = await installationOf();
+  for (const headers of [UNREADABLE_HEADERS, undefined]) {
+    await asAdministrator(server, (js) => js.publish(`$KV.issued.${SUBJECTS.revoking}`, 'SECRET', { headers }));
+    const credential = await issued();
+    await revoking(credential);
+    await assert.rejects(connects(credential), isNotGranted);
+  }
 });
 
 test('of revocations run at once, each refuses the credential it named', async () => {

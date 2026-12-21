@@ -52,13 +52,14 @@ function leaseRead(place) {
  *   whose forwarders folder is there (`makeBoard`)
  * @param {ForwarderLease} lease the claiming forwarder's
  * @param {{ clock: import('../system-clock.mjs').Clock }} options the clock the lease is stamped on
- * @returns {Promise<{ renew: () => Promise<void>, release: () => Promise<void> }>} the claim held.
+ * @returns {Promise<{ renew: () => Promise<void>, release: (failed?: string) => Promise<void> }>} the claim held.
  *   The claim sets on `lease` what it takes over from the lease it read (`inheritedFrom`), so the
  *   claim's own commit already carries it. `renew` commits the lease again on the version this
  *   forwarder last landed, refused `forwarder-running` where that version was passed over, as by a
  *   successor's claim, and `no-board` where the lease's place is not there, as where the board folder
- *   was removed, writing nothing and making no folder; `release` commits the lease released, where it
- *   is still this forwarder's and its place is there, likewise making no folder
+ *   was removed, writing nothing and making no folder; `release` commits the lease released, with why
+ *   the run ended where a failure ended it (`failed`), where it is still this forwarder's and its place
+ *   is there, likewise making no folder
  * @throws {BoardRefusal} `forwarder-running` while another forwarder's lease is live, writing
  *   nothing; `bad-record` as `readForwarderLease` refuses
  */
@@ -78,9 +79,9 @@ export async function takeForwarderLease(folder, lease, { clock }) {
       if (!(await commit(landed, stamped()))) throw runningRefusal(folder.forwarders);
       landed += 1;
     },
-    release: async () => {
+    release: async (failed) => {
       if (!(await isPresent(place))) return;
-      if (await commit(landed, releasedRecord(stamped(), clock.now()))) landed += 1;
+      if (await commit(landed, releasedRecord(stamped(), clock.now(), failed))) landed += 1;
     },
   };
 }

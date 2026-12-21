@@ -1,6 +1,6 @@
 import { EMPTY_WAKE_RECORD, handedIds, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
 import { isLive } from './stream-views.mjs';
-import { writtenOnRevision } from './key-revisions.mjs';
+import { listedEntryOf, writtenOnRevision } from './key-revisions.mjs';
 import { BUCKETS } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
@@ -24,7 +24,7 @@ export function wakeRecordsOf(client, member, readAmong) {
    *   and the revision of the key's last entry, 0 where it has none
    */
   async function read() {
-    const [entry] = await client.list(`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`, { lastPerSubject: true });
+    const entry = await listedEntryOf(client, { bucket: BUCKETS.wakes, key });
     if (entry === undefined) return { record: EMPTY_WAKE_RECORD, revision: 0 };
     return { record: isLive(entry) ? parseWakeRecord(new TextDecoder().decode(entry.data)) : EMPTY_WAKE_RECORD, revision: entry.seq };
   }

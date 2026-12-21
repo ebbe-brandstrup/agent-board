@@ -6,6 +6,7 @@ import { clearStaleTemporaries, takeMembersFile, unlessUnreadable } from './file
 import { makeBoard } from './board-folders.mjs';
 import { takeForwarderLease } from './forwarder-record.mjs';
 import { runForwarding } from '../forwarder/run.mjs';
+import { sayingOnce } from '../forwarder/faults-said.mjs';
 import { PASS_ASKS, forwardingPass, requestsTaken } from './pass-plan.mjs';
 import { answeredWalk } from '../walk.mjs';
 import { readGrants } from './grants-folder.mjs';
@@ -13,6 +14,7 @@ import { userIdCache } from './os-users.mjs';
 import { timeText } from '../time-forms.mjs';
 import { readOutbox } from './outbox.mjs';
 import { RecordUnavailable } from './record-hold.mjs';
+import { failureAsTold } from './forwarder-starting.mjs';
 import { openRecordForWriting } from './record-store.mjs';
 import { checkNext, publish, recordMadeWhereThereIsNone } from './publication.mjs';
 import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
@@ -72,6 +74,9 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  * whichever forwarder checked it, so every commit below the mark is checked within as many passes as
  * the mark has commits, however long each forwarder runs.
  *
+ * What the record holds and it cannot read it says on its output, once each (`sayingOnce`), and goes on:
+ * such a row reaches only the members and the requests it concerns.
+ *
  * With `idle`, it ends idle as `runForwarding` says. Its last look takes the requests a pass would
  * take, and decides none. A pass that found the record held took nothing and looked at nothing, so
  * it does not count toward the idle length.
@@ -95,7 +100,7 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
   const folder = boardFolder(root);
   const lease = { holder: randomBytes(8).toString('hex'), length: timing.leases.forwarder, pid: String(process.pid) };
   const { clock, leases } = timing;
-  const run = { record: undefined, userIds: userIdCache(), clock, lease, endEarlierHolders: () => earlierHoldersEnded(lease, here) };
+  const run = { record: undefined, userIds: userIdCache(), clock, lease, sayFault: sayingOnce(emit), endEarlierHolders: () => earlierHoldersEnded(lease, here) };
   let held;
   return runForwarding({
     where: root,
@@ -106,7 +111,7 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
     open: async (progressed) => {
       await readiedBeforeItHoldsTheRecord(lease, held, here);
       await clearStaleTemporaries([folder.root, folder.forwarders, folder.views.staging], clock.now(), leases.staleWrite);
-      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { progressed, clock: waitingOnTheRecord(clock, { progressed, run }), signal, lease: lease.length });
+      run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { progressed, clock: waitingOnTheRecord(clock, { progressed, run }), signal, lease: lease.length, sayFault: run.sayFault });
     },
     pass: (progressed, stopped) => forwardOnce(folder, run, { progressed, stopped }),
     look: () => lookForRequests(folder, run),
@@ -115,10 +120,11 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
       await namedWhereItCanBe(lease, here);
     },
     outlives: () => false,
-    release: async () => held?.release(),
+    release: async (failure) => held?.release(failure === undefined ? undefined : failureAsTold(failure)),
     close: async () => run.record?.close(),
   }, { watch, idle, emit, signal, timing });
 }
+
 
 /**
  * Readies the lease before the forwarder opens the record: it carries on only the earlier holders
@@ -211,11 +217,11 @@ function waitingOnTheRecord(clock, { progressed, run }) {
  * before the forwarder says it is forwarding, so a forwarder that has said so has nothing left to
  * commit before its first request.
  */
-async function recordOnceAvailable(folder, watch, openRecord, { progressed, clock, signal, lease }) {
+async function recordOnceAvailable(folder, watch, openRecord, { progressed, clock, signal, lease, sayFault }) {
   for (;;) {
     try {
       await recordMadeWhereThereIsNone(folder, { clock, progressed });
-      return openRecord(folder.record, { clock, signal });
+      return openRecord(folder.record, { clock, signal, sayFault });
     } catch (error) {
       if (!(error instanceof RecordUnavailable)) throw error;
     }
@@ -257,7 +263,7 @@ async function lookForRequests(folder, run) {
   try {
     await run.record.available();
     const judged = await grantsAndUsers(folder, run.userIds);
-    const taken = await answeredWalk(requestsTaken({ ...judged, record: run.record }), answersOf(folder, run, async () => {}), "a forwarder's last look");
+    const taken = await answeredWalk(requestsTaken({ ...judged, record: run.record, sayFault: run.sayFault }), answersOf(folder, run, async () => {}), "a forwarder's last look");
     return taken.length > 0;
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
@@ -274,7 +280,7 @@ async function lookForRequests(folder, run) {
 async function decideRequests(folder, run, judged, pass, progressed) {
   const now = timeText(run.clock.now());
   await run.record.available();
-  const { taken, decisions } = await answeredWalk(forwardingPass({ ...judged, record: run.record, now }), answersOf(folder, run, progressed), "a forwarder's pass");
+  const { taken, decisions } = await answeredWalk(forwardingPass({ ...judged, record: run.record, now, sayFault: run.sayFault }), answersOf(folder, run, progressed), "a forwarder's pass");
   for (const { outcome } of decisions) if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
   return taken;
 }
@@ -293,7 +299,7 @@ function answersOf(folder, run, progressed) {
     [PASS_ASKS.list]: ({ owner }) => unlessUnreadable(() => readOutbox(folder.outbox(owner)), { names: [], overfull: false }),
     [PASS_ASKS.take]: ({ entry: { owner, uid, name }, body }) => takeMembersFile(path.join(folder.outbox(owner), name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body }),
     [PASS_ASKS.progressed]: () => progressed(),
-    [PASS_ASKS.decide]: ({ choices }) => run.record.decideAll(choices),
+    [PASS_ASKS.decide]: ({ choices, instead }) => run.record.decideAll(choices, { instead }),
   };
 }
 

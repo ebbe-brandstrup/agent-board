@@ -6,7 +6,8 @@ import { makeBoard } from './board-folders.mjs';
 import { removeIfPresent, temporaryNameFor } from './files.mjs';
 import { isLive, readForwarderLease } from './forwarder-record.mjs';
 import { boardEntryBeside, launchDetached } from './forwarder-launch.mjs';
-import { forwarderArgs, mayStartOn, nextLook, outcomeOfStart, whetherToStart } from './forwarder-starting.mjs';
+import { BoardRefusal } from '../refusal.mjs';
+import { answerAfterStart, forwarderArgs, mayStartOn, nextLook, outcomeOfStart, recentFailure, whetherToStart } from './forwarder-starting.mjs';
 
 /** The file in the board folder that holds the output of the latest forwarder a command started. */
 export const FORWARDER_LOG = 'forwarder.log';
@@ -48,8 +49,11 @@ export const FORWARDER_LOG = 'forwarder.log';
  * @returns {{ ensure: () => Promise<boolean> }} `ensure` resolves to whether a forwarder's lease is
  *   live: at once where one is, otherwise once the forwarder it started holds one, has ended, or has
  *   had one forwarder lease to take one; and to false where none may be started or the start could
- *   not be made. It rejects with any other error, such as one reading the lease or keeping
- *   the forwarder's output file, rather than answer that none could be had.
+ *   not be made. It rejects with `ForwarderFailed` where no lease is live and a failure ended the
+ *   board's last forwarder within one forwarder lease (`recentFailure`), starting none, so whoever
+ *   waits on the board is told why rather than wait on forwarders that end as that one did. It
+ *   rejects with any other error, such as one reading the lease or keeping the forwarder's output
+ *   file, rather than answer that none could be had.
  */
 export function forwarderStarter(root, { timing, running, env, user = userInfo().uid }) {
   const folder = boardFolder(root);
@@ -97,16 +101,38 @@ export function forwarderStarter(root, { timing, running, env, user = userInfo()
     }
   }
 
+  /** Throws why the board's last forwarder ended, where `lease` says a failure ended it lately (`recentFailure`). */
+  const refuseARecentFailure = (lease) => {
+    const failed = recentFailure({ lease, now: clock.now(), length: leases.forwarder });
+    if (failed !== undefined) throw new ForwarderFailed(failed);
+  };
+
   async function attempt() {
-    const decision = whetherToStart({ live: await liveLease(), failedAt, now: clock.now(), lease: leases.forwarder });
+    const lease = await readForwarderLease(folder);
+    refuseARecentFailure(lease);
+    const decision = whetherToStart({ live: isLive(lease, clock.now()) ? lease : undefined, failedAt, now: clock.now(), lease: leases.forwarder });
     if (decision !== 'start') return decision === 'live';
     const started = await start();
     if (!started) failedAt = clock.now();
-    return started;
+    const answer = answerAfterStart({ started, lease: await readForwarderLease(folder), now: clock.now(), length: leases.forwarder });
+    if ('failed' in answer) throw new ForwarderFailed(answer.failed);
+    return answer.hasForwarder;
   }
 
   let asking;
   return { ensure: () => (asking ??= attempt().finally(() => { asking = undefined; })) };
+}
+
+/**
+ * `board-failed`: the board's last forwarder ended for a failure of its own, such as a record it
+ * cannot read, which ends every forwarder started on the board until it is put right. What waits
+ * on a forwarder is answered with it, and a request written stays on the board for one that can
+ * serve it.
+ */
+export class ForwarderFailed extends BoardRefusal {
+  constructor(why) {
+    super('board-failed', `the board's forwarder ended, failing: ${why}. A request waits on the board for a forwarder that can serve it, and one is started again a forwarder lease after that end. Tell whoever runs the board: the forwarder's output says what failed and what to do`);
+  }
 }
 
 /** Whether the running user may start a forwarder on the board folder (`mayStartOn`), which it then makes where it is not there yet. */

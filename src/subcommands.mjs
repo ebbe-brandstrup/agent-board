@@ -18,7 +18,7 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   listen: subcommand(
     '--as <id> [--timeout <ms>]',
-    'Waits for the next message to <id> and prints it, or { "none": true } at the timeout. It looks at least once, so a message already waiting is printed whatever --timeout is, 0 included. On a NATS board the wait may run past --timeout, until the server has answered the look under way: by up to a quarter of a second with a server that answers at once, and by 10.25 seconds at most with a slow one or one that does not answer. Both --timeout and that limit are counted once the server is reached; reaching it has a limit of its own, the board\'s connection lease, 60 seconds unless the configuration sets it, after which the command exits refused `no-board`.',
+    'Waits for the next message to <id> and prints it, or { "none": true } at the timeout. A message the board holds and cannot read is printed in its turn as { "id", "unreadable" }, saying why, and the next listen goes on past it: ask its sender to post it again. It looks at least once, so a message already waiting is printed whatever --timeout is, 0 included. It waits on what the board has published, so it goes on waiting while a local board\'s forwarder cannot serve the board\'s record, as where the record is damaged, and prints a message posted once the record is put right. On a NATS board the wait may run past --timeout, until the server has answered the look under way: by up to a quarter of a second with a server that answers at once, and by 10.25 seconds at most with a slow one or one that does not answer. Both --timeout and that limit are counted once the server is reached; reaching it has a limit of its own, the board\'s connection lease, 60 seconds unless the configuration sets it, after which the command exits refused `no-board`.',
     async ({ as, timeout }, io) => listenOnce(await io.port({ timeout }), as, { timeout }),
   ),
   read: subcommand(
@@ -39,7 +39,7 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   facts: subcommand(
     '<msg> --as <id>',
-    'Prints when the message <msg> was delivered, read and answered, when <id> is its recipient or may read its sender’s posts; nothing otherwise, as for a message the board does not hold.',
+    'Prints when the message <msg> was delivered, read and answered, when <id> is its recipient or may read its sender’s posts; nothing otherwise, as for a message the board does not hold. Refused `bad-record` where one of those facts is held and cannot be read.',
     async ({ msg, as }, io) => (await io.port()).facts(as, msg),
   ),
   present: subcommand(
@@ -54,17 +54,17 @@ export const SUBCOMMANDS = Object.freeze({
   ),
   posts: subcommand(
     '--as <id> --from <id>',
-    'Prints the posts the member --from sent, when --as is granted to read them.',
+    'Prints the posts the member --from sent, when --as is granted to read them, one the board holds and cannot read as { "id", "unreadable" } in its place, saying why.',
     async ({ as, from }, io) => ({ posts: await (await io.port()).posts(as, from) }),
   ),
   show: subcommand(
     '<msg> --as <id>',
-    'Prints the message <msg> whole, when <id> is its recipient or may read its sender’s posts.',
+    'Prints the message <msg> whole, when <id> is its recipient or may read its sender’s posts. Refused `bad-record` where the board holds it and cannot read it: ask its sender to post it again, under another id.',
     async ({ msg, as }, io) => (await io.port()).show(as, msg),
   ),
   forward: subcommand(
     '[--watch <ms>] [--idle <ms>] [--grants <name>]',
-    'Runs the board’s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, once its passes have taken no request for that many milliseconds, printing its start line, its grants lines and its stop line, and no line for each pass. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input, and with --watch it keeps running while it cannot reach the server, printing { "refused": "no-board", "why" } when that starts and whenever the reason changes, and { "forwarding" } again once it reaches the server: while it cannot, posts wait, so put right what the reason names. It ends, refused `not-granted`, where the server refuses its credential, and does not start, refused `bad-record`, on a board whose records do not name the form this build reads: run `board provision`, which finishes a board not yet provisioned whole and says how to start a new one where another build made it. On a NATS board it also prints, once each, { "unreadable": { "record", "why" } } for what the board holds and it cannot read, and { "failed": { "at", "why" } } for what a fault of its own stopped it doing: either refuses at most the request that met it, and it goes on.',
+    'Runs the board’s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, once its passes have taken no request for that many milliseconds, printing its start line, its grants lines and its stop line, and no line for each pass. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input, and with --watch it keeps running while it cannot reach the server, printing { "refused": "no-board", "why" } when that starts and whenever the reason changes, and { "forwarding" } again once it reaches the server: while it cannot, posts wait, so put right what the reason names. It ends, refused `not-granted`, where the server refuses its credential, and does not start, refused `bad-record`, on a board whose records do not name the form this build reads: run `board provision`, which finishes a board not yet provisioned whole and says how to start a new one where another build made it. It also prints, once each, { "unreadable": { "record", "why" } } for what the board holds and it cannot read, and { "failed": { "at", "why" } } for what a fault of its own stopped it doing: either refuses at most the request that met it, and it goes on.',
     async ({ watch, idle, grants }, io) => (await io.board()).forward({ watch, idle, grants, readInput: io.readStdin, emit: io.emit, signal: io.stopSignal?.() }),
   ),
   keep: subcommand(

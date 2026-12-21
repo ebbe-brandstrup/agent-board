@@ -5,6 +5,7 @@ import path from 'node:path';
 import { syncFolder } from '../src/local/files.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { checkNext, publish, recordMadeWhereThereIsNone } from '../src/local/publication.mjs';
+import { loadSqlite } from '../src/local/sqlite.mjs';
 import { RecordUnavailable } from '../src/local/record-hold.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { readLastPage, readMark, readViews } from '../src/local/view-reads.mjs';
@@ -24,6 +25,7 @@ const AT = '2026-12-13T10:00:00.000Z';
 const now = () => 1_796_724_000_000;
 const CRITICS_POSTS = { records: 'posts', of: 'recipient', member: critic };
 
+const { DatabaseSync } = await loadSqlite();
 const postOf = (id, text, { from = builder, to = critic } = {}) => ({ outcome: 'recorded', records: [newPost({ id, from, to, text, verifiedBy: 'grants-alone', at: AT, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: from, at: AT })] });
 
 /** A board whose record holds, at commit 1, one post from the builder to the critic, with its delivered fact, and no views. */
@@ -40,10 +42,10 @@ async function boardWithOnePost() {
 /** What a member reads of the board through the mark now: the first post, its delivered fact, the critic's unread and the posts to the critic. */
 async function readByAMember(folder) {
   return readViews(folder, async (views) => {
-    const { post, facts } = await views.message(FIRST);
+    const message = await views.message(FIRST);
     return {
-      post: post?.text,
-      delivered: facts.delivered,
+      post: message.post()?.text,
+      delivered: message.facts().delivered,
       unread: (await views.head(critic)).unread,
       received: (await views.recordsAfter(CRITICS_POSTS, 0, 10)).map(({ record }) => record.text),
     };
@@ -378,6 +380,59 @@ test("a check of a commit publishes no head of a member whose head at the mark i
   }
 });
 
+test('records whose commit no board records are told as damaged by the next check, whichever commit it is of, and members read every other record through it', async () => {
+  for (const value of ['-5', '9223372036854775807', "'SECRET'"]) {
+    const { folder, record } = await boardWithOnePost();
+    try {
+      await record.decide(() => postOf(SECOND, 'damaged'));
+      await record.decide(() => postOf(THIRD, 'whole'));
+      await publish(folder, record, { now });
+      const byHand = new DatabaseSync(folder.record);
+      byHand.exec(`UPDATE posts SET recorded_in = ${value} WHERE id = '${SECOND}'`);
+      byHand.close();
+      for (const commit of [3, 2, 1]) {
+        assert.equal(await checkNext(folder, record, commit + 1, { now }), commit);
+        assert.deepEqual((await readByAMember(folder)).received, ['published', undefined, 'whole'], `${value}, commit ${commit}`);
+        await assert.rejects(readViews(folder, async (views) => (await views.message(SECOND)).post()), ({ code, message }) => code === 'bad-record' && message.includes(`${SECOND}`));
+      }
+    } finally {
+      record.close();
+    }
+  }
+});
+
+test("a member's head lost while its only post's commit is none the board records is written again by the check of the first commit, as of a later one", async () => {
+  for (const value of ['-5', '9223372036854775807']) {
+    const { folder, record } = await boardWithOnePost();
+    try {
+      await record.decide(() => postOf(SECOND, 'to the builder', { from: critic, to: builder }));
+      await publish(folder, record, { now });
+      const byHand = new DatabaseSync(folder.record);
+      byHand.exec(`UPDATE posts SET recorded_in = ${value} WHERE id = '${FIRST}'`);
+      byHand.close();
+      await rm(CRITICS_HEAD(folder));
+      assert.equal(await checkNext(folder, record, 2, { now }), 1);
+      assert.deepEqual(await namesIn(folder.views.heads(critic)), ['1'], value);
+    } finally {
+      record.close();
+    }
+  }
+});
+
+test("a post whose row was removed from the record by hand is refused, after the check of its commit, as a view asking again does not repair", async () => {
+  const { folder, record } = await boardWithOnePost();
+  try {
+    await publish(folder, record, { now });
+    const byHand = new DatabaseSync(folder.record);
+    byHand.exec(`DELETE FROM posts WHERE id = '${FIRST}'`);
+    byHand.close();
+    assert.equal(await checkNext(folder, record, undefined, { now }), 1);
+    await assert.rejects(readViews(folder, async (views) => (await views.message(FIRST)).post()), ({ code, message }) => code === 'bad-record' && /no longer holds what the view names.*asking again gives this answer/.test(message));
+  } finally {
+    record.close();
+  }
+});
+
 test('a check of a commit whose views are whole writes nothing', async () => {
   const { folder, record } = await boardWithOnePost();
   try {
@@ -408,7 +463,7 @@ test("a member's read of a message its head lists whose post is not linked is re
     await publish(folder, record, { now });
     await rm(FIRSTS_POST_LINK(folder));
     await assert.rejects(readViews(folder, (views) => views.messageAsSeenBy(critic, FIRST)), (error) => error instanceof BoardRefusal && error.code === 'bad-record' && /post is not linked/.test(error.message));
-    assert.equal((await readViews(folder, (views) => views.messageAsSeenBy(builder, FIRST))).post, undefined, "the sender's head does not list it");
+    assert.equal((await readViews(folder, (views) => views.messageAsSeenBy(builder, FIRST))).post(), undefined, "the sender's head does not list it");
   } finally {
     record.close();
   }
@@ -453,7 +508,7 @@ test('a lost mark is written again only once every commit is published again fro
     await publish(folder, record, { now });
     assert.equal((await readMark(folder)).commit, 4);
     const read = await readViews(folder, async (views) => ({
-      second: (await views.message(SECOND)).post?.text,
+      second: (await views.message(SECOND)).post()?.text,
       received: (await views.recordsAfter(CRITICS_POSTS, 0, 10)).map(({ record: each }) => each.text),
     }));
     assert.deepEqual(read, { second: 'not yet published', received: ['published', 'not yet published', 'after the acknowledgement'] });
@@ -525,7 +580,7 @@ test("a record put back from an older copy under its views is read as that recor
     await restored.decide(() => postOf(BoardId.parse('01KCB6Y0P0000000000000000X'), 'decided after the copy was put back'));
     await publish(folder, restored, { now });
     for (let check = 0, previous; check < 2; check += 1) previous = await checkNext(folder, restored, previous, { now });
-    const onlyInTheNewer = await readViews(folder, async (views) => [(await views.message(SECOND)).post, (await views.message(THIRD)).post]);
+    const onlyInTheNewer = await readViews(folder, async (views) => [(await views.message(SECOND)).post(), (await views.message(THIRD)).post()]);
     assert.deepEqual([(await readByAMember(folder)).received, onlyInTheNewer], [['published', 'decided after the copy was put back'], [undefined, undefined]]);
   } finally {
     restored?.close();
@@ -553,7 +608,7 @@ async function boardWithAnOlderRecordPutBack() {
 
 /** What the builder and the critic read: SECOND, the builder's unread, and the critic's unacknowledged. */
 const readAfterThePutBack = (folder) => readViews(folder, async (views) => ({
-  second: (await views.message(SECOND)).post?.text,
+  second: (await views.message(SECOND)).post()?.text,
   buildersUnread: (await views.head(builder)).unread,
   criticsUnacknowledged: (await views.head(critic)).unacknowledged,
 }));

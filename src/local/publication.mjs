@@ -7,7 +7,8 @@ import { regularTextIfPresent, temporaryNameFor } from './files.mjs';
 import { commitOwnedRecord, MAX_COMMIT_TRIES, readOwnedRecord, writeOnce, writeOver } from './owned-record.mjs';
 import { makeRecordWhereThereIsNone } from './record-store.mjs';
 import { headNames, readMark } from './view-reads.mjs';
-import { badView, headsBefore, isReplacedBy, linkName, markText, nextToCheck, pageOf, parseMark, parsePage, publicationOf, unreadableView, describesTheRecord } from './views.mjs';
+import { markText, pageOf, publicationOf } from './view-publication.mjs';
+import { badView, headsBefore, isReplacedBy, linkName, nextToCheck, parseMark, parsePage, unreadableView, describesTheRecord } from './views.mjs';
 
 /**
  * The forwarder's publication of the record's views (`views.mjs`), which members read in place of
@@ -160,8 +161,8 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
     await progressed();
     const plan = publicationOf(rows);
     let linksMade = false;
+    if (plan.commit.text !== '') await made(() => fileWrittenAs(writer, folder.views.commit(commit), plan.commit.text, now));
     if (plan.links.length > 0) {
-      await made(() => fileWrittenAs(writer, folder.views.commit(commit), plan.commit.text, now));
       await writer.makeFolder(folder.views.links);
       for (const { name, target } of plan.links) if (await made(() => linkWrittenAs(writer, path.join(folder.views.links, name), target, now))) linksMade = true;
       if (linksMade) await made(() => writer.syncFolder(folder.views.links));
@@ -197,7 +198,7 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
     };
     const entries = [];
     for (const each of records) entries.push({ ...each, ...await pointerOf(each) });
-    return ownedViewWritten(writer, place, pageOf(entries), now);
+    return ownedViewWritten(writer, place, { commit: asOf, text: pageOf(entries).text }, now);
   };
   return {
     commitMadeEqual,

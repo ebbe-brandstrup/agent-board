@@ -3,6 +3,7 @@ import { readGrants } from '../local/grants-folder.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { shaped } from '../shape.mjs';
 import { reasking, requestingBy } from './asking-again.mjs';
+import { settling } from './settled-requests.mjs';
 import { authenticatorOf, connectionLimits, connectWith, transportFor } from './connect.mjs';
 import { mintCredential, mintUser, userOf } from './credential.mjs';
 import { closingOf, connecting, requestNotPermitted, whileOpenOn } from './failures.mjs';
@@ -153,13 +154,13 @@ export async function provision(config, { input }, timing) {
 
 /**
  * Runs `work` on a connection as the user whose credential whoever runs the installation gave, its
- * requests asked again where the server leaves one unanswered. A request the user may not make is
+ * requests asked again, for the connection lease at most, where the server leaves one unanswered. A request the user may not make is
  * refused as `namingItsUser` says, with `needs`, what the work takes of its user.
  */
-export async function asSystem({ server, ca }, credential, work, { leases }, { needs, transport = connect } = {}) {
-  const nc = await connecting(server, () => namingItsUser(transport, credential, needs)({ servers: server, authenticator: authenticatorOf(credential), ...connectionLimits(leases.connection), reconnect: false, ...(ca === undefined ? {} : { tls: { caFile: ca } }) }));
+export async function asSystem({ server, ca }, credential, work, { clock, leases }, { needs, transport = connect } = {}) {
+  const nc = await connecting(server, () => namingItsUser(settling(transport), credential, needs)({ servers: server, authenticator: authenticatorOf(credential), ...connectionLimits(leases.connection), reconnect: false, ...(ca === undefined ? {} : { tls: { caFile: ca } }) }));
   try {
-    return await whileOpenOn(nc, closingOf(nc, server), server)(work(reasking(nc)));
+    return await whileOpenOn(nc, closingOf(nc, server), server)(work(reasking(nc, { clock, within: leases.connection })));
   } finally {
     await nc.close();
   }

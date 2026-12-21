@@ -334,7 +334,7 @@ signal case repeated on the Linux machine whose clock steps, with no failure.
 
 - [x] **State the rules, then fix**, for both boards through the shared core. **Commit.**
 
-### T4h: A damaged record harms only those it concerns (P-DECIDE)
+### [x] T4h: A damaged record harms only those it concerns (P-DECIDE)
 
 T4e made this hold for the NATS board's forwarder: a decision is given what could be read and why the rest could not,
 and asks in its own order. The local board does not meet it yet. Observed, with its record edited through SQLite:
@@ -366,7 +366,7 @@ the damage made by each board's own place, each red first.
 
 - [x] **First, split the files this task works in that are over 400 lines,** by responsibility and with no change of
       behaviour: `src/nats/board-client.mjs`, `src/local/record-store.mjs`, `src/local/adapter.mjs`. **Commit.**
-- [ ] **Reproduce what was only read, then fix.** **Commit.**
+- [x] **Reproduce what was only read, then fix.** **Commit.**
 
 ### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
 

@@ -30,13 +30,13 @@ const WRITER_PRAGMAS = `PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;
  * forwarder waiting for the record still answers its stop signal.
  *
  * @param {string} file
- * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock the
- *   writer waits on, and the signal that ends its wait
+ * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal, sayFault?: import('../forwarder/faults-said.mjs').SayFault }} options
+ *   the clock the writer waits on, the signal that ends its wait, and what is told each row that cannot be read
  * @returns {import('./record-reads.mjs').RecordStore & import('./record-writes.mjs').RecordWriter}
  * @throws {import('./record-hold.mjs').RecordUnavailable} where another connection holds the record when it is opened
  * @throws {import('../refusal.mjs').BoardRefusal} `bad-record` for a record an earlier build made
  */
-export function openRecordForWriting(file, { clock, signal }) {
+export function openRecordForWriting(file, { clock, signal, sayFault = () => {} }) {
   const database = open(file);
   try {
     orUnavailable(() => {
@@ -48,7 +48,7 @@ export function openRecordForWriting(file, { clock, signal }) {
     database.close();
     throw error;
   }
-  return { ...readerOf(database), ...writerOf(database, { clock, signal }) };
+  return { ...readerOf(database, sayFault), ...writerOf(database, { clock, signal, sayFault }) };
 }
 
 /**
@@ -69,7 +69,7 @@ export async function makeRecordWhereThereIsNone(file, beforeItIsThere) {
     await whileHeld(database, async () => {
       if (holdsTables(database)) return;
       orUnavailable(() => makeTables(database));
-      await beforeItIsThere(readerOf(database));
+      await beforeItIsThere(readerOf(database, () => {}));
       orUnavailable(() => database.exec('COMMIT'));
     });
   } finally {

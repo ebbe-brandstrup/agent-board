@@ -1,7 +1,7 @@
 import { Position } from '../position.mjs';
-import { parseRecord } from '../records.mjs';
 import { refuseRecordsToAPoster } from '../listing.mjs';
 import { STREAM } from './layout.mjs';
+import { itemOf } from './messages.mjs';
 import { factFilters, postFilters, readableFilters } from './permissions.mjs';
 
 /** The most records one read gives from each source, so a read's cost is bounded whatever the board's history. */
@@ -18,7 +18,8 @@ export const RECORDS_PER_SOURCE = 500;
  *
  * @param {object} client the member's client, with its `permissions`
  * @param {string | undefined} after a position `records` gave, undefined for the board's start
- * @returns {Promise<{ records: object[], position: string }>}
+ * @returns {Promise<{ records: object[], position: string }>} each record, or the stand-in of the message
+ *   it is of where it cannot be read (`itemOf`), which the position passes as it passes the others
  * @throws {BoardRefusal} `not-granted` for a member its credential lets post; `bad-position` for an
  *   `after` that is not a position's text
  */
@@ -30,7 +31,7 @@ export async function readRecords(client, after) {
   for (const filter of sources) read.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE })]);
   const moved = new Map(read.filter(([, stored]) => stored.length > 0).map(([filter, stored]) => [filter, stored.at(-1).seq]));
   return {
-    records: read.flatMap(([, stored]) => stored.map((one) => parseRecord(one.string()))),
+    records: read.flatMap(([, stored]) => stored.map(itemOf).filter((item) => item !== undefined)),
     position: position.movedTo(moved).toString(),
   };
 }

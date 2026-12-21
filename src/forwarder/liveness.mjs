@@ -28,19 +28,20 @@ export function leaseSlice(length) {
 export function forwarderAskDue({ askedAt, now, every }) {
   return askedAt === undefined || now - askedAt >= every;
 }
-const RECORD = { holder: 'text', until: 'time', pid: 'text?', host: 'text?', startedAt: 'text?', released: 'time?', predecessors: 'list?', checked: 'positive-integer?' };
+const RECORD = { holder: 'text', until: 'time', pid: 'text?', host: 'text?', startedAt: 'text?', released: 'time?', failed: 'text?', predecessors: 'list?', checked: 'positive-integer?' };
 const REFUSAL = { code: 'bad-record', what: "a forwarder's record" };
 
 /**
  * @typedef {Readonly<{ host: string, pid: number, startedAt: string }>} ForwarderProcess a forwarder's
  *   process by its host, id and the start time its host reports for it, so a process given the id
  *   since is told apart
- * @typedef {Readonly<{ holder: string, until: string, pid?: string, host?: string, startedAt?: string, released?: string,
+ * @typedef {Readonly<{ holder: string, until: string, pid?: string, host?: string, startedAt?: string, released?: string, failed?: string,
  *   predecessors?: ForwarderProcess[], checked?: number }>} ForwarderRecord
  *   a running forwarder, by a token of its own, and the time its record lapses unless a later pass
  *   renews it, and the id of its process, as text, where its board's store says it, with the host it
  *   runs on and the start time that host reports for it, where the store names the process that far;
- *   `released` is when its holder let it go, after which it is never live. A local board's lease also
+ *   `released` is when its holder let it go, after which it is never live, and `failed` why, where a
+ *   failure ended its run. A local board's lease also
  *   carries, from holder to holder, the earlier holders that may still hold the record
  *   (`predecessors`, `inheritedFrom`) and the commit whose views its holder checked last (`checked`).
  */
@@ -179,9 +180,10 @@ export function hasLiveForwarder(records, now) {
 /**
  * @param {ForwarderRecord} record the lease its holder lets go
  * @param {number} now milliseconds since the epoch
+ * @param {string} [failed] why its run ended, where a failure ended it
  * @returns {ForwarderRecord} the same holder's record, released at `now` and lapsed from it, so the next
- *   claim may be made at once
+ *   claim may be made at once, saying why where a failure ended it
  */
-export function releasedRecord(record, now) {
-  return Object.freeze({ ...record, until: leaseUntil(now, 0), released: timeText(now) });
+export function releasedRecord(record, now, failed) {
+  return Object.freeze({ ...record, until: leaseUntil(now, 0), released: timeText(now), ...(failed === undefined ? {} : { failed }) });
 }

@@ -16,6 +16,7 @@ import { runNatsForwarder } from '../src/nats/forwarding.mjs';
 import { revoke } from '../src/nats/installation.mjs';
 import { keep } from '../src/nats/keeper.mjs';
 import { STREAM } from '../src/nats/layout.mjs';
+import { settling } from '../src/nats/settled-requests.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
@@ -31,6 +32,20 @@ const natsServer = natsServerPerFile();
 const impatientServer = natsServerPerFile({ proofWait: 1 });
 const isNoBoard = (error) => error instanceof BoardRefusal && error.code === 'no-board';
 const seedOfANewAccount = () => new TextDecoder().decode(createAccount().getSeed());
+
+test('a request too large for the server fails as the library refuses to send it, and its connection goes on', async (t) => {
+  const server = await natsServer.account();
+  const nc = await settling(connect)({ servers: server.url, authenticator: credsAuthenticator(new TextEncoder().encode(server.admin)) });
+  t.after(() => nc.close());
+  const unheard = [];
+  const heard = (reason) => unheard.push(reason);
+  process.on('unhandledRejection', heard);
+  t.after(() => process.off('unhandledRejection', heard));
+  const tooLarge = 'x'.repeat(nc.info.max_payload + 1);
+  await assert.rejects(settles(t.signal, nc.request('board.post.x', tooLarge), 'the request is refused'), /max_payload/);
+  await nc.flush();
+  assert.deepEqual(unheard, []);
+});
 
 test("a member's wait whose connection is reset settles as no-board, as does one whose connection is reset while it is made, and the next reaches the board", async (t) => {
   const board = await newNatsBoard({ account: await natsServer.account() });

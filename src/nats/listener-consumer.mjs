@@ -1,5 +1,6 @@
 import { nanos, NoRespondersError } from '@nats-io/nats-core';
 import { isUnansweredInTime } from './asking-again.mjs';
+import { answeredAsStored } from './stored-messages.mjs';
 
 /**
  * Asks once for a consumer to be made, or to be given `config` where it is there already. Its caller
@@ -22,19 +23,17 @@ export async function stateConsumer(askingOnce, stream, config) {
  * Asks a pull consumer for its next message once, waiting at most `wait` milliseconds. Its caller
  * asks again, since only the caller knows how long it may wait.
  *
- * The request is not multiplexed: a pulled message arrives on its own subject rather than the
- * request's reply subject, which a multiplexed request matches its answers by, so it would wait for
- * a message it had already been sent.
- *
- * @returns {Promise<object | undefined>} the message, its `reply` the subject that acknowledges it;
- *   `undefined` where the pull ends with none: the server says so, with whatever status; it leaves
+ * @returns {Promise<Readonly<import('./stored-messages.mjs').StoredMessage> | undefined>} the message, its
+ *   `reply` the subject that acknowledges it; `undefined` where the pull ends with none: the server says so, with whatever status; it leaves
  *   the pull unanswered `requestWait` past its wait; or no consumer is there to answer it
  */
 export async function pullOne(nc, stream, consumer, wait, requestWait) {
   const expires = Math.max(Math.ceil(wait), 1);
   try {
-    const answer = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + requestWait, noMux: true });
-    return answer.headers?.code > 0 ? undefined : answer;
+    return await answeredAsStored(async () => {
+      const answer = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + requestWait });
+      return answer.headers?.code > 0 ? undefined : answer;
+    });
   } catch (error) {
     if (isUnansweredInTime(error) || error?.cause instanceof NoRespondersError) return undefined;
     throw error;

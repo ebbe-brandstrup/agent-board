@@ -1,14 +1,16 @@
 import { acknowledgeRequest, ASKS, requestFileName } from '../forwarder/requests.mjs';
 import { BoardId } from '../ids.mjs';
-import { handedMessage } from '../records.mjs';
+import { handedItem } from '../unreadable.mjs';
 import { ownFoldersOf } from './board-folders.mjs';
 import { firstFound } from './board-waits.mjs';
 import { askedBy, tidyOutbox, writeRequest } from './outbox-requests.mjs';
+import { postOrStandIn } from './unread.mjs';
 import { readViews } from './view-reads.mjs';
 
 /**
  * Waits, until `timeout` or the command's deadline, for the oldest post to the member it has not
  * acknowledged, and gives it with the `ack` that asks for its acknowledgement; undefined where none came.
+ * One the board holds and cannot read is given as its stand-in, in its turn, and acknowledged alike.
  *
  * @param {import('./board-waits.mjs').Waiting} waiting
  */
@@ -28,7 +30,7 @@ async function firstUnacknowledged(folder, own) {
   const asked = await askedBy(own.outbox, ASKS.acknowledge);
   return readViews(folder, async (views) => {
     const next = (await views.head(own.member)).unacknowledged.find((id) => !asked.has(id));
-    return next === undefined ? undefined : (await views.message(BoardId.parse(next), ['post'])).post;
+    return next === undefined ? undefined : postOrStandIn(views, BoardId.parse(next));
   });
 }
 
@@ -38,5 +40,5 @@ function taken(own, post, timing) {
     const asked = { message: id, fact: ASKS.acknowledge, attempt: BoardId.fresh(timing.clock) };
     await writeRequest(own, requestFileName(asked), acknowledgeRequest(), timing);
   };
-  return { message: handedMessage(post), ack };
+  return { message: handedItem(post), ack };
 }

@@ -8,6 +8,7 @@ import { newFact, newPost } from '../src/records.mjs';
 import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from '../src/local/view-answers.mjs';
 import { NO_HEAD } from '../src/local/views.mjs';
 import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
+import { timesRead, unreadableMessage } from '../src/unreadable.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const ID = BoardId.parse('01KCB6Y0P0000000000000000A');
@@ -15,13 +16,27 @@ const AT = '2026-12-13T10:00:00.000Z';
 const post = newPost({ id: ID, from: builder, to: critic, text: 'hello', verifiedBy: 'grants-alone', at: AT, threadOf: () => undefined });
 const fact = (kind) => newFact({ fact: kind, about: ID, by: kind === 'read' ? critic : builder, at: AT });
 /** A message's files as published: its post at commit 2 and its delivered fact at 2, and its read at commit 4. */
-const FILES = { post: { commit: 2, record: post }, facts: [{ commit: 2, record: fact('delivered') }, { commit: 4, record: fact('read') }] };
+const FILES = { post: { commit: 2, address: { from: builder, to: critic }, record: () => post }, facts: [{ kind: 'delivered', commit: 2, record: () => fact('delivered') }, { kind: 'read', commit: 4, record: () => fact('read') }] };
+const shown = (files, commit) => {
+  const { address, post: held, facts } = publishedMessage(files, { commit });
+  return { address, post: held(), facts: timesRead(facts()) };
+};
 
 test('a message shows only the files the publication mark covers: none before its post is covered, then each fact once its commit is', () => {
-  assert.deepEqual(publishedMessage(FILES, { commit: 1 }), { post: undefined, facts: {} });
-  assert.deepEqual(publishedMessage(FILES, { commit: 3 }), { post, facts: { delivered: AT } });
-  assert.deepEqual(publishedMessage(FILES, { commit: 4 }), { post, facts: { delivered: AT, read: AT } });
-  assert.deepEqual(publishedMessage({ post: undefined, facts: [] }, { commit: 9 }), { post: undefined, facts: {} });
+  const address = { from: builder, to: critic };
+  const none = { address: undefined, post: undefined, facts: {} };
+  assert.deepEqual(shown(FILES, 1), none);
+  assert.deepEqual(shown(FILES, 3), { address, post, facts: { delivered: AT } });
+  assert.deepEqual(shown(FILES, 4), { address, post, facts: { delivered: AT, read: AT } });
+  assert.deepEqual(shown({ post: undefined, facts: [] }, 9), none);
+});
+
+test('a message whose records cannot be read is decided on as any other, by whom it is between and which facts it has, and refuses only whoever asks for what they hold', () => {
+  const refused = () => { throw unreadableMessage(ID); };
+  const files = { post: { ...FILES.post, record: refused }, facts: FILES.facts.map((file) => ({ ...file, record: refused })) };
+  const lookUp = lookUpOf({ member: critic, head: NO_HEAD, messages: new Map([[ID.toString(), publishedMessage(files, { commit: 4 })]]), refusals: new Map() });
+  assert.deepEqual([lookUp.addressed(ID), Object.keys(lookUp.facts(ID)), isDecided(lookUp, { owner: critic, name: requestFileName({ message: ID, fact: ASKS.read, attempt: ID }) })], [{ from: builder, to: critic, acknowledged: true }, ['delivered', 'read'], true]);
+  for (const ask of [() => lookUp.post(ID), () => lookUp.facts(ID).read]) assert.throws(ask, (error) => error.code === 'bad-record' && isOfOneMessage(error));
 });
 
 test("a member's post request is decided once the mark covers its delivered fact, and not before", () => {

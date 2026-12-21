@@ -37,7 +37,7 @@ const stars = (length) => '*.'.repeat(length);
  * - `post`, `fact(kind, address)`, `id`, `refused(owner, name)`, `request(owner, slot)`:
  *   single subjects.
  * - `form`: the one subject that names the form of the board's records.
- * - `parsePost(subject)`, `parseAddress(text)`: what they name, read back.
+ * - `parsePost(subject)`, `parseFact(subject)`, `parseAddress(text)`: what they name, read back, a fact's with its `kind`.
  * - `postsTo`, `factsTo`, `postsFrom(from, length)`, `factsFrom(from, length)`: the filters of the
  *   records of messages to one member, and of one sender's messages to every recipient whose id has
  *   `length` segments; `=` is never a segment or an id, so another length never matches.
@@ -65,6 +65,10 @@ export const SUBJECTS = Object.freeze({
   parsePost: (subject) => {
     if (typeof subject !== 'string' || !subject.startsWith('board.post.')) throw notA('post subject', subject);
     return parseAddress(subject.slice('board.post.'.length), 'post subject');
+  },
+  parseFact: (subject) => {
+    const [, kind, address] = /^board\.fact\.([^.]+)\.(.*)$/.exec(subject) ?? [];
+    return { kind, ...parseAddress(address, 'fact subject') };
   },
   parseAddress: (text) => parseAddress(text, 'message address'),
   postsTo: (member) => `board.post.${tokens(member)}.${END}.>`,

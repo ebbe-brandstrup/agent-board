@@ -122,6 +122,47 @@ which on a board of many commits takes that many passes of a running forwarder. 
 such an answer, or if views are lost other than by hand: a member would then need a witness for every absence, or the
 views a way to say they are whole.
 
+## Some damage to the board's record is told late, to fewer than it concerns, or not at all
+
+The local record finds a message by its id, its sender, its recipient, its place in the record and in each one's
+history, and the commit that recorded it. Damage to the message's text, or to its commit or its place in the record
+where what is there is none the board has, is told to everyone who may read the message and to the forwarder's
+operator. The rest is told to fewer:
+
+- **To the operator alone:** an id, a sender or a recipient that is none a message or a member can have, and a place in a
+  history that the message cannot have there. The message is then missing from that history, such as its sender's
+  posts, and its recipient is still given it, unless the damage is to the id or the recipient.
+- **To nobody:** a value changed into another the board could hold. A recipient or a sender changed into another member's
+  id is told to that member, as a message that cannot be read, and to nobody as what it is. A place in a history
+  changed into another puts the message out of order there, and a read that goes on from a place can pass over it. A
+  commit changed into another the board has is not seen, and the message reads as before.
+- **No place left:** a place in the record changed into the last the board reads, about 4.5 quadrillion, leaves no
+  place for the posts after it. Each later post, from any member, is refused `board-failed`, saying that asking again
+  may meet the same and to tell whoever runs the board, and the forwarder's output says that the record had no place for
+  it and what to do; every other request goes on. Revisit if it is seen: the forwarder could
+  give the rows past the damaged one places of their own.
+- **Removed by hand:** a post's or a fact's row removed from the record leaves the link to it among the views, as the
+  check writes again what the record names and the record no longer names that link. Where a post's row was removed,
+  asking for the message is refused `bad-record` for good, saying the record no longer holds what the view names, a read
+  of it answers that the board does not hold it, and its facts answer as before. Where a fact's row was removed, asking
+  for the message's facts is refused the same way, for good. Revisit if it is seen outside a test: the check could remove the
+  links its commit's file named before it was written again.
+- **Late:** a commit changed into a fraction, such as 2.5, is told only once the check reaches it, seconds later on a
+  board of a few commits, and the message reads as delivered until then.
+
+On NATS the same holds of a record removed by hand or written by its administrator, where the forwarder alone is told:
+a message whose index record is absent shows whole while a read of it, or a reply to it, answers that the board does not
+hold it; a sender posting again under the id of its own post whose record is absent is refused `id-reused`, as for a
+different post; and a forwarder's own key written unreadable has posts answered `queued` with `no-forwarder` for a few
+seconds while that forwarder runs, until it writes its key again. Nothing is lost in any of them.
+
+In each of these, every other message and member goes on as before. The board's own count of its commits and the
+tokens its views are trusted by belong to no message: a damaged count stops the forwarder, which says that the count is
+damaged and what to do, and every member's post or read is answered that the forwarder failed, as for any record no
+forwarder can serve; a damaged token has every view published again. Likely only after a disk failure or an edit by hand. Revisit if
+such damage is seen: the record could hold a checksum of each row, so a damaged row is known from a whole one whatever
+it holds.
+
 ## A large commit's publication, and each check of it, hold up the next decisions
 
 A pass records every request it decides as one commit, then publishes that commit whole, and checks one commit's views

@@ -1,3 +1,4 @@
+import { answeringWhatIsPublished } from './support/values/nats/stub-connection.mjs';
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { decode, encodeAccount, encodeUser } from '@nats-io/jwt';
@@ -7,7 +8,7 @@ import { TimeoutError } from '@nats-io/nats-core';
 import { asSystem } from '../src/nats/installation.mjs';
 import { revokedClaims, signedAccount } from '../src/nats/revocation.mjs';
 import { timingOf } from '../src/timing.mjs';
-import { virtualClock } from './support/values/clock.mjs';
+import { boundedClock, virtualClock } from './support/values/clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 
 const operator = createOperator();
@@ -82,10 +83,10 @@ function systemConnection() {
     request: async (subject) => {
       asked.push(subject);
       if (asked.length === 1) throw new TimeoutError();
-      return { string: () => accountJwt };
+      return { data: new TextEncoder().encode(accountJwt), string: () => accountJwt };
     },
   };
-  return { transport: async (given) => { options.push(given); return nc; }, asked, options };
+  return { transport: async (given) => { options.push(given); return answeringWhatIsPublished(nc); }, asked, options };
 }
 
 test('a system connection is limited by the connection lease, and its requests are asked again', async () => {
@@ -95,6 +96,13 @@ test('a system connection is limited by the connection lease, and its requests a
   assert.deepEqual([held, system.asked.length], [accountJwt, 2]);
   const { timeout, pingInterval, maxPingOut, reconnect } = system.options[0];
   assert.deepEqual({ timeout, pingInterval, maxPingOut, reconnect }, { timeout: 9000, pingInterval: 3000, maxPingOut: 2, reconnect: false });
+});
+
+test('a request on a system connection that the server never answers is refused no-board once the connection lease has passed', async () => {
+  const clock = boundedClock();
+  const silent = { isClosed: () => false, closed: () => new Promise(() => {}), close: async () => {}, request: async () => { await clock.sleep(1000); throw new TimeoutError(); } };
+  const asked = asSystem({ server: 'nats://stub' }, 'a system credential', (nc) => nc.request('$SYS.REQ.ACCOUNT.A.CLAIMS.LOOKUP', ''), timingOf({ connection: 9000 }, clock), { transport: async () => answeringWhatIsPublished(silent) });
+  await assert.rejects(asked, (error) => error.code === 'no-board' && error.message.includes('unanswered for 9000 milliseconds'));
 });
 
 test("a revised account is issued later than the one it replaces, at the clock's second where that is later and a second after it where the clock is behind, with an id of its own", () => {

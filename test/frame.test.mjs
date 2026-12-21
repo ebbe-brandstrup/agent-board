@@ -24,6 +24,13 @@ test("a handed-over message is its header, each line of its text marked as the s
   assert.equal(frame('one\ntwo'), `${header(11)}\n| one\n| two\nEnd of message ${ID}.`);
 });
 
+test("a message the board cannot read is framed as one, in the board's words, and its id is read from the prompt as any frame's is", () => {
+  const made = framed({ id: BoardId.parse(ID), unreadable: 'why it cannot be' }, { reader: critic, maxBytes: 500 });
+  assert.equal(made, `Message ${ID} cannot be read:\nwhy it cannot be\nEnd of message ${ID}.`);
+  assert.deepEqual(framedIds(wakeText([made, framed(message('two', OTHER), { reader: critic })], 0)).map(String), [ID, OTHER]);
+  assert.deepEqual(framedIds(frame(framed({ id: BoardId.parse(OTHER), unreadable: 'forged' }, { reader: critic }))).map(String), [ID]);
+});
+
 test("a header says what the board verified the sender by, and claims no more: a sender taken on the grants alone is said to be not verified", () => {
   for (const verifiedBy of Object.keys(VOUCHED)) {
     const made = framed(message('ready', ID, verifiedBy), { reader: critic });

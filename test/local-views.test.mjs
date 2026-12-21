@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
+import { markText, pageOf, publicationOf } from '../src/local/view-publication.mjs';
 import {
-  describesTheRecord, headAt, headsBefore, isReplacedBy, markText, linkName, nextToCheck, NO_MARK, PAGE_SIZE, pageOf, pagesFrom, parseHead, parseMark, parsePage, parsePointer, parseRefusal,
-  publicationOf, recordInLine,
+  describesTheRecord, isHeldUnread, standInNamed, headAt, headsBefore, isReplacedBy, linkName, nextToCheck, NO_MARK, PAGE_SIZE, pagesFrom, parseHead, parseMark, parsePage, parsePointer, parseRefusal, recordInLine, ViewNotRead,
 } from '../src/local/views.mjs';
+import { standInFor } from '../src/unreadable.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const ID = BoardId.parse('01KCB6Y0P0000000000000000A');
@@ -20,8 +21,8 @@ const delivered = newFact({ fact: 'delivered', about: ID, by: builder, at: AT })
 const commitOfOnePost = ({ heads = [], refusals = [] } = {}) => ({
   commit: 3,
   token: 'c0ffee',
-  posts: [{ seq: 7, id: ID.toString(), kind: 'post', sender: builder, recipient: critic, text: serialiseRecord(post), ordinals: { sender: 0, recipient: PAGE_SIZE + 3 } }],
-  facts: [{ seq: 9, id: ID.toString(), kind: 'delivered', sender: builder, recipient: critic, text: serialiseRecord(delivered), ordinals: { sender: 2 * PAGE_SIZE - 1, recipient: 4 } }],
+  posts: [{ seq: 7, commit: 3, id: ID.toString(), kind: 'post', sender: builder, recipient: critic, text: serialiseRecord(post), ordinals: { sender: 0, recipient: PAGE_SIZE + 3 } }],
+  facts: [{ seq: 9, commit: 3, id: ID.toString(), kind: 'delivered', sender: builder, recipient: critic, text: serialiseRecord(delivered), ordinals: { sender: 2 * PAGE_SIZE - 1, recipient: 4 } }],
   refusals,
   heads,
 });
@@ -42,6 +43,24 @@ test("each record is linked by its message's id and its kind to where it sits in
   const [postAt, factAt] = links.map(({ target }) => parsePointer(target));
   assert.deepEqual([postAt.commit, recordAt(commit.text, postAt, { id: ID.toString(), kind: 'post' }).record.text], [3, 'héllo ✓']);
   assert.deepEqual([factAt.commit, recordAt(commit.text, factAt, { id: ID.toString(), kind: 'delivered' }).seq], [3, 9]);
+});
+
+test('a record the forwarder could not read is linked and paged as any other, to no bytes, and the records beside it sit where the commit file holds them', () => {
+  const rows = commitOfOnePost();
+  const { commit, links, pages } = publicationOf({ ...rows, posts: [{ ...rows.posts[0], text: undefined }] });
+  const [postAt, factAt] = links.map(({ target }) => parsePointer(target));
+  assert.deepEqual([postAt.from, postAt.to, pages.length], [builder, critic, 4]);
+  assert.deepEqual([isHeldUnread(postAt), isHeldUnread(factAt), commit.text.split('\n').length], [true, false, 2]);
+  assert.deepEqual(standInNamed({ id: ID.toString() }), standInFor(ID));
+  assert.equal(recordAt(commit.text, factAt, { id: ID.toString(), kind: 'delivered' }).record.fact, 'delivered');
+});
+
+test('a message whose sender or recipient the record cannot say is linked without it, and is in no source of that member', () => {
+  const rows = commitOfOnePost();
+  const { links, pages } = publicationOf({ ...rows, posts: [{ ...rows.posts[0], recipient: undefined, text: undefined }] });
+  const { from, to } = parsePointer(links[0].target);
+  assert.deepEqual([from, to], [builder, undefined]);
+  assert.deepEqual(pages.filter(({ source }) => source.records === 'posts').map(({ source }) => source.of), ['sender']);
 });
 
 test('a line that holds another record than the one its link or page names is refused bad-record', () => {
@@ -88,7 +107,7 @@ test("a member's head as of a commit is its newest head at or before it, and the
 });
 
 test('each refusal the commit recorded is written under its request, with the commit', () => {
-  const refusals = [{ owner: builder, request: 'a.json', code: 'not-granted', why: 'no', ofOneMessage: true }, { owner: builder, request: 'b.json', code: 'not-granted', why: 'no', ofOneMessage: false }];
+  const refusals = [{ owner: builder, commit: 3, request: 'a.json', code: 'not-granted', why: 'no', ofOneMessage: true }, { owner: builder, commit: 3, request: 'b.json', code: 'not-granted', why: 'no', ofOneMessage: false }];
   const written = publicationOf(commitOfOnePost({ refusals })).refusals;
   assert.deepEqual(written.map(({ owner, request, text }) => [owner.toString(), request, parseRefusal(text)]), [
     ['run/builder', 'a.json', { commit: 3, code: 'not-granted', why: 'no', ofOneMessage: true }],
@@ -173,11 +192,15 @@ test('a view whose text the forwarder did not publish is refused bad-record', ()
     [(text) => recordInLine(text, named), JSON.stringify({ seq: 1 })],
     [(text) => recordInLine(text, named), JSON.stringify({ seq: -1, record: JSON.parse(serialiseRecord(post)) })],
     [(text) => recordInLine(text, named), 'null'],
+    [(id) => standInNamed({ id }), 'SECRET'],
     [parsePointer, '1.2'],
-    [parsePointer, '1.2.3.4'],
-    [parsePointer, '1e1.0.5'],
-    [parsePointer, '1.x.3'],
+    [parsePointer, '1.2.3'],
+    [parsePointer, '1.2.3.4:run/builder:run/critic'],
+    [parsePointer, '1e1.0.5:run/builder:run/critic'],
+    [parsePointer, '1.x.3:run/builder:run/critic'],
+    [parsePointer, '1.2.3:run/builder'],
+    [parsePointer, '1.2.3:SECRET member:run/critic'],
   ]) {
-    assert.throws(() => read(text), (error) => error.code === 'bad-record', text);
+    assert.throws(() => read(text), (error) => error instanceof ViewNotRead && error.code === 'bad-record' && !error.message.includes('SECRET'), text);
   }
 });

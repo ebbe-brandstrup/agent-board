@@ -1,4 +1,6 @@
 import { forwarderAskDue, leaseSlice } from '../forwarder/liveness.mjs';
+import { msOfTime } from '../time-forms.mjs';
+import { BoardRefusal } from '../refusal.mjs';
 
 /**
  * The pause between passes of a started forwarder: a request waits at most this long to be seen. It
@@ -23,6 +25,49 @@ export function whetherToStart({ live, failedAt, now, lease }) {
   if (live !== undefined) return 'live';
   if (!forwarderAskDue({ askedAt: failedAt, now, every: leaseSlice(lease) })) return 'waiting';
   return 'start';
+}
+
+/**
+ * What the lease keeps of a failure that ended the run, for whoever waits on the board: SQLite's own
+ * words for its result code, where the record failed, and otherwise the refusal's code or that the
+ * forwarder failed. None of them can carry what the record holds, as a refusal's or a fault's own
+ * words may; the forwarder's output says the whole.
+ */
+export function failureAsTold(failure) {
+  if (typeof failure?.errstr === 'string') return `the board's record answered "${failure.errstr}"`;
+  if (failure instanceof BoardRefusal) return `the forwarder was refused ${failure.code}`;
+  return "the forwarder met a fault of its own";
+}
+
+/**
+ * Why the board's last forwarder ended, where a failure ended it less than one forwarder lease ago
+ * and none holds the lease since: a failure of the board's own, such as a record that cannot be read,
+ * ends the next forwarder as it did this one, so it is told to whoever waits rather than taken for a
+ * forwarder on its way, and a forwarder is started again once a lease has passed, to find whether it
+ * is still so.
+ *
+ * @param {{ lease: import('../forwarder/liveness.mjs').ForwarderRecord | undefined, now: number, length: number }} input
+ *   the board's lease as read, the time, and the forwarder lease's length
+ * @returns {string | undefined}
+ */
+export function recentFailure({ lease, now, length }) {
+  if (lease?.failed === undefined || lease.released === undefined) return undefined;
+  return now - msOfTime(lease.released) < length ? lease.failed : undefined;
+}
+
+/**
+ * What an ask that started a forwarder answers, from what the starter observed: whether the start
+ * gave a live lease, and the lease as read once the starter stopped looking. A start that gave none,
+ * where the lease records that a failure ended a forwarder lately (`recentFailure`), as where the one
+ * it started failed on the record before its lease was seen live, answers that failure, so whoever
+ * waits is told why rather than that no forwarder could be had.
+ *
+ * @param {{ started: boolean, lease: import('../forwarder/liveness.mjs').ForwarderRecord | undefined, now: number, length: number }} input
+ * @returns {{ hasForwarder: boolean } | { failed: string }}
+ */
+export function answerAfterStart({ started, lease, now, length }) {
+  const failed = started ? undefined : recentFailure({ lease, now, length });
+  return failed === undefined ? { hasForwarder: started } : { failed };
 }
 
 /**

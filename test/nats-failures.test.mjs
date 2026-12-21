@@ -8,6 +8,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { take } from '../src/nats/adapter.mjs';
 import { clientOver } from '../src/nats/board-client.mjs';
 import { connectWith } from '../src/nats/connect.mjs';
+import { settlingEveryRequest } from '../src/nats/settled-requests.mjs';
 import { asSystem } from '../src/nats/installation.mjs';
 import { clockWhileOpen, closingOf, connecting, whileOpenOn } from '../src/nats/failures.mjs';
 import { SLOTS } from '../src/nats/layout.mjs';
@@ -17,7 +18,8 @@ import { BoardRefusal } from '../src/refusal.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { boundedClock } from './support/values/clock.mjs';
-import { apiReply, connectionFailing, notFound } from './support/values/nats/stub-connection.mjs';
+import { SUBJECTS } from '../src/nats/subjects.mjs';
+import { answeringWhatIsPublished, apiReply, connectionFailing, notFound } from './support/values/nats/stub-connection.mjs';
 
 const SERVER = 'nats://board.example:4222';
 const builder = MemberId.parse('run/builder');
@@ -38,7 +40,7 @@ const refusalOf = (attempt) => attempt.then(
 const connectingFailedBy = (error) => connectWith({ server: SERVER }, 'a credential', timingOf(undefined, systemClock), async () => { throw error; });
 
 /** The client over a connection to a server, as the board makes it. */
-const clientOn = async (nc, timing = timingOf(undefined, systemClock)) => clientOver(await connecting(SERVER, async () => nc), { server: SERVER, inboxPrefix: '_INBOX' }, timing);
+const clientOn = async (nc, timing = timingOf(undefined, systemClock), answering = answeringWhatIsPublished) => clientOver(await connecting(SERVER, async () => settlingEveryRequest(answering(nc), '_INBOX')), { server: SERVER, inboxPrefix: '_INBOX' }, timing);
 
 /** A get over a connection whose request fails with `error`; the connection closes with `closedBy`, where one is given. */
 const askingFailedBy = async (error, closedBy) => {
@@ -97,7 +99,7 @@ describe('a failure of the connection to the NATS board', () => {
     const nc = connectionFailing({
       closed: new Promise((resolve) => { closes = resolve; }),
       flush: () => { closes(socketError('ECONNRESET')); return new Promise(() => {}); },
-      request: async (subject) => (subject.includes('MSG.NEXT') ? { reply: '$JS.ACK.x', string: () => serialiseRecord(post) } : apiReply({ name: 'c', config: {} })),
+      request: async (subject) => (subject.includes('MSG.NEXT') ? { subject: SUBJECTS.post(post), reply: '$JS.ACK.x', string: () => serialiseRecord(post) } : apiReply({ name: 'c', config: {} })),
     });
     const taken = await take({ ...(await clientOn(nc)), member: critic }, critic, {}, timingOf(undefined, systemClock));
     assert.equal((await refusalOf(taken.ack())).code, 'no-board');
@@ -259,7 +261,8 @@ describe('a fault that is not the board\'s', () => {
   test('a call the client library refuses as made wrongly is thrown as it is, while connecting and by a request', async () => {
     for (const fault of [new TypeError('servers must be a string: connection closed'), InvalidArgumentError.format('timeout', 'must be greater than 0')]) {
       await assert.rejects(connectingFailedBy(fault), (error) => error === fault);
-      await assert.rejects(askingFailedBy(fault), (error) => error === fault);
+      const client = await clientOn({ ...connectionFailing({}), subscribe: () => ({ closed: new Promise(() => {}), unsubscribe: () => {} }), publish: () => { throw fault; } }, undefined, (nc) => nc);
+      await assert.rejects(client.whileOpen(client.get('BOARD', 'board.post.x')), (error) => error === fault);
     }
   });
 

@@ -2,6 +2,8 @@ import { connect, credsAuthenticator, headers } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { a22State } from './support/places/a22-state.mjs';
 import { boardPortSuite } from './support/places/board-port-suite.mjs';
+import { damagedRecordsSuite } from './support/places/damaged-records-suite.mjs';
+import { damagesOnServer, damageFact, placeDamaged } from './support/places/nats/damaged-record.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
 import { requestFileName } from '../src/forwarder/requests.mjs';
@@ -26,6 +28,8 @@ async function openNatsBoard() {
     stop: () => board.stop(),
     fillOutbox: (member) => fillSlots(board.server, member),
     placeRecordText: (member, text) => board.placeRecordText(member, text),
+    placeDamaged: (damages, between) => placeDamaged(board.server, damages, between),
+    damageFact: (id, fact, between) => damageFact(board.server, { ...between, id }, fact),
     close: () => board.close(),
   };
 }
@@ -52,6 +56,7 @@ function named(name) {
 
 boardPortSuite(openNatsBoard, { capabilities: newNatsBoard.capabilities, verifiesSenders: newNatsBoard.verifiesSenders });
 a22State(openNatsBoard);
+damagedRecordsSuite(openNatsBoard, damagesOnServer);
 
 /** The timing a command opens the board with: the machine's clock, and the deadline its time limit sets from now, where it has one. */
 function timingFor(command) {

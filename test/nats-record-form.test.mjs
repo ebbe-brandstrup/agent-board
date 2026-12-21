@@ -43,7 +43,7 @@ function clientOver(stored) {
 }
 
 test('what a NATS board records, one record of each kind, holds what its form says, and is read back from the text of that form', async () => {
-  const unread = (subject, error) => assert.fail(`${subject}: ${error.message}. ${CHANGE_THE_FORM}`);
+  const sayFault = (subject, error) => assert.fail(`${subject}: ${error.message}. ${CHANGE_THE_FORM}`);
   const stored = new Map();
   const writing = clientOver(stored);
   const asked = newPost({ id: question, from: builder, to: critic, text: 'a question', verifiedBy: 'credential', at, threadOf: () => undefined });
@@ -57,10 +57,10 @@ test('what a NATS board records, one record of each kind, holds what its form sa
   assert.deepEqual({ form: BOARD_FORM, records: fieldsOf(stored) }, { form: HELD.form, records: fieldsOf(Object.entries(HELD.records)) }, CHANGE_THE_FORM);
 
   const reading = clientOver(new Map(Object.entries(HELD.records)));
-  const record = await recordFor(reading, { owner: critic, name: `${question}.read.${answer}.json` }, unread);
+  const record = await recordFor(reading, { owner: critic, name: `${question}.read.${answer}.json` }, { filters: () => [], sayFault });
   assert.deepEqual([record.post(question), record.facts(question)], [asked, { delivered: at, read: at, answered: at }], CHANGE_THE_FORM);
   const entry = { owner: builder, name: `${refused}.json` };
-  assert.equal(isDecided(await recordFor(reading, entry, unread), entry), true, CHANGE_THE_FORM);
+  assert.equal(isDecided(await recordFor(reading, entry, { filters: () => [], sayFault }), entry), true, CHANGE_THE_FORM);
   const refusal = await refusalOf(reading, builder, entry.name);
   assert.deepEqual([refusal.code, refusal.message, isOfOneMessage(refusal)], ['not-granted', 'no', true], CHANGE_THE_FORM);
 });

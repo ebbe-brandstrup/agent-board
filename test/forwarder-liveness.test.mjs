@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { forwarderAskDue, forwarderRecord, hasLiveForwarder, holderDecision, inheritedFrom, isLive, leaseSlice, releasedRecord, stillCarried } from '../src/forwarder/liveness.mjs';
+import { forwarderAskDue, forwarderRecord, hasLiveForwarder, holderDecision, inheritedFrom, isLive, leaseSlice, parseForwarderRecord, releasedRecord, serialiseForwarderRecord, stillCarried } from '../src/forwarder/liveness.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 
 const NOW = msOfTime('2026-11-27T10:00:00.000Z');
@@ -20,6 +20,12 @@ test('a lease is live until its expiry, and lapsed from it on', () => {
 test('a released lease is lapsed from the moment of its release, and still names its holder and process', () => {
   const released = releasedRecord(recordOf('holder', NOW - 1000), NOW);
   assert.deepEqual([isLive(released, NOW), released.holder, released.pid], [false, 'holder', '7']);
+});
+
+test('a lease released by a run a failure ended says why, reads back as it was written, and is still released and lapsed', () => {
+  const released = releasedRecord(recordOf('holder', NOW - 1000), NOW, 'the record is damaged');
+  assert.deepEqual(parseForwarderRecord(serialiseForwarderRecord(released)), released);
+  assert.deepEqual([released.failed, isLive(released, NOW), releasedRecord(recordOf('holder', NOW), NOW).failed], ['the record is damaged', false, undefined]);
 });
 
 test('a released lease is not live where the clock steps back after its release, and its record says when it was released', () => {

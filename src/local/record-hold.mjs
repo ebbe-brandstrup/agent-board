@@ -14,6 +14,9 @@ export class RecordUnavailable extends Error {
   }
 }
 
+/** Whether an error is the record's own, as one another connection holds or whose file is damaged, rather than a fault in the board's code. */
+export const isOfTheRecord = (error) => error instanceof RecordUnavailable || error?.code === 'ERR_SQLITE_ERROR';
+
 /** @returns what `work` gives; throws `RecordUnavailable` where it fails for another connection holding the record, and any other failure as it is */
 export function orUnavailable(work) {
   try {

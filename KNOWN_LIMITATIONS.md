@@ -41,6 +41,26 @@ supervisor or watcher runs it on a member's request.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-view-lost-below-the-mark-that-no-other-view-names-reads-as-absent-until-the-forwarder-checks-it).
 
+## A message damaged in the board's record is lost, and its place mostly says so
+
+**What happens.** Where what the board holds of a message is damaged, the board cannot give its text to anyone. Its
+recipient's listen or session, its sender's list of posts and a recorder are given the message's id and that it cannot
+be read, in its place, and every other message as before. The forwarder says which record it was. Where the damage is
+to whom the message is for, the board cannot tell the recipient: only the sender's posts and the forwarder's output
+show it. Where it is to the message's id or its sender, only the forwarder's output does. Where it is to the message's
+place among a member's messages, the message is missing from that member's list, its recipient is still given it whole,
+and the forwarder says so. Where a local board's record holds another member or another place that could be true, the
+board cannot tell that it is damage, and nobody is told. A post or a fact removed from a local board's record by hand
+is lost too: asking for that message, or for its facts where a fact was removed, is refused `bad-record`, saying that
+asking again gives the same answer, and a read of it answers that the board does not hold it.
+
+**When.** Only where the board's record or its NATS stream is changed from outside the board, or by a failing disk.
+
+**What to do.** Have the sender post the message again, under another id: the damaged one keeps its id. Read the
+forwarder's output for which record was damaged, and look for what damaged it.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#some-damage-to-the-boards-record-is-told-late-to-fewer-than-it-concerns-or-not-at-all).
+
 ## Putting back an older copy of a local board's record
 
 **What happens.** Until a forwarder has run once after the copy is put back, board commands read what was published

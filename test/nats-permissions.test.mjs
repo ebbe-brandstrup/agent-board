@@ -97,7 +97,7 @@ test("the forwarder writes the board and removes requests, and the installation'
 
 test('the forwarder may read which members were issued credentials, and write nothing there', () => {
   const forwarder = forwarderPermissions().pub.allow;
-  assert.ok(forwarder.includes('$JS.API.DIRECT.GET.KV_issued'));
+  assert.ok(forwarder.includes('$JS.API.STREAM.MSG.GET.KV_issued'));
   assert.ok(!forwarder.some((subject) => subject.startsWith('$KV.issued')));
 });
 

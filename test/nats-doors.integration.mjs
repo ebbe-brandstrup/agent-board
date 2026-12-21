@@ -1,8 +1,9 @@
-import { test, WATCHDOG_MS } from './support/values/watchdog.mjs';
+import { eventually, settles, test, WATCHDOG_MS } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { jetstream, jetstreamManager } from '@nats-io/jetstream';
 import { createAccount } from '@nats-io/nkeys';
@@ -20,6 +21,9 @@ import { systemClock } from '../src/system-clock.mjs';
 import { systemTiming } from './support/values/clock.mjs';
 import { frameShown } from './support/values/frames.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { UNREADABLE_HEADERS } from './support/places/nats/damaged-record.mjs';
+import { startForwarder } from './support/places/nats/board-factory.mjs';
+import { silencingProxy } from './support/places/nats/silencing-proxy.mjs';
 import { natsInstallations } from './support/places/nats/installation.mjs';
 import { listenWaiting } from './support/places/nats/listen-waiting.mjs';
 import { runCommand } from './support/places/run-board.mjs';
@@ -41,6 +45,22 @@ test("an issued credential, kept by `board keep`, lets the member's commands pos
   assert.deepEqual([posted.status, Object.keys(posted.value).sort()], [0, ['id', 'thread']]);
   assert.deepEqual(await kept.stop(), { status: 0, last: { stopped: kept.first.keeper } });
   await assert.rejects(stat(path.dirname(kept.first.keeper)), { code: 'ENOENT' });
+});
+
+test('a forwarder stopped while the server leaves a read unanswered, over a connection that stays open, ends as stopped rather than once the server answers', async (t) => {
+  const { server, env, grants } = await installation(t);
+  const proxy = await silencingProxy(server.url);
+  t.after(() => proxy.close());
+  const home = await mkdtemp(path.join(tmpdir(), 'board-nats-silenced-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = path.join(home, 'config.json');
+  await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(env.BOARD_CONFIG, 'utf8')), server: proxy.url, leases: { connection: 10 * WATCHDOG_MS } }));
+  const forwarder = await startForwarder({ ...env, BOARD_CONFIG: config }, home, { grantsFolder: grants, signingSeed: server.signingSeed, url: proxy.url });
+  t.after(forwarder.stop);
+  await settles(t.signal, proxy.silence('$JS.API.STREAM.MSG.GET.'), 'the forwarder reads, and is not answered');
+  forwarder.kill('SIGTERM');
+  const output = await eventually(t.signal, () => readFile(forwarder.output, 'utf8'), (text) => text.includes('"stopped"'), 'the forwarder says it stopped');
+  assert.deepEqual(output.trimEnd().split('\n').map((line) => JSON.parse(line)), [{ forwarding: proxy.url }, { stopped: proxy.url }]);
 });
 
 test("revoking a member refuses every credential issued to it until then, and one issued after is honoured", async (t) => {
@@ -178,9 +198,6 @@ test('a board whose provisioning was cut short is refused as its forwarder start
   await forward();
 });
 
-/** A request's headers as a program other than the board's may write them: a name the client library refuses to read. */
-const UNREADABLE_HEADERS = { encode: () => new TextEncoder().encode('NATS/1.0\r\nno name(: at all\r\n\r\n') };
-
 test("what the forwarder cannot read, of a message, a request, a refusal or whom credentials were issued to, refuses at most the request that meets it, is said in its output, and the same forwarder goes on to deliver its members' posts", async (t) => {
   const { server, run, grants, forward, keep } = await installation(t);
   const keeperOf = async (member) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper });
@@ -204,7 +221,7 @@ test("what the forwarder cannot read, of a message, a request, a refusal or whom
   for (const { status, value } of others) assert.deepEqual([status, Object.keys(value).sort()], [0, ['id', 'thread']], JSON.stringify(value));
   const lines = (await readFile(output, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line));
   const said = lines.flatMap(({ unreadable, failed }) => [unreadable?.record ?? failed?.at ?? []]).flat();
-  assert.deepEqual(said.sort(), [addressOf(damagedParent), SUBJECTS.id(absentParent), '$KV.issued.no/member.=.UX', `the requests of ${orchestrator}`].sort(), JSON.stringify(lines));
+  assert.deepEqual(said.sort(), [addressOf(damagedParent), SUBJECTS.id(absentParent), '$KV.issued.no/member.=.UX', `a request of ${orchestrator}`].sort(), JSON.stringify(lines));
 });
 
 test('what a member is told of a message it may not read, as it replies to it, reads it, or asks for it or its facts, is the same whether the message is intact, damaged or absent, and its id is in use alike where the message is intact or damaged', async (t) => {

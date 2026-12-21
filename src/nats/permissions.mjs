@@ -37,13 +37,10 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  */
 export function permissionsFor(grants, member) {
   refuseUnlessDefined(grants, member);
-  const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
   const key = SUBJECTS.memberKey(member);
-  const lengths = (members) => [...new Set(members.map((one) => one.segments.length))].sort((a, b) => a - b);
-  const readable = defined.filter((from) => mayRead(grants, member, from));
-  const addressedBy = (from) => lengths(defined.filter((to) => mayPost(grants, from, to)));
-  const postsFrom = readable.flatMap((from) => addressedBy(from).map((length) => SUBJECTS.postsFrom(from, length)));
-  const factsFrom = readable.flatMap((from) => addressedBy(from).map((length) => SUBJECTS.factsFrom(from, length)));
+  const sources = sourcesRead(grants, member);
+  const postsFrom = sources.map(({ from, length }) => SUBJECTS.postsFrom(from, length));
+  const factsFrom = sources.map(({ from, length }) => SUBJECTS.factsFrom(from, length));
   const listener = SUBJECTS.listener(member);
   const views = SUBJECTS.views(member);
   const ownKeys = (bucket) => `$KV.${bucket}.${key}.=.>`;
@@ -74,9 +71,30 @@ export function permissionsFor(grants, member) {
   return { pub: { allow }, sub: { allow: [`${SUBJECTS.inboxPrefix(member)}.>`] } };
 }
 
+/** Whose messages a member may read, besides those to it: each such sender, with each length of the ids it may address. */
+function sourcesRead(grants, member) {
+  const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
+  const lengths = (members) => [...new Set(members.map((one) => one.segments.length))].sort((a, b) => a - b);
+  return defined.filter((from) => mayRead(grants, member, from))
+    .flatMap((from) => lengths(defined.filter((to) => mayPost(grants, from, to))).map((length) => ({ from, length })));
+}
+
+/**
+ * Every filter of posts the grants let a member read, which are those its credential may get by
+ * subject (`postFilters`) where it was issued under them.
+ *
+ * @param {import('../grants.mjs').Grants} grants
+ * @param {MemberId} member
+ * @returns {string[]} the posts to it alone, for a member the grants do not define
+ */
+export function postFiltersUnder(grants, member) {
+  return [SUBJECTS.postsTo(member), ...sourcesRead(grants, member).map(({ from, length }) => SUBJECTS.postsFrom(from, length))];
+}
+
 /**
  * The permissions of a forwarder, the installation's writer of the board: it reads every request and
- * removes each once decided, reads and writes the board's record, keeps its own record in
+ * removes each once decided, reads and writes the board's record, from its leader where a message's
+ * place or a write just refused is asked about, keeps its own record in
  * `forwarders`, and reads which members the installation issued credentials to in `issued`. It
  * makes no stream, and writes no member's keys.
  *
@@ -91,12 +109,10 @@ export function forwarderPermissions() {
         `${API}.STREAM.INFO.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}.>`,
-        `${API}.DIRECT.GET.${REQUESTS}`,
-        `${API}.DIRECT.GET.${REQUESTS}.>`,
         `${API}.STREAM.MSG.DELETE.${REQUESTS}`,
+        ...[STREAM, REQUESTS, `KV_${BUCKETS.issued}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}.>`,
-        `${API}.DIRECT.GET.KV_${BUCKETS.issued}`,
       ],
     },
     sub: { allow: ['_INBOX.>'] },

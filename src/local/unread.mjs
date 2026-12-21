@@ -1,5 +1,5 @@
 import { BoardId } from '../ids.mjs';
-import { handedMessage } from '../records.mjs';
+import { handedItem, readOrStandIn } from '../unreadable.mjs';
 import { handedTo } from '../wake-record.mjs';
 import { ownFoldersOf } from './board-folders.mjs';
 import { firstFound } from './board-waits.mjs';
@@ -11,7 +11,7 @@ import { readWakeRecord } from './wake-records.mjs';
  * to the current run of `session` and is not in `except`. The head is read before the wake record,
  * so a message read and dropped from the wake record between the two can be given here; the
  * receiver's check of the read once its wake is committed is what keeps it from a run that has read
- * it.
+ * it. One the board holds and cannot read is given as its stand-in, in its turn.
  *
  * @param {import('./board-waits.mjs').Waiting} waiting
  * @returns {Promise<object | undefined>} undefined where none came by `timeout` or the command's deadline
@@ -19,7 +19,7 @@ import { readWakeRecord } from './wake-records.mjs';
 export async function nextUnread(folder, member, session, timeout, except, waiting) {
   const own = await ownFoldersOf(folder, member);
   const post = await firstFound(() => firstWaiting(folder, own, session, except), timeout, waiting);
-  return post === undefined ? undefined : handedMessage(post);
+  return post === undefined ? undefined : handedItem(post);
 }
 
 /** @returns {Promise<number>} how many unread messages `nextUnread` would give `session`'s run now, one after another */
@@ -32,8 +32,14 @@ export async function unreadCount(folder, member, session) {
 async function firstWaiting(folder, own, session, except) {
   return readViews(folder, async (views) => {
     const [next] = await waitingFor(views, own, session, except);
-    return next === undefined ? undefined : (await views.message(BoardId.parse(next), ['post'])).post;
+    return next === undefined ? undefined : postOrStandIn(views, BoardId.parse(next));
   });
+}
+
+/** The post `id` of the member's, or its stand-in where the record holds it and cannot be read; undefined where the views link none. */
+export async function postOrStandIn(views, id) {
+  const message = await views.message(id, ['post']);
+  return readOrStandIn(id, message.post);
 }
 
 /** The ids of the unread posts to the member, as of the views' mark, oldest first, that the run of `session` was not handed and `except` does not name. */

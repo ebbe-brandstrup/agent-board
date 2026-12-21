@@ -1,11 +1,10 @@
 import { asPort } from '../adapter.mjs';
 import { refuseUnlessMayAddress } from '../addressing.mjs';
-import { noMessage, refuseUnlessRecipient } from '../forwarder/decisions.mjs';
+import { refuseUnlessRecipient } from '../forwarder/message-shown.mjs';
 import { ASKS, postRequest, readRequest } from '../forwarder/requests.mjs';
 import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
 import { BoardId } from '../ids.mjs';
 import { requireMemberId } from '../member-id.mjs';
-import { handedMessage, parseRecord } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { connectBoard } from './connect.mjs';
@@ -14,7 +13,9 @@ import { grantedToPost, readRecords } from './history.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { STREAM } from './layout.mjs';
 import { requestsOf } from './request-slots.mjs';
-import { postFilters, readableFilters } from './permissions.mjs';
+import { handedItem, timesRead } from '../unreadable.mjs';
+import { isHeldAt, itemOf, postAt, readableMessage, shownMessage } from './messages.mjs';
+import { readableFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { unreadOf } from './unread.mjs';
 import { lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
@@ -125,11 +126,8 @@ async function post(client, connection, { from, to, text, replyTo, id }, timing)
   const address = { to: request.to, id: asked.message, from };
   refuseUnlessAddressable(client, address);
   const door = requestsOf(connection, timing.clock, {
-    held: async (now) => {
-      const stored = await now.get(STREAM, SUBJECTS.post(address));
-      return stored === null ? undefined : parseRecord(stored.string());
-    },
-    posted: (now) => readableMessage(now, asked.message),
+    held: (now) => postAt(now, address),
+    posted: async (now) => (await readableMessage(now, asked.message))?.post(),
   });
   const settled = await submitPost(door, asked, request, { from, timing, reachWithin: timing.leases.connection });
   return answerOfPost(asked.message.toString(), settled);
@@ -149,51 +147,25 @@ function refuseUnlessAddressable(client, address) {
   refuseUnlessMayAddress(from, to, readableFilters(client.permissions, from).includes(filter));
 }
 
-/** @returns {Promise<import('../records.mjs').Post | undefined>} the message `id`, where the member may read it */
-async function readableMessage(client, id) {
-  for (const filter of postFilters(client.permissions)) {
-    const stored = await client.get(STREAM, SUBJECTS.withId(filter, id));
-    if (stored !== null) return parseRecord(stored.string());
-  }
-  return undefined;
-}
-
-/**
- * @returns {Promise<import('../records.mjs').Post>} the message `id`
- * @throws {BoardRefusal} `unknown-message` where the board holds no message of that id the member may
- *   read, the same answer whether it holds one the member may not read or none
- */
-async function messageFor(client, id) {
-  const found = await readableMessage(client, id);
-  if (found === undefined) throw noMessage(id);
-  return found;
-}
-
 async function markRead(client, connection, id, reader, timing) {
   requireCaller(client, reader);
   const message = BoardId.parse(String(id));
-  const found = await client.whileOpen(messageFor(client, message));
-  refuseUnlessRecipient(found, reader, message);
+  const found = await client.whileOpen(shownMessage(client, message));
+  refuseUnlessRecipient({ to: found.isToTheMember ? client.member : undefined }, reader, message);
   const asked = { message, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
-  const door = requestsOf(connection, timing.clock, { held: (now) => now.get(STREAM, SUBJECTS.fact('read', found)) });
+  const door = requestsOf(connection, timing.clock, { held: async (now) => await isHeldAt(now, found.subjectOf('read')) || undefined });
   return submitRead(door, asked, readRequest(), { timing, reachWithin: timing.leases.connection });
 }
 
 async function facts(client, reader, id) {
   requireCaller(client, reader);
   const found = await readableMessage(client, BoardId.parse(String(id)));
-  if (found === undefined) return {};
-  const times = {};
-  for (const kind of ['delivered', 'read', 'answered']) {
-    const fact = await client.get(STREAM, SUBJECTS.fact(kind, found));
-    if (fact !== null) times[kind] = parseRecord(fact.string()).at;
-  }
-  return times;
+  return found === undefined ? {} : timesRead(await found.facts());
 }
 
 async function show(client, reader, id) {
   requireCaller(client, reader);
-  return messageFor(client, BoardId.parse(String(id)));
+  return (await shownMessage(client, BoardId.parse(String(id)))).post();
 }
 
 async function posts(client, reader, from) {
@@ -201,7 +173,7 @@ async function posts(client, reader, from) {
   const filters = readableFilters(client.permissions, requireMemberId(from));
   refuseUnlessMayListPosts(reader, from, filters.length > 0);
   const stored = (await Promise.all(filters.map((filter) => client.list(STREAM, filter)))).flat().sort((a, b) => a.seq - b.seq);
-  return stored.map((one) => parseRecord(one.string()));
+  return stored.map(itemOf).filter((item) => item !== undefined);
 }
 
 /**
@@ -214,6 +186,11 @@ async function posts(client, reader, from) {
  * answered. So the wait runs past `timeout` by the rest of the look under way as it passes: the
  * server's answers to a statement and a pull of `LEAST_PULL_MS` at least, 10.25 s at most. A message
  * that waits as the wait begins is heard, whatever `timeout` is, where the server answers in that time.
+ *
+ * A message taken is the taker's whatever becomes of its acknowledgement, which is published and
+ * flushed to the server rather than asked for and waited on, since the server hands the message again
+ * where it did not arrive. What the server hands over that is at no message's subject is acknowledged
+ * and passed over, so it holds back none of the member's messages.
  *
  * @param {object} client a member's client
  * @param {import('../member-id.mjs').MemberId} member
@@ -229,7 +206,9 @@ export async function take(client, member, { timeout } = {}, { leases }) {
   for (;;) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline);
     const pulled = await lookedOnce(client, member, deadline, leases.redelivery);
-    if (pulled !== undefined) return taken(client, pulled);
+    const message = pulled === undefined ? undefined : itemOf(pulled);
+    if (message !== undefined) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
+    if (pulled !== undefined) await client.acknowledge(pulled.reply);
     if (clock.now() < paced) await clock.sleep(paced - clock.now());
     if (clock.now() >= deadline) return undefined;
   }
@@ -260,18 +239,6 @@ function listenerOf(member, redelivery) {
     ack_wait: redelivery * 1_000_000,
     max_ack_pending: 1,
     deliver_policy: 'all',
-  };
-}
-
-/**
- * A message taken, whose acknowledgement is published and flushed to the server rather than asked
- * for and waited on: a message taken is the taker's whatever becomes of its acknowledgement, which
- * the server hands the message again for where it did not arrive.
- */
-function taken(client, pulled) {
-  return {
-    message: handedMessage(parseRecord(pulled.string())),
-    ack: () => client.acknowledge(pulled.reply),
   };
 }
 

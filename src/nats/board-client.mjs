@@ -15,22 +15,25 @@ import { atomicBatch, isWrittenOnce } from './stream-writes.mjs';
  * bucket. `whileOpen(work)` is the one way to run them: it gives what fails as a board refusal, and
  * ends with the connection (`whileOpenOn`).
  *
- * Every request the libraries make goes through the one door `reasking` makes of the connection,
- * and so does the lookup of a bucket's last messages (`lastMessages`), which the libraries make
- * another way. A wait with a time limit of its own asks once instead (`stateConsumer`, `pullOne`), so
- * each of its requests ends in a stated time. What waits between two requests waits on the client's
- * `clock`, whose sleeps end with the connection.
+ * Every request the libraries make goes through the one door `reasking` makes of the connection, and so
+ * does the lookup of a bucket's last messages (`lastMessages`), which the board makes itself. Each is asked
+ * again for the connection lease at most, or until the run the client is for is stopped. A wait with a time
+ * limit of its own asks once instead (`stateConsumer`, `pullOne`), so each of its requests ends in a stated
+ * time. What waits between two requests waits on the client's `clock`, whose sleeps end with the
+ * connection.
  *
- * @param {object} nc
+ * @param {object} nc one whose every request settles (`settlingEveryRequest`)
  * @param {{ server: string, inboxPrefix: string, views?: () => string[] }} where
- * @param {{ clock: import('../system-clock.mjs').Clock, requestWait: number }} timing the clock the
- *   client waits on, and how long a request waits for its answer before it is asked again
+ * @param {{ clock: import('../system-clock.mjs').Clock, requestWait: number, leases: { connection: number }, signal?: AbortSignal }} timing
+ *   the clock the client waits on; how long a request waits for its answer before it is asked again,
+ *   and for how long it is; and the signal that stops the run the client is for, where it has one
  */
-export async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid.next()}`] }, { clock: given, requestWait }) {
+export async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid.next()}`] }, { clock: given, requestWait, leases, signal }) {
   const closing = closingOf(nc, server);
   const whileOpen = whileOpenOn(nc, closing, server);
   const clock = clockWhileOpen(closing, given);
-  const asking = reasking(nc);
+  const askedFor = { clock: given, within: leases.connection, signal };
+  const asking = reasking(nc, askedFor);
   const js = jetstream(asking, { timeout: requestWait });
   const writing = jetstream(nc, { timeout: requestWait });
   const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: requestWait });
@@ -51,16 +54,16 @@ export async function clientOver(nc, { server, inboxPrefix, views = () => [`view
      * `unanswered()` is called for each ask the server leaves unanswered in time, which may have
      * landed whatever a later ask is answered.
      */
-    writeOnce: async (subject, payload, options = {}, unanswered = undefined) => {
+    writeOnce: async (subject, payload, options = {}, unanswered = () => {}) => {
       try {
-        return await askedAgain(nc, () => writing.publish(subject, payload, options), unanswered);
+        return await askedAgain(nc, () => writing.publish(subject, payload, options), { unanswered, signal });
       } catch (error) {
         if (isWrittenOnce(error)) return undefined;
         throw error;
       }
     },
-    lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(jsm, stream, filter)),
-    batch: (messages) => atomicBatch(nc, messages, (subject) => lastOn(jsm, STREAM, subject), requestWait),
+    lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(nc, stream, filter, { clock, within: requestWait }), askedFor),
+    batch: (messages) => atomicBatch(nc, messages, { readLast: (subject) => lastOn(jsm, STREAM, subject), requestWait, signal }),
     stateConsumer: (stream, config) => stateConsumer(askingOnce, stream, config),
     pullOne: (stream, consumer, wait) => pullOne(nc, stream, consumer, wait, requestWait),
     bucket,

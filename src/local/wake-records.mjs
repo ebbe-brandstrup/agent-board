@@ -77,7 +77,8 @@ async function readAmong(folder, member, ids) {
     const listedUnread = new Set((await views.head(member)).unread);
     const read = new Set();
     for (const id of ids.filter((each) => !listedUnread.has(each))) {
-      if ((await views.message(BoardId.parse(id), ['post', 'read'])).facts.read !== undefined) read.add(id);
+      const message = await views.message(BoardId.parse(id), ['post', 'read']);
+      if ('read' in message.facts()) read.add(id);
     }
     return read;
   });

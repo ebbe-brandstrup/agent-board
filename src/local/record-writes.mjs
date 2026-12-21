@@ -2,6 +2,7 @@ import { whileBusy } from '../busy.mjs';
 import { serialiseRecord } from '../records.mjs';
 import { isOfOneMessage } from '../refusal.mjs';
 import { isHeld, orUnavailable, whileHeld } from './record-hold.mjs';
+import { isPlaceRead, nextOrdinal, nextSeq } from './record-numbers.mjs';
 import { readerOf } from './record-reads.mjs';
 import { newToken } from './record-schema.mjs';
 
@@ -15,43 +16,90 @@ const THIS_COMMIT = '(SELECT number FROM commits WHERE only = 1)';
  */
 const COUNTING_CHANGES = 1;
 
-/** How each kind of record is recorded: the statement and the values it takes from the record. */
-const INSERTS = {
+/**
+ * Each kind of row a decision writes: its statement, the values it takes from what it is written
+ * from, and whether the row takes a place in its table (`seq`). Every one is run by `rowWritten`,
+ * which holds each to changing one row, at a place a board reads where it takes one.
+ */
+const ROWS = {
   post: {
-    sql: `INSERT OR IGNORE INTO posts (id, sender, recipient, reply_to, record, recorded_in, sent_ordinal, received_ordinal) VALUES (?1, ?2, ?3, ?4, ?5, ${THIS_COMMIT},
-      (SELECT COALESCE(MAX(sent_ordinal) + 1, 0) FROM posts WHERE sender = ?2), (SELECT COALESCE(MAX(received_ordinal) + 1, 0) FROM posts WHERE recipient = ?3))`,
+    sql: `INSERT INTO posts (seq, id, sender, recipient, reply_to, record, recorded_in, sent_ordinal, received_ordinal)
+      VALUES (${nextSeq('posts')}, ?1, ?2, ?3, ?4, ?5, ${THIS_COMMIT}, ${nextOrdinal('posts', 'sent_ordinal', 'sender', '?2')}, ${nextOrdinal('posts', 'received_ordinal', 'recipient', '?3')})`,
     values: (post) => [post.id.toString(), post.from.toString(), post.to.toString(), post.replyTo?.toString() ?? null, serialiseRecord(post)],
+    placed: true,
   },
   fact: {
-    sql: `INSERT OR IGNORE INTO facts (about, kind, record, recorded_in, sender, recipient, sender_ordinal, recipient_ordinal)
-      SELECT ?1, ?2, ?3, ${THIS_COMMIT}, posts.sender, posts.recipient,
-        (SELECT COALESCE(MAX(sender_ordinal) + 1, 0) FROM facts WHERE sender = posts.sender),
-        (SELECT COALESCE(MAX(recipient_ordinal) + 1, 0) FROM facts WHERE recipient = posts.recipient)
+    sql: `INSERT INTO facts (seq, about, kind, record, recorded_in, sender, recipient, sender_ordinal, recipient_ordinal)
+      SELECT ${nextSeq('facts')}, ?1, ?2, ?3, ${THIS_COMMIT}, posts.sender, posts.recipient,
+        ${nextOrdinal('facts', 'sender_ordinal', 'sender', 'posts.sender')}, ${nextOrdinal('facts', 'recipient_ordinal', 'recipient', 'posts.recipient')}
       FROM posts WHERE posts.id = ?1`,
     values: (fact) => [fact.about.toString(), fact.fact, serialiseRecord(fact)],
+    placed: true,
+  },
+  acknowledgement: {
+    sql: `UPDATE posts SET acknowledged_in = ${THIS_COMMIT} WHERE id = ? AND acknowledged_in IS NULL`,
+    values: ({ id }) => [id.toString()],
+  },
+  refusal: {
+    sql: `INSERT INTO refusals (owner, request, code, why, of_one_message, recorded_in) VALUES (?, ?, ?, ?, ?, ${THIS_COMMIT})`,
+    values: ({ owner, name, refusal }) => [owner.toString(), name, refusal.code, refusal.message, isOfOneMessage(refusal) ? 1 : 0],
   },
 };
 
-/** How each outcome of a decision is recorded. */
+/** The rows each outcome of a decision writes, each as its kind of row and what it is written from. */
 const OUTCOMES = {
-  recorded: (statements, { records }) => {
-    for (const record of records) statements.insert[record.kind].run(...INSERTS[record.kind].values(record));
-  },
-  acknowledged: (statements, { id }) => statements.acknowledge.run(id.toString()),
-  refused: (statements, { owner, name, refusal }) => statements.refuse.run(owner.toString(), name, refusal.code, refusal.message, isOfOneMessage(refusal) ? 1 : 0),
-  settled: () => {},
-  deferred: () => {},
+  recorded: ({ records }) => records.map((record) => [record.kind, record]),
+  acknowledged: (decision) => [['acknowledgement', decision]],
+  refused: (decision) => [['refusal', decision]],
+  settled: () => [],
+  deferred: () => [],
 };
+
+/** A decision's write that the record did not take, as one whose row collides with a row already there, or that changed no row. */
+export class NotRecorded extends Error {
+  constructor(what, cause) {
+    super(`the board's record did not take the ${what} a decision wrote${cause === undefined ? ', which changed nothing' : `: ${cause.message}`}. The record is damaged, as no record the board writes refuses its own decision: put back a copy of the board's record taken before the damage, or start a new board folder`, { cause });
+    this.name = 'NotRecorded';
+  }
+}
+
+/** SQLite's primary result code for a write a constraint refused. */
+const SQLITE_CONSTRAINT = 19;
+
+/**
+ * Throws `NotRecorded` unless the statement of a row of `kind`, whose result is `result`, changed one
+ * row, and, for a row that takes a place, took one a board reads, as it does not where the record has
+ * no place left.
+ */
+function landed(kind, result) {
+  if (result.changes !== 1) throw new NotRecorded(kind);
+  if (ROWS[kind].placed && !isPlaceRead(result.lastInsertRowid)) {
+    throw new NotRecorded(kind, new Error(`it took place ${result.lastInsertRowid}, past every place a board reads, so the record has no place left for it`));
+  }
+}
+
+/** What `write` does, or `NotRecorded` thrown in place of a constraint's refusal of it. */
+function constrained(write, what) {
+  try {
+    return write();
+  } catch (error) {
+    if ((error?.errcode & 0xff) === SQLITE_CONSTRAINT) throw new NotRecorded(what, error);
+    throw error;
+  }
+}
 
 /**
  * @typedef {import('./record-reads.mjs').RecordStore} RecordStore
  * @typedef {import('../forwarder/decisions.mjs').Decision} Decision
  *
  * @typedef {object} RecordWriter
- * @property {(chooses: ((record: RecordStore) => Decision)[]) => Promise<Decision[]>} decideAll
+ * @property {(chooses: ((record: RecordStore) => Decision)[], options?: { instead?: (index: number, fault: NotRecorded) => Decision }) => Promise<Decision[]>} decideAll
  *   chooses each decision in turn from the record as the earlier ones left it, and records them all
  *   in one transaction, with one sync, all of them or none, and makes no commit where they record
- *   nothing (`COUNTING_CHANGES`); waits while another connection holds the
+ *   nothing (`COUNTING_CHANGES`). A decision whose write the record does not take whole, a row of it
+ *   colliding with one there or changing nothing, writes nothing of it: where `instead` is given, the
+ *   decision `instead` gives for that choice's index is written in its place, the others going on,
+ *   and otherwise the `NotRecorded` is thrown and nothing is recorded. It waits while another connection holds the
  *   record, however long, and rejects with the abort of the writer's signal, recording nothing, where
  *   that ends the wait
  * @property {(choose: (record: RecordStore) => Decision) => Promise<Decision>} decide
@@ -66,28 +114,46 @@ const OUTCOMES = {
  */
 
 /** @returns {RecordWriter} what decides on the record `database` holds, as `openRecordForWriting` opened it */
-export function writerOf(database, { clock, signal }) {
+export function writerOf(database, { clock, signal, sayFault }) {
   const statements = {
     counted: database.prepare('UPDATE commits SET number = number + 1 WHERE only = 1'),
     tokened: database.prepare(`INSERT INTO tokens (number, token) VALUES (${THIS_COMMIT}, ?)`),
     changes: database.prepare('SELECT total_changes() AS changes'),
-    insert: Object.fromEntries(Object.entries(INSERTS).map(([kind, { sql }]) => [kind, database.prepare(sql)])),
-    refuse: database.prepare(`INSERT OR IGNORE INTO refusals (owner, request, code, why, of_one_message, recorded_in) VALUES (?, ?, ?, ?, ?, ${THIS_COMMIT})`),
-    acknowledge: database.prepare(`UPDATE posts SET acknowledged_in = ${THIS_COMMIT} WHERE id = ? AND acknowledged_in IS NULL`),
+    rows: Object.fromEntries(Object.entries(ROWS).map(([kind, { sql }]) => [kind, database.prepare(sql)])),
   };
-  const reader = readerOf(database);
+  /** Writes one row of a decision, held to `landed`. */
+  const rowWritten = ([kind, from]) => landed(kind, constrained(() => statements.rows[kind].run(...ROWS[kind].values(from)), kind));
+  const reader = readerOf(database, sayFault);
   const changesSoFar = () => statements.changes.get().changes;
   const onceAvailable = (work) => whileBusy(work, { clock, signal, isBusy: isHeld });
-  const decideAll = async (chooses) => {
+  /** Writes `decision` whole, or nothing of it, throwing `NotRecorded` where the record does not take it. */
+  const writtenWhole = (decision) => {
+    database.exec('SAVEPOINT decision');
+    try {
+      OUTCOMES[decision.outcome](decision).forEach(rowWritten);
+      database.exec('RELEASE decision');
+    } catch (error) {
+      database.exec('ROLLBACK TO decision');
+      database.exec('RELEASE decision');
+      throw error;
+    }
+    return decision;
+  };
+  const recordedOrInstead = (decision, instead) => {
+    try {
+      return writtenWhole(decision);
+    } catch (error) {
+      if (!(error instanceof NotRecorded) || instead === undefined) throw error;
+      return writtenWhole(instead(error));
+    }
+  };
+  const decideAll = async (chooses, { instead } = {}) => {
     await onceAvailable(() => database.exec('BEGIN IMMEDIATE'));
     try {
+      reader.commitNumber();
       const before = changesSoFar();
       orUnavailable(() => statements.counted.run());
-      const decisions = orUnavailable(() => chooses.map((choose) => {
-        const decision = choose(reader);
-        OUTCOMES[decision.outcome](statements, decision);
-        return decision;
-      }));
+      const decisions = orUnavailable(() => chooses.map((choose, index) => recordedOrInstead(choose(reader), instead && ((fault) => instead(index, fault)))));
       if (changesSoFar() - before > COUNTING_CHANGES) {
         orUnavailable(() => statements.tokened.run(newToken()));
         await onceAvailable(() => database.exec('COMMIT'));
