@@ -48,7 +48,7 @@ now states its fallback.
 
 ## Real-agy measurements (agy 1.6.1, owner asked for the plan to rest on observed behaviour)
 
-Instrument: scratch workspace plugin logging every hook event (`~/.cache/agent-board-agy-parity/probe/`, a pane in tmux,
+Instrument: scratch workspace plugin logging every hook event (`/tmp/agent-board-agy-parity-probe/` (moved from the cache folder on cleanup), a pane in tmux,
 accept-edits mode where approvals matter). Observed:
 
 - **R1 start.** In a bare `agy`, no hook fires at launch; `SessionStart` fires at the first typed prompt
@@ -143,3 +143,8 @@ never-silent's existing PreInvocation door through the composer instead of addin
 ## Review round 10
 A fresh reviewer returned "nothing meaningful remains" on the committed design and plan (ordering, references, baselines
 checked). Phase exit met after the full gate.
+
+## Cleanup of probe leftovers
+Scratch plugin, probe log and environment capture moved to `/tmp/agent-board-agy-parity-probe/`; the cache folder is
+removed; the scratch workspace entry is removed from agy's `trustedWorkspaces` (a backup of the file before the edit is
+`/tmp/agy-settings.backup.json`). Probe conversations under `~/.gemini/antigravity-cli/brain/` are left in place.
