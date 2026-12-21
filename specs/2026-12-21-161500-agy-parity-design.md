@@ -62,7 +62,9 @@ guarantee for every harness (their state events, doors, owner threads and declar
 on the board: woken idle, woken busy, read settled, reachable at start, reachable on resume, a run known, a session
 end known, told its identity, replying without approval. Where a row already holds the mechanism, such as how a run
 is known, the table reads it from there and holds no second statement. A test over every row fails where a capability
-is unstated, where "not offered" carries no reason, and where an offered capability names no proof; a proof is a
+is unstated, where "not offered" carries no reason, and where an offered capability names no proof; each statement
+is a mechanism kind, so that "armed by the harness's own events", "armed by an instruction the agent follows" and "holds
+under rules the session carries" are different, visible answers rather than one "offered"; a proof is a
 check named by its criterion id. The contract document is checked against the same table.
 
 **Parts.**
@@ -94,6 +96,13 @@ check named by its criterion id. The contract document is checked against the sa
 the one running. An approval wider than the closed list. Two doors deciding start-up differently.
 
 ## 5. Where agy stays behind, and why
+
+Two capabilities hold on agy by a different kind of mechanism than on Claude Code and pi, and the table says so. Being
+reachable at start is an instruction the agent follows, which is probabilistic, with the turn-end send-back as its
+fallback, where the other harnesses arm a receiver from their own events. Replying without approval holds for a session
+that carries the generated permission rules, by the launch recipe or the same rules in agy's settings, because agy
+lets no hook approve a command. Declared text, `ask` and thread replies on agy are owner-threads' doors; their rows
+sit in the same table, and whichever effort lands second cannot merge without stating them.
 
 Waking an idle bare launch or idle bare resume is not offered: no event exists, the row says so, and the README
 gives the launch with an initial prompt that avoids it. Reach for a resumed conversation begins at its first
