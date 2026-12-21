@@ -1,5 +1,6 @@
 import { commandPath } from '../commands.mjs';
 import { startWatched } from '../run-board.mjs';
+import { envOver } from '../../values/command-env.mjs';
 
 const STOP_WHILE_READING = new URL('./stop-while-reading.mjs', import.meta.url).href;
 
@@ -13,7 +14,7 @@ const STOP_WHILE_READING = new URL('./stop-while-reading.mjs', import.meta.url).
  *   (`kill('SIGCONT')`) and ends (`stop()`)
  */
 export function startStoppedReader(board, args) {
-  const env = { ...board.envOf(), BOARD_STOP_READING_UNDER: board.folder, NODE_OPTIONS: `--import=${STOP_WHILE_READING}` };
+  const env = envOver(board.envOf(), { BOARD_STOP_READING_UNDER: board.folder, NODE_OPTIONS: `--import=${STOP_WHILE_READING}` });
   return startWatched(process.execPath, [commandPath('board'), ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
@@ -29,7 +30,7 @@ const STOP_BEFORE_MARK = new URL('./stop-before-mark.mjs', import.meta.url).href
  *   (`kill('SIGCONT')`) and ends (`stop()`)
  */
 export function startForwarderStoppingBeforeTheMark(board) {
-  const env = { ...board.envOf(), BOARD_STOP_BEFORE_MARK_UNDER: board.folder, NODE_OPTIONS: `--import=${STOP_BEFORE_MARK}` };
+  const env = envOver(board.envOf(), { BOARD_STOP_BEFORE_MARK_UNDER: board.folder, NODE_OPTIONS: `--import=${STOP_BEFORE_MARK}` });
   return startWatched(process.execPath, [commandPath('board'), 'forward', '--watch', '20'], { env, stdio: ['ignore', 'ignore', 'ignore'] });
 }
 
@@ -47,5 +48,5 @@ const STOP_AT_NO_FORM = new URL('./stop-at-no-form.mjs', import.meta.url).href;
  *   (`kill('SIGCONT')`) and ends (`stop()`)
  */
 export function startStoppedAtNoForm(folder, env, args) {
-  return startWatched(process.execPath, [commandPath('board'), ...args], { env: { ...env, BOARD_STOP_AT_NO_FORM_IN: folder, NODE_OPTIONS: `--import=${STOP_AT_NO_FORM}` }, stdio: ['ignore', 'pipe', 'pipe'] });
+  return startWatched(process.execPath, [commandPath('board'), ...args], { env: envOver(env, { BOARD_STOP_AT_NO_FORM_IN: folder, NODE_OPTIONS: `--import=${STOP_AT_NO_FORM}` }), stdio: ['ignore', 'pipe', 'pipe'] });
 }

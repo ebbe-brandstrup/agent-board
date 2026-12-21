@@ -17,6 +17,7 @@ import { boardFolder } from '../src/local/board-folder.mjs';
 import { processIdentity } from '../src/harness-process.mjs';
 import { makeOwnFolder, ownFoldersOf } from '../src/local/board-folders.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { envOver } from './support/values/command-env.mjs';
 
 /*
  * The door file of `board-receive`, the receiver a harness runs. Its cases run on the local board:
@@ -161,7 +162,7 @@ describe('board-receive on a local board', () => {
   for (const [which, recordedBefore] of [['the first version of the record', async () => {}], ['a later version of the record', () => board.run(['heartbeat', '--as', critic])]]) {
     test(`a receiver stopped as ${which} lands holds back no newer receiver of its member: the newer one arms and hands the next message over while it stays stopped`, async ({ signal }) => {
       await recordedBefore();
-      const stopped = await agyReceiver({ ...env(), NODE_OPTIONS: PAUSED_IN_RECORD_WRITE }, 'the-stopped-session');
+      const stopped = await agyReceiver(envOver(env(), { NODE_OPTIONS: PAUSED_IN_RECORD_WRITE }), 'the-stopped-session');
       started.push(stopped);
       try {
         await eventually(signal, () => isStopped(stopped.pid), Boolean, 'the first receiver stops once its arming lands in the record');
@@ -183,7 +184,7 @@ describe('board-receive on a local board', () => {
 
   test("a receiver paused inside its wake commit does not hold a newer receiver's wake", async ({ signal }) => {
     const posted = await post('waiting before either receiver');
-    const paused = await agyReceiver({ ...env(), NODE_OPTIONS: PAUSED_IN_WAKE_COMMIT }, 'the-paused-session');
+    const paused = await agyReceiver(envOver(env(), { NODE_OPTIONS: PAUSED_IN_WAKE_COMMIT }), 'the-paused-session');
     started.push(paused);
     try {
       await eventually(signal, () => isStopped(paused.pid), Boolean, 'the first receiver stops inside its wake commit');

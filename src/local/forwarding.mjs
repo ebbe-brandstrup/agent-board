@@ -22,6 +22,7 @@ import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 import { holderDecision, leaseSlice, stillCarried } from '../forwarder/liveness.mjs';
 import { THIS_HOST } from '../harness-process.mjs';
 import { awaitedMessages, undeliverableDecided } from '../forwarder/undeliverable-pass.mjs';
+import { isQuietPass } from '../forwarder/quiet.mjs';
 import { localUndeliverableStore } from './undeliverable.mjs';
 
 /**
@@ -84,9 +85,11 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  * What the record holds and it cannot read it says on its output, once each (`sayingOnce`), and goes on:
  * such a row reaches only the members and the requests it concerns.
  *
- * With `idle`, it ends idle as `runForwarding` says. Its last look takes the requests a pass would
- * take, and decides none. A pass that found the record held took nothing and looked at nothing, so
- * it does not count toward the idle length.
+ * With `idle`, it ends idle as `runForwarding` says, counting a pass quiet only where it took no
+ * request and no message on the board waits on it for a read or undeliverable fact (`isQuietPass`),
+ * whichever forwarder delivered it, so it stays until each has one. Its last look takes the
+ * requests a pass would take, and decides none. A pass that found the record held took nothing and
+ * looked at nothing, so it does not count toward the idle length.
  *
  * @param {string} root the board folder
  * @param {{ watch?: number, idle?: number, emit: (value: unknown) => void, timing: import('../timing.mjs').Timing,
@@ -245,10 +248,11 @@ async function recordOnceAvailable(folder, watch, openRecord, { progressed, cloc
  * counted among what it recorded, and publishes those too, so a forwarder that ends after the pass
  * leaves them readable;
  * ending without any of these where the record is not available now, and
- * says what the grants it decided by left out, and whether it took no request (`quiet`): a pass
- * that could not look is not quiet. It reports its progress after each member's outbox it reads,
- * after the decision and after each write of the publication, so a long pass keeps its forwarder's
- * record renewed; a pass stopped at one of those ends there, saying what it decided (`stopped`).
+ * says what the grants it decided by left out, and whether it was quiet (`isQuietPass`): it took no
+ * request and no message the run follows waits on the forwarder. A pass that could not look is not
+ * quiet. It reports its progress after each member's outbox it reads, after the decision and after
+ * each write of the publication, so a long pass keeps its forwarder's record renewed; a pass
+ * stopped at one of those ends there, saying what it decided (`stopped`).
  */
 async function forwardOnce(folder, run, { progressed, stopped }) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
@@ -257,12 +261,13 @@ async function forwardOnce(folder, run, { progressed, stopped }) {
     const taken = await decideRequests(folder, run, judged, pass, progressed);
     await progressed();
     await publish(folder, run.record, { now: run.clock.now, progressed });
-    const undeliverable = await undeliverableDecided(localUndeliverableStore({ folder, record: run.record, sayFault: run.sayFault }), run.awaited, { grants: judged.grants, timing: run.timing, here: run.here, sayFault: run.sayFault });
+    const outcomes = localUndeliverableStore({ folder, record: run.record, sayFault: run.sayFault });
+    const undeliverable = await undeliverableDecided(outcomes, run.awaited, { grants: judged.grants, timing: run.timing, here: run.here, sayFault: run.sayFault });
     pass.recorded += undeliverable;
     await progressed();
     if (undeliverable > 0) await publish(folder, run.record, { now: run.clock.now, progressed });
     run.lease.checked = await checkNext(folder, run.record, run.lease.checked, { now: run.clock.now, progressed });
-    return { pass, faults: judged.grants.faults, quiet: taken === 0 };
+    return { pass, faults: judged.grants.faults, quiet: isQuietPass({ taken, followed: await run.awaited.followedNow(outcomes) }) };
   } catch (error) {
     if (stopped(error)) return { pass, faults: judged.grants.faults, stopped: true };
     if (!(error instanceof RecordUnavailable)) throw error;

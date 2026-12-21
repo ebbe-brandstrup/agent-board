@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { mayBeDue, undeliverableFacts, undeliverableGiven, undeliverableNow } from '../src/forwarder/undeliverable.mjs';
+import { followedKey, mayBeDue, stillFollowed, undeliverableFacts, undeliverableGiven, undeliverableNow } from '../src/forwarder/undeliverable.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { EMPTY_WAKE_RECORD, withHandOverReleased, withWake } from '../src/wake-record.mjs';
 import { BoardId } from '../src/ids.mjs';
@@ -123,4 +123,14 @@ test('no message may be due its fact before the bound has passed since its deliv
   assert.equal(mayBeDue(text(0), at(5), BOUND), true);
   const ended = record({ waiterEnded: text(0), harness });
   assert.equal(decidedAt(justBefore(5), { record: ended, granted: false, wakes: { unreadable: 'damaged' } }), undefined);
+});
+
+test('a run stops following each message whose facts it read hold an outcome, and keeps following the rest, read or not, leaving what it was given as it was', () => {
+  const third = BoardId.parse('01JF0000000000000000000012');
+  const followed = new Map([first, second, third].map((id) => [followedKey({ id }), { id }]));
+  const read = [{ id: first, facts: { delivered: text(0), read: text(1) } }, { id: second, facts: { delivered: text(0) } }];
+  const keysOf = (ids) => ids.map((id) => followedKey({ id }));
+  assert.deepEqual([...stillFollowed(followed, read).keys()], keysOf([second, third]));
+  assert.deepEqual([...followed.keys()], keysOf([first, second, third]));
+  assert.deepEqual([...stillFollowed(followed, [{ id: third, facts: { delivered: text(0), undeliverable: { state: 'deaf' } } }]).keys()], keysOf([first, second]));
 });

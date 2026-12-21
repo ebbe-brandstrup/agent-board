@@ -1,6 +1,6 @@
 import { eventually, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { access, chmod, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -19,7 +19,7 @@ import { isStopped, runBoard, valueOf } from './support/places/run-board.mjs';
 import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { startStoppedAtNoForm } from './support/places/local/stopped-reader.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
-import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { newLocalBoard, withNoForwarder } from './support/places/local/board-factory.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { systemTiming, virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
@@ -178,22 +178,16 @@ test("a new board's first commands, started at once, each opening the board and 
   assert.deepEqual(Object.keys(named).filter((name) => name.endsWith('.tmp')), []);
 });
 
-/**
- * The mode the race case gives the board's forwarders folder: no forwarder its command starts can
- * take the lease there, so none runs on, writing in the folder, past the case.
- */
-const FORWARDERS_CLOSED_SO_NONE_STARTS = 0o555;
-
 test("a command that found a new board's folder naming no form, held there while another names the board and writes in it, then opens the board and is not refused", async (t) => {
   const home = await newBoard();
   const root = path.join(home, 'board');
   const folder = boardFolder(root);
   await mkdir(root);
-  await mkdir(folder.forwarders, { mode: FORWARDERS_CLOSED_SO_NONE_STARTS });
   await writeInBoard(root, path.join(folder.grants, 't.json'), JSON.stringify({ members: { 'run/builder': {}, 'run/critic': {} } }), systemTiming.clock.now);
   const config = path.join(home, 'config.json');
   await writeFile(config, JSON.stringify({ adapter: 'local', folder: root }));
-  const command = await startStoppedAtNoForm(root, { ...process.env, BOARD_CONFIG: config }, ['heartbeat', '--as', 'run/critic']);
+  const env = await withNoForwarder({ ...process.env, BOARD_CONFIG: config }, home);
+  const command = await startStoppedAtNoForm(root, env, ['heartbeat', '--as', 'run/critic']);
   const chunks = [];
   command.child.stdout.on('data', (chunk) => chunks.push(chunk));
   try {
@@ -208,7 +202,6 @@ test("a command that found a new board's folder naming no form, held there while
   } finally {
     command.kill('SIGCONT');
     await command.stop();
-    await chmod(folder.forwarders, 0o755);
     await endBoardProcesses(root);
   }
 });

@@ -123,3 +123,29 @@ function lastInReach({ message, handedAt, state }) {
   const moments = [msOfTime(message.at), state.since === undefined ? undefined : msOfTime(state.since), handedAt];
   return Math.max(...moments.filter((moment) => moment !== undefined));
 }
+
+/**
+ * The key a forwarder's run follows a message by: its id's text. Every place that keeps or looks up a
+ * followed message goes through it, so a run that drops a settled message finds the one it follows.
+ *
+ * @param {{ id: unknown }} message
+ * @returns {string}
+ */
+export function followedKey({ id }) {
+  return id.toString();
+}
+
+/**
+ * The messages a forwarder's run still follows once it has read the outcome facts of some of them:
+ * every one it followed but those whose facts, as read, hold an outcome (`outcomeOf`). A run drops
+ * each message once it has its outcome, so what a pass reads stays bounded by the messages that may
+ * still need one rather than growing with the board's history.
+ *
+ * @param {Map<string, { id: unknown }>} followed the messages followed, by `followedKey`
+ * @param {{ id: unknown, facts: Record<string, unknown> }[]} read messages whose outcome facts were read
+ * @returns {Map<string, { id: unknown }>} a new map; `followed` is left as it was
+ */
+export function stillFollowed(followed, read) {
+  const settled = new Set(read.filter(({ facts }) => outcomeOf(facts) !== undefined).map(followedKey));
+  return new Map([...followed].filter(([key]) => !settled.has(key)));
+}

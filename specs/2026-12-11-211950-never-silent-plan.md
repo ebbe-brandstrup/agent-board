@@ -439,15 +439,15 @@ through the port on both boards).
       `a message read before the bound gets none` are unit cases of `undeliverableNow`.
 - [x] **Run**; see them fail. **Implement**; run the unit file and both boards' suites green. **Commit.**
 
-### T8: The forwarder stays while a message waits for its outcome (A25)
+### [x] T8: The forwarder stays while a message waits for its outcome (A25)
 
 **Needs** `forwarder-on-demand` on `main`: merged into the branch at `e117540`.
 
-- [ ] **Write the failing integration case:** `a local forwarder past its idle spell with an unread message to a deaf
+- [x] **Write the failing integration case:** `a local forwarder past its idle spell with an unread message to a deaf
       member keeps forwarding until the undeliverable fact is written, then ends`.
-- [ ] **Run**; see it fail. **Implement** the pass's idle count treating such a message as work; run green.
+- [x] **Run**; see it fail. **Implement** the pass's idle count treating such a message as work; run green.
       **Commit.**
-- [ ] **A post whose forwarder cannot serve the board says why.** A post on a local board whose record an earlier build
+- [x] **A post whose forwarder cannot serve the board says why.** A post on a local board whose record an earlier build
       made waits with nothing said, stopped by hand at 240 s: each forwarder started for it refuses the record and
       ends, and the reason reaches only `forwarder.log`. What must hold: a command waiting for a forwarder that starts
       and refuses ends with that refusal's reason, its request left on the board or not written, and says which. A

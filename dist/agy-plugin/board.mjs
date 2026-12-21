@@ -2606,7 +2606,7 @@ async function listenOnce(port, member, wait2) {
 var SUBCOMMANDS = Object.freeze({
   post: subcommand(
     "--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>",
-    "Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board's own reason as `why`, where the request was written and the board then could not be reached, or answered and refused every check of it); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`.",
+    "Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board's own reason as `why`, where the request was written and the board then could not be reached, or answered and refused every check of it, or the board's forwarder ended failing); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`.",
     async ({ from, to, id, replyTo, text: text2 }, io2) => {
       const message = { from, to, id, replyTo, text: text2 === "-" ? await io2.readStdin() : text2 };
       return postMessage(await io2.port(), message);
@@ -2619,7 +2619,7 @@ var SUBCOMMANDS = Object.freeze({
   ),
   read: subcommand(
     "<msg> --as <id>",
-    "Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board's own reason as `why`, where the board was lost, or answered and refused every check, while waiting for its outcome) where the board has the request and records it once a forwarder takes it.",
+    "Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board's own reason as `why`, where the board was lost, or answered and refused every check, while waiting for its outcome, or the board's forwarder ended failing) where the board has the request and records it once a forwarder takes it.",
     async ({ msg, as }, io2) => {
       const { recorded, ...waiting } = await (await io2.port()).markRead(msg, as);
       return recorded ? { read: msg } : { read: msg, ...waiting };
@@ -2660,7 +2660,7 @@ var SUBCOMMANDS = Object.freeze({
   ),
   forward: subcommand(
     "[--watch <ms>] [--idle <ms>] [--grants <name>]",
-    'Runs the board\u2019s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, once its passes have taken no request for that many milliseconds, printing its start line, its grants lines and its stop line, and no line for each pass. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input, and with --watch it keeps running while it cannot reach the server, printing { "refused": "no-board", "why" } when that starts and whenever the reason changes, and { "forwarding" } again once it reaches the server: while it cannot, posts wait, so put right what the reason names. It ends, refused `not-granted`, where the server refuses its credential, and does not start, refused `bad-record`, on a board whose records do not name the form this build reads: run `board provision`, which finishes a board not yet provisioned whole and says how to start a new one where another build made it. It also prints, once each, { "unreadable": { "record", "why" } } for what the board holds and it cannot read, and { "failed": { "at", "why" } } for what a fault of its own stopped it doing: either refuses at most the request that met it, and it goes on.',
+    'Runs the board\u2019s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, once its passes have taken no request, and left no delivered message on the board waiting for its read or its undeliverable fact, for that many milliseconds, printing its start line, its grants lines and its stop line, and no line for each pass. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input, and with --watch it keeps running while it cannot reach the server, printing { "refused": "no-board", "why" } when that starts and whenever the reason changes, and { "forwarding" } again once it reaches the server: while it cannot, posts wait, so put right what the reason names. It ends, refused `not-granted`, where the server refuses its credential, and does not start, refused `bad-record`, on a board whose records do not name the form this build reads: run `board provision`, which finishes a board not yet provisioned whole and says how to start a new one where another build made it. It also prints, once each, { "unreadable": { "record", "why" } } for what the board holds and it cannot read, and { "failed": { "at", "why" } } for what a fault of its own stopped it doing: either refuses at most the request that met it, and it goes on.',
     async ({ watch, idle, grants }, io2) => (await io2.board()).forward({ watch, idle, grants, readInput: io2.readStdin, emit: io2.emit, signal: io2.stopSignal?.() })
   ),
   keep: subcommand(
@@ -3910,7 +3910,7 @@ function releasedRecord(record, now, failed) {
 }
 
 // src/local/forwarder-starter.mjs
-import { rename as rename3, stat as stat3 } from "node:fs/promises";
+import { open as open3, rename as rename3, stat as stat3, utimes } from "node:fs/promises";
 import { userInfo as userInfo4 } from "node:os";
 import path8 from "node:path";
 
@@ -3994,9 +3994,11 @@ async function launchDetached({ entry, args, env, cwd, output }) {
 // src/local/forwarder-starting.mjs
 var STARTED_WATCH_MS = 200;
 var LOOK_MS = 20;
-function whetherToStart({ live, failedAt, now, lease }) {
-  if (live !== void 0) return "live";
-  if (!forwarderAskDue({ askedAt: failedAt, now, every: leaseSlice(lease) })) return "waiting";
+function startDecision({ lease, output, user, failedAt, now, length }) {
+  if (isLive2(lease, now)) return "live";
+  const failed = recentFailure({ lease, output, user, now, length });
+  if (failed !== void 0) return { failed };
+  if (!forwarderAskDue({ askedAt: failedAt, now, every: leaseSlice(length) })) return "waiting";
   return "start";
 }
 function failureAsTold(failure) {
@@ -4004,12 +4006,26 @@ function failureAsTold(failure) {
   if (failure instanceof BoardRefusal) return `the forwarder was refused ${failure.code}`;
   return "the forwarder met a fault of its own";
 }
-function recentFailure({ lease, now, length }) {
-  if (lease?.failed === void 0 || lease.released === void 0) return void 0;
-  return now - msOfTime(lease.released) < length ? lease.failed : void 0;
+function refusalOfStart(output) {
+  const last = output.split("\n").map((line) => line.trim()).filter(Boolean).at(-1);
+  const answer2 = parsedOrNone(last);
+  if (typeof answer2?.refused !== "string" || typeof answer2.why !== "string" || answer2.refused === "forwarder-running") return void 0;
+  return `the forwarder was refused ${answer2.refused}: ${answer2.why}`;
 }
-function answerAfterStart({ started, lease, now, length }) {
-  const failed = started ? void 0 : recentFailure({ lease, now, length });
+function parsedOrNone(line) {
+  try {
+    return line === void 0 ? void 0 : JSON.parse(line);
+  } catch {
+    return void 0;
+  }
+}
+function recentFailure({ lease, output, user, now, length }) {
+  if (lease?.failed !== void 0 && lease.released !== void 0 && now - msOfTime(lease.released) < length) return lease.failed;
+  if (output === void 0 || output.owner !== user || now - output.at >= length) return void 0;
+  return refusalOfStart(output.text);
+}
+function answerAfterStart({ started, lease, output, user, now, length }) {
+  const failed = started ? void 0 : recentFailure({ lease, output, user, now, length });
   return failed === void 0 ? { hasForwarder: started } : { failed };
 }
 function mayStartOn({ owner, user }) {
@@ -4030,6 +4046,7 @@ function outcomeOfStart({ live, pid }) {
 
 // src/local/forwarder-starter.mjs
 var FORWARDER_LOG = "forwarder.log";
+var OUTPUT_END_BYTES = 64 * 1024;
 function forwarderStarter(root, { timing, running, env, user = userInfo4().uid }) {
   const folder = boardFolder(root);
   const { clock, leases } = timing;
@@ -4045,8 +4062,22 @@ function forwarderStarter(root, { timing, running, env, user = userInfo4().uid }
     const live = await liveOnceLookedEnough(child);
     const outcome2 = outcomeOfStart({ live, pid: child.pid });
     if (outcome2.output === "remove") await removeIfPresent(output);
-    else await rename3(output, path8.join(root, FORWARDER_LOG));
+    else await keptAsTheBoardsOutput(output);
     return outcome2.hasForwarder;
+  }
+  async function keptAsTheBoardsOutput(output) {
+    const kept = path8.join(root, FORWARDER_LOG);
+    await rename3(output, kept);
+    const nowInSeconds = clock.now() / 1e3;
+    await utimes(kept, nowInSeconds, nowInSeconds);
+  }
+  async function boardOutput() {
+    try {
+      return await outputAsRead(path8.join(root, FORWARDER_LOG));
+    } catch (error) {
+      if (isSystemError(error)) return void 0;
+      throw error;
+    }
   }
   async function liveOnceLookedEnough(child) {
     const startedAt = clock.now();
@@ -4071,18 +4102,16 @@ function forwarderStarter(root, { timing, running, env, user = userInfo4().uid }
       throw error;
     }
   }
-  const refuseARecentFailure = (lease) => {
-    const failed = recentFailure({ lease, now: clock.now(), length: leases.forwarder });
-    if (failed !== void 0) throw new ForwarderFailed(failed);
-  };
+  async function observed() {
+    return { lease: await readForwarderLease(folder), output: await boardOutput(), user, now: clock.now(), length: leases.forwarder };
+  }
   async function attempt() {
-    const lease = await readForwarderLease(folder);
-    refuseARecentFailure(lease);
-    const decision = whetherToStart({ live: isLive2(lease, clock.now()) ? lease : void 0, failedAt, now: clock.now(), lease: leases.forwarder });
+    const decision = startDecision({ ...await observed(), failedAt });
+    if (typeof decision === "object") throw new ForwarderFailed(decision.failed);
     if (decision !== "start") return decision === "live";
     const started = await start();
     if (!started) failedAt = clock.now();
-    const answer2 = answerAfterStart({ started, lease: await readForwarderLease(folder), now: clock.now(), length: leases.forwarder });
+    const answer2 = answerAfterStart({ ...await observed(), started });
     if ("failed" in answer2) throw new ForwarderFailed(answer2.failed);
     return answer2.hasForwarder;
   }
@@ -4096,6 +4125,17 @@ var ForwarderFailed = class extends BoardRefusal {
     super("board-failed", `the board's forwarder ended, failing: ${why}. A request waits on the board for a forwarder that can serve it, and one is started again a forwarder lease after that end. Tell whoever runs the board: the forwarder's output says what failed and what to do`);
   }
 };
+async function outputAsRead(file) {
+  const handle = await open3(file, "r");
+  try {
+    const { size, mtimeMs, uid } = await handle.stat();
+    const length = Math.min(size, OUTPUT_END_BYTES);
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, size - length);
+    return { text: buffer.subarray(0, bytesRead).toString("utf8"), at: Math.round(mtimeMs), owner: uid };
+  } finally {
+    await handle.close();
+  }
+}
 async function mayStartOnBoard(root, user) {
   if (!mayStartOn({ owner: await ownerOf3(root), user })) return false;
   await makeBoard(root);
@@ -4115,7 +4155,7 @@ function isSystemError(error) {
 
 // src/local/view-reads.mjs
 import { constants as constants2 } from "node:fs";
-import { open as open3, readdir as readdir4, readlink } from "node:fs/promises";
+import { open as open4, readdir as readdir4, readlink } from "node:fs/promises";
 import path9 from "node:path";
 
 // src/records.mjs
@@ -4590,7 +4630,7 @@ async function recordAt(folder, where, named) {
 async function bytesAt(file, { commit, at, length }) {
   let handle;
   try {
-    handle = await open3(file, constants2.O_RDONLY | constants2.O_NONBLOCK);
+    handle = await open4(file, constants2.O_RDONLY | constants2.O_NONBLOCK);
   } catch (error) {
     if (error?.code === "ENOENT") throw badView(`a link or page names commit ${commit}, whose file is not there`);
     throw error;
@@ -4625,11 +4665,11 @@ function byTheDeadline(starter, { clock, deadline: deadline2 }) {
 }
 function afterOpening(root, starter, now, operations) {
   let opening;
-  const open5 = async () => {
+  const open6 = async () => {
     await boardFolderInThisForm(root, now);
     await starter.ensure().catch(unlessTheForwarderFailed);
   };
-  const opened = () => opening ??= open5().catch((error) => {
+  const opened = () => opening ??= open6().catch((error) => {
     opening = void 0;
     throw error;
   });
@@ -6455,7 +6495,7 @@ var { DatabaseSync } = await loadSqlite();
 var WRITER_PRAGMAS = `PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;`;
 function openRecordForWriting(file, { clock, signal, sayFault = () => {
 } }) {
-  const database = open4(file);
+  const database = open5(file);
   try {
     orUnavailable(() => {
       database.exec(WRITER_PRAGMAS);
@@ -6468,7 +6508,7 @@ function openRecordForWriting(file, { clock, signal, sayFault = () => {
   return { ...readerOf(database, sayFault), ...writerOf(database, { clock, signal, sayFault }) };
 }
 async function makeRecordWhereThereIsNone(file, beforeItIsThere) {
-  const database = open4(file);
+  const database = open5(file);
   try {
     orUnavailable(() => database.exec(WRITER_PRAGMAS));
     await whileHeld(database, async () => {
@@ -6482,7 +6522,7 @@ async function makeRecordWhereThereIsNone(file, beforeItIsThere) {
     database.close();
   }
 }
-function open4(file) {
+function open5(file) {
   return orUnavailable(() => new DatabaseSync(file, { timeout: 0 }));
 }
 
@@ -6797,38 +6837,47 @@ function lastInReach({ message, handedAt: handedAt2, state }) {
   const moments = [msOfTime(message.at), state.since === void 0 ? void 0 : msOfTime(state.since), handedAt2];
   return Math.max(...moments.filter((moment) => moment !== void 0));
 }
+function followedKey({ id }) {
+  return id.toString();
+}
+function stillFollowed(followed, read2) {
+  const settled = new Set(read2.filter(({ facts: facts3 }) => outcomeOf(facts3) !== void 0).map(followedKey));
+  return new Map([...followed].filter(([key]) => !settled.has(key)));
+}
 
 // src/forwarder/undeliverable-pass.mjs
 function awaitedMessages() {
-  const followed = /* @__PURE__ */ new Map();
+  let followed = /* @__PURE__ */ new Map();
   let cursor;
   return {
     due: async (store, { now, bound, sayFault }) => {
       const posted = await store.postedSince(cursor);
-      for (const message of posted.messages) if (!followed.has(keyOf(message))) followed.set(keyOf(message), { ...message });
+      for (const message of posted.messages) if (!followed.has(followedKey(message))) followed.set(followedKey(message), { ...message });
       cursor = posted.cursor;
-      const due = [];
-      for (const message of [...followed.values()]) {
-        message.at ??= deliveredAt(await store.deliveryOf(message), message, sayFault);
-        if (message.at === void 0 || !mayBeDue(message.at, now, bound)) continue;
-        const facts3 = await store.outcomeFactsOf(message);
-        if (outcomeOf(facts3) === void 0) due.push({ ...message, facts: facts3 });
-        else followed.delete(keyOf(message));
-      }
-      return due;
+      for (const message of followed.values()) message.at ??= deliveredAt(await store.deliveryOf(message), message, sayFault);
+      const mayBeDueNow = [...followed.values()].filter(({ at }) => at !== void 0 && mayBeDue(at, now, bound));
+      const read2 = await factsReadStoppingThoseSettled(store, mayBeDueNow);
+      return read2.filter(({ facts: facts3 }) => outcomeOf(facts3) === void 0);
     },
     settled: (message) => {
-      followed.delete(keyOf(message));
-    }
+      followed.delete(followedKey(message));
+    },
+    followedNow: (store) => factsReadStoppingThoseSettled(store, [...followed.values()])
   };
+  async function factsReadStoppingThoseSettled(store, messages) {
+    const read2 = [];
+    for (const message of messages) read2.push({ ...message, facts: await store.outcomeFactsOf(message) });
+    followed = stillFollowed(followed, read2);
+    return read2;
+  }
 }
 async function undeliverableDecided(store, awaited, { grants, timing, here, sayFault }) {
   const [now, bound] = [timing.clock.now(), timing.leases.undeliverable];
   const messages = await awaited.due(store, { now, bound, sayFault });
   const observed = await observedRecipients(store, messages, { grants, here, sayFault });
   const facts3 = undeliverableFacts({ messages, observedOf: (member) => observed.get(member.toString()), now, bound });
-  const byId = new Map(messages.map((message) => [keyOf(message), message]));
-  const decided2 = facts3.map((fact) => ({ fact, message: byId.get(fact.about.toString()) }));
+  const byId = new Map(messages.map((message) => [followedKey(message), message]));
+  const decided2 = facts3.map((fact) => ({ fact, message: byId.get(followedKey({ id: fact.about })) }));
   const written = await store.append(decided2);
   for (const { message } of decided2) awaited.settled(message);
   return written;
@@ -6851,7 +6900,14 @@ function said(read2, at, sayFault) {
   if ("unreadable" in read2) sayFault(at, new BoardRefusal("bad-record", read2.unreadable));
   return read2;
 }
-var keyOf = (message) => message.id.toString();
+
+// src/forwarder/quiet.mjs
+function waitsOnTheForwarder({ at, facts: facts3 }) {
+  return at !== void 0 && outcomeOf(facts3) === void 0;
+}
+function isQuietPass({ taken: taken2, followed }) {
+  return taken2 === 0 && !followed.some(waitsOnTheForwarder);
+}
 
 // src/local/undeliverable.mjs
 function localUndeliverableStore({ folder, record, sayFault }) {
@@ -6986,12 +7042,13 @@ async function forwardOnce(folder, run2, { progressed, stopped }) {
     const taken2 = await decideRequests(folder, run2, judged2, pass, progressed);
     await progressed();
     await publish(folder, run2.record, { now: run2.clock.now, progressed });
-    const undeliverable = await undeliverableDecided(localUndeliverableStore({ folder, record: run2.record, sayFault: run2.sayFault }), run2.awaited, { grants: judged2.grants, timing: run2.timing, here: run2.here, sayFault: run2.sayFault });
+    const outcomes = localUndeliverableStore({ folder, record: run2.record, sayFault: run2.sayFault });
+    const undeliverable = await undeliverableDecided(outcomes, run2.awaited, { grants: judged2.grants, timing: run2.timing, here: run2.here, sayFault: run2.sayFault });
     pass.recorded += undeliverable;
     await progressed();
     if (undeliverable > 0) await publish(folder, run2.record, { now: run2.clock.now, progressed });
     run2.lease.checked = await checkNext(folder, run2.record, run2.lease.checked, { now: run2.clock.now, progressed });
-    return { pass, faults: judged2.grants.faults, quiet: taken2 === 0 };
+    return { pass, faults: judged2.grants.faults, quiet: isQuietPass({ taken: taken2, followed: await run2.awaited.followedNow(outcomes) }) };
   } catch (error) {
     if (stopped(error)) return { pass, faults: judged2.grants.faults, stopped: true };
     if (!(error instanceof RecordUnavailable)) throw error;
@@ -18650,7 +18707,7 @@ function reconnecting(connect2, where) {
   let made;
   let current;
   let closed = false;
-  const open5 = () => {
+  const open6 = () => {
     if (closed) return Promise.reject(new BoardRefusal("no-board", `the connection to ${where} was closed by its process`));
     if (current?.isClosed()) [made, current] = [void 0, void 0];
     made ??= connect2().then(
@@ -18663,9 +18720,9 @@ function reconnecting(connect2, where) {
     return made;
   };
   return {
-    open: open5,
+    open: open6,
     whileOpen: async (work) => {
-      const client = await open5();
+      const client = await open6();
       return client.whileOpen(work(client));
     },
     close: async () => {
@@ -19076,7 +19133,7 @@ function natsMemberRecords(as) {
     read: as(readMemberRecord),
     readOwn: as(async (client, member) => {
       requireOwn(client, member, "read through its leader");
-      return recordIn2(await listedEntryOf(client, keyOf2(member)));
+      return recordIn2(await listedEntryOf(client, keyOf(member)));
     }),
     change: as((client, member, change2) => changed(client, member, change2))
   };
@@ -19086,7 +19143,7 @@ async function readMemberRecord(client, member) {
   return "record" in read2 ? read2.record : void 0;
 }
 async function memberRecordAsTheForwarderReadsIt2(client, member) {
-  const { bucket, key } = keyOf2(requireMemberId(member));
+  const { bucket, key } = keyOf(requireMemberId(member));
   const entry = await client.get(`KV_${bucket}`, `$KV.${bucket}.${key}`);
   if (entry === void 0 || entry === null || !isLive3(entry)) return { record: void 0 };
   const text2 = textOf(entry);
@@ -19095,14 +19152,14 @@ async function memberRecordAsTheForwarderReadsIt2(client, member) {
 async function changed(client, member, change2) {
   requireOwn(client, member, "write");
   for (; ; ) {
-    const entry = await lastEntryOf(client, keyOf2(member));
+    const entry = await lastEntryOf(client, keyOf(member));
     const next = await change2(recordIn2(entry));
     if (next === void 0) return void 0;
-    const write = { ...keyOf2(member), revision: revisionOf(entry), text: serialiseMemberRecord(next) };
-    if (await writtenOnRevision(client, write, async () => writtenIn(await lastEntryOf(client, keyOf2(member))))) return next;
+    const write = { ...keyOf(member), revision: revisionOf(entry), text: serialiseMemberRecord(next) };
+    if (await writtenOnRevision(client, write, async () => writtenIn(await lastEntryOf(client, keyOf(member))))) return next;
   }
 }
-var keyOf2 = (member) => ({ bucket: BUCKETS.presence, key: SUBJECTS.memberKey(member) });
+var keyOf = (member) => ({ bucket: BUCKETS.presence, key: SUBJECTS.memberKey(member) });
 var revisionOf = (entry) => entry?.seq ?? 0;
 var heldIn = (entry) => entry !== void 0 && entry !== null && isLive3(entry) ? textOf(entry) : void 0;
 var recordIn2 = (entry) => memberRecordOrNone(heldIn(entry));

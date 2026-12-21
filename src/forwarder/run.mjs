@@ -29,8 +29,8 @@ import { leaseSlice } from './liveness.mjs';
  * says what it did, its line said as any pass's is. So a long pass does not hold a stop off until it
  * is done, what it did is said, and what it left undone the next forwarder's pass does.
  *
- * With `idle`, the run ends once its passes have taken no request for a decision for that long
- * (`quiet` passes, measured from the last pass that was not, or the start): it lets its record go,
+ * With `idle`, the run ends once its passes have been quiet for that long (`quiet` passes, as the
+ * store judges them, measured from the last pass that was not, or the start): it lets its record go,
  * has the store look at where requests are made once more (`look()`), and where that look takes a
  * request takes its record again and carries on, ending where the take is refused because another
  * forwarder's is live. So a request written as the forwarder ends is decided by it or by the
@@ -54,7 +54,8 @@ import { leaseSlice } from './liveness.mjs';
  *   `stopped(error)` of what it caught: only the run's own abort is a stop, as `progressed()` throws
  *   it once the run is asked to stop, or as a wait of the pass's own on the run's signal ends with it
  *   (`isTheRunsAbort`); any other error is thrown on, whenever it is thrown. And `quiet`
- *   where it looked everywhere and took no request for a decision.
+ *   where it looked everywhere and left the forwarder nothing to do: it took no request for a
+ *   decision, and no message the run follows waits for an outcome the forwarder writes (`isQuietPass`).
  * - `look()`: only for a run with `idle`: whether requests are waiting to be taken, looked at
  *   without deciding any.
  * - `renew()`, `release(failure)`: renews and removes the record, `failure` being what ended the run,

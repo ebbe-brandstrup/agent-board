@@ -33,11 +33,24 @@ test('a process id now held by another process than the one recorded, or recorde
   }
 });
 
+/**
+ * A shell whose child ends only once the shell has become `sleep`, which never collects it: the child
+ * waits for a byte on the shell's standard input, kept as descriptor 4 because an asynchronous
+ * command's own standard input is `/dev/null`, and the case sends that byte only after `ps` names the
+ * shell's command `sleep`. A child that ended before the exec could be collected by the shell itself.
+ */
+const ENDS_ONCE_ITS_PARENT_SLEEPS = 'exec 4<&0; head -c 1 <&4 >/dev/null & echo $!; exec sleep 600 4<&-';
+
+/** The command a process runs, as `ps` names it. */
+const commandOf = async (pid) => (await runProcess('ps', ['-o', 'comm=', '-p', String(pid)], { env: process.env })).stdout.trim();
+
 test('a process that has ended, its parent not having collected it, is not running', async (t) => {
-  const parent = await startWatched('/bin/sh', ['-c', 'true & echo $!; exec sleep 600'], { env: process.env, stdio: ['ignore', 'pipe', 'ignore'] });
+  const parent = await startWatched('/bin/sh', ['-c', ENDS_ONCE_ITS_PARENT_SLEEPS], { env: process.env, stdio: ['pipe', 'pipe', 'ignore'] });
   t.after(() => parent.stop());
   const [said] = await once(parent.child.stdout, 'data');
   const ended = Number(String(said));
+  await eventually(t.signal, () => commandOf(parent.pid), (command) => command.endsWith('sleep'), 'the parent has become sleep, which collects no child');
+  parent.child.stdin.end('x');
   await eventually(t.signal, () => processStateOf(ended), (state) => state.startsWith('Z'), `process ${ended} has ended, and its parent has not collected it`);
   assert.equal(await isRunning(ended), false);
 });

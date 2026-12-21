@@ -1,9 +1,9 @@
 import { afterEach, test, eventually, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
-import { FORWARDER_LOG, forwarderStarter } from '../src/local/forwarder-starter.mjs';
+import { FORWARDER_LOG, ForwarderFailed, forwarderStarter } from '../src/local/forwarder-starter.mjs';
 import { readForwarderLease, takeForwarderLease } from '../src/local/forwarder-record.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { makeBoardFolder } from '../src/local/board-folders.mjs';
@@ -17,6 +17,7 @@ import { isRunning, runProcess } from './support/places/run-board.mjs';
 import { boardProcesses, endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
+import { withNoForwarder } from './support/places/local/board-factory.mjs';
 
 const newScratch = scratchFolders('board-starter-');
 const AS_ROOT = userInfo().uid === 0 && 'root may write in every folder, whatever its owner or mode';
@@ -87,20 +88,37 @@ test('a forwarder whose lease is live is left alone: the starter answers that th
   assert.deepEqual([await readdir(root), await readdir(path.join(root, 'forwarders')), await boardProcesses(root)], [['forwarders'], ['lease'], []]);
 });
 
-test("a forwarder that fails before it holds a lease leaves why in the board's output file, and is started again only once a slice of the forwarder lease has passed", { skip: AS_ROOT }, async () => {
+test("a forwarder refused before it holds a lease leaves why in the board's output file, which its starter tells for one forwarder lease, starting none, and then starts one again", { skip: AS_ROOT }, async () => {
   const { starter, root, clock, leases } = await starterOn({ clock: steppedClock() });
   await mkdir(root);
   await mkdir(path.join(root, 'forwarders'), { mode: 0o555 });
+  const toldItsRefusal = (error) => error instanceof ForwarderFailed && error.message.includes('the forwarder was refused board-failed: EACCES');
+  const output = path.join(root, FORWARDER_LOG);
   try {
-    assert.equal(await starter.ensure(), false);
-    assert.match(await readFile(path.join(root, FORWARDER_LOG), 'utf8'), /board-failed/);
-    await rm(path.join(root, FORWARDER_LOG));
-    assert.deepEqual([await starter.ensure(), await outputFiles(root)], [false, []], 'not started again within the slice');
-    clock.advance(leaseSlice(leases.forwarder));
-    assert.deepEqual([await starter.ensure(), await outputFiles(root)], [false, [FORWARDER_LOG]], 'started again once the slice has passed');
+    await assert.rejects(starter.ensure(), toldItsRefusal);
+    assert.match(await readFile(output, 'utf8'), /"refused":"board-failed"/);
+    const refusedOutput = await stat(output);
+    clock.advance(leases.forwarder - 1);
+    await assert.rejects(starter.ensure(), toldItsRefusal);
+    assert.equal((await stat(output)).ino, refusedOutput.ino, 'not started again within the lease');
+    clock.advance(1);
+    await assert.rejects(starter.ensure(), toldItsRefusal);
+    assert.notEqual((await stat(output)).ino, refusedOutput.ino, 'started again once the lease has passed');
   } finally {
     await chmod(path.join(root, 'forwarders'), 0o755);
   }
+});
+
+test("a refusal that ends a long output file is read from the file's end, and told, starting none", async () => {
+  const { starter, root, clock } = await starterOn({ clock: steppedClock() });
+  await mkdir(root);
+  const output = path.join(root, FORWARDER_LOG);
+  const earlierRun = `${JSON.stringify({ forwarding: root })}\n`.repeat(4096);
+  await writeFile(output, `${earlierRun}{"refused":"board-failed","why":"at the end of a long output"}\n`);
+  await utimes(output, clock.now() / 1000, clock.now() / 1000);
+  const before = await stat(output);
+  await assert.rejects(starter.ensure(), (error) => error instanceof ForwarderFailed && error.message.includes('the forwarder was refused board-failed: at the end of a long output'));
+  assert.equal((await stat(output)).ino, before.ino, 'none started');
 });
 
 test("a forwarder that loses the lease to another's does not replace the winner's output file, and leaves no file of its own", async ({ signal }) => {
@@ -185,16 +203,11 @@ test('a board folder its owner may not write in has no forwarder: the starter an
   }
 });
 
-test('a failure after the forwarder was started, such as its output file not being kept, is an error the starter gives, not an answer that none could be had', { skip: AS_ROOT }, async () => {
-  const { starter, root } = await starterOn();
+test('a failure after the forwarder was started, such as its output file not being kept, is an error the starter gives, not an answer that none could be had', async () => {
+  const { starter, root } = await starterOn({ env: await withNoForwarder(process.env, await newScratch()) });
   await mkdir(root);
-  await mkdir(path.join(root, 'forwarders'), { mode: 0o555 });
   const inTheWay = path.join(root, FORWARDER_LOG);
   await mkdir(inTheWay, { recursive: true });
   await writeFile(path.join(inTheWay, 'a file'), '');
-  try {
-    await assert.rejects(starter.ensure(), (error) => typeof error.syscall === 'string' && error.syscall === 'rename');
-  } finally {
-    await chmod(path.join(root, 'forwarders'), 0o755);
-  }
+  await assert.rejects(starter.ensure(), (error) => typeof error.syscall === 'string' && error.syscall === 'rename');
 });

@@ -16,6 +16,7 @@ import { allInTurn, runBoard, startWatched, stopAll, valueOf } from '../run-boar
 import { commandPath } from '../commands.mjs';
 import { eventually } from '../../values/watchdog.mjs';
 import { systemTiming } from '../../values/clock.mjs';
+import { envOver } from '../../values/command-env.mjs';
 import { allEnded, boardProcesses, endBoardProcesses, signalAll } from './started-forwarders.mjs';
 
 const { DatabaseSync } = await loadSqlite();
@@ -24,7 +25,27 @@ const { DatabaseSync } = await loadSqlite();
 const ONE_USER = "the local board refuses a member's caller acting as another member, whether posting as it or committing or reading its wake, only where members run as distinct operating-system users, and these cases run as one";
 
 /** Why the cases of the local board do not run as root. */
-const NOT_AS_ROOT = "the local board's cases keep a board's commands from starting forwarders by making its forwarders folder unwritable, and root writes in every folder whatever its mode, so they run as a user other than root";
+const NOT_AS_ROOT = "the local board's cases keep a forwarder started as a case ends from writing in its board by closing the board's folders to writes, and root writes in every folder whatever its mode, so they run as a user other than root";
+
+/** The fixture a case board's commands load, which ends a forwarder started while forwarders may not run. */
+const NO_FORWARDER = new URL('./no-forwarder.mjs', import.meta.url).href;
+
+/** The environment `base` with `no-forwarder.mjs` loaded, so a `board forward` process ends at once while the file `gate` is there. */
+const noForwarderOver = (base, gate) => envOver(base, { BOARD_FORWARDERS_CLOSED: gate, NODE_OPTIONS: `--import=${NO_FORWARDER}` });
+
+/**
+ * The environment `base` for the commands of a board a case makes itself, under which no forwarder
+ * runs: each forwarder a command starts ends at once, before it says anything, as on a case board
+ * (`newLocalBoard`) while forwarders may not run.
+ *
+ * @param {Record<string, string | undefined>} base the commands' environment otherwise
+ * @param {string} scratch a folder of the case's, where the file that keeps forwarders from running is made
+ */
+export async function withNoForwarder(base, scratch) {
+  const gate = path.join(scratch, 'forwarders-closed');
+  await writeFile(gate, '');
+  return noForwarderOver(base, gate);
+}
 
 /**
  * A local board for a case, in a fresh temporary folder made a board as a first command makes it,
@@ -64,15 +85,17 @@ const NOT_AS_ROOT = "the local board's cases keep a board's commands from starti
  *   presence, and a watch on the folder that holds it, on macOS's FSEvents, starts late enough to
  *   miss the write; each ask goes through the port in this process, so it starts no process.
  *
- * A forwarder cannot run on this board, nor can a command start one, except between `start()` and
- * `stop()` or `killForwarders()`: the board's `forwarders` folder is not writable by its user at any
- * other time, so a forwarder is refused the lease and ends, as it does on a board whose folder its
- * user cannot write. A board's commands otherwise start a forwarder of their own, which these
- * cases would not tell from a lapsed one. Root writes in a folder whatever its mode, so the factory
- * refuses to make a board for root.
+ * Forwarders may run on this board only between `allowForwarders()` or `start()` and the next
+ * `stop()` or `killForwarders()`. At any other time a forwarder the board's commands start ends
+ * before it says anything, as the commands load `no-forwarder.mjs`, so the command answers that no
+ * forwarder could be had, as on a board where none can be. A board's commands otherwise start a
+ * forwarder of their own, which these cases would not tell from a lapsed one. A case that loads a
+ * fixture of its own into the board's commands sets it over `envOf()` with `envOver`, which keeps
+ * this one loaded. `allowForwarders()` is for a case that runs `board forward` itself or has a
+ * command start one.
  *
- * `allowForwarders()` lets one run until the next `stop()`, for a case that runs `board forward` itself
- * or has a command start one.
+ * `close()` closes the board's folders to writes, and root writes in a folder whatever its mode, so
+ * the factory refuses to make a board for root.
  *
  * `close()` ends every process that runs in the board folder before it removes the folder, so none
  * is left running and none writes in it as it goes. A command still running then, such as a hook a
@@ -94,7 +117,8 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
   const folder = path.join(home, 'board');
   const config = path.join(home, 'config.json');
   await writeFile(config, JSON.stringify({ adapter: 'local', folder, wakeInterval, leases }));
-  const env = { ...process.env, BOARD_CONFIG: config };
+  const forwardersClosed = path.join(home, 'forwarders-closed');
+  const env = noForwarderOver(envOver(process.env, { BOARD_CONFIG: config }), forwardersClosed);
   let forwarders = [];
   const startedOutput = path.join(folder, FORWARDER_LOG);
   const holders = new Set();
@@ -102,13 +126,16 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
   const run = async (args, input) => valueOf(await runBoard(args, env, input));
   const forwardersFolder = boardFolder(folder).forwarders;
   let presencePort;
+  /** Lets a forwarder start, or has every one started end at once (`no-forwarder.mjs`). */
   const letForwardersRun = async (allowed) => {
-    await mkdir(forwardersFolder, { recursive: true, mode: 0o755 });
-    await chmod(forwardersFolder, allowed ? 0o755 : 0o555);
+    if (allowed) await rm(forwardersClosed, { force: true });
+    else await writeFile(forwardersClosed, '');
   };
   /** Keeps a command from starting a forwarder, which needs a file of its output in the board folder, and one already started from taking the lease. */
   const closeToNewForwarders = async () => {
     await letForwardersRun(false);
+    await mkdir(forwardersFolder, { recursive: true, mode: 0o755 });
+    await chmod(forwardersFolder, 0o555);
     await chmod(folder, 0o555);
   };
   await boardFolderInThisForm(folder, systemTiming.clock.now);
@@ -186,7 +213,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
         () => stopAll(forwarders.splice(0)),
         () => endBoardProcesses(folder),
         () => chmod(folder, 0o755),
-        () => letForwardersRun(true),
+        () => chmod(forwardersFolder, 0o755),
         () => rm(home, { recursive: true, force: true }),
       ]);
     },

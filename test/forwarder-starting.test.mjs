@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { answerAfterStart, failureAsTold, forwarderArgs, LOOK_MS, mayStartOn, nextLook, outcomeOfStart, recentFailure, STARTED_WATCH_MS, whetherToStart } from '../src/local/forwarder-starting.mjs';
+import { answerAfterStart, failureAsTold, forwarderArgs, LOOK_MS, mayStartOn, nextLook, outcomeOfStart, recentFailure, refusalOfStart, STARTED_WATCH_MS, startDecision } from '../src/local/forwarder-starting.mjs';
 import { forwarderRecord, leaseSlice, releasedRecord } from '../src/forwarder/liveness.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -9,6 +9,10 @@ const NOW = msOfTime('2026-12-08T10:00:00.000Z');
 const LEASE = 4000;
 const SLICE = leaseSlice(LEASE);
 const live = (pid) => forwarderRecord(`held-by-${pid}`, NOW, LEASE, pid);
+const REFUSED = 'the forwarder was refused board-failed: EACCES';
+const USER = 501;
+const refusedAt = (at, owner = USER) => ({ text: '{"forwarding":"/b"}\n{"refused":"board-failed","why":"EACCES"}\n', at, owner });
+const decided = ({ lease, output, failedAt }) => startDecision({ lease, output, failedAt, user: USER, now: NOW, length: LEASE });
 
 test("what a failure that ended a forwarder is told as carries no words of the failure's own but SQLite's for its result code", () => {
   const sqliteFailure = Object.assign(new Error('SECRET in the message'), { code: 'ERR_SQLITE_ERROR', errcode: 26, errstr: 'file is not a database' });
@@ -31,15 +35,47 @@ test('a start that gave no forwarder answers the failure the lease records from 
   assert.deepEqual([after(true, live('7')), after(true, failedAt(NOW))], [{ hasForwarder: true }, { hasForwarder: true }]);
 });
 
-test('a live lease answers that the board has a forwarder, and nothing is started, even within the slice after a failed start', () => {
+test("a started forwarder's own refusal, the last line of its output, is told with its code and its reason", () => {
+  const output = '{"forwarding":"/b"}\n{"refused":"board-failed","why":"EACCES: permission denied, open \'/b/forwarders/lease\'"}\n';
+  assert.equal(refusalOfStart(output), "the forwarder was refused board-failed: EACCES: permission denied, open '/b/forwarders/lease'");
+});
+
+test("a started forwarder's output whose last line is no refusal, or a refusal because another forwarder runs, tells no refusal", () => {
+  const outputs = ['', '{"forwarding":"/b"}\n{"stopped":"/b"}\n', '{"refused":"forwarder-running","why":"another forwarder runs"}\n', '{"refused":"board-failed","why":"x"}\nnode:internal/a trace of a crash\n', '{"refused":"board-failed"}\n', '["refused"]\n'];
+  assert.deepEqual(outputs.map(refusalOfStart), outputs.map(() => undefined));
+});
+
+test("the board's output file, where it ends in a refusal and its forwarder ran as the asking user, is told for one forwarder lease from when it was written, after a failure the lease records", () => {
+  const told = (lease, output) => recentFailure({ lease, output, user: USER, now: NOW, length: LEASE });
+  assert.deepEqual([told(undefined, refusedAt(NOW)), told(undefined, refusedAt(NOW - LEASE + 1)), told(undefined, refusedAt(NOW - LEASE)), told(undefined, undefined), told(undefined, { text: '{"stopped":"/b"}\n', at: NOW, owner: USER })],
+    [REFUSED, REFUSED, undefined, undefined, undefined]);
+  assert.equal(told(undefined, refusedAt(NOW, USER + 1)), undefined, "another user's forwarder's words are not told");
+  assert.equal(told(releasedRecord(live('7'), NOW, 'damaged'), refusedAt(NOW)), 'damaged');
+  assert.deepEqual(answerAfterStart({ started: false, lease: undefined, output: refusedAt(NOW), user: USER, now: NOW, length: LEASE }), { failed: REFUSED });
+  assert.deepEqual(answerAfterStart({ started: true, lease: live('7'), output: refusedAt(NOW), user: USER, now: NOW, length: LEASE }), { hasForwarder: true });
+});
+
+test('a live lease answers that the board has a forwarder, and nothing is started or told, whatever failure was seen lately and even within the slice after a failed start', () => {
   for (const failedAt of [undefined, NOW, NOW - SLICE]) {
-    assert.equal(whetherToStart({ live: live('7'), failedAt, now: NOW, lease: LEASE }), 'live', String(failedAt));
+    for (const output of [undefined, refusedAt(NOW)]) {
+      assert.equal(decided({ lease: live('7'), output, failedAt }), 'live', `${failedAt} ${JSON.stringify(output)}`);
+    }
   }
 });
 
-test('with no live lease a forwarder is started, unless a start failed within one slice of the forwarder lease, and once that slice has passed it is started again', () => {
-  const asked = (failedAt) => whetherToStart({ live: undefined, failedAt, now: NOW, lease: LEASE });
-  assert.deepEqual([asked(undefined), asked(NOW), asked(NOW - SLICE + 1), asked(NOW - SLICE), asked(NOW - 10 * SLICE)], ['start', 'waiting', 'waiting', 'start', 'start']);
+test("with no live lease, a failure seen within one forwarder lease is told and nothing is started, whatever the slice: the one the lease records first, then a refusal the board's output file ends in", () => {
+  const ended = releasedRecord(live('7'), NOW, 'damaged');
+  assert.deepEqual([decided({ lease: ended }), decided({ lease: ended, output: refusedAt(NOW) }), decided({ output: refusedAt(NOW), failedAt: NOW - SLICE }), decided({ output: refusedAt(NOW), failedAt: NOW })],
+    [{ failed: 'damaged' }, { failed: 'damaged' }, { failed: REFUSED }, { failed: REFUSED }]);
+});
+
+test('with no live lease and no failure seen within one forwarder lease, a forwarder is started, unless a start failed within one slice of it, and once that slice has passed it is started again', () => {
+  const asked = (failedAt, output) => decided({ failedAt, output });
+  assert.deepEqual([asked(undefined), asked(NOW), asked(NOW - SLICE + 1), asked(NOW - SLICE), asked(NOW - 10 * SLICE), asked(undefined, refusedAt(NOW - LEASE))], ['start', 'waiting', 'waiting', 'start', 'start', 'start']);
+});
+
+test('a lease let go without a failure, or one whose expiry has passed, is no live lease, so a forwarder is started', () => {
+  assert.deepEqual([decided({ lease: releasedRecord(live('7'), NOW) }), decided({ lease: forwarderRecord('held-by-7', NOW - LEASE, LEASE, '7') })], ['start', 'start']);
 });
 
 test('a forwarder may be started on a board folder the running user owns, or one not there yet for it to make, and never on one another user owns', () => {
@@ -72,3 +108,4 @@ test("a started forwarder that lost the lease to another's has its output remove
 test('a start with no live lease after one forwarder lease is answered none, its output kept, to say why or what its forwarder went on to forward', () => {
   assert.deepEqual(outcomeOfStart({ live: undefined, pid: 7 }), { hasForwarder: false, output: 'keep' });
 });
+
