@@ -111,3 +111,10 @@ Incorporated: receiver rule unmatchable (1, plan T4), quoted metacharacters meas
 moved to the task that builds the recipe (3), checks built failing-first in the task that needs them (4), A17/A18
 preserved-behaviour treatment and parent-watch wording (5), `ask` kept as owner-threads' row (6; the checker's
 second-to-land rule already refuses a missing statement). Pattern: a stated approval shape wider than the case measured.
+
+## Review round 5 judged
+Incorporated: A22/A23 assert arming before the first turn end (baseline fails without injection); capability proofs name
+a unit id at their commit, real id added by T9; composer adoption by later doors is a row statement; env and hook
+conversation ids observed equal in the probe log (same value on 48 hook events and the command environment) and kept
+as an A1 assertion; told-record is the existing send-back record; stand-in/integration cases listed; rule escaping
+refuses rather than widens. Fixes add statements; no redesign.
