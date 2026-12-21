@@ -85,3 +85,8 @@ rate for model compliance, send-back fallback (6); capabilities derived from row
 id, directory read in the docs script (7); real case "resume, post, handed once" (8); M5 and M3 reconciled with
 never-silent's measurements (9); capability list derived from the sibling efforts' tables (13). Implementation runs in
 an agy session by the owner's direction.
+
+## Plan rewritten to the measured design
+Plan now has T1 record facts (no measure-first tasks), T2 checker only, T3 composer, T4 reach+brief, T5 agy door, T6 run
+key, T7 permission rules, T8 real agy at N=5 rate 4/5, T9 docs, T10 record. Each task adds its row and document text.
+Implementation runs in an agy session (owner's direction). Next: fresh reviewer round 3 on the committed design and plan.
