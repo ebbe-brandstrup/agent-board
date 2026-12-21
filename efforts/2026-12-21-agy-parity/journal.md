@@ -90,3 +90,11 @@ an agy session by the owner's direction.
 Plan now has T1 record facts (no measure-first tasks), T2 checker only, T3 composer, T4 reach+brief, T5 agy door, T6 run
 key, T7 permission rules, T8 real agy at N=5 rate 4/5, T9 docs, T10 record. Each task adds its row and document text.
 Implementation runs in an agy session (owner's direction). Next: fresh reviewer round 3 on the committed design and plan.
+
+## Review round 3 judged
+Incorporated: approval and start instruction stated as different mechanism kinds in the table (findings 1, 3), receiver
+start in the closed rule list (2), owner-threads rows enforced by the checker whichever lands second (4), capabilities
+grow with tasks so every commit is green, A1 gets its own unit test, T8 baseline against pre-T5 worktree (5), A26/A27
+made checkable (6), fail-open answers moved into the pure answer function, process identity a door read (7, 8),
+stale PreToolUse cases deleted, A25 labelled (integration notes). Pattern: stated parity wider than mechanism; every
+difference is now a visible mechanism kind.
