@@ -12,17 +12,21 @@ const KEY = /^[a-z][a-z0-9-]*$/;
 /** What a post's project and effort are called, which the board stamps from the grants. */
 const STAMPED = ['project', 'effort'];
 const REFUSAL = { code: 'bad-field', what: "a post's fields" };
-const QUESTION = { source: 'line', id: 'line' };
+const REFERENCE = { source: 'line', id: 'line' };
+const REFERENCES = { question: 'object', typed: 'list' };
 
 /**
- * @typedef {Readonly<Record<string, string> & { question?: Readonly<{ source: string, id: string }> }>} PostFields
+ * @typedef {Readonly<{ source: string, id: string }>} Reference where some other system keeps a thing,
+ *   and its id there
+ * @typedef {Readonly<Record<string, string> & { question?: Reference, typed?: readonly Reference[] }>} PostFields
  */
 
 /**
  * The short fields a sender gives a post, which the board carries and never interprets. Each is a
  * key of lower-case letters, digits and "-", beginning with a letter, and a short line
- * (`isShortLine`), but `question`, a reference to a question some other system owns: its source and
- * its id there, each a short line.
+ * (`isShortLine`), but two that hold references, each a source and an id there, both short lines:
+ * `question`, one reference to a question some other system owns, and `typed`, from one to
+ * `MAX_FIELDS` references to texts a program declared it typed into the session.
  *
  * @param {unknown} value
  * @returns {PostFields} a frozen copy, its keys in the order given
@@ -32,9 +36,19 @@ const QUESTION = { source: 'line', id: 'line' };
 export function postFields(value) {
   const keys = value !== null && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : [];
   refuseKeys(keys);
-  const given = shaped(value, Object.fromEntries(keys.map((key) => [key, key === 'question' ? 'object' : 'line'])), REFUSAL);
-  if (given.question !== undefined) given.question = Object.freeze(shaped(given.question, QUESTION, { code: 'bad-field', what: "a post's question" }));
+  const given = shaped(value, Object.fromEntries(keys.map((key) => [key, REFERENCES[key] ?? 'line'])), REFUSAL);
+  if (given.question !== undefined) given.question = reference(given.question, "a post's question");
+  if (given.typed !== undefined) given.typed = typedReferences(given.typed);
   return Object.freeze(given);
+}
+
+function typedReferences(references) {
+  if (references.length === 0 || references.length > MAX_FIELDS) throw new BoardRefusal('bad-field', `a post names from 1 to ${MAX_FIELDS} typed texts, not ${references.length}`);
+  return Object.freeze(references.map((each) => reference(each, "a post's typed text")));
+}
+
+function reference(value, what) {
+  return Object.freeze(shaped(value, REFERENCE, { code: 'bad-field', what }));
 }
 
 function refuseKeys(keys) {

@@ -1,5 +1,8 @@
 import { FILED_BY } from './records.mjs';
 
+/** The marks of replies a door filed for a turn no ask claimed, each naming the kind of a thread of them alone. */
+const UNCLAIMED = ['unfiled', 'aside'];
+
 /**
  * @typedef {import('./ids.mjs').BoardId} BoardId
  * @typedef {import('./member-id.mjs').MemberId} MemberId
@@ -8,11 +11,13 @@ import { FILED_BY } from './records.mjs';
  * @typedef {import('./records.mjs').RecurringFact} RecurringFact
  * @typedef {Readonly<{ id: BoardId, project?: string, effort?: string, first: BoardId, last: BoardId,
  *   lastFrom: MemberId, unread: number, finished: boolean,
- *   filings: { agent: number, default: number, unfiled: number }, unfiled: boolean, participants: MemberId[] }>} Thread
+ *   filings: { agent: number, default: number, unfiled: number, aside: number },
+ *   kind: 'conversation' | 'unfiled' | 'aside', participants: MemberId[] }>} Thread
  *   one thread as one member has it: what it is about; its first post, the one it is named for while
  *   that is in it, and its last, and who wrote the last; how many posts to the member it has not read; whether it is finished for the member; how
- *   many posts stand where each way of filing a turn put them; whether it holds nothing but unfiled
- *   replies, so a reader can keep it apart from the conversations; and the members its posts are from
+ *   many posts stand where each way of filing a turn put them; its kind, `unfiled` or `aside` while it
+ *   holds nothing but replies of that one mark that nobody has moved, and `conversation` otherwise, so a
+ *   reader can keep those apart from the conversations; and the members its posts are from
  *   and to, the member included, in id order
  *
  * Wherever this module takes records it takes them in the order the board recorded them, and that
@@ -55,7 +60,7 @@ export function threadFor(member, { id, records }) {
     unread: unreadBy(member, posts, records),
     finished: isFinishedFor(member, { id, own, records }),
     filings: filingMarks(unmoved),
-    unfiled: unmoved.length === posts.length && posts.every(({ filedBy }) => filedBy === 'unfiled'),
+    kind: kindOf(posts, unmoved),
     participants: participantsOf(posts),
   });
 }
@@ -118,6 +123,12 @@ function cameInto(id, record) {
 /** The id, as text, of the post a post record is, or a filing is about. */
 function subjectPost(record) {
   return (record.kind === 'post' ? record.id : record.about).toString();
+}
+
+function kindOf(posts, unmoved) {
+  const marks = new Set(posts.map(({ filedBy }) => filedBy));
+  const [mark] = marks;
+  return unmoved.length === posts.length && marks.size === 1 && UNCLAIMED.includes(mark) ? mark : 'conversation';
 }
 
 function filingMarks(posts) {

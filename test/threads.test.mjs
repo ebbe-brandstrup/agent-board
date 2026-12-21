@@ -21,7 +21,7 @@ const thread = (which, records, member = owner) => threadFor(member, { id: which
 
 test('a thread is its first and last post, who wrote last, what its member has not read, and what its first post was stamped with', () => {
   assert.deepEqual(thread(A, [asks(A), answers(B, A), read(B), answers(C, A)]), {
-    id: A, project: 'agent-board', effort: 'owner-threads', first: A, last: C, lastFrom: agent, unread: 1, finished: false, filings: { agent: 0, default: 0, unfiled: 0 }, unfiled: false, participants: [owner, agent],
+    id: A, project: 'agent-board', effort: 'owner-threads', first: A, last: C, lastFrom: agent, unread: 1, finished: false, filings: { agent: 0, default: 0, unfiled: 0, aside: 0 }, kind: 'conversation', participants: [owner, agent],
   });
 });
 
@@ -121,9 +121,9 @@ test('a thread whose agent is no longer defined keeps its stamps', () => {
 
 test('a thread counts how its posts were filed, and no longer counts one that has been moved', () => {
   const records = [asks(A, A, { filedBy: 'default' }), answers(B, A, { filedBy: 'default' }), answers(C, A, { filedBy: 'agent' }), answers(D, D, { filedBy: 'unfiled' }), answers(E, A)];
-  assert.deepEqual(thread(A, records).filings, { agent: 1, default: 2, unfiled: 0 });
-  assert.deepEqual(thread(D, records).filings, { agent: 0, default: 0, unfiled: 1 });
-  assert.deepEqual(thread(A, [...records, filed(D, A)]).filings, { agent: 1, default: 2, unfiled: 0 });
+  assert.deepEqual(thread(A, records).filings, { agent: 1, default: 2, unfiled: 0, aside: 0 });
+  assert.deepEqual(thread(D, records).filings, { agent: 0, default: 0, unfiled: 1, aside: 0 });
+  assert.deepEqual(thread(A, [...records, filed(D, A)]).filings, { agent: 1, default: 2, unfiled: 0, aside: 0 });
 });
 
 test('a new record touches the threads it changes: a filing the one left and the one joined, and a delivery none', () => {
@@ -141,9 +141,21 @@ test('a new record touches the threads it changes: a filing the one left and the
 
 test('a thread is unfiled while it holds nothing but replies nobody has placed, and a conversation once the owner writes in it or files a post into it', () => {
   const stray = answers(A, A, { filedBy: 'unfiled' });
-  assert.equal(thread(A, [stray]).unfiled, true);
-  assert.equal(thread(A, [stray, asks(B, A)]).unfiled, false);
-  assert.equal(thread(A, [stray, answers(B, B, { filedBy: 'unfiled' }), filed(B, A)]).unfiled, false);
-  assert.equal(thread(C, [asks(C), stray, filed(A, C)]).unfiled, false);
-  assert.equal(thread(A, [answers(A, A, { filedBy: 'default' })]).unfiled, false);
+  assert.equal(thread(A, [stray]).kind, 'unfiled');
+  assert.equal(thread(A, [stray, asks(B, A)]).kind, 'conversation');
+  assert.equal(thread(A, [stray, answers(B, B, { filedBy: 'unfiled' }), filed(B, A)]).kind, 'conversation');
+  assert.equal(thread(C, [asks(C), stray, filed(A, C)]).kind, 'conversation');
+  assert.equal(thread(A, [answers(A, A, { filedBy: 'default' })]).kind, 'conversation');
+});
+
+test('A43: a thread of asides is an aside until the owner writes in it, a post is filed into it, or the agent posts to him there itself', () => {
+  const aside = answers(A, A, { filedBy: 'aside' });
+  assert.equal(thread(A, [aside]).kind, 'aside');
+  assert.equal(thread(A, [aside, asks(B, A)]).kind, 'conversation');
+  assert.equal(thread(A, [aside, answers(B, B, { filedBy: 'aside' }), filed(B, A)]).kind, 'conversation');
+  assert.equal(thread(A, [aside, answers(B, A)]).kind, 'conversation');
+});
+
+test('a thread holding both unfiled and aside replies is a conversation', () => {
+  assert.equal(thread(A, [answers(A, A, { filedBy: 'aside' }), answers(B, A, { filedBy: 'unfiled' })]).kind, 'conversation');
 });

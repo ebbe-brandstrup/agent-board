@@ -217,6 +217,10 @@ test('a recorded post names its recorder, and no other post does', () => {
   assert.throws(() => postOf({ verifiedBy: 'recorded', recordedBy: 'run/critic' }), refusedAs('bad-member'));
 });
 
+test('a post may be filed as an aside', () => {
+  assert.equal(postOf({ filedBy: 'aside' }).filedBy, 'aside');
+});
+
 test('a post with a filing that is not one, a stamp of two lines, or attachments that are not absolute paths is refused as bad-record', () => {
   for (const broken of [{ filedBy: 'owner' }, { stamp: { project: 'a\nb' } }, { stamp: { effort: '' } }, { attachments: [] }, { attachments: ['plan.md'] }, { attachments: ['/a\nb'] }, { attachments: [7] }]) {
     assert.throws(() => postOf(broken), refusedAs('bad-record'), JSON.stringify(broken));

@@ -20,6 +20,22 @@ test('fields cannot be changed after they are made, the question included, nor t
   assert.throws(() => { fields.question.id = 'x'; }, TypeError);
 });
 
+test('A35: a post names the texts a program declared it typed, by the references the program gave', () => {
+  const typed = [{ source: 'mail', id: 'root-7' }, { source: 'mail', id: 'root-8' }];
+  const fields = postFields({ typed });
+  assert.deepEqual(fields, { typed });
+  typed[0].id = 'x';
+  assert.equal(fields.typed[0].id, 'root-7');
+  assert.throws(() => { fields.typed[0].id = 'x'; }, TypeError);
+  assert.throws(() => { fields.typed.push({ source: 'mail', id: '9' }); }, TypeError);
+});
+
+test('a post names at most MAX_FIELDS typed references and is refused past it', () => {
+  const references = (count) => Array.from({ length: count }, (_, index) => ({ source: 'mail', id: String(index) }));
+  postFields({ typed: references(MAX_FIELDS) });
+  assert.throws(() => postFields({ typed: references(MAX_FIELDS + 1) }), badField);
+});
+
 for (const stamped of ['project', 'effort']) {
   test(`A35: a sender's ${stamped} is refused, with a reason saying the board gives it`, () => {
     assert.throws(() => postFields({ [stamped]: 'x' }), (error) => badField(error) && error.message.includes(stamped) && /the board/.test(error.message));
@@ -43,6 +59,11 @@ const refused = {
   'a question with no id': { question: { source: 'decisions' } },
   'a question with another key': { question: { source: 'decisions', id: '7', answer: 'yes' } },
   'a question whose id is two lines': { question: { source: 'decisions', id: '7\n8' } },
+  'typed references that are text': { typed: 'mail:7' },
+  'typed references that are one reference': { typed: { source: 'mail', id: '7' } },
+  'typed references that are none': { typed: [] },
+  'a typed reference with no id': { typed: [{ source: 'mail' }] },
+  'a typed reference whose id is two lines': { typed: [{ source: 'mail', id: '7\n8' }] },
 };
 
 for (const [name, value] of Object.entries(refused)) {

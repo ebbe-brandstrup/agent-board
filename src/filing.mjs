@@ -1,3 +1,5 @@
+import { MAX_FIELDS } from './post-fields.mjs';
+
 /** What the agent says in place of a thread for an ask that has none yet. */
 export const NEW_ASK = 'new';
 
@@ -5,13 +7,18 @@ export const NEW_ASK = 'new';
 export const NO_ASK = 'none';
 
 /**
+ * @typedef {{ text: string, ref?: Reference }} Declared a text a program said it typed, and where
+ *   the program keeps it
+ * @typedef {import('./post-fields.mjs').Reference} Reference
  * @typedef {{ id: string, text: string }} Prompt what the harness records as typed by a person, with
  *   the id minted for it
  * @typedef {{ id: string, thread: string, answered: boolean }} Handed a message the owner sent from a
  *   reader, handed over in the turn, and whether the board holds an answer to it
  * @typedef {object} Turn one turn of an agent's session, every id in it as text
  * @property {(Prompt | Handed)[]} asked the owner's messages of the turn, oldest first
- * @property {string[]} declared the texts programs said they typed, not yet matched to a prompt
+ * @property {Declared[]} declared the texts programs said they typed, not yet matched to a prompt
+ * @property {boolean} othersHandedOver whether the receiver handed over a message from another member
+ *   than the owner in the turn
  * @property {{ reply?: string[], messages?: Record<string, string> }} said what the agent said: the
  *   asks its reply answers, and the ask each prompt it named belongs to. An ask is a thread on the
  *   board, the id of a prompt of this turn for the ask that prompt is in, or `NEW_ASK`: for a prompt,
@@ -24,7 +31,8 @@ export const NO_ASK = 'none';
  *   enough. Undefined where the turn was interrupted
  * @property {boolean} ownerKnown whether the owner has ever written to the session
  * @typedef {{ id: string, from: 'owner' | 'agent', thread: string, replyTo?: string, text: string,
- *   filedBy: 'agent' | 'default' | 'unfiled' }} Filed one post to make
+ *   filedBy: 'agent' | 'default' | 'unfiled' | 'aside', fields?: { typed: Reference[] } }} Filed one
+ *   post to make
  */
 
 /**
@@ -37,9 +45,10 @@ export const NO_ASK = 'none';
  *   the agent gave it, and the others are one ask: the first the agent named for the reply, else a new one.
  * - The reply goes to each ask the agent named for it, else to each ask with a message of this turn
  *   that the agent has not answered itself, and answers that ask's latest message from the owner.
- * - With no message from the owner and nothing said, the reply heads a thread of its own, unfiled,
- *   whatever began the turn. It is not posted where the agent said it is for no ask, nor in a session
- *   the owner has never written to.
+ * - With no message from the owner and nothing said, the reply heads a thread of its own. It is an
+ *   aside where the turn spent a declaration or held another member's message, naming the references
+ *   of the latest `MAX_FIELDS` declarations it spent, and unfiled otherwise. It is not posted where the agent said it is
+ *   for no ask, nor in a session the owner has never written to.
  *
  * A thread that is not on the board yet is the id of the first post into it, in the order given. A
  * turn filed again gives no id to another post, though some of its posts are on the board by then and
@@ -51,13 +60,13 @@ export const NO_ASK = 'none';
  * @throws {RangeError} for a reply with fewer ids than the asks it may go to
  */
 export function filing(turn) {
-  const { typed, unspent } = typedByTheOwner(turn.asked.filter(isPrompt), turn.declared);
+  const { typed, spent, unspent } = typedByTheOwner(turn.asked.filter(isPrompt), turn.declared);
   const asks = asksAsSaid(turn, typed);
   const filed = new Map(filedPrompts(typed, asks).map((post) => [post.id, post]));
   const messages = turn.asked.flatMap((message) => (isPrompt(message) ? (filed.get(message.id) ?? []) : message));
   const prompts = [...filed.values()];
   return {
-    posts: [...prompts.filter(headsItsThread), ...prompts.filter((post) => !headsItsThread(post)), ...filedReplies(turn, { asks, messages })],
+    posts: [...prompts.filter(headsItsThread), ...prompts.filter((post) => !headsItsThread(post)), ...filedReplies(turn, { asks, messages, spent })],
     declared: unspent,
   };
 }
@@ -68,12 +77,13 @@ function isPrompt(message) {
 
 function typedByTheOwner(prompts, declared) {
   const unspent = [...declared];
+  const spent = [];
   const typed = prompts.filter(({ text }) => {
-    const match = unspent.findIndex((each) => asCompared(each) === asCompared(text));
-    if (match !== -1) unspent.splice(match, 1);
+    const match = unspent.findIndex((each) => asCompared(each.text) === asCompared(text));
+    if (match !== -1) spent.push(...unspent.splice(match, 1));
     return match === -1;
   });
-  return { typed, unspent };
+  return { typed, spent, unspent };
 }
 
 /** A text without what a terminal changes of it on the way: its line ends, and the white space around it. */
@@ -122,19 +132,29 @@ function threadOf(prompt, askOf) {
   return [...askOf.keys()].find((id) => circle.includes(id));
 }
 
-function filedReplies(turn, { asks, messages }) {
+function filedReplies(turn, { asks, messages, spent }) {
   const { reply, latest } = turn;
   if (reply === undefined || reply.text.trim() === '') return [];
-  const post = (index, thread, filedBy) => {
+  const post = (index, thread, filedBy, fields) => {
     const id = replyId(reply, index);
     const replyTo = messages.findLast((message) => message.thread === thread)?.id ?? latest[thread];
-    return { id, from: 'agent', thread: thread ?? id, ...(replyTo === undefined ? {} : { replyTo }), text: reply.text, filedBy };
+    return { id, from: 'agent', thread: thread ?? id, ...(replyTo === undefined ? {} : { replyTo }), text: reply.text, filedBy, ...(fields === undefined ? {} : { fields }) };
   };
   if (asks.reply.length > 0) return threadsNamed(asks.reply, messages).map((thread, index) => post(index, thread, 'agent'));
   if (messages.length > 0) {
     return threadsOf(messages).flatMap((thread, index) => (isAnswered(thread, messages) ? [] : [post(index, thread, 'default')]));
   }
-  return turn.ownerKnown && !asks.forNoAsk ? [post(0, undefined, 'unfiled')] : [];
+  if (!turn.ownerKnown || asks.forNoAsk) return [];
+  return spent.length > 0 || turn.othersHandedOver ? [post(0, undefined, 'aside', typedFields(spent))] : [post(0, undefined, 'unfiled')];
+}
+
+/**
+ * The references of the declarations a turn spent, as a post's `typed` field, where any was given
+ * one: the latest `MAX_FIELDS`, as many as a post holds, so a busy turn still posts its reply.
+ */
+function typedFields(spent) {
+  const typed = spent.flatMap(({ ref }) => (ref === undefined ? [] : [ref])).slice(-MAX_FIELDS);
+  return typed.length > 0 ? { typed } : undefined;
 }
 
 /** The thread of each ask the agent named for its reply, each once; undefined for one the reply itself heads. */

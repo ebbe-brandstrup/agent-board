@@ -34,7 +34,7 @@ export const VERIFIED_BY = Object.freeze(['os-user', 'credential', 'grants-alone
  * How a post made from a session's turn came to be in its thread: the agent named the thread, the
  * rule for a turn it said nothing about chose it, or nothing tied the post to any thread.
  */
-export const FILED_BY = Object.freeze(['agent', 'default', 'unfiled']);
+export const FILED_BY = Object.freeze(['agent', 'default', 'unfiled', 'aside']);
 
 /** The serialised fields of each kind of record, besides `kind`, and besides those a recurring fact adds. */
 const POST = {
@@ -50,7 +50,7 @@ const REFUSAL = { code: 'bad-record', what: 'a record' };
  * @typedef {Readonly<{ kind: 'post', id: BoardId, from: MemberId, to: MemberId, text: string,
  *   verifiedBy: VerifiedBy, thread: BoardId, at: string, replyTo?: BoardId, recordedBy?: MemberId,
  *   project?: string, effort?: string, fields?: import('./post-fields.mjs').PostFields,
- *   attachments?: readonly string[], filedBy?: 'agent' | 'default' | 'unfiled' }>} Post
+ *   attachments?: readonly string[], filedBy?: 'agent' | 'default' | 'unfiled' | 'aside' }>} Post
  * @typedef {Readonly<{ kind: 'fact', id: string, fact: 'delivered' | 'read' | 'answered',
  *   about: BoardId, by: MemberId, at: string }>} Fact a fact's `id` is `about.factId(fact)`
  * @typedef {Readonly<{ kind: 'fact', id: BoardId, fact: 'filed' | 'placed' | 'finished' | 'reopened',
@@ -77,7 +77,7 @@ const REFUSAL = { code: 'bad-record', what: 'a record' };
  *   each a short line (`isShortLine`)
  * @param {string[]} [input.attachments] the absolute path of each file sent with it, as its
  *   recipient sees it, at least one
- * @param {'agent' | 'default' | 'unfiled'} [input.filedBy] how a post made from a turn was filed,
+ * @param {'agent' | 'default' | 'unfiled' | 'aside'} [input.filedBy] how a post made from a turn was filed,
  *   one of `FILED_BY`
  * @param {string} input.at the time, as `Date#toISOString` writes it, with a four-digit year
  * @param {(id: BoardId) => BoardId | undefined} input.threadOf the thread of a known post, or

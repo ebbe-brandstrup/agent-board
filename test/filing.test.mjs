@@ -1,9 +1,11 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { filing } from '../src/filing.mjs';
+import { MAX_FIELDS } from '../src/post-fields.mjs';
 
 /** A turn with nothing in it, in a session the owner has written to, and what a case sets over it. */
-const turn = (given) => ({ asked: [], declared: [], said: {}, latest: {}, reply: { text: 'done', ids: ['r1', 'r2', 'r3', 'r4'] }, ownerKnown: true, ...given });
+const turn = (given) => ({ asked: [], declared: [], said: {}, latest: {}, reply: { text: 'done', ids: ['r1', 'r2', 'r3', 'r4'] }, othersHandedOver: false, ownerKnown: true, ...given });
+const declared = (...texts) => texts.map((text) => ({ text }));
 const typed = (...ids) => ids.map((id) => ({ id, text: `text of ${id}` }));
 const handed = (id, thread, answered = false) => ({ id, thread, answered });
 
@@ -93,6 +95,18 @@ const cases = {
   'A40: the reply of a turn with no message of the owner’s and nothing said heads an unfiled thread': [
     {},
     ['r1 in r1 unfiled']],
+  'A40: the silent reply of a turn that held another member’s message is an aside': [
+    { othersHandedOver: true },
+    ['r1 in r1 aside']],
+  'A40: a turn that held another member’s message and a prompt of the owner’s files his prompt and the reply as usual': [
+    { asked: typed('m1'), othersHandedOver: true },
+    ['m1 in m1 default', 'r1 in m1 to m1 default']],
+  'an aside the agent says is for no ask is not posted': [
+    { othersHandedOver: true, said: { reply: ['none'] } },
+    []],
+  'an aside in a session the owner has never written to is not posted': [
+    { asked: typed('m1'), declared: declared('text of m1'), ownerKnown: false },
+    []],
   'A40: a reply the agent says is for no ask of the owner’s is not posted': [
     { said: { reply: ['none'] } },
     []],
@@ -124,31 +138,52 @@ for (const [title, [given, expected]] of Object.entries(cases)) {
 
 test('a declared text leaves out one prompt and not the next like it', () => {
   const twice = [{ id: 'm1', text: 'go on' }, { id: 'm2', text: 'go on' }];
-  assert.deepEqual(posts({ asked: twice, declared: ['go on'] }), ['m2 in m2 default', 'r1 in m2 to m2 default']);
-  assert.deepEqual(posts({ asked: twice, declared: ['go on', 'go on'] }), ['r1 in r1 unfiled']);
-  assert.deepEqual(posts({ asked: twice, declared: ['go'] }).length, 3);
+  assert.deepEqual(posts({ asked: twice, declared: declared('go on') }), ['m2 in m2 default', 'r1 in m2 to m2 default']);
+  assert.deepEqual(posts({ asked: twice, declared: declared('go on', 'go on') }), ['r1 in r1 aside']);
+  assert.deepEqual(posts({ asked: twice, declared: declared('go') }).length, 3);
 });
 
-test('a turn whose only prompt was declared has no message of the owner’s, so its silent reply is unfiled', () => {
-  assert.deepEqual(posts({ asked: typed('m1'), declared: ['text of m1'] }), ['r1 in r1 unfiled']);
+test('A40: a turn whose only prompt was declared has no message of the owner’s, so its silent reply is an aside', () => {
+  assert.deepEqual(posts({ asked: typed('m1'), declared: declared('text of m1') }), ['r1 in r1 aside']);
+});
+
+test('A40: an aside carries the references of the declarations its turn spent, and no others', () => {
+  const mail = (id) => ({ source: 'mail', id });
+  const given = turn({ asked: typed('m1', 'm2'), declared: [{ text: 'text of m1', ref: mail('7') }, { text: 'text of m2' }, { text: 'unused', ref: mail('9') }] });
+  assert.deepEqual(filing(given).posts, [{ id: 'r1', from: 'agent', thread: 'r1', text: 'done', filedBy: 'aside', fields: { typed: [mail('7')] } }]);
+  assert.deepEqual(filing(turn({ othersHandedOver: true })).posts[0].fields, undefined);
+});
+
+test('A40: a turn with a declared text and a prompt of the owner’s files his prompt and the reply as usual, with no reference', () => {
+  const given = turn({ asked: typed('m1', 'm2'), declared: [{ text: 'text of m1', ref: { source: 'mail', id: '7' } }] });
+  assert.deepEqual(filing(given).posts, [
+    { id: 'm2', from: 'owner', thread: 'm2', text: 'text of m2', filedBy: 'default' },
+    { id: 'r1', from: 'agent', thread: 'm2', replyTo: 'm2', text: 'done', filedBy: 'default' },
+  ]);
+});
+
+test('an aside names the latest MAX_FIELDS references of the declarations its turn spent, as many as a post holds', () => {
+  const ids = Array.from({ length: MAX_FIELDS + 2 }, (_, index) => `m${index}`);
+  const given = turn({ asked: typed(...ids), declared: ids.map((id) => ({ text: `text of ${id}`, ref: { source: 'mail', id } })) });
+  assert.deepEqual(filing(given).posts[0].fields.typed.map(({ id }) => id), ids.slice(2));
 });
 
 test('filing gives back the declarations no prompt spent, for a later turn', () => {
-  assert.deepEqual(filing(turn({ asked: [{ id: 'm1', text: 'go on' }], declared: ['next', 'go on\n', 'go on'] })).declared, ['next', 'go on']);
+  assert.deepEqual(filing(turn({ asked: [{ id: 'm1', text: 'go on' }], declared: declared('next', 'go on\n', 'go on') })).declared, declared('next', 'go on'));
 });
 
 test('a declared text matches its prompt whatever white space the terminal left around it or at its line ends', () => {
-  assert.deepEqual(posts({ asked: [{ id: 'm1', text: 'one\ntwo' }], declared: ['one\r\ntwo\n'] }), ['r1 in r1 unfiled']);
+  assert.deepEqual(posts({ asked: [{ id: 'm1', text: 'one\ntwo' }], declared: declared('one\r\ntwo\n') }), ['r1 in r1 aside']);
 });
 
 test('an ask named by a prompt a program typed is a new one, since no post will head it', () => {
   const prompts = [{ id: 'm1', text: 'brief' }, { id: 'm2', text: 'his' }];
-  assert.deepEqual(posts({ asked: prompts, declared: ['brief'], said: { reply: ['m1'] } }), ['m2 in m2 agent', 'r1 in m2 to m2 agent']);
-  assert.deepEqual(posts({ asked: prompts, declared: ['brief'], said: { messages: { m2: 'm1' } } }), ['m2 in m2 agent', 'r1 in m2 to m2 default']);
+  assert.deepEqual(posts({ asked: prompts, declared: declared('brief'), said: { reply: ['m1'] } }), ['m2 in m2 agent', 'r1 in m2 to m2 agent']);
+  assert.deepEqual(posts({ asked: prompts, declared: declared('brief'), said: { messages: { m2: 'm1' } } }), ['m2 in m2 agent', 'r1 in m2 to m2 default']);
 });
 
 test('filing a turn leaves the turn it was given as it was', () => {
-  const given = turn({ asked: [handed('h1', 'A'), ...typed('m1', 'm2')], said: { messages: { m2: 'new' } }, declared: ['text of m1'] });
+  const given = turn({ asked: [handed('h1', 'A'), ...typed('m1', 'm2')], said: { messages: { m2: 'new' } }, declared: declared('text of m1') });
   const before = structuredClone(given);
   filing(given);
   assert.deepEqual(given, before);
