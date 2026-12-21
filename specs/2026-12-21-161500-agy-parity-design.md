@@ -93,7 +93,7 @@ check named by its criterion id. The contract document is checked against the sa
 **What a new harness costs.** A row with each capability stated, and a door that translates.
 
 **What it makes impossible.** A harness silently lacking a capability. A wake handed to a conversation that is not
-the one running, since a receiver ends once its conversation is superseded. An approval wider than the closed list: a rule names the command, its verb and the member, and agy treats any chain, pipe, redirect, background or newline as outside it. Two doors deciding start-up differently.
+the one running, since a receiver ends once a newer conversation of its process supersedes it. An approval wider than the closed list: a rule names the command, its verb and the member, and agy treats any chain, pipe, redirect, background or newline as outside it. Two doors deciding start-up differently.
 
 ## 5. Where agy stays behind, and why
 
