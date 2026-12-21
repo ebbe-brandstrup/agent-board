@@ -6,8 +6,11 @@
 
 A Claude Code or pi session on the board is reachable from the moment it starts: its harness fires a session-start
 event that arms a receiver, so a message posted to an idle session wakes it. An agy session is reachable only after
-its first turn has ended, because agy offers no equivalent of a receiver-arming start event that survives a resume,
-and the only way a background process reaches an agy agent is a command the agent itself started. Around that gap
+its first turn has ended. Observed: agy's start event fires for a new conversation only, the plugin's turn-end hook
+is what arms the receiver, and the only way a background process reaches an agy agent is a command the agent itself
+started. Assumed until measured: that a step injected at the start, or at the first model call of a run, makes the
+agent start its receiver unprompted, and that a resume fires its model-call hooks before the first typed prompt is
+answered. Around that gap
 sit smaller ones: the agent is never told which member it is or how to call `board`; its replies may stop at a
 permission prompt; a wake a killed receiver had committed is never handed again; and no part of the project states
 what "the same as the others" means, so a gap shows only when someone notices it.
@@ -15,7 +18,9 @@ what "the same as the others" means, so a gap shows only when someone notices it
 The goal is that every capability a Claude Code or pi member has, an agy member has too, or the project says in one
 place that agy does not offer it and why.
 
-**Goals.** An idle agy session, new or resumed, is reachable without anyone typing to it. The agent knows its member
+**Goals.** A new idle agy session is reachable without anyone typing to it. A resumed one is reachable from its first
+model call, and while idle only if agy's own inbox can wake it (§6); otherwise the table says "not offered" for it and
+the README says a resumed session is deaf until typed to. The agent knows its member
 and its command from the start of every run. A reply to a board message needs no approval. A wake is handed once per
 run, including the one a killed receiver had committed. The set of capabilities, and each harness's answer to each,
 is data a test holds complete.
@@ -34,10 +39,12 @@ of owner-threads, are each already planned for every harness, agy included; this
 holds agy to their results. What neither covers is where agy differs in kind:
 
 - **Reach at start.** Claude and pi arm a receiver on their start event. agy's start event fires only for a new
-  conversation, and a resume fires nothing; its only other hooks fire around model calls.
+  conversation, and a resume fires none; its other hooks fire around model calls, tool calls and turn ends, none of
+  which happens in an idle resumed session.
 - **The run boundary.** agy's row has no source for "this run", so a wake committed by a receiver that agy stopped
   on resume is never re-handed.
-- **The end of a session.** agy has no end event; a vanished session is known only from its process.
+- **The end of a session.** agy has no end event; the receiver already ends when its parent process does, which is
+  the row's answer provided the receiver's parent is agy and not a shell (§6).
 - **Permission.** The plugin approves the receiver command and nothing else; the other harnesses' guides allow the
   commands a reply uses.
 - **Identity and instructions.** The plugin's rules file is static, so the agent is not told its member or the exact
@@ -60,8 +67,9 @@ holds agy to their results. What neither covers is where agy differs in kind:
 offers it or that it does not, with the reason. The things are: being woken idle, being woken busy, settling a read,
 being reachable at start, being reachable after a resume, knowing the run, knowing the session ended, being told its
 identity, replying without approval, and each door owner-threads adds. A test over every row fails where a row is
-silent on a capability, and the contract document is checked against the same table, so a harness's gap is a visible
-"not offered" rather than an absence.
+silent on a capability, where "not offered" lacks a reason, and where an offered capability does not name the check
+that proves it, which the test finds by its title; the contract document is checked against the same table. A gap is
+then a visible "not offered" rather than an absence, and a claim cannot stay green without a check behind it.
 
 **Parts.**
 
@@ -70,13 +78,16 @@ silent on a capability, and the contract document is checked against the same ta
   first model call of a run apply the same rule. It refuses to tell an agent whose receiver is already present, so a
   typed turn costs nothing.
 - **The member brief** is one pure generator of the text a harness hands its agent: member id, the exact `board`
-  command, how to reply, and, when needed, the receiver command. Every harness's door delivers it by its own means;
-  none writes its own wording.
-- **The board-command rule** is a pure, strict reading of a command line: it answers whether the line is one board
-  command, run as this member, and nothing else. Whatever it cannot read cleanly is refused, so the approval is an
-  allowlist and not a pattern.
-- **The run** for agy comes from the harness process identity that the member's state record already holds, so a
-  receiver's wake belongs to the run of the process it was started under.
+  command, how frames read and how to reply. It owns the frame wording for every harness: the recipes the README
+  gives for Claude Code and pi quote it, and agy's rules file is generated from it at build, so the wording exists
+  once. It is delivered once per run, and apart from the receiver instruction, which the reach decision alone gates.
+- **The board-command rule** is a pure, strict reading of a command line: it answers whether the line is one
+  invocation of the board program the plugin ships (by its own path, never a name looked up on a search path), of one
+  of the commands a reply needs, with this member given the way that command takes it. The commands are a closed
+  list in the rule. Whatever it cannot read cleanly is refused, so the approval is an allowlist and not a pattern.
+- **The run** for agy comes from the harness process identity the member's state record holds, taken as the
+  process's id together with its start time so a reused id is a different run. It is a new kind of run source beside
+  the existing ones; a wake belongs to the run of the process its receiver was started under.
 - **agy's door** translates its events into these rules' inputs and their answers into agy's result shapes. It holds
   no rule of its own and fails open when the board is unreachable.
 
@@ -91,10 +102,16 @@ The cores are tested exhaustively and quickly in process. The agy door has one t
 event it handles. A small number of runs in a real agy, started idle, resumed, and asked to reply in review mode,
 prove that the harness behaves the way the door assumes; they sit in the real-harness suite and carry no rule.
 
-## 6. Open measurements
+## 6. Open measurements, and what each outcome changes
 
-The design rests on four facts about agy that the plan measures before building on them: that a step injected at
-session start or at a run's first model call makes the agent run its start command without being typed to; what a
-run's first model call reports on a resume; that the receiver's parent process is agy and not a shell; and that the
-agent's reply commands are not stopped by approval once the door allows them. A fifth, whether agy's own inbox wakes
-an idle session without a keystroke, decides whether it is ever a path; it is not one until it does.
+The plan measures these before building on them.
+
+- **An injected step at session start, or at a run's first model call, makes the agent start its receiver unprompted.**
+  If it does not at start, a new session is reachable only after its first turn, as today, and the row says so.
+- **What a run's first model call reports on a resume.** A resume with nothing typed makes no model call, so a resumed
+  idle session can be reached only by agy's own inbox; if that does not wake it, the row says "not offered".
+- **The receiver's parent process is agy and not a shell**, with the member and keeper environment reaching the
+  commands the agent runs, and the receiver ending when agy is killed. If the parent is a shell, the run source and the
+  session-end answer both fall back to what the row has today, and the owner decides whether a launcher is worth it.
+- **The reply commands are not stopped by approval once the door allows them.**
+- **agy's own inbox wakes an idle session without a keystroke.** It is not a path until it does.

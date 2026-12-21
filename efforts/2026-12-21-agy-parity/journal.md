@@ -35,3 +35,13 @@ never-silent.
 - D7. Measurements are plan tasks with named instruments (real agy in review mode), not run now: they need an
   interactive pane and tool approvals, and an approvals-skipping mode is not mine to use without leave.
 - D8. Owner-threads' agy doors are a prerequisite for the owner-thread rows of the matrix, not work of this effort.
+
+## Review round 1 (fresh reviewer, design and plan only)
+
+Judged meaningful and incorporated: resumed-idle reach contradicted its mechanism (goal narrowed, outcome per
+measurement named); observed and assumed agy facts separated; run source is a new kind, pid plus start time; session
+end answered by the parent watch, proved in M3 and T7; approval rule pinned to the plugin's own path and a closed
+command list; one owner for the frame wording; table rows name the check that proves them; file names reconciled;
+send-back record, break passes and door test placement added; env propagation added to M3.
+Pattern across findings: promises stated wider than the mechanism measured. Response: every measured-dependent claim
+now states its fallback.
