@@ -139,3 +139,7 @@ told-record is keyed by run key so a resumed conversation under a new process is
 ## Review round 9 judged
 Incorporated: the run key task now precedes the door task (T6 run, T7 door) so the told-record has its key; T7 extends
 never-silent's existing PreInvocation door through the composer instead of adding a second entry.
+
+## Review round 10
+A fresh reviewer returned "nothing meaningful remains" on the committed design and plan (ordering, references, baselines
+checked). Phase exit met after the full gate.
