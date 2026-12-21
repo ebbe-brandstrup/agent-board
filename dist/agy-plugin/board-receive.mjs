@@ -3145,13 +3145,22 @@ var MAX_FIELD_KEY_LENGTH = 64;
 var KEY = /^[a-z][a-z0-9-]*$/;
 var STAMPED = ["project", "effort"];
 var REFUSAL3 = { code: "bad-field", what: "a post's fields" };
-var QUESTION = { source: "line", id: "line" };
+var REFERENCE = { source: "line", id: "line" };
+var REFERENCES = { question: "object", typed: "list" };
 function postFields(value) {
   const keys = value !== null && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
   refuseKeys(keys);
-  const given2 = shaped(value, Object.fromEntries(keys.map((key) => [key, key === "question" ? "object" : "line"])), REFUSAL3);
-  if (given2.question !== void 0) given2.question = Object.freeze(shaped(given2.question, QUESTION, { code: "bad-field", what: "a post's question" }));
+  const given2 = shaped(value, Object.fromEntries(keys.map((key) => [key, REFERENCES[key] ?? "line"])), REFUSAL3);
+  if (given2.question !== void 0) given2.question = reference(given2.question, "a post's question");
+  if (given2.typed !== void 0) given2.typed = typedReferences(given2.typed);
   return Object.freeze(given2);
+}
+function typedReferences(references) {
+  if (references.length === 0 || references.length > MAX_FIELDS) throw new BoardRefusal("bad-field", `a post names from 1 to ${MAX_FIELDS} typed texts, not ${references.length}`);
+  return Object.freeze(references.map((each) => reference(each, "a post's typed text")));
+}
+function reference(value, what) {
+  return Object.freeze(shaped(value, REFERENCE, { code: "bad-field", what }));
 }
 function refuseKeys(keys) {
   const stamped = keys.find((key) => STAMPED.includes(key));
@@ -3170,7 +3179,7 @@ var RECURRING_FACTS = Object.freeze({
   reopened: Object.freeze({})
 });
 var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone", "recorded"]);
-var FILED_BY = Object.freeze(["agent", "default", "unfiled"]);
+var FILED_BY = Object.freeze(["agent", "default", "unfiled", "aside"]);
 var POST = {
   id: "text",
   from: "text",

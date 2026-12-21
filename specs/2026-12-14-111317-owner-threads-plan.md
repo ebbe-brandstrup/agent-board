@@ -169,11 +169,14 @@ silent reply with no message of the owner's is `aside` where a declaration was s
 `fields.typed` the spent declarations' references, and `unfiled` otherwise. `threadFor` gives `kind`: `'conversation'
 | 'unfiled' | 'aside'`, in place of `unfiled`.
 
-- [ ] **Failing cases:** each new row of the design's "Worked examples" and each new turn A40 lists; `a thread of asides
+- [x] **Failing cases:** each new row of the design's "Worked examples" and each new turn A40 lists; `a thread of asides
   becomes a conversation when the owner writes in it`, `when a post is filed into it` and `when the agent posts to the
   owner in it itself`; `a thread mixing unfiled and aside replies is a conversation`; `a typed reference is refused as a
   bad question reference is`.
-- [ ] **Run** the four test files, see them fail, implement, run green; one break pass by hand. **Commit.**
+- [x] **Run** the four test files, see them fail, implement, run green; one break pass by hand. **Commit.**
+
+**Built:** as above, and an aside names the latest `MAX_FIELDS` references its turn spent, as many as a post holds, so
+a busy turn still posts its reply.
 
 ## Phase two: the board
 
