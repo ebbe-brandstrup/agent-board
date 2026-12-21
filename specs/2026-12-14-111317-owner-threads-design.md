@@ -78,7 +78,7 @@ session. One thread per ask was chosen, and with it the problem of tying replies
 1. **Chosen: the agent may say, and a structural default holds where it does not.** During a turn the agent may name
    the ask its reply answers, or that a message of the owner's continues an earlier ask or starts a new one. Where it
    says nothing, the turn's messages from the owner and its reply are one ask, and a reply from a turn the owner did
-   not start is posted unfiled. Only the agent knows which ask an answer arriving after background work belongs to.
+   not start is posted unfiled, or as an aside. Only the agent knows which ask an answer arriving after background work belongs to.
 2. **Turn structure alone.** Fully mechanical, but an answer that arrives in a turn finished background work started
    belongs to no thread, which is the problem the effort exists for.
 3. **The agent posts each answer itself, with no turn-end copy.** Explicit, but rests wholly on the agent remembering,
@@ -93,12 +93,20 @@ turn is one exchange, and quick messages that land in one turn need nothing. Rej
 makes three threads of one ask and strands or copies the single reply.
 
 **An unattributed reply from a turn the owner did not start** (the owner's ruling). A thread of its own, one post,
-marked unfiled, which he files into an ask or dismisses, whatever started the turn: background work, a board wake or a
-text a program typed. The agent says `board ask none` of a reply that is not for him. His condition is that a reader
-shows his conversations without these, and these on demand, so the board tells the two apart and limits a listing to
-either. Rejected: posting nothing, after every such turn or after a board wake alone, which leaves an answer the agent
-forgot to attribute in the terminal; one unfiled thread per session, whose posts would share one read and finished
-state.
+whose mark says whose the turn was. It is an **aside** where the turn held a text a program declared or another
+member's message, since the agent was then answering someone other than him. It is **unfiled** otherwise, as when
+background work finishes, since that is most often an answer to one of his asks that the agent did not attribute. His
+default view, its counts and its unread show his conversations and unfiled threads, so it holds only what is his or may
+need his decision; asides are kept and listed when he asks for them. An act in such a thread makes it a conversation: a
+message of his, a filing into it, or a post the agent makes to him there itself. The agent says `board ask none` of a
+reply that is for no ask of his, and nothing is posted.
+
+Rejected: posting nothing after every such turn, which leaves an answer the agent forgot to attribute in the terminal;
+one unfiled thread per session, whose posts would share one read and finished state; an aside headed by the program's
+text, which would put on the board a text no member wrote under some member's name, so the declaration carries an
+opaque reference to where the text is kept instead, and the aside shows it; a thread's origin kept as a value of its
+own, which every message and move would have to update, where the marks of its posts already say it. Its cost: an
+aside that matters to him stays out of his default view until he or the agent acts in it.
 
 **Moves** (the owner's ruling). By the owner in a reader and by the agent on his word, both writing the same fact.
 
@@ -186,7 +194,8 @@ credential of his own, a post from him is his alone. This effort changes neither
 A post's thread is where it was posted. A **`filed`** fact moves it: post, thread, by whom, when. A post's current
 thread is its latest `filed` fact, else its own thread. A move into a new ask files the post into a thread whose id is
 the post's own id, so the moved post heads it. Each post the doors make also carries how it was filed, as a field:
-`agent` (the agent said), `default` (the structural default) or `unfiled`, so a reader shows which filings to check.
+`agent` (the agent said), `default` (the structural default), `unfiled` or `aside` (§3), so a reader shows which
+filings to check.
 
 Who may move a post: the owner, any post in a thread he is in; an agent's member, a post it posted or recorded. Moves
 keep every other fact: read, answered and could-not-deliver are about the post, wherever it is filed.
@@ -211,8 +220,8 @@ never-silent's `undeliverable` fact on his message to a session (§5).
 ### P-TURN: one record of the turn, kept by the doors
 
 Each member's session keeps one current **turn record**, beside never-silent's member record and written only by
-processes acting as the member: the owner's messages seen this turn, each with the id minted for it, and what the
-agent has said about filing. The prompt door adds to it, `board ask` adds to it, and the turn-end door consumes it.
+processes acting as the member: the owner's messages seen this turn, each with the id minted for it, whether the
+receiver handed over another member's message, and what the agent has said about filing. The prompt door adds to it, `board ask` adds to it, and the turn-end door consumes it.
 
 Those processes are its doors, its agent, and a program that declares what it types, which runs `board typed` as the
 member's operating-system user and, on NATS, with the member's credential. A program that cannot act as the member is
@@ -255,7 +264,8 @@ reply (F4). This is a pure rule over those values, `filing(turn)`:
    from the owner, which writes that message's `answered` fact. So two asks handed over in one wake are never joined,
    and an agent that answers each with `board post --reply-to` gives each its own answer and nothing is copied.
 4. A turn with no message from the owner and nothing said, in a session the owner has written to, posts its reply to a
-   new thread of its own, marked `unfiled`, whatever started the turn.
+   new thread of its own. It is marked `aside` where the turn spent a declared text or held another member's message,
+   carrying the references of the declarations it spent, and `unfiled` otherwise.
 5. Otherwise no reply is posted: the agent said it is for no ask, or the owner has never written to the session. `none`
    never withholds a reply to a message of his. An interrupted turn posts the owner's typed messages with no reply. A
    wake that only renews the board's receiver carries nothing to reply to, and its turn is not filed.
@@ -272,8 +282,9 @@ Codex and agy record is measured before their doors are built. Rejected: an inte
 of its own, which leaves every other hook that refuses an end; and posting each end, which shows the owner drafts.
 
 **Text a program types is declared (the owner's ruling; F6).** A program that types into a terminal pane types as
-the owner to every harness. Before typing, such a program runs `board typed --as <member> <text>` (or the text on
-standard input), which adds the text to the member's turn record as not the owner's. Rule 1 of `filing` leaves out a
+the owner to every harness. Before typing, such a program runs `board typed --as <member> [--ref <source>:<id>]
+<text>` (or the text on standard input), which adds the text to the member's turn record as not the owner's. The
+reference is opaque, as a question's is: where the program keeps the text, such as a relayed mail's id. Rule 1 of `filing` leaves out a
 prompt that matches a declared text, and the declaration is consumed by that match. What the owner types into the same
 pane is still his. Rejected: recording all typed text as his and documenting it, which files every brief and relayed
 mail among his threads; and leaving the doors off in sessions a program starts, which loses what he types there.
@@ -294,8 +305,10 @@ A, B and C are thread ids; *by agent* and *by default* are the filing marks a re
 | **One typed ask, then at once a different one,** in one turn. The agent runs `board ask new --message m2`, then `board ask A` and `board ask B`. | A: m1, reply. B: m2, reply. | Two threads, *by agent*. |
 | The same, and the agent says nothing. | A: m1, m2, reply. | One thread, *by default*. He moves m2 to a new ask, which m2 then heads. |
 | Background work for B finishes and starts a turn. The agent runs `board ask B`. | The answer is in B. | B has its answer. |
-| The same, and the agent forgets. | The answer heads C, marked `unfiled`. | C in the list, *unfiled*. He files it into B, and C leaves the list. |
-| Another member's message wakes the agent, and the agent says nothing. | Its reply heads C, marked `unfiled`. | Nothing new among his conversations; C under *unfiled*, when he looks there. |
+| The same, and the agent forgets. | The answer heads C, marked `unfiled`. | C in his list, *unfiled*. He files it into B, and C leaves the list. |
+| Another member's message wakes the agent, and the agent says nothing. | Its reply heads C, marked `aside`. | Nothing in his list; C among asides, when he asks for them. |
+| A program declares a relayed mail with its id and types it, and the agent says nothing. | Its reply heads C, marked `aside`, naming the mail. | Nothing in his list; C among asides, linking to the mail. |
+| The same, and the agent posts to him in C itself, or he writes in C. | C holds a post that is not an aside. | C in his list, a conversation. |
 | The same, and the agent runs `board ask none`. | Nothing. | Nothing. |
 | Background work for B finishes, and the agent names A. | The answer is in A. | A has a stray reply and B waits. He moves it to B, or tells the agent to; B shows it unread if he has not read it. |
 
@@ -304,23 +317,24 @@ A, B and C are thread ids; *by agent* and *by default* are the filing marks a re
 - **`board members --as <member>`**: whom the member may address, with fields and state (P-MEMBER).
 - **`board threads --as <member>`**: each thread the member is in, with its project and effort, its first and last
   post, who wrote last, the member's unread count, whether it is finished for the member, how its posts were filed, and
-  the fields and state of each other participant. It can be limited to threads not finished; to conversations or to
-  unfiled threads, those holding nothing but unfiled replies, where one the owner writes in or files into is a
-  conversation; to a project; and to an effort. Limits combine, a thread matching all of them, and project and effort
-  are the thread's present ones. The board applies them before it pages. Limited to threads not finished, the first
-  page also says how many threads match and how many of those hold a post the member has not read, so a reader can
-  label a list it has not opened. Over finished threads no count is given, since they only grow.
+  the fields and state of each other participant, and its kind. A thread holding nothing but replies marked `unfiled`,
+  none moved, is **unfiled**; one holding nothing but replies marked `aside`, none moved, is an **aside**; every other
+  is a **conversation**. It can be limited to threads not finished; to kinds; to a project; and to an effort. Without a
+  limit by kind it lists conversations and unfiled threads, and asides only when asked for. Limits combine, a thread
+  matching all of them, and project and effort are the thread's present ones. The board applies them before it pages.
+  Limited to threads not finished, the first page also says how many threads match and how many of those hold a post
+  the member has not read, so a reader can label a list it has not opened and tell of new posts without counting
+  asides. Over finished threads no count is given, since they only grow.
 - **`board thread <id> --as <member>`**: its posts in order, each with its own fields, its attachments, its facts and
   how it was filed.
 - **`board file <post> <thread|new>`**, **`board place <thread> [--project <id>] [--effort <id>]`**, **`board finish
   <thread>`** and **`board reopen <thread>`**, each with `--as <member>`, write the facts above; `board read` writes
-  read, as today. Dismissing an unfiled thread is `board finish` on it: it leaves the listing of threads not finished,
-  and can be reopened.
+  read, as today. Dismissing an unfiled thread or an aside is `board finish` on it: it leaves the listing of threads not
+  finished, and can be reopened.
 
 What `threads` gives for one thread and one member is derived from that thread's posts and facts alone. The forwarder
 publishes it whenever one of them changes, so a listing reads one entry per thread and never the board's history. In
-the same publication it keeps each member's counts of threads not finished, by project, effort and whether they are
-unfiled. They are derived from those entries and can be made again from them. So a count costs the same however many
+the same publication it keeps each member's counts of threads not finished, by project, effort and kind. They are derived from those entries and can be made again from them. So a count costs the same however many
 threads match, which matters where unfiled threads are left to gather. Rejected: counting as the read answers, which
 reads every match to label a list nobody opened.
 
@@ -369,10 +383,10 @@ Ids continue never-silent's. Each is a case in the package's suites; A44 is the 
 | A37 | A recorded post says what the board knows. | A member granted `record` for the owner posts from the owner to itself, `verifiedBy: recorded` naming it; recording for another member, or to another recipient, is refused `not-granted`. |
 | A38 | Where a post is filed is its latest `filed` fact. | A move changes the post's thread and keeps its read and answered facts; a move to `new` makes the post head a thread with its id; an agent moving a post it neither posted nor recorded is refused. |
 | A39 | Finished is derived from facts and reopened by any later post or filing. | Finished, then a post: open; finished, then a move in: open; finished, then a move out: finished; a thread emptied by moves is not listed. |
-| A40 | `filing(turn)` files each turn as ruled. | Hand-written turns: one prompt; three prompts in one turn; the agent naming an ask, two asks, and `new` for one message; a reader's message in the turn; messages from a reader on two threads in one turn, answered by the agent's own posts and not; a turn with no message of the owner's silent (unfiled), and said to be for no ask (nothing); an interrupted turn; a retried turn posting the same ids. |
+| A40 | `filing(turn)` files each turn as ruled. | Hand-written turns: one prompt; three prompts in one turn; the agent naming an ask, two asks, and `new` for one message; a reader's message in the turn; messages from a reader on two threads in one turn, answered by the agent's own posts and not; a turn with no message of the owner's silent (unfiled), and said to be for no ask (nothing); the same turn spending a declared text, or holding another member's message (an aside, carrying the declarations' references), and with both a declared text and a typed prompt of his (his prompt and the reply filed as usual); an interrupted turn; a retried turn posting the same ids. |
 | A41 | Each harness's turn-end door reads the turn as its row says. | Each door fed the recorded events and transcripts of every case the probes measured (typed, typed while busy, wake, background completion, slash command, an end another hook refused) files the owner's messages and the reply as `filing` decides. |
 | A42 | The prompt door tells the agent its ids, and posts nothing. | For each harness's recorded prompt events, the door's answer carries the minted id and the open asks in that harness's context shape, and no post is made; the Claude Code `Stop` door prints nothing. |
-| A43 | One read gives a reader every thread the owner is in, across efforts. | Threads with agents of several efforts under the owner's member alone, no other grant: `threads` lists each with fields, last writer, unread, finished and each agent's state; limited to his conversations it lists no thread of unfiled replies alone, and limited to those it lists nothing else, page by page. Limited to one effort's unfinished conversations, it lists those alone, and its first page counts them and those with an unread post; a finish, a read and a placing each change the count. |
+| A43 | One read gives a reader every thread the owner is in, across efforts. | Threads with agents of several efforts under the owner's member alone, no other grant: `threads` lists each with fields, last writer, unread, finished and each agent's state; limited by kind it lists that kind alone, page by page, and with no such limit it lists conversations and unfiled threads and no aside; an aside he writes in, files into, or the agent posts to him in, is then listed. Limited to one effort's unfinished conversations, it lists those alone, and its first page counts them and those with an unread post; a finish, a read and a placing each change the count. |
 | A44 | Each harness posts the owner's ask and the agent's reply into one thread, against a real session, at every ship. | One case per harness in the real-harness suite: a typed prompt and its reply land in one new thread with the member's project and effort; a second prompt the agent files into the first ask with `board ask` joins it. |
 | A45 | A member's entry says who it is, and every post is stamped from it. | `members` lists only whom the member may address, with fields and state, on both boards; a post by `board post` and one from the owner both carry the agent's project and effort; changing the entry changes no earlier post; two tables giving a member different fields are a fault; a member and a thread with no fields are listed. |
 | A46 | What a thread is about is its latest `placed` fact. | A thread with no effort, placed in one, is listed under it; placed again, under the other; its posts keep their stamps; a member with no post in it is refused. |

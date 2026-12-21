@@ -159,6 +159,22 @@ interrupted turn from the transcript and files it as a turn of its own, with no 
 Sessions run on a private terminal server, in scratch folders, on each harness's cheapest model. End them by the pid or
 server recorded when they were started, never by a name pattern.
 
+### T5a: Asides (P-FILED, P-DOORS, P-READ, A40, A43)
+
+**Files:** modify `src/records.mjs`, `src/post-fields.mjs`, `src/filing.mjs`, `src/threads.mjs`; tests beside them.
+
+**Produces:** `FILED_BY` gains `aside`. A post field `typed` holds the references of declarations, each `{ source, id
+}`, checked as `question` is. `filing`'s turn takes `declared: [{ text, ref? }]` and `othersHandedOver: boolean`; a
+silent reply with no message of the owner's is `aside` where a declaration was spent or `othersHandedOver`, with
+`fields.typed` the spent declarations' references, and `unfiled` otherwise. `threadFor` gives `kind`: `'conversation'
+| 'unfiled' | 'aside'`, in place of `unfiled`.
+
+- [ ] **Failing cases:** each new row of the design's "Worked examples" and each new turn A40 lists; `a thread of asides
+  becomes a conversation when the owner writes in it`, `when a post is filed into it` and `when the agent posts to the
+  owner in it itself`; `a thread mixing unfiled and aside replies is a conversation`; `a typed reference is refused as a
+  bad question reference is`.
+- [ ] **Run** the four test files, see them fail, implement, run green; one break pass by hand. **Commit.**
+
 ## Phase two: the board
 
 ### T6: The forwarder decides and both boards keep it (P-THREAD, P-RECORDED, P-FILED, P-FINISHED)
@@ -208,16 +224,17 @@ covers nobody yet counts as one that may post.
 `src/subcommands.mjs`, `src/local/publication.mjs`, `src/nats/forwarding.mjs`; tests the units beside them, the port
 suite.
 
-**Produces:** port `threads(reader, { open?, unfiled?, project?, effort?, after?, limit? })` gives `{ threads, next?,
-total? }`, the latest activity first. Every limit given applies, before paging; `unfiled` true or false limits it to
-unfiled threads or to conversations. `total` is `{ threads, unread }`, on the first page of a listing limited to `open`:
+**Produces:** port `threads(reader, { open?, kinds?, project?, effort?, after?, limit? })` gives `{ threads, next?,
+total? }`, the latest activity first. Every limit given applies, before paging; `kinds` is a set of `threadFor`'s
+kinds, `conversation` and `unfiled` where it is not given. `total` is `{ threads, unread }`, on the first page of a listing limited to `open`:
 how many threads match, and how many of them hold a post unread by the reader. `thread(reader, id)` gives its posts.
 
 The forwarder rewrites `threadFor` of each thread `threadsTouched` names, for each participant, in the publication that
-records the change, and with it the reader's counts of open threads by project, effort and `unfiled`, from the entry it
+records the change, and with it the reader's counts of open threads by project, effort and kind, from the entry it
 replaces and the one it writes. Member state is added as the read answers, never stored.
 
-- [ ] **Failing cases:** A43 with agents of two efforts and no read grant; `limits combine`; `a listing limited to open
+- [ ] **Failing cases:** A43 with agents of two efforts and no read grant; `limits combine`; `a listing with no kind
+  given lists no aside, and its total counts none`; `a listing limited to open
   threads reads no finished one, and its total is one read however many match`, counting reads in a unit case; `counts
   made again from the entries are those kept`, after a finish, a read, a placing, a move and a thread emptied; `a
   listing reads one entry a thread however many posts it holds`, counting reads in a unit case; `a page goes on from the last and repeats none when nothing has
@@ -247,8 +264,9 @@ left it.
 
 **Produces:** pure `withPrompt`, `withSaid`, `withDeclared`, `withReplyIds` and `consumed`, each `(record, ...)`
 giving a new record, kept by compare-and-set as never-silent keeps a member's record. Prompts a turn did not use stay
-for the next; asks kept are bounded. `board ask <thread|new|none> [--message <id>]` and `board typed`, each `--as
-<member>`. The ids of a turn's posts are in the record before the first is posted, and leave it once the last is.
+for the next; asks kept are bounded. `board ask <thread|new|none> [--message <id>]` and `board typed [--ref <source>:<id>]`, each `--as
+<member>`; the record keeps each declaration's reference, and whether the receiver handed over another member's
+message in the turn. The ids of a turn's posts are in the record before the first is posted, and leave it once the last is.
 `board ask` records what it was given, a prompt's id and `new` included, since `filing` resolves both once it is known
 who typed what. A declaration may be made before the session it is for has started. Everything `filing` is given stays
 as it was for a second run of the same turn's end but `answered`: `latest` is kept in the record with the ids.
