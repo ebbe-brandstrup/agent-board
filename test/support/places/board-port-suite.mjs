@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { GRANTS, MEMBERS } from '../values/members.mjs';
 import { afterAWholePass } from './pass-marker.mjs';
 import { BoardId } from '../../../src/ids.mjs';
+import { meaningOfUndeliverable, newFact } from '../../../src/records.mjs';
 import { MemberId } from '../../../src/member-id.mjs';
 import { BoardRefusal, isOfOneMessage } from '../../../src/refusal.mjs';
 import { SessionId } from '../../../src/session-id.mjs';
@@ -45,6 +46,8 @@ const asId = (text) => BoardId.parse(text);
  *   and resolves to a function that lets them go on; `grant(table, name?)`
  *   writes a grants table; `start()` starts a forwarder and `stop()` stops every one; `fillOutbox(member)`
  *   places as many requests for the member as the board holds waiting, while no forwarder runs;
+ *   `recordAsDecided(records, { from, to })` records facts about a message between `from` and `to` as
+ *   one decision of the board's forwarder, as its own rules record one no member asks for;
  *   `close()` closes the ports and the board
  * @param {{ capabilities: { refusesImpersonation: true | string }, verifiesSenders: { withoutUser: string } }} traits
  *   the board factory's own: whether one member's caller is refused acting as another, or the reason it
@@ -235,6 +238,23 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.deepEqual([shown.id, shown.from, shown.to, shown.thread, shown.text].map(String), [asked.id, builder, critic, asked.id, 'ready for review'].map(String));
       assert.deepEqual(Object.keys(await portAs(builder).facts(builder, asId(asked.id))).sort(), ['answered', 'delivered']);
       assert.deepEqual((await portAs(critic).posts(critic, builder)).map(({ id, text }) => [id.toString(), text]), [[asked.id, 'ready for review'], [later.id, 'another']]);
+    });
+
+    const undeliverableOf = (id) => newFact({ fact: 'undeliverable', about: asId(id), by: critic, at: '2026-12-01T10:05:00.000Z', state: 'deaf', since: '2026-12-01T10:00:00.000Z' });
+
+    test('an undeliverable fact round-trips with its state and since, and its message\'s facts give it beside the others, with what it means', async () => {
+      const { id } = await post('not handed to any session');
+      await board.recordAsDecided([undeliverableOf(id)], { from: builder, to: critic });
+      const facts = await portAs(critic).facts(critic, asId(id));
+      assert.deepEqual([Object.keys(facts).sort(), facts.undeliverable], [['delivered', 'undeliverable'], { at: '2026-12-01T10:05:00.000Z', state: 'deaf', since: '2026-12-01T10:00:00.000Z', means: meaningOfUndeliverable('deaf') }]);
+    });
+
+    test('a read recorded after an undeliverable fact is recorded as any read is, and the message\'s facts give both', async () => {
+      const { id } = await post('read after all');
+      await board.recordAsDecided([undeliverableOf(id)], { from: builder, to: critic });
+      await read(id);
+      const facts = await portAs(critic).facts(critic, asId(id));
+      assert.deepEqual([Object.keys(facts).sort(), facts.undeliverable.state, typeof facts.read], [['delivered', 'read', 'undeliverable'], 'deaf', 'string']);
     });
 
     test('a member the grants let address someone may post, and one they let address no one may not', async () => {

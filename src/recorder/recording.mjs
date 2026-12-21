@@ -9,7 +9,7 @@ import { openView } from './view.mjs';
  * trace receiver: a member that reads every record the board gives it, from the board's start, into
  * its view, and posts nothing. A pass reads the board through the port from where the view got to
  * until the board gives nothing more, applies the rows the records make, and, where there is a trace
- * receiver, sends the spans of the messages new to the view.
+ * receiver, sends the spans of the messages and facts new to the view.
  *
  * Without `watch` it makes one pass; with it, a pass every `watch` milliseconds until `signal`
  * aborts, saying each pass that recorded or sent something, and saying a pass the board could not

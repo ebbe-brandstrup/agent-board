@@ -2635,7 +2635,7 @@ var SUBCOMMANDS = Object.freeze({
   ),
   facts: subcommand(
     "<msg> --as <id>",
-    "Prints when the message <msg> was delivered, read and answered, when <id> is its recipient or may read its sender\u2019s posts; nothing otherwise, as for a message the board does not hold. Refused `bad-record` where one of those facts is held and cannot be read.",
+    "Prints when the message <msg> was delivered, read and answered, when <id> is its recipient or may read its sender\u2019s posts, and, where the board holds that no session of its recipient could be handed it, `undeliverable`: { at, state, since, means }, the recipient\u2019s state then and since when, and what that means and what to do; nothing otherwise, as for a message the board does not hold. Refused `bad-record` where one of those facts is held and cannot be read.",
     async ({ msg, as }, io2) => (await io2.port()).facts(as, msg)
   ),
   present: subcommand(
@@ -2645,7 +2645,7 @@ var SUBCOMMANDS = Object.freeze({
   ),
   state: subcommand(
     "<id>",
-    "Prints the state of the member <id> and since when: `working` in a turn, `listening` with a waiter attached, `deaf` with neither, `offline` once its harness has ended; `since` is left out where it is unknown.",
+    "Prints the state of the member <id>, since when, and what it means for a message posted to the member and what to do, { state, since, means }: `working` in a turn, `listening` with a waiter attached, `deaf` with neither, `offline` once its harness has ended; `since` is left out where it is unknown.",
     async ({ id }, io2) => (await io2.port()).memberState(id)
   ),
   posts: subcommand(
@@ -3501,7 +3501,7 @@ import { lstat as lstat2, readdir as readdir3, stat as stat2 } from "node:fs/pro
 import { userInfo as userInfo3 } from "node:os";
 
 // src/board-form.mjs
-var BOARD_FORM = "1";
+var BOARD_FORM = "2";
 
 // src/local/folder-form.mjs
 var START_ANEW = "this build does not read it, so start a new board folder";
@@ -4098,12 +4098,23 @@ import { open as open3, readdir as readdir4, readlink } from "node:fs/promises";
 import path9 from "node:path";
 
 // src/records.mjs
-var FACT_KINDS = Object.freeze(["delivered", "read", "answered"]);
+var STATE_MEANINGS = Object.freeze({
+  working: "The member's session is in a turn; a message posted to it now reaches the session where its receiver is attached, and otherwise waits on the board unread for the member's next session or run; it need not be posted again.",
+  listening: "A receiver of the member's is attached, or its heartbeat is live, so a message posted to it now is handed to the member when it next looks for its messages; it need not be posted again.",
+  deaf: "The member has no receiver attached and its session is not in a turn, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again.",
+  offline: "The member's harness has ended, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again."
+});
+var FACTS = Object.freeze({
+  delivered: { fields: {} },
+  read: { fields: {} },
+  answered: { fields: {} },
+  undeliverable: { fields: { state: "text", since: "time?" }, means: ({ state }) => meaningOfUndeliverable(state) }
+});
+var FACT_KINDS = Object.freeze(Object.keys(FACTS));
+var CARRIED_FIELDS = Object.freeze([...new Set(Object.values(FACTS).flatMap(({ fields }) => Object.keys(fields)))]);
 var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone"]);
-var RECORDS = {
-  post: { id: "text", from: "text", to: "text", text: "string", verifiedBy: "text", thread: "text", at: "time", replyTo: "text?" },
-  fact: { id: "text", fact: "text", about: "text", by: "text", at: "time" }
-};
+var POST_FIELDS = { id: "text", from: "text", to: "text", text: "string", verifiedBy: "text", thread: "text", at: "time", replyTo: "text?" };
+var FACT_FIELDS = { id: "text", fact: "text", about: "text", by: "text", at: "time" };
 var MEMBER_FIELDS = ["from", "to", "by"];
 var BOARD_ID_FIELDS = ["id", "thread", "replyTo", "about"];
 var REFUSAL4 = { code: "bad-record", what: "a record" };
@@ -4113,9 +4124,24 @@ function newPost({ id, from, to, text: text2, verifiedBy, replyTo, at, threadOf 
   const thread = replyTo === void 0 ? id : parentThread(replyTo, threadOf);
   return checkedRecord({ ...post3, thread: boardIdAsText(thread) });
 }
-function newFact({ fact, about, by, at }) {
+function newFact({ fact, about, by, at, state, since }) {
   const subject = requireBoardId(about);
-  return checkedRecord({ kind: "fact", id: typeof fact === "string" ? subject.factId(fact) : void 0, fact, about: subject.toString(), by: memberIdAsText(by), at });
+  return checkedRecord({ kind: "fact", id: typeof fact === "string" ? subject.factId(fact) : void 0, fact, about: subject.toString(), by: memberIdAsText(by), at, state, since });
+}
+function factAnswer(fact) {
+  const { means } = FACTS[fact.fact];
+  if (means === void 0) return fact.at;
+  const carried = Object.fromEntries(carriedFields(fact.fact).filter((name) => fact[name] !== void 0).map((name) => [name, fact[name]]));
+  return { at: fact.at, ...carried, means: means(fact) };
+}
+function carriedFields(kind) {
+  return Object.keys(FACTS[kind].fields);
+}
+function meaningOfState(state) {
+  return STATE_MEANINGS[state];
+}
+function meaningOfUndeliverable(state) {
+  return `No session of the member could be handed this message for the board's bound while the member was ${state}: it stays on the board unread and reaches the member's next session or run without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
 }
 function handedMessage({ id, from, thread, text: text2, verifiedBy }) {
   return { id, from, thread, text: text2, verifiedBy };
@@ -4148,12 +4174,15 @@ function parseFactOf(text2, { id, kind }) {
   return fact;
 }
 function checkedRecord(plain) {
-  const fields = kinded(plain, { key: "kind", kinds: RECORDS }, REFUSAL4);
+  const fields = kinded(plain, { key: "kind", kinds: { post: POST_FIELDS, fact: factFieldsOf(plain) } }, REFUSAL4);
   if (fields.kind === "post" && !VERIFIED_BY.includes(fields.verifiedBy)) {
     throw new BoardRefusal("bad-record", `a post's sender is verified by ${VERIFIED_BY.join(", ")}, not ${JSON.stringify(fields.verifiedBy)}`);
   }
   if (fields.kind === "fact" && !FACT_KINDS.includes(fields.fact)) {
     throw new BoardRefusal("bad-fact", `a fact is ${FACT_KINDS.join(", ")}, not ${JSON.stringify(fields.fact)}`);
+  }
+  if ("state" in fields && !Object.hasOwn(STATE_MEANINGS, fields.state)) {
+    throw new BoardRefusal("bad-record", `a fact's state is ${Object.keys(STATE_MEANINGS).join(", ")}, not ${JSON.stringify(fields.state)}`);
   }
   for (const name of MEMBER_FIELDS.filter((field) => field in fields)) fields[name] = MemberId.parse(fields[name]);
   for (const name of BOARD_ID_FIELDS.filter((field) => field in fields && !(fields.kind === "fact" && field === "id"))) fields[name] = BoardId.parse(fields[name]);
@@ -4161,6 +4190,10 @@ function checkedRecord(plain) {
     throw new BoardRefusal("bad-record", `a fact's id is its message's id and its kind, ${fields.about.factId(fields.fact)}, not ${JSON.stringify(fields.id)}`);
   }
   return Object.freeze(fields);
+}
+function factFieldsOf(plain) {
+  const named = typeof plain?.fact === "string" && Object.hasOwn(FACTS, plain.fact);
+  return named ? { ...FACT_FIELDS, ...FACTS[plain.fact].fields } : FACT_FIELDS;
 }
 function parentThread(replyTo, threadOf) {
   const thread = threadOf(replyTo);
@@ -4208,12 +4241,12 @@ function standInWhereUnreadable(id) {
 function unreadableRefusal({ owner, name }) {
   return new BoardRefusal("bad-record", `the board refused ${owner}'s request ${name}, and cannot read the reason it recorded; a new request, such as a post under another id, is decided afresh`);
 }
-function factTimesOf(held) {
+function heldFacts(held) {
   const facts3 = {};
-  for (const [kind, get] of held) Object.defineProperty(facts3, kind, { get, enumerable: true });
+  for (const [kind, read2] of held) Object.defineProperty(facts3, kind, { get: () => factAnswer(read2()), enumerable: true });
   return facts3;
 }
-var timesRead = (facts3) => ({ ...facts3 });
+var factsRead = (facts3) => ({ ...facts3 });
 
 // src/local/view-answers.mjs
 var NOT_SHOWN = Object.freeze({ address: void 0, post: () => void 0, facts: () => ({}) });
@@ -4223,7 +4256,7 @@ function publishedMessage(files, mark) {
   return {
     address: files.post.address,
     post: () => files.post.record(),
-    facts: () => factTimesOf(files.facts.filter(covered).map(({ kind, record }) => [kind, () => record().at]))
+    facts: () => heldFacts(files.facts.filter(covered).map(({ kind, record }) => [kind, record]))
   };
 }
 function lookUpOf({ member, head, messages, refusals }) {
@@ -4823,7 +4856,7 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
     armedReceiver: async (member) => armedReceiverOf(await store.readOwn(member)),
     memberState: async (member) => {
       const { state, since } = await stateNow(member);
-      return since === void 0 ? { state } : { state, since };
+      return { state, ...since === void 0 ? {} : { since }, means: meaningOfState(state) };
     },
     present: async (member) => {
       const record = await store.read(member);
@@ -5681,7 +5714,7 @@ function settledView({ address, facts: facts3 }, member, asked) {
 async function facts(folder, reader, id) {
   const grants = await readGrants(folder.grants);
   const message = await readViews(folder, (views) => views.messageAsSeenBy(reader, id));
-  return isShownTo(grants, reader, message.address) ? timesRead(message.facts()) : {};
+  return isShownTo(grants, reader, message.address) ? factsRead(message.facts()) : {};
 }
 async function show(folder, reader, id) {
   const message = await readMessage(folder, id, reader);
@@ -6114,7 +6147,7 @@ function readerOf(database, sayFault) {
     const row2 = rowOf(statements.post, id);
     return row2 === void 0 ? void 0 : givenOr(postRow(row2, sayFault).read, () => unreadableMessage(id));
   };
-  const factsOf = (id) => factTimesOf(orUnavailable(() => statements.facts.all(id.toString())).filter((row2) => isNamed(row2.about, row2.kind, sayFault)).map((row2) => [row2.kind, () => givenOr(factRow(row2, sayFault).read, () => unreadableMessage(id)).at]));
+  const factsOf = (id) => heldFacts(orUnavailable(() => statements.facts.all(id.toString())).filter((row2) => isNamed(row2.about, row2.kind, sayFault)).map((row2) => [row2.kind, () => givenOr(factRow(row2, sayFault).read, () => unreadableMessage(id))]));
   return {
     available: () => {
       orUnavailable(() => statements.available.get());
@@ -18543,9 +18576,9 @@ async function factsAt(client, id, subjectOf) {
   const held = [];
   for (const kind of FACT_KINDS) {
     const fact = await recordAt2(client, subjectOf(kind), (stored2) => parseFactOf(stored2.string(), { id, kind }));
-    if (fact !== void 0) held.push([kind, () => given(id, fact)().at]);
+    if (fact !== void 0) held.push([kind, given(id, fact)]);
   }
-  return factTimesOf(held);
+  return heldFacts(held);
 }
 async function postAt(client, address) {
   const post3 = await recordAt2(client, SUBJECTS.post(address), (stored2) => postOf(stored2, address));
@@ -18714,10 +18747,10 @@ async function messageAt(client, id, { filters, sayFault }) {
   const given2 = (read2) => givenOr(read2, () => unreadableMessage(id));
   const facts3 = [];
   for (const kind of FACT_KINDS) {
-    const fact = await storedAt(client, SUBJECTS.fact(kind, found.address), (text2) => parseFactOf(text2, { id, kind }).at, sayFault);
+    const fact = await storedAt(client, SUBJECTS.fact(kind, found.address), (text2) => parseFactOf(text2, { id, kind }), sayFault);
     if (fact !== void 0) facts3.push([kind, () => given2(fact)]);
   }
-  return { address: found.address, post: () => given2(found.post), facts: () => factTimesOf(facts3) };
+  return { address: found.address, post: () => given2(found.post), facts: () => heldFacts(facts3) };
 }
 async function postIndexed(client, id, address, sayFault) {
   if (address === void 0) return void 0;
@@ -19287,7 +19320,7 @@ async function markRead2(client, connection, id, reader, timing) {
 async function facts2(client, reader, id) {
   requireCaller(client, reader);
   const found = await readableMessage(client, BoardId.parse(String(id)));
-  return found === void 0 ? {} : timesRead(await found.facts());
+  return found === void 0 ? {} : factsRead(await found.facts());
 }
 async function show2(client, reader, id) {
   requireCaller(client, reader);
@@ -20257,7 +20290,7 @@ var READ = subcommand(
 );
 var STATE2 = subcommand(
   "--as <id> --harness <name> [--session <name>] [--event <name>]",
-  "Records what the harness's event means for the turn of the member <id>'s session, as the harness's row maps its events: a turn started, an event within the turn, which keeps the turn claimed for the board's turn lease, or the turn ended. An event the row does not map records nothing. The event is read from standard input where the harness gives its events there, its name from the event, and named by --event where the harness gives its events no name, as a pi extension does; the session comes from the event where the harness gives it there, and from --session otherwise. Prints the member's state and since when, { state, since }, as `board state` does. Refused bad-invocation, recording nothing, where the event names itself nowhere the row looks, or a mapped event's session is not where the row says; any refusal exits 1, never the 2 a harness reads as its own signal, with its reason on standard error.",
+  "Records what the harness's event means for the turn of the member <id>'s session, as the harness's row maps its events: a turn started, an event within the turn, which keeps the turn claimed for the board's turn lease, or the turn ended. An event the row does not map records nothing. The event is read from standard input where the harness gives its events there, its name from the event, and named by --event where the harness gives its events no name, as a pi extension does; the session comes from the event where the harness gives it there, and from --session otherwise. Prints the member's state, since when and what it means, { state, since, means }, as `board state` does. Refused bad-invocation, recording nothing, where the event names itself nowhere the row looks, or a mapped event's session is not where the row says; any refusal exits 1, never the 2 a harness reads as its own signal, with its reason on standard error.",
   async ({ as, harness: name, session, event }, io2) => {
     const harness = harnessRow(name);
     const input = stateDoorReadsEvent(harness) ? await io2.readStdin() : "";

@@ -70,9 +70,9 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 | `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }`; a message the board holds and cannot read comes in its turn as `{ "id", "unreadable" }`, saying why; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to; a message comes again where the board did not get the listen's acknowledgement of it, and on a NATS board every message comes again, from the first, where the member's listener was removed from the server |
 | `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": "no-forwarder" }` (or `"unreachable"` with a `"why"`, the board's own reason, where the board was lost, or answered and refused every check, while waiting for the outcome) once the board holds the request to record it when a forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
 | `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }`, or `{ "present": false }` where a `--ttl` of 0 ends the listening a heartbeat gave; a member whose receiver listens stays present |
-| `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it; `{}` otherwise, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
+| `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it, and, where the board holds that no session of its recipient could be handed it, `"undeliverable": { "at", "state", "since", "means" }`: the recipient's state then and since when, and what that means and what to do; `{}` otherwise, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
 | `board present <id>` | `{ "present": true }` or `{ "present": false }` |
-| `board state <id>` | `{ "state", "since" }`: `working`, `listening`, `deaf` or `offline`, and since when, where the board knows |
+| `board state <id>` | `{ "state", "since", "means" }`: `working`, `listening`, `deaf` or `offline`, since when, where the board knows, and what the state means for a message posted to the member and what to do |
 | `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them, one the board holds and cannot read as `{ "id", "unreadable" }` in its place |
 | `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts; otherwise refused `unknown-message`, exactly as for an id the board does not hold; refused `bad-record` where `--as` may read it and the board cannot |
 | `board forward [--watch <ms>] [--idle <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something (with `--idle`, none), `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it, or, with `--idle` (local board only, and only with `--watch`), once its passes have taken no request for that many milliseconds; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input; with `--watch` there, it keeps running while it cannot reach the server, printing `{ "refused": "no-board", "why" }` when that starts and whenever the reason changes, and `{ "forwarding" }` again once it reaches the server, and it ends, refused `not-granted`, where the server refuses its credential; on either board it also prints, once each, what the board holds and it cannot read, `{ "unreadable": { "record", "why" } }`, and what a fault of its own stopped it doing, `{ "failed": { "at", "why" } }`, and goes on with everything else |
@@ -411,6 +411,15 @@ command, on its prompt-side event, and a harness whose events carry only what wa
 the model newly saw from the session's transcript. A read the board cannot record yet, as while no forwarder runs, waits among the
 member's requests until it is.
 
+**An answer that carries a fact or a state says what it means.** An agent learns the board from its answers, not
+from this document. Where the board holds that no session of a message's recipient could be handed it, `board facts`
+gives the message's `undeliverable` fact, with the recipient's state at that moment, since when, and `means`, the
+board's own sentence naming that state: the message stays on the board unread and reaches the member's next session or
+run without being sent again; posting it again makes a second message the member will read as well, while posting it
+with the same `--id` is the same message and changes nothing; and a read recorded later means it was read after all.
+A message's outcome is its read where one is held, and otherwise its undeliverable fact; a read after the fact is
+recorded as any read is, and both stand. `board state` gives each state's `means` the same way.
+
 **A run of a session is handed each message once.** A receiver learns its session from its harness. Before each wake
 it commits, in one write somewhere only the member writes, which messages it hands to the session's run and when, so a
 wake is recorded whole or not at all; it never hands a session a message already handed to it in the same run, and of
@@ -460,7 +469,7 @@ nothing, where that comes before its row's longest wait; the time counts from wh
 event asked for that the forwarder has not recorded by then is left on the board for the forwarder; it is never needed for a harness's limit, which the row
 already knows, and it never makes a receiver renew. A harness's turn events tell the board whether its session is in a
 turn: `board-state` records what one means, as the harness's row maps its events ([`HARNESSES.md`](HARNESSES.md) lists
-them), and prints the member's state, `{ "state", "since" }`. An event that already runs `board-receive`,
+them), and prints the member's state, `{ "state", "since", "means" }`. An event that already runs `board-receive`,
 `board-read` or `board-agy-hook` has that command record what it means, so no event runs two commands; one it cannot
 record is reported as `turnFailed`, or for `board-agy-hook` on standard error, and stops nothing else it does.
 `board-receive`, `board-read` and `board-state` run as a harness's hooks, so they never exit 2 on a
@@ -577,14 +586,19 @@ other, reading through the same board, and it posts nothing.
 
 - **A SQLite file**, one row per message (`messages`: its id, its place in the order the board took its messages
   in, thread, sender, recipient, the message it replies to, what the board verified its sender by, its time and
-  text) and one per fact (`facts`: its message, delivered, read or answered, by whom and when), whose sender,
+  text) and one per fact (`facts`: its message, delivered, read, answered or undeliverable, its `member`, the one
+  that brought it about or, for an undeliverable fact, the recipient it could not reach, when, and for an
+  undeliverable one the recipient's state then and since when, `state` and `since`), whose sender,
   recipient and thread are its message's, by `JOIN messages ON messages.id = facts.message`. A fact can reach the view before its message does. On the local board it is `board.sqlite` beside the board's folder unless `--view` names
   another; a NATS board has no folder, so there `--view` names it. A thread reads back by its id in the order the
   board took it, an answer after its question whatever the clocks that wrote their times said:
   `SELECT * FROM messages WHERE thread = ? ORDER BY place`.
-- **Spans**, one per message, sent over OTLP/HTTP to the trace receiver `BOARD_OTLP_ENDPOINT` names, such as
+- **Spans**, one per message and one per fact, sent over OTLP/HTTP to the trace receiver `BOARD_OTLP_ENDPOINT` names, such as
   Phoenix's `http://localhost:6006/v1/traces`, with `PHOENIX_API_KEY` as a bearer token where it is set. A thread is
-  one trace, and its id is each span's `gen_ai.conversation.id`, so a viewer shows a thread as one conversation.
+  one trace, and its id is each message span's `gen_ai.conversation.id`, so a viewer shows a thread as one conversation.
+  A fact is a child span of its message's span, named for its kind (`board delivered`, `board undeliverable`, ...), at
+  the fact's time, carrying `board.fact.kind` and what its kind records, such as an undeliverable fact's
+  `board.fact.state` and `board.fact.since`; a fact recorded before its message is sent once its message is.
   With no endpoint the recorder sends nothing and needs no network, and the view keeps every span until it is sent:
   spans a receiver did not take, or recorded before an endpoint was set, are sent at the next pass that has one.
 

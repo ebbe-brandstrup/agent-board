@@ -8,7 +8,7 @@ import { newFact, newPost } from '../src/records.mjs';
 import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from '../src/local/view-answers.mjs';
 import { NO_HEAD } from '../src/local/views.mjs';
 import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
-import { timesRead, unreadableMessage } from '../src/unreadable.mjs';
+import { factsRead, unreadableMessage } from '../src/unreadable.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const ID = BoardId.parse('01KCB6Y0P0000000000000000A');
@@ -19,7 +19,7 @@ const fact = (kind) => newFact({ fact: kind, about: ID, by: kind === 'read' ? cr
 const FILES = { post: { commit: 2, address: { from: builder, to: critic }, record: () => post }, facts: [{ kind: 'delivered', commit: 2, record: () => fact('delivered') }, { kind: 'read', commit: 4, record: () => fact('read') }] };
 const shown = (files, commit) => {
   const { address, post: held, facts } = publishedMessage(files, { commit });
-  return { address, post: held(), facts: timesRead(facts()) };
+  return { address, post: held(), facts: factsRead(facts()) };
 };
 
 test('a message shows only the files the publication mark covers: none before its post is covered, then each fact once its commit is', () => {

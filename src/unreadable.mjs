@@ -1,4 +1,4 @@
-import { handedMessage } from './records.mjs';
+import { factAnswer, handedMessage } from './records.mjs';
 import { BoardRefusal, isOfOneMessage, ofOneMessage } from './refusal.mjs';
 
 /**
@@ -75,21 +75,23 @@ export function unreadableRefusal({ owner, name }) {
 }
 
 /**
- * The times of a message's facts, each read only where it is asked for: a fact the board holds and
- * cannot read is one of the facts held, and refuses whoever asks for its time.
+ * A message's facts by their kinds, each answered as `factAnswer` says and read only where it is
+ * asked for: a fact the board holds and cannot read is one of the facts held, and refuses whoever asks
+ * for its answer.
  *
- * @param {Iterable<[string, () => string]>} held each fact the board holds of the message, by its kind, and what reads its time
- * @returns {{ delivered?: string, read?: string, answered?: string }}
+ * @param {Iterable<[string, () => import('./records.mjs').Fact]>} held each fact the board holds of the
+ *   message, by its kind, and what reads it
+ * @returns {{ delivered?: string, read?: string, answered?: string, undeliverable?: object }}
  */
-export function factTimesOf(held) {
+export function heldFacts(held) {
   const facts = {};
-  for (const [kind, get] of held) Object.defineProperty(facts, kind, { get, enumerable: true });
+  for (const [kind, read] of held) Object.defineProperty(facts, kind, { get: () => factAnswer(read()), enumerable: true });
   return facts;
 }
 
 /**
- * @param {ReturnType<typeof factTimesOf>} facts
- * @returns {{ delivered?: string, read?: string, answered?: string }} every time among them, read
+ * @param {ReturnType<typeof heldFacts>} facts
+ * @returns {ReturnType<typeof heldFacts>} every one of them, read
  * @throws {BoardRefusal} `bad-record` where one of them cannot be read
  */
-export const timesRead = (facts) => ({ ...facts });
+export const factsRead = (facts) => ({ ...facts });

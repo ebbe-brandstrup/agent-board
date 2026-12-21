@@ -1,6 +1,7 @@
 import { applyBaseline, applyLayer } from './member-events.mjs';
 import { armedReceiverOf, parseMemberRecord } from './member-record.mjs';
 import { presenceOf, stateOf } from './member-state.mjs';
+import { meaningOfState } from './records.mjs';
 import { BoardRefusal } from './refusal.mjs';
 
 /**
@@ -39,8 +40,9 @@ import { BoardRefusal } from './refusal.mjs';
  *   by `readOwn`, so a read after an arming sees that arming or a later one; undefined where the
  *   record holds none or there is none the store reads as the member's, refusing as `readOwn`
  *   does.
- * - `memberState(member)` resolves to `{ state, since }` at the clock's now, with the recorded harness
- *   process checked through `harnessLives` (`stateOf`); `since` is absent where it is unknown.
+ * - `memberState(member)` resolves to `{ state, since, means }` at the clock's now, with the recorded
+ *   harness process checked through `harnessLives` (`stateOf`); `since` is absent where it is unknown,
+ *   and `means` is what the state means (`meaningOfState`).
  * - `present(member)` resolves to `{ present, receiver? }`, both read from one record: whether that
  *   state is `working` or `listening`, and the record's waiter, absent where it holds none.
  * - `heartbeat(member, ttl)` applies a `heartbeat` event, with the record's harness process checked.
@@ -68,7 +70,7 @@ export function memberRecordOperations(store, { clock, harnessLives }) {
     armedReceiver: async (member) => armedReceiverOf(await store.readOwn(member)),
     memberState: async (member) => {
       const { state, since } = await stateNow(member);
-      return since === undefined ? { state } : { state, since };
+      return { state, ...(since === undefined ? {} : { since }), means: meaningOfState(state) };
     },
     present: async (member) => {
       const record = await store.read(member);

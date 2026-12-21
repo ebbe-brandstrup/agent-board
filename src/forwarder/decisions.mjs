@@ -25,8 +25,8 @@ const KINDS = {
 };
 
 /**
- * @typedef {{ post: { from: MemberId, to: MemberId } | undefined, facts: { delivered?: string, read?: string,
- *   answered?: string }, acknowledged?: boolean }} MessageView what the board's record holds about one
+ * @typedef {{ post: { from: MemberId, to: MemberId } | undefined, facts: ReturnType<typeof import('../unreadable.mjs').heldFacts>,
+ *   acknowledged?: boolean }} MessageView what the board's record holds about one
  *   message: its sender and recipient, its facts, and whether its recipient's acknowledgement is held
  * @typedef {object} RecordLookUp the board's record as a decision reads it, by key
  * @property {(id: import('../ids.mjs').BoardId) => import('../records.mjs').Post | undefined} post

@@ -45,7 +45,7 @@ for (const [kind, openBoard] of Object.entries(boards)) {
       }
     });
 
-    test("A11 a recorder given a trace receiver sends it one span for each message, those of a thread carrying the thread's id as their conversation", async () => {
+    test("A11 a recorder given a trace receiver sends it one span for each message, those of a thread carrying the thread's id as their conversation, and spans of its facts beside them", async () => {
       const on = await opened();
       const receiver = await traceReceiver();
       try {
@@ -55,7 +55,9 @@ for (const [kind, openBoard] of Object.entries(boards)) {
         const spans = receiver.spans();
         const attribute = (span, key) => span.attributes.find((one) => one.key === key)?.value.stringValue;
         const ofThread = spans.filter((span) => attribute(span, 'gen_ai.conversation.id') === thread);
-        assert.deepEqual([spans.length, ofThread.map((span) => attribute(span, 'board.message.id')).sort()], [ids.length + 1, [...ids].sort()]);
+        const messageSpans = spans.filter(({ name }) => name === 'board message');
+        assert.deepEqual([messageSpans.length, ofThread.map((span) => attribute(span, 'board.message.id')).sort()], [ids.length + 1, [...ids].sort()]);
+        assert.ok(spans.length > messageSpans.length, "the facts' spans arrive beside the messages'");
       } finally {
         await receiver.close();
       }

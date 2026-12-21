@@ -1,7 +1,7 @@
 import { noMessage } from '../forwarder/message-shown.mjs';
 import { FACT_KINDS, parseFactOf, parsePostOf } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { factTimesOf, readOrStandIn, unreadableMessage } from '../unreadable.mjs';
+import { heldFacts, readOrStandIn, unreadableMessage } from '../unreadable.mjs';
 import { STREAM } from './layout.mjs';
 import { postFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -19,10 +19,10 @@ import { SUBJECTS } from './subjects.mjs';
  * @param {object} client the member's client, with its `permissions`
  * @param {import('../ids.mjs').BoardId} id
  * @returns {Promise<{ isToTheMember: boolean, subjectOf: (fact: string) => string, post: () => import('../records.mjs').Post,
- *   facts: () => Promise<{ delivered?: string, read?: string, answered?: string }> } | undefined>} undefined
+ *   facts: () => Promise<ReturnType<typeof heldFacts>> } | undefined>} undefined
  *   where the board holds none, or one the member may not read, which the member cannot tell apart.
- *   `subjectOf(fact)` matches that fact of it alone. `post()` gives the post and `facts()` the times
- *   of its facts (`factTimesOf`), each refused as it is read, as `unreadableMessage` says, for what is
+ *   `subjectOf(fact)` matches that fact of it alone. `post()` gives the post and `facts()` its facts
+ *   (`heldFacts`), each refused as it is read, as `unreadableMessage` says, for what is
  *   held and cannot be read, as on every board
  */
 export async function readableMessage(client, id) {
@@ -47,14 +47,14 @@ export async function shownMessage(client, id) {
   return found;
 }
 
-/** The times of the message's facts, each read as it is asked for, as `factTimesOf` gives them. */
+/** The message's facts, each read as it is asked for, as `heldFacts` gives them. */
 async function factsAt(client, id, subjectOf) {
   const held = [];
   for (const kind of FACT_KINDS) {
     const fact = await recordAt(client, subjectOf(kind), (stored) => parseFactOf(stored.string(), { id, kind }));
-    if (fact !== undefined) held.push([kind, () => given(id, fact)().at]);
+    if (fact !== undefined) held.push([kind, given(id, fact)]);
   }
-  return factTimesOf(held);
+  return heldFacts(held);
 }
 
 /**

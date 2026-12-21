@@ -11,6 +11,7 @@ import { keep } from '../src/nats/keeper.mjs';
 import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
 import { permissionsFor } from '../src/nats/permissions.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
+import { meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
@@ -82,7 +83,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     await critics.recordBaseline(critic, { kind: 'waiter-armed', session, at: RECORD_AT_MS, waiter: receiver, replaces: receiver, until: RECORD_AT_MS + RECORD_LEASE_MS });
     await critics.recordLayer(critic, { kind: 'turn-started', session, at: RECORD_AT_MS, turnLease: RECORD_LEASE_MS });
     assert.deepEqual([(await builders.memberRecord(critic)).session, (await builders.memberRecord(critic)).turn], ['composition', 'in']);
-    assert.deepEqual(await builders.memberState(critic), { state: 'working', since: timeText(RECORD_AT_MS) });
+    assert.deepEqual(await builders.memberState(critic), { state: 'working', since: timeText(RECORD_AT_MS), means: meaningOfState('working') });
 
     assert.deepEqual(await critics.markRead(first.id, critic), { recorded: true });
     assert.deepEqual(Object.keys(await critics.facts(critic, first.id)).sort(), ['delivered', 'read']);

@@ -5,6 +5,7 @@ import { recordsSuite } from './support/places/records-suite.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { damagesOnDisk, damageFact, placeDamaged } from './support/places/local/damaged-record.mjs';
 import { placeInOutbox } from './support/places/local/outbox-files.mjs';
+import { recordedAsDecided } from './support/places/local/decided-records.mjs';
 import { postTo } from './support/values/local/outbox-requests.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { MAX_OUTBOX_ENTRIES } from '../src/forwarder/requests.mjs';
@@ -26,6 +27,7 @@ async function openLocalBoard() {
     placeRecordText: (member, text) => board.placeRecordText(member, text),
     placeDamaged: (damages, between) => placeDamaged(board, damages, between),
     damageFact: (id, fact, between) => damageFact(board, id, fact, between),
+    recordAsDecided: (records) => recordedAsDecided(board, records),
     close: () => board.close(),
   };
 }

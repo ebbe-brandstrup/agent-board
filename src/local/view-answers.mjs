@@ -1,5 +1,5 @@
 import { recordedRefusal } from '../refusal.mjs';
-import { factTimesOf } from '../unreadable.mjs';
+import { heldFacts } from '../unreadable.mjs';
 
 /**
  * What a member reads from the local board's published views (`views.mjs`), as values. A message's
@@ -18,8 +18,8 @@ const NOT_SHOWN = Object.freeze({ address: undefined, post: () => undefined, fac
  *   links name them, each with the commit it was published from and what gives its record, or throws
  *   why it cannot be read
  * @param {{ commit: number }} mark the publication mark
- * @returns {{ address: { from?: object, to?: object } | undefined, post: () => object | undefined, facts: () => { delivered?: string, read?: string, answered?: string } }}
- *   whom the message is between, and what reads its post and its facts (`factTimesOf`), of the records
+ * @returns {{ address: { from?: object, to?: object } | undefined, post: () => object | undefined, facts: () => ReturnType<typeof heldFacts> }}
+ *   whom the message is between, and what reads its post and its facts (`heldFacts`), of the records
  *   the mark covers; none of them where it does not cover the post's. Where the post's link does not
  *   say whom the message is between, `address` is undefined, and nobody may know of it. `post()`
  *   throws where the post cannot be read
@@ -30,7 +30,7 @@ export function publishedMessage(files, mark) {
   return {
     address: files.post.address,
     post: () => files.post.record(),
-    facts: () => factTimesOf(files.facts.filter(covered).map(({ kind, record }) => [kind, () => record().at])),
+    facts: () => heldFacts(files.facts.filter(covered).map(({ kind, record }) => [kind, record])),
   };
 }
 

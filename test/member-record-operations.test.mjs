@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { memberRecordOperations } from '../src/member-records.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { meaningOfState } from '../src/records.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { msOfTime, timeText } from '../src/time-forms.mjs';
 import { virtualClock } from './support/values/clock.mjs';
@@ -40,14 +41,17 @@ function operations(lives = 'alive') {
   return { clock, asked, store, ops: memberRecordOperations(store, { clock, harnessLives }) };
 }
 
+/** A member's state as the board answers it, with what it means. */
+const said = (state, since) => ({ state, ...(since === undefined ? {} : { since }), means: meaningOfState(state) });
+
 const armed = (until) => ({ kind: 'waiter-armed', session, at: START, waiter, until, harness });
 
 test('a heartbeat alone keeps the member listening while its lease is live, and deaf from its lapse, never offline', async () => {
   const { clock, ops } = operations('gone');
   assert.deepEqual(await ops.heartbeat(critic, 1000), { present: true, until: timeText(START + 1000) });
-  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [{ state: 'listening', since: timeText(START) }, true]);
+  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [said('listening', timeText(START)), true]);
   clock.advance(1000);
-  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [{ state: 'deaf', since: timeText(START + 1000) }, false]);
+  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [said('deaf', timeText(START + 1000)), false]);
 });
 
 test('a heartbeat of no lease ends the listening a heartbeat began', async () => {
@@ -55,7 +59,7 @@ test('a heartbeat of no lease ends the listening a heartbeat began', async () =>
   await ops.heartbeat(critic, 60_000);
   clock.advance(10);
   assert.deepEqual(await ops.heartbeat(critic, 0), { present: false });
-  assert.deepEqual(await ops.memberState(critic), { state: 'deaf', since: timeText(START + 10) });
+  assert.deepEqual(await ops.memberState(critic), said('deaf', timeText(START + 10)));
 });
 
 test("the member's presence follows its last heartbeat, though the clock stepped back since the one before", async () => {
@@ -93,7 +97,7 @@ test("a heartbeat takes the record of a receiver whose harness is gone, and answ
   await ops.recordBaseline(critic, armed(START + 5000));
   assert.deepEqual(await ops.heartbeat(critic, 60_000), { present: true, until: timeText(START + 60_000) });
   assert.equal(store.records.get(critic.toString()).harness, undefined);
-  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [{ state: 'listening', since: timeText(START) }, true]);
+  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [said('listening', timeText(START)), true]);
 });
 
 test('a heartbeat of no lease answers that the member is not present', async () => {
@@ -111,22 +115,22 @@ test('a receiver arming after heartbeats takes the record', async () => {
 test("the state is read with the recorded harness process checked, so a gone harness is offline and not present", async () => {
   const live = operations('alive');
   await live.ops.recordBaseline(critic, armed(START + 5000));
-  assert.deepEqual([await live.ops.memberState(critic), (await live.ops.present(critic)).present], [{ state: 'listening', since: timeText(START) }, true]);
+  assert.deepEqual([await live.ops.memberState(critic), (await live.ops.present(critic)).present], [said('listening', timeText(START)), true]);
   assert.deepEqual(live.asked.at(-1), harness);
   const gone = operations('gone');
   await gone.ops.recordBaseline(critic, armed(START + 5000));
-  assert.deepEqual([await gone.ops.memberState(critic), (await gone.ops.present(critic)).present], [{ state: 'offline' }, false]);
+  assert.deepEqual([await gone.ops.memberState(critic), (await gone.ops.present(critic)).present], [said('offline'), false]);
 });
 
 test('a turn claim is working and present, from the turn layer the member records', async () => {
   const { ops } = operations();
   await ops.recordLayer(critic, { kind: 'turn-started', session, at: START, turnLease: 60_000 });
-  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [{ state: 'working', since: timeText(START) }, true]);
+  assert.deepEqual([await ops.memberState(critic), (await ops.present(critic)).present], [said('working', timeText(START)), true]);
 });
 
 test('no record is deaf with no since, and not present', async () => {
   const { ops } = operations();
-  assert.deepEqual([await ops.memberRecord(critic), await ops.memberState(critic), (await ops.present(critic)).present], [undefined, { state: 'deaf' }, false]);
+  assert.deepEqual([await ops.memberRecord(critic), await ops.memberState(critic), (await ops.present(critic)).present], [undefined, said('deaf'), false]);
 });
 
 test("the armed receiver is the one the member's record holds, and none where it has no record, as presence names it beside whether the member is present", async () => {
@@ -184,4 +188,13 @@ test('an arming that lands while a retired receiver writes its end leaves the me
   await retiredsEnd;
   clock.advance(20);
   assert.equal((await ops.memberState(critic)).state, 'listening', JSON.stringify(await ops.memberRecord(critic)));
+});
+
+test('A32 a member\'s state is answered with what it means, in the board\'s words for that state', async () => {
+  const { clock, ops } = operations();
+  assert.deepEqual(await ops.memberState(critic), { state: 'deaf', means: meaningOfState('deaf') });
+  await ops.heartbeat(critic, 1000);
+  assert.deepEqual(await ops.memberState(critic), { state: 'listening', since: timeText(START), means: meaningOfState('listening') });
+  clock.advance(1000);
+  assert.equal((await ops.memberState(critic)).means, meaningOfState('deaf'));
 });

@@ -4,7 +4,7 @@ import { givenOr, readOr } from '../forwarder/faults-said.mjs';
 import { FACT_KINDS, parseFactOf, parsePostOf, serialiseRecord } from '../records.mjs';
 import { BoardRefusal, isOfOneMessage, recordedRefusal } from '../refusal.mjs';
 import { parsedJson, shaped } from '../shape.mjs';
-import { factTimesOf, unreadableMessage, unreadableRefusal } from '../unreadable.mjs';
+import { heldFacts, unreadableMessage, unreadableRefusal } from '../unreadable.mjs';
 import { isWrittenOnce } from './stream-writes.mjs';
 import { STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -52,7 +52,7 @@ export async function recordFor(client, entry, { filters, sayFault }) {
 }
 
 /**
- * A message by its id: its address, and its post and the times of its facts, each given where asked
+ * A message by its id: its address, and its post and its facts (`heldFacts`), each given where asked
  * for, or thrown why it cannot be. Where the record of its id does not lead to its post, the post is
  * looked for as the request's member finds it itself, by its id among those it may read, so what the
  * member is told of a message is the same whether it asks the board or the forwarder.
@@ -68,10 +68,10 @@ async function messageAt(client, id, { filters, sayFault }) {
   const given = (read) => givenOr(read, () => unreadableMessage(id));
   const facts = [];
   for (const kind of FACT_KINDS) {
-    const fact = await storedAt(client, SUBJECTS.fact(kind, found.address), (text) => parseFactOf(text, { id, kind }).at, sayFault);
+    const fact = await storedAt(client, SUBJECTS.fact(kind, found.address), (text) => parseFactOf(text, { id, kind }), sayFault);
     if (fact !== undefined) facts.push([kind, () => given(fact)]);
   }
-  return { address: found.address, post: () => given(found.post), facts: () => factTimesOf(facts) };
+  return { address: found.address, post: () => given(found.post), facts: () => heldFacts(facts) };
 }
 
 /** The post at the address the record of its id gives; undefined where that could not be read, or the board holds no post there, which is said. */

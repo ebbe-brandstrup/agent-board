@@ -1,4 +1,4 @@
-import { factTimesOf } from '../../../src/unreadable.mjs';
+import { heldFacts } from '../../../src/unreadable.mjs';
 
 /**
  * The board's record as a decision looks it up (`RecordLookUp`), over values: its records by key,
@@ -14,7 +14,7 @@ export const recordOf = (records, refusals = [], acknowledged = []) => ({
     const found = records.find((record) => record.kind === 'post' && record.id.equals(id));
     return found === undefined ? undefined : { from: found.from, to: found.to, acknowledged: acknowledged.some((each) => each.equals(id)) };
   },
-  facts: (id) => factTimesOf(records.filter((record) => record.kind === 'fact' && record.about.equals(id)).map(({ fact, at }) => [fact, () => at])),
+  facts: (id) => heldFacts(records.filter((record) => record.kind === 'fact' && record.about.equals(id)).map((fact) => [fact.fact, () => fact])),
   refusal: (owner, name) => refusals.find((each) => each.owner.equals(owner) && each.name === name)?.refusal,
 });
 

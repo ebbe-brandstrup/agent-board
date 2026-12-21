@@ -1,7 +1,7 @@
 import { givenOr, readOr } from '../forwarder/faults-said.mjs';
 import { MemberId } from '../member-id.mjs';
 import { recordedRefusal } from '../refusal.mjs';
-import { factTimesOf, unreadableMessage } from '../unreadable.mjs';
+import { heldFacts, unreadableMessage } from '../unreadable.mjs';
 import { orUnavailable } from './record-hold.mjs';
 import { commitIn, isCommit, isNumbered, isOrdinal, lastCommitIn, ofCommit, ofCommitOrNone, ordinalIn } from './record-numbers.mjs';
 import { countedCommits, factRow, isNamed, placesOf, postRow, refusalRow, sayUnknownMarks } from './record-rows.mjs';
@@ -56,7 +56,7 @@ const COUNT = 'SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM t
  *   `unreadableMessage` for one that cannot be read
  * @property {(id: import('../ids.mjs').BoardId) => { from?: object, to?: object, acknowledged: boolean } | undefined} addressed
  *   a post's sender and recipient, each where the record can say who it is, and whether its acknowledgement is recorded, read without its text
- * @property {(id: import('../ids.mjs').BoardId) => object} facts the times of a post's facts (`factTimesOf`)
+ * @property {(id: import('../ids.mjs').BoardId) => object} facts a post's facts (`heldFacts`)
  * @property {(owner: object, name: string) => import('../refusal.mjs').BoardRefusal | undefined} refusal
  * @property {() => number} commitNumber the number of the record's last commit, 0 for none: every
  *   decision that records something raises it, in the transaction that records the decision. Throws
@@ -126,8 +126,8 @@ export function readerOf(database, sayFault) {
     const row = rowOf(statements.post, id);
     return row === undefined ? undefined : givenOr(postRow(row, sayFault).read, () => unreadableMessage(id));
   };
-  const factsOf = (id) => factTimesOf(orUnavailable(() => statements.facts.all(id.toString())).filter((row) => isNamed(row.about, row.kind, sayFault))
-    .map((row) => [row.kind, () => givenOr(factRow(row, sayFault).read, () => unreadableMessage(id)).at]));
+  const factsOf = (id) => heldFacts(orUnavailable(() => statements.facts.all(id.toString())).filter((row) => isNamed(row.about, row.kind, sayFault))
+    .map((row) => [row.kind, () => givenOr(factRow(row, sayFault).read, () => unreadableMessage(id))]));
   return {
     available: () => {
       orUnavailable(() => statements.available.get());

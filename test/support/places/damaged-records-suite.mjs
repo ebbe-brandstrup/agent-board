@@ -22,7 +22,7 @@ export const STORED_TEXT = 'SECRET words';
  *
  * @param {() => Promise<object>} openBoard as `boardPortSuite` takes it, its board also giving
  *   `placeDamaged(damages, { from, to })`, which leaves the board holding a message for each of
- *   `damages`, its post damaged so where the board keeps it, and resolves to their ids in order; and `damageFact(id, fact, { from, to })`,
+ *   `damages`, its post damaged so where the board keeps it, and resolves to their ids in order; `damageFact(id, fact, { from, to })`,
  *   which leaves the board holding that fact of a message as text that is no record
  * @param {string[]} damages the names of the damages this board's record can hold a post in
  */
@@ -135,6 +135,18 @@ export function damagedRecordsSuite(openBoard, damages) {
       assert.deepEqual(await portOf(studioCritic).facts(studioCritic, between.first), {});
       assert.equal((await portOf(critic).show(critic, between.first)).text, 'first');
       assert.deepEqual(await portOf(critic).markRead(between.first, critic), { recorded: true });
+      const next = await settles(signal, portOf(critic).nextUnread(critic, { session }), 'the next unread message is given');
+      assert.equal(next.id.toString(), between.damaged[0].toString());
+    });
+
+    test('an undeliverable fact that cannot be read refuses only its message\'s facts, and the message is still handed unread to the member\'s session and read as any other', async ({ signal }) => {
+      const { first } = between;
+      await board.damageFact(first, 'undeliverable', { from: builder, to: critic });
+      const refusal = await portOf(critic).facts(critic, first).then(() => assert.fail('answered'), (error) => error);
+      assert.deepEqual([refusal.code, isOfOneMessage(refusal), refusal.message.includes(first.toString()), refusal.message.includes(STORED_TEXT)], ['bad-record', true, true, false], refusal.message);
+      const handed = await settles(signal, portOf(critic).nextUnread(critic, { session }), 'the message is given');
+      assert.deepEqual(given([handed]), [{ id: first.toString(), text: 'first' }]);
+      assert.deepEqual(await portOf(critic).markRead(first, critic), { recorded: true });
       const next = await settles(signal, portOf(critic).nextUnread(critic, { session }), 'the next unread message is given');
       assert.equal(next.id.toString(), between.damaged[0].toString());
     });

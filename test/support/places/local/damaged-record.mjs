@@ -3,6 +3,8 @@ import { boardFolder } from '../../../../src/local/board-folder.mjs';
 import { loadSqlite } from '../../../../src/local/sqlite.mjs';
 import { BoardId } from '../../../../src/ids.mjs';
 import { readOwnedRecord } from '../../../../src/local/owned-record.mjs';
+import { newFact } from '../../../../src/records.mjs';
+import { recordedAsDecided } from './decided-records.mjs';
 import { STORED_TEXT } from '../damaged-records-suite.mjs';
 import { eventually, NO_CASE } from '../../values/watchdog.mjs';
 
@@ -29,9 +31,10 @@ export async function placeDamaged(board, damages, { from, to }) {
   return ids;
 }
 
-/** Leaves the record holding the message's `fact` as text that is no record, recording it first. */
+/** Leaves the record holding the message's `fact` as text that is no record, recording it first: a read as its recipient asks for it, and an undeliverable fact as the forwarder decides one. */
 export async function damageFact(board, id, fact, { to }) {
   if (fact === 'read') await board.port().markRead(id, to);
+  if (fact === 'undeliverable') await recordedAsDecided(board, [newFact({ fact, about: id, by: to, at: '2026-12-01T10:05:00.000Z', state: 'deaf' })]);
   await editedInRecord(board, (database) => database.prepare('UPDATE facts SET record = ? WHERE about = ? AND kind = ?').run(STORED_TEXT, id.toString(), fact));
 }
 

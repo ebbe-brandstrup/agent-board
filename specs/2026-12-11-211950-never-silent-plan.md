@@ -387,7 +387,7 @@ the damage made by each board's own place, each red first.
       runs two commands; `check:docs fails where HARNESSES.md omits a row's event, and where it names one no row maps`.
 - [x] **Run**; see them fail. **Implement**; run green with the quick gate and `node --run check:docs`. **Commit.**
 
-### T6: The undeliverable fact (P-UNDELIVERABLE)
+### [x] T6: The undeliverable fact (P-UNDELIVERABLE)
 
 **Files:** Modify `src/records.mjs`, `src/forwarder/decisions.mjs` where facts are made, `src/recorder/rows.mjs`,
 `src/recorder/view.mjs`, `src/recorder/spans.mjs`, the `facts` answer in both adapters. Tests:
@@ -410,12 +410,12 @@ the damage made by each board's own place, each red first.
       stepped showed it, on case A11 of the recorder's flow. Candidate: a column holding the order the messages were
       taken in, with README's query and the thread's index using it. The failing case gives the messages falling times.
       **Commit.**
-- [ ] **Write the failing cases:** `board facts for an undeliverable message says it waits for the member's next
+- [x] **Write the failing cases:** `board facts for an undeliverable message says it waits for the member's next
       session, that a plain re-post is a second message and the same --id is the same message, and that a later read
       means it was read`; `board state says what each state means`; `an undeliverable fact round-trips with its state and since`; `a read fact carrying
       state is refused bad-record`; `facts shows a read after an undeliverable, both`; `the view keeps the state and
       since`; `a span carries the undeliverable fact`; `an old view gets the answer the README states`.
-- [ ] **Run**; see them fail. **Implement**; run green. **Commit.**
+- [x] **Run**; see them fail. **Implement**; run green. **Commit.**
 
 ### T7: The forwarder writes it (P-DECIDE, A24)
 

@@ -6,6 +6,7 @@ import { damagedRecordsSuite } from './support/places/damaged-records-suite.mjs'
 import { recordsSuite } from './support/places/records-suite.mjs';
 import { damagesOnServer, damageFact, placeDamaged } from './support/places/nats/damaged-record.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
+import { recordedAsDecided } from './support/places/nats/decided-records.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
 import { requestFileName } from '../src/forwarder/requests.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -31,6 +32,7 @@ async function openNatsBoard() {
     placeRecordText: (member, text) => board.placeRecordText(member, text),
     placeDamaged: (damages, between) => placeDamaged(board.server, damages, between),
     damageFact: (id, fact, between) => damageFact(board.server, { ...between, id }, fact),
+    recordAsDecided: (records, between) => recordedAsDecided(board.server, records, between),
     close: () => board.close(),
   };
 }

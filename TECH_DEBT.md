@@ -559,3 +559,11 @@ looks again at its pace. A status that refused every pull for good would leave s
 No such status is known for the listener the board makes: the ones seen pass once the listener is stated again or its
 waiting pulls end. Revisit if a listen is found waiting while its server refuses each pull: a status that cannot pass
 would then be the listen's refusal.
+
+## Nothing checks that TESTING.md lists every test fixture
+
+TESTING.md says its fixture tables list each fixture under `test/support/`, and reviews found new fixtures missing from
+them twice. The rows were added each time, but nothing compares the tables with the folder, so the next new fixture can
+be missed the same way. A reader then looks for a fixture by its row and does not find it; no test or behaviour is
+affected. A check in `check:docs` that each file under `test/support/` has a row would close it; it is new tooling,
+which the owner decides. Revisit if a missing row is found a third time, or when `check:docs` is next extended.

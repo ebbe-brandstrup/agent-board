@@ -4,6 +4,7 @@ import { GRANTS, MEMBERS } from '../values/members.mjs';
 import { processIdentity } from '../../../src/harness-process.mjs';
 import { BoardId } from '../../../src/ids.mjs';
 import { MemberId } from '../../../src/member-id.mjs';
+import { meaningOfState } from '../../../src/records.mjs';
 import { BoardRefusal } from '../../../src/refusal.mjs';
 import { SessionId } from '../../../src/session-id.mjs';
 import { timeText } from '../../../src/time-forms.mjs';
@@ -49,6 +50,8 @@ export function a22State(openBoard) {
     await board.start();
   });
   afterEach(() => board.close());
+  /** A member's state as the board answers it, with what it means. */
+  const said = (state, since) => ({ state, ...(since === undefined ? {} : { since }), means: meaningOfState(state) });
   const stateTo = (reader = builder) => board.portAs(reader).memberState(critic);
   const presentTo = async (reader = builder) => (await board.portAs(reader).present(critic)).present;
 
@@ -57,11 +60,11 @@ export function a22State(openBoard) {
       const port = board.portAs(critic);
       const harness = await processIdentity(process.pid);
       await armedOn(port, session, waiter, harness);
-      assert.deepEqual([await presentTo(), await stateTo()], [true, { state: 'listening', since: timeText(AT_MS) }]);
+      assert.deepEqual([await presentTo(), await stateTo()], [true, said('listening', timeText(AT_MS))]);
       await port.recordLayer(critic, turnStarted(1));
-      assert.deepEqual([await presentTo(), await stateTo()], [true, { state: 'working', since: timeText(AT_MS + 1) }]);
+      assert.deepEqual([await presentTo(), await stateTo()], [true, said('working', timeText(AT_MS + 1))]);
       await armedOn(port, newerSession, newerWaiter, { ...harness, startedAt: `${harness.startedAt}-another-start` });
-      assert.deepEqual([await presentTo(), await stateTo()], [false, { state: 'offline' }]);
+      assert.deepEqual([await presentTo(), await stateTo()], [false, said('offline')]);
     });
 
     test('a heartbeat alone keeps a member listening, never offline, and deaf once it lapses', async ({ signal }) => {
@@ -74,7 +77,7 @@ export function a22State(openBoard) {
     });
 
     test('a member with no record reads deaf, with no since, and not present', async () => {
-      assert.deepEqual([await stateTo(), await presentTo()], [{ state: 'deaf' }, false]);
+      assert.deepEqual([await stateTo(), await presentTo()], [said('deaf'), false]);
     });
   });
 
@@ -149,7 +152,7 @@ export function a22State(openBoard) {
   describe('a record that does not parse is read as no record', () => {
     test("an earlier board's heartbeat where the record is kept reads deaf and not present, and a heartbeat replaces it", async () => {
       await board.placeRecordText(MEMBERS.critic, JSON.stringify({ until: timeText(FAR_AHEAD_MS) }));
-      assert.deepEqual([await stateTo(), await presentTo()], [{ state: 'deaf' }, false]);
+      assert.deepEqual([await stateTo(), await presentTo()], [said('deaf'), false]);
       assert.equal((await board.portAs(critic).heartbeat(critic, LONG_TTL_MS)).present, true);
       assert.equal((await stateTo()).state, 'listening');
     });

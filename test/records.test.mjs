@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { newPost, newFact, serialiseRecord, parseRecord } from '../src/records.mjs';
+import { FACT_KINDS, factAnswer, meaningOfState, meaningOfUndeliverable, newFact, newPost, outcomeOf, parseRecord, serialiseRecord } from '../src/records.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -136,3 +136,105 @@ for (const [line, code, reason] of malformed) {
     assert.throws(() => parseRecord(line), (error) => error instanceof BoardRefusal && error.code === code && reason.test(error.message));
   });
 }
+
+const STATES = ['working', 'listening', 'deaf', 'offline'];
+const undeliverable = () => newFact({ fact: 'undeliverable', about: m1, by: critic, at: '2026-11-27T10:05:00.000Z', state: 'deaf', since: '2026-11-27T10:00:00.000Z' });
+
+test('an undeliverable fact is a fourth kind of fact, carrying the state and since of the member it could not be delivered to', () => {
+  assert.deepEqual([...FACT_KINDS].sort(), ['answered', 'delivered', 'read', 'undeliverable']);
+  assert.deepEqual((({ fact, id, state, since }) => [fact, id, state, since])(undeliverable()), ['undeliverable', m1.factId('undeliverable'), 'deaf', '2026-11-27T10:00:00.000Z']);
+});
+
+test('an undeliverable fact round-trips with its state and since, and with no since where the state had none', () => {
+  const sinceUnknown = newFact({ fact: 'undeliverable', about: m2, by: builder, at: '2026-11-27T10:05:00.000Z', state: 'deaf' });
+  for (const record of [undeliverable(), sinceUnknown]) assert.deepStrictEqual(parseRecord(serialiseRecord(record)), record);
+  assert.deepEqual(JSON.parse(serialiseRecord(undeliverable())), {
+    kind: 'fact', id: m1.factId('undeliverable'), fact: 'undeliverable', about: m1.toString(), by: 'run/critic', at: '2026-11-27T10:05:00.000Z', state: 'deaf', since: '2026-11-27T10:00:00.000Z',
+  });
+  assert.equal('since' in sinceUnknown, false);
+});
+
+test('an undeliverable fact takes each state a member can be in', () => {
+  for (const state of STATES) assert.equal(newFact({ fact: 'undeliverable', about: m1, by: critic, at: '2026-11-27T10:05:00.000Z', state }).state, state);
+});
+
+test('an undeliverable fact without a state, with one no member can be in, or with a since that is no time is refused bad-record', () => {
+  const fact = { fact: 'undeliverable', about: m1, by: critic, at: '2026-11-27T10:05:00.000Z', state: 'deaf' };
+  for (const broken of [{ state: undefined }, { state: '' }, { state: 'asleep' }, { state: 7 }, ...badTimes.map((since) => ({ since }))]) {
+    assert.throws(() => newFact({ ...fact, ...broken }), refusedAs('bad-record'), JSON.stringify(broken));
+  }
+});
+
+test('a fact of any kind but undeliverable carrying a state or a since is refused bad-record', () => {
+  for (const kind of ['delivered', 'read', 'answered']) {
+    for (const extra of [{ state: 'deaf' }, { since: '2026-11-27T10:00:00.000Z' }]) {
+      assert.throws(() => newFact({ fact: kind, about: m1, by: critic, at: '2026-11-27T10:01:00.000Z', ...extra }), refusedAs('bad-record'), `${kind} ${JSON.stringify(extra)}`);
+      const line = JSON.stringify({ ...JSON.parse(serialiseRecord(newFact({ fact: kind, about: m1, by: critic, at: '2026-11-27T10:01:00.000Z' }))), ...extra });
+      assert.throws(() => parseRecord(line), refusedAs('bad-record'), line);
+    }
+  }
+});
+
+test("a fact's answer is its time, and an undeliverable fact's is its time, state and since with what it means", () => {
+  assert.equal(factAnswer(read), '2026-11-27T10:01:00.000Z');
+  assert.deepEqual(factAnswer(undeliverable()), { at: '2026-11-27T10:05:00.000Z', state: 'deaf', since: '2026-11-27T10:00:00.000Z', means: meaningOfUndeliverable('deaf') });
+  assert.deepEqual(Object.keys(factAnswer(newFact({ fact: 'undeliverable', about: m1, by: critic, at: '2026-11-27T10:05:00.000Z', state: 'offline' }))), ['at', 'state', 'means']);
+});
+
+test("A32 an undeliverable message's meaning names the state it was written in", () => {
+  for (const state of STATES) assert.match(meaningOfUndeliverable(state), new RegExp(`\\b${state}\\b`));
+});
+
+test("A32 an undeliverable message is said to be one no session of the member could be handed for the board's bound", () => {
+  for (const state of STATES) assert.match(meaningOfUndeliverable(state), /No session of the member could be handed this message for the board's bound/);
+});
+
+test('A32 an undeliverable message is said to wait on the board unread for the member\'s next session, without being sent again', () => {
+  for (const state of STATES) {
+    assert.match(meaningOfUndeliverable(state), /stays on the board unread/);
+    assert.match(meaningOfUndeliverable(state), /next session or run without being sent again/);
+  }
+});
+
+test('A32 an undeliverable message is said to be a second message where posted again, and the same message where posted with the same --id', () => {
+  for (const state of STATES) {
+    assert.match(meaningOfUndeliverable(state), /posting it again makes a second message the member will read as well/);
+    assert.match(meaningOfUndeliverable(state), /with the same --id is the same message and changes nothing/);
+  }
+});
+
+test('A32 an undeliverable message is said to have been read after all where a read is recorded later', () => {
+  for (const state of STATES) assert.match(meaningOfUndeliverable(state), /a read recorded later means it was read after all/);
+});
+
+test('A32 each state says what it means for a message posted to the member, and that it need not be posted again', () => {
+  const told = {
+    working: [/in a turn/, /where its receiver is attached/, /otherwise waits on the board unread for the member's next session or run/],
+    listening: [/receiver of the member's is attached/, /attached, or its heartbeat is live/, /when it next looks for its messages/],
+    deaf: [/no receiver attached/, /not in a turn/, /waits on the board unread until the member's next session or run/],
+    offline: [/harness has ended/, /waits on the board unread until the member's next session or run/],
+  };
+  for (const state of STATES) {
+    for (const part of told[state]) assert.match(meaningOfState(state), part, state);
+    assert.match(meaningOfState(state), /need not be posted again/, state);
+  }
+  assert.equal(new Set(STATES.map(meaningOfState)).size, STATES.length);
+});
+
+test('A32 being in a turn is not said to deliver a message, as a member can be working with no receiver attached', () => {
+  assert.doesNotMatch(meaningOfState('working'), /reaches (that|the) session(?! where)/);
+  assert.doesNotMatch(meaningOfState('working'), /without anything more/);
+});
+
+test("A32 no state's meaning promises a message to a session's next turn, which not every harness hands one", () => {
+  for (const state of STATES) assert.doesNotMatch(meaningOfState(state), /next turn/, state);
+});
+
+test("a post's outcome is read where its read is held, otherwise undeliverable where that is held, and otherwise none yet", () => {
+  const at = '2026-11-27T10:05:00.000Z';
+  assert.equal(outcomeOf({ delivered: at, read: at, undeliverable: factAnswer(undeliverable()) }), 'read');
+  assert.equal(outcomeOf({ delivered: at, read: at }), 'read');
+  assert.equal(outcomeOf({ delivered: at, undeliverable: factAnswer(undeliverable()) }), 'undeliverable');
+  assert.equal(outcomeOf({ delivered: at, answered: at }), undefined);
+  assert.equal(outcomeOf({}), undefined);
+});

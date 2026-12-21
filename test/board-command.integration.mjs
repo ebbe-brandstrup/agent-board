@@ -4,6 +4,7 @@ import { openBoard } from '../src/open-board.mjs';
 import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
+import { meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -149,9 +150,9 @@ test('a message id that is not a board id is a bad invocation, exit 2', () => {
   assert.deepEqual([status, value.refused], [2, 'bad-invocation']);
 });
 
-test('a member with no record is not present, and is deaf with no since', () => {
+test('a member with no record is not present, and is deaf with no since, said with what that means', () => {
   assert.deepEqual(runBoard('present', 'run/critic'), { status: 0, value: { present: false } });
-  assert.deepEqual(runBoard('state', 'run/critic'), { status: 0, value: { state: 'deaf' } });
+  assert.deepEqual(runBoard('state', 'run/critic'), { status: 0, value: { state: 'deaf', means: meaningOfState('deaf') } });
 });
 
 test('an error that is not a refusal is printed as one board-failed value with exit 1: a board folder that cannot be made', () => {

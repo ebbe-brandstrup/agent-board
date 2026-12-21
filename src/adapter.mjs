@@ -107,14 +107,16 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   networked board only with the member's credential.
  * - `memberRecord(member)` resolves to the member's record, or undefined where it has none, none
  *   that parses, or none the member wrote.
- * - `memberState(member)` resolves to `{ state, since? }`, the member's state now (`stateOf`), with the
+ * - `memberState(member)` resolves to `{ state, since?, means }`, the member's state now (`stateOf`) and
+ *   what it means (`meaningOfState`), with the
  *   recorded harness process checked on this host; `since` is absent where it is unknown.
  * - `heartbeat(member, ttl)` renews a waiter lease for a member with no harness, `ttl` milliseconds
  *   from now, as a `heartbeat` event (`applyBaseline`): it takes the member's record where the
  *   member is not present, and leaves it where it is, as a receiver armed and still listening. It
  *   resolves to the presence the record written gives then (`presenceOf`): `{ present: true, until }`,
  *   or `{ present: false }` for a lease of no length.
- * - `facts(reader, id)` resolves to `{ delivered?, read?, answered? }`, and to `{}` for a message
+ * - `facts(reader, id)` resolves to `{ delivered?, read?, answered?, undeliverable? }`, each as
+ *   `factAnswer` gives it, and to `{}` for a message
  *   the board does not hold and for one the reader may not read, the same answer for both. A message
  *   whose post alone cannot be read has its facts; one with a fact that cannot be read is refused `bad-record`.
  * - `present(member)` resolves to `{ present, receiver? }`, read from one state of the member's

@@ -30,9 +30,9 @@ const CHANGE_THE_FORM = "the form of what a local board keeps in its folder chan
 
 const newScratch = scratchFolders('board-form-');
 
-/** The tables, indexes and trigger of a local board's record, as a board of the form `1` holds them: written by hand, so no change to what makes them changes these. */
+/** The tables, indexes and trigger of a local board's record, as a board of the form `2` holds them: written by hand, so no change to what makes them changes these. */
 const HELD_RECORD = {
-  form: '1',
+  form: '2',
   statements: [
     'CREATE INDEX acknowledged ON posts (acknowledged_in, recipient) WHERE acknowledged_in IS NOT NULL',
     'CREATE INDEX acknowledged_by ON posts (recipient, acknowledged_in)',
@@ -73,22 +73,25 @@ test("the record a local board makes holds the tables its form says, so a change
 const POST_ID = '01JDQ0000000000000000000P1';
 const REFUSED_ID = '01JDQ0000000000000000000P2';
 const AT = '2026-12-08T10:00:00.000Z';
-const ENTRY = (kind, at, length) => `{"commit":1,"entries":[{"seq":1,"id":"${POST_ID}","kind":"${kind}","commit":1,"at":${at},"length":${length}}]}`;
+const ENTRY = (kind, at, length, seq = 1) => `{"seq":${seq},"id":"${POST_ID}","kind":"${kind}","commit":1,"at":${at},"length":${length}}`;
+const PAGE = (...entries) => `{"commit":1,"entries":[${entries.join(',')}]}`;
 const POST_LINE = `{"seq":1,"record":{"kind":"post","id":"${POST_ID}","from":"run/builder","to":"run/critic","text":"a question","verifiedBy":"grants-alone","thread":"${POST_ID}","at":"${AT}"}}\n`;
 const FACT_LINE = `{"seq":1,"record":{"kind":"fact","id":"${POST_ID}.delivered","fact":"delivered","about":"${POST_ID}","by":"run/builder","at":"${AT}"}}\n`;
+const UNDELIVERABLE_LINE = `{"seq":2,"record":{"kind":"fact","id":"${POST_ID}.undeliverable","fact":"undeliverable","about":"${POST_ID}","by":"run/critic","at":"${AT}","state":"deaf"}}\n`;
+const FACTS_PAGE = PAGE(ENTRY('delivered', 226, 185), ENTRY('undeliverable', 412, 207, 2));
 
 /**
- * Every file a local board of the form `1` holds once a forwarder claims its lease, a post from the
- * builder to the critic is requested, recorded and published with a refusal of another of the
- * builder's requests, and the critic has beaten its heart and been woken with the post: its name,
+ * Every file a local board of the form `2` holds once a forwarder claims its lease, a post from the
+ * builder to the critic is requested, recorded with its delivered and undeliverable facts and
+ * published with a refusal of another of the builder's requests, and the critic has beaten its heart and been woken with the post: its name,
  * and its text, a link's target, or `folder`. Written by hand, so no change to what writes them
  * changes these. The record is held by the case above; the publication mark's token is made at
  * random, so it is held as its shape.
  */
 const HELD_FOLDER = {
-  form: '1',
+  form: '2',
   files: {
-    'form': '1',
+    'form': '2',
     'forwarders': 'folder',
     'forwarders/lease': 'folder',
     'forwarders/lease/0': 'folder',
@@ -111,34 +114,35 @@ const HELD_FOLDER = {
     'views': 'folder',
     'views/.staging': 'folder',
     'views/commits': 'folder',
-    'views/commits/1': POST_LINE + FACT_LINE,
+    'views/commits/1': POST_LINE + FACT_LINE + UNDELIVERABLE_LINE,
     'views/members': 'folder',
     'views/members/run': 'folder',
     'views/members/run/builder': 'folder',
     'views/members/run/builder/.facts-sender': 'folder',
     'views/members/run/builder/.facts-sender/1': 'folder',
     'views/members/run/builder/.facts-sender/1/0': 'folder',
-    'views/members/run/builder/.facts-sender/1/0/0.json': ENTRY('delivered', 226, 185),
+    'views/members/run/builder/.facts-sender/1/0/0.json': FACTS_PAGE,
     'views/members/run/builder/.posts-sender': 'folder',
     'views/members/run/builder/.posts-sender/1': 'folder',
     'views/members/run/builder/.posts-sender/1/0': 'folder',
-    'views/members/run/builder/.posts-sender/1/0/0.json': ENTRY('post', 0, 225),
+    'views/members/run/builder/.posts-sender/1/0/0.json': PAGE(ENTRY('post', 0, 225)),
     'views/members/run/builder/.refusals': 'folder',
     [`views/members/run/builder/.refusals/${REFUSED_ID}.json`]: '{"commit":1,"code":"not-granted","why":"run/builder may not post to run/other","ofOneMessage":true}',
     'views/members/run/critic': 'folder',
     'views/members/run/critic/.facts-recipient': 'folder',
     'views/members/run/critic/.facts-recipient/1': 'folder',
     'views/members/run/critic/.facts-recipient/1/0': 'folder',
-    'views/members/run/critic/.facts-recipient/1/0/0.json': ENTRY('delivered', 226, 185),
+    'views/members/run/critic/.facts-recipient/1/0/0.json': FACTS_PAGE,
     'views/members/run/critic/.heads': 'folder',
     'views/members/run/critic/.heads/1': `{"commit":1,"unread":["${POST_ID}"],"unacknowledged":["${POST_ID}"]}`,
     'views/members/run/critic/.posts-recipient': 'folder',
     'views/members/run/critic/.posts-recipient/1': 'folder',
     'views/members/run/critic/.posts-recipient/1/0': 'folder',
-    'views/members/run/critic/.posts-recipient/1/0/0.json': ENTRY('post', 0, 225),
+    'views/members/run/critic/.posts-recipient/1/0/0.json': PAGE(ENTRY('post', 0, 225)),
     'views/messages': 'folder',
     [`views/messages/${POST_ID}.delivered`]: '-> 1.226.185:run/builder:run/critic',
     [`views/messages/${POST_ID}.post`]: '-> 1.0.225:run/builder:run/critic',
+    [`views/messages/${POST_ID}.undeliverable`]: '-> 1.412.207:run/builder:run/critic',
     'views/published': 'folder',
     'views/published/0': 'folder',
     'views/published/0/0.json': '{"commit":1,"token":"<32 hex digits>"}',
@@ -159,7 +163,7 @@ async function heldUnder(root) {
   return held;
 }
 
-test("what a local board keeps in its folder for one post and one refusal, its views, its forwarder lease and its members' files, is what its form says, so a change to them changes the board's form", async () => {
+test("what a local board keeps in its folder for one post, its facts and one refusal, its views, its forwarder lease and its members' files, is what its form says, so a change to them changes the board's form", async () => {
   const clock = virtualClock();
   const timing = timingOf(undefined, clock);
   const root = path.join(await newScratch(), 'board');
@@ -172,7 +176,7 @@ test("what a local board keeps in its folder for one post and one refusal, its v
   const record = openRecordForWriting(folder.record, { clock });
   try {
     await record.decideAll([
-      () => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'a question', verifiedBy: 'grants-alone', at: timeText(clock.now()), threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at: timeText(clock.now()) })] }),
+      () => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'a question', verifiedBy: 'grants-alone', at: timeText(clock.now()), threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at: timeText(clock.now()) }), newFact({ fact: 'undeliverable', about: id, by: critic, at: timeText(clock.now()), state: 'deaf' })] }),
       () => ({ outcome: 'refused', owner: builder, name: `${REFUSED_ID}.json`, refusal: ofOneMessage(new BoardRefusal('not-granted', 'run/builder may not post to run/other')) }),
     ]);
     await publish(folder, record, { now: clock.now });

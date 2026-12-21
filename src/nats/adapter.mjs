@@ -13,7 +13,7 @@ import { grantedToPost, readRecords } from './history.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { STREAM } from './layout.mjs';
 import { requestsOf } from './request-slots.mjs';
-import { handedItem, timesRead } from '../unreadable.mjs';
+import { factsRead, handedItem } from '../unreadable.mjs';
 import { isHeldAt, itemOf, postAt, readableMessage, shownMessage } from './messages.mjs';
 import { readableFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -160,7 +160,7 @@ async function markRead(client, connection, id, reader, timing) {
 async function facts(client, reader, id) {
   requireCaller(client, reader);
   const found = await readableMessage(client, BoardId.parse(String(id)));
-  return found === undefined ? {} : timesRead(await found.facts());
+  return found === undefined ? {} : factsRead(await found.facts());
 }
 
 async function show(client, reader, id) {

@@ -2635,7 +2635,7 @@ var SUBCOMMANDS = Object.freeze({
   ),
   facts: subcommand(
     "<msg> --as <id>",
-    "Prints when the message <msg> was delivered, read and answered, when <id> is its recipient or may read its sender\u2019s posts; nothing otherwise, as for a message the board does not hold. Refused `bad-record` where one of those facts is held and cannot be read.",
+    "Prints when the message <msg> was delivered, read and answered, when <id> is its recipient or may read its sender\u2019s posts, and, where the board holds that no session of its recipient could be handed it, `undeliverable`: { at, state, since, means }, the recipient\u2019s state then and since when, and what that means and what to do; nothing otherwise, as for a message the board does not hold. Refused `bad-record` where one of those facts is held and cannot be read.",
     async ({ msg, as }, io2) => (await io2.port()).facts(as, msg)
   ),
   present: subcommand(
@@ -2645,7 +2645,7 @@ var SUBCOMMANDS = Object.freeze({
   ),
   state: subcommand(
     "<id>",
-    "Prints the state of the member <id> and since when: `working` in a turn, `listening` with a waiter attached, `deaf` with neither, `offline` once its harness has ended; `since` is left out where it is unknown.",
+    "Prints the state of the member <id>, since when, and what it means for a message posted to the member and what to do, { state, since, means }: `working` in a turn, `listening` with a waiter attached, `deaf` with neither, `offline` once its harness has ended; `since` is left out where it is unknown.",
     async ({ id }, io2) => (await io2.port()).memberState(id)
   ),
   posts: subcommand(
@@ -3501,7 +3501,7 @@ import { lstat as lstat2, readdir as readdir3, stat as stat2 } from "node:fs/pro
 import { userInfo as userInfo3 } from "node:os";
 
 // src/board-form.mjs
-var BOARD_FORM = "1";
+var BOARD_FORM = "2";
 
 // src/local/folder-form.mjs
 var START_ANEW = "this build does not read it, so start a new board folder";
@@ -4098,12 +4098,23 @@ import { open as open3, readdir as readdir4, readlink } from "node:fs/promises";
 import path9 from "node:path";
 
 // src/records.mjs
-var FACT_KINDS = Object.freeze(["delivered", "read", "answered"]);
+var STATE_MEANINGS = Object.freeze({
+  working: "The member's session is in a turn; a message posted to it now reaches the session where its receiver is attached, and otherwise waits on the board unread for the member's next session or run; it need not be posted again.",
+  listening: "A receiver of the member's is attached, or its heartbeat is live, so a message posted to it now is handed to the member when it next looks for its messages; it need not be posted again.",
+  deaf: "The member has no receiver attached and its session is not in a turn, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again.",
+  offline: "The member's harness has ended, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again."
+});
+var FACTS = Object.freeze({
+  delivered: { fields: {} },
+  read: { fields: {} },
+  answered: { fields: {} },
+  undeliverable: { fields: { state: "text", since: "time?" }, means: ({ state }) => meaningOfUndeliverable(state) }
+});
+var FACT_KINDS = Object.freeze(Object.keys(FACTS));
+var CARRIED_FIELDS = Object.freeze([...new Set(Object.values(FACTS).flatMap(({ fields }) => Object.keys(fields)))]);
 var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone"]);
-var RECORDS = {
-  post: { id: "text", from: "text", to: "text", text: "string", verifiedBy: "text", thread: "text", at: "time", replyTo: "text?" },
-  fact: { id: "text", fact: "text", about: "text", by: "text", at: "time" }
-};
+var POST_FIELDS = { id: "text", from: "text", to: "text", text: "string", verifiedBy: "text", thread: "text", at: "time", replyTo: "text?" };
+var FACT_FIELDS = { id: "text", fact: "text", about: "text", by: "text", at: "time" };
 var MEMBER_FIELDS = ["from", "to", "by"];
 var BOARD_ID_FIELDS = ["id", "thread", "replyTo", "about"];
 var REFUSAL4 = { code: "bad-record", what: "a record" };
@@ -4113,9 +4124,24 @@ function newPost({ id, from, to, text: text2, verifiedBy, replyTo, at, threadOf 
   const thread = replyTo === void 0 ? id : parentThread(replyTo, threadOf);
   return checkedRecord({ ...post3, thread: boardIdAsText(thread) });
 }
-function newFact({ fact, about, by, at }) {
+function newFact({ fact, about, by, at, state, since }) {
   const subject = requireBoardId(about);
-  return checkedRecord({ kind: "fact", id: typeof fact === "string" ? subject.factId(fact) : void 0, fact, about: subject.toString(), by: memberIdAsText(by), at });
+  return checkedRecord({ kind: "fact", id: typeof fact === "string" ? subject.factId(fact) : void 0, fact, about: subject.toString(), by: memberIdAsText(by), at, state, since });
+}
+function factAnswer(fact) {
+  const { means } = FACTS[fact.fact];
+  if (means === void 0) return fact.at;
+  const carried = Object.fromEntries(carriedFields(fact.fact).filter((name) => fact[name] !== void 0).map((name) => [name, fact[name]]));
+  return { at: fact.at, ...carried, means: means(fact) };
+}
+function carriedFields(kind) {
+  return Object.keys(FACTS[kind].fields);
+}
+function meaningOfState(state) {
+  return STATE_MEANINGS[state];
+}
+function meaningOfUndeliverable(state) {
+  return `No session of the member could be handed this message for the board's bound while the member was ${state}: it stays on the board unread and reaches the member's next session or run without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
 }
 function handedMessage({ id, from, thread, text: text2, verifiedBy }) {
   return { id, from, thread, text: text2, verifiedBy };
@@ -4148,12 +4174,15 @@ function parseFactOf(text2, { id, kind }) {
   return fact;
 }
 function checkedRecord(plain) {
-  const fields = kinded(plain, { key: "kind", kinds: RECORDS }, REFUSAL4);
+  const fields = kinded(plain, { key: "kind", kinds: { post: POST_FIELDS, fact: factFieldsOf(plain) } }, REFUSAL4);
   if (fields.kind === "post" && !VERIFIED_BY.includes(fields.verifiedBy)) {
     throw new BoardRefusal("bad-record", `a post's sender is verified by ${VERIFIED_BY.join(", ")}, not ${JSON.stringify(fields.verifiedBy)}`);
   }
   if (fields.kind === "fact" && !FACT_KINDS.includes(fields.fact)) {
     throw new BoardRefusal("bad-fact", `a fact is ${FACT_KINDS.join(", ")}, not ${JSON.stringify(fields.fact)}`);
+  }
+  if ("state" in fields && !Object.hasOwn(STATE_MEANINGS, fields.state)) {
+    throw new BoardRefusal("bad-record", `a fact's state is ${Object.keys(STATE_MEANINGS).join(", ")}, not ${JSON.stringify(fields.state)}`);
   }
   for (const name of MEMBER_FIELDS.filter((field) => field in fields)) fields[name] = MemberId.parse(fields[name]);
   for (const name of BOARD_ID_FIELDS.filter((field) => field in fields && !(fields.kind === "fact" && field === "id"))) fields[name] = BoardId.parse(fields[name]);
@@ -4161,6 +4190,10 @@ function checkedRecord(plain) {
     throw new BoardRefusal("bad-record", `a fact's id is its message's id and its kind, ${fields.about.factId(fields.fact)}, not ${JSON.stringify(fields.id)}`);
   }
   return Object.freeze(fields);
+}
+function factFieldsOf(plain) {
+  const named = typeof plain?.fact === "string" && Object.hasOwn(FACTS, plain.fact);
+  return named ? { ...FACT_FIELDS, ...FACTS[plain.fact].fields } : FACT_FIELDS;
 }
 function parentThread(replyTo, threadOf) {
   const thread = threadOf(replyTo);
@@ -4208,12 +4241,12 @@ function standInWhereUnreadable(id) {
 function unreadableRefusal({ owner, name }) {
   return new BoardRefusal("bad-record", `the board refused ${owner}'s request ${name}, and cannot read the reason it recorded; a new request, such as a post under another id, is decided afresh`);
 }
-function factTimesOf(held) {
+function heldFacts(held) {
   const facts3 = {};
-  for (const [kind, get] of held) Object.defineProperty(facts3, kind, { get, enumerable: true });
+  for (const [kind, read2] of held) Object.defineProperty(facts3, kind, { get: () => factAnswer(read2()), enumerable: true });
   return facts3;
 }
-var timesRead = (facts3) => ({ ...facts3 });
+var factsRead = (facts3) => ({ ...facts3 });
 
 // src/local/view-answers.mjs
 var NOT_SHOWN = Object.freeze({ address: void 0, post: () => void 0, facts: () => ({}) });
@@ -4223,7 +4256,7 @@ function publishedMessage(files, mark) {
   return {
     address: files.post.address,
     post: () => files.post.record(),
-    facts: () => factTimesOf(files.facts.filter(covered).map(({ kind, record }) => [kind, () => record().at]))
+    facts: () => heldFacts(files.facts.filter(covered).map(({ kind, record }) => [kind, record]))
   };
 }
 function lookUpOf({ member, head, messages, refusals }) {
@@ -4823,7 +4856,7 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
     armedReceiver: async (member) => armedReceiverOf(await store.readOwn(member)),
     memberState: async (member) => {
       const { state, since } = await stateNow(member);
-      return since === void 0 ? { state } : { state, since };
+      return { state, ...since === void 0 ? {} : { since }, means: meaningOfState(state) };
     },
     present: async (member) => {
       const record = await store.read(member);
@@ -5681,7 +5714,7 @@ function settledView({ address, facts: facts3 }, member, asked) {
 async function facts(folder, reader, id) {
   const grants = await readGrants(folder.grants);
   const message = await readViews(folder, (views) => views.messageAsSeenBy(reader, id));
-  return isShownTo(grants, reader, message.address) ? timesRead(message.facts()) : {};
+  return isShownTo(grants, reader, message.address) ? factsRead(message.facts()) : {};
 }
 async function show(folder, reader, id) {
   const message = await readMessage(folder, id, reader);
@@ -6114,7 +6147,7 @@ function readerOf(database, sayFault) {
     const row = rowOf(statements.post, id);
     return row === void 0 ? void 0 : givenOr(postRow(row, sayFault).read, () => unreadableMessage(id));
   };
-  const factsOf = (id) => factTimesOf(orUnavailable(() => statements.facts.all(id.toString())).filter((row) => isNamed(row.about, row.kind, sayFault)).map((row) => [row.kind, () => givenOr(factRow(row, sayFault).read, () => unreadableMessage(id)).at]));
+  const factsOf = (id) => heldFacts(orUnavailable(() => statements.facts.all(id.toString())).filter((row) => isNamed(row.about, row.kind, sayFault)).map((row) => [row.kind, () => givenOr(factRow(row, sayFault).read, () => unreadableMessage(id))]));
   return {
     available: () => {
       orUnavailable(() => statements.available.get());
@@ -18543,9 +18576,9 @@ async function factsAt(client, id, subjectOf) {
   const held = [];
   for (const kind of FACT_KINDS) {
     const fact = await recordAt2(client, subjectOf(kind), (stored2) => parseFactOf(stored2.string(), { id, kind }));
-    if (fact !== void 0) held.push([kind, () => given(id, fact)().at]);
+    if (fact !== void 0) held.push([kind, given(id, fact)]);
   }
-  return factTimesOf(held);
+  return heldFacts(held);
 }
 async function postAt(client, address) {
   const post3 = await recordAt2(client, SUBJECTS.post(address), (stored2) => postOf(stored2, address));
@@ -18714,10 +18747,10 @@ async function messageAt(client, id, { filters, sayFault }) {
   const given2 = (read2) => givenOr(read2, () => unreadableMessage(id));
   const facts3 = [];
   for (const kind of FACT_KINDS) {
-    const fact = await storedAt(client, SUBJECTS.fact(kind, found.address), (text2) => parseFactOf(text2, { id, kind }).at, sayFault);
+    const fact = await storedAt(client, SUBJECTS.fact(kind, found.address), (text2) => parseFactOf(text2, { id, kind }), sayFault);
     if (fact !== void 0) facts3.push([kind, () => given2(fact)]);
   }
-  return { address: found.address, post: () => given2(found.post), facts: () => factTimesOf(facts3) };
+  return { address: found.address, post: () => given2(found.post), facts: () => heldFacts(facts3) };
 }
 async function postIndexed(client, id, address, sayFault) {
   if (address === void 0) return void 0;
@@ -19287,7 +19320,7 @@ async function markRead2(client, connection, id, reader, timing) {
 async function facts2(client, reader, id) {
   requireCaller(client, reader);
   const found = await readableMessage(client, BoardId.parse(String(id)));
-  return found === void 0 ? {} : timesRead(await found.facts());
+  return found === void 0 ? {} : factsRead(await found.facts());
 }
 async function show2(client, reader, id) {
   requireCaller(client, reader);
@@ -19760,44 +19793,47 @@ async function sleptUnlessStopped(watch, signal, clock) {
 }
 
 // src/recorder/rows.mjs
+var MESSAGE_KIND = "post";
 function rowsOf(records2) {
   const messages = /* @__PURE__ */ new Map();
   const facts3 = /* @__PURE__ */ new Map();
   for (const record of records2) {
-    if (record.kind === "post") messages.set(record.id.toString(), messageRow(record));
+    if (record.kind === MESSAGE_KIND) messages.set(record.id.toString(), messageRow(record));
     else facts3.set(record.id, factRow2(record));
   }
   return { messages: [...messages.values()], facts: [...facts3.values()] };
 }
 function messageRow({ id, place, thread, from, to, replyTo, verifiedBy, at, text: text2 }) {
   if (!Number.isSafeInteger(place)) throw new TypeError(`the post ${id} was given without its place in the board's order, which the board's records give every post`);
-  return { id: id.toString(), place, thread: thread.toString(), sender: from.toString(), recipient: to.toString(), replyTo: replyTo?.toString() ?? null, verifiedBy, at, text: text2 };
+  return { kind: MESSAGE_KIND, id: id.toString(), place, thread: thread.toString(), sender: from.toString(), recipient: to.toString(), replyTo: replyTo?.toString() ?? null, verifiedBy, at, text: text2 };
 }
-function factRow2({ about, fact, by, at }) {
-  return { message: about.toString(), kind: fact, by: by.toString(), at };
+function factRow2(record) {
+  const { id, about, fact, by, at } = record;
+  const carried = Object.fromEntries(CARRIED_FIELDS.map((field) => [field, record[field] ?? null]));
+  return { id, message: about.toString(), kind: fact, by: by.toString(), at, ...carried };
 }
 
 // src/recorder/spans.mjs
+import { createHash as createHash3 } from "node:crypto";
 var SPAN_KIND_PRODUCER = 4;
+var SPAN_KIND_INTERNAL = 1;
 var NANOS_PER_MILLISECOND = 1000000n;
-function spansOf(messages) {
+function spansOf(rows) {
   return {
     resourceSpans: [{
       resource: { attributes: [attribute("service.name", "agent-board")] },
-      scopeSpans: [{ scope: { name: "agent-board recorder" }, spans: messages.map(spanOf) }]
+      scopeSpans: [{ scope: { name: "agent-board recorder" }, spans: rows.map((row) => row.kind === MESSAGE_KIND ? messageSpanOf(row) : factSpanOf(row)) }]
     }]
   };
 }
-function spanOf({ id, thread, sender, recipient, replyTo, verifiedBy, at, text: text2 }) {
-  const time = (BigInt(msOfTime(at)) * NANOS_PER_MILLISECOND).toString();
+function messageSpanOf({ id, thread, sender, recipient, replyTo, verifiedBy, at, text: text2 }) {
   return {
     traceId: BoardId.parse(thread).hex(),
     spanId: spanIdOf(id),
     ...replyTo === null ? {} : { parentSpanId: spanIdOf(replyTo) },
     name: "board message",
     kind: SPAN_KIND_PRODUCER,
-    startTimeUnixNano: time,
-    endTimeUnixNano: time,
+    ...timesOf(at),
     attributes: [
       attribute("gen_ai.conversation.id", thread),
       attribute("board.message.id", id),
@@ -19808,6 +19844,27 @@ function spanOf({ id, thread, sender, recipient, replyTo, verifiedBy, at, text: 
       attribute("board.message.text", text2)
     ]
   };
+}
+function factSpanOf(row) {
+  const { id, message, kind, thread, at } = row;
+  const known = carriedFields(kind).filter((field) => row[field] !== null && row[field] !== void 0);
+  return {
+    traceId: BoardId.parse(thread).hex(),
+    spanId: createHash3("sha256").update(id).digest("hex").slice(0, 16),
+    parentSpanId: spanIdOf(message),
+    name: `board ${kind}`,
+    kind: SPAN_KIND_INTERNAL,
+    ...timesOf(at),
+    attributes: [
+      attribute("board.message.id", message),
+      attribute("board.fact.kind", kind),
+      ...known.map((field) => attribute(`board.fact.${field}`, row[field]))
+    ]
+  };
+}
+function timesOf(at) {
+  const time = (BigInt(msOfTime(at)) * NANOS_PER_MILLISECOND).toString();
+  return { startTimeUnixNano: time, endTimeUnixNano: time };
 }
 function spanIdOf(id) {
   return BoardId.parse(id).hex().slice(16);
@@ -19929,7 +19986,7 @@ function* sentFromQueue() {
 // src/recorder/view.mjs
 var { DatabaseSync: DatabaseSync2 } = await loadSqlite();
 var VIEW_APPLICATION_ID = 1114600036;
-var VIEW_FORM = 1;
+var VIEW_FORM = 2;
 var PRAGMAS = "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;";
 var SCHEMA2 = `
   PRAGMA application_id = ${VIEW_APPLICATION_ID};
@@ -19937,9 +19994,10 @@ var SCHEMA2 = `
   CREATE TABLE messages (id TEXT PRIMARY KEY, place INTEGER NOT NULL, thread TEXT NOT NULL, sender TEXT NOT NULL,
     recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL);
   CREATE INDEX messages_by_thread ON messages (thread, place);
-  CREATE TABLE facts (message TEXT NOT NULL, kind TEXT NOT NULL, member TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (message, kind));
+  CREATE TABLE facts (message TEXT NOT NULL, kind TEXT NOT NULL, member TEXT NOT NULL, at TEXT NOT NULL, state TEXT, since TEXT,
+    PRIMARY KEY (message, kind));
   CREATE TABLE position (only INTEGER PRIMARY KEY CHECK (only = 1), position TEXT NOT NULL);
-  CREATE TABLE unsent_spans (seq INTEGER PRIMARY KEY, message TEXT NOT NULL UNIQUE);
+  CREATE TABLE unsent_spans (seq INTEGER PRIMARY KEY, span TEXT NOT NULL UNIQUE, message TEXT NOT NULL, kind TEXT NOT NULL);
 `;
 var BUSY_CODES = /* @__PURE__ */ new Set([5, 6]);
 async function openView(file, { clock, signal }) {
@@ -19949,12 +20007,18 @@ async function openView(file, { clock, signal }) {
     position: database.prepare("SELECT position FROM position"),
     setPosition: database.prepare("INSERT INTO position (only, position) VALUES (1, ?) ON CONFLICT (only) DO UPDATE SET position = excluded.position"),
     message: database.prepare("INSERT OR IGNORE INTO messages (id, place, thread, sender, recipient, reply_to, verified_by, at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-    fact: database.prepare("INSERT OR IGNORE INTO facts (message, kind, member, at) VALUES (?, ?, ?, ?)"),
-    queue: database.prepare("INSERT OR IGNORE INTO unsent_spans (message) VALUES (?)"),
+    fact: database.prepare("INSERT OR IGNORE INTO facts (message, kind, member, at, state, since) VALUES (?, ?, ?, ?, ?, ?)"),
+    queue: database.prepare("INSERT OR IGNORE INTO unsent_spans (span, message, kind) VALUES (?, ?, ?)"),
+    held: database.prepare("SELECT 1 FROM messages WHERE id = ?"),
+    factsOf: database.prepare("SELECT kind FROM facts WHERE message = ? ORDER BY rowid"),
     newestOfEachSender: database.prepare("SELECT id, max(place) AS place FROM messages GROUP BY sender ORDER BY place DESC"),
     newestFact: database.prepare("SELECT message FROM facts ORDER BY at DESC, message DESC LIMIT 1"),
-    unsent: database.prepare("SELECT messages.* FROM unsent_spans JOIN messages ON messages.id = unsent_spans.message ORDER BY unsent_spans.seq LIMIT ?"),
-    sent: database.prepare("DELETE FROM unsent_spans WHERE message = ?")
+    unsent: database.prepare(`SELECT unsent_spans.span, unsent_spans.kind AS span_kind, messages.*, facts.member, facts.at AS fact_at,
+        ${CARRIED_FIELDS.map((field) => `facts.${field}`).join(", ")}
+      FROM unsent_spans JOIN messages ON messages.id = unsent_spans.message
+      LEFT JOIN facts ON facts.message = unsent_spans.message AND facts.kind = unsent_spans.kind
+      ORDER BY unsent_spans.seq LIMIT ?`),
+    sent: database.prepare("DELETE FROM unsent_spans WHERE span = ?")
   };
   return {
     file,
@@ -19971,9 +20035,15 @@ async function openView(file, { clock, signal }) {
       for (const row of messages) {
         const { changes } = statements.message.run(row.id, row.place, row.thread, row.sender, row.recipient, row.replyTo, row.verifiedBy, row.at, row.text);
         added += changes;
-        if (changes > 0) statements.queue.run(row.id);
+        if (changes === 0) continue;
+        statements.queue.run(row.id, row.id, MESSAGE_KIND);
+        for (const { kind } of statements.factsOf.all(row.id)) statements.queue.run(BoardId.parse(row.id).factId(kind), row.id, kind);
       }
-      for (const { message, kind, by, at } of facts3) added += statements.fact.run(message, kind, by, at).changes;
+      for (const { id, message, kind, by, at, state, since } of facts3) {
+        const { changes } = statements.fact.run(message, kind, by, at, state, since);
+        added += changes;
+        if (changes > 0 && statements.held.get(message) !== void 0) statements.queue.run(id, message, kind);
+      }
       statements.setPosition.run(position);
       return added;
     })),
@@ -19982,7 +20052,7 @@ async function openView(file, { clock, signal }) {
       const fact = statements.newestFact.get()?.message;
       return ids.length > 0 || fact === void 0 ? ids : [fact];
     },
-    unsent: (most) => statements.unsent.all(most).map(messageRow2),
+    unsent: (most) => statements.unsent.all(most).map(queuedRow),
     sent: (ids) => writing(() => inTransaction2(database, () => {
       for (const id of ids) statements.sent.run(id);
     })),
@@ -20021,8 +20091,13 @@ function withPragmas(database) {
 function notAView(file, why) {
   return new BoardRefusal("bad-view", `${file} is not a recorder's view of the board (${why}); name another file, or remove it and the recorder makes it`);
 }
+function queuedRow(row) {
+  if (row.span_kind === MESSAGE_KIND) return messageRow2(row);
+  const carried = Object.fromEntries(CARRIED_FIELDS.map((field) => [field, row[field]]));
+  return { id: row.span, message: row.id, kind: row.span_kind, by: row.member, at: row.fact_at, ...carried, thread: row.thread };
+}
 function messageRow2(row) {
-  return { id: row.id, place: row.place, thread: row.thread, sender: row.sender, recipient: row.recipient, replyTo: row.reply_to, verifiedBy: row.verified_by, at: row.at, text: row.text };
+  return { kind: MESSAGE_KIND, id: row.id, place: row.place, thread: row.thread, sender: row.sender, recipient: row.recipient, replyTo: row.reply_to, verifiedBy: row.verified_by, at: row.at, text: row.text };
 }
 function inTransaction2(database, work) {
   database.exec("BEGIN IMMEDIATE");
@@ -20067,7 +20142,7 @@ async function recordBoard({ port, member, file, where, send: send2, watch, emit
 // src/recorder/command.mjs
 var RECORD4 = subcommand(
   "--as <id> [--view <name>] [--watch <ms>]",
-  `Reads every record the board gives the member <id>, from the board's start, into the SQLite view --view (on the local board, board.sqlite beside the board's folder where none is named): one row per message and per fact, a message's row holding its place in the order the board took its messages in, by which a thread reads back in order. Where BOARD_OTLP_ENDPOINT names an OTLP/HTTP trace receiver, it also sends one span per message there, its thread as gen_ai.conversation.id, with PHOENIX_API_KEY as its key where set. It prints { "recording", "view" } first; without --watch it makes one pass and prints what it recorded and sent; with --watch it makes a pass every <ms>, printing a line for each that recorded or sent something, until SIGTERM or SIGINT stops it. A message of which the board holds something it cannot read is printed once, { "unreadable": { "message", "why" } }, and what cannot be read makes no row; everything else is recorded. It refuses a member the board lets post (may-post), a view holding what the board does not give the member, and a view of another form than this recorder writes (bad-view): remove that file, and the recorder makes it again from the board.`,
+  `Reads every record the board gives the member <id>, from the board's start, into the SQLite view --view (on the local board, board.sqlite beside the board's folder where none is named): one row per message and per fact, a message's row holding its place in the order the board took its messages in, by which a thread reads back in order. Where BOARD_OTLP_ENDPOINT names an OTLP/HTTP trace receiver, it also sends one span per message there, its thread as gen_ai.conversation.id, and one per fact whose message the view holds, a child of its message's span named for the fact's kind (a fact of a message that makes no row has no span), with PHOENIX_API_KEY as its key where set. A pass's sent counts both. It prints { "recording", "view" } first; without --watch it makes one pass and prints what it recorded and sent; with --watch it makes a pass every <ms>, printing a line for each that recorded or sent something, until SIGTERM or SIGINT stops it. A message of which the board holds something it cannot read is printed once, { "unreadable": { "message", "why" } }, and what cannot be read makes no row; everything else is recorded. It refuses a member the board lets post (may-post), a view holding what the board does not give the member, and a view of another form than this recorder writes (bad-view): remove that file, and the recorder makes it again from the board.`,
   async ({ as, view, watch }, io2) => {
     const board = await io2.board();
     const file = viewFileOf({ named: view, board: board.view, cwd: process.cwd() });

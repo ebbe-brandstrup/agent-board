@@ -49,16 +49,17 @@ export const SPANS_PER_SEND = 100;
  * - `{ ask: ASKS.position }`: the view's position, undefined for a view that has none yet; asked once a pass.
  * - `{ ask: ASKS.records, after }`: `{ records, position }`, the board's records after `after`.
  * - `{ ask: ASKS.apply, rows, position }`: how many of the rows were new to the view.
- * - `{ ask: ASKS.unsent, most }`: the message rows queued for their spans, oldest first, at most `most`.
+ * - `{ ask: ASKS.unsent, most }`: the rows of the messages and facts queued for their spans, oldest first,
+ *   at most `most`, each with its span's id as `id`.
  * - `{ ask: ASKS.send, body }`: nothing, once the trace receiver took the OTLP request `body`.
- * - `{ ask: ASKS.sent, ids }`: nothing, once those messages' spans are no longer queued.
+ * - `{ ask: ASKS.sent, ids }`: nothing, once the spans of those ids, messages' and facts', are no longer queued.
  * - `{ ask: ASKS.sleep }`: whether the wait before the next pass ran to its end, rather than being stopped.
  *
  * @param {{ member: import('../member-id.mjs').MemberId, where: string, file: string, watching: boolean, sending: boolean }} input
  *   the recorder's member; the board and the view's file, as its lines name them; whether it watches;
  *   and whether there is a trace receiver
  * @returns {Generator<object, { pass: { recorded: number, sent: number } } | { stopped: string }, unknown>}
- *   whose result is what its one pass did, or, watching, `{ stopped: where }`
+ *   whose result is what its one pass did, `sent` counting the spans of messages and of facts, or, watching, `{ stopped: where }`
  * @throws {BoardRefusal} `may-post`; `bad-view`; and every refusal of a pass but `no-board` while watching
  */
 export function* recorderWalk({ member, where, file, watching, sending }) {
