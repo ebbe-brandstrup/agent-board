@@ -26,6 +26,12 @@ const messageSaying = (text) => {
   return { id, from: MemberId.parse('run/builder'), thread: id, text, verifiedBy: 'credential' };
 };
 
+/** The time the board's clock reads for the hooks, and its turn lease. */
+const START = msOfTime('2026-12-10T00:00:00.000Z');
+const TURN_LEASE = 600_000;
+/** An argument of a call on the board as a case reads it: an event as its JSON, anything else as its text. */
+const asRecorded = (arg) => (arg?.constructor === Object ? JSON.stringify(arg) : String(arg));
+
 /**
  * What the hooks reach: a board whose answers and reads are the ones given, and a file system holding
  * `files`, a transcript of one typed prompt by default, which a hook's writes change in place unless
@@ -41,13 +47,14 @@ function reaching({ present = false, armed, refusal, files = { '/transcript': ty
     markRead: () => ({ recorded: true }),
   };
   const operation = (name) => async (...args) => {
-    calls.push([name, ...args.map(String)]);
+    calls.push([name, ...args.map(asRecorded)]);
     fail();
     return answers[name]?.();
   };
   const isAnOperation = (name) => typeof name === 'string' && name !== 'then';
   const port = new Proxy({}, { get: (_, name) => (isAnOperation(name) ? operation(name) : undefined) });
   const io = {
+    board: async () => { calls.push(['open']); return { port, timing: { clock: virtualClock(START), leases: { turn: TURN_LEASE } } }; },
     port: async () => { calls.push(['open']); return port; },
     readFile: async (file) => {
       if (files[file] !== undefined) return files[file];
@@ -65,8 +72,9 @@ const run = (name, event, reaches, environment = env) => agyHook(name, { env: en
 const COMMAND = receiverCommand({ pluginRoot: PLUGIN_ROOT, member: critic.toString(), conversationId: CONVERSATION });
 const toolCall = (CommandLine, name = 'run_command') => ({ toolCall: { name, args: { CommandLine } } });
 
-const NOTHING = { 'post-invocation': '{}', stop: '{}', 'pre-tool-use': '' };
+const NOTHING = { 'pre-invocation': '{}', 'post-invocation': '{}', stop: '{}', 'pre-tool-use': '' };
 const EVENTS = {
+  'pre-invocation': eventOf('PreInvocation', { initialNumSteps: 0, invocationNum: 0 }),
   'post-invocation': eventOf('PostInvocation', { initialNumSteps: 0 }),
   stop: eventOf('Stop', { continuationActive: false, fullyIdle: true }),
   'pre-tool-use': eventOf('PreToolUse', toolCall(COMMAND)),
@@ -101,8 +109,9 @@ test('a hook whose event is not a JSON object with its conversation, or whose bo
       assert.deepEqual([stdout, stderr === ''], [nothing, false], `${name} ${input}`);
     }
   }
-  const broken = { port: async () => { throw new TypeError('a fault'); }, readFile: async () => '', writeFile: async () => {} };
-  assert.deepEqual(await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: broken }), { stdout: '{}', stderr: 'board-agy-hook stop: a fault\n' });
+  const fault = async () => { throw new TypeError('a fault'); };
+  const broken = { board: fault, port: fault, readFile: async () => '', writeFile: async () => {} };
+  assert.deepEqual(await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: broken }), { stdout: '{}', stderr: 'board-agy-hook stop: its turn event was not recorded: a fault\nboard-agy-hook stop: a fault\n' });
 });
 
 test('an unknown hook name is refused, and answers nothing a hook would', async () => {
@@ -164,7 +173,25 @@ test('PostInvocation marks read, as the member, each message framed in the steps
   const transcript = [step(0, 'SYSTEM_MESSAGE', framed(seen, { reader: critic })), step(1, 'PLANNER_RESPONSE', 'ok'), step(2, 'SYSTEM_MESSAGE', framed(newly, { reader: critic }))].join('\n') + '\n';
   const reaches = reaching({ files: { '/transcript': transcript } });
   assert.deepEqual(await run('post-invocation', eventOf('PostInvocation', { initialNumSteps: 3 }), reaches), { stdout: '{}', stderr: '' });
-  assert.deepEqual(reaches.calls, [['open'], ['markRead', newly.id.toString(), 'run/critic']]);
+  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind: 'in-turn', session: CONVERSATION, at: START, turnLease: TURN_LEASE })], ['open'], ['markRead', newly.id.toString(), 'run/critic']]);
+});
+
+test("a hook whose turn event cannot be recorded, as for a conversation id that is no session, reports why and still answers its event", async () => {
+  const shown = messageSaying('shown');
+  const transcript = `${JSON.stringify({ step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: framed(shown, { reader: critic }) })}\n`;
+  const reaches = reaching({ files: { '/transcript': transcript } });
+  const { stdout, stderr } = await run('post-invocation', eventOf('PostInvocation', { conversationId: 'a.b', rootConversationId: 'a.b', initialNumSteps: 0 }), reaches);
+  assert.deepEqual([stdout, reaches.calls.filter(([call]) => call !== 'open')], ['{}', [['markRead', shown.id.toString(), 'run/critic']]]);
+  assert.match(stderr, /^board-agy-hook post-invocation: its turn event was not recorded: a session id is/);
+});
+
+test("each hook records the turn event of the hook it is run as, whether or not its event names itself", async () => {
+  const meanings = { 'pre-invocation': 'turn-started', 'post-invocation': 'in-turn', stop: 'turn-ended' };
+  for (const [name, kind] of Object.entries(meanings)) {
+    const reaches = reaching();
+    await run(name, { ...EVENTS[name], hookEventName: undefined }, reaches);
+    assert.deepEqual(reaches.calls.slice(0, 2), [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind, session: CONVERSATION, at: START, turnLease: TURN_LEASE })]], name);
+  }
 });
 
 test('PreToolUse allows the exact receiver command of its own conversation, and nothing else', async () => {
@@ -249,8 +276,9 @@ test("an agy Stop made once a receiver's first write of its arming has landed, b
   assert.equal(await stop(), '{}', 'the receiver it started is present');
 });
 
-test("a Stop reads the member's presence and its armed receiver in one read of the board, so they are of one state of its record", async () => {
+test("a Stop records the turn's end, then reads the member's presence and its armed receiver in one read of the board, so they are of one state of its record", async () => {
   const reaches = reaching({ files: { '/transcript': typed(1) } });
   await decisionOf(reaches);
-  assert.deepEqual(reaches.calls, [['open'], ['present', critic.toString()]]);
+  const turnEnded = JSON.stringify({ kind: 'turn-ended', session: CONVERSATION, at: START, turnLease: TURN_LEASE });
+  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', critic.toString(), turnEnded], ['open'], ['present', critic.toString()]]);
 });

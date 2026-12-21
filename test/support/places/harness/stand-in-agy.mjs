@@ -6,8 +6,8 @@
  * the plugin's own `hooks.json`, through `sh -c` in the plugin's folder with `PLUGIN_ROOT` set, each
  * with agy's event on standard input.
  *
- * A turn is a model call, which appends a `PLANNER_RESPONSE` step and runs `PostInvocation`, and then
- * `Stop`. A `Stop` answer that continues injects its reason as a system message, and the stand-in,
+ * A turn is a model call, which runs `PreInvocation`, appends a `PLANNER_RESPONSE` step and runs
+ * `PostInvocation`, and then `Stop`. A `Stop` answer that continues injects its reason as a system message, and the stand-in,
  * as the model, runs the command that message names as a background command: it runs `PreToolUse`
  * for it first, starts it as its child where the answer allows it, and runs `Stop` again, with
  * `executionNum` counting the times the turn was sent back and `continuationActive` true. A background command that ends is injected, with
@@ -16,7 +16,7 @@
  * when it ends, and exits once they have.
  *
  * It records each thing it does in its events file: each hook's run as an event named for it
- * (`PostInvocation`, `Stop`, `PreToolUse`) with the `fields` of its event beside the common ones, and
+ * (`PreInvocation`, `PostInvocation`, `Stop`, `PreToolUse`) with the `fields` of its event beside the common ones, and
  * its `stdout` and `stderr`, `injected` with each step it injected, `sent-back` with the reason,
  * `allowed` or `not-allowed` with the command, `receiver-started` and `receiver-ended` for the
  * receiver, and `turn-ended` with whether the member was sent back in it.
@@ -97,9 +97,10 @@ function startBackground(command, { receiver }) {
   });
 }
 
-/** One model call: injects what is waiting for the model, then appends its response and runs `PostInvocation`. */
+/** One model call: runs `PreInvocation`, injects what is waiting for the model, then appends its response and runs `PostInvocation`. */
 async function modelCall(toolCalls) {
   const initialNumSteps = steps;
+  await runHooks('PreInvocation', { initialNumSteps });
   for (const { source, type, content } of notices.splice(0)) {
     append(source, type, { content });
     record({ event: 'injected', content });

@@ -29,11 +29,14 @@ const TIMING = timingOf(undefined, virtualClock());
  * `effects` replaces the receiver's process effects it names; a command it runs exits 0 unless they
  * say otherwise. Every call of the port and the effects counts against the bound a receiver's walk
  * is answered within (`askBound`). `records` holds each event recorded on the member's record, in
- * order, and `released` each release of hand-overs, as `[session, ids]`. A look that finds nothing moves the time on by its wait, and the first such look moves it on to
- * `firstEmptyLookEndsAt` at least, as a receiver left waiting for days finds it.
+ * order, `released` each release of hand-overs, as `[session, ids]`, and `turns` each turn event
+ * recorded, which fails with `turnFailure` where it is given. A look that finds nothing moves the
+ * time on by its wait, and the first such look moves it on to `firstEmptyLookEndsAt` at least, as a
+ * receiver left waiting for days finds it.
  */
-function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION }, wakeInterval = 1000, wokenAt, readByTheCritic = [], effects = {}, firstEmptyLookEndsAt = 0 }) {
+function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION }, wakeInterval = 1000, wokenAt, readByTheCritic = [], effects = {}, firstEmptyLookEndsAt = 0, turnFailure }) {
   const armed = [];
+  const turns = [];
   const wakes = [];
   const records = [];
   const released = [];
@@ -48,6 +51,10 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
       return read ? { delivered: timeText(time), read: timeText(time) } : { delivered: timeText(time) };
     },
     armedReceiver: async () => armed.at(-1),
+    recordLayer: async (member, { kind, session }) => {
+      if (turnFailure !== undefined) throw turnFailure;
+      turns.push([member.toString(), kind, session.toString()]);
+    },
     recordBaseline: async (member, event) => {
       records.push(event);
       if (event.kind === 'waiter-armed') armed.push(event.waiter);
@@ -84,7 +91,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     readStdin: async () => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...event }),
     receiverEffects: () => eachCallCounted({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, sessionEnded: () => false, stopped: () => false, harnessProcess: async () => undefined, run: async () => ({ status: 0 }), ...effects }, counted),
   };
-  return { io, armed, wakes, records, released };
+  return { io, armed, wakes, records, released, turns };
 }
 
 test('a receiver whose read step fails with an error that is not a refusal still arms, hands over only what its session was not handed, and reports the error', async () => {
@@ -95,6 +102,17 @@ test('a receiver whose read step fails with an error that is not a refusal still
   assert.deepEqual([exitCode, value.handedOver, value.ended], [2, [after.id.toString()], 'handed-over']);
   assert.deepEqual([value.read, value.queued, value.refused, value.readFailed], [[], [], [], 'disk on fire']);
   assert.ok(stderr.includes(`Message ${after.id} `));
+});
+
+test("a receiver records the turn its prompt event starts, and one whose turn event the board fails to record still arms and hands over, reporting why as turnFailed", async () => {
+  const waiting = messageSaying('waiting');
+  const run = (io) => runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  const recorded = ioWhoseReadsFail([waiting], { prompt: '' });
+  const { exitCode, value } = await run(recorded.io);
+  assert.deepEqual([exitCode, value.handedOver, value.turnFailed, recorded.turns], [2, [waiting.id.toString()], undefined, [['run/critic', 'turn-started', SESSION]]]);
+  const failing = ioWhoseReadsFail([waiting], { prompt: '', turnFailure: new TypeError('disk on fire') });
+  const failed = await run(failing.io);
+  assert.deepEqual([failed.exitCode, failing.armed.length, failed.value.handedOver, failed.value.turnFailed], [2, 1, [waiting.id.toString()], 'disk on fire']);
 });
 
 test("a receiver's wake leaves out a message the board shows its member read, and says how many more wait as the board counts them", async () => {
@@ -125,8 +143,8 @@ test('a codex receiver queues the wake on its session with codex queue, and repo
     ran.push(argv);
     return { status: 3 };
   };
-  const { io, released } = ioWhoseReadsFail([waiting], { prompt: '', effects: { run } });
-  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'codex', '--session', 'codex-thread', '--timeout', '1000'], io, { forHarness: true });
+  const { io, released } = ioWhoseReadsFail([waiting], { prompt: '', event: { hook_event_name: 'SessionStart', source: 'startup', session_id: 'codex-thread' }, effects: { run } });
+  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'codex', '--timeout', '1000'], io, { forHarness: true });
   assert.deepEqual([exitCode, value.handedOver, value.failed, value.ended], [0, [], [{ id: waiting.id.toString(), status: 3 }], 'timeout']);
   assert.deepEqual(released, [['codex-thread', [waiting.id.toString()]]]);
   assert.deepEqual(ran, [['codex', 'queue', '--thread', 'codex-thread', '--message', wakeText([framed(waiting, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.codex.maxBytes) })], 0)]]);

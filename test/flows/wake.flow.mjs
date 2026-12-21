@@ -71,10 +71,11 @@ for (const [kind, openBoard] of Object.entries(boards)) {
       assert.deepEqual([status, stdout, stderr], [0, frameOf(kind, posted), '']);
     });
 
-    test('A6 codex: a receiver started on a thread queues the message on it with codex queue, and goes on until it is stopped', async ({ signal }) => {
+    test("A6 codex: a receiver started by a thread's SessionStart queues the message on it with codex queue, and goes on until it is stopped", async ({ signal }) => {
       const on = await opened();
       const codex = codexCalls(scratch);
-      const receiver = await startWatched(process.execPath, [commandPath('board-receive'), '--as', critic, '--harness', 'codex', '--session', 'a-codex-thread'], { env: codex.envOver(on.envOf(critic)), stdio: ['ignore', 'pipe', 'pipe'] });
+      const receiver = await startWatched(process.execPath, [commandPath('board-receive'), '--as', critic, '--harness', 'codex'], { env: codex.envOver(on.envOf(critic)), stdio: ['pipe', 'pipe', 'pipe'] });
+      receiver.child.stdin.end(harnessEvent('codex', 'SessionStart'));
       try {
         const stdout = textOf(receiver.child.stdout);
         const closed = once(receiver.child, 'close');

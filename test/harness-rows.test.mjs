@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, handOverCommand, harnessRow, promptOf, sessionOf, startsRun } from '../src/receiver/harness-rows.mjs';
+import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, eventNameOf, handOverCommand, harnessRow, meaningOf, promptOf, receiverReadsEvent, requireEventName, sessionOf, startsRun, stateDoorReadsEvent } from '../src/receiver/harness-rows.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { SessionId } from '../src/session-id.mjs';
 
@@ -29,18 +29,21 @@ test('codex hands a message over by queueing it on its session with codex queue'
   assert.deepEqual(handOverCommand(HARNESS_ROWS.codex, { session: SessionId.parse('abc-123'), text: 'Message …\nhi' }), ['codex', 'queue', '--thread', 'abc-123', '--message', 'Message …\nhi']);
 });
 
-test("claude's receiver learns its session from the session id in its event, and pi's, codex's and agy's from --session", () => {
+test("claude's and codex's doors learn their session from the session id in their event, and pi's and agy's from --session", () => {
   const event = JSON.stringify({ session_id: 'claude-session', hook_event_name: 'UserPromptSubmit', prompt: '' });
   assert.ok(sessionOf(HARNESS_ROWS.claude, { input: event }).equals(SessionId.parse('claude-session')));
-  for (const name of ['pi', 'codex', 'agy']) assert.ok(sessionOf(HARNESS_ROWS[name], { input: '', argument: 'thread-1' }).equals(SessionId.parse('thread-1')), name);
+  assert.ok(sessionOf(HARNESS_ROWS.codex, { input: JSON.stringify({ session_id: 'codex-thread', hook_event_name: 'SessionStart', source: 'startup' }) }).equals(SessionId.parse('codex-thread')));
+  for (const name of ['pi', 'agy']) assert.ok(sessionOf(HARNESS_ROWS[name], { input: '', argument: 'thread-1' }).equals(SessionId.parse('thread-1')), name);
 });
 
 test('a receiver with no session identity from where its row says is refused as a bad invocation rather than given one', () => {
-  for (const input of ['', '{"prompt":"hi"}', '{"session_id":3}', '{"session_id":"a/b"}', 'not json']) {
-    assert.throws(() => sessionOf(HARNESS_ROWS.claude, { input }), refusedAs('bad-invocation'), input);
+  for (const name of ['claude', 'codex']) {
+    for (const input of ['', '{"prompt":"hi"}', '{"session_id":3}', '{"session_id":"a/b"}', 'not json']) {
+      assert.throws(() => sessionOf(HARNESS_ROWS[name], { input }), refusedAs('bad-invocation'), `${name} ${input}`);
+    }
+    assert.throws(() => sessionOf(HARNESS_ROWS[name], { input: '{"session_id":"s"}', argument: 's' }), refusedAs('bad-invocation'), `${name}: a second source of the session`);
   }
-  assert.throws(() => sessionOf(HARNESS_ROWS.claude, { input: '{"session_id":"s"}', argument: 's' }), refusedAs('bad-invocation'), 'a second source of the session');
-  for (const name of ['pi', 'codex', 'agy']) assert.throws(() => sessionOf(HARNESS_ROWS[name], { input: '{"session_id":"s"}' }), refusedAs('bad-invocation'), name);
+  for (const name of ['pi', 'agy']) assert.throws(() => sessionOf(HARNESS_ROWS[name], { input: '{"session_id":"s"}' }), refusedAs('bad-invocation'), name);
 });
 
 test("claude's receiver starts a new run of its session at a SessionStart whose source is startup, resume or fork, and not at a compaction, which keeps its process, a clear or a prompt", () => {
@@ -119,4 +122,44 @@ test("claude ends an asyncRewake hook at its timeout, at most 2,147,483 seconds 
   assert.ok(CLAUDE_HOOK_TIMEOUT_LIMIT_S * 1000 <= 2 ** 31 - 1, 'the hook timeout the recipe gives fits the timer Claude Code sets from it');
   assert.equal(HARNESS_ROWS.claude.longestWait, (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000);
   assert.deepEqual([HARNESS_ROWS.pi.longestWait, HARNESS_ROWS.codex.longestWait, HARNESS_ROWS.agy.longestWait], [Infinity, Infinity, Infinity]);
+});
+
+test('A26 an event a row does not map means nothing, whatever its name', () => {
+  const unmapped = { claude: ['SessionStart', 'SessionEnd', 'PreCompact', 'stop'], pi: ['session_start', 'input', 'session_shutdown', 'Stop'], codex: ['SessionStart', 'PostCompact'], agy: ['PreToolUse', 'PostToolUse', 'SessionStart'] };
+  for (const [name, events] of Object.entries(unmapped)) {
+    for (const event of [...events, 'toString', '__proto__', 'hasOwnProperty', undefined]) assert.equal(meaningOf(HARNESS_ROWS[name], event), undefined, `${name} ${event}`);
+  }
+});
+
+test("claude's and codex's events are named in their hook_event_name, and pi's and agy's by their door, as --event", () => {
+  assert.equal(eventNameOf(HARNESS_ROWS.claude, { input: JSON.stringify({ session_id: 's', hook_event_name: 'Stop' }) }), 'Stop');
+  assert.equal(eventNameOf(HARNESS_ROWS.codex, { input: JSON.stringify({ hook_event_name: 'PreToolUse' }) }), 'PreToolUse');
+  assert.equal(eventNameOf(HARNESS_ROWS.agy, { input: JSON.stringify({ hookEventName: 'Stop' }), argument: 'PreInvocation' }), 'PreInvocation');
+  assert.equal(eventNameOf(HARNESS_ROWS.pi, { input: '', argument: 'agent_start' }), 'agent_start');
+});
+
+test('an event that names itself nowhere its row looks has no name, and --event given to a row that names its events in the event is refused as a bad invocation', () => {
+  for (const input of ['', 'not json', '[]', '{"hook_event_name":3}', '{"hookEventName":"Stop"}']) assert.equal(eventNameOf(HARNESS_ROWS.claude, { input }), undefined, input);
+  assert.equal(eventNameOf(HARNESS_ROWS.pi, { input: '' }), undefined);
+  for (const name of ['claude', 'codex']) {
+    assert.throws(() => eventNameOf(HARNESS_ROWS[name], { input: '', argument: 'Stop' }), (error) => refusedAs('bad-invocation')(error) && /--event/.test(error.message), name);
+  }
+});
+
+test("a state door reads its event from standard input where its row names the event or its session there, and reads nothing for pi and agy, whose doors give both as arguments", () => {
+  assert.deepEqual(['claude', 'codex', 'agy', 'pi'].map((name) => stateDoorReadsEvent(HARNESS_ROWS[name])), [true, true, false, false]);
+  assert.equal(stateDoorReadsEvent({ ...HARNESS_ROWS.pi, session: { from: 'event', field: 'session_id' } }), true, 'a row that names only its session in the event');
+});
+
+test("a receiver reads the event that starts it from standard input where the session's events arm it or its row takes anything from the event, and reads nothing for agy, whose plugin gives it all as arguments", () => {
+  assert.deepEqual(['claude', 'codex', 'agy', 'pi'].map((name) => receiverReadsEvent(HARNESS_ROWS[name])), [true, true, false, true]);
+  const fromTheEvent = { session: { from: 'event', field: 'session_id' }, run: { from: 'event', field: 'source', starts: ['startup'] }, eventName: { from: 'event', field: 'hookEventName' } };
+  for (const [field, source] of Object.entries(fromTheEvent)) assert.equal(receiverReadsEvent({ ...HARNESS_ROWS.agy, [field]: source }), true, `an agy row whose ${field} comes from the event`);
+});
+
+test('an event that must be named and is not is refused as a bad invocation saying where its row looks for the name', () => {
+  assert.equal(requireEventName(HARNESS_ROWS.claude, { input: JSON.stringify({ hook_event_name: 'Stop' }) }), 'Stop');
+  assert.throws(() => requireEventName(HARNESS_ROWS.claude, { input: '{}' }), (error) => refusedAs('bad-invocation')(error) && /hook_event_name/.test(error.message));
+  assert.throws(() => requireEventName(HARNESS_ROWS.agy, { input: JSON.stringify({ hookEventName: 'Stop' }) }), (error) => refusedAs('bad-invocation')(error) && /--event/.test(error.message));
+  assert.throws(() => requireEventName(HARNESS_ROWS.pi, { input: '' }), (error) => refusedAs('bad-invocation')(error) && /--event/.test(error.message));
 });

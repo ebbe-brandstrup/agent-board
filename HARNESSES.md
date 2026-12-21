@@ -26,7 +26,11 @@ Every harness meets the board through the same parts. Only the data differs.
 - **A door** is the built file the harness loads, from the package's `dist/` folder. It translates the harness's
   events into board commands and fails open: a board refusal goes to standard error and the session goes on.
 
-## Claude Code
+Each harness below has a section headed with the name of its row in the harness table. Its table names the harness's
+events the board uses and what each means; a turn event's meaning is `turn-started`, `in-turn` or `turn-ended`, as the
+row's map gives it, and `check:docs` fails where the two disagree.
+
+## Claude Code (`claude`)
 
 | Event | Meaning |
 | --- | --- |
@@ -44,12 +48,17 @@ Every harness meets the board through the same parts. Only the data differs.
 - **Read:** the `prompt` field of `UserPromptSubmit`.
 - **Harness process:** the hook's parent is the claude process, even for a hook command wrapped in a shell.
   `SessionEnd` fires on `/exit`, `/clear` and a closed window, never on `kill -9`, so the board relies on the parent.
+- **Turn events' order:** Claude Code runs a turn's hooks one after another, but for one run with `asyncRewake`, which
+  runs beside the hooks after it. The receiver, which records the turn's start, runs so: in a turn with two tool calls
+  on Claude Code 2.1.353, `PreToolUse` and `PostToolUse` each ran while the `UserPromptSubmit` hook that started before
+  them was still running. So a turn's events can land out of the order they were made in, and the board orders them by
+  the time each was made.
 - **Door:** a plugin folder whose hooks run the receiver and the state door.
 - **Not offered:** a background wake in print mode (`claude -p`), where the hook would block the run; the door arms no
   receiver there, and such a run's messages wait for the member's next session. No command outside the session wakes
   it.
 
-## pi
+## pi (`pi`)
 
 | Event | Meaning |
 | --- | --- |
@@ -72,7 +81,7 @@ Every harness meets the board through the same parts. Only the data differs.
 - **Door:** one extension file, loaded by pi; it does nothing unless `BOARD_MEMBER` names the member.
 - **Not offered:** a command outside the session that wakes it.
 
-## agy
+## agy (`agy`)
 
 | Event | Meaning |
 | --- | --- |
@@ -92,7 +101,7 @@ Every harness meets the board through the same parts. Only the data differs.
   its own conversation, so the new conversation starts its receiver and retires the old one.
 - **Not offered:** a session-start or session-end event; a command outside the session that wakes it.
 
-## Codex
+## Codex (`codex`)
 
 | Event | Meaning |
 | --- | --- |
@@ -105,8 +114,9 @@ Every harness meets the board through the same parts. Only the data differs.
 - **Hand-over:** the receiver runs `codex queue` on the session's thread. An idle session starts a turn with the
   message; a busy one runs it as a new turn after `Stop`. `codex queue` exits 0 whether or not anything will consume
   the message.
-- **Session and run:** the thread id, given as `--session`. A thread is one run: a queued message waits on the thread
-  until a process holding it runs it.
+- **Session and run:** the thread id, the `session_id` of every hook's input, from which each door reads it; the
+  receiver reads it from the `SessionStart` event that starts it. A thread is one run: a queued message waits on the
+  thread until a process holding it runs it.
 - **Read:** the `prompt` field of `UserPromptSubmit`, which carries a queued message verbatim.
 - **Harness process:** a Codex member runs embedded, started with `--no-daemon`, so the hook's parent is the session's
   own codex process and `/exit` ends it. In the default mode the sessions run in a shared daemon that outlives the
@@ -130,6 +140,7 @@ Each requirement fills a field of the harness's row in the harness table.
 | The most text one hand-over carries whole, counted with its line ends | `maxBytes`, `lineEndBytes` |
 | How long the harness lets the receiver wait | `longestWait` |
 | Events that mark a turn's start, its progress and its end | `events` |
+| A way for a door to learn which event it was run for: a field of the event, or the hook or handler it runs in | `eventName` |
 
 A harness that cannot offer one of these is not supported. One that offers them all gets a row, a door, a section here
 and a file of the real-harness suite.

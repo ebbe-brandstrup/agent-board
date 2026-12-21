@@ -423,16 +423,18 @@ a new process: the row would then start a new run there, as the Claude Code row 
 
 ## A member's record orders a turn's events by their writers' clocks
 
-Each event of a turn is written by a process of its own, a harness's hook, and nothing says one hook has ended before
-its harness runs the next. So the record leaves out an event of a turn stamped earlier than the last one it took, and
+Each event of a turn is written by a process of its own, a harness's hook, and Claude Code runs the hook that records
+a turn's start, the receiver, with `asyncRewake`, beside the turn's later hooks (`HARNESSES.md`, under Claude Code).
+Codex, agy and pi were each seen to run a turn's hooks, or an extension's handlers, one after another. So the record leaves out an event of a turn stamped earlier than the last one it took, and
 a late event does not undo a newer one. Every other event is ordered by the record itself. Where the host's clock
 steps back, a turn's events stamped within the step are left out until the clock passes the last one again. A turn's
 start left out reads as listening until the turn's next event after the step. A turn's end left out has no later event
 to repair it, so the member reads working until its next turn or until the turn's claim lapses, ten minutes by
 default. Writers on hosts whose clocks disagree would be reordered the same way, by the size of the disagreement.
-Revisit when every supported harness is seen to wait for one hook before it runs the next, which would let these
-events be ordered by the record too, when a harness gives its hooks something that orders a session's events, or when
-a member is seen reading working after its turn ended because of a clock step.
+Revisit when Claude Code's door records a turn's start from a hook that runs before the turn's later hooks, which
+would let these events be ordered by the record too, as every other harness's could be, when a harness gives its hooks
+something that orders a session's events, or when a member is seen reading working after its turn ended because of a
+clock step.
 
 ## A receiver's waits are counted on the wall clock
 

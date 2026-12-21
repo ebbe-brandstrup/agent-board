@@ -368,7 +368,7 @@ the damage made by each board's own place, each red first.
       behaviour: `src/nats/board-client.mjs`, `src/local/record-store.mjs`, `src/local/adapter.mjs`. **Commit.**
 - [x] **Reproduce what was only read, then fix.** **Commit.**
 
-### T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
+### [x] T5: Each row's event map, the state door, and the contract held to the rows (P-LAYER, P-CONTRACT, A26, A30)
 
 **Files:** Modify `src/receiver/harness-rows.mjs` (`events` on each row, from the design's table and T1),
 `scripts/docs-check.mjs` (`HARNESSES.md` against the rows). Create `src/receiver/state-door.mjs`,
@@ -382,10 +382,10 @@ the damage made by each board's own place, each red first.
   with `{ "state", "since" }`, exit 1 with a reason on a refusal, never 2.
 - Produces: `leases.turn` in `src/config.mjs`, default 600000.
 
-- [ ] **Write the failing cases:** for each row, each mapped event through the door writes its meaning, and an
+- [x] **Write the failing cases:** for each row, each mapped event through the door writes its meaning, and an
       unmapped event writes nothing; `the receiver's door writes turn-started where the row maps its event`, so no event
       runs two commands; `check:docs fails where HARNESSES.md omits a row's event, and where it names one no row maps`.
-- [ ] **Run**; see them fail. **Implement**; run green with the quick gate and `node --run check:docs`. **Commit.**
+- [x] **Run**; see them fail. **Implement**; run green with the quick gate and `node --run check:docs`. **Commit.**
 
 ### T6: The undeliverable fact (P-UNDELIVERABLE)
 

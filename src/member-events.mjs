@@ -130,8 +130,8 @@ const BASELINE = {
 const LAYER = {
   name: "a member's record's layer",
   kinds: {
-    'turn-started': { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnStarted },
-    'in-turn': { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnRenewed },
+    'turn-started': { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
+    'in-turn': { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
     'turn-ended': { times: AT, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnEnded },
   },
 };
@@ -186,10 +186,11 @@ export function applyBaseline(record, event) {
 
 /**
  * The record once a layer event is applied: `turn-started` (a turn starts at `at`), `in-turn` (an
- * event within a turn renews its claim, starting a turn where the record is out of one) or
- * `turn-ended` (the turn ends at `at`). A turn's claim lapses `turnLease` after its last event. An
- * event of a session other than the record's leaves the record as it is. With no record, the event
- * starts one for its session. It reads no waiter or harness from the event, whatever it names. An
+ * event within a turn renews its claim) or `turn-ended` (the turn ends at `at`). A turn's start
+ * and an event within a turn each keep the start of a turn whose claim is live at `at`, and start
+ * a turn at `at` where the record is out of one or its claim has lapsed. A turn's claim lapses
+ * `turnLease` after its last event. An event of a session other than the record's leaves the record
+ * as it is. With no record, the event starts one for its session. It reads no waiter or harness from the event, whatever it names. An
  * event earlier than the layer's last change leaves the record as it is; one that changes it makes
  * `at` that last change.
  *
@@ -278,13 +279,20 @@ function withWaiterEnded(record, { at }) {
   return { ...record, until: undefined, waiterSince: undefined, waiterEnded: earliest(record.until, timeText(at)) };
 }
 
-function withTurnStarted(record, { at, turnLease }) {
-  return { ...record, turn: 'in', turnSince: timeText(at), turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
+/**
+ * A turn's start and an event within a turn both claim the turn from `at`. Where the record holds a
+ * turn whose claim is live at `at`, the member has been working since that turn began, so its start
+ * is kept: Claude Code runs its prompt event again inside a busy turn when a wake lands there, and
+ * agy runs its turn's start before every model call. A turn whose claim lapsed has been read as
+ * over, so the event starts a turn from `at`.
+ */
+function withTurnClaimed(record, { at, turnLease }) {
+  const turnSince = isInLiveTurn(record, at) ? record.turnSince : timeText(at);
+  return { ...record, turn: 'in', turnSince, turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
 }
 
-function withTurnRenewed(record, { at, turnLease }) {
-  const turnSince = record.turn === 'in' ? record.turnSince : timeText(at);
-  return { ...record, turn: 'in', turnSince, turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
+function isInLiveTurn(record, at) {
+  return record.turn === 'in' && isLive(record.turnUntil, at);
 }
 
 function withTurnEnded(record, { at }) {

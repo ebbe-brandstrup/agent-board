@@ -2856,7 +2856,9 @@ var DEFAULT_LEASES = Object.freeze({
   /** A temporary file: a write in progress from one a crashed command left. */
   staleWrite: 6e4,
   /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
-  send: 1e4
+  send: 1e4,
+  /** A member's turn claim, as each event of its turn renews it: a session in a turn from one whose turn's events stopped coming. */
+  turn: 6e5
 });
 var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
@@ -4658,8 +4660,8 @@ var BASELINE = {
 var LAYER = {
   name: "a member's record's layer",
   kinds: {
-    "turn-started": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnStarted },
-    "in-turn": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnRenewed },
+    "turn-started": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
+    "in-turn": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
     "turn-ended": { times: AT, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnEnded }
   }
 };
@@ -4725,12 +4727,12 @@ function withHarnessEnded(record, { at, harness }) {
 function withWaiterEnded(record, { at }) {
   return { ...record, until: void 0, waiterSince: void 0, waiterEnded: earliest(record.until, timeText(at)) };
 }
-function withTurnStarted(record, { at, turnLease }) {
-  return { ...record, turn: "in", turnSince: timeText(at), turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
-}
-function withTurnRenewed(record, { at, turnLease }) {
-  const turnSince = record.turn === "in" ? record.turnSince : timeText(at);
+function withTurnClaimed(record, { at, turnLease }) {
+  const turnSince = isInLiveTurn2(record, at) ? record.turnSince : timeText(at);
   return { ...record, turn: "in", turnSince, turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
+}
+function isInLiveTurn2(record, at) {
+  return record.turn === "in" && isLive(record.turnUntil, at);
 }
 function withTurnEnded(record, { at }) {
   return { ...record, turn: "out", turnSince: timeText(at), turnUntil: void 0, layerChangedAt: timeText(at) };
@@ -19695,6 +19697,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "event", field: "session_id" },
     run: { from: "event", field: "source", starts: ["startup", "resume", "fork"] },
     armedByEvents: true,
+    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
+    eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3
@@ -19705,6 +19709,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "argument" },
     run: { from: "argument", starts: ["startup", "new", "resume", "fork"] },
     armedByEvents: true,
+    events: { agent_start: "turn-started", turn_start: "in-turn", turn_end: "in-turn", agent_settled: "turn-ended" },
+    eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity
@@ -19712,9 +19718,11 @@ var HARNESS_ROWS = Object.freeze({
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", "{session}", "--message", "{text}"] },
     prompt: { by: "json", field: "prompt" },
-    session: { from: "argument" },
+    session: { from: "event", field: "session_id" },
     run: { from: "none" },
     armedByEvents: false,
+    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
+    eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
     lineEndBytes: 1,
     longestWait: Infinity
@@ -19725,6 +19733,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "argument" },
     run: { from: "none" },
     armedByEvents: false,
+    events: { PreInvocation: "turn-started", PostInvocation: "in-turn", Stop: "turn-ended" },
+    eventName: { from: "argument" },
     maxBytes: 9500,
     lineEndBytes: 2,
     longestWait: Infinity
@@ -19741,13 +19751,13 @@ function handOverCommand(harness, { session, text: text2 }) {
 }
 var SESSION_SOURCES = {
   event: ({ field }, { input, argument }) => {
-    if (argument !== void 0) throw new BoardRefusal("bad-invocation", `this harness gives its session in its event's ${JSON.stringify(field)}, so the receiver takes no --session`);
+    if (argument !== void 0) throw new BoardRefusal("bad-invocation", `this harness gives its session in its event's ${JSON.stringify(field)}, so the door takes no --session`);
     const session = jsonObjectOrUndefined(input)?.[field];
-    if (session === void 0) throw new BoardRefusal("bad-invocation", `this harness gives its session in its event's ${JSON.stringify(field)}, and the event on standard input has none, so the receiver does not start`);
+    if (session === void 0) throw new BoardRefusal("bad-invocation", `this harness gives its session in its event's ${JSON.stringify(field)}, and the event on standard input has none`);
     return session;
   },
   argument: (source, { argument }) => {
-    if (argument === void 0) throw new BoardRefusal("bad-invocation", "this harness gives its session as --session, and none was given, so the receiver does not start");
+    if (argument === void 0) throw new BoardRefusal("bad-invocation", "this harness gives its session as --session, and none was given");
     return argument;
   }
 };
@@ -19767,6 +19777,38 @@ var RUN_SOURCES = {
 };
 function startsRun(harness, given2) {
   return RUN_SOURCES[harness.run.from](harness.run, given2);
+}
+var fromTheEvent = (source) => source.from === "event";
+function receiverReadsEvent(harness) {
+  return harness.armedByEvents || [harness.session, harness.run, harness.eventName].some(fromTheEvent);
+}
+function stateDoorReadsEvent(harness) {
+  return [harness.session, harness.eventName].some(fromTheEvent);
+}
+function meaningOf(harness, name) {
+  return typeof name === "string" && Object.hasOwn(harness.events, name) ? harness.events[name] : void 0;
+}
+var EVENT_NAME_SOURCES = {
+  event: {
+    nameOf: ({ field }, { input, argument }) => {
+      if (argument !== void 0) throw new BoardRefusal("bad-invocation", `this harness names its event in the event's ${JSON.stringify(field)}, so the door takes no --event`);
+      const name = jsonObjectOrUndefined(input)?.[field];
+      return typeof name === "string" ? name : void 0;
+    },
+    missing: ({ field }) => `this harness names its event in the event's ${JSON.stringify(field)}, and the event on standard input names none`
+  },
+  argument: {
+    nameOf: (source, { argument }) => argument,
+    missing: () => "this harness names its event as --event, and none was given"
+  }
+};
+function eventNameOf(harness, given2) {
+  return EVENT_NAME_SOURCES[harness.eventName.from].nameOf(harness.eventName, given2);
+}
+function requireEventName(harness, given2) {
+  const name = eventNameOf(harness, given2);
+  if (name === void 0) throw new BoardRefusal("bad-invocation", EVENT_NAME_SOURCES[harness.eventName.from].missing(harness.eventName));
+  return name;
 }
 var PROMPT_SOURCES = {
   text: async (prompt, input) => input,
@@ -19793,8 +19835,8 @@ async function transcriptText(readFile6, path17) {
     throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path17)}, cannot be read: ${error.message}`);
   }
 }
-function row({ handOver, prompt, session, run: run2, armedByEvents, maxBytes, lineEndBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, maxBytes, lineEndBytes, longestWait });
+function row({ handOver, prompt, session, run: run2, armedByEvents, events, eventName, maxBytes, lineEndBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
 }
 
 // src/receiver/frame.mjs
@@ -20099,27 +20141,63 @@ function receiverAnswers({ port, member, effects }) {
   };
 }
 
+// src/receiver/state-door.mjs
+function turnOf(harness, given2) {
+  return turnOfNamed(harness, eventNameOf(harness, { input: given2.input, argument: given2.event }), given2);
+}
+function turnOfNamed(harness, name, { input, session }) {
+  const kind = meaningOf(harness, name);
+  return kind === void 0 ? void 0 : { kind, session: sessionOf(harness, { input, argument: session }) };
+}
+async function recordTurn({ board, member, turn }) {
+  if (turn === void 0) return;
+  const { port, timing } = await board();
+  await port.recordLayer(member, { ...turn, at: timing.clock.now(), turnLease: timing.leases.turn });
+}
+async function recordTurnBeside({ board, member, harness, given: given2 }) {
+  try {
+    await recordTurn({ board, member, turn: turnOf(harness, given2) });
+    return {};
+  } catch (error) {
+    return { turnFailed: error.message };
+  }
+}
+
 // src/receiver/commands.mjs
 var RECEIVE = subcommand(
   "--as <id> --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>]",
-  "Writes read for the messages framed in the session event on standard input where the harness gives one, then arms the member <id>'s receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. A message the board holds and cannot read is handed over in its turn as its id and why, so the session can ask its sender for it again. It goes on until a newer receiver is armed, the session ends or the receiver is stopped, and goes on while a local board's forwarder cannot serve the board's record, as where the record is damaged, since it waits on what the board has published: a message posted once the record is put right still wakes the session. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing; it counts from when the board is opened, before anything is read, so a read the forwarder has not decided by then is left on the board for the forwarder to record, and the receiver ends without arming. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise.",
+  "Records what the session event on standard input means for the session's turn where the harness's row maps it, reporting one it cannot record as turnFailed, and writes read for the messages framed in that event where the harness gives one, then arms the member <id>'s receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. A message the board holds and cannot read is handed over in its turn as its id and why, so the session can ask its sender for it again. It goes on until a newer receiver is armed, the session ends or the receiver is stopped, and goes on while a local board's forwarder cannot serve the board's record, as where the record is damaged, since it waits on what the board has published: a message posted once the record is put right still wakes the session. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing; it counts from when the board is opened, before anything is read, so a read the forwarder has not decided by then is left on the board for the forwarder to record, and the receiver ends without arming. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise.",
   async ({ as, harness: name, session: argument, sessionStart, timeout: timeout2 }, io2) => {
     const harness = harnessRow(name);
-    const input = harness.armedByEvents ? await io2.readStdin() : "";
+    const input = receiverReadsEvent(harness) ? await io2.readStdin() : "";
     const session = sessionOf(harness, { input, argument });
     const newRun = startsRun(harness, { input, sessionStart });
     const { port, wakeInterval, timing, deadline: deadline2 } = await io2.board({ timeout: timeout2 });
+    const turnRecorded = await recordTurnBeside({ board: async () => ({ port, timing }), member: as, harness, given: { input, session: argument } });
     const reads = harness.armedByEvents ? await readForReceiver({ port, member: as, harness, input }) : NOTHING_READ;
     const outcome2 = await receive({ port, member: as, harness, session, newRun, timeout: timeLeft(deadline2, timing.clock, timeout2), interval: wakeInterval, presence: timing.leases.presence, receiver: BoardId.fresh(timing.clock), effects: io2.receiverEffects() });
-    return answerFor({ ...reads, ...outcome2 });
+    return answerFor({ ...reads, ...turnRecorded, ...outcome2 });
   }
 );
 var READ = subcommand(
   "--as <id> --harness <name>",
-  "Reads the harness's prompt-side event on standard input and marks read, as <id>, each message framed in the prompt's text.",
+  "Reads the harness's prompt-side event on standard input and marks read, as <id>, each message framed in the prompt's text, printing { read, queued, refused }. Where the harness's row maps the event, it also records what the event means for the session's turn, for the session the event names; one it cannot record is printed as turnFailed, saying why, beside what it read.",
   async ({ as, harness: name }, io2) => {
     const harness = harnessRow(name);
-    return readFromPrompt({ port: await io2.port(), member: as, harness, input: await io2.readStdin(), readFile: io2.readFile });
+    const input = await io2.readStdin();
+    const turnRecorded = await recordTurnBeside({ board: io2.board, member: as, harness, given: { input } });
+    return { ...await readFromPrompt({ port: await io2.port(), member: as, harness, input, readFile: io2.readFile }), ...turnRecorded };
+  }
+);
+var STATE2 = subcommand(
+  "--as <id> --harness <name> [--session <name>] [--event <name>]",
+  "Records what the harness's event means for the turn of the member <id>'s session, as the harness's row maps its events: a turn started, an event within the turn, which keeps the turn claimed for the board's turn lease, or the turn ended. An event the row does not map records nothing. The event is read from standard input where the harness gives its events there, its name from the event, and named by --event where the harness gives its events no name, as a pi extension does; the session comes from the event where the harness gives it there, and from --session otherwise. Prints the member's state and since when, { state, since }, as `board state` does. Refused bad-invocation, recording nothing, where the event names itself nowhere the row looks, or a mapped event's session is not where the row says; any refusal exits 1, never the 2 a harness reads as its own signal, with its reason on standard error.",
+  async ({ as, harness: name, session, event }, io2) => {
+    const harness = harnessRow(name);
+    const input = stateDoorReadsEvent(harness) ? await io2.readStdin() : "";
+    const turn = turnOfNamed(harness, requireEventName(harness, { input, argument: event }), { input, session });
+    await recordTurn({ board: io2.board, member: as, turn });
+    return (await io2.port()).memberState(as);
   }
 );
 var NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [] });

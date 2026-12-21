@@ -26,8 +26,9 @@ leases the board keeps. Each lease tells one state from another by time: `forwar
 one that is not (10 s); `idle`, a board in use from one that is not (5 min), the idle length the board gives a local forwarder it starts, where
 `board forward --idle <ms>` sets one for a forwarder run by hand; `presence`, a member whose receiver runs from one whose receiver does not (30 s);
 `redelivery`, on NATS, a listener that took a message from one that did not (30 s); `connection`, a NATS server that is there from one
-that is not (60 s); `staleWrite`, a write in progress from one a crashed command left (60 s); and `send`, a trace
-receiver that takes a batch from one that does not (10 s). A lease shorter than it should be costs repeated work, never
+that is not (60 s); `staleWrite`, a write in progress from one a crashed command left (60 s); `send`, a trace
+receiver that takes a batch from one that does not (10 s); and `turn`, a session in a turn from one whose turn's events
+stopped coming (10 min). A lease shorter than it should be costs repeated work, never
 a lost message, and nothing the board holds is refused or dropped for being slow:
 
 ```json
@@ -442,6 +443,7 @@ renews a receiver is a line of the board's and holds no frame, so it marks nothi
 ```sh
 board-receive --as <id> --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>]
 board-read --as <id> --harness <name>
+board-state --as <id> --harness <name> [--session <name>] [--event <name>]
 board-agy-hook <name>
 board show <msg> --as <id>
 ```
@@ -450,7 +452,12 @@ Each prints one JSON value, but for the `agy` row's hand-over, which is the wake
 which prints only what the agy event it answers takes. `board-receive --timeout` ends the receiver quietly after that many milliseconds, waking
 nothing, where that comes before its row's longest wait; the time counts from when the command opens the board, and a read its
 event asked for that the forwarder has not recorded by then is left on the board for the forwarder; it is never needed for a harness's limit, which the row
-already knows, and it never makes a receiver renew. `board-receive` and `board-read` run as a harness's hooks, so they never exit 2 on a
+already knows, and it never makes a receiver renew. A harness's turn events tell the board whether its session is in a
+turn: `board-state` records what one means, as the harness's row maps its events ([`HARNESSES.md`](HARNESSES.md) lists
+them), and prints the member's state, `{ "state", "since" }`. An event that already runs `board-receive`,
+`board-read` or `board-agy-hook` has that command record what it means, so no event runs two commands; one it cannot
+record is reported as `turnFailed`, or for `board-agy-hook` on standard error, and stops nothing else it does.
+`board-receive`, `board-read` and `board-state` run as a harness's hooks, so they never exit 2 on a
 failure, which a harness reads as its own signal (Claude Code blocks the prompt): a refusal or a bad invocation exits
 1, with its reason on standard error, where the harness shows it. Exit 2 from `board-receive` means only the `claude`
 row's hand-over. The harnesses:
@@ -458,20 +465,22 @@ row's hand-over. The harnesses:
 | Harness | How a message is handed over | Where read comes from |
 | --- | --- | --- |
 | `claude` | The receiver, run as a Claude Code hook with `asyncRewake`, exits 2 with the wake on standard error, which wakes the session, idle or busy. A wake is at most 50,000 bytes, the most Claude Code keeps of a hook's blocking error. Claude Code ends the hook at its `timeout`, which is at most 2,147,483 seconds, so the receiver renews itself a minute before that. Its session is the hook event's `session_id`, and a `SessionStart` whose `source` is `startup`, `resume` or `fork` starts a new run. `compact` keeps the run, since the process lives on; `clear` gives the session a new id, which was handed nothing. | The receiver armed by `UserPromptSubmit` reads the hook's JSON input before it arms. |
-| `pi` | The receiver exits 0 printing `{ "read", "queued", "refused", "handedOver", "failed", "ended", "text" }`, a wake being at most the board's largest message. Its session is `--session`, and `--session-start` gives the reason of a `session_start` event: `startup`, `new`, `resume` and `fork` start a new run, and `reload` keeps it. | The receiver armed on pi's `input` event reads the event's text from standard input before it arms. |
+| `pi` | The receiver exits 0 printing `{ "read", "queued", "refused", "handedOver", "failed", "ended", "text" }`, a wake being at most the board's largest message. Its session is `--session`, and `--session-start` gives the reason of a `session_start` event: `startup`, `new`, `resume` and `fork` start a new run, and `reload` keeps it. | The receiver armed when a user message enters the conversation the model is shown reads that message's text from standard input before it arms. |
 | `agy` | The receiver, which the agent starts as a background command at the plugin's request, exits 0 with the wake's text alone on standard output, which agy hands the agent when the command ends, idle or busy. A wake is at most 9,500 bytes as agy carries it, each line end taking two, under the 10,000 or so bytes agy passes whole before it cuts an output to its head and tail. Its session is `--session`, the agy conversation's id, and a conversation is one run. | The plugin's `PostInvocation` hook reads, from the conversation's transcript, the steps the model call newly showed the model. |
-| `codex` | The receiver runs `codex queue --thread <session> --message <wake>` for each wake, a wake being at most 100,000 bytes, `--session` naming the Codex thread by its UUID, and keeps running. A thread is one run, since a queued message is held by the thread rather than a process. A queue that fails is reported in `failed` and not tried on that thread again, so later messages still go. | Codex's `UserPromptSubmit` hook runs `board-read`. |
+| `codex` | The receiver runs `codex queue --thread <session> --message <wake>` for each wake, a wake being at most 100,000 bytes, and keeps running. Its session is the hook event's `session_id`, the Codex thread's UUID: the receiver is started by Codex's `SessionStart` hook, with that event on standard input. A thread is one run, since a queued message is held by the thread rather than a process. A queue that fails is reported in `failed` and not tried on that thread again, so later messages still go. | Codex's `UserPromptSubmit` hook runs `board-read`. |
 
-A receiver with no session from where its row says does not start, and one given `--session-start` where its row does
-not take it is refused. A session id is a letter or digit, then letters, digits, `_` and `-`, at most 128 in all, as a
-UUID is. Give a Codex thread by its UUID rather than its name: a name can change, and may hold a space or a `.`.
+A receiver with no session from where its row says does not start, and one given `--session` or `--session-start`
+where its row does not take it is refused. A session id is a letter or digit, then letters, digits, `_` and `-`, at
+most 128 in all, as a UUID is.
 
 pi has no hook for this, so its row relies on an extension the integrator writes. The extension runs `board-receive
 --harness pi --session <session> --session-start <reason>`, the session being `ctx.sessionManager.getSessionId()` and
 the reason the `session_start` event's `reason`, on each such event, with nothing on its standard input. When the
 receiver exits 0 with `text` in its printed value, a wake or the note that renews it, the extension sends `text` as a follow-up message
-(`sendUserMessage(text, { deliverAs: 'followUp' })`). On each `input` event it runs the same command, without
-`--session-start`, with the event's text on standard input. Any other exit means the receiver handed nothing over, and
+(`sendUserMessage(text, { deliverAs: 'followUp' })`). When a user message enters the conversation the model is shown,
+it runs the same command, without `--session-start`, with that message's text, from the event's own payload, on
+standard input. pi's `input` event is not that event: it fires when a follow-up is typed, up to a turn before the model
+sees it. Any other exit means the receiver handed nothing over, and
 its reason is on standard error.
 
 agy's hooks cannot run a receiver beside the session, so its row comes with a plugin, `dist/agy-plugin/`, built with

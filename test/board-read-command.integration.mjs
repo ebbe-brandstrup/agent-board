@@ -55,6 +55,11 @@ describe('board-read on a local board', () => {
     assert.equal(typeof (await board.run(['facts', posted.id, '--as', critic])).value.read, 'string');
   });
 
+  test("A26 fed Codex's UserPromptSubmit, it records the turn's start for the event's thread, so its member reads working", async () => {
+    const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], board.envOf(critic), { stdin: harnessEvent('codex', 'UserPromptSubmit') });
+    assert.deepEqual([status, JSON.parse(stdout), (await board.run(['state', critic])).value.state], [0, { read: [], queued: [], refused: [] }, 'working']);
+  });
+
   const { [critic]: asGranted, ...others } = GRANTS.members;
   for (const [whom, members, why] of [
     ['the grants do not define', others, /^run\/critic is not a member the grants define$/],

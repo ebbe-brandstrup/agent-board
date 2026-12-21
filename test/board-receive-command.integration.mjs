@@ -110,6 +110,12 @@ describe('board-receive on a local board', () => {
     assert.equal(typeof (await board.run(['facts', first.id, '--as', critic])).value.read, 'string');
   });
 
+  test("A26 fed Claude Code's UserPromptSubmit, a receiver records the turn's start, so its member reads working once it has handed over", async () => {
+    await post('one');
+    const { status } = await receive(['--harness', 'claude'], harnessEvent('claude', 'UserPromptSubmit'));
+    assert.deepEqual([status, (await board.run(['state', critic])).value.state], [2, 'working']);
+  });
+
   test("A4 fed the text of pi's input event, which shows a message, a receiver writes read for that message, then hands over the next one as its text", async () => {
     const [first, second] = [await post('one'), await post('two')];
     const { status, stdout } = await receive(['--harness', 'pi', '--session', 'a-pi-session'], frameOf(first, 'one'));

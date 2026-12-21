@@ -1,0 +1,77 @@
+import { eventNameOf, meaningOf, sessionOf } from './harness-rows.mjs';
+
+/**
+ * Writes the layer of a member's record (`applyLayer`) from its harness's turn events: what an event
+ * means is its row's map (`meaningOf`), so a new harness is a new map, and every door a harness runs
+ * on one of those events writes it the same way.
+ */
+
+/**
+ * The turn event a harness's event makes, by its row: its meaning, for the session the row names.
+ *
+ * @param {object} harness the harness's row
+ * @param {{ input: string, event?: string, session?: string }} given what the event gave on
+ *   standard input, `--event` and `--session`
+ * @returns {{ kind: 'turn-started' | 'in-turn' | 'turn-ended', session: import('../session-id.mjs').SessionId } | undefined}
+ *   undefined for an event the row does not map, or that names itself nowhere the row looks, which
+ *   writes nothing and needs no session
+ * @throws {BoardRefusal} `bad-invocation` for `--event` given to a row that names its events in the
+ *   event, and, for a mapped event, where its session is not where the row says (`sessionOf`)
+ */
+export function turnOf(harness, given) {
+  return turnOfNamed(harness, eventNameOf(harness, { input: given.input, argument: given.event }), given);
+}
+
+/**
+ * `turnOf` for an event whose name the door has already learned, as `requireEventName` gives it.
+ *
+ * @param {object} harness the harness's row
+ * @param {string | undefined} name the event's name
+ * @param {{ input: string, session?: string }} given what the event gave on standard input, and `--session`
+ * @returns {ReturnType<typeof turnOf>}
+ * @throws {BoardRefusal} `bad-invocation` for a mapped event whose session is not where the row says
+ */
+export function turnOfNamed(harness, name, { input, session }) {
+  const kind = meaningOf(harness, name);
+  return kind === undefined ? undefined : { kind, session: sessionOf(harness, { input, argument: session }) };
+}
+
+/**
+ * Records a turn event (`turnOf`) on its member's record, stamped with the board's clock and
+ * claiming the turn for the board's turn lease. An event with no turn opens no board.
+ *
+ * @param {object} input
+ * @param {() => Promise<{ port: object, timing: import('../timing.mjs').Timing }>} input.board the
+ *   board, opened only where there is a turn event to record
+ * @param {import('../member-id.mjs').MemberId} input.member
+ * @param {ReturnType<typeof turnOf>} input.turn
+ * @returns {Promise<void>}
+ * @throws {BoardRefusal} as the port's `recordLayer` refuses, and as opening the board does
+ */
+export async function recordTurn({ board, member, turn }) {
+  if (turn === undefined) return;
+  const { port, timing } = await board();
+  await port.recordLayer(member, { ...turn, at: timing.clock.now(), turnLease: timing.leases.turn });
+}
+
+/**
+ * Records the turn event a door's event makes (`turnOf`, `recordTurn`) for a door whose own work
+ * is not the turn, such as a receiver arming or a read being written. Whatever stops the turn event
+ * being recorded, a refusal of what the door was given included, is reported, never thrown, so it
+ * stops nothing else the door does.
+ *
+ * @param {object} input
+ * @param {() => Promise<{ port: object, timing: import('../timing.mjs').Timing }>} input.board as `recordTurn` takes it
+ * @param {import('../member-id.mjs').MemberId} input.member
+ * @param {object} input.harness the harness's row
+ * @param {{ input: string, event?: string, session?: string }} input.given as `turnOf` takes it
+ * @returns {Promise<{ turnFailed?: string }>} why the turn event was not recorded, where it was not
+ */
+export async function recordTurnBeside({ board, member, harness, given }) {
+  try {
+    await recordTurn({ board, member, turn: turnOf(harness, given) });
+    return {};
+  } catch (error) {
+    return { turnFailed: error.message };
+  }
+}

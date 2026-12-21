@@ -32,16 +32,18 @@ const TEXT = '{text}';
  * JSON object on standard input holding the text in `field`, as Claude Code's and Codex's hooks
  * have it, with an event that has no such field, such as a session starting, and no input at all,
  * as a receiver started by hand has, carrying none;
- * `{ by: 'text' }` for the text itself, as a pi extension passes on what its `input` event carries;
+ * `{ by: 'text' }` for the text itself, as a pi extension passes on a user message's text when it
+ * enters the conversation the model is shown;
  * `{ by: 'transcript' }` for a JSON object on standard input naming the conversation's transcript and
  * how many steps it held when the model call began, whose text is what that call newly showed the
  * model (`transcriptWindow`), as agy's `PostInvocation` hook has it.
  *
- * `session` is where the receiver learns its session, which it records each hand-over under:
- * `{ from: 'event', field }` for the field of the JSON event on standard input, as Claude Code gives
- * its hooks `session_id`, and `{ from: 'argument' }` for `--session`, which a pi extension gives from
- * its context's session manager (`ctx.sessionManager.getSessionId()`) and Codex as the thread a
- * message is queued on. A Codex thread is therefore one session.
+ * `session` is where a door learns its session, which the receiver records each hand-over under:
+ * `{ from: 'event', field }` for the field of the JSON event on standard input, as Claude Code and
+ * Codex give their hooks `session_id`, Codex's being the thread a message is queued on, so a Codex
+ * thread is one session; and `{ from: 'argument' }` for `--session`, which a pi extension gives
+ * from its context's session manager (`ctx.sessionManager.getSessionId()`) and the agy plugin as
+ * the conversation's id.
  *
  * `run` is where the receiver learns that its session starts a new run, one process of the harness
  * holding the session. A hand-over is recorded for one run, and a new run starts with none for what
@@ -84,6 +86,17 @@ const TEXT = '{text}';
  * `CLAUDE_HOOK_TIMEOUT_LIMIT_S` overflows its timer and ends the hook at once, so the claude row
  * waits a minute less than that limit, the room renewing takes. pi's extension, a codex receiver and
  * an agy background command run for as long as they are left to, so their rows wait without a limit.
+ *
+ * `events` maps the harness's own names of its turn's events to what each means for the member's
+ * record: `turn-started`, `in-turn`, which renews the turn's claim, or `turn-ended`. An event the
+ * map does not name means nothing to the record. A row's events are its harness's, as
+ * `HARNESSES.md` names them, and `check:docs` holds the two together.
+ *
+ * `eventName` is where a door learns which event it was run for: `{ from: 'event', field }` for
+ * the field of the JSON event on standard input, as Claude Code and Codex give their hooks
+ * `hook_event_name`, and `{ from: 'argument' }` for `--event`, which a pi extension gives, since its
+ * handlers are called with no event's name, and the agy plugin's door gives from the hook it is run
+ * as, since each of agy's events runs a hook of its own.
  */
 export const HARNESS_ROWS = Object.freeze({
   claude: row({
@@ -92,6 +105,8 @@ export const HARNESS_ROWS = Object.freeze({
     session: { from: 'event', field: 'session_id' },
     run: { from: 'event', field: 'source', starts: ['startup', 'resume', 'fork'] },
     armedByEvents: true,
+    events: { UserPromptSubmit: 'turn-started', PreToolUse: 'in-turn', PostToolUse: 'in-turn', Stop: 'turn-ended' },
+    eventName: { from: 'event', field: 'hook_event_name' },
     maxBytes: 50_000,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
@@ -102,6 +117,8 @@ export const HARNESS_ROWS = Object.freeze({
     session: { from: 'argument' },
     run: { from: 'argument', starts: ['startup', 'new', 'resume', 'fork'] },
     armedByEvents: true,
+    events: { agent_start: 'turn-started', turn_start: 'in-turn', turn_end: 'in-turn', agent_settled: 'turn-ended' },
+    eventName: { from: 'argument' },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
@@ -109,9 +126,11 @@ export const HARNESS_ROWS = Object.freeze({
   codex: row({
     handOver: { by: 'command', argv: ['codex', 'queue', '--thread', '{session}', '--message', '{text}'] },
     prompt: { by: 'json', field: 'prompt' },
-    session: { from: 'argument' },
+    session: { from: 'event', field: 'session_id' },
     run: { from: 'none' },
     armedByEvents: false,
+    events: { UserPromptSubmit: 'turn-started', PreToolUse: 'in-turn', PostToolUse: 'in-turn', Stop: 'turn-ended' },
+    eventName: { from: 'event', field: 'hook_event_name' },
     maxBytes: 100_000,
     lineEndBytes: 1,
     longestWait: Infinity,
@@ -122,6 +141,8 @@ export const HARNESS_ROWS = Object.freeze({
     session: { from: 'argument' },
     run: { from: 'none' },
     armedByEvents: false,
+    events: { PreInvocation: 'turn-started', PostInvocation: 'in-turn', Stop: 'turn-ended' },
+    eventName: { from: 'argument' },
     maxBytes: 9_500,
     lineEndBytes: 2,
     longestWait: Infinity,
@@ -149,16 +170,16 @@ export function handOverCommand(harness, { session, text }) {
   return harness.handOver.argv.map((part) => ({ [SESSION]: session.toString(), [TEXT]: text })[part] ?? part);
 }
 
-/** How a receiver learns its session from each place a row may name. */
+/** How a door learns its session from each place a row may name. */
 const SESSION_SOURCES = {
   event: ({ field }, { input, argument }) => {
-    if (argument !== undefined) throw new BoardRefusal('bad-invocation', `this harness gives its session in its event's ${JSON.stringify(field)}, so the receiver takes no --session`);
+    if (argument !== undefined) throw new BoardRefusal('bad-invocation', `this harness gives its session in its event's ${JSON.stringify(field)}, so the door takes no --session`);
     const session = jsonObjectOrUndefined(input)?.[field];
-    if (session === undefined) throw new BoardRefusal('bad-invocation', `this harness gives its session in its event's ${JSON.stringify(field)}, and the event on standard input has none, so the receiver does not start`);
+    if (session === undefined) throw new BoardRefusal('bad-invocation', `this harness gives its session in its event's ${JSON.stringify(field)}, and the event on standard input has none`);
     return session;
   },
   argument: (source, { argument }) => {
-    if (argument === undefined) throw new BoardRefusal('bad-invocation', 'this harness gives its session as --session, and none was given, so the receiver does not start');
+    if (argument === undefined) throw new BoardRefusal('bad-invocation', 'this harness gives its session as --session, and none was given');
     return argument;
   },
 };
@@ -166,7 +187,7 @@ const SESSION_SOURCES = {
 /**
  * @param {object} harness
  * @param {{ input: string, argument?: string }} given what the event gave on standard input, and `--session`
- * @returns {SessionId} the receiver's session, from where the row says it comes
+ * @returns {SessionId} the session the event is of, from where the row says it comes
  * @throws {BoardRefusal} `bad-invocation` where that place gives none, or no session id, or where
  *   `--session` is given to a row whose session comes from its event
  */
@@ -195,6 +216,86 @@ const RUN_SOURCES = {
  */
 export function startsRun(harness, given) {
   return RUN_SOURCES[harness.run.from](harness.run, given);
+}
+
+const fromTheEvent = (source) => source.from === 'event';
+
+/**
+ * Whether a receiver is given the event that starts it on standard input: where the session's
+ * events arm it, so it reads their prompt, or where its row takes its session, its run or the
+ * event's name from the event. A receiver that takes none of them from there reads nothing, since
+ * a harness that starts it as a command may never close its standard input.
+ *
+ * @param {object} harness
+ * @returns {boolean}
+ */
+export function receiverReadsEvent(harness) {
+  return harness.armedByEvents || [harness.session, harness.run, harness.eventName].some(fromTheEvent);
+}
+
+/**
+ * Whether a state door is given its event on standard input: where its row takes the event's name
+ * or its session from there. A row whose door gives both as arguments, as a pi extension and the
+ * agy plugin do, gives nothing there, and a door that waited on standard input would wait on a
+ * process that may never close it.
+ *
+ * @param {object} harness
+ * @returns {boolean}
+ */
+export function stateDoorReadsEvent(harness) {
+  return [harness.session, harness.eventName].some(fromTheEvent);
+}
+
+/**
+ * What an event means to its member's record, by the name its harness gives it.
+ *
+ * @param {object} harness
+ * @param {string | undefined} name the event's name, as the harness gives it
+ * @returns {'turn-started' | 'in-turn' | 'turn-ended' | undefined} undefined for an event the row
+ *   does not map, and for no name
+ */
+export function meaningOf(harness, name) {
+  return typeof name === 'string' && Object.hasOwn(harness.events, name) ? harness.events[name] : undefined;
+}
+
+/** How a door learns which event it was run for, from each place a row may name, and what it says where that place names none. */
+const EVENT_NAME_SOURCES = {
+  event: {
+    nameOf: ({ field }, { input, argument }) => {
+      if (argument !== undefined) throw new BoardRefusal('bad-invocation', `this harness names its event in the event's ${JSON.stringify(field)}, so the door takes no --event`);
+      const name = jsonObjectOrUndefined(input)?.[field];
+      return typeof name === 'string' ? name : undefined;
+    },
+    missing: ({ field }) => `this harness names its event in the event's ${JSON.stringify(field)}, and the event on standard input names none`,
+  },
+  argument: {
+    nameOf: (source, { argument }) => argument,
+    missing: () => 'this harness names its event as --event, and none was given',
+  },
+};
+
+/**
+ * @param {object} harness
+ * @param {{ input: string, argument?: string }} given what the event gave on standard input, and `--event`
+ * @returns {string | undefined} the name of the event the door was run for, from where the row says,
+ *   undefined where that place names none
+ * @throws {BoardRefusal} `bad-invocation` where `--event` is given to a row that names its events in the event
+ */
+export function eventNameOf(harness, given) {
+  return EVENT_NAME_SOURCES[harness.eventName.from].nameOf(harness.eventName, given);
+}
+
+/**
+ * @param {object} harness
+ * @param {{ input: string, argument?: string }} given as `eventNameOf` takes it
+ * @returns {string} the event's name, as `eventNameOf` reads it
+ * @throws {BoardRefusal} `bad-invocation` as `eventNameOf` throws, and where the place the row names
+ *   names no event
+ */
+export function requireEventName(harness, given) {
+  const name = eventNameOf(harness, given);
+  if (name === undefined) throw new BoardRefusal('bad-invocation', EVENT_NAME_SOURCES[harness.eventName.from].missing(harness.eventName));
+  return name;
 }
 
 /** How each way a row names reads the prompt-side text from its event's input, with the effects it may need. */
@@ -235,6 +336,6 @@ async function transcriptText(readFile, path) {
   }
 }
 
-function row({ handOver, prompt, session, run, armedByEvents, maxBytes, lineEndBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, maxBytes, lineEndBytes, longestWait });
+function row({ handOver, prompt, session, run, armedByEvents, events, eventName, maxBytes, lineEndBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
 }

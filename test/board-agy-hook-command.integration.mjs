@@ -95,6 +95,11 @@ describe("the agy plugin's hooks on a local board", () => {
     assert.deepEqual(JSON.parse(await readFile(path.join(files.artifactDirectoryPath, 'scratch', 'agent-board-send-back.json'), 'utf8')), { armed: null, prompts: 1 });
   });
 
+  test("A26 fed agy's PreInvocation, the plugin's hook records the turn's start, so its member reads working, and answers {}", async () => {
+    const { status, stdout } = await runPluginHook('PreInvocation', harnessEvent('agy', 'PreInvocation', { conversationId: CONVERSATION, rootConversationId: CONVERSATION }), env());
+    assert.deepEqual([status, stdout, (await board.run(['state', critic])).value.state], [0, '{}', 'working']);
+  });
+
   test("A4 fed agy's PostInvocation for a model call shown a message in the transcript, the plugin's hook marks it read and answers {}", async () => {
     const { value: posted } = await board.run(['post', '--from', builder, '--to', critic, 'your turn']);
     const files = await conversationFiles([

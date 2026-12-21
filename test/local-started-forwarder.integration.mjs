@@ -458,7 +458,7 @@ describe('a receiver with a time limit whose event asks it to mark a message rea
       const { status, stdout } = await runCommand('board-receive', ['--as', MEMBERS.critic, '--harness', 'claude', '--timeout', '2000'], board.envOf(), { stdin: harnessEvent('claude', 'UserPromptSubmit', { prompt }) });
       const ended = JSON.parse(stdout);
       assert.deepEqual([status, ended.ended, ended.queued, ended.handedOver], [0, 'timeout', [posted.id], []], stdout);
-      assert.equal(await board.port().memberRecord(MemberId.parse(MEMBERS.critic)), undefined, 'the receiver never armed, so the member has no record');
+      assert.equal(await board.port().armedReceiver(MemberId.parse(MEMBERS.critic)), undefined, 'the receiver never armed, so the member has no waiter');
       await letGo();
       letGo = undefined;
       await eventually(signal, async () => (await board.run(['facts', posted.id, '--as', MEMBERS.critic])).value.read, (read) => typeof read === 'string', 'the forwarder decides the read once it may');

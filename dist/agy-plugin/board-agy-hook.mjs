@@ -2836,6 +2836,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "event", field: "session_id" },
     run: { from: "event", field: "source", starts: ["startup", "resume", "fork"] },
     armedByEvents: true,
+    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
+    eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3
@@ -2846,6 +2848,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "argument" },
     run: { from: "argument", starts: ["startup", "new", "resume", "fork"] },
     armedByEvents: true,
+    events: { agent_start: "turn-started", turn_start: "in-turn", turn_end: "in-turn", agent_settled: "turn-ended" },
+    eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity
@@ -2853,9 +2857,11 @@ var HARNESS_ROWS = Object.freeze({
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", "{session}", "--message", "{text}"] },
     prompt: { by: "json", field: "prompt" },
-    session: { from: "argument" },
+    session: { from: "event", field: "session_id" },
     run: { from: "none" },
     armedByEvents: false,
+    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
+    eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
     lineEndBytes: 1,
     longestWait: Infinity
@@ -2866,6 +2872,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "argument" },
     run: { from: "none" },
     armedByEvents: false,
+    events: { PreInvocation: "turn-started", PostInvocation: "in-turn", Stop: "turn-ended" },
+    eventName: { from: "argument" },
     maxBytes: 9500,
     lineEndBytes: 2,
     longestWait: Infinity
@@ -2876,6 +2884,41 @@ function harnessRow(name) {
     throw new BoardRefusal("bad-invocation", `there is no harness ${JSON.stringify(name)}; the harnesses are ${Object.keys(HARNESS_ROWS).join(", ")}`);
   }
   return HARNESS_ROWS[name];
+}
+var SESSION_SOURCES = {
+  event: ({ field }, { input, argument }) => {
+    if (argument !== void 0) throw new BoardRefusal("bad-invocation", `this harness gives its session in its event's ${JSON.stringify(field)}, so the door takes no --session`);
+    const session = jsonObjectOrUndefined(input)?.[field];
+    if (session === void 0) throw new BoardRefusal("bad-invocation", `this harness gives its session in its event's ${JSON.stringify(field)}, and the event on standard input has none`);
+    return session;
+  },
+  argument: (source, { argument }) => {
+    if (argument === void 0) throw new BoardRefusal("bad-invocation", "this harness gives its session as --session, and none was given");
+    return argument;
+  }
+};
+function sessionOf(harness, given2) {
+  return SessionId.parse(SESSION_SOURCES[harness.session.from](harness.session, given2));
+}
+function meaningOf(harness, name) {
+  return typeof name === "string" && Object.hasOwn(harness.events, name) ? harness.events[name] : void 0;
+}
+var EVENT_NAME_SOURCES = {
+  event: {
+    nameOf: ({ field }, { input, argument }) => {
+      if (argument !== void 0) throw new BoardRefusal("bad-invocation", `this harness names its event in the event's ${JSON.stringify(field)}, so the door takes no --event`);
+      const name = jsonObjectOrUndefined(input)?.[field];
+      return typeof name === "string" ? name : void 0;
+    },
+    missing: ({ field }) => `this harness names its event in the event's ${JSON.stringify(field)}, and the event on standard input names none`
+  },
+  argument: {
+    nameOf: (source, { argument }) => argument,
+    missing: () => "this harness names its event as --event, and none was given"
+  }
+};
+function eventNameOf(harness, given2) {
+  return EVENT_NAME_SOURCES[harness.eventName.from].nameOf(harness.eventName, given2);
 }
 var PROMPT_SOURCES = {
   text: async (prompt, input) => input,
@@ -2902,8 +2945,8 @@ async function transcriptText(readFile6, path18) {
     throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path18)}, cannot be read: ${error.message}`);
   }
 }
-function row({ handOver, prompt, session, run: run2, armedByEvents, maxBytes, lineEndBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, maxBytes, lineEndBytes, longestWait });
+function row({ handOver, prompt, session, run: run2, armedByEvents, events, eventName, maxBytes, lineEndBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
 }
 
 // src/time-forms.mjs
@@ -3142,6 +3185,28 @@ async function readFromPrompt({ port, member, harness, input, readFile: readFile
   return outcome2;
 }
 
+// src/receiver/state-door.mjs
+function turnOf(harness, given2) {
+  return turnOfNamed(harness, eventNameOf(harness, { input: given2.input, argument: given2.event }), given2);
+}
+function turnOfNamed(harness, name, { input, session }) {
+  const kind = meaningOf(harness, name);
+  return kind === void 0 ? void 0 : { kind, session: sessionOf(harness, { input, argument: session }) };
+}
+async function recordTurn({ board, member, turn }) {
+  if (turn === void 0) return;
+  const { port, timing } = await board();
+  await port.recordLayer(member, { ...turn, at: timing.clock.now(), turnLease: timing.leases.turn });
+}
+async function recordTurnBeside({ board, member, harness, given: given2 }) {
+  try {
+    await recordTurn({ board, member, turn: turnOf(harness, given2) });
+    return {};
+  } catch (error) {
+    return { turnFailed: error.message };
+  }
+}
+
 // src/agy/receiver-command.mjs
 import path from "node:path";
 var RECEIVER_FILE = "board-receive.mjs";
@@ -3171,22 +3236,37 @@ function stopDecision({ present, now, last }) {
 // src/agy/hooks.mjs
 var ALLOW = JSON.stringify({ decision: "allow" });
 var HOOKS = {
-  "post-invocation": { nothing: "{}", answer: markFramedMessagesRead },
-  stop: { nothing: "{}", answer: sendBackToStartReceiver },
-  "pre-tool-use": { nothing: "", answer: allowTheReceiverCommand }
+  "pre-invocation": { event: "PreInvocation", nothing: "{}", answer: async () => "{}" },
+  "post-invocation": { event: "PostInvocation", nothing: "{}", answer: markFramedMessagesRead },
+  stop: { event: "Stop", nothing: "{}", answer: sendBackToStartReceiver },
+  "pre-tool-use": { event: "PreToolUse", nothing: "", answer: allowTheReceiverCommand }
 };
 async function agyHook(name, { env, input, io: io2 }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal("bad-invocation", `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(", ")}`);
-  const { nothing, answer: answer2 } = HOOKS[name];
+  const { event: eventName, nothing, answer: answer2 } = HOOKS[name];
   if (!env.BOARD_MEMBER) return { stdout: nothing, stderr: "" };
   try {
     const event = eventOf(input);
     if (event.conversationId !== event.rootConversationId) return { stdout: nothing, stderr: "" };
-    return { stdout: await answer2({ event, input, member: MemberId.parse(env.BOARD_MEMBER), pluginRoot: env.PLUGIN_ROOT, io: io2 }), stderr: "" };
+    const member = MemberId.parse(env.BOARD_MEMBER);
+    const { turnFailed } = await recordTurnBeside({ board: io2.board, member, harness: harnessRow("agy"), given: { input, event: eventName, session: event.conversationId } });
+    const turnReport = turnFailed === void 0 ? "" : failureLine(name, `its turn event was not recorded: ${turnFailed}`);
+    const answered3 = await answeredOrNothing(name, () => answer2({ event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2 }));
+    return { stdout: answered3.stdout, stderr: turnReport + answered3.stderr };
   } catch (error) {
-    return { stdout: nothing, stderr: `board-agy-hook ${name}: ${error.message}
-` };
+    return { stdout: nothing, stderr: failureLine(name, error.message) };
   }
+}
+async function answeredOrNothing(name, answer2) {
+  try {
+    return { stdout: await answer2(), stderr: "" };
+  } catch (error) {
+    return { stdout: HOOKS[name].nothing, stderr: failureLine(name, error.message) };
+  }
+}
+function failureLine(name, why) {
+  return `board-agy-hook ${name}: ${why}
+`;
 }
 function eventOf(input) {
   const event = jsonObjectOrUndefined(input);
@@ -3237,9 +3317,9 @@ function requirePluginRoot(pluginRoot) {
 // src/agy/commands.mjs
 var AGY_HOOK = subcommand(
   "<name>",
-  "Answers the agy plugin's hook <name>, `post-invocation`, `stop` or `pre-tool-use`, for the event on standard input, as the member BOARD_MEMBER names: `post-invocation` marks read each message framed in the steps the model call newly showed, `stop` sends the agent back to start a receiver where the member is not present and a receiver was armed or a prompt typed since it last did, and `pre-tool-use` allows the receiver command `stop` asks for. It prints only the event's result shape: `{}` where it has nothing to say, and for `pre-tool-use` nothing at all.",
+  "Answers the agy plugin's hook <name>, `pre-invocation`, `post-invocation`, `stop` or `pre-tool-use`, for the event on standard input, as the member BOARD_MEMBER names. Each first records what its event means for the conversation's turn, where the agy row maps it: `pre-invocation` a turn started, `post-invocation` an event within the turn, `stop` the turn ended. Then `post-invocation` marks read each message framed in the steps the model call newly showed, `stop` sends the agent back to start a receiver where the member is not present and a receiver was armed or a prompt typed since it last did, and `pre-tool-use` allows the receiver command `stop` asks for. It prints only the event's result shape: `{}` where it has nothing to say, and for `pre-tool-use` nothing at all.",
   async ({ name }, io2) => {
-    const { stdout, stderr } = await agyHook(name, { env: io2.env, input: await io2.readStdin(), io: { port: io2.port, readFile: io2.readFile, writeFile: io2.writeFile } });
+    const { stdout, stderr } = await agyHook(name, { env: io2.env, input: await io2.readStdin(), io: { board: io2.board, port: io2.port, readFile: io2.readFile, writeFile: io2.writeFile } });
     return new Answer({}, { stdout, ...stderr === "" ? {} : { stderr } });
   }
 );
@@ -3270,7 +3350,9 @@ var DEFAULT_LEASES = Object.freeze({
   /** A temporary file: a write in progress from one a crashed command left. */
   staleWrite: 6e4,
   /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
-  send: 1e4
+  send: 1e4,
+  /** A member's turn claim, as each event of its turn renews it: a session in a turn from one whose turn's events stopped coming. */
+  turn: 6e5
 });
 var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
@@ -4907,8 +4989,8 @@ var BASELINE = {
 var LAYER = {
   name: "a member's record's layer",
   kinds: {
-    "turn-started": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnStarted },
-    "in-turn": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnRenewed },
+    "turn-started": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
+    "in-turn": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
     "turn-ended": { times: AT, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnEnded }
   }
 };
@@ -4974,12 +5056,12 @@ function withHarnessEnded(record, { at, harness }) {
 function withWaiterEnded(record, { at }) {
   return { ...record, until: void 0, waiterSince: void 0, waiterEnded: earliest(record.until, timeText(at)) };
 }
-function withTurnStarted(record, { at, turnLease }) {
-  return { ...record, turn: "in", turnSince: timeText(at), turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
-}
-function withTurnRenewed(record, { at, turnLease }) {
-  const turnSince = record.turn === "in" ? record.turnSince : timeText(at);
+function withTurnClaimed(record, { at, turnLease }) {
+  const turnSince = isInLiveTurn2(record, at) ? record.turnSince : timeText(at);
   return { ...record, turn: "in", turnSince, turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
+}
+function isInLiveTurn2(record, at) {
+  return record.turn === "in" && isLive(record.turnUntil, at);
 }
 function withTurnEnded(record, { at }) {
   return { ...record, turn: "out", turnSince: timeText(at), turnUntil: void 0, layerChangedAt: timeText(at) };

@@ -6,6 +6,11 @@ import { BoardRefusal, ofOneMessage } from '../src/refusal.mjs';
 import { framed } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { readForReceiver, readFromPrompt } from '../src/receiver/read-door.mjs';
+import { READ } from '../src/receiver/commands.mjs';
+import { runSingleCommand } from '../src/command.mjs';
+import { timingOf } from '../src/timing.mjs';
+import { harnessEvent } from './support/values/harness-events.mjs';
+import { virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const critic = MemberId.parse('run/critic');
@@ -132,4 +137,38 @@ test("a receiver's read step reports a transcript whose line is not a step inste
   const readFile = readFileFrom({ '/t.jsonl': 'not a step\n' });
   const outcome = await readForReceiver({ port: boardRefusing().port, member: critic, harness: transcriptRow, input: agyEvent({ transcriptPath: '/t.jsonl', initialNumSteps: 1 }), readFile });
   assert.deepEqual([outcome.read, typeof outcome.readFailed], [[], 'string']);
+});
+
+/** What `board-read` reaches: a board that marks every read and records each turn event in `turns`, or fails to with `turnFailure`, and the event on standard input. */
+function readDoorReaching(stdin, { turnFailure } = {}) {
+  const board = boardRefusing();
+  const turns = [];
+  const port = {
+    ...board.port,
+    recordLayer: async (member, { kind, session }) => {
+      if (turnFailure !== undefined) throw turnFailure;
+      turns.push([member.toString(), kind, session.toString()]);
+    },
+  };
+  const io = { readStdin: async () => stdin, port: async () => port, board: async () => ({ port, timing: timingOf(undefined, virtualClock()) }) };
+  return { io, reads: board.reads, turns };
+}
+
+test("board-read records the turn its prompt event starts beside its read, and a turn event it cannot record, refused or failed, is reported as turnFailed with its read still made", async () => {
+  const shown = messageSaying('shown');
+  const prompt = framed(shown, { reader: critic });
+  const run = (reaches) => runSingleCommand('board-read', READ, ['--as', 'run/critic', '--harness', 'codex'], reaches.io, { forHarness: true });
+  const recorded = readDoorReaching(harnessEvent('codex', 'UserPromptSubmit', { prompt }));
+  const { exitCode, value } = await run(recorded);
+  assert.deepEqual([exitCode, value, recorded.turns], [0, { read: [shown.id.toString()], queued: [], refused: [] }, [['run/critic', 'turn-started', 'a-codex-thread']]]);
+  const cases = {
+    'a session the event does not give': [harnessEvent('codex', 'UserPromptSubmit', { prompt, session_id: undefined }), {}, /session_id/],
+    'a board that fails to record it': [harnessEvent('codex', 'UserPromptSubmit', { prompt }), { turnFailure: new TypeError('disk on fire') }, /disk on fire/],
+  };
+  for (const [name, [stdin, options, why]] of Object.entries(cases)) {
+    const reaches = readDoorReaching(stdin, options);
+    const outcome = await run(reaches);
+    assert.deepEqual([outcome.exitCode, outcome.value.read, reaches.reads], [0, [shown.id.toString()], [[shown.id.toString(), 'run/critic']]], name);
+    assert.match(outcome.value.turnFailed ?? '', why, name);
+  }
 });

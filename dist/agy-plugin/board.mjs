@@ -2852,7 +2852,9 @@ var DEFAULT_LEASES = Object.freeze({
   /** A temporary file: a write in progress from one a crashed command left. */
   staleWrite: 6e4,
   /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
-  send: 1e4
+  send: 1e4,
+  /** A member's turn claim, as each event of its turn renews it: a session in a turn from one whose turn's events stopped coming. */
+  turn: 6e5
 });
 var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
@@ -4654,8 +4656,8 @@ var BASELINE = {
 var LAYER = {
   name: "a member's record's layer",
   kinds: {
-    "turn-started": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnStarted },
-    "in-turn": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnRenewed },
+    "turn-started": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
+    "in-turn": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
     "turn-ended": { times: AT, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnEnded }
   }
 };
@@ -4721,12 +4723,12 @@ function withHarnessEnded(record, { at, harness }) {
 function withWaiterEnded(record, { at }) {
   return { ...record, until: void 0, waiterSince: void 0, waiterEnded: earliest(record.until, timeText(at)) };
 }
-function withTurnStarted(record, { at, turnLease }) {
-  return { ...record, turn: "in", turnSince: timeText(at), turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
-}
-function withTurnRenewed(record, { at, turnLease }) {
-  const turnSince = record.turn === "in" ? record.turnSince : timeText(at);
+function withTurnClaimed(record, { at, turnLease }) {
+  const turnSince = isInLiveTurn2(record, at) ? record.turnSince : timeText(at);
   return { ...record, turn: "in", turnSince, turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
+}
+function isInLiveTurn2(record, at) {
+  return record.turn === "in" && isLive(record.turnUntil, at);
 }
 function withTurnEnded(record, { at }) {
   return { ...record, turn: "out", turnSince: timeText(at), turnUntil: void 0, layerChangedAt: timeText(at) };
