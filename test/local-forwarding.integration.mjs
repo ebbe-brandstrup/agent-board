@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { ownFoldersOf, writeInBoard } from '../src/local/board-folders.mjs';
+import { boardFolderInThisForm } from '../src/local/folder-opening.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { readOwnedRecord } from '../src/local/owned-record.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -45,6 +46,7 @@ test("a pass whose reads of the record are met by a record another connection ho
   const root = path.join(await newScratch(), 'board');
   const folder = boardFolder(root);
   const builder = MemberId.parse('run/builder');
+  await boardFolderInThisForm(root, () => 0);
   await writeInBoard(root, path.join(folder.grants, 'members.json'), JSON.stringify({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {} } }), () => 0);
   const asked = { message: BoardId.fresh(systemClock) };
   await writeIntoOutbox(await ownFoldersOf(folder, builder), { name: requestFileName(asked), text: serialiseRequest(postRequest({ to: MemberId.parse('run/critic'), text: 'held back' })) }, { now: () => 0 });

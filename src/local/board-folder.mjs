@@ -10,6 +10,8 @@ const STATE = '.state';
 /**
  * Where everything of one local board lives inside its folder:
  *
+ * - `form`: the form of everything the board keeps in the folder (`BOARD_FORM` in `board-form.mjs`),
+ *   written once, when the board is made, before anything else of it (`folder-form.mjs`).
  * - `record.sqlite`: the board's record, which only the forwarder opens.
  * - `views`: what the forwarder publishes from the record for members to read in its place
  *   (`publication.mjs`): under `commits`, one file per publication holding the posts and facts it
@@ -25,19 +27,29 @@ const STATE = '.state';
  *   state (its record and its wake record, each kept as `owned-record.mjs` keeps a record), which only that
  *   member writes.
  *
+ * `boardData` names what in the folder holds what the board keeps, each a file, or a folder once it
+ * holds anything: the record, the views, the forwarder lease and the members' folders. A folder that
+ * holds none of them holds no board, whatever else is in it, such as grants tables, logs or empty
+ * folders, which a person writes or a board's maker makes before it holds anything.
+ *
  * @param {string} root the board folder
  */
 export function boardFolder(root) {
   const memberFolder = (member, ...names) => path.join(root, 'members', ...member.toPath(), ...names);
   const views = path.join(root, 'views');
   const memberViews = (member, ...names) => path.join(views, 'members', ...member.toPath(), ...names);
+  const record = path.join(root, 'record.sqlite');
+  const forwarderLease = path.join(root, 'forwarders', 'lease');
+  const members = path.join(root, 'members');
   return Object.freeze({
     root,
-    record: path.join(root, 'record.sqlite'),
+    form: path.join(root, 'form'),
+    record,
     grants: path.join(root, 'grants'),
-    members: path.join(root, 'members'),
+    members,
     forwarders: path.join(root, 'forwarders'),
-    forwarderLease: path.join(root, 'forwarders', 'lease'),
+    forwarderLease,
+    boardData: Object.freeze([record, views, forwarderLease, members]),
     outbox: (member) => memberFolder(member, OUTBOX),
     state: (member) => memberFolder(member, STATE),
     memberRecord: (member) => memberFolder(member, STATE, 'member'),

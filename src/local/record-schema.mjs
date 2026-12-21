@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { BoardRefusal } from '../refusal.mjs';
 import { orUnavailable } from './record-hold.mjs';
 
 /**
@@ -70,24 +69,4 @@ export const holdsTables = (database) => orUnavailable(() => database.prepare('S
 export function makeTables(database) {
   database.exec(SCHEMA);
   database.prepare('INSERT OR IGNORE INTO tokens (number, token) VALUES (0, ?)').run(newToken());
-}
-
-/** What a record an earlier build made lacks: each a column of a table it has, and what it holds. */
-const LACKING_IN_EARLIER_BUILDS = [
-  { table: 'facts', column: 'recipient_ordinal', holds: "ordinals in their members' histories" },
-  { table: 'refusals', column: 'of_one_message', holds: 'word of whether a refusal is of one message' },
-];
-
-/**
- * Refuses a record an earlier build made, told by a column it lacks: the board has no upgrade path,
- * so it is refused saying so rather than failing at the first statement that reads the column.
- */
-export function refuseAnEarlierBuildsRecord(database, file) {
-  const columnsOf = database.prepare('SELECT name FROM pragma_table_info(?)');
-  for (const { table, column, holds } of LACKING_IN_EARLIER_BUILDS) {
-    const columns = columnsOf.all(table).map(({ name }) => name);
-    if (columns.length > 0 && !columns.includes(column)) {
-      throw new BoardRefusal('bad-record', `the board's record ${file} was made by an earlier build, whose records hold no ${holds}; this build does not read it, so start a new board folder`);
-    }
-  }
 }

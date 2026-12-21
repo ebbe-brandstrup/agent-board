@@ -3470,13 +3470,18 @@ function boardFolder(root) {
   const memberFolder = (member, ...names) => path3.join(root, "members", ...member.toPath(), ...names);
   const views = path3.join(root, "views");
   const memberViews = (member, ...names) => path3.join(views, "members", ...member.toPath(), ...names);
+  const record = path3.join(root, "record.sqlite");
+  const forwarderLease = path3.join(root, "forwarders", "lease");
+  const members = path3.join(root, "members");
   return Object.freeze({
     root,
-    record: path3.join(root, "record.sqlite"),
+    form: path3.join(root, "form"),
+    record,
     grants: path3.join(root, "grants"),
-    members: path3.join(root, "members"),
+    members,
     forwarders: path3.join(root, "forwarders"),
-    forwarderLease: path3.join(root, "forwarders", "lease"),
+    forwarderLease,
+    boardData: Object.freeze([record, views, forwarderLease, members]),
     outbox: (member) => memberFolder(member, OUTBOX),
     state: (member) => memberFolder(member, STATE),
     memberRecord: (member) => memberFolder(member, STATE, "member"),
@@ -3947,156 +3952,26 @@ async function untilSettledOrDeadline(work, deadline2, clock) {
   }
 }
 
-// src/lease.mjs
-function leaseUntil(now, length) {
-  return timeText(now + length);
-}
-function isLive(until, now) {
-  return until !== void 0 && msOfTime(until) > now;
-}
-
-// src/harness-process.mjs
-import { execFile } from "node:child_process";
-import { readFile as readFile2 } from "node:fs/promises";
-import { hostname } from "node:os";
-import { promisify } from "node:util";
-var KINFO_PROC = Object.freeze({ size: 648, startSeconds: 0, startMicroseconds: 8, state: 36, pid: 40 });
-var MACOS_ZOMBIE = 5;
-var LINUX_START_AFTER_STATE = 22 - 3 - 1;
-var HIDING = /(?:^|,)hidepid=(?:2|invisible|4|ptraceable)(?:,|$)/;
-var run = promisify(execFile);
-function pidToObserve(recorded, host) {
-  return recorded !== void 0 && recorded.host === host ? recorded.pid : void 0;
-}
-function harnessLivesGiven(recorded, { host, observed }) {
-  if (pidToObserve(recorded, host) === void 0 || "unreadable" in observed) return "unknown";
-  return observed.running && observed.startedAt === recorded.startedAt ? "alive" : "gone";
-}
-function observedInKernProc(table, pid, self2) {
-  if (table.length % KINFO_PROC.size !== 0) return { unreadable: `the process table is not whole ${KINFO_PROC.size}-byte entries` };
-  const entries = Array.from({ length: table.length / KINFO_PROC.size }, (_, index) => index * KINFO_PROC.size);
-  if (!entries.some((at2) => table.readInt32LE(at2 + KINFO_PROC.pid) === self2)) return { unreadable: "the process table holds no entry for the process reading it" };
-  const at = entries.find((entry) => table.readInt32LE(entry + KINFO_PROC.pid) === pid);
-  if (at === void 0 || table.readUInt8(at + KINFO_PROC.state) === MACOS_ZOMBIE) return { running: false };
-  const microseconds = String(table.readInt32LE(at + KINFO_PROC.startMicroseconds)).padStart(6, "0");
-  return { running: true, startedAt: `${table.readBigInt64LE(at + KINFO_PROC.startSeconds)}.${microseconds}` };
-}
-function observedInProcStat(stat4, bootId, { othersHidden = false } = {}) {
-  if (stat4 === void 0) return othersHidden ? { unreadable: "/proc hides other users' processes" } : { running: false };
-  const [state, ...fields] = stat4.slice(stat4.lastIndexOf(")") + 1).trim().split(/\s+/);
-  const ticks = fields[LINUX_START_AFTER_STATE];
-  if (ticks === void 0 || !/^\d+$/.test(ticks)) return { unreadable: "the process stat holds no start time" };
-  return state === "Z" ? { running: false } : { running: true, startedAt: `${bootId.trim()}:${ticks}` };
-}
-function hidesOtherUsersProcesses(mountinfo) {
-  return mountinfo.split("\n").some((line) => {
-    const fields = line.split(" ");
-    return fields[4] === "/proc" && fields.some((field) => HIDING.test(field));
-  });
-}
-async function processIdentity(pid, here = THIS_HOST) {
-  const observed = await here.observe(pid);
-  return "startedAt" in observed ? Object.freeze({ host: here.host, pid, startedAt: observed.startedAt }) : void 0;
-}
-async function harnessLives(recorded, here = THIS_HOST) {
-  const pid = pidToObserve(recorded, here.host);
-  const observed = pid === void 0 ? { unreadable: "not recorded on this host" } : await here.observe(pid);
-  return harnessLivesGiven(recorded, { host: here.host, observed });
-}
-var OBSERVERS = {
-  darwin: async (pid) => observedInKernProc((await run("/usr/sbin/sysctl", ["-b", "kern.proc"], { encoding: "buffer", maxBuffer: 256 * 1024 * 1024 })).stdout, pid, process.pid),
-  linux: async (pid) => observedInProcStat(await textOrUndefined(`/proc/${pid}/stat`), await readFile2("/proc/sys/kernel/random/boot_id", "utf8"), {
-    othersHidden: hidesOtherUsersProcesses(await readFile2("/proc/self/mountinfo", "utf8"))
-  })
-};
-var THIS_HOST = Object.freeze({
-  host: hostname(),
-  readsStartTimes: Object.hasOwn(OBSERVERS, process.platform),
-  observe: async (pid) => {
-    const observe = OBSERVERS[process.platform];
-    if (observe === void 0) return { unreadable: `a process's start time is not read on ${process.platform}` };
-    try {
-      return await observe(pid);
-    } catch (error) {
-      return { unreadable: error?.message ?? String(error) };
-    }
-  }
-});
-async function textOrUndefined(file) {
-  try {
-    return await readFile2(file, "utf8");
-  } catch (error) {
-    if (error?.code === "ENOENT" || error?.code === "ESRCH") return void 0;
-    throw error;
-  }
-}
-
-// src/forwarder/liveness.mjs
-var RENEWALS_PER_LEASE = 4;
-function leaseSlice(length) {
-  return Math.max(1, Math.floor(length / RENEWALS_PER_LEASE));
-}
-function forwarderAskDue({ askedAt, now, every }) {
-  return askedAt === void 0 || now - askedAt >= every;
-}
-var RECORD = { holder: "text", until: "time", pid: "text?", host: "text?", startedAt: "text?", released: "time?", failed: "text?", predecessors: "list?", checked: "positive-integer?" };
-var REFUSAL4 = { code: "bad-record", what: "a forwarder's record" };
-function forwarderRecord(holder, now, length, pid, { identity, predecessors = [], checked } = {}) {
-  return Object.freeze({
-    holder,
-    until: leaseUntil(now, length),
-    ...pid === void 0 ? {} : { pid },
-    ...identity === void 0 ? {} : { host: identity.host, startedAt: identity.startedAt },
-    ...predecessors.length === 0 ? {} : { predecessors },
-    ...checked === void 0 ? {} : { checked }
-  });
-}
-function inheritedFrom(read2) {
-  const itself = read2 === void 0 || read2.released !== void 0 ? void 0 : recordedProcessOf(read2);
-  return { predecessors: [...read2?.predecessors ?? [], ...itself === void 0 ? [] : [itself]], checked: read2?.checked };
-}
-function holderDecision(recorded, { host, pid, observed }) {
-  if (recorded.host !== host) return "elsewhere";
-  if (recorded.pid === pid) return "self";
-  if ("unreadable" in observed) return "look-again";
-  return harnessLivesGiven(recorded, { host, observed }) === "alive" ? "end" : "gone";
-}
-function stillCarried(predecessors, decisions) {
-  return predecessors.filter((_, index) => !["gone", "self"].includes(decisions[index]));
-}
-function recordedProcessOf(record) {
-  if (record.pid === void 0 || record.host === void 0 || record.startedAt === void 0) return void 0;
-  return Object.freeze({ host: record.host, pid: Number(record.pid), startedAt: record.startedAt });
-}
-function serialiseForwarderRecord(record) {
-  return JSON.stringify(record);
-}
-function parseForwarderRecord(text2) {
-  let plain;
-  try {
-    plain = JSON.parse(text2);
-  } catch (error) {
-    throw new BoardRefusal("bad-record", `a forwarder's record is JSON: ${error.message}`);
-  }
-  const record = shaped(plain, RECORD, REFUSAL4);
-  if (record.predecessors !== void 0) record.predecessors = record.predecessors.map((each) => Object.freeze(shaped(each, PROCESS, REFUSAL4)));
-  return Object.freeze(record);
-}
-var PROCESS = { host: "text", pid: "positive-integer", startedAt: "text" };
-function isLive2(record, now) {
-  return record !== void 0 && record.released === void 0 && isLive(record.until, now);
-}
-function hasLiveForwarder(records2, now) {
-  return records2.some((record) => isLive2(record, now));
-}
-function releasedRecord(record, now, failed) {
-  return Object.freeze({ ...record, until: leaseUntil(now, 0), released: timeText(now), ...failed === void 0 ? {} : { failed } });
-}
-
-// src/local/forwarder-starter.mjs
-import { rename as rename3, stat as stat2 } from "node:fs/promises";
+// src/local/folder-opening.mjs
+import { lstat as lstat2, readdir as readdir3, stat as stat2 } from "node:fs/promises";
 import { userInfo as userInfo3 } from "node:os";
-import path9 from "node:path";
+
+// src/board-form.mjs
+var BOARD_FORM = "1";
+
+// src/local/folder-form.mjs
+var START_ANEW = "this build does not read it, so start a new board folder";
+var HOLDS_DATA = Object.freeze({ "absent": false, "empty folder": false, "file": true, "folder holding something": true, "unreadable": true });
+function folderFormDecision(root, { data, form, owner, user }) {
+  if (form === BOARD_FORM) return "serve";
+  if (form !== void 0) throw new BoardRefusal("bad-record", `the board folder ${root} names the form ${JSON.stringify(form)} for what it holds, not ${JSON.stringify(BOARD_FORM)}: another build made it, and ${START_ANEW}`);
+  if (data.some((seen) => HOLDS_DATA[seen])) throw new BoardRefusal("bad-record", `the board folder ${root} holds a board but names no form for it, as one an earlier build made does: ${START_ANEW}`);
+  if (owner !== void 0 && owner !== user) throw folderNotMadeYet(root);
+  return "name";
+}
+function folderNotMadeYet(root) {
+  return new BoardRefusal("no-board", `the board folder ${root} is not made yet, and this user may not make it: the first board command or forwarder of the user who owns the folder, or who may make it where it is not there, makes it, and a member's commands use it from then on`);
+}
 
 // src/local/owned-record.mjs
 import { link, readdir as readdir2, rename as rename2, rm as rm2 } from "node:fs/promises";
@@ -4280,6 +4155,200 @@ async function namesIn(folder) {
   }
 }
 
+// src/local/folder-opening.mjs
+async function boardFolderInThisForm(root, now) {
+  const folder = boardFolder(root);
+  if (folderFormDecision(root, { ...await seenInFormOrder(folder), user: userInfo3().uid }) === "name") await madeNamingItsForm(folder, now);
+}
+async function seenInFormOrder(folder) {
+  const data = [];
+  for (const place of folder.boardData) data.push(await seenAt(place));
+  const form = await textIfPresent(folder.form);
+  return { data, form, owner: await ownerOf2(folder.root) };
+}
+async function seenAt(place) {
+  try {
+    if (!(await lstat2(place)).isDirectory()) return "file";
+    return (await readdir3(place)).length > 0 ? "folder holding something" : "empty folder";
+  } catch (error) {
+    if (error?.code === "ENOENT") return "absent";
+    if (isUnreadable(error)) return "unreadable";
+    throw error;
+  }
+}
+async function ownerOf2(root) {
+  try {
+    return (await stat2(root)).uid;
+  } catch (error) {
+    if (error?.code === "ENOENT") return void 0;
+    throw error;
+  }
+}
+async function madeNamingItsForm(folder, now) {
+  await madeWhereItMayBe(folder.root);
+  await writeOnce(writerInBoard(folder.root, folder.root), folder.form, BOARD_FORM, now);
+  await makeBoard(folder.root);
+}
+async function madeWhereItMayBe(root) {
+  try {
+    await makeBoardFolder(root, root);
+  } catch (error) {
+    if (isUnreadable(error)) throw folderNotMadeYet(root);
+    throw error;
+  }
+}
+
+// src/lease.mjs
+function leaseUntil(now, length) {
+  return timeText(now + length);
+}
+function isLive(until, now) {
+  return until !== void 0 && msOfTime(until) > now;
+}
+
+// src/harness-process.mjs
+import { execFile } from "node:child_process";
+import { readFile as readFile2 } from "node:fs/promises";
+import { hostname } from "node:os";
+import { promisify } from "node:util";
+var KINFO_PROC = Object.freeze({ size: 648, startSeconds: 0, startMicroseconds: 8, state: 36, pid: 40 });
+var MACOS_ZOMBIE = 5;
+var LINUX_START_AFTER_STATE = 22 - 3 - 1;
+var HIDING = /(?:^|,)hidepid=(?:2|invisible|4|ptraceable)(?:,|$)/;
+var run = promisify(execFile);
+function pidToObserve(recorded, host) {
+  return recorded !== void 0 && recorded.host === host ? recorded.pid : void 0;
+}
+function harnessLivesGiven(recorded, { host, observed }) {
+  if (pidToObserve(recorded, host) === void 0 || "unreadable" in observed) return "unknown";
+  return observed.running && observed.startedAt === recorded.startedAt ? "alive" : "gone";
+}
+function observedInKernProc(table, pid, self2) {
+  if (table.length % KINFO_PROC.size !== 0) return { unreadable: `the process table is not whole ${KINFO_PROC.size}-byte entries` };
+  const entries = Array.from({ length: table.length / KINFO_PROC.size }, (_, index) => index * KINFO_PROC.size);
+  if (!entries.some((at2) => table.readInt32LE(at2 + KINFO_PROC.pid) === self2)) return { unreadable: "the process table holds no entry for the process reading it" };
+  const at = entries.find((entry) => table.readInt32LE(entry + KINFO_PROC.pid) === pid);
+  if (at === void 0 || table.readUInt8(at + KINFO_PROC.state) === MACOS_ZOMBIE) return { running: false };
+  const microseconds = String(table.readInt32LE(at + KINFO_PROC.startMicroseconds)).padStart(6, "0");
+  return { running: true, startedAt: `${table.readBigInt64LE(at + KINFO_PROC.startSeconds)}.${microseconds}` };
+}
+function observedInProcStat(stat5, bootId, { othersHidden = false } = {}) {
+  if (stat5 === void 0) return othersHidden ? { unreadable: "/proc hides other users' processes" } : { running: false };
+  const [state, ...fields] = stat5.slice(stat5.lastIndexOf(")") + 1).trim().split(/\s+/);
+  const ticks = fields[LINUX_START_AFTER_STATE];
+  if (ticks === void 0 || !/^\d+$/.test(ticks)) return { unreadable: "the process stat holds no start time" };
+  return state === "Z" ? { running: false } : { running: true, startedAt: `${bootId.trim()}:${ticks}` };
+}
+function hidesOtherUsersProcesses(mountinfo) {
+  return mountinfo.split("\n").some((line) => {
+    const fields = line.split(" ");
+    return fields[4] === "/proc" && fields.some((field) => HIDING.test(field));
+  });
+}
+async function processIdentity(pid, here = THIS_HOST) {
+  const observed = await here.observe(pid);
+  return "startedAt" in observed ? Object.freeze({ host: here.host, pid, startedAt: observed.startedAt }) : void 0;
+}
+async function harnessLives(recorded, here = THIS_HOST) {
+  const pid = pidToObserve(recorded, here.host);
+  const observed = pid === void 0 ? { unreadable: "not recorded on this host" } : await here.observe(pid);
+  return harnessLivesGiven(recorded, { host: here.host, observed });
+}
+var OBSERVERS = {
+  darwin: async (pid) => observedInKernProc((await run("/usr/sbin/sysctl", ["-b", "kern.proc"], { encoding: "buffer", maxBuffer: 256 * 1024 * 1024 })).stdout, pid, process.pid),
+  linux: async (pid) => observedInProcStat(await textOrUndefined(`/proc/${pid}/stat`), await readFile2("/proc/sys/kernel/random/boot_id", "utf8"), {
+    othersHidden: hidesOtherUsersProcesses(await readFile2("/proc/self/mountinfo", "utf8"))
+  })
+};
+var THIS_HOST = Object.freeze({
+  host: hostname(),
+  readsStartTimes: Object.hasOwn(OBSERVERS, process.platform),
+  observe: async (pid) => {
+    const observe = OBSERVERS[process.platform];
+    if (observe === void 0) return { unreadable: `a process's start time is not read on ${process.platform}` };
+    try {
+      return await observe(pid);
+    } catch (error) {
+      return { unreadable: error?.message ?? String(error) };
+    }
+  }
+});
+async function textOrUndefined(file) {
+  try {
+    return await readFile2(file, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ESRCH") return void 0;
+    throw error;
+  }
+}
+
+// src/forwarder/liveness.mjs
+var RENEWALS_PER_LEASE = 4;
+function leaseSlice(length) {
+  return Math.max(1, Math.floor(length / RENEWALS_PER_LEASE));
+}
+function forwarderAskDue({ askedAt, now, every }) {
+  return askedAt === void 0 || now - askedAt >= every;
+}
+var RECORD = { holder: "text", until: "time", pid: "text?", host: "text?", startedAt: "text?", released: "time?", failed: "text?", predecessors: "list?", checked: "positive-integer?" };
+var REFUSAL4 = { code: "bad-record", what: "a forwarder's record" };
+function forwarderRecord(holder, now, length, pid, { identity, predecessors = [], checked } = {}) {
+  return Object.freeze({
+    holder,
+    until: leaseUntil(now, length),
+    ...pid === void 0 ? {} : { pid },
+    ...identity === void 0 ? {} : { host: identity.host, startedAt: identity.startedAt },
+    ...predecessors.length === 0 ? {} : { predecessors },
+    ...checked === void 0 ? {} : { checked }
+  });
+}
+function inheritedFrom(read2) {
+  const itself = read2 === void 0 || read2.released !== void 0 ? void 0 : recordedProcessOf(read2);
+  return { predecessors: [...read2?.predecessors ?? [], ...itself === void 0 ? [] : [itself]], checked: read2?.checked };
+}
+function holderDecision(recorded, { host, pid, observed }) {
+  if (recorded.host !== host) return "elsewhere";
+  if (recorded.pid === pid) return "self";
+  if ("unreadable" in observed) return "look-again";
+  return harnessLivesGiven(recorded, { host, observed }) === "alive" ? "end" : "gone";
+}
+function stillCarried(predecessors, decisions) {
+  return predecessors.filter((_, index) => !["gone", "self"].includes(decisions[index]));
+}
+function recordedProcessOf(record) {
+  if (record.pid === void 0 || record.host === void 0 || record.startedAt === void 0) return void 0;
+  return Object.freeze({ host: record.host, pid: Number(record.pid), startedAt: record.startedAt });
+}
+function serialiseForwarderRecord(record) {
+  return JSON.stringify(record);
+}
+function parseForwarderRecord(text2) {
+  let plain;
+  try {
+    plain = JSON.parse(text2);
+  } catch (error) {
+    throw new BoardRefusal("bad-record", `a forwarder's record is JSON: ${error.message}`);
+  }
+  const record = shaped(plain, RECORD, REFUSAL4);
+  if (record.predecessors !== void 0) record.predecessors = record.predecessors.map((each) => Object.freeze(shaped(each, PROCESS, REFUSAL4)));
+  return Object.freeze(record);
+}
+var PROCESS = { host: "text", pid: "positive-integer", startedAt: "text" };
+function isLive2(record, now) {
+  return record !== void 0 && record.released === void 0 && isLive(record.until, now);
+}
+function hasLiveForwarder(records2, now) {
+  return records2.some((record) => isLive2(record, now));
+}
+function releasedRecord(record, now, failed) {
+  return Object.freeze({ ...record, until: leaseUntil(now, 0), released: timeText(now), ...failed === void 0 ? {} : { failed } });
+}
+
+// src/local/forwarder-starter.mjs
+import { rename as rename3, stat as stat3 } from "node:fs/promises";
+import { userInfo as userInfo4 } from "node:os";
+import path9 from "node:path";
+
 // src/local/forwarder-record.mjs
 async function readForwarderLease(folder) {
   return recordOrNone((await leaseRead(folder.forwarderLease)).text);
@@ -4396,7 +4465,7 @@ function outcomeOfStart({ live, pid }) {
 
 // src/local/forwarder-starter.mjs
 var FORWARDER_LOG = "forwarder.log";
-function forwarderStarter(root, { timing, running, env, user = userInfo3().uid }) {
+function forwarderStarter(root, { timing, running, env, user = userInfo4().uid }) {
   const folder = boardFolder(root);
   const { clock, leases } = timing;
   let failedAt;
@@ -4463,13 +4532,13 @@ var ForwarderFailed = class extends BoardRefusal {
   }
 };
 async function mayStartOnBoard(root, user) {
-  if (!mayStartOn({ owner: await ownerOf2(root), user })) return false;
+  if (!mayStartOn({ owner: await ownerOf3(root), user })) return false;
   await makeBoard(root);
   return true;
 }
-async function ownerOf2(root) {
+async function ownerOf3(root) {
   try {
-    return (await stat2(root)).uid;
+    return (await stat3(root)).uid;
   } catch (error) {
     if (error?.code === "ENOENT") return void 0;
     throw error;
@@ -4481,7 +4550,7 @@ function isSystemError(error) {
 
 // src/local/view-reads.mjs
 import { constants as constants2 } from "node:fs";
-import { open as open3, readdir as readdir3, readlink } from "node:fs/promises";
+import { open as open3, readdir as readdir4, readlink } from "node:fs/promises";
 import path10 from "node:path";
 
 // src/local/view-answers.mjs
@@ -4817,7 +4886,7 @@ async function ownedText(place) {
 }
 async function namesIn2(folder) {
   try {
-    return await readdir3(folder);
+    return await readdir4(folder);
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes(error?.code)) return [];
     throw error;
@@ -4829,9 +4898,13 @@ var POLL_MS = 20;
 function byTheDeadline(starter, { clock, deadline: deadline2 }) {
   return { ensure: async () => await untilSettledOrDeadline(starter.ensure(), deadline2, clock) ?? false };
 }
-function afterOpening(starter, operations) {
+function afterOpening(root, starter, now, operations) {
   let opening;
-  const opened = () => opening ??= starter.ensure().catch(unlessTheForwarderFailed).catch((error) => {
+  const open5 = async () => {
+    await boardFolderInThisForm(root, now);
+    await starter.ensure().catch(unlessTheForwarderFailed);
+  };
+  const opened = () => opening ??= open5().catch((error) => {
     opening = void 0;
     throw error;
   });
@@ -5118,9 +5191,9 @@ function memberRecordOrNone(text2) {
 }
 
 // src/local/state-folder.mjs
-import { stat as stat3 } from "node:fs/promises";
+import { stat as stat4 } from "node:fs/promises";
 async function stateFolderRefusal(folder, member) {
-  const uid = (await stat3(folder.state(member))).uid;
+  const uid = (await stat4(folder.state(member))).uid;
   return membersFolderRefusal({ ...await trustOf(folder.root, member), member, uid, what: "the state folder" });
 }
 
@@ -5964,7 +6037,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
   const timingAndStarter = { timing, starter };
   const waiting = { ...timing, askForForwarder: forwarderAskedForEachSlice(starter, timing) };
   const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives: harnessLives2 });
-  return asPort(afterOpening(starter, {
+  return asPort(afterOpening(root, starter, timing.clock.now, {
     post: (message) => post(folder, message, timingAndStarter),
     take: (member, { timeout: timeout2 } = {}) => take(folder, member, timeout2, waiting),
     markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
@@ -5998,7 +6071,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
 
 // src/local/forwarding.mjs
 import { randomBytes as randomBytes5 } from "node:crypto";
-import { lstat as lstat2 } from "node:fs/promises";
+import { lstat as lstat3 } from "node:fs/promises";
 import path14 from "node:path";
 
 // src/forwarder/run.mjs
@@ -6488,19 +6561,6 @@ function makeTables(database) {
   database.exec(SCHEMA);
   database.prepare("INSERT OR IGNORE INTO tokens (number, token) VALUES (0, ?)").run(newToken());
 }
-var LACKING_IN_EARLIER_BUILDS = [
-  { table: "facts", column: "recipient_ordinal", holds: "ordinals in their members' histories" },
-  { table: "refusals", column: "of_one_message", holds: "word of whether a refusal is of one message" }
-];
-function refuseAnEarlierBuildsRecord(database, file) {
-  const columnsOf = database.prepare("SELECT name FROM pragma_table_info(?)");
-  for (const { table, column, holds } of LACKING_IN_EARLIER_BUILDS) {
-    const columns = columnsOf.all(table).map(({ name }) => name);
-    if (columns.length > 0 && !columns.includes(column)) {
-      throw new BoardRefusal("bad-record", `the board's record ${file} was made by an earlier build, whose records hold no ${holds}; this build does not read it, so start a new board folder`);
-    }
-  }
-}
 
 // src/busy.mjs
 var BUSY_RETRY_MS = 5;
@@ -6634,7 +6694,6 @@ function openRecordForWriting(file, { clock, signal, sayFault = () => {
   try {
     orUnavailable(() => {
       database.exec(WRITER_PRAGMAS);
-      refuseAnEarlierBuildsRecord(database, file);
       inTransaction(database, () => makeTables(database));
     });
   } catch (error) {
@@ -6664,7 +6723,7 @@ function open4(file) {
 
 // src/local/publication.mjs
 import { randomBytes as randomBytes4 } from "node:crypto";
-import { readdir as readdir4, readlink as readlink2, rename as rename4, rm as rm4, symlink } from "node:fs/promises";
+import { readdir as readdir5, readlink as readlink2, rename as rename4, rm as rm4, symlink } from "node:fs/promises";
 import path13 from "node:path";
 
 // src/local/view-publication.mjs
@@ -6846,7 +6905,7 @@ function viewsOf(folder, record, { now, progressed = async () => {
 }
 var SET_ASIDE = ".views-set-aside-";
 async function removedWithProgress(place, progressed) {
-  for (const entry of await readdir4(place, { withFileTypes: true }).catch(() => [])) {
+  for (const entry of await readdir5(place, { withFileTypes: true }).catch(() => [])) {
     const inside = path13.join(place, entry.name);
     if (entry.isDirectory()) await removedWithProgress(inside, progressed);
     else await rm4(inside, { force: true });
@@ -6856,7 +6915,7 @@ async function removedWithProgress(place, progressed) {
 }
 async function namesInFolder(place) {
   try {
-    return await readdir4(place);
+    return await readdir5(place);
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes(error?.code)) return [];
     throw error;
@@ -6948,6 +7007,7 @@ async function runForwarder(root, { watch, idle, emit: emit2, timing, signal, op
   return runForwarding({
     where: root,
     take: async () => {
+      await boardFolderInThisForm(root, clock.now);
       await makeBoard(root);
       held = await takeForwarderLease(folder, lease, { clock });
     },
@@ -7070,7 +7130,7 @@ function answersOf(folder, run2, progressed) {
 async function outboxOwner(outbox) {
   return unlessUnreadable(async () => {
     try {
-      const status = await lstat2(outbox);
+      const status = await lstat3(outbox);
       return status.isDirectory() ? status.uid : void 0;
     } catch (error) {
       if (error?.code === "ENOENT") return void 0;
@@ -17866,7 +17926,6 @@ function withCalls(nc, calls) {
 // src/nats/layout.mjs
 var STREAM = "BOARD";
 var REQUESTS2 = "REQUESTS";
-var BOARD_FORM = "1";
 var BUCKETS = Object.freeze({ presence: "presence", unread: "unread", wakes: "wakes", forwarders: "forwarders", issued: "issued" });
 var MARKER_TTL = "1s";
 var REQUEST_NAME_HEADER = "Board-Request";

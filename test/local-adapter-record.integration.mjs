@@ -15,6 +15,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { ASKS, parseRequestFileName } from '../src/forwarder/requests.mjs';
+import { boardFolderInThisForm } from '../src/local/folder-opening.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { withoutBoardEntry } from './support/values/local/without-board-entry.mjs';
 import { boundedClock, systemTiming } from './support/values/clock.mjs';
@@ -40,13 +41,13 @@ async function recordedAndPublished(folder, { id, from, to, text }) {
 }
 
 /**
- * A board folder holding a record, made as a forwarder makes it, with what its board is opened with in this process (`context`):
+ * A board folder named this build's form, holding a record, made as a forwarder makes it, with what its board is opened with in this process (`context`):
  * a command with no `board` entry beside it, so no forwarder is started on it.
  */
 async function boardHolding() {
   const scratch = await newScratch();
   const root = path.join(scratch, 'board');
-  await mkdir(root);
+  await boardFolderInThisForm(root, systemTiming.clock.now);
   const folder = boardFolder(root);
   await recordMadeWhereThereIsNone(folder, { clock: systemTiming.clock });
   const context = withoutBoardEntry(scratch);
@@ -96,7 +97,7 @@ test("a post under an id the board holds for a post its sender may not read is n
 test("a taken message's acknowledgement is a request in its recipient's outbox, and the message is not taken again while it waits", async () => {
   const scratch = await newScratch();
   const root = path.join(scratch, 'board');
-  await mkdir(root);
+  await boardFolderInThisForm(root, systemTiming.clock.now);
   const folder = boardFolder(root);
   const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
   const id = BoardId.fresh(systemClock);
@@ -114,7 +115,7 @@ test("a board whose first ask for a forwarder fails, as where the started forwar
   const { root, folder, scratch } = await boardHolding();
   const config = path.join(scratch, 'config.json');
   await writeFile(config, JSON.stringify({ adapter: 'local', folder: root }));
-  await mkdir(folder.forwarders, { mode: 0o555 });
+  await chmod(folder.forwarders, 0o555);
   const inTheWay = path.join(root, FORWARDER_LOG);
   await mkdir(inTheWay);
   await writeFile(path.join(inTheWay, 'a file'), '');

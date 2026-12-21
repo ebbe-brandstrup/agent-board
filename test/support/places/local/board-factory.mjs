@@ -4,6 +4,7 @@ import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { boardFolder } from '../../../../src/local/board-folder.mjs';
 import { ownFoldersOf, writeInBoard, writerInOwnFolders } from '../../../../src/local/board-folders.mjs';
+import { boardFolderInThisForm } from '../../../../src/local/folder-opening.mjs';
 import { openLocalBoard } from '../../../../src/local/adapter.mjs';
 import { FORWARDER_LOG } from '../../../../src/local/forwarder-starter.mjs';
 import { commitOwnedRecord, readOwnedRecord } from '../../../../src/local/owned-record.mjs';
@@ -26,7 +27,8 @@ const ONE_USER = "the local board refuses a member's caller acting as another me
 const NOT_AS_ROOT = "the local board's cases keep a board's commands from starting forwarders by making its forwarders folder unwritable, and root writes in every folder whatever its mode, so they run as a user other than root";
 
 /**
- * A local board for a case, in a fresh temporary folder, reached through the `board` command with
+ * A local board for a case, in a fresh temporary folder made a board as a first command makes it,
+ * named this build's form, and reached through the `board` command with
  * `BOARD_CONFIG` naming that folder, so no case touches the machine's own board. Its configuration
  * sets the wake interval a case gives, and `CASE_WAKE_INTERVAL_MS` otherwise, so a case's sessions
  * are woken one after another without waiting out the board's default.
@@ -108,6 +110,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     await letForwardersRun(false);
     await chmod(folder, 0o555);
   };
+  await boardFolderInThisForm(folder, systemTiming.clock.now);
   await letForwardersRun(false);
   const board = {
     folder,

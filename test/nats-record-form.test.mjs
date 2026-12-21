@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { isDecided } from '../src/forwarder/decisions.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { BOARD_FORM } from '../src/nats/layout.mjs';
+import { BOARD_FORM } from '../src/board-form.mjs';
 import { append, recordFor, refusalOf } from '../src/nats/record.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal, isOfOneMessage, ofOneMessage } from '../src/refusal.mjs';
 
-const CHANGE_THE_FORM = 'the form of the records on a NATS board changed, so a board made before cannot be read: give BOARD_FORM in src/nats/layout.mjs a new value, and write the records here in the new form';
+const CHANGE_THE_FORM = 'the form of the records on a NATS board changed, so a board made before cannot be read: give BOARD_FORM in src/board-form.mjs a new value, and write the records here in the new form';
 
 /** The records of one board, one of each kind, as a board of the form `1` holds them: written by hand, so no change to what writes them changes these. */
 const HELD = {

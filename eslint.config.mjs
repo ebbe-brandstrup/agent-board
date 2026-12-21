@@ -36,9 +36,10 @@ const IN_TESTS = sourcesOfTime(IN_A_TEST);
 /**
  * The files that change a built-in for a fixture that stops a board command's process at a point of
  * its own: inside a read of the views, before it moves the publication mark, while it holds the
- * record, or once a write lands in one of its member's records.
+ * record, once a write lands in one of its member's records, or once it finds a new board's folder
+ * naming no form.
  */
-const STOPS_A_COMMAND = ['test/support/places/local/stop-while-reading.mjs', 'test/support/places/local/stop-before-mark.mjs', 'test/support/places/local/stop-in-record.mjs', 'test/support/places/harness/pause-on-landing.mjs'];
+const STOPS_A_COMMAND = ['test/support/places/local/stop-while-reading.mjs', 'test/support/places/local/stop-before-mark.mjs', 'test/support/places/local/stop-in-record.mjs', 'test/support/places/harness/pause-on-landing.mjs', 'test/support/places/local/stop-at-no-form.mjs'];
 
 /** `IN_TESTS` with `node:module` allowed, for a fixture that carries a changed built-in to the imports already made. */
 const IN_TESTS_BUT_MODULE = {

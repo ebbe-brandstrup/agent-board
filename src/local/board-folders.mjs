@@ -201,7 +201,8 @@ export async function makeBoardFolder(root, folder, { sync = syncFolder } = {}) 
  * Makes a board: the board folder and the folders in it that are no member's own, its forwarders,
  * grants and members folders, each as `makeBoardFolder` makes it. A folder that exists already is
  * left as it is, so a board is made by whichever of its forwarder and the command starting one comes
- * to it first.
+ * to it first. It names no form: it is made in a folder `boardFolderInThisForm` (`folder-opening.mjs`)
+ * has opened, which names the form of a new one before anything else of it is made.
  *
  * @param {string} root the board folder
  */

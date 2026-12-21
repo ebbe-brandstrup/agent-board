@@ -1,4 +1,5 @@
 import { untilSettledOrDeadline } from '../deadline.mjs';
+import { boardFolderInThisForm } from './folder-opening.mjs';
 import { forwarderAskDue, leaseSlice } from '../forwarder/liveness.mjs';
 import { ForwarderFailed } from './forwarder-starter.mjs';
 import { unlessTheViewsCannotBeRead } from './view-reads.mjs';
@@ -17,16 +18,26 @@ export function byTheDeadline(starter, { clock, deadline }) {
 }
 
 /**
- * The board's operations, each waiting first for the one start of a forwarder the board asks of its
- * starter when it is opened, that is, at its first operation. An ask that fails is not kept: the
- * operation it failed is refused with its error, and the next operation asks again, so a fault
- * that passes does not refuse every operation of a process that keeps the board open. A forwarder
- * that failed (`ForwarderFailed`) refuses no operation here: one that waits on a forwarder meets it
- * there, and one that reads the views answers from them.
+ * The board's operations, each waiting first for the board's opening, made once, at its first
+ * operation: its folder opened in this build's form (`boardFolderInThisForm`), before anything in it
+ * is read or written, and then the one start of a forwarder the board asks of its starter. An opening
+ * that fails is not kept: the operation it failed is refused with its error, and the next operation
+ * opens the board again, so a fault that passes does not refuse every operation of a process that
+ * keeps the board open. A forwarder that failed (`ForwarderFailed`) refuses no operation here: one
+ * that waits on a forwarder meets it there, and one that reads the views answers from them.
+ *
+ * @param {string} root the board folder
+ * @param {{ ensure: () => Promise<boolean> }} starter
+ * @param {() => number} now the clock a new folder's form is stamped by
+ * @param {Record<string, Function>} operations
  */
-export function afterOpening(starter, operations) {
+export function afterOpening(root, starter, now, operations) {
   let opening;
-  const opened = () => (opening ??= starter.ensure().catch(unlessTheForwarderFailed).catch((error) => {
+  const open = async () => {
+    await boardFolderInThisForm(root, now);
+    await starter.ensure().catch(unlessTheForwarderFailed);
+  };
+  const opened = () => (opening ??= open().catch((error) => {
     opening = undefined;
     throw error;
   }));

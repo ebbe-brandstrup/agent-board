@@ -43,6 +43,10 @@ import { nextUnread, unreadCount } from './unread.mjs';
  * operations `member-records.mjs` gives every board, with its harness process checked through
  * `harnessLives`.
  *
+ * Before anything in the board folder is read or written, at the first operation, the folder is
+ * opened in this build's form (`boardFolderInThisForm`): a new one is named this build's form, and
+ * every operation is refused, `bad-record` or `no-board`, for one that refuses so.
+ *
  * The board asks its starter (`forwarderStarter`) for a forwarder as a command opens it, at its
  * first operation, which waits for the answer, and again once each slice of the forwarder lease in
  * every wait that needs one: a post's or a read's for the forwarder's decision, which lasts only
@@ -82,7 +86,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
   const timingAndStarter = { timing, starter };
   const waiting = { ...timing, askForForwarder: forwarderAskedForEachSlice(starter, timing) };
   const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives });
-  return asPort(afterOpening(starter, {
+  return asPort(afterOpening(root, starter, timing.clock.now, {
     post: (message) => post(folder, message, timingAndStarter),
     take: (member, { timeout } = {}) => take(folder, member, timeout, waiting),
     markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),

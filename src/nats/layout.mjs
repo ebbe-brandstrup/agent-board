@@ -6,9 +6,10 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  * - `BOARD`, over `board.>`: the board's record, which only forwarders write (`subjects.mjs` names
  *   its subjects). It keeps every record with no age limit and takes one message per subject,
  *   refusing a second, so each record is written once at the subject its identity gives it. Its
- *   first record names the form the rest are in (`BOARD_FORM`), written once everything else here is
- *   made. A decision's records are written in one atomic batch, so a decision is held whole or not at
- *   all, and a second forwarder's batch for the same decision is refused whole.
+ *   first record names the form the rest are in (`BOARD_FORM` in `board-form.mjs`), written once
+ *   everything else here is made. A decision's records are written in one atomic batch, so a
+ *   decision is held whole or not at all, and a second forwarder's batch for the same decision is
+ *   refused whole.
  * - `REQUESTS`, over `req.>`: members' requests, one per slot, a second refused, so a member has at
  *   most `MAX_OUTBOX_ENTRIES` waiting; a forwarder removes each once the board holds its outcome.
  * - `presence`: each member's record (`member-record.mjs`), its receiver included, under its key,
@@ -30,13 +31,6 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  */
 export const STREAM = 'BOARD';
 export const REQUESTS = 'REQUESTS';
-/**
- * The form the board's records are in, which a board names in its first record once it is whole, and
- * a forwarder checks before it serves (`form.mjs`). A change after which a build does not read records
- * written before it, or needs of a board what one made before it lacks, changes this value, and
- * nothing else is needed for such a board to be refused.
- */
-export const BOARD_FORM = '1';
 export const BUCKETS = Object.freeze({ presence: 'presence', unread: 'unread', wakes: 'wakes', forwarders: 'forwarders', issued: 'issued' });
 export const MARKER_TTL = '1s';
 /** The header a request's message carries its name in, as the local board names a request's file. */

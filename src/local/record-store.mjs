@@ -1,6 +1,6 @@
 import { inTransaction, orUnavailable, whileHeld } from './record-hold.mjs';
 import { readerOf } from './record-reads.mjs';
-import { holdsTables, makeTables, refuseAnEarlierBuildsRecord } from './record-schema.mjs';
+import { holdsTables, makeTables } from './record-schema.mjs';
 import { writerOf } from './record-writes.mjs';
 import { loadSqlite } from './sqlite.mjs';
 
@@ -34,14 +34,12 @@ const WRITER_PRAGMAS = `PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;
  *   the clock the writer waits on, the signal that ends its wait, and what is told each row that cannot be read
  * @returns {import('./record-reads.mjs').RecordStore & import('./record-writes.mjs').RecordWriter}
  * @throws {import('./record-hold.mjs').RecordUnavailable} where another connection holds the record when it is opened
- * @throws {import('../refusal.mjs').BoardRefusal} `bad-record` for a record an earlier build made
  */
 export function openRecordForWriting(file, { clock, signal, sayFault = () => {} }) {
   const database = open(file);
   try {
     orUnavailable(() => {
       database.exec(WRITER_PRAGMAS);
-      refuseAnEarlierBuildsRecord(database, file);
       inTransaction(database, () => makeTables(database));
     });
   } catch (error) {

@@ -131,16 +131,6 @@ test('a refusal reads back, and is published, saying whether it is of the one me
   record.close();
 });
 
-test('a record whose refusals do not say whether they are of one message is refused as an earlier build\'s', async () => {
-  const file = await newRecordFile();
-  openRecordForWriting(file, { clock: systemTiming.clock }).close();
-  const { DatabaseSync } = await loadSqlite();
-  const database = new DatabaseSync(file);
-  database.exec('ALTER TABLE refusals DROP COLUMN of_one_message');
-  database.close();
-  assert.throws(() => openRecordForWriting(file, { clock: systemTiming.clock }), (error) => error instanceof BoardRefusal && error.code === 'bad-record' && /earlier build/.test(error.message));
-});
-
 test("a refusal reads back by its request's owner and name, and answers no other request", async () => {
   const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
   await record.decide(() => ({ outcome: 'refused', owner: builder, name: 'a.json', refusal: new BoardRefusal('not-granted', 'run/builder may not post to run/lead') }));

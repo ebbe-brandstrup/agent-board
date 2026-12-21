@@ -1,12 +1,13 @@
 import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { chmod, mkdir } from 'node:fs/promises';
+import { chmod } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { publish } from '../src/local/publication.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { writeInBoard } from '../src/local/board-folders.mjs';
+import { boardFolderInThisForm } from '../src/local/folder-opening.mjs';
 import { acknowledgeRequest, ASKS, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
@@ -90,10 +91,10 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
 /** A post between members the grants let, neither the critic whose acknowledgements the cases watch. */
 const MARKER = { from: MEMBERS.builder, to: MEMBERS.orchestrator };
 
-/** A board whose record holds a backlog of posts to the critic, none acknowledged in the record, decided in one transaction, and whose views show it, as a forwarder's pass leaves them. */
+/** A board named this build's form, whose record holds a backlog of posts to the critic, none acknowledged in the record, decided in one transaction, and whose views show it, as a forwarder's pass leaves them. */
 async function boardWithBacklog(count) {
   const folder = boardFolder(path.join(await newScratch(), 'board'));
-  await mkdir(folder.root);
+  await boardFolderInThisForm(folder.root, systemTiming.clock.now);
   await writeInBoard(folder.root, path.join(folder.grants, 'members.json'), JSON.stringify(GRANTS), systemTiming.clock.now);
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));

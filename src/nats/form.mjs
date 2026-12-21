@@ -3,7 +3,8 @@ import { BoardRefusal } from '../refusal.mjs';
 import { askedAgain } from './asking-again.mjs';
 import { lastOn } from './stored-messages.mjs';
 import { isWrongLastSequence } from './stream-writes.mjs';
-import { BOARD_FORM, STREAM } from './layout.mjs';
+import { BOARD_FORM } from '../board-form.mjs';
+import { STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 /** JetStream's error code for a stream that is not there. */

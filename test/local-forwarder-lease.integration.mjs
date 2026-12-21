@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, readdirSync, rmSync, writeFileSync } from 'no
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { ownFoldersOf, writeInBoard } from '../src/local/board-folders.mjs';
+import { boardFolderInThisForm } from '../src/local/folder-opening.mjs';
 import { isLive, readForwarderLease, takeForwarderLease } from '../src/local/forwarder-record.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { readViews } from '../src/local/view-reads.mjs';
@@ -26,10 +27,11 @@ const builder = MemberId.parse('run/builder');
 const critic = MemberId.parse('run/critic');
 const other = MemberId.parse('run/other');
 
-/** A board folder whose grants let the builder address the critic and the other member, and the timing a case runs it on, on `clock`. */
+/** A board folder named this build's form, whose grants let the builder address the critic and the other member, and the timing a case runs it on, on `clock`. */
 async function boardOf({ clock = virtualClock() } = {}) {
   const root = path.join(await newScratch(), 'board');
   const folder = boardFolder(root);
+  await boardFolderInThisForm(root, () => 0);
   await writeInBoard(root, path.join(folder.grants, 'members.json'), JSON.stringify({ members: { 'run/builder': { address: ['run/critic', 'run/other'] }, 'run/critic': {}, 'run/other': {} } }), () => 0);
   return { root, folder, clock, timing: timingOf({ forwarder: LEASE_MS }, clock) };
 }

@@ -39,10 +39,12 @@ The commands need Node.js 24 or later.
 
 **Upgrading.** Commands and forwarders of different versions do not share a board. Stop any forwarder you run,
 under a supervisor or in a terminal, before upgrading and start it again from the new build; a forwarder that a command started ends by itself
-after its idle length. A board made by v0.2.0 or earlier, local or on NATS, is not read by this build: its
-forwarder refuses it, `bad-record`, as an earlier build's. So start a new board: for a local board, a new
-board folder; for a NATS board, a new account, with a board provisioned in it and each member's credential issued
-under it, as "Setting up a NATS board" below says. Start each member's `board keep` again with its new credential: the
+after its idle length. A board made by v0.2.0 or earlier, local or on NATS, is not read by this build, nor is one
+another build made whose form differs from this build's. A NATS board's forwarder refuses it, `bad-record`. A local
+board folder names its form in its file `form`, and every command and every forwarder refuses one that names another
+form, or holds a board and names none, `bad-record`, before reading or writing anything in it. So start a new board:
+for a local board, a new board folder; for a NATS board, a new account, with a board provisioned in it and each
+member's credential issued under it, as "Setting up a NATS board" below says. Start each member's `board keep` again with its new credential: the
 credential names the account, so a member whose keeper still holds the old one posts to the old board.
 
 Limits a user may meet, and what to do about each, are listed in [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md).
@@ -160,10 +162,12 @@ answer.
 
 Where each member's entry names its own user, only the user who owns the board folder may start a forwarder, so a
 member's command starts none and its post is answered `{ "id", "queued": "no-forwarder" }` unless the owner's forwarder
-runs. The owner can keep `board forward --watch 200` running under a supervisor, as for a NATS board; the recipe here
-has the system start it instead, when a request lands, so that it runs only while the board is in use: a watcher on
-each member's outbox runs `board forward --watch 200 --idle <ms>` as the owner, which ends after `<ms>` milliseconds
-with no request to decide (300000 is five minutes without one) and is started again by the next request written. A member's post written while none runs is answered `queued`, and the forwarder its write starts
+runs. The board folder is made a board by the first board command or forwarder of the user who owns it, or who makes
+it where it is not there yet; a command of another user that finds it not made yet, or cannot make it, is refused
+`no-board`, saying so. The owner can keep `board forward --watch 200` running under a supervisor, as for a NATS
+board; the recipe here has the system start it instead, when a request lands, so that it runs only while the board is
+in use: a watcher on each member's outbox runs `board forward --watch 200 --idle <ms>` as the owner, which ends after
+`<ms>` milliseconds with no request to decide (300000 is five minutes without one) and is started again by the next request written. A member's post written while none runs is answered `queued`, and the forwarder its write starts
 delivers it.
 
 A member's outbox is the folder `<board folder>/members/<the member id's segments>/.outbox`, so `run/critic` on the

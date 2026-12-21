@@ -4,6 +4,7 @@ import path from 'node:path';
 import { boardFolder } from './board-folder.mjs';
 import { clearStaleTemporaries, takeMembersFile, unlessUnreadable } from './files.mjs';
 import { makeBoard } from './board-folders.mjs';
+import { boardFolderInThisForm } from './folder-opening.mjs';
 import { takeForwarderLease } from './forwarder-record.mjs';
 import { runForwarding } from '../forwarder/run.mjs';
 import { sayingOnce } from '../forwarder/faults-said.mjs';
@@ -29,6 +30,9 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * Runs the local board's forwarder, the only writer of the board's record.
+ *
+ * Before it reads or writes anything in the board folder it opens the folder in this build's form
+ * (`boardFolderInThisForm`), naming the form of a new one, and is refused a folder of any other.
  *
  * It claims the board's forwarder lease, refused while another forwarder's is live, keeps it
  * renewed as its passes progress (`runForwarding`), and emits `{ forwarding: <board folder> }`. Each
@@ -93,7 +97,8 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number } } | { stopped: string }>}
  *   without `watch`, what the one pass did; with it, `{ stopped: <board folder> }` once `signal` aborts
  *   or the idle length has passed
- * @throws {BoardRefusal} `forwarder-running` while another forwarder's record is live; and, after the
+ * @throws {BoardRefusal} `bad-record` or `no-board` for a board folder `boardFolderInThisForm`
+ *   refuses; `forwarder-running` while another forwarder's record is live; and, after the
  *   pass in progress, the error of a renewal of its record that failed
  */
 export async function runForwarder(root, { watch, idle, emit, timing, signal, openRecord = openRecordForWriting, here = THIS_HOST }) {
@@ -105,6 +110,7 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
   return runForwarding({
     where: root,
     take: async () => {
+      await boardFolderInThisForm(root, clock.now);
       await makeBoard(root);
       held = await takeForwarderLease(folder, lease, { clock });
     },
