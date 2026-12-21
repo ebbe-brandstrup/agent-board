@@ -135,3 +135,7 @@ invocation and baseline table; recording sanitisation keeps id equality.
 ## Review round 8 judged
 Incorporated: supersession is part of the receiver's wait condition and A25 asserts exit with no message (A17c); the
 told-record is keyed by run key so a resumed conversation under a new process is told again (A14b).
+
+## Review round 9 judged
+Incorporated: the run key task now precedes the door task (T6 run, T7 door) so the told-record has its key; T7 extends
+never-silent's existing PreInvocation door through the composer instead of adding a second entry.
