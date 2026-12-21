@@ -118,3 +118,11 @@ a unit id at their commit, real id added by T9; composer adoption by later doors
 conversation ids observed equal in the probe log (same value on 48 hook events and the command environment) and kept
 as an A1 assertion; told-record is the existing send-back record; stand-in/integration cases listed; rule escaping
 refuses rather than widens. Fixes add statements; no redesign.
+
+## R7b / R8 (agy 1.6.1)
+R7b: against `command(echo post)`, `&&`, `|`, `>` redirect, `&` and a two-line command each prompted; quoted `;`,
+`$()` and quotes ran. R8: a background `sleep` started in a conversation was still running, parent agy, after `/new`.
+Round 6 judged: stale receiver after `/new` (plan A17b: receiver ends once superseded; A25 asserts one delivery and the
+old receiver gone), approval claim narrowed to prefix naming command, verb and member with the six operators measured,
+A24 baseline setup noted. The "48 events" count was replaced by "the same value on every hook event" is acceptable since
+it is a probe observation.
