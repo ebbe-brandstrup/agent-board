@@ -404,7 +404,7 @@ the damage made by each board's own place, each red first.
       record by a list of columns that record lacks, which grows with each change of form, and this task changes the
       form again. Candidate: SQLite's `user_version`. A record of any other form is refused as an earlier build's, and
       the list is gone. **Commit.**
-- [ ] **Then, the recorder's view keeps the order the board gave its messages in.** The view orders a thread by each
+- [x] **Then, the recorder's view keeps the order the board gave its messages in.** The view orders a thread by each
       message's `at`, which its sender's clock wrote, so a clock that steps back, or two senders whose clocks disagree,
       puts an answer before its question. README promises that a thread reads back in order. A Linux run whose clock
       stepped showed it, on case A11 of the recorder's flow. Candidate: a column holding the order the messages were

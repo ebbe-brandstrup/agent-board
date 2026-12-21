@@ -1,6 +1,7 @@
 import { a22State } from './support/places/a22-state.mjs';
 import { boardPortSuite } from './support/places/board-port-suite.mjs';
 import { damagedRecordsSuite } from './support/places/damaged-records-suite.mjs';
+import { recordsSuite } from './support/places/records-suite.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { damagesOnDisk, damageFact, placeDamaged } from './support/places/local/damaged-record.mjs';
 import { placeInOutbox } from './support/places/local/outbox-files.mjs';
@@ -31,6 +32,7 @@ async function openLocalBoard() {
 
 boardPortSuite(openLocalBoard, { capabilities: newLocalBoard.capabilities, verifiesSenders: newLocalBoard.verifiesSenders });
 a22State(openLocalBoard);
+recordsSuite(openLocalBoard);
 damagedRecordsSuite(openLocalBoard, damagesOnDisk);
 
 /** The timing a command opens the board with: the machine's clock, and the deadline its time limit sets from now, where it has one. */

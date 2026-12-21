@@ -218,7 +218,7 @@ function threadInView(view, thread) {
   return loadSqlite().then(({ DatabaseSync }) => {
     const database = new DatabaseSync(view, { readOnly: true });
     try {
-      return database.prepare('SELECT id FROM messages WHERE thread = ? ORDER BY at, id').all(thread).map(({ id }) => id);
+      return database.prepare('SELECT id FROM messages WHERE thread = ? ORDER BY place').all(thread).map(({ id }) => id);
     } finally {
       database.close();
     }

@@ -11,6 +11,13 @@ const { DatabaseSync } = await loadSqlite();
 const VIEW_APPLICATION_ID = 0x426f7264;
 
 /**
+ * The form of the view this recorder writes, held in SQLite's `user_version`. A view of any other
+ * form is refused rather than read, as the view has no upgrade path: it is rebuilt from the board by
+ * removing it. A change to what the view stores changes this value.
+ */
+const VIEW_FORM = 1;
+
+/**
  * The write-ahead log lets people and tools read the view while the recorder writes it, and a
  * reader never holds the recorder back.
  */
@@ -18,9 +25,10 @@ const PRAGMAS = 'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;';
 
 const SCHEMA = `
   PRAGMA application_id = ${VIEW_APPLICATION_ID};
-  CREATE TABLE messages (id TEXT PRIMARY KEY, thread TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
-    reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL);
-  CREATE INDEX messages_by_thread ON messages (thread, at, id);
+  PRAGMA user_version = ${VIEW_FORM};
+  CREATE TABLE messages (id TEXT PRIMARY KEY, place INTEGER NOT NULL, thread TEXT NOT NULL, sender TEXT NOT NULL,
+    recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL);
+  CREATE INDEX messages_by_thread ON messages (thread, place);
   CREATE TABLE facts (message TEXT NOT NULL, kind TEXT NOT NULL, member TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (message, kind));
   CREATE TABLE position (only INTEGER PRIMARY KEY CHECK (only = 1), position TEXT NOT NULL);
   CREATE TABLE unsent_spans (seq INTEGER PRIMARY KEY, message TEXT NOT NULL UNIQUE);
@@ -39,8 +47,11 @@ const BUSY_CODES = new Set([5, 6]);
  * a trace receiver, so neither a receiver that is down nor one named only later loses a span, and
  * a message given again is not queued again.
  *
- * `newestOfEachSender` gives the id of each sender's newest message, newest first, or, in a view
- * holding facts and no message, the message of its newest fact.
+ * Each message row keeps its place in the board's order of posts, by which a thread reads back in
+ * the order the board took it, whatever the clocks that wrote its times said.
+ *
+ * `newestOfEachSender` gives the id of each sender's newest message in the board's order, newest
+ * first, or, in a view holding facts and no message, the message of its newest fact.
  *
  * Its writes wait for another connection holding the view as `whileBusy` says.
  *
@@ -49,7 +60,8 @@ const BUSY_CODES = new Set([5, 6]);
  *   waits are made on, and the signal that ends them
  * @returns {Promise<{ file: string, position: () => string | undefined, apply: (rows: object, position: string) => Promise<number>, newestOfEachSender: () => string[],
  *   unsent: (most: number) => import('./rows.mjs').MessageRow[], sent: (ids: string[]) => Promise<void>, close: () => void }>}
- * @throws {BoardRefusal} `bad-view` for a file that is not a recorder's view, which it leaves as it is
+ * @throws {BoardRefusal} `bad-view` for a file that is not a recorder's view, or is one of another
+ *   form than this recorder writes, which it leaves as it is
  */
 export async function openView(file, { clock, signal }) {
   const writing = (work) => whileBusy(work, { clock, signal, isBusy: isBusyError });
@@ -57,10 +69,10 @@ export async function openView(file, { clock, signal }) {
   const statements = {
     position: database.prepare('SELECT position FROM position'),
     setPosition: database.prepare('INSERT INTO position (only, position) VALUES (1, ?) ON CONFLICT (only) DO UPDATE SET position = excluded.position'),
-    message: database.prepare('INSERT OR IGNORE INTO messages (id, thread, sender, recipient, reply_to, verified_by, at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+    message: database.prepare('INSERT OR IGNORE INTO messages (id, place, thread, sender, recipient, reply_to, verified_by, at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     fact: database.prepare('INSERT OR IGNORE INTO facts (message, kind, member, at) VALUES (?, ?, ?, ?)'),
     queue: database.prepare('INSERT OR IGNORE INTO unsent_spans (message) VALUES (?)'),
-    newestOfEachSender: database.prepare('SELECT id, max(at) AS at FROM messages GROUP BY sender ORDER BY at DESC, id DESC'),
+    newestOfEachSender: database.prepare('SELECT id, max(place) AS place FROM messages GROUP BY sender ORDER BY place DESC'),
     newestFact: database.prepare('SELECT message FROM facts ORDER BY at DESC, message DESC LIMIT 1'),
     unsent: database.prepare('SELECT messages.* FROM unsent_spans JOIN messages ON messages.id = unsent_spans.message ORDER BY unsent_spans.seq LIMIT ?'),
     sent: database.prepare('DELETE FROM unsent_spans WHERE message = ?'),
@@ -78,7 +90,7 @@ export async function openView(file, { clock, signal }) {
     apply: ({ messages, facts }, position) => writing(() => inTransaction(database, () => {
       let added = 0;
       for (const row of messages) {
-        const { changes } = statements.message.run(row.id, row.thread, row.sender, row.recipient, row.replyTo, row.verifiedBy, row.at, row.text);
+        const { changes } = statements.message.run(row.id, row.place, row.thread, row.sender, row.recipient, row.replyTo, row.verifiedBy, row.at, row.text);
         added += changes;
         if (changes > 0) statements.queue.run(row.id);
       }
@@ -105,7 +117,7 @@ function openedAsView(file) {
   try {
     database = new DatabaseSync(file, { timeout: 0 });
     const { application_id: id } = database.prepare('PRAGMA application_id').get();
-    if (id === VIEW_APPLICATION_ID) return withPragmas(database);
+    if (id === VIEW_APPLICATION_ID) return withPragmas(refusedUnlessThisForm(database, file));
     const tables = database.prepare('SELECT count(*) AS count FROM sqlite_master').get().count;
     if (id !== 0 || tables > 0) throw notAView(file, 'it holds other tables than a view’s');
     withPragmas(database);
@@ -116,6 +128,13 @@ function openedAsView(file) {
     if (error instanceof BoardRefusal || isBusyError(error)) throw error;
     throw notAView(file, error.message);
   }
+}
+
+/** The view `database` holds, where it is of the form this recorder writes. */
+function refusedUnlessThisForm(database, file) {
+  const { user_version: form } = database.prepare('PRAGMA user_version').get();
+  if (form === VIEW_FORM) return database;
+  throw new BoardRefusal('bad-view', `${file} is a recorder's view of another form (${form}) than this recorder writes (${VIEW_FORM}), such as one an earlier build made; remove it, with the -wal and -shm files beside it, and the recorder makes it again from the board, or name another file`);
 }
 
 function isBusyError(error) {
@@ -132,7 +151,7 @@ function notAView(file, why) {
 }
 
 function messageRow(row) {
-  return { id: row.id, thread: row.thread, sender: row.sender, recipient: row.recipient, replyTo: row.reply_to, verifiedBy: row.verified_by, at: row.at, text: row.text };
+  return { id: row.id, place: row.place, thread: row.thread, sender: row.sender, recipient: row.recipient, replyTo: row.reply_to, verifiedBy: row.verified_by, at: row.at, text: row.text };
 }
 
 function inTransaction(database, work) {

@@ -30,7 +30,8 @@ import { openView } from './view.mjs';
  *   connection holding it are made on
  * @returns {Promise<{ pass: { recorded: number, sent: number } } | { stopped: string }>}
  * @throws {BoardRefusal} `may-post` where the board takes a post from the member; `bad-view` for a
- *   file that is not a view, or another board's view; and
+ *   file that is not a view, another board's view, or a view of another form than this recorder
+ *   writes; and
  *   every refusal of a pass but `no-board` while watching. The abort of `signal` ending a wait once
  *   the view is open is a stop, not a failure.
  */

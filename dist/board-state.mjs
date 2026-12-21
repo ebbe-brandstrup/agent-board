@@ -5044,6 +5044,9 @@ function refuseUnlessMayListPosts(reader, from, mayRead2) {
 function refuseRecordsToAPoster(reader, mayPost3) {
   if (mayPost3) throw new BoardRefusal("not-granted", `${reader} may post, and the board gives its records only to a member that posts nothing`);
 }
+function listedRecord(item, place) {
+  return item.kind === "post" ? Object.freeze({ ...item, place }) : item;
+}
 
 // src/local/history.mjs
 var RECORDS_PER_SOURCE = 500;
@@ -5060,7 +5063,7 @@ async function readRecords(folder, reader, after) {
   });
   const moved = new Map(read2.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
   return {
-    records: read2.flatMap(([, rows]) => rows.map(({ record }) => record)),
+    records: read2.flatMap(([, rows]) => rows.map(({ seq, record }) => listedRecord(record, seq))),
     position: position.movedTo(moved).toString()
   };
 }
@@ -18592,9 +18595,13 @@ async function readRecords2(client, after) {
   for (const filter of sources) read2.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE2 })]);
   const moved = new Map(read2.filter(([, stored2]) => stored2.length > 0).map(([filter, stored2]) => [filter, stored2.at(-1).seq]));
   return {
-    records: read2.flatMap(([, stored2]) => stored2.map(itemOf).filter((item) => item !== void 0)),
+    records: read2.flatMap(([, stored2]) => stored2.flatMap(listedItem)),
     position: position.movedTo(moved).toString()
   };
+}
+function listedItem(stored2) {
+  const item = itemOf(stored2);
+  return item === void 0 ? [] : [listedRecord(item, stored2.seq)];
 }
 function grantedToPost2(client) {
   return readableFilters(client.permissions, client.member).length > 0;

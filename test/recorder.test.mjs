@@ -14,7 +14,8 @@ const [builder, critic, recorder] = ['run/builder', 'run/critic', 'run/recorder'
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 const at = (second) => timeText(msOfTime('2026-11-27T10:00:00.000Z') + second * 1000);
 const idOf = (second) => BoardId.parse(`01JDQ00000000000000000${String(second).padStart(4, '0')}`);
-const postAt = (second, from = builder, to = critic) => newPost({ id: idOf(second), from, to, text: `at ${second}`, verifiedBy: 'grants-alone', at: at(second), threadOf: () => undefined });
+/** A post as the board's records give it, stored at its second, and placed by it in the board's order. */
+const postAt = (second, from = builder, to = critic) => Object.freeze({ ...newPost({ id: idOf(second), from, to, text: `at ${second}`, verifiedBy: 'grants-alone', at: at(second), threadOf: () => undefined }), place: second + 1 });
 const FILE = '/views/board.sqlite';
 /**
  * More asks than any case's walk needs. The walk is answered without a timer, so a walk that asked

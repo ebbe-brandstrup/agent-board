@@ -17,9 +17,11 @@ const idle = virtualClock();
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
 const [M1, M2] = ['01JDQ0000000000000000000M1', '01JDQ0000000000000000000M2'];
-const message = (id, at, replyTo = null) => ({ id, thread: M1, sender: 'run/builder', recipient: 'run/critic', replyTo, verifiedBy: 'grants-alone', at, text: `text of ${id}` });
-const first = message(M1, '2026-11-27T10:00:00.000Z');
-const reply = message(M2, '2026-11-27T10:01:00.000Z', M1);
+const message = (id, place, at, replyTo = null) => ({ id, place, thread: M1, sender: 'run/builder', recipient: 'run/critic', replyTo, verifiedBy: 'grants-alone', at, text: `text of ${id}` });
+const first = message(M1, 1, '2026-11-27T10:00:00.000Z');
+const reply = message(M2, 2, '2026-11-27T10:01:00.000Z', M1);
+/** The query README gives for reading a thread back in order. */
+const THREAD_IN_ORDER = 'SELECT * FROM messages WHERE thread = ? ORDER BY place';
 const delivered = { message: M1, kind: 'delivered', by: 'run/builder', at: '2026-11-27T10:00:00.000Z' };
 
 test('rows applied with a position read back, and the position with them', async () => {
@@ -29,13 +31,24 @@ test('rows applied with a position read back, and the position with them', async
   await view.apply({ messages: [first, reply], facts: [delivered] }, '{"a":2}');
   view.close();
   const reader = new DatabaseSync(file, { readOnly: true });
-  assert.deepEqual(reader.prepare('SELECT id, thread, sender, recipient, reply_to, verified_by, at, text FROM messages ORDER BY at').all().map((row) => ({ ...row })), [
-    { id: M1, thread: M1, sender: 'run/builder', recipient: 'run/critic', reply_to: null, verified_by: 'grants-alone', at: first.at, text: first.text },
-    { id: M2, thread: M1, sender: 'run/builder', recipient: 'run/critic', reply_to: M1, verified_by: 'grants-alone', at: reply.at, text: reply.text },
+  assert.deepEqual(reader.prepare('SELECT id, place, thread, sender, recipient, reply_to, verified_by, at, text FROM messages ORDER BY id').all().map((row) => ({ ...row })), [
+    { id: M1, place: 1, thread: M1, sender: 'run/builder', recipient: 'run/critic', reply_to: null, verified_by: 'grants-alone', at: first.at, text: first.text },
+    { id: M2, place: 2, thread: M1, sender: 'run/builder', recipient: 'run/critic', reply_to: M1, verified_by: 'grants-alone', at: reply.at, text: reply.text },
   ]);
   assert.deepEqual(reader.prepare('SELECT message, kind, member, at FROM facts').all().map((row) => ({ ...row })), [{ message: M1, kind: 'delivered', member: 'run/builder', at: delivered.at }]);
   reader.close();
   assert.equal((await openView(file, { clock: idle })).position(), '{"a":2}');
+});
+
+test("a thread reads back by README's query in the board's order, its question first where its answer's time is the earlier", async () => {
+  const file = await newViewFile();
+  const view = await openView(file, { clock: idle });
+  const answeredBeforeAsked = message(M2, 2, '2026-11-27T09:59:00.000Z', M1);
+  await view.apply({ messages: [answeredBeforeAsked, first], facts: [] }, '{}');
+  view.close();
+  const reader = new DatabaseSync(file, { readOnly: true });
+  assert.deepEqual(reader.prepare(THREAD_IN_ORDER).all(M1).map(({ id }) => id), [M1, M2]);
+  reader.close();
 });
 
 test('a row applied again changes nothing, and counts as nothing new', async () => {
@@ -46,15 +59,15 @@ test('a row applied again changes nothing, and counts as nothing new', async () 
   view.close();
 });
 
-test("each sender's newest message, newest first, and with no message the newest fact's message", async () => {
+test("each sender's newest message in the board's order, newest first, and with no message the newest fact's message", async () => {
   const view = await openView(await newViewFile(), { clock: idle });
   assert.deepEqual(view.newestOfEachSender(), []);
   await view.apply({ messages: [], facts: [delivered] }, '{}');
   assert.deepEqual(view.newestOfEachSender(), [M1]);
   const M3 = '01JDQ0000000000000000000M3';
-  const fromCritic = { ...message(M3, '2026-11-27T10:00:30.000Z'), sender: 'run/critic', recipient: 'run/builder' };
+  const fromCritic = { ...message(M3, 3, '2026-11-27T10:00:30.000Z'), sender: 'run/critic', recipient: 'run/builder' };
   await view.apply({ messages: [reply, first, fromCritic], facts: [] }, '{}');
-  assert.deepEqual(view.newestOfEachSender(), [M2, M3]);
+  assert.deepEqual(view.newestOfEachSender(), [M3, M2]);
   view.close();
 });
 
@@ -90,6 +103,46 @@ test('a file that is not a view is refused as bad-view, and left as it was', asy
   const text = await newViewFile();
   await writeFile(text, 'not a database at all, but long enough to be read as one by sqlite\n'.repeat(20));
   await assert.rejects(openView(text, { clock: idle }), refusedAs('bad-view'));
+});
+
+/**
+ * What a view of form 1 stores, written by hand: its form, and each table and index as SQLite keeps
+ * its statement, spaces folded. A view that stores anything else is of another form.
+ */
+const FORM_1 = {
+  form: 1,
+  statements: [
+    'CREATE TABLE facts (message TEXT NOT NULL, kind TEXT NOT NULL, member TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (message, kind))',
+    'CREATE TABLE messages (id TEXT PRIMARY KEY, place INTEGER NOT NULL, thread TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL)',
+    'CREATE INDEX messages_by_thread ON messages (thread, place)',
+    'CREATE TABLE position (only INTEGER PRIMARY KEY CHECK (only = 1), position TEXT NOT NULL)',
+    'CREATE TABLE unsent_spans (seq INTEGER PRIMARY KEY, message TEXT NOT NULL UNIQUE)',
+  ],
+};
+
+test('a view made now is of form 1, storing what form 1 stores', async () => {
+  const file = await newViewFile();
+  (await openView(file, { clock: idle })).close();
+  const reader = new DatabaseSync(file, { readOnly: true });
+  const made = {
+    form: reader.prepare('PRAGMA user_version').get().user_version,
+    statements: reader.prepare('SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name').all().map(({ sql }) => sql.replace(/\s+/g, ' ')),
+  };
+  reader.close();
+  assert.deepEqual(made, FORM_1, "the view's form and its statements disagree with the form written here: where what the view stores changed, give VIEW_FORM in src/recorder/view.mjs a new value, so a view of the earlier form is refused; then write that form and its statements here");
+});
+
+test('a view of an earlier form is refused as bad-view, saying to remove it so the recorder makes it again, and left as it was', async () => {
+  const earlier = await newViewFile();
+  const database = new DatabaseSync(earlier);
+  database.exec(`PRAGMA application_id = ${0x426f7264};
+    CREATE TABLE messages (id TEXT PRIMARY KEY, thread TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+      reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL);`);
+  database.close();
+  await assert.rejects(openView(earlier, { clock: idle }), (error) => refusedAs('bad-view')(error) && /another form/.test(error.message) && /remove it/.test(error.message));
+  const reader = new DatabaseSync(earlier, { readOnly: true });
+  assert.deepEqual(reader.prepare('SELECT name FROM pragma_table_info(?)').all('messages').map(({ name }) => name), ['id', 'thread', 'sender', 'recipient', 'reply_to', 'verified_by', 'at', 'text']);
+  reader.close();
 });
 
 test('a write to the view waits however long another connection holds it, on the clock, and goes through once it lets go', async () => {

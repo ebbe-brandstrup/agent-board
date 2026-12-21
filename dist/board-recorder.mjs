@@ -5044,6 +5044,9 @@ function refuseUnlessMayListPosts(reader, from, mayRead2) {
 function refuseRecordsToAPoster(reader, mayPost3) {
   if (mayPost3) throw new BoardRefusal("not-granted", `${reader} may post, and the board gives its records only to a member that posts nothing`);
 }
+function listedRecord(item, place) {
+  return item.kind === "post" ? Object.freeze({ ...item, place }) : item;
+}
 
 // src/local/history.mjs
 var RECORDS_PER_SOURCE = 500;
@@ -5060,7 +5063,7 @@ async function readRecords(folder, reader, after) {
   });
   const moved = new Map(read2.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
   return {
-    records: read2.flatMap(([, rows]) => rows.map(({ record }) => record)),
+    records: read2.flatMap(([, rows]) => rows.map(({ seq, record }) => listedRecord(record, seq))),
     position: position.movedTo(moved).toString()
   };
 }
@@ -18592,9 +18595,13 @@ async function readRecords2(client, after) {
   for (const filter of sources) read2.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE2 })]);
   const moved = new Map(read2.filter(([, stored2]) => stored2.length > 0).map(([filter, stored2]) => [filter, stored2.at(-1).seq]));
   return {
-    records: read2.flatMap(([, stored2]) => stored2.map(itemOf).filter((item) => item !== void 0)),
+    records: read2.flatMap(([, stored2]) => stored2.flatMap(listedItem)),
     position: position.movedTo(moved).toString()
   };
+}
+function listedItem(stored2) {
+  const item = itemOf(stored2);
+  return item === void 0 ? [] : [listedRecord(item, stored2.seq)];
 }
 function grantedToPost2(client) {
   return readableFilters(client.permissions, client.member).length > 0;
@@ -19762,8 +19769,9 @@ function rowsOf(records2) {
   }
   return { messages: [...messages.values()], facts: [...facts3.values()] };
 }
-function messageRow({ id, thread, from, to, replyTo, verifiedBy, at, text: text2 }) {
-  return { id: id.toString(), thread: thread.toString(), sender: from.toString(), recipient: to.toString(), replyTo: replyTo?.toString() ?? null, verifiedBy, at, text: text2 };
+function messageRow({ id, place, thread, from, to, replyTo, verifiedBy, at, text: text2 }) {
+  if (!Number.isSafeInteger(place)) throw new TypeError(`the post ${id} was given without its place in the board's order, which the board's records give every post`);
+  return { id: id.toString(), place, thread: thread.toString(), sender: from.toString(), recipient: to.toString(), replyTo: replyTo?.toString() ?? null, verifiedBy, at, text: text2 };
 }
 function factRow2({ about, fact, by, at }) {
   return { message: about.toString(), kind: fact, by: by.toString(), at };
@@ -19921,12 +19929,14 @@ function* sentFromQueue() {
 // src/recorder/view.mjs
 var { DatabaseSync: DatabaseSync2 } = await loadSqlite();
 var VIEW_APPLICATION_ID = 1114600036;
+var VIEW_FORM = 1;
 var PRAGMAS = "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;";
 var SCHEMA2 = `
   PRAGMA application_id = ${VIEW_APPLICATION_ID};
-  CREATE TABLE messages (id TEXT PRIMARY KEY, thread TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
-    reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL);
-  CREATE INDEX messages_by_thread ON messages (thread, at, id);
+  PRAGMA user_version = ${VIEW_FORM};
+  CREATE TABLE messages (id TEXT PRIMARY KEY, place INTEGER NOT NULL, thread TEXT NOT NULL, sender TEXT NOT NULL,
+    recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL);
+  CREATE INDEX messages_by_thread ON messages (thread, place);
   CREATE TABLE facts (message TEXT NOT NULL, kind TEXT NOT NULL, member TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (message, kind));
   CREATE TABLE position (only INTEGER PRIMARY KEY CHECK (only = 1), position TEXT NOT NULL);
   CREATE TABLE unsent_spans (seq INTEGER PRIMARY KEY, message TEXT NOT NULL UNIQUE);
@@ -19938,10 +19948,10 @@ async function openView(file, { clock, signal }) {
   const statements = {
     position: database.prepare("SELECT position FROM position"),
     setPosition: database.prepare("INSERT INTO position (only, position) VALUES (1, ?) ON CONFLICT (only) DO UPDATE SET position = excluded.position"),
-    message: database.prepare("INSERT OR IGNORE INTO messages (id, thread, sender, recipient, reply_to, verified_by, at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
+    message: database.prepare("INSERT OR IGNORE INTO messages (id, place, thread, sender, recipient, reply_to, verified_by, at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
     fact: database.prepare("INSERT OR IGNORE INTO facts (message, kind, member, at) VALUES (?, ?, ?, ?)"),
     queue: database.prepare("INSERT OR IGNORE INTO unsent_spans (message) VALUES (?)"),
-    newestOfEachSender: database.prepare("SELECT id, max(at) AS at FROM messages GROUP BY sender ORDER BY at DESC, id DESC"),
+    newestOfEachSender: database.prepare("SELECT id, max(place) AS place FROM messages GROUP BY sender ORDER BY place DESC"),
     newestFact: database.prepare("SELECT message FROM facts ORDER BY at DESC, message DESC LIMIT 1"),
     unsent: database.prepare("SELECT messages.* FROM unsent_spans JOIN messages ON messages.id = unsent_spans.message ORDER BY unsent_spans.seq LIMIT ?"),
     sent: database.prepare("DELETE FROM unsent_spans WHERE message = ?")
@@ -19959,7 +19969,7 @@ async function openView(file, { clock, signal }) {
     apply: ({ messages, facts: facts3 }, position) => writing(() => inTransaction2(database, () => {
       let added = 0;
       for (const row of messages) {
-        const { changes } = statements.message.run(row.id, row.thread, row.sender, row.recipient, row.replyTo, row.verifiedBy, row.at, row.text);
+        const { changes } = statements.message.run(row.id, row.place, row.thread, row.sender, row.recipient, row.replyTo, row.verifiedBy, row.at, row.text);
         added += changes;
         if (changes > 0) statements.queue.run(row.id);
       }
@@ -19984,7 +19994,7 @@ function openedAsView(file) {
   try {
     database = new DatabaseSync2(file, { timeout: 0 });
     const { application_id: id } = database.prepare("PRAGMA application_id").get();
-    if (id === VIEW_APPLICATION_ID) return withPragmas(database);
+    if (id === VIEW_APPLICATION_ID) return withPragmas(refusedUnlessThisForm(database, file));
     const tables = database.prepare("SELECT count(*) AS count FROM sqlite_master").get().count;
     if (id !== 0 || tables > 0) throw notAView(file, "it holds other tables than a view\u2019s");
     withPragmas(database);
@@ -19995,6 +20005,11 @@ function openedAsView(file) {
     if (error instanceof BoardRefusal || isBusyError(error)) throw error;
     throw notAView(file, error.message);
   }
+}
+function refusedUnlessThisForm(database, file) {
+  const { user_version: form } = database.prepare("PRAGMA user_version").get();
+  if (form === VIEW_FORM) return database;
+  throw new BoardRefusal("bad-view", `${file} is a recorder's view of another form (${form}) than this recorder writes (${VIEW_FORM}), such as one an earlier build made; remove it, with the -wal and -shm files beside it, and the recorder makes it again from the board, or name another file`);
 }
 function isBusyError(error) {
   return error?.code === "ERR_SQLITE_ERROR" && BUSY_CODES.has(error.errcode & 255);
@@ -20007,7 +20022,7 @@ function notAView(file, why) {
   return new BoardRefusal("bad-view", `${file} is not a recorder's view of the board (${why}); name another file, or remove it and the recorder makes it`);
 }
 function messageRow2(row) {
-  return { id: row.id, thread: row.thread, sender: row.sender, recipient: row.recipient, replyTo: row.reply_to, verifiedBy: row.verified_by, at: row.at, text: row.text };
+  return { id: row.id, place: row.place, thread: row.thread, sender: row.sender, recipient: row.recipient, replyTo: row.reply_to, verifiedBy: row.verified_by, at: row.at, text: row.text };
 }
 function inTransaction2(database, work) {
   database.exec("BEGIN IMMEDIATE");
@@ -20052,7 +20067,7 @@ async function recordBoard({ port, member, file, where, send: send2, watch, emit
 // src/recorder/command.mjs
 var RECORD4 = subcommand(
   "--as <id> [--view <name>] [--watch <ms>]",
-  `Reads every record the board gives the member <id>, from the board's start, into the SQLite view --view (on the local board, board.sqlite beside the board's folder where none is named): one row per message and per fact. Where BOARD_OTLP_ENDPOINT names an OTLP/HTTP trace receiver, it also sends one span per message there, its thread as gen_ai.conversation.id, with PHOENIX_API_KEY as its key where set. It prints { "recording", "view" } first; without --watch it makes one pass and prints what it recorded and sent; with --watch it makes a pass every <ms>, printing a line for each that recorded or sent something, until SIGTERM or SIGINT stops it. A message of which the board holds something it cannot read is printed once, { "unreadable": { "message", "why" } }, and what cannot be read makes no row; everything else is recorded. It refuses a member the board lets post (may-post), and a view holding what the board does not give the member (bad-view): remove that file, and the recorder makes it again from the board.`,
+  `Reads every record the board gives the member <id>, from the board's start, into the SQLite view --view (on the local board, board.sqlite beside the board's folder where none is named): one row per message and per fact, a message's row holding its place in the order the board took its messages in, by which a thread reads back in order. Where BOARD_OTLP_ENDPOINT names an OTLP/HTTP trace receiver, it also sends one span per message there, its thread as gen_ai.conversation.id, with PHOENIX_API_KEY as its key where set. It prints { "recording", "view" } first; without --watch it makes one pass and prints what it recorded and sent; with --watch it makes a pass every <ms>, printing a line for each that recorded or sent something, until SIGTERM or SIGINT stops it. A message of which the board holds something it cannot read is printed once, { "unreadable": { "message", "why" } }, and what cannot be read makes no row; everything else is recorded. It refuses a member the board lets post (may-post), a view holding what the board does not give the member, and a view of another form than this recorder writes (bad-view): remove that file, and the recorder makes it again from the board.`,
   async ({ as, view, watch }, io2) => {
     const board = await io2.board();
     const file = viewFileOf({ named: view, board: board.view, cwd: process.cwd() });

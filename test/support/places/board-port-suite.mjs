@@ -1,6 +1,6 @@
 import { describe, test, beforeEach, afterEach, eventually, settles } from '../values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from '../values/members.mjs';
+import { GRANTS, MEMBERS } from '../values/members.mjs';
 import { afterAWholePass } from './pass-marker.mjs';
 import { BoardId } from '../../../src/ids.mjs';
 import { MemberId } from '../../../src/member-id.mjs';
@@ -9,7 +9,7 @@ import { SessionId } from '../../../src/session-id.mjs';
 import { systemClock } from '../../../src/system-clock.mjs';
 import { msOfTime } from '../../../src/time-forms.mjs';
 
-const [orchestrator, builder, critic, outsider, recorder] = [MEMBERS.orchestrator, MEMBERS.builder, MEMBERS.critic, MEMBERS.outsider, RECORDER].map((id) => MemberId.parse(id));
+const [orchestrator, builder, critic, outsider] = [MEMBERS.orchestrator, MEMBERS.builder, MEMBERS.critic, MEMBERS.outsider].map((id) => MemberId.parse(id));
 const [session, otherSession] = [SessionId.parse('session-one'), SessionId.parse('session-two')];
 const [first, second] = [msOfTime('2026-12-01T10:00:00.000Z'), msOfTime('2026-12-01T10:00:07.250Z')];
 /** A presence lease that outlasts any case, and one that has lapsed by the time it is asked of. */
@@ -282,33 +282,6 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.equal(await portAs(critic).nextUnread(critic, { session, timeout: 0 }), undefined, 'the hand-over stays');
     });
 
-    test('records read from the position a read gave go on to what the board recorded since, and a position the board never gave is refused bad-position', async () => {
-      await board.grant(RECORDER_GRANTS, 'recorder');
-      const port = portAs(recorder);
-      const before = await post('before');
-      const read = await drained(port);
-      assert.ok(read.ids.has(before.id), [...read.ids].join(' '));
-      const after = await post('after');
-      const next = await drained(port, read.position);
-      assert.ok(next.ids.has(after.id), [...next.ids].join(' '));
-      await assert.rejects(port.records(recorder, { after: 'not a position' }), refusedAs('bad-position'));
-    });
-
-    test("records read while the grants no longer let the reader read a sender leave that sender out, and once they let it again give what the sender posted meanwhile, and nothing it gave before", async () => {
-      await board.grant(RECORDER_GRANTS, 'recorder');
-      const before = await post('before the narrowing', { from: orchestrator });
-      const first = await drained(portAs(recorder));
-      assert.ok(first.ids.has(before.id), [...first.ids].join(' '));
-      await board.grant({ members: { [recorder]: { read: [builder, critic] } } }, 'recorder');
-      const during = await post('while not readable', { from: orchestrator });
-      const kept = await post('still readable');
-      const narrowed = await drained(portAs(recorder), first.position);
-      assert.deepEqual([narrowed.ids.has(kept.id), narrowed.ids.has(during.id)], [true, false], [...narrowed.ids].join(' '));
-      await board.grant(RECORDER_GRANTS, 'recorder');
-      const widened = await drained(portAs(recorder), narrowed.position);
-      assert.deepEqual([...widened.ids].sort(), [during.id, `${during.id}.delivered`]);
-    });
-
     test("an operation the grants do not allow is refused not-granted: a post to a member its sender may not address, writing nothing, the board's records to a member that may post, and, while no forwarder runs, a listing of a member its reader may not read and a read by a reader that may read the message and is not its recipient", async () => {
       await assert.rejects(portAs(critic).post({ from: critic, to: outsider, text: 'not for you' }), refusedAs('not-granted'));
       await assert.rejects(portAs(builder).records(builder, {}), (error) => refusedAs('not-granted')(error) && error.message === `${builder} may post, and the board gives its records only to a member that posts nothing`);
@@ -373,20 +346,4 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.deepEqual((await port.posts(builder, builder)).map(({ id: each, text }) => [each.toString(), text]), [[id.toString(), 'the first text']]);
     });
   });
-}
-
-/** More reads than a case's few records take to drain, so a position that never moves on fails the case rather than holding it. */
-const MOST_READS = 100;
-
-/** Every record `port` gives the recorder from `after` on, read until a read gives none, and the position it ends at. */
-async function drained(port, after) {
-  const ids = new Set();
-  let position = after;
-  for (let reads = 0; ; reads += 1) {
-    assert.ok(reads < MOST_READS, `the records were not drained in ${MOST_READS} reads`);
-    const read = await port.records(recorder, { after: position });
-    position = read.position;
-    if (read.records.length === 0) return { ids, position };
-    for (const record of read.records) if (record.id !== undefined) ids.add(record.id.toString());
-  }
 }

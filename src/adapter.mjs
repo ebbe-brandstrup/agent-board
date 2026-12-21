@@ -128,10 +128,11 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   board does not hold and for one the reader may not read (neither its recipient nor granted its
  *   sender's traffic), the same answer for both, so a reader cannot tell them apart.
  * - `records(reader, { after })` resolves to `{ records, position }`: posts and facts of messages the
- *   reader may read (its own, those to it, and those from members it may read), from the board's
- *   start where `after` is undefined, and otherwise those the read that gave `after` as its
- *   `position` had not given. It may give fewer than all of them, so a reader calls again with
- *   each `position` until `records` is empty, and it may give a record again, so a reader applies
+ *   reader may read (its own, those to it, and those from members it may read), each post with its
+ *   `place` in the board's order of posts (`ListedPost`), from the board's start where `after` is
+ *   undefined, and otherwise those the read that gave `after` as its `position` had not given. It
+ *   may give fewer than all of them, so a reader calls again with each `position` until `records`
+ *   is empty, and it may give a record again, so a reader applies
  *   them by id. The position is the board's own text, to be kept and given back as it is. The board
  *   gives its records only to a reader whose grants let it post to no one, as a recorder's do, so
  *   only such a reader's credential carries what reading them takes. Refuses `not-granted` for a
@@ -146,6 +147,12 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   the member wrote. It answers the same after that receiver has ended, so a receiver armed earlier
  *   never takes the member back. A read of a member's own receiver after its arming sees that
  *   arming or a later one.
+ *
+ * @typedef {import('./records.mjs').Post & Readonly<{ place: number }>} ListedPost a post as `records`
+ *   gives it. `place` is a whole number, greater for a post the board stored later, and the same
+ *   every time the post is read; places need not be consecutive. A reply's is greater than its
+ *   parent's, since the board stores no reply to a post it does not hold. It is the board's own
+ *   order, so it holds where the clocks that wrote the posts' times disagree.
  *
  * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, releaseHandOver: Function, markRead: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function, memberRecord: Function,

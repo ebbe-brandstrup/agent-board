@@ -45,7 +45,9 @@ board folder names its form in its file `form`, and every command and every forw
 form, or holds a board and names none, `bad-record`, before reading or writing anything in it. So start a new board:
 for a local board, a new board folder; for a NATS board, a new account, with a board provisioned in it and each
 member's credential issued under it, as "Setting up a NATS board" below says. Start each member's `board keep` again with its new credential: the
-credential names the account, so a member whose keeper still holds the old one posts to the old board.
+credential names the account, so a member whose keeper still holds the old one posts to the old board. A recorder's
+view in a form another build wrote is refused, `bad-view`, until it is removed; the
+recorder then makes it again from the board (see "The board as a view").
 
 Limits a user may meet, and what to do about each, are listed in [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md).
 
@@ -78,7 +80,7 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 | `board revoke --as <id>` | on a NATS board, `{ "revoked", "users" }` once the server refuses every credential issued to the member until then; it reads `{ "signingKey", "operatorKey", "system" }` from standard input: an account signing key, the operator key, and a credential of the system account |
 | `board provision` | on a NATS board, `{ "provisioned": "<server>" }` once the streams and buckets the board writes are made, as the user whose credential is read from standard input; until it has finished once, `board forward` refuses the board, `bad-record` |
 | `board keep` | on a NATS board, keeps the credential `board issue` printed, read from standard input: `{ "keeping": "<id>", "keeper": "<socket>" }`, then `{ "stopped": "<socket>" }` once SIGTERM or SIGINT stops it |
-| `board-recorder --as <id> [--view <name>] [--watch <ms>]` | `{ "recording": "<board folder or server>", "view": "<file>" }` first; without `--watch`, `{ "pass": { "recorded", "sent" } }` once it has read everything the board gives `--as` into the view; with it, such a line for each pass that recorded or sent something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; `{ "unreadable": { "message", "why" } }`, once a message, for what the board holds and cannot read, which makes no row; refused `may-post` for a member the board lets post, and `bad-view` for a file that is not a view, or another board's view |
+| `board-recorder --as <id> [--view <name>] [--watch <ms>]` | `{ "recording": "<board folder or server>", "view": "<file>" }` first; without `--watch`, `{ "pass": { "recorded", "sent" } }` once it has read everything the board gives `--as` into the view; with it, such a line for each pass that recorded or sent something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; `{ "unreadable": { "message", "why" } }`, once a message, for what the board holds and cannot read, which makes no row; refused `may-post` for a member the board lets post, and `bad-view` for a file that is not a view, another board's view, or a view of another form than this recorder writes |
 
 On either board, the forwarder is what moves posts from each member's requests onto the board. **On a local board
 nothing is run by hand:** a board command that finds no forwarder running starts one, `board forward --watch 200
@@ -573,12 +575,13 @@ The board keeps every message and its facts for as long as it exists, so the peo
 how their work runs. The **recorder**, `board-recorder`, reads them into views made for that. It is a member like any
 other, reading through the same board, and it posts nothing.
 
-- **A SQLite file**, one row per message (`messages`: its id, thread, sender, recipient, the message it replies to,
-  what the board verified its sender by, its time and text) and one per fact (`facts`: its message, delivered, read
-  or answered, by whom and when), whose sender, recipient and thread are its message's, by `JOIN messages ON
-  messages.id = facts.message`. A fact can reach the view before its message does. On the local board it is `board.sqlite` beside the board's folder unless `--view` names
-  another; a NATS board has no folder, so there `--view` names it. A thread reads back in order by its id:
-  `SELECT * FROM messages WHERE thread = ? ORDER BY at, id`.
+- **A SQLite file**, one row per message (`messages`: its id, its place in the order the board took its messages
+  in, thread, sender, recipient, the message it replies to, what the board verified its sender by, its time and
+  text) and one per fact (`facts`: its message, delivered, read or answered, by whom and when), whose sender,
+  recipient and thread are its message's, by `JOIN messages ON messages.id = facts.message`. A fact can reach the view before its message does. On the local board it is `board.sqlite` beside the board's folder unless `--view` names
+  another; a NATS board has no folder, so there `--view` names it. A thread reads back by its id in the order the
+  board took it, an answer after its question whatever the clocks that wrote their times said:
+  `SELECT * FROM messages WHERE thread = ? ORDER BY place`.
 - **Spans**, one per message, sent over OTLP/HTTP to the trace receiver `BOARD_OTLP_ENDPOINT` names, such as
   Phoenix's `http://localhost:6006/v1/traces`, with `PHOENIX_API_KEY` as a bearer token where it is set. A thread is
   one trace, and its id is each span's `gen_ai.conversation.id`, so a viewer shows a thread as one conversation.
@@ -591,7 +594,8 @@ read on from where it was left once the recorder may read it again, so a slip in
 a view, or to have it drop a member the recorder no longer reads, stop the recorder, remove the file (with the
 `-wal` and `-shm` files beside it), and start it again: it reads the board from its start, sending its spans again
 under the same ids. The recorder refuses another board's view (`bad-view`): a view none of whose senders' newest
-message the board shows it.
+message the board shows it. It refuses a view of another form than it writes, such as one an earlier build made, the
+same way, and makes it again from the board once it is removed.
 
 1. **Grant the recorder reading and nothing else.** Its entry reads every member the view is to hold, and addresses
    no one; the recorder refuses to run as a member the board lets post (`may-post`). On a NATS board, issue it a

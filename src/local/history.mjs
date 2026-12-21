@@ -1,7 +1,7 @@
 import { mayPostAny, mayRead, refuseUnlessDefined } from '../grants.mjs';
 import { MemberId } from '../member-id.mjs';
 import { Position } from '../position.mjs';
-import { refuseRecordsToAPoster } from '../listing.mjs';
+import { listedRecord, refuseRecordsToAPoster } from '../listing.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { readViews } from './view-reads.mjs';
 
@@ -13,8 +13,9 @@ export const RECORDS_PER_SOURCE = 500;
  * (`view-reads.mjs`) one source at a time, through one publication mark, each source from its own
  * place in `after`. A reader's sources are the posts to it and the facts about them, and, for each member the grants let it read, itself included, the posts that
  * member sent and the facts about them. A source's place is the record's own order for its kind of
- * record, so a member the grants let it read later is read from its start, and one they stop
- * letting it read, for a while or for good, keeps its place in the position.
+ * record, its `seq`, which is also the place each post is given with (`listedRecord`). So a member
+ * the grants let it read later is read from its start, and one they stop letting it read, for a
+ * while or for good, keeps its place in the position.
  *
  * @param {object} folder the board folder, as `boardFolder` gives it
  * @param {import('../member-id.mjs').MemberId} reader
@@ -36,7 +37,7 @@ export async function readRecords(folder, reader, after) {
   });
   const moved = new Map(read.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
   return {
-    records: read.flatMap(([, rows]) => rows.map(({ record }) => record)),
+    records: read.flatMap(([, rows]) => rows.map(({ seq, record }) => listedRecord(record, seq))),
     position: position.movedTo(moved).toString(),
   };
 }

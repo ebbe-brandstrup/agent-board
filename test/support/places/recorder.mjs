@@ -69,11 +69,11 @@ export function viewTablesIfReadable(file) {
   }
 }
 
-/** @returns {string[]} the ids of a thread's messages, as the view gives them by the thread's id, oldest first */
+/** @returns {string[]} the ids of a thread's messages, as README's query reads the thread back from the view, in the board's order */
 export function threadFromView(file, thread) {
   const database = new DatabaseSync(file, { readOnly: true });
   try {
-    return database.prepare('SELECT id FROM messages WHERE thread = ? ORDER BY at, id').all(thread).map(({ id }) => id);
+    return database.prepare('SELECT id FROM messages WHERE thread = ? ORDER BY place').all(thread).map(({ id }) => id);
   } finally {
     database.close();
   }
