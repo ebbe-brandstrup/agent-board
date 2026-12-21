@@ -147,7 +147,7 @@ test('a forwarder that has neither taken the lease nor ended within one forwarde
     return answer;
   }, (answered) => answered !== undefined, 'the starter answers once one forwarder lease has passed on its clock');
   await asked;
-  assert.deepEqual([answer.given, isRunning(pid)], [false, true], 'the starter answered none, and left the forwarder running');
+  assert.deepEqual([answer.given, await isRunning(pid)], [false, true], 'the starter answered none, and left the forwarder running');
   await held.letGo(signal);
   await eventually(signal, async () => (await readForwarderLease(boardFolder(root)))?.pid, (leased) => leased === String(pid), 'the forwarder left running takes the lease');
 });

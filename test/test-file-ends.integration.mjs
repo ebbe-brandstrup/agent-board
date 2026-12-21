@@ -123,7 +123,7 @@ function runAlone(file, pidsFile, watchdogMs = CHILD_WATCHDOG_MS) {
  */
 async function startedAlone(t, file, pidsFile) {
   const { NODE_TEST_CONTEXT: _runnersMark, ...env } = process.env;
-  const run = await startWatched('/bin/sh', ['-c', 'set -m; "$@" & wait $!', 'sh', process.execPath, '--test', '--test-reporter=tap', file], { env: { ...env, HELD_TEST_FILE_PIDS: pidsFile }, stdio: ['ignore', 'ignore', 'ignore'] });
+  const run = await startWatched(process.execPath, ['--test', '--test-reporter=tap', file], { env: { ...env, HELD_TEST_FILE_PIDS: pidsFile }, stdio: ['ignore', 'ignore', 'ignore'], ownGroup: true });
   t.after(() => run.stop());
   const pids = await eventually(t.signal, () => pidsIn(pidsFile).catch(() => ({})), (written) => written.spinning !== undefined, 'the file writes the process ids of the commands it started');
   const [group, own] = [await groupOf(pids.file), await groupOf(process.pid)];

@@ -3,7 +3,8 @@ import { once } from 'node:events';
 import { commandPath } from './commands.mjs';
 import { NO_CASE, settles } from '../values/watchdog.mjs';
 import { isAnEndedReader } from '../values/ended-reader.mjs';
-import { processIdentity } from '../../../src/harness-process.mjs';
+import { stoppedInEveryThread } from '../values/process-states.mjs';
+import { processIdentity, THIS_HOST } from '../../../src/harness-process.mjs';
 
 /**
  * Runs `board` with `args` in `env`, with `input.stdin`, where given, on its standard input.
@@ -94,9 +95,11 @@ export async function textOf(stream) {
  *
  * @param {string} command a program on the path, or a path to one
  * @param {string[]} args
- * @param {{ env: object, stdio: [unknown, unknown, unknown], cwd?: string }} options the command's environment,
- *   its standard input and outputs as `spawn` takes them, and the folder it runs in, the test's own
- *   where not given
+ * @param {{ env: object, stdio: [unknown, unknown, unknown], cwd?: string, ownGroup?: boolean }} options the command's
+ *   environment, its standard input and outputs as `spawn` takes them, the folder it runs in, the
+ *   test's own where not given, and whether it runs in a session and process group of its own, led
+ *   by the command, as a shell with job control starts a job, rather than in the test's. The
+ *   watcher is then in the command's group, and ignores the signals a terminal sends it.
  * @returns {Promise<{ pid: number, child: import('node:child_process').ChildProcess, exited: Promise<unknown>,
  *   kill: (signal: string) => boolean, stop: () => Promise<void> }>} `pid` is the command's own;
  *   `kill` signals it while it runs, so a case can stop, resume or end it; `child` is the command,
@@ -106,8 +109,8 @@ export async function textOf(stream) {
  * @throws {Error} where `/bin/sh` could not be started, or its watcher did not say it runs within the
  *   watchdog; what was started is then killed
  */
-export async function startWatched(command, args, { env, stdio, cwd }) {
-  const { child, exited, ready } = spawnWatched(command, args, { env, cwd, stdio });
+export async function startWatched(command, args, { env, stdio, cwd, ownGroup = false }) {
+  const { child, exited, ready } = spawnWatched(command, args, { env, cwd, stdio, ownGroup });
   await ready;
   const ended = () => child.exitCode !== null || child.signalCode !== null;
   const kill = (signal) => !ended() && child.kill(signal);
@@ -123,8 +126,8 @@ export async function startWatched(command, args, { env, stdio, cwd }) {
  *   `ready` resolves once the watcher runs, and rejects, with what was started killed, where it does
  *   not within the watchdog or `/bin/sh` could not be started
  */
-function spawnWatched(command, args, { env, stdio, cwd }) {
-  const child = spawn('/bin/sh', ['-c', STARTS_THE_COMMAND, 'sh', WATCHER, command, ...args], { env, cwd, stdio: [...stdio, 'pipe'] });
+function spawnWatched(command, args, { env, stdio, cwd, ownGroup = false }) {
+  const child = spawn('/bin/sh', ['-c', STARTS_THE_COMMAND, 'sh', WATCHER, command, ...args], { env, cwd, stdio: [...stdio, 'pipe'], detached: ownGroup });
   const exited = once(child, 'exit');
   const lifeline = child.stdio[3];
   lifeline.on('error', ignoringAnEndedReader);
@@ -179,21 +182,42 @@ const STARTS_THE_COMMAND = 'watcher=$1; shift; /bin/sh -c "$watcher" watcher $$ 
 
 /**
  * @param {number} pid
- * @returns {boolean} whether process `pid` runs, as a signal to it would reach it
- * @throws {Error} any failure to signal it but its having ended, such as a process this user may not signal
+ * @returns {Promise<boolean>} whether process `pid` runs, as this host reads its processes
+ *   (`THIS_HOST`): false where none has the id, or the one that has it has ended and waits for its
+ *   parent to collect it, a zombie, which a signal would still reach
+ * @throws {Error} where this host cannot read the process, saying why
  */
-export function isRunning(pid) {
-  return signalled(pid, 0);
+export async function isRunning(pid) {
+  const observed = await THIS_HOST.observe(pid);
+  if ('unreadable' in observed) throw new Error(`whether process ${pid} runs cannot be read here: ${observed.unreadable}`);
+  return observed.running;
 }
 
 /**
+ * Whether a process is stopped, as by SIGSTOP, in every one of its threads (`stoppedInEveryThread`).
+ * On Linux `ps` gives each thread's state (`-L`), since there a process's own state is its first
+ * thread's alone; elsewhere it gives the process's state.
+ *
  * @param {number} pid
- * @returns {Promise<boolean>} whether the process is stopped, as by SIGSTOP, as the system reports
- *   its state (`ps -o stat=`)
+ * @returns {Promise<boolean>} false where no process has the id
  */
 export async function isStopped(pid) {
-  return (await runProcess('ps', ['-o', 'stat=', '-p', String(pid)], { env: process.env })).stdout.trim().startsWith('T');
+  return stoppedInEveryThread(await threadStatesOf(pid));
 }
+
+/** The state `ps` reports for each thread of process `pid` on Linux, or for the process elsewhere; none where there is no such process. */
+async function threadStatesOf(pid) {
+  const eachThread = process.platform === 'linux' ? ['-L'] : [];
+  return statesListed(await runProcess('ps', [...eachThread, '-o', 'stat=', '-p', String(pid)], { env: process.env }));
+}
+
+/** @returns {Promise<string>} the state `ps` reports for process `pid` (`ps -o stat=`), the one line it prints; empty where there is no such process */
+export async function processStateOf(pid) {
+  return (await runProcess('ps', ['-o', 'stat=', '-p', String(pid)], { env: process.env })).stdout.trim();
+}
+
+/** The states a `ps -o stat=` run listed, one a line. */
+const statesListed = ({ stdout }) => stdout.split('\n').map((line) => line.trim()).filter(Boolean);
 
 /**
  * Kills with SIGKILL a process a case's command started, where its id is still held by that

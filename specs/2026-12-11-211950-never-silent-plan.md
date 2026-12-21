@@ -290,7 +290,7 @@ the client can raise, including a stand-in no one listed; a door case for a rese
 - [x] **Write the failing cases.** **Run**; see them fail. **Implement**; NATS port suite and door files green.
       **Commit.**
 
-### T4f: The suites pass on Linux as on macOS
+### [x] T4f: The suites pass on Linux as on macOS
 
 The README supports Linux, but the suites had only ever run on macOS. A Linux run (Debian in Docker with an init
 process, Node 24.8, nats-server 2.15.3, as a non-root user) found no board defect except one: a released lease read as
@@ -306,7 +306,7 @@ Two cases also skip on Linux, because their fixture path `/private/etc/shells` e
 
 **Files:** the test support and the cases named. Tests: each fix seen red on Linux first.
 
-- [ ] **Fix each**, with the Linux run as its failing check. The whole set passes on Linux and on macOS. **Commit.**
+- [x] **Fix each**, with the Linux run as its failing check. The whole set passes on Linux and on macOS. **Commit.**
 
 ### [x] T4g: A receiver's end is recorded whatever the clock does (P-STATE, A21, A22)
 

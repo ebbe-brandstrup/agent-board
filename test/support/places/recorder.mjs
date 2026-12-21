@@ -40,19 +40,31 @@ export function viewTables(file) {
   }
 }
 
-/** The view's file is made before its tables, so a view being built has a file and no table yet. */
+/** SQLite's answer to a query on a table not there yet, as in a view whose file is made before its tables. */
 const NO_SUCH_TABLE = 1;
+/**
+ * SQLite's primary result code for a file another connection holds locked, as the recorder's
+ * connection holds a view while it sets its journal mode and makes its tables, and while it closes.
+ */
+const BUSY = 5;
+/** SQLite's answer where there is no file to open. */
 const CANNOT_OPEN = 14;
 
 /**
- * @returns {{ messages: object[], facts: object[] } | undefined} the view's tables, or undefined while
- *   the recorder has not yet built them: the file is absent, or made and not yet given its tables
+ * The view's tables, where the view can be read whole now. A caller waits through it for what it
+ * expects the view to hold; undefined does not say whether the recorder has built the view, since
+ * the recorder's connection also locks a built view while it closes.
+ *
+ * @returns {{ messages: object[], facts: object[] } | undefined} the view's tables, or undefined where
+ *   there is no file, the file has no tables yet, or another connection holds it locked, as
+ *   the recorder's does while it makes the view and while it closes
+ * @throws any other failure to read it, such as a file that is no database
  */
-export function viewTablesIfBuilt(file) {
+export function viewTablesIfReadable(file) {
   try {
     return viewTables(file);
   } catch (error) {
-    if (error?.errcode === CANNOT_OPEN || (error?.errcode === NO_SUCH_TABLE && /no such table/.test(error.message))) return undefined;
+    if (error?.errcode === CANNOT_OPEN || (error?.errcode & 0xff) === BUSY || (error?.errcode === NO_SUCH_TABLE && /no such table/.test(error.message))) return undefined;
     throw error;
   }
 }

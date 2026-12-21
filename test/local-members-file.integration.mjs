@@ -1,13 +1,11 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { link, mkdir, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { takeMembersFile } from '../src/local/files.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
-/** A file another operating-system user owns, which this user may read. */
-const OTHERS_FILE = '/private/etc/shells';
 const owner = process.getuid();
 const expected = { owner, maxBytes: 1024, body: true };
 const newFolder = scratchFolders('board-members-file-');
@@ -28,11 +26,10 @@ test('a symbolic link is not followed, even to a file of the same owner', async 
   assert.ok(untaken(await takeMembersFile(path.join(folder, 'request.json'), expected)));
 });
 
-test('a hard link to a file another user owns is not taken', async (context) => {
+test("a file owned by another user than its folder's owner is not taken", async () => {
   const file = path.join(await newFolder(), 'request.json');
-  const linked = await link(OTHERS_FILE, file).then(() => true, () => false);
-  if (!linked || (await stat(OTHERS_FILE)).uid === owner) return context.skip(`${OTHERS_FILE} cannot be hard-linked here, or this user owns it`);
-  const taken = await takeMembersFile(file, expected);
+  await writeFile(file, '{"kind":"read"}');
+  const taken = await takeMembersFile(file, { ...expected, owner: owner + 1 });
   assert.ok(untaken(taken));
   assert.match(taken.unreadable, /owned by another user/);
 });

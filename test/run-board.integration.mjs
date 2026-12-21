@@ -1,6 +1,7 @@
-import { test } from './support/values/watchdog.mjs';
+import { eventually, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { isRunning, killIfStill, runProcess, startWatched } from './support/places/run-board.mjs';
+import { once } from 'node:events';
+import { isRunning, killIfStill, processStateOf, runProcess, startWatched } from './support/places/run-board.mjs';
 import { processIdentity } from '../src/harness-process.mjs';
 
 /** Far more than a pipe holds, so writing it to a command that has ended fails rather than waiting in the pipe. */
@@ -26,8 +27,17 @@ test('a process id now held by another process than the one recorded, or recorde
   try {
     assert.equal(await killIfStill({ pid, startedAt: 'the start of the process the id was recorded for' }), false);
     assert.equal(await killIfStill({ pid }), false, 'a record without its start');
-    assert.equal(isRunning(pid), true);
+    assert.equal(await isRunning(pid), true);
   } finally {
     await stop();
   }
+});
+
+test('a process that has ended, its parent not having collected it, is not running', async (t) => {
+  const parent = await startWatched('/bin/sh', ['-c', 'true & echo $!; exec sleep 600'], { env: process.env, stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => parent.stop());
+  const [said] = await once(parent.child.stdout, 'data');
+  const ended = Number(String(said));
+  await eventually(t.signal, () => processStateOf(ended), (state) => state.startsWith('Z'), `process ${ended} has ended, and its parent has not collected it`);
+  assert.equal(await isRunning(ended), false);
 });

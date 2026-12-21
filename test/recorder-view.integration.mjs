@@ -5,7 +5,7 @@ import path from 'node:path';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { openView } from '../src/recorder/view.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { viewTablesIfBuilt } from './support/places/recorder.mjs';
+import { viewTablesIfReadable } from './support/places/recorder.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { boundedClock, virtualClock } from './support/values/clock.mjs';
 
@@ -113,14 +113,22 @@ test('a write to the view waits however long another connection holds it, on the
   waiting.close();
 });
 
-test('a view whose file is made before its tables is read as not yet built, a built one by its tables, and a file that is no database is not taken for one not yet built', async () => {
+test('a view cannot be read yet where it has no file, a file without its tables, or a file locked while its tables are made; a built view is read by its tables; and a file that is no database is refused', async () => {
   const file = await newViewFile();
-  assert.equal(viewTablesIfBuilt(file), undefined, 'no file yet');
+  assert.equal(viewTablesIfReadable(file), undefined, 'no file yet');
   new DatabaseSync(file).close();
-  assert.equal(viewTablesIfBuilt(file), undefined, 'a file with no tables yet');
+  assert.equal(viewTablesIfReadable(file), undefined, 'a file with no tables yet');
+  const making = new DatabaseSync(file);
+  try {
+    making.exec('BEGIN EXCLUSIVE');
+    assert.equal(viewTablesIfReadable(file), undefined, 'a file locked while its tables are made');
+  } finally {
+    making.exec('ROLLBACK');
+    making.close();
+  }
   (await openView(file, { clock: idle })).close();
-  assert.deepEqual(viewTablesIfBuilt(file), { messages: [], facts: [] });
+  assert.deepEqual(viewTablesIfReadable(file), { messages: [], facts: [] });
   const notADatabase = await newViewFile();
   await writeFile(notADatabase, 'not a database, though long enough to have a header to read');
-  assert.throws(() => viewTablesIfBuilt(notADatabase), { errcode: 26 });
+  assert.throws(() => viewTablesIfReadable(notADatabase), { errcode: 26 });
 });

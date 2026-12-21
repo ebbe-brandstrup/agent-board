@@ -40,15 +40,28 @@ test('a keeper that cannot make its socket leaves no folder behind', async (t) =
   const scratch = await mkdtemp(path.join(tmpdir(), 'board-keeper-test-'));
   const longFolder = path.join(scratch, 'a-folder-name-long-enough'.repeat(5));
   await mkdir(longFolder);
-  const before = process.env.TMPDIR;
+  const restoreTmpdir = tmpdirSetTo(longFolder);
   t.after(async () => {
-    process.env.TMPDIR = before;
+    restoreTmpdir();
     await rm(scratch, { recursive: true, force: true });
   });
-  process.env.TMPDIR = longFolder;
   await assert.rejects(keep(credential));
   assert.deepEqual(await readdir(longFolder), []);
 });
+
+/**
+ * Sets `TMPDIR`, which `tmpdir()` reads, to `folder`. Returns what puts it back as it was, unset
+ * where it was unset: an environment variable given `undefined` holds the text "undefined".
+ */
+function tmpdirSetTo(folder) {
+  const had = Object.hasOwn(process.env, 'TMPDIR');
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = folder;
+  return () => {
+    if (had) process.env.TMPDIR = before;
+    else delete process.env.TMPDIR;
+  };
+}
 
 /**
  * A keeper at `socket` that holds each connection open and gives it to the case once the asker's

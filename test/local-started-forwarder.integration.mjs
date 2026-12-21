@@ -84,6 +84,20 @@ const fixtureIn = async (name, variable) => {
 /** The process id a fixture wrote in its marker, once one has. */
 const markedPid = (signal, marker) => eventually(signal, () => readFile(marker, 'utf8').catch(() => ''), (text) => text !== '', 'a forwarder takes the fixture\'s marker').then(Number);
 
+/** The output files of the forwarder starts the board's starters have not yet answered: each is renamed or removed once its start has. */
+const unansweredStarts = async (board) => (await readdir(board.folder)).filter((name) => name.startsWith(`.${FORWARDER_LOG}.`));
+
+/**
+ * Ends the held forwarder that a port opened in this process started, then waits until the start
+ * that launched it has ended too. That start goes on in this process past the port's answer, and its
+ * last write in the board folder is to rename or remove its output, so the folder is the case's to
+ * remove only once no start is unanswered.
+ */
+async function heldStartEnded(signal, held, board) {
+  await held.close();
+  await eventually(signal, () => unansweredStarts(board), (starts) => starts.length === 0, 'the start of the held forwarder has kept or removed its output, once the forwarder has ended');
+}
+
 describe('a command that finds no forwarder starts one', () => {
   let board;
   beforeEach(async () => {
@@ -144,10 +158,10 @@ process.stdin.resume();`;
     try {
       group = Number(await firstLine(standIn.child.stdout));
       const forwarder = await theOneForwarder(signal, board);
-      assert.ok(isRunning(group), 'the receiver the hook started still runs');
+      assert.ok(await isRunning(group), 'the receiver the hook started still runs');
       process.kill(-group, 'SIGKILL');
       await eventually(signal, () => isRunning(group), (running) => !running, 'the hook is gone');
-      assert.ok(isRunning(forwarder), 'the forwarder runs on');
+      assert.ok(await isRunning(forwarder), 'the forwarder runs on');
     } finally {
       if (Number.isInteger(group)) signalAll([-group], 'SIGKILL');
       await standIn.stop();
@@ -244,7 +258,7 @@ for (const { step, where, before = async () => {} } of [
         await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the post made while the first is stopped is delivered');
         assert.equal(valueOf(await starting).status, 0);
         const successor = await successorOf(signal, board, first);
-        const endedWhileStopped = !isRunning(first);
+        const endedWhileStopped = !(await isRunning(first));
         const written = await criticsViews(board);
         assert.ok(written.unread.includes(answer.value.id) && written.onThePage.includes(answer.value.id), 'the successor wrote the post in the views');
         signalAll([successor], 'SIGKILL');
@@ -276,7 +290,7 @@ describe('a forwarder stopped inside its commit, whose direct successor ended be
       const answer = await postOn(board, 'made while the first is stopped and its successor has ended');
       assert.ok(answer.status === 0 && (typeof answer.value.thread === 'string' || answer.value.queued === 'no-forwarder'), JSON.stringify(answer));
       await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the post made while the first is stopped is delivered');
-      assert.equal(isRunning(first), false, 'the stopped forwarder was ended');
+      assert.equal(await isRunning(first), false, 'the stopped forwarder was ended');
       assert.equal(valueOf(await starting).status, 0);
     } finally {
       await board.close();
@@ -308,7 +322,7 @@ describe("a forwarder that finds the record held by a process its lapsed lease d
         return untils.size;
       }, (size) => size >= 3, 'a successor claims the lapsed lease and renews it while it waits for the record');
       const waiting = await eventually(signal, () => waitingUndelivered(folder), (ids) => ids.length > 0, 'the post waits in the outbox undelivered, while the process holds the record');
-      assert.ok(isRunning(outsider.pid), 'the process holding the record is not ended');
+      assert.ok(await isRunning(outsider.pid), 'the process holding the record is not ended');
       outsider.kill('SIGKILL');
       const answer = await posting;
       assert.ok(answer.status === 0 && (typeof answer.value.thread === 'string' || answer.value.queued === 'no-forwarder'), JSON.stringify(answer));
@@ -369,7 +383,7 @@ describe('a forwarder a command started that has not claimed the board within on
 });
 
 describe('a wait with a timeout that asks for a forwarder', () => {
-  test('ends at its timeout, while the forwarder its ask started is still being waited for by its starter', async () => {
+  test('ends at its timeout, while the forwarder its ask started is still being waited for by its starter', async ({ signal }) => {
     const board = await newLocalBoard({ leases: { forwarder: 8000 } });
     const held = await heldForwarderEnv(await newScratch());
     try {
@@ -381,10 +395,10 @@ describe('a wait with a timeout that asks for a forwarder', () => {
       await port.present(MemberId.parse(MEMBERS.critic));
       await anothers.release();
       assert.equal(await port.take(MemberId.parse(MEMBERS.critic), { timeout: 3000 }), undefined);
-      const startsUnanswered = (await readdir(board.folder)).filter((name) => name.startsWith(`.${FORWARDER_LOG}.`));
+      const startsUnanswered = await unansweredStarts(board);
       assert.deepEqual([typeof (await held.pid()), startsUnanswered.length], ['number', 1], "the wait ended while its ask's start, of the held forwarder, was still unanswered");
     } finally {
-      await held.close();
+      await heldStartEnded(signal, held, board);
       await board.close();
     }
   });
@@ -412,7 +426,7 @@ async function publishedPost(board, text) {
 }
 
 describe("a board given its command's deadline", () => {
-  test("ends a wait by the deadline, though the wait's own timeout comes later, while the forwarder its opening started is still being waited for", async () => {
+  test("ends a wait by the deadline, though the wait's own timeout comes later, while the forwarder its opening started is still being waited for", async ({ signal }) => {
     const board = await newLocalBoard({ leases: { forwarder: 8000 } });
     const held = await heldForwarderEnv(await newScratch());
     try {
@@ -421,10 +435,10 @@ describe("a board given its command's deadline", () => {
       const { clock } = systemTiming;
       const port = openLocalBoard(board.folder, timingOf({ forwarder: 8000 }, clock, { deadline: clock.now() + 2000 }), { running: commandPath('board'), env: { ...board.envOf(), ...held.env } });
       assert.equal(await port.take(MemberId.parse(MEMBERS.critic), { timeout: 30_000 }), undefined);
-      const startsUnanswered = (await readdir(board.folder)).filter((name) => name.startsWith(`.${FORWARDER_LOG}.`));
+      const startsUnanswered = await unansweredStarts(board);
       assert.deepEqual([typeof (await held.pid()), startsUnanswered.length], ['number', 1], "the wait ended while its opening's start, of the held forwarder, was still unanswered");
     } finally {
-      await held.close();
+      await heldStartEnded(signal, held, board);
       await board.close();
     }
   });
@@ -456,7 +470,7 @@ describe('a receiver with a time limit whose event asks it to mark a message rea
 });
 
 describe("a read on a board given its command's deadline", () => {
-  test("ends by the deadline, answered queued, while the forwarder its own ask started is still being waited for", async () => {
+  test("ends by the deadline, answered queued, while the forwarder its own ask started is still being waited for", async ({ signal }) => {
     const board = await newLocalBoard({ leases: { forwarder: 8000 } });
     const held = await heldForwarderEnv(await newScratch());
     try {
@@ -469,10 +483,10 @@ describe("a read on a board given its command's deadline", () => {
       await port.present(MemberId.parse(MEMBERS.critic));
       await anothers.release();
       const read = await port.markRead(BoardId.parse(posted.id), MemberId.parse(MEMBERS.critic));
-      const startsUnanswered = (await readdir(board.folder)).filter((name) => name.startsWith(`.${FORWARDER_LOG}.`));
+      const startsUnanswered = await unansweredStarts(board);
       assert.deepEqual([read.recorded, typeof (await held.pid()), startsUnanswered.length], [false, 'number', 1], `${JSON.stringify(read)}: the read answered while its ask's start, of the held forwarder, was still unanswered`);
     } finally {
-      await held.close();
+      await heldStartEnded(signal, held, board);
       await board.close();
     }
   });
@@ -492,7 +506,7 @@ describe('a command with a time limit on a board whose forwarder start is held',
         run.child.stdin.end(given);
         const [printed] = await once(run.child.stdout, 'data');
         const answer = JSON.parse(String(printed));
-        const startsUnanswered = (await readdir(board.folder)).filter((name) => name.startsWith(`.${FORWARDER_LOG}.`));
+        const startsUnanswered = await unansweredStarts(board);
         assert.deepEqual([endedQuietly(answer), typeof (await held.pid()), startsUnanswered.length], [true, 'number', 1], `${JSON.stringify(answer)}: it answered while its first operation's start, of the held forwarder, was still unanswered`);
       } finally {
         run?.kill('SIGKILL');

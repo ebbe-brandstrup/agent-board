@@ -63,5 +63,11 @@ export function signalAll(pids, signal) {
 
 /** Resolves once no process of `pids` runs. */
 export async function allEnded(pids) {
-  await eventually(NO_CASE, () => pids.filter(isRunning), (running) => running.length === 0, 'every forwarder a command started has ended');
+  await eventually(NO_CASE, () => stillRunning(pids), (running) => running.length === 0, 'every forwarder a command started has ended');
+}
+
+/** The processes of `pids` that still run (`isRunning`). */
+async function stillRunning(pids) {
+  const running = await Promise.all(pids.map(isRunning));
+  return pids.filter((_, at) => running[at]);
 }

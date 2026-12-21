@@ -188,6 +188,7 @@ fixture that holds state across a file or a run says so.
 | `members.mjs` | `MEMBERS` and `GRANTS`, the members the cases run with and who works with whom among them; `RECORDER` and `RECORDER_GRANTS`, the recorder's member and its grants | free |
 | `local/outbox-requests.mjs` | post and acknowledgement requests as a member's command writes them | free |
 | `local/without-board-entry.mjs` | what a board opened in a case's own process is given so that it starts no forwarder: a running command with no `board` entry beside it | free |
+| `process-states.mjs` | `stoppedInEveryThread`: whether a process is stopped, given the state of each of its threads | free |
 | `record-lookup.mjs` | the board's record as a decision looks it up, over values, and a record that counts its lookups | free |
 | `nats/stub-connection.mjs` | a stand-in for a NATS connection's wire, for unit tests that count requests, or whose connection fails with an error the case gives | free |
 | `self-signed.mjs` | `selfSignedCertificate`: a certificate and key for a server at 127.0.0.1, made without a program | free |
@@ -198,7 +199,7 @@ fixture that holds state across a file or a run says so.
 
 | Fixture under `test/support/places/` | What it builds | Cost |
 | --- | --- | --- |
-| `run-board.mjs` | `runBoard`, `runCommand` and `runProcess` run a command to its end, started as `startWatched` starts a long-lived one: as the file's own child, run by `/bin/sh`, which starts a watcher that kills it once the file's process has ended and then becomes the command; `valueOf` reads the one JSON value a command printed; `textOf` reads a stream to its end as text; `stopAll` and `allInTurn` run every step of a cleanup whatever one of them does; `killIfStill` kills a process a case's command started rather than the case, only while its id is still held by the process recorded with its start; `isRunning` says whether a process runs and `isStopped` whether it is stopped | each command run is one start of its program, plus a shell's start and a watcher shell that sleeps until the command ends, and whatever the command opens; the unit of cost in most door cases |
+| `run-board.mjs` | `runBoard`, `runCommand` and `runProcess` run a command to its end, started as `startWatched` starts a long-lived one: as the file's own child, run by `/bin/sh`, which starts a watcher that kills it once the file's process has ended and then becomes the command; `valueOf` reads the one JSON value a command printed; `textOf` reads a stream to its end as text; `stopAll` and `allInTurn` run every step of a cleanup whatever one of them does; `killIfStill` kills a process a case's command started rather than the case, only while its id is still held by the process recorded with its start; `isRunning` says whether a process runs and `isStopped` whether it is stopped | each command run is one start of its program, plus a shell's start and a watcher shell that sleeps until the command ends, and whatever the command opens; the unit of cost in most door cases; `isRunning` reads the process table once per call, by `sysctl` on macOS and from `/proc` on Linux, and `isStopped` runs `ps` once per call |
 | `commands.mjs` | the path of each command, from `bin/`, or with `BOARD_COMMANDS_FROM=dist` from a copy of `dist/` in a temporary folder; the agy plugin's folder | one copy per file, held for the file's run |
 | `scratch.mjs` | temporary folders for one file, removed after its tests | cheap |
 | `pass-marker.mjs` | `afterAWholePass`, and `afterAPass` through the `post` command: two posts in turn that each answer delivered, proving every member's requests placed before were looked at by a forwarder pass, whatever the members' order | two command runs per use |
@@ -237,7 +238,9 @@ Traps:
 - `nats-server` must be on the path for the NATS doors and flows; each file starts its own servers, with JetStream in a
   temporary folder, on ports the system chooses, and stops them. The integration tests need no network.
 - A case whose claim one board cannot make, such as a member refused when it posts as another where the local suite's
-  members all run as one user, is skipped with its reason on that board.
+  members all run as one user, is skipped with its reason on that board. A case whose setup the system refuses is
+  skipped the same way, with the system's refusal as its reason: Linux, where `fs.protected_hardlinks` is set, refuses
+  a user a hard link to another user's file.
 - Never run two full gates at once on one machine: each measures the other's load.
 - Never break a file for a test's one-time break pass while a gate runs.
 - A process a test starts is run by `/bin/sh`, which becomes the command, so its process id is the command's own and a

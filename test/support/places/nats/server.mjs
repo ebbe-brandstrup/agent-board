@@ -7,7 +7,7 @@ import { credsAuthenticator } from '@nats-io/nats-core';
 import { createAccount, createOperator, createUser } from '@nats-io/nkeys';
 import { MAX_CONTROL_LINE_BYTES, MAX_PAYLOAD_BYTES } from '../../../../src/nats/layout.mjs';
 import { provisionBoard } from '../../../../src/nats/provision.mjs';
-import { startWatched } from '../run-board.mjs';
+import { isStopped, startWatched } from '../run-board.mjs';
 import { selfSignedCertificate } from '../../values/self-signed.mjs';
 import { after, eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
 
@@ -24,7 +24,8 @@ const PROOF_WAIT_S = 300;
  * A NATS server of its own for one test, run by `nats-server` from the path, with one board account
  * on it (`account()` of `startedServer`). It gives that account's keys, and `pid`; `stop()` kills
  * the server by its process id and removes its folder; `pause()` stops the server's process and
- * resolves to a function that resumes it; `restart()` kills the server and starts it again on the
+ * resolves, once the system shows it stopped, to a function that resumes it and resolves once the
+ * system shows it running again; `restart()` kills the server and starts it again on the
  * same port and store, as an operator's restart does. With `tls`, it also takes encrypted
  * connections, at the same address under `tls://`, and `ca` is the file of the authority its
  * certificate is checked against.
@@ -139,8 +140,13 @@ async function startedServer({ proofWait = PROOF_WAIT_S, tls = false } = {}) {
       return keys;
     },
     pause: async () => {
-      server.started.kill('SIGSTOP');
-      return async () => { server.started.kill('SIGCONT'); };
+      const { started } = server;
+      started.kill('SIGSTOP');
+      await eventually(NO_CASE, () => isStopped(started.pid), Boolean, `nats-server ${started.pid} is stopped`);
+      return async () => {
+        started.kill('SIGCONT');
+        await eventually(NO_CASE, () => isStopped(started.pid), (stopped) => !stopped, `nats-server ${started.pid} runs again`);
+      };
     },
     restart: async () => {
       await killed(server.started);

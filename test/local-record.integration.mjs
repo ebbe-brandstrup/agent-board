@@ -105,7 +105,7 @@ describe("the local board's record, which only forwarders write", () => {
     assert.equal(await liveRecords(1), 1, "the successor's record is live and the first's is gone");
     const posted = await post('after the first ended');
     assert.equal(posted.status, 0, JSON.stringify(posted.value));
-    assert.equal(isRunning(second), true);
+    assert.equal(await isRunning(second), true);
     await delivered(posted.value.id);
     process.kill(second, 'SIGKILL');
     await eventually(signal, () => liveForwarderRecords(files.folder.forwarders), (live) => live.every(({ pid }) => pid !== String(second)), "the killed successor's record is not live");
