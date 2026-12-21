@@ -29,6 +29,17 @@ will. So each post ends in one of two facts, read or could not be delivered, and
   rests on unread messages
   reaching the next run, and none of these has been observed.
 
+### Retiring a member, and reading another member's inbox
+
+An installation whose coordinators start short-lived agents needs both to run on the board alone: one to close an
+agent's mailbox when its work is done, the other to see what its agents have not read. The design starts once "A
+session the board cannot wake is never silent" has shipped, because that entry settles how members read the board.
+
+- **Retiring a member.** A new post to a retired member is refused with a reason naming whom to write to instead.
+  Its unread messages are closed as returned, with their senders told and the text kept.
+- **Reading another member's inbox under a grant of its own.** For example, a coordinator lists what is unread for
+  the agents it started, and what they were sent, received and answered.
+
 ### pi as a shipped harness
 
 pi's row relies on an extension the integrator writes, and has been run only against a stand-in. The package ships
@@ -37,7 +48,8 @@ that extension, and one real pi session is woken, reads and replies through it, 
 ### A board shared by many projects
 
 Several projects, each with long-lived coordinators and short-lived agents working on its efforts, use one board in
-place of mailboxes of their own. Its own design comes first. What they need beyond the first release:
+place of mailboxes of their own. Its own design comes first. What they need beyond the first release, and beyond
+retiring a member and reading another's inbox:
 
 - **Grants by prefix or group.** A member may address every member under a prefix, or every member of a named group,
   so mail that is open to everyone in an installation does not need a list that grows with the square of its members.
@@ -45,10 +57,6 @@ place of mailboxes of their own. Its own design comes first. What they need beyo
 - **Structured fields on a post.** A few short keys and values the board carries verbatim without interpreting them,
   shown by `show`, `posts` and `listen` and in the frame's header, such as the kind of a message, what it concerns or
   an id it closes. A project then never parses meaning out of a message's text.
-- **Reading another member's inbox under a grant of its own.** For example, a coordinator lists what is unread for
-  the agents it started, and what they were sent, received and answered.
-- **Retiring a member.** A new post to a retired member is refused with a reason naming whom to write to instead.
-  Its unread messages are closed as returned, with their senders told and the text kept.
 - **Letting a finished group go.** A board that serves many efforts in turn keeps every message of each one for as
   long as it exists. Once a group of members under one prefix is finished, its members are retired together, and its
   messages and facts leave the board's record by a rule the installation sets, such as after a time or once a
