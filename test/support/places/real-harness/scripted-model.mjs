@@ -1,0 +1,74 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { text } from 'node:stream/consumers';
+import { anthropicAnswer, anthropicTurn } from '../../values/scripted-model/anthropic.mjs';
+import { answerTo } from '../../values/scripted-model/script.mjs';
+import { framedIds } from '../../../../src/receiver/frame.mjs';
+
+/** Each model interface the scripted model speaks: the path a harness posts its requests to, how a request's turn is read, and how an answer is written. */
+const INTERFACES = Object.freeze({
+  anthropic: { path: /^\/v1\/messages(\?|$)/, turn: anthropicTurn, answer: anthropicAnswer },
+});
+
+/**
+ * A model on the machine's loopback alone, which answers a harness by the script (`answerTo`) in
+ * the model interface `modelInterface`, so a test decides when a turn runs and which tool it calls,
+ * with no login and no model paid for. A request to any other path is refused 404.
+ *
+ * @param {keyof typeof INTERFACES} modelInterface
+ * @param {Parameters<typeof answerTo>[1]} settings what the script is given besides the turn
+ * @returns {Promise<{ url: string, turns: object[], handOvers: (id: string) => number, close: () => Promise<void> }>}
+ *   `url` the model's base URL; `turns` each turn it was asked to answer, with its answer, in order;
+ *   `handOvers(id)` how many of those turns carried the message `id` framed, as its session was
+ *   handed it, which no later turn takes back
+ */
+export async function startScriptedModel(modelInterface, settings) {
+  const { path, turn, answer } = INTERFACES[modelInterface];
+  const turns = [];
+  let answered = 0;
+  const server = createServer(async (request, response) => {
+    if (request.method !== 'POST' || !path.test(request.url)) return response.writeHead(404).end();
+    const body = JSON.parse(await text(request));
+    const asked = turn(body);
+    const decision = answerTo(asked, settings);
+    turns.push({ ...asked, decision });
+    const { contentType, body: written } = answer(body, decision, String((answered += 1)));
+    response.writeHead(200, { 'content-type': contentType }).end(written);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    turns,
+    handOvers: (id) => turns.filter(({ text }) => framedIds(text).some((framed) => framed.toString() === id)).length,
+    close: () => closed(server),
+  };
+}
+
+/**
+ * A proxy on the machine's loopback that refuses every request a harness sends it, for any host,
+ * and records each host asked for. It forwards nothing, so a harness that takes it as its proxy
+ * reaches no host but the scripted model, which it is told to reach directly.
+ *
+ * @returns {Promise<{ url: string, refused: string[], close: () => Promise<void> }>}
+ */
+export async function startRefusingProxy() {
+  const refused = [];
+  const server = createServer((request, response) => {
+    refused.push(request.url);
+    response.writeHead(403).end();
+  });
+  server.on('connect', (request, socket) => {
+    refused.push(request.url);
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return { url: `http://127.0.0.1:${server.address().port}`, refused, close: () => closed(server) };
+}
+
+async function closed(server) {
+  server.closeAllConnections();
+  server.close();
+  await once(server, 'close');
+}

@@ -13,6 +13,9 @@ import { harnessEvent, recordingOf } from './support/values/harness-events.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
+/** When the harness made the event a door is run for, as the door's process started. */
+const EVENT_MADE = 1797968924408;
+
 const critic = MemberId.parse('run/critic');
 const builder = MemberId.parse('run/builder');
 const messageSaying = (text) => {
@@ -145,12 +148,12 @@ function readDoorReaching(stdin, { turnFailure } = {}) {
   const turns = [];
   const port = {
     ...board.port,
-    recordLayer: async (member, { kind, session }) => {
+    recordLayer: async (member, { kind, session, at }) => {
       if (turnFailure !== undefined) throw turnFailure;
-      turns.push([member.toString(), kind, session.toString()]);
+      turns.push([member.toString(), kind, session.toString(), at]);
     },
   };
-  const io = { readStdin: async () => stdin, port: async () => port, board: async () => ({ port, timing: timingOf(undefined, virtualClock()) }) };
+  const io = { readStdin: async () => stdin, port: async () => port, board: async () => ({ port, timing: timingOf(undefined, virtualClock()) }), eventTime: async () => EVENT_MADE };
   return { io, reads: board.reads, turns };
 }
 
@@ -160,7 +163,7 @@ test("board-read records the turn its prompt event starts beside its read, and a
   const run = (reaches) => runSingleCommand('board-read', READ, ['--as', 'run/critic', '--harness', 'codex'], reaches.io, { forHarness: true });
   const recorded = readDoorReaching(harnessEvent('codex', 'UserPromptSubmit', { prompt }));
   const { exitCode, value } = await run(recorded);
-  assert.deepEqual([exitCode, value, recorded.turns], [0, { read: [shown.id.toString()], queued: [], refused: [] }, [['run/critic', 'turn-started', recordingOf('codex', 'UserPromptSubmit').event.session_id]]]);
+  assert.deepEqual([exitCode, value, recorded.turns], [0, { read: [shown.id.toString()], queued: [], refused: [] }, [['run/critic', 'turn-started', recordingOf('codex', 'UserPromptSubmit').event.session_id, EVENT_MADE]]]);
   const cases = {
     'a session the event does not give': [harnessEvent('codex', 'UserPromptSubmit', { prompt, session_id: undefined }), {}, /session_id/],
     'a board that fails to record it': [harnessEvent('codex', 'UserPromptSubmit', { prompt }), { turnFailure: new TypeError('disk on fire') }, /disk on fire/],

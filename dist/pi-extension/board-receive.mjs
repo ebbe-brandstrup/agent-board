@@ -3903,9 +3903,11 @@ var OBSERVERS = {
     othersHidden: hidesOtherUsersProcesses(await readFile2("/proc/self/mountinfo", "utf8"))
   })
 };
+var BOOT_READERS = { linux: () => readFile2("/proc/stat", "utf8") };
 var THIS_HOST = Object.freeze({
   host: hostname(),
   readsStartTimes: Object.hasOwn(OBSERVERS, process.platform),
+  bootStat: async () => BOOT_READERS[process.platform]?.().catch(() => void 0),
   observe: async (pid) => {
     const observe = OBSERVERS[process.platform];
     if (observe === void 0) return { unreadable: `a process's start time is not read on ${process.platform}` };
@@ -3923,6 +3925,20 @@ async function textOrUndefined(file) {
     if (error?.code === "ENOENT" || error?.code === "ESRCH") return void 0;
     throw error;
   }
+}
+var LINUX_TICKS_PER_SECOND = 100;
+function startTimeOf(startedAt, { bootStat }) {
+  const macos = /^(?<seconds>\d+)\.(?<microseconds>\d{6})$/.exec(startedAt);
+  if (macos) return Number(macos.groups.seconds) * 1e3 + Math.floor(Number(macos.groups.microseconds) / 1e3);
+  const linux = /^[^:]+:(?<ticks>\d+)$/.exec(startedAt);
+  const booted = /^btime (?<seconds>\d+)$/m.exec(bootStat ?? "");
+  if (!linux || !booted) return void 0;
+  return Number(booted.groups.seconds) * 1e3 + Number(linux.groups.ticks) * 1e3 / LINUX_TICKS_PER_SECOND;
+}
+async function startOf(pid, now, here = THIS_HOST) {
+  const observed = await here.observe(pid);
+  if (!("startedAt" in observed)) return now();
+  return startTimeOf(observed.startedAt, { bootStat: await here.bootStat() }) ?? now();
 }
 
 // src/forwarder/liveness.mjs
@@ -20133,6 +20149,9 @@ async function harnessAbove(parent, readProcess2) {
 function isLookedThrough(seen, wrappers) {
   return seen !== void 0 && isWrapperShell(seen.args) && seen.ppid >= 1 && wrappers.length < MOST_WRAPPERS;
 }
+function startedByTheHarness({ wrappers }, door) {
+  return wrappers.at(-1)?.pid ?? door;
+}
 
 // src/system-clock.mjs
 import { setTimeout as wait } from "node:timers/promises";
@@ -20149,6 +20168,7 @@ function processIo() {
   let above;
   const harnessAboveThis = () => above ??= harnessAbove(sessionProcessId(), readProcess);
   let identity;
+  let started;
   const harnessProcess = () => identity ??= harnessAboveThis().then(({ harness }) => processIdentity(harness));
   const processNow = async (signalled) => {
     const wrapped = (await harnessAboveThis()).wrappers.length > 0;
@@ -20177,6 +20197,7 @@ function processIo() {
     env: process.env,
     stopSignal,
     harnessProcess,
+    eventTime: () => started ??= harnessAboveThis().then((above2) => startOf(startedByTheHarness(above2, process.pid), systemClock.now)),
     detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), "--harness-process", JSON.stringify(watching)], input),
     receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS);
@@ -20427,7 +20448,7 @@ var VOUCHED = Object.freeze({
   "grants-alone": "not verified, taken by the board on the grants alone"
 });
 var UNREADABLE = "cannot be read";
-var HEADER2 = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from ${MEMBER_ID_SOURCE}, (?:${Object.values(VOUCHED).join("|")}), \\d+ characters follow|${UNREADABLE}):\\n`, "g");
+var HEADER2 = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join("|")}), \\d+ characters follow|${UNREADABLE}):\\n`, "g");
 var LENGTH_DIGITS = 7;
 var SENDERS_LINE = "| ";
 var BETWEEN_FRAMES = "\n\n";
@@ -20460,10 +20481,15 @@ function waitingLine(waiting) {
   return waiting === 1 ? "[1 more message is waiting on the board; it comes in a wake that follows.]" : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;
 }
 var WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
-function framedIds(prompt) {
+function framedMessages(prompt) {
   const text2 = prompt.replaceAll("\r\n", "\n");
   const closed = [...text2.matchAll(HEADER2)].filter((match) => text2.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
-  return [...new Set(closed.map((match) => match.groups.id))].map((id) => BoardId.parse(id));
+  const first = /* @__PURE__ */ new Map();
+  for (const { groups } of closed) if (!first.has(groups.id)) first.set(groups.id, groups.from);
+  return [...first].map(([id, from]) => from === void 0 ? { id: BoardId.parse(id) } : { id: BoardId.parse(id), from: MemberId.parse(from) });
+}
+function framedIds(prompt) {
+  return framedMessages(prompt).map(({ id }) => id);
 }
 function sendersLines(text2) {
   return `${SENDERS_LINE}${text2.replace(LINE_BREAK, (lineBreak) => `${lineBreak}${SENDERS_LINE}`)}`;
@@ -20828,14 +20854,14 @@ function turnOfNamed(harness, name, { input, session }) {
   const kind = meaningOf(harness, name);
   return kind === void 0 ? void 0 : { kind, session: sessionOf(harness, { input, argument: session }) };
 }
-async function recordTurn({ board, member, turn }) {
+async function recordTurn({ board, member, turn, at }) {
   if (turn === void 0) return;
   const { port, timing } = await board();
-  await port.recordLayer(member, { ...turn, at: timing.clock.now(), turnLease: timing.leases.turn });
+  await port.recordLayer(member, { ...turn, at, turnLease: timing.leases.turn });
 }
-async function recordTurnBeside({ board, member, harness, given: given2 }) {
+async function recordTurnBeside({ board, member, harness, given: given2, at }) {
   try {
-    await recordTurn({ board, member, turn: turnOf(harness, given2) });
+    await recordTurn({ board, member, turn: turnOf(harness, given2), at });
     return {};
   } catch (error) {
     return { turnFailed: error.message };
@@ -20877,7 +20903,7 @@ var RECEIVE = harnessDoor(
 );
 async function received({ member, harness, input, session, argument, newRun, timeout: timeout2, effects }, io2) {
   const { port, wakeInterval, timing, deadline: deadline2 } = await io2.board({ timeout: timeout2 });
-  const turnRecorded = await recordTurnBeside({ board: async () => ({ port, timing }), member, harness, given: { input, session: argument } });
+  const turnRecorded = await recordTurnBeside({ board: async () => ({ port, timing }), member, harness, given: { input, session: argument }, at: await io2.eventTime() });
   const reads = harness.armedByEvents ? await readForReceiver({ port, member, harness, input }) : NOTHING_READ;
   if (!runsInBackground(harness, io2.env)) return { ...reads, ...turnRecorded, ...NOT_ARMED };
   const outcome2 = await receive({ port, member, harness, session, newRun, timeout: timeLeft(deadline2, timing.clock, timeout2), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), effects });
@@ -20893,7 +20919,7 @@ var READ = harnessDoor(
   "Reads the harness's prompt-side event on standard input and marks read, as the member, each message framed in the prompt's text, printing { read, queued, refused }. Where the harness's row maps the event, it also records what the event means for the session's turn, for the session the event names; one it cannot record is printed as turnFailed, saying why, beside what it read.",
   async ({ member, harness }, io2) => {
     const input = await io2.readStdin();
-    const turnRecorded = await recordTurnBeside({ board: io2.board, member, harness, given: { input } });
+    const turnRecorded = await recordTurnBeside({ board: io2.board, member, harness, given: { input }, at: await io2.eventTime() });
     return { ...await readFromPrompt({ port: await io2.port(), member, harness, input, readFile: io2.readFile }), ...turnRecorded };
   }
 );
@@ -20903,7 +20929,7 @@ var STATE2 = harnessDoor(
   async ({ member, harness, session, event }, io2) => {
     const input = stateDoorReadsEvent(harness) ? await io2.readStdin() : "";
     const eventName = requireEventName(harness, { input, argument: event });
-    await recordTurn({ board: io2.board, member, turn: turnOfNamed(harness, eventName, { input, session }) });
+    await recordTurn({ board: io2.board, member, turn: turnOfNamed(harness, eventName, { input, session }), at: await io2.eventTime() });
     await recordHarnessEnd({ board: io2.board, member, end: harnessEndOf(harness, eventName, { input, session }), harnessProcess: io2.harnessProcess });
     return (await io2.port()).memberState(member);
   }

@@ -57,3 +57,16 @@ export async function harnessAbove(parent, readProcess) {
 function isLookedThrough(seen, wrappers) {
   return seen !== undefined && isWrapperShell(seen.args) && seen.ppid >= 1 && wrappers.length < MOST_WRAPPERS;
 }
+
+/**
+ * The process the harness started to run a door: the outermost shell wrapping the door's command,
+ * or the door itself where none does. Its start is when the harness ran the hook, which a shell
+ * that runs the command as its child, as `dash` does, delays by however long it waits to be run.
+ *
+ * @param {{ wrappers: { pid: number }[] }} above as `harnessAbove` answers
+ * @param {number} door the door's own process id
+ * @returns {number}
+ */
+export function startedByTheHarness({ wrappers }, door) {
+  return wrappers.at(-1)?.pid ?? door;
+}

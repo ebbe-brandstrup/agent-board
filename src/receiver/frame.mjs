@@ -1,5 +1,5 @@
 import { BoardId, ULID_SOURCE } from '../ids.mjs';
-import { MEMBER_ID_SOURCE } from '../member-id.mjs';
+import { MEMBER_ID_SOURCE, MemberId } from '../member-id.mjs';
 import { isStandIn } from '../unreadable.mjs';
 
 /**
@@ -16,7 +16,7 @@ const VOUCHED = Object.freeze({
 /** What a header says after the message's id where the message cannot be read. */
 const UNREADABLE = 'cannot be read';
 
-const HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from ${MEMBER_ID_SOURCE}, (?:${Object.values(VOUCHED).join('|')}), \\d+ characters follow|${UNREADABLE}):\\n`, 'g');
+const HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join('|')}), \\d+ characters follow|${UNREADABLE}):\\n`, 'g');
 
 /** The most digits a body's length is written with, for sizing a bounded frame before its body is known. */
 const LENGTH_DIGITS = 7;
@@ -128,12 +128,24 @@ const WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
  * as writing its line ends as `\r\n` or changing its length; the stated length is for the reader.
  *
  * @param {string} prompt
- * @returns {BoardId[]} the id of each frame in the prompt, in the order they appear, each once
+ * @returns {{ id: BoardId, from?: MemberId }[]} each message in the prompt, in the order they first
+ *   appear, each once, with its sender where its header names one, as a message the board cannot
+ *   read names none
  */
-export function framedIds(prompt) {
+export function framedMessages(prompt) {
   const text = prompt.replaceAll('\r\n', '\n');
   const closed = [...text.matchAll(HEADER)].filter((match) => text.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
-  return [...new Set(closed.map((match) => match.groups.id))].map((id) => BoardId.parse(id));
+  const first = new Map();
+  for (const { groups } of closed) if (!first.has(groups.id)) first.set(groups.id, groups.from);
+  return [...first].map(([id, from]) => (from === undefined ? { id: BoardId.parse(id) } : { id: BoardId.parse(id), from: MemberId.parse(from) }));
+}
+
+/**
+ * @param {string} prompt
+ * @returns {BoardId[]} the id of each message in the prompt (`framedMessages`)
+ */
+export function framedIds(prompt) {
+  return framedMessages(prompt).map(({ id }) => id);
 }
 
 function sendersLines(text) {

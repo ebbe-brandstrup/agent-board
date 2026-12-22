@@ -40,10 +40,11 @@ const HOOKS = {
  * @param {Record<string, string | undefined>} input.env the session's environment: `BOARD_MEMBER`,
  *   and `PLUGIN_ROOT`, the plugin's folder, which agy sets for its hooks
  * @param {string} input.input the event, a JSON object on standard input
- * @param {{ board: () => Promise<{ port: object, timing: object }>, port: () => Promise<object>, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void>, harnessProcess: () => Promise<object | undefined> }} input.io
+ * @param {{ board: () => Promise<{ port: object, timing: object }>, port: () => Promise<object>, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number> }} input.io
  *   the board and its port, opened where a hook needs them, the files of the conversation: its
  *   transcript, and the record `stop` keeps, whose folder `writeFile` makes where it is missing; and
- *   the agy process the hook runs in, its parent, undefined where it cannot be read
+ *   the agy process the hook runs in, its parent, undefined where it cannot be read; and when the
+ *   event was made, as the hook's process started
  * @returns {Promise<{ stdout: string, stderr: string }>}
  * @throws {BoardRefusal} `bad-invocation` for a name that is no hook of the plugin
  */
@@ -55,7 +56,7 @@ export async function agyHook(name, { env, input, io }) {
     if (member === undefined) return { stdout: nothing, stderr: '' };
     const event = eventOf(input);
     if (event.conversationId !== event.rootConversationId) return { stdout: nothing, stderr: '' };
-    const { turnFailed } = await recordTurnBeside({ board: io.board, member, harness: harnessRow('agy'), given: { input, event: eventName, session: event.conversationId } });
+    const { turnFailed } = await recordTurnBeside({ board: io.board, member, harness: harnessRow('agy'), given: { input, event: eventName, session: event.conversationId }, at: await io.eventTime() });
     const turnReport = turnFailed === undefined ? '' : failureLine(name, `its turn event was not recorded: ${turnFailed}`);
     const answered = await answeredOrNothing(name, () => answer({ event, input, member, pluginRoot: env.PLUGIN_ROOT, io }));
     return { stdout: answered.stdout, stderr: turnReport + answered.stderr };

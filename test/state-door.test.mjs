@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { harnessEndOf, recordHarnessEnd, recordTurnBeside, turnOf } from '../src/receiver/state-door.mjs';
-import { msOfTime } from '../src/time-forms.mjs';
+import { harnessEndOf, recordHarnessEnd, recordTurn, recordTurnBeside, turnOf } from '../src/receiver/state-door.mjs';
+import { applyLayer } from '../src/member-events.mjs';
+import { runSingleCommand } from '../src/command.mjs';
+import { STATE } from '../src/receiver/commands.mjs';
+import { SessionId } from '../src/session-id.mjs';
+import { msOfTime, timeText } from '../src/time-forms.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { harnessEvent, recordingOf } from './support/values/harness-events.mjs';
 
@@ -69,24 +73,62 @@ function boardRecordingTurns({ failure } = {}) {
   return { board, calls };
 }
 
-test("beside a door's own work, a mapped event is recorded as its turn event, stamped by the board's clock and claiming the board's turn lease", async () => {
+/** When the harness made an event, as its door gives it: earlier than the board's clock reads once the door has opened the board. */
+const MADE = START - 120;
+
+test("beside a door's own work, a mapped event is recorded as its turn event, at the time the door says it was made, whatever the board's clock reads, and claiming the board's turn lease", async () => {
   const { board, calls } = boardRecordingTurns();
-  const answer = await recordTurnBeside({ board, member: critic, harness: HARNESS_ROWS.codex, given: { input: harnessEvent('codex', 'UserPromptSubmit') } });
-  assert.deepEqual([answer, calls], [{}, [['open'], ['recordLayer', 'run/critic', 'turn-started', recordedSession('codex'), START, TURN_LEASE]]]);
+  const answer = await recordTurnBeside({ board, member: critic, harness: HARNESS_ROWS.codex, given: { input: harnessEvent('codex', 'UserPromptSubmit') }, at: MADE });
+  assert.deepEqual([answer, calls], [{}, [['open'], ['recordLayer', 'run/critic', 'turn-started', recordedSession('codex'), MADE, TURN_LEASE]]]);
 });
+
+test('board-state records the turn event its harness event means at the time the event was made, which its process gives, and prints the state', async () => {
+  const { board, calls } = boardRecordingTurns();
+  const port = { ...(await board()).port, memberState: async () => ({ state: 'working' }) };
+  const io = { env: {}, board, port: async () => port, readStdin: async () => harnessEvent('claude', 'PreToolUse'), eventTime: async () => MADE, harnessProcess: async () => undefined };
+  const { exitCode, value } = await runSingleCommand('board-state', STATE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  assert.deepEqual([exitCode, value, calls.slice(1)], [0, { state: 'working' }, [['open'], ['recordLayer', 'run/critic', 'in-turn', recordedSession('claude'), MADE, TURN_LEASE]]]);
+});
+
+/** A board whose port applies each layer event to one record (`applyLayer`), as a board's port does, its clock reading `reads` once a door opens it. */
+function boardKeepingTheLayer(held, reads) {
+  const recordLayer = async (_member, event) => {
+    held.record = applyLayer(held.record, event);
+  };
+  return async () => ({ port: { recordLayer }, timing: { clock: virtualClock(reads), leases: { turn: TURN_LEASE } } });
+}
+
+/**
+ * A turn's end, and a prompt made earlier in that turn whose door opened the board later, when the
+ * board's clock read later, as Claude Code's prompt event for a hand-over runs beside the turn's end.
+ */
+const PROMPT = { turn: 'turn-started', made: START + 650, reads: START + 770 };
+const END = { turn: 'turn-ended', made: START + 670, reads: START + 750 };
+const AT_TURN_START = { turn: 'turn-started', made: START, reads: START + 100 };
+
+for (const [order, landing] of [['the prompt first', [PROMPT, END]], ['the end first', [END, PROMPT]]]) {
+  test(`a turn ends at its end event, each event recorded at the time it was made, though the prompt made before the end opened the board after it, whichever write lands first: ${order}`, async () => {
+    const held = {};
+    const session = recordedSession('claude');
+    const record = ({ turn, made, reads }) => recordTurn({ board: boardKeepingTheLayer(held, reads), member: critic, turn: { kind: turn, session: SessionId.parse(session) }, at: made });
+    await record(AT_TURN_START);
+    for (const event of landing) await record(event);
+    assert.deepEqual([held.record.turn, held.record.turnSince], ['out', timeText(END.made)]);
+  });
+}
 
 test("beside a door's own work, an event its row does not map records nothing and opens no board", async () => {
   const { board, calls } = boardRecordingTurns();
-  const answer = await recordTurnBeside({ board, member: critic, harness: HARNESS_ROWS.codex, given: { input: harnessEvent('codex', 'SessionStart') } });
+  const answer = await recordTurnBeside({ board, member: critic, harness: HARNESS_ROWS.codex, given: { input: harnessEvent('codex', 'SessionStart') }, at: MADE });
   assert.deepEqual([answer, calls], [{}, []]);
 });
 
 test("beside a door's own work, a turn event refused for where its session is, or one the board fails to record, is reported as turnFailed and never thrown", async () => {
   const refused = boardRecordingTurns();
-  const withoutSession = await recordTurnBeside({ board: refused.board, member: critic, harness: HARNESS_ROWS.codex, given: { input: harnessEvent('codex', 'UserPromptSubmit', { session_id: undefined }) } });
+  const withoutSession = await recordTurnBeside({ board: refused.board, member: critic, harness: HARNESS_ROWS.codex, given: { input: harnessEvent('codex', 'UserPromptSubmit', { session_id: undefined }) }, at: MADE });
   assert.deepEqual([withoutSession, refused.calls], [{ turnFailed: 'this harness gives its session in its event\'s "session_id", and the event on standard input has none' }, []]);
   const failing = boardRecordingTurns({ failure: new TypeError('disk on fire') });
-  const notRecorded = await recordTurnBeside({ board: failing.board, member: critic, harness: HARNESS_ROWS.claude, given: { input: harnessEvent('claude', 'Stop') } });
+  const notRecorded = await recordTurnBeside({ board: failing.board, member: critic, harness: HARNESS_ROWS.claude, given: { input: harnessEvent('claude', 'Stop') }, at: MADE });
   assert.deepEqual(notRecorded, { turnFailed: 'disk on fire' });
 });
 

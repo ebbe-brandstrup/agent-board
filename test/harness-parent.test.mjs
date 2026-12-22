@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { harnessAbove, isWrapperShell, MOST_WRAPPERS } from '../src/receiver/harness-parent.mjs';
+import { harnessAbove, isWrapperShell, MOST_WRAPPERS, startedByTheHarness } from '../src/receiver/harness-parent.mjs';
 import { processInProcFiles, processInPsLine } from '../src/harness-process.mjs';
 
 const CLAUDE = 300;
@@ -48,4 +48,9 @@ test("a Linux process's parent and arguments are read from its stat and its cmdl
 test("a macOS process's parent and arguments are read from ps's line, its arguments split at spaces", () => {
   assert.deepEqual(processInPsLine('  300 /bin/sh -c node x.mjs\n'), { ppid: 300, args: ['/bin/sh', '-c', 'node', 'x.mjs'] });
   assert.equal(processInPsLine(''), undefined);
+});
+
+test('the process a harness started for a door is the outermost shell wrapping it, and the door itself where none does', () => {
+  assert.equal(startedByTheHarness({ harness: 100, wrappers: [{ pid: 302, ppid: 301 }, { pid: 301, ppid: 100 }] }, 303), 301);
+  assert.equal(startedByTheHarness({ harness: 100, wrappers: [] }, 303), 303);
 });

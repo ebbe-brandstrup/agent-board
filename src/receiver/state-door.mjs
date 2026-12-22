@@ -37,21 +37,29 @@ export function turnOfNamed(harness, name, { input, session }) {
 }
 
 /**
- * Records a turn event (`turnOf`) on its member's record, stamped with the board's clock and
+ * Records a turn event (`turnOf`) on its member's record at `at`, the time its harness made it, and
  * claiming the turn for the board's turn lease. An event with no turn opens no board.
+ *
+ * A harness may run one event's door beside the next one's, as Claude Code runs a prompt event's
+ * receiver beside the turn's end, and the record keeps a turn's events in the order of their times
+ * (`applyLayer`). So the time is when the harness made the event, which the door observes once, not
+ * when the door got round to opening the board: a door that is slower to start would otherwise
+ * stamp an earlier event later than the one after it, and the later one would be dropped.
  *
  * @param {object} input
  * @param {() => Promise<{ port: object, timing: import('../timing.mjs').Timing }>} input.board the
  *   board, opened only where there is a turn event to record
  * @param {import('../member-id.mjs').MemberId} input.member
  * @param {ReturnType<typeof turnOf>} input.turn
+ * @param {number} input.at when the harness made the event, in milliseconds since the epoch, on the
+ *   board's clock: for a door run once per event, when the process its harness started for it began
  * @returns {Promise<void>}
  * @throws {BoardRefusal} as the port's `recordLayer` refuses, and as opening the board does
  */
-export async function recordTurn({ board, member, turn }) {
+export async function recordTurn({ board, member, turn, at }) {
   if (turn === undefined) return;
   const { port, timing } = await board();
-  await port.recordLayer(member, { ...turn, at: timing.clock.now(), turnLease: timing.leases.turn });
+  await port.recordLayer(member, { ...turn, at, turnLease: timing.leases.turn });
 }
 
 /**
@@ -65,11 +73,12 @@ export async function recordTurn({ board, member, turn }) {
  * @param {import('../member-id.mjs').MemberId} input.member
  * @param {object} input.harness the harness's row
  * @param {{ input: string, event?: string, session?: string }} input.given as `turnOf` takes it
+ * @param {number} input.at when the harness made the event, as `recordTurn` takes it
  * @returns {Promise<{ turnFailed?: string }>} why the turn event was not recorded, where it was not
  */
-export async function recordTurnBeside({ board, member, harness, given }) {
+export async function recordTurnBeside({ board, member, harness, given, at }) {
   try {
-    await recordTurn({ board, member, turn: turnOf(harness, given) });
+    await recordTurn({ board, member, turn: turnOf(harness, given), at });
     return {};
   } catch (error) {
     return { turnFailed: error.message };

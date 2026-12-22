@@ -478,7 +478,7 @@ Dropped by the owner's ruling on M5's result; the journal holds the measurement 
 `test/support/`. Modify `TESTING.md` (its harness layer, gate table and fixture tables), `HARNESSES.md`, `AGENTS.md` and
 `TECH_DEBT.md`'s stand-ins entry. Remove the stand-in harnesses and the cases that replay a harness's events.
 
-- [ ] **Write the driver:** the scripted model, the refusal of every other host, a terminal of the test's own, state in
+- [x] **Write the driver:** the scripted model, the refusal of every other host, a terminal of the test's own, state in
       a folder under the operating system's temporary folder, and an environment built from a closed list. A harness is
       a row of data. What the model answers, and how each harness's model interface is read and written, are pure
       functions with unit cases. The driver ends what it started, by pid, and removes what it made, whatever the

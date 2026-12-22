@@ -1,0 +1,56 @@
+import { shellWord } from '../command-line.mjs';
+import { framedMessages } from '../../../../src/receiver/frame.mjs';
+
+/**
+ * What the scripted model answers a harness, decided from the turn the harness sends it: a case
+ * decides when a turn runs, which tool it calls and when it ends by what it types, and a message the
+ * board hands the session is answered as the board's rules tell a session to answer it.
+ *
+ * A turn is read from the conversation in the model interface the harness speaks (`anthropic.mjs`):
+ * whether it carries the result of a tool call, and the text of the last thing the user side said.
+ */
+
+/**
+ * What a case types to have the model hold its turn open, in a shell tool call, until the file
+ * `file` exists. Refuses a path with white space in it, which the typed text cannot carry.
+ */
+export function holdUntil(file) {
+  if (/\s/.test(file)) throw new Error(`a file to hold a turn until has no white space in its path: ${JSON.stringify(file)}`);
+  return `HOLD-UNTIL ${file}`;
+}
+
+/** agy's request that the session start the board's receiver: the command line on a line of its own after a blank one. */
+const RECEIVER_REQUEST = /Start the agent board's receiver now[\s\S]*?\n\n(?<command>node [^\n]+)\n/;
+
+/**
+ * The model's answer to one turn.
+ *
+ * - A turn that carries a tool's result is ended, with the text `DONE`.
+ * - A turn whose text asks for `holdUntil(file)` calls the shell with a command that ends once `file`
+ *   exists.
+ * - A turn whose text carries a frame of the board's replies to the framed message with `board post`,
+ *   as the board's rules tell a session to, where `reply` says how this session posts; it is answered
+ *   with text where it does not.
+ * - A turn whose text is agy's request to start the board's receiver runs that command line in the
+ *   background.
+ * - Any other turn is answered with the text `OK`.
+ *
+ * @param {{ carriesToolResult: boolean, text: string }} turn
+ * @param {{ reply?: { board: string, as: string } }} [settings] `reply.board` the path of the `board`
+ *   command a session runs with node, and `reply.as` the member the session is
+ * @returns {{ text: string } | { shell: string, background?: true }}
+ */
+export function answerTo({ carriesToolResult, text }, { reply } = {}) {
+  if (carriesToolResult) return { text: 'DONE' };
+  const hold = /HOLD-UNTIL (?<file>\S+)/.exec(text);
+  if (hold) return { shell: `until [ -e ${shellWord(hold.groups.file)} ]; do sleep 0.1; done` };
+  const receiver = RECEIVER_REQUEST.exec(text);
+  if (receiver) return { shell: receiver.groups.command, background: true };
+  const [frame] = framedMessages(text).filter(({ from }) => from !== undefined);
+  if (frame && reply) return { shell: replyCommand(reply, frame) };
+  return { text: 'OK' };
+}
+
+function replyCommand({ board, as }, { id, from }) {
+  return ['node', board, 'post', '--from', as, '--to', from.toString(), '--reply-to', id.toString(), 'seen'].map(shellWord).join(' ');
+}

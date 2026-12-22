@@ -7,10 +7,10 @@ import { createInterface } from 'node:readline';
 import { text } from 'node:stream/consumers';
 import { configFoundFromAnyFolder, readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
-import { harnessLives, processIdentity, readProcess } from './harness-process.mjs';
+import { harnessLives, processIdentity, readProcess, startOf } from './harness-process.mjs';
 import { STARTER_ENV, STARTER_FD, starterDescriptor } from './receiver/detached.mjs';
 import { processReading } from './receiver/harness-end.mjs';
-import { harnessAbove } from './receiver/harness-parent.mjs';
+import { harnessAbove, startedByTheHarness } from './receiver/harness-parent.mjs';
 import { sessionEnded, sessionProcessId } from './receiver/session-parent.mjs';
 import { systemClock } from './system-clock.mjs';
 
@@ -30,13 +30,14 @@ const RECEIVER_STOPS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
  * harness identity still lives (`harnessLives`). A receiver given the harness process to watch, as
  * one its hook started apart from itself (`detach`), watches that identity alone, speaks to its
  * starter as `starterOf` says, and its hand-overs' output goes nowhere, as nothing reads its outputs
- * once it serves.
+ * once it serves. The time of the event a door is run for is when the process its harness
+ * started for it began (`startedByTheHarness`, `startOf`), read once.
  * The board is opened once, at its first use, with the command's time limit where it gives one, and
  * `closeBoard` lets it go. The board is given this
  * command's file and this process's environment, which a local board starts its forwarder from
  * (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
  *
- * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, closeBoard: () => Promise<void> }}
+ * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, closeBoard: () => Promise<void> }}
  */
 export function processIo() {
   let opened;
@@ -44,6 +45,7 @@ export function processIo() {
   let above;
   const harnessAboveThis = () => (above ??= harnessAbove(sessionProcessId(), readProcess));
   let identity;
+  let started;
   const harnessProcess = () => (identity ??= harnessAboveThis().then(({ harness }) => processIdentity(harness)));
   const processNow = async (signalled) => {
     const wrapped = (await harnessAboveThis()).wrappers.length > 0;
@@ -69,6 +71,7 @@ export function processIo() {
     env: process.env,
     stopSignal,
     harnessProcess,
+    eventTime: () => (started ??= harnessAboveThis().then((above) => startOf(startedByTheHarness(above, process.pid), systemClock.now))),
     detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), '--harness-process', JSON.stringify(watching)], input),
     receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS);

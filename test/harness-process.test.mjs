@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { harnessLives, harnessLivesGiven, hidesOtherUsersProcesses, observedInKernProc, observedInProcStat, processIdentity } from '../src/harness-process.mjs';
+import { harnessLives, harnessLivesGiven, hidesOtherUsersProcesses, observedInKernProc, observedInProcStat, processIdentity, startOf, startTimeOf } from '../src/harness-process.mjs';
 
 const recorded = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
 const running = (startedAt) => ({ running: true, startedAt });
@@ -89,4 +89,36 @@ test('a host that cannot read a process id gives it no identity, and a host othe
   const neverAsked = { host: 'another-host', observe: async () => { throw new Error('the id was read on another host'); } };
   assert.equal(await harnessLives(recorded, neverAsked), 'unknown');
   assert.equal(await harnessLives(undefined, neverAsked), 'unknown');
+});
+
+test("a macOS start time is the time the process started, in whole milliseconds since the epoch", () => {
+  assert.equal(startTimeOf('1797968924.408633', {}), 1797968924408);
+  assert.equal(startTimeOf('1797968924.000999', {}), 1797968924000);
+});
+
+const BOOT = '8f2c6a2e-1111-4222-8333-944455556666';
+/** What Linux's `/proc/stat` holds, trimmed: its `btime` line is when the host booted, in seconds since the epoch. */
+const BOOT_STAT = 'cpu  1 2 3 4\nintr 5\nctxt 6\nbtime 1797968774\nprocesses 7\n';
+
+test("a Linux start time is the time the host booted, as the kernel gives it, and the process's ticks since the boot", () => {
+  assert.equal(startTimeOf(`${BOOT}:12345`, { bootStat: BOOT_STAT }), 1797968774000 + 123_450);
+});
+
+test("two Linux processes' starts are ordered as their ticks are, one tick apart being 10 ms apart", () => {
+  assert.equal(startTimeOf(`${BOOT}:12346`, { bootStat: BOOT_STAT }) - startTimeOf(`${BOOT}:12345`, { bootStat: BOOT_STAT }), 10);
+});
+
+test('a Linux start time without the time the host booted, or a start time in neither form, gives no time', () => {
+  assert.deepEqual([startTimeOf(`${BOOT}:12345`, {}), startTimeOf(`${BOOT}:12345`, { bootStat: 'cpu 1\n' }), startTimeOf('yesterday', { bootStat: BOOT_STAT })], [undefined, undefined, undefined]);
+});
+
+test("a process's start is the time its host reads for that process, in either platform's form, and the time now where the host cannot read it", async () => {
+  const now = () => 1797968999000;
+  const starts = { 4242: '1797968924.408633', 4243: `${BOOT}:12345` };
+  const reads = { host: 'the-host', observe: async (pid) => (pid in starts ? { running: true, startedAt: starts[pid] } : { running: false }), bootStat: async () => BOOT_STAT };
+  const cannotRead = { host: 'the-host', observe: async () => ({ unreadable: 'no way here' }), bootStat: async () => undefined };
+  assert.deepEqual(
+    [await startOf(4242, now, reads), await startOf(4243, now, reads), await startOf(4244, now, reads), await startOf(4242, now, cannotRead)],
+    [1797968924408, 1797968774000 + 123_450, 1797968999000, 1797968999000],
+  );
 });

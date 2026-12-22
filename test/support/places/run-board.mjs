@@ -279,14 +279,32 @@ async function stopped({ kill, ended, exited }, what) {
  */
 export async function endWithItsDescendants({ pid, child, exited }) {
   if (child.exitCode !== null || child.signalCode !== null) return;
+  await endProcessTree(pid);
+  await exited;
+}
+
+/**
+ * Ends process `pid`, one the test did not start itself but holds the id of, such as the program a
+ * terminal's window runs, and every process below it, as `endWithItsDescendants` ends a started
+ * command's, and resolves once each has ended. A process that has ended and waits for its parent to
+ * collect it counts as ended.
+ *
+ * @param {number} pid
+ */
+export async function endProcessTree(pid) {
+  const found = await stoppedTree(pid);
+  for (const each of found) signalled(each, 'SIGKILL');
+  await eventually(NO_CASE, async () => (await Promise.all(found.map(isRunning))).some(Boolean), (anyRuns) => !anyRuns, `${pid} and every process below it have ended`);
+}
+
+/** Stops process `pid` and every process below it, each as it is found, so none starts another while the rest are looked for. @returns {Promise<number[]>} their ids */
+async function stoppedTree(pid) {
   const found = [];
   for (let next = [pid]; next.length > 0; next = (await Promise.all(next.map(childrenOf))).flat()) {
     for (const each of next) signalled(each, 'SIGSTOP');
     found.push(...next);
   }
-  for (const each of found) signalled(each, 'SIGKILL');
-  await exited;
-  await eventually(NO_CASE, async () => (await Promise.all(found.map(isRunning))).some(Boolean), (anyRuns) => !anyRuns, `every process below ${pid} has ended`);
+  return found;
 }
 
 /** The ids of process `pid`'s children; `pgrep` exits 1 where it has none. */

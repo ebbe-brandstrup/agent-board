@@ -1,0 +1,106 @@
+import path from 'node:path';
+
+/**
+ * The shell command line that runs `program` with `args` in exactly the environment `environment`,
+ * inheriting no variable, under `confinement` where it is given: a macOS sandbox profile
+ * (`sandboxProfile`) the program and every process it starts run under.
+ *
+ * @param {{ program: string, args: string[], environment: Record<string, string>, confinement?: string }} run
+ * @returns {string}
+ */
+export function commandLine({ program, args, environment, confinement }) {
+  const confined = confinement === undefined ? [] : ['/usr/bin/sandbox-exec', '-p', confinement];
+  const variables = Object.entries(environment).map(([name, value]) => `${name}=${value}`);
+  return [...confined, '/usr/bin/env', '-i', ...variables, program, ...args].map(shellWord).join(' ');
+}
+
+/** `word` as one word of a POSIX shell's command line. */
+export const shellWord = (word) => (/^[\w./:@=,+-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+
+/**
+ * What a harness is measured to need of the system, each rule with why, by kind of operation. Claude
+ * Code, pi, Codex and agy were each run with every operation reported, and these are the kinds of
+ * operation they used, narrowed to what reaches nothing of the owner's.
+ */
+const SYSTEM_ALLOWANCES = [
+  ['(allow process-fork process-exec* process-exec-interpreter)', 'it runs its tools, its shells and its hooks'],
+  ['(allow signal (target same-sandbox))', 'it ends the processes it started, which run under this profile too'],
+  ['(allow sysctl-read)', "it reads the system's facts: its version, its processors and the process table"],
+  ['(allow file-read*)', 'it reads the system, and its own installation and Node outside the home'],
+  ['(allow file-read* file-write* (literal "/dev/tty"))', "its window, by the name each process's own terminal has"],
+  ['(allow file-ioctl (regex #"^/dev/ttys[0-9]+$"))', 'it sets up the terminal it was started in, as it can open no other'],
+  ['(allow file-write* (literal "/dev/null"))', 'output a program discards'],
+  ['(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))', "the system's notifications, as of a change of time zone"],
+  ['(allow network-outbound (remote ip "localhost:*"))', 'the scripted model and the proxy, on loopback'],
+  ['(allow network-bind network-inbound (local ip "localhost:*"))', 'a server of its own on loopback, as agy starts its language server'],
+];
+
+/**
+ * The system services a harness may reach, each with why, from the same measurement; every other
+ * service is refused. The harnesses also used services that hold the owner's state, which each was
+ * then seen to run without: the owner's preferences, keychain and login, the registry of the owner's
+ * applications, the watch on the owner's files, analytics and keeping the machine awake. Name
+ * resolution, which they also used, is refused too, as every address a harness needs is loopback's,
+ * and a lookup would leave the machine. The owner's clipboard is among the refused.
+ */
+const SYSTEM_SERVICES = [
+  ['com.apple.logd', 'the system log every program writes to'],
+  ['com.apple.diagnosticd', 'the system log every program writes to'],
+  ['com.apple.system.notification_center', "the system's notifications"],
+  ['com.apple.system.opendirectoryd.libinfo', 'the names of users and groups'],
+  ['com.apple.system.opendirectoryd.membership', 'the names of users and groups'],
+  ['com.apple.SystemConfiguration.configd', "the network's settings"],
+];
+
+/**
+ * The programs a harness may run outside the sandbox, each with why. A sandbox refuses to run a
+ * setuid program, and `ps` is one on macOS; it only reads the process table.
+ */
+const UNSANDBOXED_PROGRAMS = [
+  ['/bin/ps', "the board's doors read a process's parent and arguments through it, as Codex reads its own server's"],
+];
+
+/**
+ * A macOS sandbox profile that refuses a harness every operation but those it is measured to need
+ * (`SYSTEM_ALLOWANCES`, `SYSTEM_SERVICES`, `UNSANDBOXED_PROGRAMS`), and keeps those from the owner's
+ * things: it may write, and connect to a unix socket, only in the test's own folders `own`, the null
+ * device and its own window; read and write no other terminal; connect to and serve on no host but
+ * loopback; reach no system service off the list; and read nothing under `ownerHome` but `own` and
+ * the folders in `readable`, with only the names of the folders above those. Anything outside the
+ * home it may read, so a folder in `readable` outside the home needs nothing and is left out. Rules
+ * later in a profile win, so each allowance follows the denial it narrows. Every path is as the
+ * system resolves it, as the sandbox matches resolved paths.
+ *
+ * @param {{ ownerHome: string, own: string[], readable: string[] }} given `ownerHome` the home of the
+ *   user the tests run as; `own` the folders the test made for the harness and its board;
+ *   `readable` the files and folders the harness, its door and Node are installed as
+ * @returns {string}
+ */
+export function sandboxProfile({ ownerHome, own, readable }) {
+  const inHome = readable.filter((folder) => isWithin(folder, ownerHome));
+  const above = [...new Set([...inHome, ...own].flatMap((folder) => foldersBetween(ownerHome, folder)))];
+  return [
+    '(version 1)',
+    '(deny default)',
+    ...SYSTEM_ALLOWANCES.map(([rule, reason]) => `${rule} ; ${reason}`),
+    '(deny file-read-data file-write* (regex #"^/dev/ttys[0-9]+$")) ; another terminal of the owner\'s',
+    `(deny file-read* (subpath ${quoted(ownerHome)})) ; the owner's home`,
+    ...SYSTEM_SERVICES.map(([name, reason]) => `(allow mach-lookup (global-name ${quoted(name)})) ; ${reason}`),
+    ...UNSANDBOXED_PROGRAMS.map(([program, reason]) => `(allow process-exec (literal ${quoted(program)}) (with no-sandbox)) ; ${reason}`),
+    ...inHome.map((folder) => `(allow file-read* (subpath ${quoted(folder)}))`),
+    ...above.map((folder) => `(allow file-read-metadata (literal ${quoted(folder)}))`),
+    ...own.map((folder) => `(allow file-read* file-write* (subpath ${quoted(folder)}))`),
+    ...own.map((folder) => `(allow network-outbound (remote unix-socket (subpath ${quoted(folder)})))`),
+  ].join('\n');
+}
+
+const isWithin = (folder, outer) => folder === outer || folder.startsWith(`${outer}${path.sep}`);
+
+/** Every folder between `outer`, included, and `inner`, left out, where `inner` is in `outer`. */
+function foldersBetween(outer, inner) {
+  const folders = [];
+  for (let folder = path.dirname(inner); isWithin(folder, outer) && folder !== path.dirname(folder); folder = path.dirname(folder)) folders.unshift(folder);
+  return folders;
+}
+
+const quoted = (text) => JSON.stringify(text);

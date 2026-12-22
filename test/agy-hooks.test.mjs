@@ -28,6 +28,8 @@ const messageSaying = (text) => {
 
 /** The time the board's clock reads for the hooks, and its turn lease. */
 const START = msOfTime('2026-12-10T00:00:00.000Z');
+/** When agy made the event a hook is run for, as the hook's process started: before the board's clock reads once the hook opens it. */
+const MADE = START - 120;
 const TURN_LEASE = 600_000;
 /** The agy process the hooks run in, as its process identity reads. */
 const AGY_PROCESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
@@ -67,6 +69,7 @@ function reaching({ present = false, presentFor = CONVERSATION, armed, refusal, 
       files[file] = text;
     },
     harnessProcess: async () => AGY_PROCESS,
+    eventTime: async () => MADE,
   };
   return { io, calls, files };
 }
@@ -113,7 +116,7 @@ test('a hook whose event is not a JSON object with its conversation, or whose bo
     }
   }
   const fault = async () => { throw new TypeError('a fault'); };
-  const broken = { board: fault, port: fault, readFile: async () => '', writeFile: async () => {} };
+  const broken = { board: fault, port: fault, readFile: async () => '', writeFile: async () => {}, eventTime: async () => MADE };
   assert.deepEqual(await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: broken }), { stdout: '{}', stderr: 'board-agy-hook stop: its turn event was not recorded: a fault\nboard-agy-hook stop: a fault\n' });
 });
 
@@ -181,7 +184,7 @@ test('PostInvocation marks read, as the member, each message framed in the steps
   const transcript = [step(0, 'SYSTEM_MESSAGE', framed(seen, { reader: critic })), step(1, 'PLANNER_RESPONSE', 'ok'), step(2, 'SYSTEM_MESSAGE', framed(newly, { reader: critic }))].join('\n') + '\n';
   const reaches = reaching({ files: { '/transcript': transcript } });
   assert.deepEqual(await run('post-invocation', eventOf('PostInvocation', { initialNumSteps: 3 }), reaches), { stdout: '{}', stderr: '' });
-  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind: 'in-turn', session: CONVERSATION, at: START, turnLease: TURN_LEASE })], ['open'], ['markRead', newly.id.toString(), 'run/critic']]);
+  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind: 'in-turn', session: CONVERSATION, at: MADE, turnLease: TURN_LEASE })], ['open'], ['markRead', newly.id.toString(), 'run/critic']]);
 });
 
 test("a hook whose turn event cannot be recorded, as for a conversation id that is no session, reports why and still answers its event", async () => {
@@ -198,7 +201,7 @@ test("each hook records the turn event of the hook it is run as, whether or not 
   for (const [name, kind] of Object.entries(meanings)) {
     const reaches = reaching();
     await run(name, { ...EVENTS[name], hookEventName: undefined }, reaches);
-    assert.deepEqual(reaches.calls.slice(0, 2), [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind, session: CONVERSATION, at: START, turnLease: TURN_LEASE })]], name);
+    assert.deepEqual(reaches.calls.slice(0, 2), [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind, session: CONVERSATION, at: MADE, turnLease: TURN_LEASE })]], name);
   }
 });
 
@@ -287,6 +290,6 @@ test("an agy Stop made once a receiver's first write of its arming has landed, b
 test("a Stop records the turn's end, then reads the member's presence and its armed receiver in one read of the board, so they are of one state of its record", async () => {
   const reaches = reaching({ files: { '/transcript': typed(1) } });
   await decisionOf(reaches);
-  const turnEnded = JSON.stringify({ kind: 'turn-ended', session: CONVERSATION, at: START, turnLease: TURN_LEASE });
+  const turnEnded = JSON.stringify({ kind: 'turn-ended', session: CONVERSATION, at: MADE, turnLease: TURN_LEASE });
   assert.deepEqual(reaches.calls, [['open'], ['recordLayer', critic.toString(), turnEnded], ['open'], ['present', critic.toString()]]);
 });

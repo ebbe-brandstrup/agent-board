@@ -13,8 +13,10 @@ import { promisify } from 'node:util';
  * @typedef {{ running: true, startedAt: string } | { running: false } | { unreadable: string }} Observation
  *   what this host says of a process id: a process running under it since `startedAt`, none, or
  *   that it cannot say, and why
- * @typedef {{ host: string, observe: (pid: number) => Promise<Observation>, readsStartTimes: boolean }} Host this host's name,
- *   how it reads a process id, and whether it reads start times at all, as only some platforms do
+ * @typedef {{ host: string, observe: (pid: number) => Promise<Observation>, bootStat: () => Promise<string | undefined>, readsStartTimes: boolean }} Host
+ *   this host's name, how it reads a process id, what it says of its own boot where its start times
+ *   count from it (the text of Linux's `/proc/stat`, and undefined elsewhere), and whether it reads
+ *   start times at all, as only some platforms do
  */
 
 /**
@@ -187,10 +189,14 @@ const OBSERVERS = {
   }),
 };
 
-/** This host: its name, and its platform's way of reading a process id. */
+/** How each platform reads what it says of its own boot, where its start times count from it. */
+const BOOT_READERS = { linux: () => readFile('/proc/stat', 'utf8') };
+
+/** This host: its name, and its platform's way of reading a process id and its own boot. */
 export const THIS_HOST = Object.freeze({
   host: hostname(),
   readsStartTimes: Object.hasOwn(OBSERVERS, process.platform),
+  bootStat: async () => BOOT_READERS[process.platform]?.().catch(() => undefined),
   observe: async (pid) => {
     const observe = OBSERVERS[process.platform];
     if (observe === undefined) return { unreadable: `a process's start time is not read on ${process.platform}` };
@@ -209,4 +215,45 @@ async function textOrUndefined(file) {
     if (error?.code === 'ENOENT' || error?.code === 'ESRCH') return undefined;
     throw error;
   }
+}
+
+/** The ticks per second Linux counts a process's start in (`USER_HZ`), which `/proc` gives every program the same. */
+const LINUX_TICKS_PER_SECOND = 100;
+
+/**
+ * The time a process started, from its start time as its host reads it (`Observation`'s
+ * `startedAt`): macOS gives the time itself; Linux gives ticks since the boot, which are added to
+ * the time the kernel says it booted (`btime` in `/proc/stat`). The kernel moves that time with every
+ * step of the clock, so it is on the clock's time, and it is the same for every process on the
+ * host, so two processes' starts are ordered as their ticks are. It is given in whole seconds, so a
+ * Linux start reads up to a second earlier than it was, by the same amount for every process.
+ *
+ * @param {string} startedAt `<seconds>.<microseconds>` (macOS) or `<boot id>:<ticks>` (Linux)
+ * @param {{ bootStat?: string }} host `bootStat`, the text of `/proc/stat`, which Linux's form needs
+ * @returns {number | undefined} milliseconds since the epoch, rounded down to a whole one, as the
+ *   board keeps its times; undefined for a start time in neither form, or a Linux one without a
+ *   `btime` line
+ */
+export function startTimeOf(startedAt, { bootStat }) {
+  const macos = /^(?<seconds>\d+)\.(?<microseconds>\d{6})$/.exec(startedAt);
+  if (macos) return Number(macos.groups.seconds) * 1000 + Math.floor(Number(macos.groups.microseconds) / 1000);
+  const linux = /^[^:]+:(?<ticks>\d+)$/.exec(startedAt);
+  const booted = /^btime (?<seconds>\d+)$/m.exec(bootStat ?? '');
+  if (!linux || !booted) return undefined;
+  return Number(booted.groups.seconds) * 1000 + (Number(linux.groups.ticks) * 1000) / LINUX_TICKS_PER_SECOND;
+}
+
+/**
+ * When the process `pid` started, as its host reads it (`startTimeOf`). Where the host cannot read
+ * it, the time now, the nearest it can observe after that.
+ *
+ * @param {number} pid
+ * @param {() => number} now the clock's time, in milliseconds since the epoch
+ * @param {Host} [here] this host, by default
+ * @returns {Promise<number>} milliseconds since the epoch
+ */
+export async function startOf(pid, now, here = THIS_HOST) {
+  const observed = await here.observe(pid);
+  if (!('startedAt' in observed)) return now();
+  return startTimeOf(observed.startedAt, { bootStat: await here.bootStat() }) ?? now();
 }

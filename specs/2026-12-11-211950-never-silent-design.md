@@ -388,7 +388,7 @@ the sunshine path of every event and hand-over the row uses, and one handling ca
 | a session starts, is woken idle, reads and replies | the start event, the waiter, the hand-over idle, the read |
 | a message posted mid-turn is read | the hand-over busy, the turn events |
 | compaction keeps the run (where offered) | the run rule on compaction |
-| resume, continue and fork each take up the session and are handed what it had not read (where offered) | the run rule on each |
+| resume, continue and fork each take up the session and are handed what it had not read (where offered) | the run rule on resume and continue; a fork is a new session, handed what its parent left unread |
 | the harness process killed outright: the post ends undeliverable `offline`, then the resumed session reads it | the baseline, end to end |
 
 Each case asserts board facts and the member's state, never what a model was scripted to say. Each harness's cases share

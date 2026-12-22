@@ -426,7 +426,13 @@ a new process: the row would then start a new run there, as the Claude Code row 
 
 Each event of a turn is written by a process of its own, a harness's hook, and Claude Code runs the hook that records
 a turn's start, the receiver, with `asyncRewake`, beside the turn's later hooks (`HARNESSES.md`, under Claude Code).
-Codex, agy and pi were each seen to run a turn's hooks, or an extension's handlers, one after another. So the record leaves out an event of a turn stamped earlier than the last one it took, and
+Codex, agy and pi were each seen to run a turn's hooks, or an extension's handlers, one after another. Each event is
+stamped with when the process its harness started for the hook began, as the host gives it, so hooks started in order
+are ordered however long each takes to open the board. macOS gives that start to the microsecond. Linux gives it in
+ticks of 10 ms since the boot, added to the boot time the kernel keeps, which is the same for every process on the host,
+so two hooks started within one tick tie, and of two tied events the one written last wins. The kernel gives the boot
+time in whole seconds, so every Linux stamp on a host reads the same amount, under a second, earlier than it happened.
+So the record leaves out an event of a turn stamped earlier than the last one it took, and
 a late event does not undo a newer one. Every other event is ordered by the record itself. Where the host's clock
 steps back, a turn's events stamped within the step are left out until the clock passes the last one again. A turn's
 start left out reads as listening until the turn's next event after the step. A turn's end left out has no later event
@@ -602,3 +608,11 @@ side, and unlikely. Revisit where a harness is seen to leave a member listening 
 where a harness names its own process to its hooks: the door would then take the harness from that name on every path,
 with a wrapper or without one, rather than judging the no-wrapper path by its parent and the other by the identity it
 found above the wrapper.
+
+## The flows that run a real harness run on macOS only
+
+Each harness's flow starts the real program inside the macOS sandbox, which keeps it from the reader's own home and from
+every host but this one. Linux has no such command by default, so there every harness is left out and the run says why.
+A fault that only a harness on Linux shows is therefore not seen by the gate; the doors' own integration cases do run
+there. Revisit where the board is used on Linux with one of these harnesses, or where macOS drops `sandbox-exec`, which
+Apple calls deprecated: a second row would then start the harness in a namespace with no network and a read-only home.

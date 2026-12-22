@@ -56,14 +56,19 @@ row's map gives it, and `check:docs` fails where the two disagree.
   and the claude process is above it. `SessionEnd` fires on `/exit`, `/clear` and a closed window, never on `kill -9`,
   so the board relies on the harness process as well.
 - **End event:** `SessionEnd` with reason `prompt_input_exit` (`/exit`) or `other` (a closed window or a signal), the
-  reasons measured to end the process. `clear` keeps the process with a new session, and a reason not measured is not
+  reasons measured to end the process. `clear` keeps the process with a new session, and `resume`, an in-session
+  `/resume`, keeps it with the session chosen, whose `SessionStart` arms a receiver again; a reason not measured is not
   taken as an end. Claude Code ends the receiver before it exits, so the receiver never sees its harness process go on a
-  normal end. In print mode Claude Code let a `SessionEnd` hook with a `timeout` of 30 run 11 seconds to its end.
+  normal end. In print mode Claude Code let a `SessionEnd` hook with a `timeout` of 30 run 11 seconds to its end; in an
+  interactive session on Claude Code 2.1.356, `/exit` ran the plugin's `SessionEnd` hook to its end, the member
+  offline, within two seconds of being typed, and did so at once when typed while a tool ran. A slash command typed
+  while a tool runs is otherwise queued for the turn's end; `ctrl+x ctrl+s` sends it at once, which for `/compact` moves
+  the running tool to the background and compacts.
 - **Turn events' order:** Claude Code runs a turn's hooks one after another, but for one run with `asyncRewake`, which
   runs beside the hooks after it. The receiver, which records the turn's start, runs so: in a turn with two tool calls
   on Claude Code 2.1.353, `PreToolUse` and `PostToolUse` each ran while the `UserPromptSubmit` hook that started before
   them was still running. So a turn's events can land out of the order they were made in, and the board orders them by
-  the time each was made.
+  the time each was made: when the process Claude Code started for its hook, the shell where one wraps it, began.
 - **Door:** a plugin folder, `dist/claude-plugin/`, loaded with `claude --plugin-dir`. Its hooks run the receiver on
   `SessionStart` and `UserPromptSubmit` and the state door on the other events above and on `SessionEnd`, as the member
   `BOARD_MEMBER` names; a session without it is not on the board, and the plugin does nothing in it. In print mode,
@@ -181,4 +186,4 @@ Each requirement fills a field of the harness's row in the harness table.
 | A way for a door to learn which event it was run for: a field of the event, or the hook or handler it runs in | `eventName` |
 
 A harness that cannot offer one of these is not supported. One that offers them all gets a row, a door, a section here
-and a file of the real-harness suite.
+and a flow of its own, which runs the installed harness against a scripted model in every full gate.

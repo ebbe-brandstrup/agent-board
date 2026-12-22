@@ -3202,16 +3202,21 @@ var VOUCHED = Object.freeze({
   "grants-alone": "not verified, taken by the board on the grants alone"
 });
 var UNREADABLE = "cannot be read";
-var HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from ${MEMBER_ID_SOURCE}, (?:${Object.values(VOUCHED).join("|")}), \\d+ characters follow|${UNREADABLE}):\\n`, "g");
+var HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join("|")}), \\d+ characters follow|${UNREADABLE}):\\n`, "g");
 var BETWEEN_FRAMES = "\n\n";
 function waitingLine(waiting) {
   return waiting === 1 ? "[1 more message is waiting on the board; it comes in a wake that follows.]" : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;
 }
 var WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
-function framedIds(prompt) {
+function framedMessages(prompt) {
   const text2 = prompt.replaceAll("\r\n", "\n");
   const closed = [...text2.matchAll(HEADER)].filter((match) => text2.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
-  return [...new Set(closed.map((match) => match.groups.id))].map((id) => BoardId.parse(id));
+  const first = /* @__PURE__ */ new Map();
+  for (const { groups } of closed) if (!first.has(groups.id)) first.set(groups.id, groups.from);
+  return [...first].map(([id, from]) => from === void 0 ? { id: BoardId.parse(id) } : { id: BoardId.parse(id), from: MemberId.parse(from) });
+}
+function framedIds(prompt) {
+  return framedMessages(prompt).map(({ id }) => id);
 }
 function closingLine(id) {
   return `
@@ -3325,14 +3330,14 @@ function turnOfNamed(harness, name, { input, session }) {
   const kind = meaningOf(harness, name);
   return kind === void 0 ? void 0 : { kind, session: sessionOf(harness, { input, argument: session }) };
 }
-async function recordTurn({ board, member, turn }) {
+async function recordTurn({ board, member, turn, at }) {
   if (turn === void 0) return;
   const { port, timing } = await board();
-  await port.recordLayer(member, { ...turn, at: timing.clock.now(), turnLease: timing.leases.turn });
+  await port.recordLayer(member, { ...turn, at, turnLease: timing.leases.turn });
 }
-async function recordTurnBeside({ board, member, harness, given: given2 }) {
+async function recordTurnBeside({ board, member, harness, given: given2, at }) {
   try {
-    await recordTurn({ board, member, turn: turnOf(harness, given2) });
+    await recordTurn({ board, member, turn: turnOf(harness, given2), at });
     return {};
   } catch (error) {
     return { turnFailed: error.message };
@@ -3385,7 +3390,7 @@ async function agyHook(name, { env, input, io: io2 }) {
     if (member === void 0) return { stdout: nothing, stderr: "" };
     const event = eventOf2(input);
     if (event.conversationId !== event.rootConversationId) return { stdout: nothing, stderr: "" };
-    const { turnFailed } = await recordTurnBeside({ board: io2.board, member, harness: harnessRow("agy"), given: { input, event: eventName, session: event.conversationId } });
+    const { turnFailed } = await recordTurnBeside({ board: io2.board, member, harness: harnessRow("agy"), given: { input, event: eventName, session: event.conversationId }, at: await io2.eventTime() });
     const turnReport = turnFailed === void 0 ? "" : failureLine(name, `its turn event was not recorded: ${turnFailed}`);
     const answered3 = await answeredOrNothing(name, () => answer2({ event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2 }));
     return { stdout: answered3.stdout, stderr: turnReport + answered3.stderr };
@@ -3456,7 +3461,7 @@ var AGY_HOOK = subcommand(
   "<name>",
   "Answers the agy plugin's hook <name>, `pre-invocation`, `post-invocation`, `stop` or `pre-tool-use`, for the event on standard input, as the member BOARD_MEMBER names. Each first records what its event means for the conversation's turn, where the agy row maps it: `pre-invocation` a turn started, `post-invocation` an event within the turn, `stop` the turn ended. Then `post-invocation` marks read each message framed in the steps the model call newly showed, `stop` sends the agent back to start a receiver where the member is not present and a receiver was armed or a prompt typed since it last did, and `pre-tool-use` allows the receiver command `stop` asks for. It prints only the event's result shape: `{}` where it has nothing to say, and for `pre-tool-use` nothing at all.",
   async ({ name }, io2) => {
-    const { stdout, stderr } = await agyHook(name, { env: io2.env, input: await io2.readStdin(), io: { board: io2.board, port: io2.port, readFile: io2.readFile, writeFile: io2.writeFile, harnessProcess: io2.harnessProcess } });
+    const { stdout, stderr } = await agyHook(name, { env: io2.env, input: await io2.readStdin(), io: { board: io2.board, port: io2.port, readFile: io2.readFile, writeFile: io2.writeFile, harnessProcess: io2.harnessProcess, eventTime: io2.eventTime } });
     return new Answer({}, { stdout, ...stderr === "" ? {} : { stderr } });
   }
 );
@@ -4439,9 +4444,11 @@ var OBSERVERS = {
     othersHidden: hidesOtherUsersProcesses(await readFile2("/proc/self/mountinfo", "utf8"))
   })
 };
+var BOOT_READERS = { linux: () => readFile2("/proc/stat", "utf8") };
 var THIS_HOST = Object.freeze({
   host: hostname(),
   readsStartTimes: Object.hasOwn(OBSERVERS, process.platform),
+  bootStat: async () => BOOT_READERS[process.platform]?.().catch(() => void 0),
   observe: async (pid) => {
     const observe = OBSERVERS[process.platform];
     if (observe === void 0) return { unreadable: `a process's start time is not read on ${process.platform}` };
@@ -4459,6 +4466,20 @@ async function textOrUndefined(file) {
     if (error?.code === "ENOENT" || error?.code === "ESRCH") return void 0;
     throw error;
   }
+}
+var LINUX_TICKS_PER_SECOND = 100;
+function startTimeOf(startedAt, { bootStat }) {
+  const macos = /^(?<seconds>\d+)\.(?<microseconds>\d{6})$/.exec(startedAt);
+  if (macos) return Number(macos.groups.seconds) * 1e3 + Math.floor(Number(macos.groups.microseconds) / 1e3);
+  const linux = /^[^:]+:(?<ticks>\d+)$/.exec(startedAt);
+  const booted = /^btime (?<seconds>\d+)$/m.exec(bootStat ?? "");
+  if (!linux || !booted) return void 0;
+  return Number(booted.groups.seconds) * 1e3 + Number(linux.groups.ticks) * 1e3 / LINUX_TICKS_PER_SECOND;
+}
+async function startOf(pid, now, here = THIS_HOST) {
+  const observed = await here.observe(pid);
+  if (!("startedAt" in observed)) return now();
+  return startTimeOf(observed.startedAt, { bootStat: await here.bootStat() }) ?? now();
 }
 
 // src/forwarder/liveness.mjs
@@ -20482,6 +20503,9 @@ async function harnessAbove(parent, readProcess2) {
 function isLookedThrough(seen, wrappers) {
   return seen !== void 0 && isWrapperShell(seen.args) && seen.ppid >= 1 && wrappers.length < MOST_WRAPPERS;
 }
+function startedByTheHarness({ wrappers }, door) {
+  return wrappers.at(-1)?.pid ?? door;
+}
 
 // src/receiver/session-parent.mjs
 var SESSION = process.ppid;
@@ -20507,6 +20531,7 @@ function processIo() {
   let above;
   const harnessAboveThis = () => above ??= harnessAbove(sessionProcessId(), readProcess);
   let identity;
+  let started;
   const harnessProcess = () => identity ??= harnessAboveThis().then(({ harness }) => processIdentity(harness));
   const processNow = async (signalled) => {
     const wrapped = (await harnessAboveThis()).wrappers.length > 0;
@@ -20535,6 +20560,7 @@ function processIo() {
     env: process.env,
     stopSignal,
     harnessProcess,
+    eventTime: () => started ??= harnessAboveThis().then((above2) => startOf(startedByTheHarness(above2, process.pid), systemClock.now)),
     detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), "--harness-process", JSON.stringify(watching)], input),
     receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS);

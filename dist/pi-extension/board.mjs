@@ -3899,9 +3899,11 @@ var OBSERVERS = {
     othersHidden: hidesOtherUsersProcesses(await readFile2("/proc/self/mountinfo", "utf8"))
   })
 };
+var BOOT_READERS = { linux: () => readFile2("/proc/stat", "utf8") };
 var THIS_HOST = Object.freeze({
   host: hostname(),
   readsStartTimes: Object.hasOwn(OBSERVERS, process.platform),
+  bootStat: async () => BOOT_READERS[process.platform]?.().catch(() => void 0),
   observe: async (pid) => {
     const observe = OBSERVERS[process.platform];
     if (observe === void 0) return { unreadable: `a process's start time is not read on ${process.platform}` };
@@ -3919,6 +3921,20 @@ async function textOrUndefined(file) {
     if (error?.code === "ENOENT" || error?.code === "ESRCH") return void 0;
     throw error;
   }
+}
+var LINUX_TICKS_PER_SECOND = 100;
+function startTimeOf(startedAt, { bootStat }) {
+  const macos = /^(?<seconds>\d+)\.(?<microseconds>\d{6})$/.exec(startedAt);
+  if (macos) return Number(macos.groups.seconds) * 1e3 + Math.floor(Number(macos.groups.microseconds) / 1e3);
+  const linux = /^[^:]+:(?<ticks>\d+)$/.exec(startedAt);
+  const booted = /^btime (?<seconds>\d+)$/m.exec(bootStat ?? "");
+  if (!linux || !booted) return void 0;
+  return Number(booted.groups.seconds) * 1e3 + Number(linux.groups.ticks) * 1e3 / LINUX_TICKS_PER_SECOND;
+}
+async function startOf(pid, now, here = THIS_HOST) {
+  const observed = await here.observe(pid);
+  if (!("startedAt" in observed)) return now();
+  return startTimeOf(observed.startedAt, { bootStat: await here.bootStat() }) ?? now();
 }
 
 // src/forwarder/liveness.mjs
@@ -20102,6 +20118,9 @@ async function harnessAbove(parent, readProcess2) {
 function isLookedThrough(seen, wrappers) {
   return seen !== void 0 && isWrapperShell(seen.args) && seen.ppid >= 1 && wrappers.length < MOST_WRAPPERS;
 }
+function startedByTheHarness({ wrappers }, door) {
+  return wrappers.at(-1)?.pid ?? door;
+}
 
 // src/receiver/session-parent.mjs
 var SESSION = process.ppid;
@@ -20127,6 +20146,7 @@ function processIo() {
   let above;
   const harnessAboveThis = () => above ??= harnessAbove(sessionProcessId(), readProcess);
   let identity;
+  let started;
   const harnessProcess = () => identity ??= harnessAboveThis().then(({ harness }) => processIdentity(harness));
   const processNow = async (signalled) => {
     const wrapped = (await harnessAboveThis()).wrappers.length > 0;
@@ -20155,6 +20175,7 @@ function processIo() {
     env: process.env,
     stopSignal,
     harnessProcess,
+    eventTime: () => started ??= harnessAboveThis().then((above2) => startOf(startedByTheHarness(above2, process.pid), systemClock.now)),
     detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), "--harness-process", JSON.stringify(watching)], input),
     receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS);

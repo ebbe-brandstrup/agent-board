@@ -52,7 +52,7 @@ export const RECEIVE = harnessDoor(
 /** Reads, records the turn and runs the receiver, as `RECEIVE` says, answering what it did. */
 async function received({ member, harness, input, session, argument, newRun, timeout, effects }, io) {
   const { port, wakeInterval, timing, deadline } = await io.board({ timeout });
-  const turnRecorded = await recordTurnBeside({ board: async () => ({ port, timing }), member, harness, given: { input, session: argument } });
+  const turnRecorded = await recordTurnBeside({ board: async () => ({ port, timing }), member, harness, given: { input, session: argument }, at: await io.eventTime() });
   const reads = harness.armedByEvents ? await readForReceiver({ port, member, harness, input }) : NOTHING_READ;
   if (!runsInBackground(harness, io.env)) return { ...reads, ...turnRecorded, ...NOT_ARMED };
   const outcome = await receive({ port, member, harness, session, newRun, timeout: timeLeft(deadline, timing.clock, timeout), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), effects });
@@ -77,7 +77,7 @@ export const READ = harnessDoor(
   "Reads the harness's prompt-side event on standard input and marks read, as the member, each message framed in the prompt's text, printing { read, queued, refused }. Where the harness's row maps the event, it also records what the event means for the session's turn, for the session the event names; one it cannot record is printed as turnFailed, saying why, beside what it read.",
   async ({ member, harness }, io) => {
     const input = await io.readStdin();
-    const turnRecorded = await recordTurnBeside({ board: io.board, member, harness, given: { input } });
+    const turnRecorded = await recordTurnBeside({ board: io.board, member, harness, given: { input }, at: await io.eventTime() });
     return { ...await readFromPrompt({ port: await io.port(), member, harness, input, readFile: io.readFile }), ...turnRecorded };
   },
 );
@@ -95,7 +95,7 @@ export const STATE = harnessDoor(
   async ({ member, harness, session, event }, io) => {
     const input = stateDoorReadsEvent(harness) ? await io.readStdin() : '';
     const eventName = requireEventName(harness, { input, argument: event });
-    await recordTurn({ board: io.board, member, turn: turnOfNamed(harness, eventName, { input, session }) });
+    await recordTurn({ board: io.board, member, turn: turnOfNamed(harness, eventName, { input, session }), at: await io.eventTime() });
     await recordHarnessEnd({ board: io.board, member, end: harnessEndOf(harness, eventName, { input, session }), harnessProcess: io.harnessProcess });
     return (await io.port()).memberState(member);
   },

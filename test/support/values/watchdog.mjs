@@ -174,3 +174,17 @@ export const before = limited(nodeBefore, hookParts);
 export const after = limited(nodeAfter, hookParts);
 export const beforeEach = limited(nodeBeforeEach, hookParts);
 export const afterEach = limited(nodeAfterEach, hookParts);
+
+/**
+ * Declares cases each of which builds on the state the one before it left, as a flow's cases do on
+ * one session. Once a case has failed or run out of time, each later one is left out at once,
+ * naming the case that failed, so a run reports the first failure rather than its consequences.
+ * Called inside a `describe`; returns the `test` its cases are declared with.
+ */
+export function casesInOrder() {
+  let failed;
+  afterEach((context) => {
+    if (!context.passed) failed ??= context.name;
+  });
+  return (name, run) => test(name, async (context) => (failed === undefined ? run(context) : context.skip(`left out, as "${failed}" failed before it`)));
+}
