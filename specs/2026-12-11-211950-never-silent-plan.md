@@ -5,13 +5,13 @@
 
 **Goal:** every post ends in one of two facts, read or could-not-deliver, decided from what the board sees alone, in
 every supported harness, each harness shipping its door, documented by a contract and exercised against real sessions
-at every ship.
+in every full gate.
 
 **Architecture:** a member's state is one current record in two layers: a baseline the board's own receiver writes
 (waiter, harness process, its end) and a turn claim each harness's door writes. The state label is a pure function of
 the record, the clock and whether the harness process lives. The forwarder writes an `undeliverable` fact by one pure
 rule in which the baseline decides and the turn claim only holds back. Each harness is one row with an event map, one
-built door in `dist/`, one section of `HARNESSES.md` and one file of the real-harness suite.
+built door in `dist/`, one section of `HARNESSES.md` and one real-harness flow.
 
 **Tech stack:** Node 24 ESM, `node --test`, esbuild for the one-file build. No new dependency.
 
@@ -26,25 +26,24 @@ section 2. This plan restates none of them.
 - **Branch:** `implement/never-silent`, merging into `main`. Merges into `main`, left at `cb853941c2ded48e8e814848e05a594d63946895`.
 - **Tests:** written and reviewed on the standard in `TESTING.md` and the fixtures it points to; give the same
   instruction, naming that file, to any subagent that writes or reviews tests. Logic lives in pure cores with unit
-  tests; the real-harness suite proves only that each harness does what its row says, and stays small.
+  tests; each real-harness flow proves only that its harness does what its row says, and stays small.
 - **Gates:** the quick gate on each task, `npm ci && node --run quick-gate`, through the launcher the effort's brief
   names; the targeted integration suites for each flow a task touches; the full gate runs once the merge is authorised.
-- **Real harnesses:** T1 and T11 run real sessions unattended in a scratch folder under `~/.cache/`, under the leave
-  the owner gives with this plan's approval.
+- **Real harnesses:** T1 measured real sessions. T11 runs them against a scripted model, in state of the test's own,
+  with no login (design P-REAL).
 - **Order:** T1 first: its measurements set values T4, T5, T9, T10 and T11 use, and one that contradicts the design
   stops the build and goes to the owner. T2 → T3 → T4; T5 needs T2; T6 is independent of T2–T5; T7 needs T3, T4 and
   T6; T8 needs T7 and `forwarder-on-demand` on `main` (merge `main` when it lands, never wait for it before then); T9
   needs T4 and T5; T10 needs T1 and T7; T11 needs T9; T12 needs T5; T13 and T14 last.
-- **Parity:** a case of the real-harness suite a harness cannot pass is fixed in this effort or goes to the owner as
+- **Parity:** a real-harness case a harness cannot pass is fixed in this effort or goes to the owner as
   the decision to declare that harness unsupported (design §2). It is never recorded as a residual.
 
 ## Global constraints
 
 - Every board command prints one JSON value, except the `agy` row's hand-over and a door's answer to its harness.
 - A door's standard output is always valid for its harness's event; a door fails open.
-- No unit or integration test runs a real harness, reads the machine's clock or sleeps a fixed time; every wait ends at
-  the suite's watchdog (`TESTING.md`). Only `test/real/` runs real harnesses, and it asserts board facts and states,
-  never a model's wording.
+- No test reads the machine's clock or sleeps a fixed time; every wait ends at the suite's watchdog (`TESTING.md`). Only
+  the real-harness flows run a harness, and they assert board facts and states, never a model's wording.
 - The baseline fields of the record are written only by board code (the receiver, `board heartbeat`); the turn claim
   only by a harness's door.
 - A source file is at most 400 lines.
@@ -52,7 +51,6 @@ section 2. This plan restates none of them.
 - Each case is seen failing before its code; one break pass by hand at the end of each task covers any test not seen
   failing.
 - The record never grows with use: one record per member, overwritten.
-- `TESTING.md` gains one row for the real-harness suite and nothing more.
 
 ## Test layout
 
@@ -69,7 +67,8 @@ agent-board-2026-12-13-9. Where a task below names a test file or a board suite,
   suite.
 - **The could-not-deliver outcome is one sunshine flow per board** (`*.flow.mjs`, local and NATS, from `dist/`), in place
   of T7's contract cases; T8's idle case is a door case of the local forwarder's starter.
-- **The doors' tests are fed the recordings** the real-harness suite (T11) writes, as door tests (`*.integration.mjs`).
+- **No test plays a harness.** What a recorded event means is a unit case over its value; that the harness sends it and
+  its door acts on it is that harness's flow (T11).
 - **A test that writes files is a door file** (`*.integration.mjs`): T4's `local-owned-record` and
   `local-member-record-store` move there when the layout is adopted.
 - **test-strategy is merged into this branch as soon as it is on `main`, before T5.** Until then, new cases are written
@@ -473,27 +472,27 @@ stand-ins in `test/harness/` are not extended: T11 removes them. Tests: `test/bu
 
 Dropped by the owner's ruling on M5's result; the journal holds the measurement and the ruling.
 
-### T11: The real-harness suite, at every ship (P-REAL, A29)
+### T11: Each harness run for real, in every full gate (P-REAL, A29)
 
-**Files:** Create `test/real/claude.real.mjs`, `test/real/pi.real.mjs`, `test/real/agy.real.mjs`,
-`test/real/codex.real.mjs` and a shared driver beside them; add a `real-harnesses` script to `package.json`,
-outside `full-gate`, which stays hermetic (the ship gate runs `full-gate`, then this script); add its row to
-`TESTING.md`'s gate table. The driver writes each event JSON a harness sends the hooks to `test/recordings/`. Remove
-`test/harness/stand-in-*.mjs`, moving each case that used them onto the receiver driven with recorded events, or onto
-the real suite where only a real harness can prove it.
+**Files:** Create one flow per harness, `test/flows/<harness>.flow.mjs`, and the driver as fixtures under
+`test/support/`. Modify `TESTING.md` (its harness layer, gate table and fixture tables), `HARNESSES.md`, `AGENTS.md` and
+`TECH_DEBT.md`'s stand-ins entry. Remove the stand-in harnesses and the cases that replay a harness's events.
 
-- [ ] **Write the driver:** it installs a harness's built door into a scratch folder under `~/.cache/`, starts a real
-      session in a terminal multiplexer pane against a board in a temporary folder with short leases, and gives the
-      case ways to post, wait for a fact or a state under the watchdog, type, kill the harness process, and take the
-      session up again. It stops what it started and removes what it made, whatever the outcome.
+- [ ] **Write the driver:** the scripted model, the refusal of every other host, a terminal of the test's own, state in
+      a folder under the operating system's temporary folder, and an environment built from a closed list. A harness is
+      a row of data. What the model answers, and how each harness's model interface is read and written, are pure
+      functions with unit cases. The driver ends what it started, by pid, and removes what it made, whatever the
+      outcome.
 - [ ] **Write each harness's cases** from the design's P-REAL table, offered mechanisms only, asserting facts and
-      states. A harness not installed or not signed in fails with that reason.
-- [ ] **Run** `node --run real-harnesses`; a case that fails is fixed (a unit case first, as for any defect) or goes to
-      the owner as the decision to declare that harness unsupported.
+      states: Claude Code first, then Codex, pi and agy. A harness not installed is left out, with that reason. A case
+      that fails is fixed (a unit case first, as for any defect) or goes to the owner as the decision to declare that
+      harness unsupported.
+- [ ] **Remove the stand-ins.** Audit each file that uses one: a rule it varies moves to a unit case of its core, what
+      the flows prove is deleted, and what neither can hold is named in `TESTING.md` as a real-system or stand-in case
+      with its reason.
 - [ ] **Break pass:** for each harness, remove one mapped event from its door and see its layer case fail, and stop
       the receiver's arming and see its baseline case fail; restore each.
-- [ ] **The completion report names `real-harnesses`** as the script the ship gate runs after `full-gate`.
-- [ ] **Commit.**
+- [ ] **Commit** each step on its own.
 
 ### T12: Every command explains itself (P-SELF-EXPLAINING, A33)
 

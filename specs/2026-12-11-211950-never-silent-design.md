@@ -30,7 +30,7 @@ resume, continue or fork, in every harness the board supports: Claude Code, pi, 
   plugin, Codex's hooks. pi stops relying on an extension the integrator writes.
 - A harness contract document says which events and hand-over mechanisms the board uses from each supported harness
   and how, and what a new harness must offer to reach parity.
-- A lean suite against real sessions of each harness runs at every ship, so a harness release that breaks what the
+- A lean flow against real sessions of each harness runs in every full gate, so a harness release that breaks what the
   board uses is found at the next ship.
 - The repository's own agent instructions state the parity rule and point to the contract document.
 - Every command and every answer explains itself, so an agent learns the board by using it (P-SELF-EXPLAINING).
@@ -38,17 +38,17 @@ resume, continue or fork, in every harness the board supports: Claude Code, pi, 
 **Non-goals.** Closing each `TECH_DEBT.md` deafness entry: each becomes visible as a fact, which is the claim, and each
 entry is updated to say so. A history of a member's turns or presence. Retrying a failed hand-over within its run.
 Rewriting `TESTING.md` or rebalancing the existing suites, which another effort does; this effort adds its own tests in
-the shape that effort works toward, logic in pure cores with unit tests and a small real-harness suite.
+the shape that effort works toward, logic in pure cores with unit tests and one small real-harness flow per harness.
 
 **Anti-goals.** A post that ends in neither fact, because a hook broke, a harness changed, or the forwarder that would
 have written the fact stopped. A could-not-deliver fact for a session whose harness's layer works and says it is in a
 turn. A supported harness whose guarantees rest on a stand-in alone. A state record that grows with use. A
-real-harness suite that grows into a second copy of the unit tests.
+real-harness flow that grows into a second copy of the unit tests.
 
 ## 2. The parity rule
 
 **Every harness the board supports has the same guarantees, delivered by the same parts, and is exercised against a
-real session of that harness at every ship.** A harness is one row of data and one built door; the core has no branch
+real session of that harness in every full gate.** A harness is one row of data and one built door; the core has no branch
 per harness. A mechanism a harness does not offer (a harness with no fork has no fork to test) is recorded in the
 contract document as not offered, which is not a gap. A guarantee a harness cannot be brought to is met in this effort
 or the harness is declared unsupported, its row and door removed and the README saying why; it is never left supported
@@ -113,7 +113,7 @@ requests each pass. Rejected: a deadline per message from its post (a session in
 reachable throughout), and deriving the fact when `facts` is asked (the roadmap wants it in the lasting record with
 the state at that moment).
 
-**How a harness reaches the board.** One built door per harness in `dist/`, the real-harness suite installing exactly
+**How a harness reaches the board.** One built door per harness in `dist/`, the real-harness flows installing exactly
 that door. Rejected: shipping pi's extension alone, which leaves Claude Code and Codex supported by a paragraph of the
 README, the gap the parity rule names.
 
@@ -121,7 +121,7 @@ README, the gap the parity rule names.
 
 The board's shape stands: a pure core behind one port, two boards, a forwarder that alone appends to the lasting
 record, receivers that settle nothing, and a harness as a row of data. This effort adds one member record with two
-layers, one fact kind, one forwarder rule, one door per harness, a contract document and a real-harness suite, and
+layers, one fact kind, one forwarder rule, one door per harness, a contract document and a real-harness flow each, and
 replaces the heartbeat with the record's waiter lease.
 
 ### P-STATE: a member's state, one current record in two layers
@@ -343,7 +343,7 @@ splits the conversation. The part is dropped: the undeliverable fact already tel
 
 ### P-DOORS: one built door per harness
 
-Each door is built into `dist/` beside the commands, checked by `check:dist`, and is what the real-harness suite
+Each door is built into `dist/` beside the commands, checked by `check:dist`, and is what the real-harness flow
 installs. A door translates and does nothing else, and fails open: a board refusal is reported on standard error, and
 the session goes on.
 
@@ -373,13 +373,15 @@ transcript that read can come from, and turn events for the layer. Each requirem
 `check:docs` checks that the document names each row and each event in each row's map, and nothing a row does not
 hold. `AGENTS.md` points to it.
 
-### P-REAL: a lean real-harness suite, at every ship
+### P-REAL: each harness run for real, in every full gate
 
-A suite, `test/real/*.real.mjs`, run by a script of its own, `real-harnesses`, outside `full-gate`, which stays
-hermetic; the ship gate runs `full-gate` and then this script, so it runs at every ship. For each
-supported harness it runs real sessions with the built door installed against a board in a temporary folder, with
-short leases set in the board's configuration, in a scratch folder under `~/.cache/`. It covers the sunshine path of
-every event and hand-over the row uses, and one handling case important enough to need a real session:
+One flow file per harness, run against the built commands inside `full-gate`. Each runs the real installed harness in a
+terminal, with its built door installed, against a board in a temporary folder with short leases. **The harness's model
+is scripted:** a small server on the machine's own loopback answers in the harness's model interface, so a case decides
+when a turn runs, which tool it calls and when it ends, with no login and no model turn paid for. **The harness runs in
+state of the test's own**, its configuration, sessions and trust in a folder under the operating system's temporary
+folder, with nothing inherited from the environment the tests run in, and its calls to any other host refused. It covers
+the sunshine path of every event and hand-over the row uses, and one handling case that needs a real process:
 
 | Case | Covers |
 | --- | --- |
@@ -389,17 +391,17 @@ every event and hand-over the row uses, and one handling case important enough t
 | resume, continue and fork each take up the session and are handed what it had not read (where offered) | the run rule on each |
 | the harness process killed outright: the post ends undeliverable `offline`, then the resumed session reads it | the baseline, end to end |
 
-Each case asserts board facts and the member's state, never a model's wording. Each harness's cases share sessions
-where they can, use the cheapest model the harness offers and the shortest prompts, so the suite stays small and
-quick. A harness that is not installed or not signed in fails the suite with that reason; it never skips. All logic
-stays in pure cores with unit tests; this suite proves only that the real harness does what its row says.
+Each case asserts board facts and the member's state, never what a model was scripted to say. Each harness's cases share
+sessions where they can, so its file stays small and quick, and the files run side by side. A harness that is not
+installed is left out, and the run says which one and why. All logic stays in pure cores with unit tests; these flows
+prove only that the real harness does what its row says. What a harness adds to the driver is a row of data: how it is
+pointed at the scripted model, where its state lives, what it asks at first start, and how it is told to compact,
+resume, continue and fork.
 
-**Each run records the event JSON each harness sent the board's hooks**, one file per harness and event under
-`test/recordings/`, and the doors' tests are fed those recordings, so a harness release that changes its events shows
-in the next ship's run and in the recordings it leaves. The first recordings come from T1's measurements. **The
-stand-in harness sessions are removed in the change that lands this suite**: what they proved about a harness is
-proved by the suite, and what they proved about the receiver and the boards is proved by driving the receiver with the
-recorded events.
+**No test plays a harness.** The stand-in harness sessions, hosts, processes and commands, and the cases that replay a
+harness's events into a hook command, are removed in the change that lands these flows. What they proved about a harness
+is proved by the flows, and any rule they varied is a unit case of the core that owns it. The recorded events stay as
+values for those unit cases.
 
 ## 6. Reach
 
@@ -414,14 +416,13 @@ recorded events.
 - **The agy plugin's `Stop` decision** reads `present`, now derived from the record.
 - **Every command's `--help` and bad invocation** answer with the command's contract; a caller that parsed the refusal of `board <subcommand> --help` meets an answer instead.
 - **Configuration** gains `leases.undeliverable` and `leases.turn`.
-- **The ship gate** runs the real-harness suite after `full-gate`, so the machine that ships needs each harness
-  installed and signed in; `full-gate` stays hermetic; `TESTING.md` gains one row naming the suite and nothing more.
-- **The stand-in harness sessions** are removed; the receiver and boards' cases that used them are driven with the
-  recorded events.
+- **The full gate** runs each installed harness against a scripted model and names any harness it left out, so a
+  machine that ships needs each harness installed, and none signed in.
+- **The stand-in harness sessions** and the cases that replay a harness's events are removed (P-REAL).
 
 ## 7. Acceptance criteria
 
-Ids continue the agy effort's. Each is a case in the package's suites; A29 is the real-harness suite.
+Ids continue the agy effort's. Each is a case in the package's suites; A29 is the real-harness flows.
 
 | Id | Claim | Scenario |
 | --- | --- | --- |
@@ -433,7 +434,7 @@ Ids continue the agy effort's. Each is a case in the package's suites; A29 is th
 | A26 | Each row's events mean what its map says. | For each row, each mapped event through its door writes its meaning, and an unmapped one writes nothing. |
 | A27 | Each door is built and fails open. | `check:dist` fails where a door is stale; each door without `BOARD_MEMBER` touches no board; with a board refusal each answers its harness's valid shape. |
 | A28 | pi's shipped extension keeps the `pi` row's contract. | A host replaying pi's recorded events loads the built extension, and it is woken, marks read and writes its turn events through it. |
-| A29 | Each supported harness does what its row says, against real sessions, at every ship. | The real-harness suite's cases (P-REAL) for each harness, run by the `real-harnesses` script at every ship; a case a harness cannot pass is fixed or the harness declared unsupported (§2). |
+| A29 | Each supported harness does what its row says, against real sessions, in every full gate. | Each harness's flow (P-REAL), run in `full-gate` on the installed version; a case a harness cannot pass is fixed or the harness declared unsupported (§2). |
 | A30 | The parity rule and the contract are the repository's instructions. | `AGENTS.md` states the rule and points to `HARNESSES.md`, `CLAUDE.md` is a symlink to it, and neither names another project; `check:docs` fails where `HARNESSES.md` and a row's map disagree. |
 | A32 | An answer carrying an undeliverable fact or a state says what it means and what to do. | `board facts` for an undeliverable message carries `means`, which names the state, says the message stays waiting for the member's next session, that a plain re-post is a second message and the same `--id` is the same message, and that a later read means it was read; `board state` carries `means` for each state. |
 | A33 | Every command explains itself. | For every command and subcommand in the table the commands print their help from: `--help` prints its usage, what it does, prints and refuses; run with no arguments it prints the same; an invocation missing a required argument is refused `bad-invocation` with the same contract beside `why`; a command added to the table with no contract fails the case. |
@@ -446,4 +447,4 @@ Ids continue the agy effort's. Each is a case in the package's suites; A29 is th
 - The name and output of the state read, within `board <subcommand>`.
 - How the recorder's view takes the new columns.
 - Each door's file layout and install instructions, in the README and `HARNESSES.md`.
-- The real-harness suite's terminal driver, and how its cases share sessions.
+- The real-harness flows' terminal driver and scripted model, and how their cases share sessions.
