@@ -1,7 +1,6 @@
 import { BoardRefusal } from '../refusal.mjs';
 import { SessionId } from '../session-id.mjs';
 import { jsonObjectOrUndefined } from './json-object.mjs';
-import { transcriptWindow } from './transcript.mjs';
 import { MAX_TEXT_BYTES } from '../text-limit.mjs';
 
 /** The longest `timeout`, in seconds, Claude Code holds a hook for: its timer overflows past it and ends the hook at once. */
@@ -32,8 +31,9 @@ const TEXT = '{text}';
  * JSON object on standard input holding the text in `field`, as Claude Code's and Codex's hooks
  * have it, with an event that has no such field, such as a session starting, and no input at all,
  * as a receiver started by hand has, carrying none;
- * `{ by: 'text' }` for the text itself, as a pi extension passes on a user message's text when it
- * enters the conversation the model is shown;
+ * `{ by: 'message', field, role }` for a JSON event holding a message in `field`, whose text is the
+ * prompt where the message is `role`'s, as pi's `message_start` is when a user message enters the
+ * conversation the model is shown, and whose other messages are no prompt (`isPromptEvent`);
  * `{ by: 'transcript' }` for a JSON object on standard input naming the conversation's transcript and
  * how many steps it held when the model call began, whose text is what that call newly showed the
  * model (`transcriptWindow`), as agy's `PostInvocation` hook has it.
@@ -78,8 +78,9 @@ const TEXT = '{text}';
  * only }`, where the event's `field` is one of `only`, or `{ by: 'none' }` for a harness with no
  * such event. Claude Code runs `SessionEnd` with reason `prompt_input_exit` on `/exit` and `other`
  * on a closed window or a signal, and also with `clear` on `/clear`, after which the process goes on
- * with a new session. A reason not measured ends nothing, so its member reads deaf, never offline
- * while its process runs.
+ * with a new session; pi runs `session_shutdown` with reason `quit` as it exits, and with the
+ * session command's name on `/reload`, `/new`, `/resume` and `/fork`, after which it goes on. A
+ * reason not measured ends nothing, so its member reads deaf, never offline while its process runs.
  *
  * `maxBytes` is the most one hand-over carries, the bound of a wake: a wake holds as many unread
  * messages as fit within it, and a first message too large for it alone is handed over bounded, as
@@ -131,12 +132,12 @@ export const HARNESS_ROWS = Object.freeze({
   }),
   pi: row({
     handOver: { by: 'exit', stream: 'stdout', status: 0 },
-    prompt: { by: 'text' },
+    prompt: { by: 'message', field: 'message', role: 'user' },
     session: { from: 'argument' },
     run: { from: 'argument', starts: ['startup', 'new', 'resume', 'fork'] },
     armedByEvents: true,
     background: { by: 'always' },
-    ends: { by: 'none' },
+    ends: { by: 'event', name: 'session_shutdown', field: 'reason', only: ['quit'] },
     events: { agent_start: 'turn-started', turn_start: 'in-turn', turn_end: 'in-turn', agent_settled: 'turn-ended' },
     eventName: { from: 'argument' },
     maxBytes: MAX_TEXT_BYTES,
@@ -289,16 +290,16 @@ export function receiverReadsEvent(harness) {
 }
 
 /**
- * Whether a state door is given its event on standard input: where its row takes the event's name
- * or its session from there. A row whose door gives both as arguments, as a pi extension and the
- * agy plugin do, gives nothing there, and a door that waited on standard input would wait on a
- * process that may never close it.
+ * Whether a state door is given its event on standard input: where its row takes the event's name,
+ * its session or its end's reason from there. A row whose door gives all of them as arguments, as
+ * the agy plugin does, gives nothing there, and a door that waited on standard input would wait on
+ * a process that may never close it.
  *
  * @param {object} harness
  * @returns {boolean}
  */
 export function stateDoorReadsEvent(harness) {
-  return [harness.session, harness.eventName].some(fromTheEvent);
+  return [harness.session, harness.eventName].some(fromTheEvent) || harness.ends.by === 'event';
 }
 
 /**
@@ -351,44 +352,6 @@ export function requireEventName(harness, given) {
   const name = eventNameOf(harness, given);
   if (name === undefined) throw new BoardRefusal('bad-invocation', EVENT_NAME_SOURCES[harness.eventName.from].missing(harness.eventName));
   return name;
-}
-
-/** How each way a row names reads the prompt-side text from its event's input, with the effects it may need. */
-const PROMPT_SOURCES = {
-  text: async (prompt, input) => input,
-  json: async ({ field }, input) => {
-    if (input === '') return '';
-    const event = jsonObjectOrUndefined(input);
-    const text = event?.[field] ?? '';
-    if (event === undefined || typeof text !== 'string') throw new BoardRefusal('bad-invocation', `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
-    return text;
-  },
-  transcript: async (prompt, input, { readFile }) => {
-    const { transcriptPath, initialNumSteps } = jsonObjectOrUndefined(input) ?? {};
-    if (typeof transcriptPath !== 'string') throw new BoardRefusal('bad-invocation', "the event's input is a JSON object with the transcriptPath of the conversation's transcript and the initialNumSteps of the model call");
-    return transcriptWindow({ initialNumSteps }, await transcriptText(readFile, transcriptPath));
-  },
-};
-
-/**
- * @param {object} harness
- * @param {string} input what the event gave on standard input
- * @param {{ readFile?: (path: string) => Promise<string> }} [effects] the door's file read, which a
- *   row that reads its text from a transcript the event names uses and no other row does
- * @returns {Promise<string>} the prompt's text, empty for an event that carries none
- * @throws {BoardRefusal} `bad-invocation` for input that is not what the row's event gives, and for
- *   a transcript that cannot be read or holds a line that is not a step
- */
-export async function promptOf(harness, input, effects = {}) {
-  return PROMPT_SOURCES[harness.prompt.by](harness.prompt, input, effects);
-}
-
-async function transcriptText(readFile, path) {
-  try {
-    return await readFile(path);
-  } catch (error) {
-    throw new BoardRefusal('bad-invocation', `the transcript the event names, ${JSON.stringify(path)}, cannot be read: ${error.message}`);
-  }
 }
 
 function row({ handOver, prompt, session, run, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait }) {

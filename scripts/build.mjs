@@ -12,45 +12,37 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { COMMANDS } from './commands.mjs';
-import { DOORS } from './doors.mjs';
+import { bundleOptions, doorSources } from './bundle.mjs';
+import { DOORS, isDoorModule } from './doors.mjs';
 import { BOARD_ENTRY } from '../src/local/forwarder-launch.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = path.join(ROOT, 'dist');
 
-/** Each door's folder under `dist`, the folder of its sources, and the commands built into it. */
-const DOOR_FOLDERS = Object.entries(DOORS).map(([harness, { folder, commands }]) => ({ built: path.join(DIST, folder), sources: path.join(ROOT, 'plugins', harness), commands }));
+/** Each door's folder under `dist`, the folder of its sources, the files of it the door names, and the commands built into it. */
+const DOOR_FOLDERS = Object.entries(DOORS).map(([harness, { folder, files, commands }]) => ({ built: path.join(DIST, folder), sources: doorSources(ROOT, harness), files, commands }));
 
-/**
- * A module written as CommonJS, such as the NATS client's signing library, asks for Node's own
- * modules with `require`, which an ES module bundle does not define; each file defines it first.
- */
-const REQUIRE = "import { createRequire as __boardRequire } from 'node:module'; const require = __boardRequire(import.meta.url);";
-
-const optionsFor = (commands, outdir) => ({
-  entryPoints: commands.map((name) => path.join(ROOT, 'bin', `${name}.mjs`)),
-  outdir,
-  outExtension: { '.js': '.mjs' },
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node24',
-  legalComments: 'none',
-  banner: { js: REQUIRE },
-  logLevel: 'warning',
-  write: false,
-});
+const optionsFor = (entryPoints, outdir, outbase) => bundleOptions({ root: ROOT, entryPoints, outdir, outbase });
 
 /** @returns {Promise<Map<string, string>>} the text of each file `dist` holds, by its path, as the source builds it now */
 async function builtFiles() {
   const files = new Map();
-  for (const options of [optionsFor(COMMANDS, DIST), ...DOOR_FOLDERS.map(({ commands, built }) => optionsFor(commands, built))]) {
+  const commandsIn = (commands) => commands.map((name) => path.join(ROOT, 'bin', `${name}.mjs`));
+  const builds = [optionsFor(commandsIn(COMMANDS), DIST)];
+  for (const { sources, built, files: named, commands } of DOOR_FOLDERS) {
+    const [modules, copied] = partition(named, isDoorModule);
+    builds.push(optionsFor(commandsIn(commands), built));
+    if (modules.length > 0) builds.push(optionsFor(modules.map((file) => path.join(sources, file)), built, sources));
+    for (const file of copied) files.set(path.join(built, file), await readFile(path.join(sources, file), 'utf8'));
+  }
+  for (const options of builds) {
     for (const { path: file, text } of (await build(options)).outputFiles) files.set(file, text);
   }
-  for (const { sources, built } of DOOR_FOLDERS) {
-    for (const file of await filesUnder(sources)) files.set(path.join(built, path.relative(sources, file)), await readFile(file, 'utf8'));
-  }
   return files;
+}
+
+function partition(items, holds) {
+  return [items.filter(holds), items.filter((item) => !holds(item))];
 }
 
 async function filesUnder(folder) {

@@ -20184,31 +20184,6 @@ function jsonObjectOrUndefined(text2) {
   }
 }
 
-// src/receiver/transcript.mjs
-var MODEL_RESPONSE = "PLANNER_RESPONSE";
-function transcriptWindow({ initialNumSteps }, transcript) {
-  requireStepCount(initialNumSteps);
-  const steps = stepsOf(transcript);
-  const previousResponse = steps.findLastIndex(({ index, type }) => type === MODEL_RESPONSE && index < initialNumSteps);
-  return steps.slice(previousResponse + 1).map(({ content }) => content).join("\n");
-}
-function requireStepCount(count) {
-  if (!Number.isSafeInteger(count) || count < 0) throw new BoardRefusal("bad-invocation", `the event's initialNumSteps is a whole number of steps, and this one is ${JSON.stringify(count)}`);
-}
-function stepsOf(transcript) {
-  if (transcript === "") return [];
-  const lines = transcript.split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  return lines.map(stepOf);
-}
-function stepOf(line) {
-  const { step_index: index, type, content = "" } = jsonObjectOrUndefined(line) ?? {};
-  if (!Number.isSafeInteger(index) || index < 0 || typeof type !== "string" || typeof content !== "string") {
-    throw new BoardRefusal("bad-invocation", `a line of the transcript is a JSON object with a step_index, a type and, where it has one, a content text: ${JSON.stringify(line.slice(0, 80))}`);
-  }
-  return { index, type, content };
-}
-
 // src/receiver/harness-rows.mjs
 var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
 var SESSION2 = "{session}";
@@ -20230,12 +20205,12 @@ var HARNESS_ROWS = Object.freeze({
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
-    prompt: { by: "text" },
+    prompt: { by: "message", field: "message", role: "user" },
     session: { from: "argument" },
     run: { from: "argument", starts: ["startup", "new", "resume", "fork"] },
     armedByEvents: true,
     background: { by: "always" },
-    ends: { by: "none" },
+    ends: { by: "event", name: "session_shutdown", field: "reason", only: ["quit"] },
     events: { agent_start: "turn-started", turn_start: "in-turn", turn_end: "in-turn", agent_settled: "turn-ended" },
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
@@ -20328,7 +20303,7 @@ function receiverReadsEvent(harness) {
   return harness.armedByEvents || [harness.session, harness.run, harness.eventName].some(fromTheEvent);
 }
 function stateDoorReadsEvent(harness) {
-  return [harness.session, harness.eventName].some(fromTheEvent);
+  return [harness.session, harness.eventName].some(fromTheEvent) || harness.ends.by === "event";
 }
 function meaningOf(harness, name) {
   return typeof name === "string" && Object.hasOwn(harness.events, name) ? harness.events[name] : void 0;
@@ -20354,31 +20329,6 @@ function requireEventName(harness, given2) {
   const name = eventNameOf(harness, given2);
   if (name === void 0) throw new BoardRefusal("bad-invocation", EVENT_NAME_SOURCES[harness.eventName.from].missing(harness.eventName));
   return name;
-}
-var PROMPT_SOURCES = {
-  text: async (prompt, input) => input,
-  json: async ({ field }, input) => {
-    if (input === "") return "";
-    const event = jsonObjectOrUndefined(input);
-    const text2 = event?.[field] ?? "";
-    if (event === void 0 || typeof text2 !== "string") throw new BoardRefusal("bad-invocation", `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
-    return text2;
-  },
-  transcript: async (prompt, input, { readFile: readFile6 }) => {
-    const { transcriptPath, initialNumSteps } = jsonObjectOrUndefined(input) ?? {};
-    if (typeof transcriptPath !== "string") throw new BoardRefusal("bad-invocation", "the event's input is a JSON object with the transcriptPath of the conversation's transcript and the initialNumSteps of the model call");
-    return transcriptWindow({ initialNumSteps }, await transcriptText(readFile6, transcriptPath));
-  }
-};
-async function promptOf(harness, input, effects = {}) {
-  return PROMPT_SOURCES[harness.prompt.by](harness.prompt, input, effects);
-}
-async function transcriptText(readFile6, path17) {
-  try {
-    return await readFile6(path17);
-  } catch (error) {
-    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path17)}, cannot be read: ${error.message}`);
-  }
 }
 function row({ handOver, prompt, session, run: run2, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait }) {
   return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
@@ -20449,6 +20399,76 @@ function startWithin(text2, bytes, lineEndBytes) {
     start += character;
   }
   return start;
+}
+
+// src/receiver/transcript.mjs
+var MODEL_RESPONSE = "PLANNER_RESPONSE";
+function transcriptWindow({ initialNumSteps }, transcript) {
+  requireStepCount(initialNumSteps);
+  const steps = stepsOf(transcript);
+  const previousResponse = steps.findLastIndex(({ index, type }) => type === MODEL_RESPONSE && index < initialNumSteps);
+  return steps.slice(previousResponse + 1).map(({ content }) => content).join("\n");
+}
+function requireStepCount(count) {
+  if (!Number.isSafeInteger(count) || count < 0) throw new BoardRefusal("bad-invocation", `the event's initialNumSteps is a whole number of steps, and this one is ${JSON.stringify(count)}`);
+}
+function stepsOf(transcript) {
+  if (transcript === "") return [];
+  const lines = transcript.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines.map(stepOf);
+}
+function stepOf(line) {
+  const { step_index: index, type, content = "" } = jsonObjectOrUndefined(line) ?? {};
+  if (!Number.isSafeInteger(index) || index < 0 || typeof type !== "string" || typeof content !== "string") {
+    throw new BoardRefusal("bad-invocation", `a line of the transcript is a JSON object with a step_index, a type and, where it has one, a content text: ${JSON.stringify(line.slice(0, 80))}`);
+  }
+  return { index, type, content };
+}
+
+// src/receiver/prompts.mjs
+var PROMPT_SOURCES = {
+  message: async (prompt, input) => messageText(promptMessage(prompt, eventOf(prompt, input))),
+  json: async ({ field }, input) => {
+    if (input === "") return "";
+    const event = jsonObjectOrUndefined(input);
+    const text2 = event?.[field] ?? "";
+    if (event === void 0 || typeof text2 !== "string") throw new BoardRefusal("bad-invocation", `the event's input is a JSON object holding any prompt's text in ${JSON.stringify(field)}`);
+    return text2;
+  },
+  transcript: async (prompt, input, { readFile: readFile6 }) => {
+    const { transcriptPath, initialNumSteps } = jsonObjectOrUndefined(input) ?? {};
+    if (typeof transcriptPath !== "string") throw new BoardRefusal("bad-invocation", "the event's input is a JSON object with the transcriptPath of the conversation's transcript and the initialNumSteps of the model call");
+    return transcriptWindow({ initialNumSteps }, await transcriptText(readFile6, transcriptPath));
+  }
+};
+async function promptOf(harness, input, effects = {}) {
+  return PROMPT_SOURCES[harness.prompt.by](harness.prompt, input, effects);
+}
+async function transcriptText(readFile6, path17) {
+  try {
+    return await readFile6(path17);
+  } catch (error) {
+    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path17)}, cannot be read: ${error.message}`);
+  }
+}
+function promptMessage({ field, role }, event) {
+  const message = event?.[field];
+  return message?.role === role ? message : void 0;
+}
+function eventOf({ field }, input) {
+  if (input === "") return void 0;
+  const event = jsonObjectOrUndefined(input);
+  if (event === void 0) throw new BoardRefusal("bad-invocation", `the event's input is a JSON object holding its message in ${JSON.stringify(field)}`);
+  return event;
+}
+function messageText(message) {
+  if (message === void 0) return "";
+  const { content } = message;
+  if (typeof content === "string") return content;
+  const texts = Array.isArray(content) ? content.filter((part) => part?.type === "text").map((part) => part.text) : [void 0];
+  if (texts.some((text2) => typeof text2 !== "string")) throw new BoardRefusal("bad-invocation", "the message's content is a string or a list of parts, each text part holding its text");
+  return texts.join("\n");
 }
 
 // src/receiver/read-door.mjs

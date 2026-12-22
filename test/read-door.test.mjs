@@ -56,7 +56,7 @@ test('a prompt holding no frame marks nothing read', async () => {
 test('a frame the board refuses to mark read, such as one sent to another member, is reported refused and the others are still read', async () => {
   const [theirs, mine] = [messageSaying('for someone else'), messageSaying('for me')];
   const board = boardRefusing({ [theirs.id.toString()]: ofOneMessage(new BoardRefusal('not-granted', 'sent to someone else')) });
-  const outcome = await readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.pi, input: `${framed(theirs, { reader: critic })}\n${framed(mine, { reader: critic })}` });
+  const outcome = await readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.claude, input: claudeEvent(`${framed(theirs, { reader: critic })}\n${framed(mine, { reader: critic })}`) });
   assert.deepEqual(outcome, { read: [mine.id.toString()], queued: [], refused: [{ id: theirs.id.toString(), refused: 'not-granted' }] });
 });
 
@@ -65,19 +65,19 @@ for (const code of ['no-credential', 'not-granted']) {
     const [first, second] = [messageSaying('one'), messageSaying('two')];
     const refusal = new BoardRefusal(code, 'the credential is refused');
     const board = boardRefusing({ [first.id.toString()]: refusal, [second.id.toString()]: refusal });
-    await assert.rejects(readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.pi, input: `${framed(first, { reader: critic })}\n${framed(second, { reader: critic })}` }), (error) => error === refusal);
+    await assert.rejects(readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.claude, input: claudeEvent(`${framed(first, { reader: critic })}\n${framed(second, { reader: critic })}`) }), (error) => error === refusal);
   });
 }
 
 test('an error that is not a refusal is not taken for one', async () => {
   const port = { markRead: async () => { throw new Error('disk on fire'); } };
-  await assert.rejects(readFromPrompt({ port, member: critic, harness: HARNESS_ROWS.pi, input: framed(messageSaying('x'), { reader: critic }) }), /disk on fire/);
+  await assert.rejects(readFromPrompt({ port, member: critic, harness: HARNESS_ROWS.claude, input: claudeEvent(framed(messageSaying('x'), { reader: critic })) }), /disk on fire/);
 });
 
 test('a read the board holds for later is reported queued, apart from the reads it recorded', async () => {
   const [later, now] = [messageSaying('recorded later'), messageSaying('recorded now')];
   const board = boardRefusing({}, [later.id.toString()]);
-  const outcome = await readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.pi, input: `${framed(later, { reader: critic })}\n${framed(now, { reader: critic })}` });
+  const outcome = await readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.claude, input: claudeEvent(`${framed(later, { reader: critic })}\n${framed(now, { reader: critic })}`) });
   assert.deepEqual(outcome, { read: [now.id.toString()], queued: [later.id.toString()], refused: [] });
 });
 
@@ -85,7 +85,7 @@ test("a receiver's read step reports an input its row's event does not give, and
   const malformed = await readForReceiver({ port: boardRefusing({}).port, member: critic, harness: HARNESS_ROWS.claude, input: 'not json' });
   assert.deepEqual([malformed.read, malformed.queued, malformed.refused, typeof malformed.readFailed], [[], [], [], 'string']);
   const port = { markRead: async () => { throw new Error('disk on fire'); } };
-  const failed = await readForReceiver({ port, member: critic, harness: HARNESS_ROWS.pi, input: framed(messageSaying('x'), { reader: critic }) });
+  const failed = await readForReceiver({ port, member: critic, harness: HARNESS_ROWS.claude, input: claudeEvent(framed(messageSaying('x'), { reader: critic })) });
   assert.deepEqual(failed, { read: [], queued: [], refused: [], readFailed: 'disk on fire' });
 });
 

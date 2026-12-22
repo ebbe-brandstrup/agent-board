@@ -1,5 +1,6 @@
 import { eventually, settles, test, WATCHDOG_MS } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { piUserMessage } from './support/values/harness-events.mjs';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -116,7 +117,7 @@ test("board-read whose credential is another member's, or was revoked, is refuse
   const message = BoardId.fresh(systemClock).toString();
   const shown = frameShown({ id: message, thread: message }, { from: builder, text: 'handed over', verifiedBy: 'credential' });
   for (const keeper of [another, revoked]) {
-    const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], { ...env, BOARD_KEEPER: keeper }, { stdin: shown });
+    const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], { ...env, BOARD_KEEPER: keeper }, { stdin: piUserMessage(shown) });
     assert.deepEqual([status, JSON.parse(stdout).refused], [1, 'not-granted'], stdout);
   }
 });
@@ -134,7 +135,7 @@ test("board-read for a member dropped from the grants tables, its credential sti
   const { [critic]: dropped, ...members } = GRANTS.members;
   assert.ok(dropped);
   await writeFile(path.join(grants, 'members.json'), JSON.stringify({ ...GRANTS, members }));
-  const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], { ...env, ...asCritic }, { stdin: shown.join('\n') });
+  const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], { ...env, ...asCritic }, { stdin: piUserMessage(shown.join('\n')) });
   assert.deepEqual([status, JSON.parse(stdout)], [1, { refused: 'not-granted', why: `${critic} is not a member the grants define` }]);
 });
 

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DOORS } from '../scripts/doors.mjs';
+import { doorPath } from './support/places/commands.mjs';
 
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
 
@@ -44,26 +45,30 @@ test('a source changed after the build fails the check, and building again passe
   assert.equal(build(copy, '--check').status, 0);
 });
 
+/** A door's source that is a module, which the build makes into one file rather than copying it. */
+const isModule = (file) => file.endsWith('.mjs');
+
 const filesUnder = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name))).sort();
 
-/** Each door's folder under `dist`, with the folder of its sources. */
-const doorFolders = (copy) => Object.entries(DOORS).map(([harness, { folder, commands }]) => ({ harness, commands, built: path.join(copy, 'dist', folder), sources: path.join(PACKAGE, 'plugins', harness) }));
+/** Each door's folder under `dist`, with the folder of its sources and the files of it the door names. */
+const doorFolders = (copy) => Object.entries(DOORS).map(([harness, { folder, commands, files }]) => ({ harness, commands, files: [...files].sort(), built: path.join(copy, 'dist', folder), sources: path.join(PACKAGE, 'plugins', harness) }));
 
-test('the build writes each door\'s folder: every file of its sources as it is, and the one-file builds of the commands its harness runs and of the `board` entry a forwarder is started from', (t) => {
+test('the build writes each door\'s folder: every source file the door names that is no module as it is, the one-file build of each module among them, and the one-file builds of the commands its harness runs and of the `board` entry a forwarder is started from', (t) => {
   const copy = builtCopy(t);
-  assert.deepEqual(Object.keys(DOORS).sort(), ['agy', 'claude']);
-  for (const { harness, commands, built, sources } of doorFolders(copy)) {
+  assert.deepEqual(Object.keys(DOORS).sort(), ['agy', 'claude', 'pi']);
+  for (const { harness, commands, files, built, sources } of doorFolders(copy)) {
     assert.ok(commands.includes('board'), harness);
-    assert.deepEqual(filesUnder(built), [...filesUnder(sources), ...commands.map((command) => `${command}.mjs`)].sort(), harness);
-    for (const file of filesUnder(sources)) assert.equal(readFileSync(path.join(built, file), 'utf8'), readFileSync(path.join(sources, file), 'utf8'), `${harness}: ${file}`);
+    assert.deepEqual(filesUnder(built), [...files, ...commands.map((command) => `${command}.mjs`)].sort(), harness);
+    for (const file of files.filter(isModule)) assert.doesNotMatch(readFileSync(path.join(built, file), 'utf8'), /from ["']\.\.?\//, `${harness}: ${file} imports nothing beside it`);
+    for (const file of files.filter((name) => !isModule(name))) assert.equal(readFileSync(path.join(built, file), 'utf8'), readFileSync(path.join(sources, file), 'utf8'), `${harness}: ${file}`);
     for (const command of commands) assert.equal(readFileSync(path.join(built, `${command}.mjs`), 'utf8'), readFileSync(path.join(copy, 'dist', `${command}.mjs`), 'utf8'), `${harness}: ${command}`);
   }
 });
 
 test("in each door, a copied source file that differs, a built command that is missing and a file the build does not make fail the check by name, and a file left as built is not named", (t) => {
   const copy = builtCopy(t);
-  for (const { harness, commands, built, sources } of doorFolders(copy)) {
-    const [changed] = filesUnder(sources);
+  for (const { harness, commands, files, built } of doorFolders(copy)) {
+    const [changed] = files;
     const removed = `${commands.at(-1)}.mjs`;
     appendFileSync(path.join(built, changed), ' ');
     rmSync(path.join(built, removed));
@@ -89,11 +94,28 @@ test('a folder of the build that holds a command and no board entry fails the ch
 
 test('A27 check:dist fails where a door is stale: a door\'s source changed after the build fails the check, and building again passes it', (t) => {
   const copy = builtCopy(t);
-  for (const { harness } of doorFolders(copy)) {
+  for (const { harness, files } of doorFolders(copy)) {
     const sources = path.join(copy, 'plugins', harness);
-    appendFileSync(path.join(sources, filesUnder(sources)[0]), '\n');
+    const [changed] = files;
+    appendFileSync(path.join(sources, changed), isModule(changed) ? '\nexport const CHANGED = true;\n' : '\n');
     assert.equal(build(copy, '--check').status, 1, harness);
     assert.equal(build(copy).status, 0, harness);
     assert.equal(build(copy, '--check').status, 0, harness);
+  }
+});
+
+test("a stray file beside a door's sources, as a copy's resource fork or a folder's view settings leave, is neither built nor named by the check", (t) => {
+  const copy = builtCopy(t);
+  const strays = ['._stray.mjs', '.DS_Store'];
+  for (const { harness } of doorFolders(copy)) for (const stray of strays) writeFileSync(path.join(copy, 'plugins', harness, stray), '\u0000\u0005\u0016\u0007 not a source');
+  assert.equal(build(copy).status, 0);
+  for (const { harness, built } of doorFolders(copy)) assert.deepEqual(filesUnder(built).filter((file) => strays.includes(file)), [], harness);
+  assert.deepEqual([build(copy, '--check').status], [0]);
+});
+
+test("a door's module, as the suites build it to run their door cases from bin, is the build's file of it, byte for byte", (t) => {
+  const copy = builtCopy(t);
+  for (const { harness, files, built } of doorFolders(copy)) {
+    for (const file of files.filter(isModule)) assert.equal(readFileSync(path.join(doorPath(harness), file), 'utf8'), readFileSync(path.join(built, file), 'utf8'), `${harness}: ${file}`);
   }
 });

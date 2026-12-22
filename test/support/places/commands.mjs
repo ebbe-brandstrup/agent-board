@@ -1,9 +1,11 @@
-import { copyFileSync, cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COMMANDS } from '../../../scripts/commands.mjs';
-import { DOORS } from '../../../scripts/doors.mjs';
+import { buildSync } from 'esbuild';
+import { bundleOptions, doorSources } from '../../../scripts/bundle.mjs';
+import { DOORS, isDoorModule } from '../../../scripts/doors.mjs';
 
 /**
  * The folder the suites run the package's commands from: `bin`, the source, unless
@@ -29,7 +31,8 @@ const doors = new Map();
  * @param {string} harness a harness whose door is a folder (`DOORS`)
  * @returns {string} that door's folder, as the suites run it: from `dist`, the build's folder of the
  *   door copied to a temporary folder outside the package with nothing beside it; from `bin`, a
- *   folder holding the door's sources, whose commands run the files of `bin`
+ *   folder holding the door's sources, each module among them built into one file as the build
+ *   makes it, whose commands run the files of `bin`
  */
 export function doorPath(harness) {
   if (!Object.hasOwn(DOORS, harness)) throw new Error(`${JSON.stringify(harness)} has no door folder: ${Object.keys(DOORS).join(', ')}`);
@@ -44,9 +47,15 @@ function vendoredDoor({ folder }) {
   return copy;
 }
 
-function doorOverBin(harness, { folder, commands }) {
+function doorOverBin(harness, { folder, files, commands }) {
   const copy = mkdtempSync(path.join(tmpdir(), `board-${folder}-`));
-  cpSync(path.join(PACKAGE, 'plugins', harness), copy, { recursive: true });
+  const sources = doorSources(PACKAGE, harness);
+  for (const file of files.filter((name) => !isDoorModule(name))) {
+    mkdirSync(path.dirname(path.join(copy, file)), { recursive: true });
+    copyFileSync(path.join(sources, file), path.join(copy, file));
+  }
+  const modules = files.filter(isDoorModule).map((file) => path.join(sources, file));
+  if (modules.length > 0) for (const { path: file, text } of buildSync(bundleOptions({ root: PACKAGE, entryPoints: modules, outdir: copy, outbase: sources })).outputFiles) writeFileSync(file, text);
   for (const name of commands) writeFileSync(path.join(copy, `${name}.mjs`), `import ${JSON.stringify(pathToFileURL(commandPath(name)).href)};\n`);
   process.on('exit', () => rmSync(copy, { recursive: true, force: true }));
   return copy;

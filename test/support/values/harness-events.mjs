@@ -6,8 +6,7 @@ const recordings = new Map();
 /**
  * A recording of one event a harness sent the board's door, as `test/recordings/<harness>/<event>.json`
  * holds it: `{ recorded, event }`, where `recorded` names the harness's version and the probe or the
- * real-harness run it was taken from, and `event` is what the harness gave the door, or, where
- * `recorded` names only some of its fields, those fields of it alone, as pi's recordings hold them.
+ * real-harness run it was taken from, and `event` is what the harness gave the door, whole.
  * A pi recording also holds `sessionId`, the session its extension's context named, since pi gives
  * its handlers the session apart from the event. Each file is read once per run.
  *
@@ -28,16 +27,22 @@ export function recordingOf(harness, name) {
  * recording (`recordingOf`), with `fields` set over it. `fields` carries a case's own values, such as
  * its session, its prompt or its transcript, each replacing the field of that name whole.
  *
- * pi's events reach the receiver through its extension rather than as JSON: `session_start`'s
- * reason as `--session-start`, and a user message's text itself on standard input.
+ * pi's extension gives the receiver `session_start`'s reason as `--session-start`, and its
+ * `message_start` event itself, as JSON on standard input, of which `piUserMessage` makes one for a
+ * user message.
  *
- * @param {string} harness `claude`, `codex` or `agy`
+ * @param {string} harness `claude`, `codex`, `agy` or `pi`
  * @param {string} name the event's name, such as `UserPromptSubmit`
  * @param {object} [fields]
  * @returns {string}
  */
 export function harnessEvent(harness, name, fields = {}) {
   return JSON.stringify({ ...recordingOf(harness, name).event, ...fields });
+}
+
+/** pi's recorded `message_start`, as its extension gives `board-receive`, holding a user message whose one part is `text`. */
+export function piUserMessage(text) {
+  return harnessEvent('pi', 'message_start', { message: { ...recordingOf('pi', 'message_start').event.message, content: [{ type: 'text', text }] } });
 }
 
 /** The home folder a recording names in place of the one it was taken under, which is not the folder of the user it was taken as. */

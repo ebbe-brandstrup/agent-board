@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { doorPath } from './support/places/commands.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
-import { killIfStill, runProcess, startWatched } from './support/places/run-board.mjs';
+import { endWithItsDescendants, runProcess, startWatched } from './support/places/run-board.mjs';
 import { harnessEvent, recordingOf } from './support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 
@@ -82,7 +82,7 @@ describe('the Claude Code plugin on a local board', () => {
     await board.start();
   });
   afterEach(async () => {
-    for (const receiver of receivers.splice(0)) await killIfStill(receiver);
+    for (const receiver of receivers.splice(0)) await endWithItsDescendants(receiver);
     await board.close();
   });
 

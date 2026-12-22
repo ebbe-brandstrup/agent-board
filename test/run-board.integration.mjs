@@ -1,8 +1,13 @@
 import { eventually, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { isRunning, killIfStill, processStateOf, runProcess, startWatched } from './support/places/run-board.mjs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { endWithItsDescendants, isRunning, killIfStill, processStateOf, runProcess, startWatched } from './support/places/run-board.mjs';
+import { scratchFolders } from './support/places/scratch.mjs';
 import { processIdentity } from '../src/harness-process.mjs';
+
+const scratch = scratchFolders('board-run-board-');
 
 /** Far more than a pipe holds, so writing it to a command that has ended fails rather than waiting in the pipe. */
 const MORE_THAN_A_PIPE_HOLDS = 'x'.repeat(4 * 1024 * 1024);
@@ -53,4 +58,24 @@ test('a process that has ended, its parent not having collected it, is not runni
   parent.child.stdin.end('x');
   await eventually(t.signal, () => processStateOf(ended), (state) => state.startsWith('Z'), `process ${ended} has ended, and its parent has not collected it`);
   assert.equal(await isRunning(ended), false);
+});
+
+test("a command ended with its descendants has ended, and so has each process below it, its children's children too", async ({ signal }) => {
+  const pids = path.join(await scratch(), 'pids');
+  const started = await startWatched('/bin/sh', ['-c', `sh -c 'sleep 600 & echo $! >> "$1"; wait' sh "$1" & echo $! >> "$1"; wait`, 'sh', pids], { env: process.env, stdio: ['ignore', 'ignore', 'ignore'] });
+  const below = await eventually(signal, async () => (await readFile(pids, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number), (found) => found.length === 2, 'the child and its child say who they are');
+  await endWithItsDescendants(started);
+  assert.deepEqual(await Promise.all([started.pid, ...below].map(isRunning)), [false, false, false]);
+});
+
+test("a command that has ended is ended with its descendants at once, signalling nothing, as its id may since be another process's", async () => {
+  const started = await startWatched('/bin/sh', ['-c', 'exit 0'], { env: process.env, stdio: ['ignore', 'ignore', 'ignore'] });
+  await started.exited;
+  const stillRunning = await startWatched('/bin/sh', ['-c', 'read line'], { env: process.env, stdio: ['pipe', 'ignore', 'ignore'] });
+  try {
+    await endWithItsDescendants({ ...started, pid: stillRunning.pid });
+    assert.equal(await isRunning(stillRunning.pid), true);
+  } finally {
+    await stillRunning.stop();
+  }
 });

@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, endsHarness, eventNameOf, handOverCommand, harnessRow, meaningOf, promptOf, receiverReadsEvent, requireEventName, runsInBackground, sessionOf, startsRun, stateDoorReadsEvent } from '../src/receiver/harness-rows.mjs';
+import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, endsHarness, eventNameOf, handOverCommand, harnessRow, meaningOf, receiverReadsEvent, requireEventName, runsInBackground, sessionOf, startsRun, stateDoorReadsEvent } from '../src/receiver/harness-rows.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { harnessEvent } from './support/values/harness-events.mjs';
@@ -70,32 +70,6 @@ test('--session-start given to a receiver whose row does not take it is refused 
   for (const name of ['codex', 'agy']) assert.throws(() => startsRun(HARNESS_ROWS[name], { input: '', sessionStart: 'startup' }), (error) => refusedAs('bad-invocation')(error) && /one run/.test(error.message), name);
 });
 
-test("claude's and codex's prompt-side events carry the prompt in their JSON input, and pi's input event is the text itself", async () => {
-  const event = JSON.stringify({ session_id: 's', hook_event_name: 'UserPromptSubmit', prompt: 'the text' });
-  assert.equal(await promptOf(HARNESS_ROWS.claude, event), 'the text');
-  assert.equal(await promptOf(HARNESS_ROWS.codex, event), 'the text');
-  assert.equal(await promptOf(HARNESS_ROWS.pi, 'the text'), 'the text');
-});
-
-test("agy's prompt-side event names the transcript its text is read from, and the steps the model call newly showed are that text", async () => {
-  const event = JSON.stringify({ hookEventName: 'PostInvocation', transcriptPath: '/t.jsonl', initialNumSteps: 1 });
-  const transcript = ['{"step_index":0,"type":"USER_INPUT","content":"typed"}', '{"step_index":1,"type":"SYSTEM_MESSAGE","content":"woken"}'].join('\n');
-  const files = [];
-  const readFile = async (path) => { files.push(path); return transcript; };
-  assert.equal(await promptOf(HARNESS_ROWS.agy, event, { readFile }), 'typed\nwoken');
-  assert.deepEqual(files, ['/t.jsonl']);
-});
-
-test('a prompt-side event whose input is not what its row reads is refused as a bad invocation', async () => {
-  for (const input of ['not json', '[]', '{"prompt":3}']) await assert.rejects(promptOf(HARNESS_ROWS.claude, input), refusedAs('bad-invocation'), input);
-});
-
-test('an event that carries no prompt, such as a session starting, has none', async () => {
-  assert.equal(await promptOf(HARNESS_ROWS.claude, JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup' })), '');
-  assert.equal(await promptOf(HARNESS_ROWS.pi, ''), '');
-  assert.equal(await promptOf(HARNESS_ROWS.claude, ''), '', 'a receiver started by hand, with nothing on its input');
-});
-
 test("claude's and pi's receivers are armed by the session's events and read the event first; codex's and agy's run on their own", () => {
   assert.deepEqual([HARNESS_ROWS.claude.armedByEvents, HARNESS_ROWS.pi.armedByEvents, HARNESS_ROWS.codex.armedByEvents, HARNESS_ROWS.agy.armedByEvents], [true, true, false, false]);
 });
@@ -147,9 +121,10 @@ test('an event that names itself nowhere its row looks has no name, and --event 
   }
 });
 
-test("a state door reads its event from standard input where its row names the event or its session there, and reads nothing for pi and agy, whose doors give both as arguments", () => {
-  assert.deepEqual(['claude', 'codex', 'agy', 'pi'].map((name) => stateDoorReadsEvent(HARNESS_ROWS[name])), [true, true, false, false]);
-  assert.equal(stateDoorReadsEvent({ ...HARNESS_ROWS.pi, session: { from: 'event', field: 'session_id' } }), true, 'a row that names only its session in the event');
+test("a state door reads its event from standard input where its row names the event, its session or its end's reason there, and reads nothing for agy, whose plugin gives it all as arguments", () => {
+  assert.deepEqual(['claude', 'codex', 'agy', 'pi'].map((name) => stateDoorReadsEvent(HARNESS_ROWS[name])), [true, true, false, true]);
+  assert.equal(stateDoorReadsEvent({ ...HARNESS_ROWS.agy, session: { from: 'event', field: 'session_id' } }), true, 'a row that names only its session in the event');
+  assert.equal(stateDoorReadsEvent({ ...HARNESS_ROWS.agy, ends: HARNESS_ROWS.pi.ends }), true, "a row that names only its end's reason in the event");
 });
 
 test("a receiver reads the event that starts it from standard input where the session's events arm it or its row takes anything from the event, and reads nothing for agy, whose plugin gives it all as arguments", () => {
@@ -189,5 +164,14 @@ test("a claude SessionEnd whose reason was never measured, or that gives none, e
 
 test("an event a row does not name as its harness's end ends nothing, and a row with no end event ends on none of its events", () => {
   assert.equal(endsHarness(HARNESS_ROWS.claude, 'Stop', harnessEvent('claude', 'Stop')), false);
-  for (const [name, event] of [['agy', 'Stop'], ['codex', 'Stop'], ['pi', 'session_shutdown']]) assert.equal(endsHarness(HARNESS_ROWS[name], event, harnessEvent(name, event)), false, name);
+  assert.equal(endsHarness(HARNESS_ROWS.pi, 'agent_settled', harnessEvent('pi', 'agent_settled')), false);
+  for (const [name, event] of [['agy', 'Stop'], ['codex', 'Stop']]) assert.equal(endsHarness(HARNESS_ROWS[name], event, harnessEvent(name, event)), false, name);
+});
+
+test("pi's session_shutdown ends its harness process as pi quits, and not for /reload, after which the process goes on", () => {
+  assert.deepEqual([endsHarness(HARNESS_ROWS.pi, 'session_shutdown', harnessEvent('pi', 'session_shutdown')), endsHarness(HARNESS_ROWS.pi, 'session_shutdown', harnessEvent('pi', 'session_shutdown-reload'))], [true, false]);
+});
+
+test("a pi session_shutdown for another session command, a reason never measured, or none, ends nothing, so the member reads deaf rather than offline while its process may run on", () => {
+  for (const reason of ['new', 'resume', 'fork', 'a-reason-nobody-measured', undefined]) assert.equal(endsHarness(HARNESS_ROWS.pi, 'session_shutdown', harnessEvent('pi', 'session_shutdown', { reason })), false, String(reason));
 });

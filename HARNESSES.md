@@ -82,22 +82,30 @@ row's map gives it, and `check:docs` fails where the two disagree.
 | `session_start` | arms the receiver, with its reason; `startup`, `new`, `resume` and `fork` start a new run |
 | `agent_start` | turn-started |
 | `turn_start` | in-turn |
+| `message_start` | for a user message, arms the receiver, which writes read for the messages framed in its text |
 | `turn_end` | in-turn |
 | `agent_settled` | turn-ended |
-| `session_shutdown` | ends the receiver |
+| `session_shutdown` | ends the receiver; with reason `quit`, the harness's end |
 
 - **Hand-over:** the extension runs the receiver as its child; the receiver exits 0 with the message as `text` in its
   outcome, and the extension sends it with `sendUserMessage(text, { deliverAs: 'followUp' })`.
 - **Session and run:** the session id from the extension's session manager, given as `--session`; the reason from
   `session_start`, given as `--session-start`. Every command-line start is `startup`; `new`, `resume`, `fork` and
   `reload` come from in-session commands, and `reload` keeps the run.
-- **Read:** the text of a user message when it enters the conversation the model is shown, from the event's own
-  payload. Not `input`, which fires when a follow-up is typed, up to a turn before the model sees it.
-- **Harness process:** the extension's child has the pi process as its parent. pi never ends an extension's child, so
-  the door ends its receiver at `session_shutdown`, and the receiver watches its parent for a crash.
-- **End event:** none read; the receiver sees its harness process go, and watches it for a short while where it is
-  stopped.
-- **Door:** one extension file, loaded by pi; it does nothing unless `BOARD_MEMBER` names the member.
+- **Read:** `message_start`, given to the receiver whole, for a user message entering the conversation the model is
+  shown; its text is the message's text parts. A system or assistant message arms no receiver. Not `input`, which fires
+  when a follow-up is typed, up to a turn before the model sees it.
+- **Harness process:** the extension's children have the pi process as their parent. pi never ends an extension's
+  child and waits to exit for any it still holds, so at `session_shutdown` the extension first asks its receivers to
+  stop and lets go of them, then records the end. The receiver watches the pi process for a crash.
+- **End event:** `session_shutdown` with reason `quit`, as pi exits, on Ctrl+D, a hang-up or the end of print mode.
+  `/reload`, `/new`, `/resume` and `/fork` run it with their own name as the reason, after which the process goes on,
+  and a reason not measured is not taken as an end. `kill -9` runs none, and the receiver sees the pi process go.
+- **Turn events' order:** pi awaits each extension handler before the next event, and the extension awaits
+  `board-state` for each, so the turn's events reach the record in pi's order. pi 1.10.0 held the next event while a
+  handler waited.
+- **Door:** an extension, `dist/pi-extension/board-extension.mjs`, loaded with `pi -e`. It does nothing unless
+  `BOARD_MEMBER` names the member. A command it runs that refuses is told to the user with `ctx.ui.notify` as an error.
 - **Not offered:** a command outside the session that wakes it.
 
 ## agy (`agy`)

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { commandPath } from './commands.mjs';
-import { NO_CASE, settles } from '../values/watchdog.mjs';
+import { NO_CASE, eventually, settles } from '../values/watchdog.mjs';
 import { isAnEndedReader } from '../values/ended-reader.mjs';
 import { stoppedInEveryThread } from '../values/process-states.mjs';
 import { processIdentity, THIS_HOST } from '../../../src/harness-process.mjs';
@@ -131,7 +131,7 @@ function spawnWatched(command, args, { env, stdio, cwd, ownGroup = false }) {
   const exited = once(child, 'exit');
   const lifeline = child.stdio[3];
   lifeline.on('error', ignoringAnEndedReader);
-  child.once('exit', () => lifeline.end(`${ENDED}\n`));
+  child.once('exit', () => { if (lifeline.writable) lifeline.end(`${ENDED}\n`); });
   const ready = (async () => {
     try {
       await settles(NO_CASE, once(child, 'spawn'), `the shell that runs ${command} starts`);
@@ -266,6 +266,35 @@ async function stopped({ kill, ended, exited }, what) {
     await exited;
     throw error;
   }
+}
+
+/**
+ * Ends a command `startWatched` started and every process below it that still runs, such as the
+ * receivers a harness's stand-in or a hook's shell started, and resolves once each has ended, so
+ * none goes on writing to a board the case then removes. Each process is stopped as it is found, so
+ * none starts another while the rest are looked for, and all are then killed. A command that has
+ * already ended is left alone, with whatever it left running, as its id may be another process's.
+ *
+ * @param {{ pid: number, child: import('node:child_process').ChildProcess, exited: Promise<unknown> }} started
+ */
+export async function endWithItsDescendants({ pid, child, exited }) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const found = [];
+  for (let next = [pid]; next.length > 0; next = (await Promise.all(next.map(childrenOf))).flat()) {
+    for (const each of next) signalled(each, 'SIGSTOP');
+    found.push(...next);
+  }
+  for (const each of found) signalled(each, 'SIGKILL');
+  await exited;
+  await eventually(NO_CASE, async () => (await Promise.all(found.map(isRunning))).some(Boolean), (anyRuns) => !anyRuns, `every process below ${pid} has ended`);
+}
+
+/** The ids of process `pid`'s children; `pgrep` exits 1 where it has none. */
+async function childrenOf(pid) {
+  const { status, stdout, stderr } = await runProcess('pgrep', ['-P', String(pid)], { env: process.env });
+  if (status === 1) return [];
+  if (status !== 0) throw new Error(`pgrep could not list the children of ${pid}: ${stderr}`);
+  return stdout.split('\n').filter(Boolean).map(Number);
 }
 
 /**

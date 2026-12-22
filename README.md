@@ -495,7 +495,7 @@ row's hand-over. The harnesses:
 | Harness | How a message is handed over | Where read comes from |
 | --- | --- | --- |
 | `claude` | The receiver, run as a Claude Code hook with `asyncRewake`, exits 2 with the wake on standard error, which wakes the session, idle or busy. A wake is at most 50,000 bytes, the most Claude Code keeps of a hook's blocking error. Claude Code ends the hook at its `timeout`, which is at most 2,147,483 seconds, so the receiver renews itself a minute before that. Its session is the hook event's `session_id`, and a `SessionStart` whose `source` is `startup`, `resume` or `fork` starts a new run. `compact` keeps the run, since the process lives on; `clear` gives the session a new id, which was handed nothing. | The receiver armed by `UserPromptSubmit` reads the hook's JSON input before it arms. |
-| `pi` | The receiver exits 0 printing `{ "read", "queued", "refused", "handedOver", "failed", "ended", "text" }`, a wake being at most the board's largest message. Its session is `--session`, and `--session-start` gives the reason of a `session_start` event: `startup`, `new`, `resume` and `fork` start a new run, and `reload` keeps it. | The receiver armed when a user message enters the conversation the model is shown reads that message's text from standard input before it arms. |
+| `pi` | The receiver exits 0 printing `{ "read", "queued", "refused", "handedOver", "failed", "ended", "text" }`, a wake being at most the board's largest message. Its session is `--session`, and `--session-start` gives the reason of a `session_start` event: `startup`, `new`, `resume` and `fork` start a new run, and `reload` keeps it. | The receiver armed when a user message enters the conversation the model is shown takes pi's `message_start` event, as JSON, on standard input, and writes read for the messages framed in that message's text before it arms; plain text is refused as a bad invocation. A `message_start` for a system or assistant message carries no text to read, and the extension runs no receiver for one. |
 | `agy` | The receiver, which the agent starts as a background command at the plugin's request, exits 0 with the wake's text alone on standard output, which agy hands the agent when the command ends, idle or busy. A wake is at most 9,500 bytes as agy carries it, each line end taking two, under the 10,000 or so bytes agy passes whole before it cuts an output to its head and tail. Its session is `--session`, the agy conversation's id, and a conversation is one run. | The plugin's `PostInvocation` hook reads, from the conversation's transcript, the steps the model call newly showed the model. |
 | `codex` | The receiver runs `codex queue --thread <session> --message <wake>` for each wake, a wake being at most 100,000 bytes, and keeps running. Its session is the hook event's `session_id`, the Codex thread's UUID: the receiver is started by Codex's `SessionStart` hook, with that event on standard input. A thread is one run, since a queued message is held by the thread rather than a process. A queue that fails is reported in `failed` and not tried on that thread again, so later messages still go. | Codex's `UserPromptSubmit` hook runs `board-read`. |
 
@@ -503,15 +503,16 @@ A receiver with no session from where its row says does not start, and one given
 where its row does not take it is refused. A session id is a letter or digit, then letters, digits, `_` and `-`, at
 most 128 in all, as a UUID is.
 
-pi has no hook for this, so its row relies on an extension the integrator writes. The extension runs `board-receive
---harness pi --session <session> --session-start <reason>`, the session being `ctx.sessionManager.getSessionId()` and
-the reason the `session_start` event's `reason`, on each such event, with nothing on its standard input. When the
-receiver exits 0 with `text` in its printed value, a wake or the note that renews it, the extension sends `text` as a follow-up message
-(`sendUserMessage(text, { deliverAs: 'followUp' })`). When a user message enters the conversation the model is shown,
-it runs the same command, without `--session-start`, with that message's text, from the event's own payload, on
-standard input. pi's `input` event is not that event: it fires when a follow-up is typed, up to a turn before the model
-sees it. Any other exit means the receiver handed nothing over, and
-its reason is on standard error.
+pi's door is an extension, `dist/pi-extension/board-extension.mjs`, built with the other commands. Start each pi
+session on the board with `pi -e /path/to/agent-board/dist/pi-extension/board-extension.mjs` and `BOARD_MEMBER` naming
+its member, set for that session alone. A session without it is not on the board, and the extension does nothing in
+it. The extension arms the receiver when the session starts, with the `session_start` event's reason, and again when a
+user message enters the conversation the model is shown, fed pi's `message_start` event, whose message's text marks
+the messages framed in it read; a system or assistant message arms none. pi's `input` event is not that event: it fires when a follow-up is typed, up to a
+turn before the model sees it. A receiver that ends with a wake has the extension send it as a follow-up message. The
+extension records the session's turn on pi's turn events, awaiting each so the record keeps pi's order, records the pi
+process's end when pi quits. At `session_shutdown` it first stops its receivers, since pi ends none of an extension's
+processes, and lets pi exit without them. A command that refuses is told to the user as an error.
 
 Claude Code's door is a plugin, `dist/claude-plugin/`, built with the other commands. Start each Claude Code session on
 the board with `claude --plugin-dir /path/to/agent-board/dist/claude-plugin` and `BOARD_MEMBER` naming its member, set

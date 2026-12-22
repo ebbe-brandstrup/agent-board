@@ -6,7 +6,7 @@ import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { runCommand } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { frameShown } from './support/values/frames.mjs';
-import { harnessEvent } from './support/values/harness-events.mjs';
+import { harnessEvent, piUserMessage } from './support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 
 /*
@@ -33,7 +33,7 @@ test('a bad invocation exits 1, never the 2 a harness reads as its own signal, w
 test('on a NATS board with no keeper it refuses, exit 1, with the reason on standard error', async () => {
   const config = path.join(await scratch(), 'nats.json');
   await writeFile(config, JSON.stringify({ adapter: 'nats', server: 'tls://board.example:4222', issuer: 'ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA' }));
-  const { status, stderr } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], { ...process.env, BOARD_CONFIG: config, BOARD_KEEPER: '' }, { stdin: frameOf({ id: A_MESSAGE, thread: A_MESSAGE }, 'handed over') });
+  const { status, stderr } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], { ...process.env, BOARD_CONFIG: config, BOARD_KEEPER: '' }, { stdin: piUserMessage(frameOf({ id: A_MESSAGE, thread: A_MESSAGE }, 'handed over')) });
   assert.equal(status, 1);
   assert.match(stderr, /^board-read: the NATS board takes a member's credential from its keeper; start one with `board keep`/);
 });
@@ -69,7 +69,7 @@ describe('board-read on a local board', () => {
       const shown = [];
       for (const text of ['one', 'two']) shown.push(frameOf((await board.run(['post', '--from', builder, '--to', critic, text])).value, text));
       await board.grant({ ...GRANTS, members });
-      const { status, stdout, stderr } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], board.envOf(critic), { stdin: shown.join('\n') });
+      const { status, stdout, stderr } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], board.envOf(critic), { stdin: piUserMessage(shown.join('\n')) });
       const answer = JSON.parse(stdout);
       assert.deepEqual([status, answer.refused], [1, 'not-granted'], stdout);
       assert.match(answer.why, why);

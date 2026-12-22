@@ -1,6 +1,6 @@
 import { isOfOneMessage } from '../refusal.mjs';
 import { framedIds } from './frame.mjs';
-import { promptOf } from './harness-rows.mjs';
+import { promptOf } from './prompts.mjs';
 
 /**
  * Writes read for the messages a session shows it has: each message framed in the text of the

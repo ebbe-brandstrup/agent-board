@@ -1,5 +1,7 @@
 {
-  "recorded": "pi 1.8.0, T1's probe: the agent_start handler's event in ~/.cache/agent-board-never-silent/probe/pi/logs/s1.log, as the probe logged it: only the fields reason, source, text, streamingBehavior, previousSessionFile, messageType, prompt, willRetry, toolName and message.role, where present; the session id is the extension context's",
-  "sessionId": "01a26959-f844-7756-9892-38a03664e289",
-  "event": {}
+  "recorded": "pi 1.10.0, T9's recording probe: the agent_start of `pi -p`'s prompt, whole, from ~/.cache/agent-board-never-silent/probe/pi/t9/dumps/p1/004-agent_start.json; the session id is the extension context's",
+  "sessionId": "01a29b44-ab64-72e9-bfb9-056d195f0646",
+  "event": {
+    "type": "agent_start"
+  }
 }

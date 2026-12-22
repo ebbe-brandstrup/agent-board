@@ -11,7 +11,7 @@ import { natsServerPerFile } from './support/places/nats/server.mjs';
 import { allInTurn, isStopped, killIfStill, runCommand, startWatched, stopAll, textOf } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { frameShown } from './support/values/frames.mjs';
-import { harnessEvent } from './support/values/harness-events.mjs';
+import { harnessEvent, piUserMessage } from './support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { processIdentity } from '../src/harness-process.mjs';
@@ -117,9 +117,9 @@ describe('board-receive on a local board', () => {
     assert.deepEqual([status, (await board.run(['state', critic])).value.state], [2, 'working']);
   });
 
-  test("A4 fed the text of pi's input event, which shows a message, a receiver writes read for that message, then hands over the next one as its text", async () => {
+  test("A4 fed pi's message_start for a user message that shows a message, a receiver writes read for that message, then hands over the next one as its text", async () => {
     const [first, second] = [await post('one'), await post('two')];
-    const { status, stdout } = await receive(['--harness', 'pi', '--session', 'a-pi-session'], frameOf(first, 'one'));
+    const { status, stdout } = await receive(['--harness', 'pi', '--session', 'a-pi-session'], piUserMessage(frameOf(first, 'one')));
     assert.deepEqual([status, JSON.parse(stdout)], [0, { read: [first.id], queued: [], refused: [], handedOver: [second.id], failed: [], ended: 'handed-over', text: frameOf(second, 'two') }]);
     assert.equal(typeof (await board.run(['facts', first.id, '--as', critic])).value.read, 'string');
   });
