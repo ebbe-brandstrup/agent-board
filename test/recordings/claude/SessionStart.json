@@ -1,0 +1,11 @@
+{
+  "recorded": "Claude Code 2.1.346, T1's probe: the SessionStart hook's standard input in ~/.cache/agent-board-never-silent/probe/claude/dumps/20261212T092120.909-SessionStart-62402.json, the home folder written as /home/someone",
+  "event": {
+    "session_id": "4b60c94c-fe3a-439a-9049-532f3d1a314b",
+    "transcript_path": "/home/someone/.claude/projects/-home-someone--cache-agent-board-never-silent-probe-claude-work/4b60c94c-fe3a-439a-9049-532f3d1a314b.jsonl",
+    "cwd": "/home/someone/.cache/agent-board-never-silent/probe/claude/work",
+    "hook_event_name": "SessionStart",
+    "source": "startup",
+    "model": "claude-haiku-5-5"
+  }
+}

@@ -11,7 +11,12 @@ guarantees, each seen working against a real session.
 Every harness meets the board through the same parts. Only the data differs.
 
 - **A receiver**, one per member, waits beside the session as a child of the harness process and hands each message
-  over into the session. Its parent is the harness process, so the board sees the harness end when the parent goes.
+  over into the session. Its harness process is its parent, or, where a shell wraps its command, as Linux's `/bin/sh`
+  does, the first process above that shell; the board sees the harness end when that process goes.
+- **A harness's end** is recorded on the member's record, for the harness process the record names, so every reader of
+  that record reads the member offline. The receiver records it where it sees its harness process go, judged by that
+  process's identity, watching it a short while where it is stopped first, as a harness that is ending stops it; a door
+  records it on the event its harness runs as it ends, where it has one.
 - **A hand-over** is the one way the harness takes text into its session without anything typed: the receiver exits
   with the text, or runs a command that queues it.
 - **A session id and a run.** The session is the conversation the board records hand-overs under. A run is one process
@@ -46,17 +51,29 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **Session and run:** `session_id` from the hook's input; `source` says whether a run starts. `compact` keeps the run.
   `clear` gives a new id, and a wake pending across it is delivered into the new session, whose read is then true.
 - **Read:** the `prompt` field of `UserPromptSubmit`.
-- **Harness process:** the hook's parent is the claude process, even for a hook command wrapped in a shell.
-  `SessionEnd` fires on `/exit`, `/clear` and a closed window, never on `kill -9`, so the board relies on the parent.
+- **Harness process:** a hook command runs through `/bin/sh -c`. On macOS the shell runs the command in its own place,
+  so the hook's parent is the claude process; on Linux, where `/bin/sh` is `dash`, the shell stays as the hook's parent,
+  and the claude process is above it. `SessionEnd` fires on `/exit`, `/clear` and a closed window, never on `kill -9`,
+  so the board relies on the harness process as well.
+- **End event:** `SessionEnd` with reason `prompt_input_exit` (`/exit`) or `other` (a closed window or a signal), the
+  reasons measured to end the process. `clear` keeps the process with a new session, and a reason not measured is not
+  taken as an end. Claude Code ends the receiver before it exits, so the receiver never sees its harness process go on a
+  normal end. In print mode Claude Code let a `SessionEnd` hook with a `timeout` of 30 run 11 seconds to its end.
 - **Turn events' order:** Claude Code runs a turn's hooks one after another, but for one run with `asyncRewake`, which
   runs beside the hooks after it. The receiver, which records the turn's start, runs so: in a turn with two tool calls
   on Claude Code 2.1.353, `PreToolUse` and `PostToolUse` each ran while the `UserPromptSubmit` hook that started before
   them was still running. So a turn's events can land out of the order they were made in, and the board orders them by
   the time each was made.
-- **Door:** a plugin folder whose hooks run the receiver and the state door.
-- **Not offered:** a background wake in print mode (`claude -p`), where the hook would block the run; the door arms no
-  receiver there, and such a run's messages wait for the member's next session. No command outside the session wakes
-  it.
+- **Door:** a plugin folder, `dist/claude-plugin/`, loaded with `claude --plugin-dir`. Its hooks run the receiver on
+  `SessionStart` and `UserPromptSubmit` and the state door on the other events above and on `SessionEnd`, as the member
+  `BOARD_MEMBER` names; a session without it is not on the board, and the plugin does nothing in it. In print mode,
+  Claude Code 2.1.354 parses each of the plugin's answers as a hook's JSON output and ignores the keys it does not know,
+  on every event the plugin runs on.
+- **Not offered:** a background wake outside an interactive session, where the hook would block the run. Claude Code
+  names an interactive session to its hooks as `CLAUDE_CODE_ENTRYPOINT=cli` and print mode (`claude -p`) as `sdk-cli`;
+  the receiver arms only for `cli`, or where the variable is not set, so print mode and any entrypoint not measured,
+  such as an SDK's, arm nothing, and such a run's messages wait for the member's next session or get their
+  undeliverable fact. No command outside the session wakes it.
 
 ## pi (`pi`)
 
@@ -78,6 +95,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
   payload. Not `input`, which fires when a follow-up is typed, up to a turn before the model sees it.
 - **Harness process:** the extension's child has the pi process as its parent. pi never ends an extension's child, so
   the door ends its receiver at `session_shutdown`, and the receiver watches its parent for a crash.
+- **End event:** none read; the receiver sees its harness process go, and watches it for a short while where it is
+  stopped.
 - **Door:** one extension file, loaded by pi; it does nothing unless `BOARD_MEMBER` names the member.
 - **Not offered:** a command outside the session that wakes it.
 
@@ -95,10 +114,13 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **Read:** the part of the conversation's transcript the model call newly showed the model, which `PostInvocation`
   names by the step count at the call's start.
 - **Harness process:** the background command's parent is the agy process; SIGHUP reaches the receiver on every
-  ending, `kill -9` included.
-- **Door:** the agy plugin's hooks.
+  ending, `kill -9` included, while the agy process still runs, and the process is gone a fraction of a second later.
+- **End event:** none; the receiver watches its parent after SIGHUP.
+- **Door:** a plugin folder, `dist/agy-plugin/`, whose hooks answer as the member `BOARD_MEMBER` names; a session
+  without it is not on the board, and the plugin does nothing in it.
 - **Fork and clear:** both start a new conversation in the same process. The door asks whether a waiter is attached for
-  its own conversation, so the new conversation starts its receiver and retires the old one.
+  its own conversation, so the new conversation starts its receiver and retires the old one. A waiter attached for a
+  conversation of another agy process is that session's, and the door leaves it be.
 - **Not offered:** a session-start or session-end event; a command outside the session that wakes it.
 
 ## Codex (`codex`)
@@ -122,6 +144,7 @@ row's map gives it, and `check:docs` fails where the two disagree.
   own codex process and `/exit` ends it. In the default mode the sessions run in a shared daemon that outlives the
   terminal, is every hook's parent, and ends a session only when it unloads the thread, so the board could not see the
   session end.
+- **End event:** none; the receiver sees its harness process go, and watches it for a short while where it is stopped.
 - **Hooks:** a hook runs only once Codex trusts it, and an untrusted one is skipped without a word. `SessionStart`
   fires at the first prompt, not at launch.
 - **Door:** a hooks configuration that runs the receiver and the state door.
@@ -139,6 +162,8 @@ Each requirement fills a field of the harness's row in the harness table.
 | A way to run a receiver beside the session as a child of the harness process, from its events or at its start | `armedByEvents` |
 | The most text one hand-over carries whole, counted with its line ends | `maxBytes`, `lineEndBytes` |
 | How long the harness lets the receiver wait | `longestWait` |
+| In which sessions it runs a receiver beside the session | `background` |
+| The event it runs as its process ends, if any, and the reasons of it measured to end the process | `ends` |
 | Events that mark a turn's start, its progress and its end | `events` |
 | A way for a door to learn which event it was run for: a field of the event, or the hook or handler it runs in | `eventName` |
 

@@ -43,8 +43,9 @@ import { BoardRefusal } from './refusal.mjs';
  * - `memberState(member)` resolves to `{ state, since, means }` at the clock's now, with the recorded
  *   harness process checked through `harnessLives` (`stateOf`); `since` is absent where it is unknown,
  *   and `means` is what the state means (`meaningOfState`).
- * - `present(member)` resolves to `{ present, receiver? }`, both read from one record: whether that
- *   state is `working` or `listening`, and the record's waiter, absent where it holds none.
+ * - `present(member)` resolves to `{ present, receiver?, session?, harness? }`, all read from one
+ *   record: whether that state is `working` or `listening`, the record's waiter, the session the
+ *   record is about and the harness process it names, each absent where the record holds none.
  * - `heartbeat(member, ttl)` applies a `heartbeat` event, with the record's harness process checked.
  *   Its lease lasts `ttl` milliseconds from the moment it is made on the record it is written to, so
  *   one made again, or by a process that was paused, gives no lease of an earlier moment. It resolves
@@ -75,8 +76,7 @@ export function memberRecordOperations(store, { clock, harnessLives }) {
     present: async (member) => {
       const record = await store.read(member);
       const { present } = presenceOf(record, await readingOf(record, clock.now()));
-      const receiver = armedReceiverOf(record);
-      return receiver === undefined ? { present } : { present, receiver };
+      return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
     },
     heartbeat: async (member, ttl) => {
       let seen;
@@ -88,6 +88,10 @@ export function memberRecordOperations(store, { clock, harnessLives }) {
       return presenceOf(written, written === seen.record ? seen.reading : await readingOf(written, seen.reading.now));
     },
   };
+}
+
+function withoutAbsent(answer) {
+  return Object.fromEntries(Object.entries(answer).filter(([, value]) => value !== undefined));
 }
 
 /**

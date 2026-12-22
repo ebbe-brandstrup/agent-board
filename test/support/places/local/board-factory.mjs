@@ -78,9 +78,10 @@ export async function withNoForwarder(base, scratch) {
  *   (`forwarderStarter`) as well as the ones `start()` did: those run in the board folder
  *   (`boardProcesses`), whether or not they hold the lease.
  * - `port(timing)` opens the board's port in this process, as a command run from `bin` opens it.
- * - `present(member)` resolves to whether `member` is present, as the board's port answers `present`: one
- *   port the board opens in this process once and asks for every member, as every member's
- *   commands on this board run as one.
+ * - `present(member)` resolves to whether `member` is present, as the board's port answers `present`, and
+ *   `memberRecord(member)` to the member's record, as it answers `memberRecord`: one port the board
+ *   opens in this process once and asks for every member, as every member's commands on this board
+ *   run as one.
  *   A case waits for a member's presence by asking this again, since the board signals no change of
  *   presence, and a watch on the folder that holds it, on macOS's FSEvents, starts late enough to
  *   miss the write; each ask goes through the port in this process, so it starts no process.
@@ -154,6 +155,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     afterAPass: (marker) => afterAPass(board, marker),
     port: (timing = systemTiming) => openLocalBoard(folder, timing, { running: commandPath('board'), env }),
     present: async (member) => (await (presencePort ??= board.port()).present(MemberId.parse(member))).present,
+    memberRecord: (member) => (presencePort ??= board.port()).memberRecord(MemberId.parse(member)),
     start: async () => {
       await letForwardersRun(true);
       forwarders.push(await startForwarder(env, home, folder, closing.signal));

@@ -1,9 +1,10 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, eventNameOf, handOverCommand, harnessRow, meaningOf, promptOf, receiverReadsEvent, requireEventName, sessionOf, startsRun, stateDoorReadsEvent } from '../src/receiver/harness-rows.mjs';
+import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, endsHarness, eventNameOf, handOverCommand, harnessRow, meaningOf, promptOf, receiverReadsEvent, requireEventName, runsInBackground, sessionOf, startsRun, stateDoorReadsEvent } from '../src/receiver/harness-rows.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { SessionId } from '../src/session-id.mjs';
+import { harnessEvent } from './support/values/harness-events.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
@@ -162,4 +163,31 @@ test('an event that must be named and is not is refused as a bad invocation sayi
   assert.throws(() => requireEventName(HARNESS_ROWS.claude, { input: '{}' }), (error) => refusedAs('bad-invocation')(error) && /hook_event_name/.test(error.message));
   assert.throws(() => requireEventName(HARNESS_ROWS.agy, { input: JSON.stringify({ hookEventName: 'Stop' }) }), (error) => refusedAs('bad-invocation')(error) && /--event/.test(error.message));
   assert.throws(() => requireEventName(HARNESS_ROWS.pi, { input: '' }), (error) => refusedAs('bad-invocation')(error) && /--event/.test(error.message));
+});
+
+test("claude runs no receiver in the background in print mode, which its hooks' environment names by CLAUDE_CODE_ENTRYPOINT=sdk-cli, and does in an interactive session, named cli, and with the variable unset", () => {
+  assert.equal(runsInBackground(HARNESS_ROWS.claude, { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }), false);
+  for (const env of [{ CLAUDE_CODE_ENTRYPOINT: 'cli' }, {}]) assert.equal(runsInBackground(HARNESS_ROWS.claude, env), true, JSON.stringify(env));
+});
+
+test('a claude session whose entrypoint was never measured, such as one an SDK drives, runs no receiver beside it', () => {
+  for (const entrypoint of ['sdk-ts', 'sdk-py', 'an-entrypoint-nobody-measured']) assert.equal(runsInBackground(HARNESS_ROWS.claude, { CLAUDE_CODE_ENTRYPOINT: entrypoint }), false, entrypoint);
+});
+
+test('every other row runs its receiver beside its session whatever the environment says', () => {
+  for (const name of ['pi', 'codex', 'agy']) assert.equal(runsInBackground(HARNESS_ROWS[name], { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }), true, name);
+});
+
+test("claude's SessionEnd ends its harness process for the reasons measured to end it, /exit's and a closed window's or a signal's, and not for clear, after which the process goes on", () => {
+  const ends = (recording, fields) => endsHarness(HARNESS_ROWS.claude, 'SessionEnd', harnessEvent('claude', recording, fields));
+  assert.deepEqual([ends('SessionEnd'), ends('SessionEnd', { reason: 'other' }), ends('SessionEnd-clear')], [true, true, false]);
+});
+
+test("a claude SessionEnd whose reason was never measured, or that gives none, ends nothing, so the member reads deaf rather than offline while its process may run on", () => {
+  for (const reason of ['resume', 'logout', 'a-reason-nobody-measured', undefined]) assert.equal(endsHarness(HARNESS_ROWS.claude, 'SessionEnd', harnessEvent('claude', 'SessionEnd', { reason })), false, String(reason));
+});
+
+test("an event a row does not name as its harness's end ends nothing, and a row with no end event ends on none of its events", () => {
+  assert.equal(endsHarness(HARNESS_ROWS.claude, 'Stop', harnessEvent('claude', 'Stop')), false);
+  for (const [name, event] of [['agy', 'Stop'], ['codex', 'Stop'], ['pi', 'session_shutdown']]) assert.equal(endsHarness(HARNESS_ROWS[name], event, harnessEvent(name, event)), false, name);
 });

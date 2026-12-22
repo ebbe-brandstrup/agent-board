@@ -5,7 +5,7 @@ import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { ASKS } from '../src/receiver/receiver-walk.mjs';
 import { stateOf } from '../src/member-state.mjs';
 import { timeText } from '../src/time-forms.mjs';
-import { HARNESS, keptRecord, messageSaying, NEWER, recorded, recordedKinds, session, SINCE_EPOCH, walked } from './support/values/receiver/walked.mjs';
+import { HARNESS, HARNESS_END_MS, keptRecord, messageSaying, NEWER, recorded, recordedKinds, session, SINCE_EPOCH, walked } from './support/values/receiver/walked.mjs';
 
 const asATerminalWritesIt = (text) => Buffer.byteLength(text.replaceAll('\n', '\r\n'));
 const refusal = new BoardRefusal('no-board', 'the board refused mid-wait');
@@ -67,7 +67,7 @@ test("A15 a receiver whose clock steps back while it waits is recorded as ended,
     const stepsBackDuringTheLook = (_ask, seen) => { seen.time -= 2000; };
     const process = (_ask, { looks }) => ({ stopped: false, sessionEnded: false, [ending]: looks > 0 });
     await walked({ harness: HARNESS_ROWS.claude }, { next: stepsBackDuringTheLook, process, armed: kept.armed, record: kept.record }, asks);
-    assert.equal(asks.at(-1).time, -2000, 'the end is stamped before the arming');
+    assert.equal(asks.at(-1).time, ending === 'stopped' ? -2000 + HARNESS_END_MS : -2000, 'the end is stamped before the arming, a stopped receiver once it has watched its harness process');
     assert.ok(withdrawn(kept.current()), JSON.stringify(kept.current()));
     assert.equal(stateAt(kept, -2000), state);
   }
@@ -141,4 +141,33 @@ test('a receiver that never armed, as its session had ended, records nothing', a
   const asks = [];
   await walked({ harness: HARNESS_ROWS.claude }, { process: () => ({ stopped: false, sessionEnded: true }) }, asks);
   assert.deepEqual(asks.map(({ ask }) => ask), [ASKS.process]);
+});
+
+test("a receiver asked to stop watches its harness process for the board's harness-end bound, and where the process goes within it records its harness ended, so its member reads offline", async () => {
+  const kept = keptRecord();
+  const asks = [];
+  let stoppedAt;
+  const process = (_ask, { looks, time }) => {
+    if (looks > 0) stoppedAt ??= time;
+    return { stopped: looks > 0, sessionEnded: stoppedAt !== undefined && time >= stoppedAt + HARNESS_END_MS / 2 };
+  };
+  const outcome = await walked({ harness: HARNESS_ROWS.agy }, { process, armed: kept.armed, record: kept.record }, asks);
+  assert.equal(outcome.ended, 'stopped');
+  assert.deepEqual(recordedKinds(asks).filter((kind) => kind !== 'wait').slice(-2), ['harness-ended', 'waiter-ended']);
+  assert.equal(stateAt(kept, asks.at(-1).time), 'offline');
+});
+
+test("a receiver asked to stop whose harness process lives past the harness-end bound records only its waiter ended, once it has watched for the bound", async () => {
+  const kept = keptRecord();
+  const asks = [];
+  let stoppedAt;
+  const process = (_ask, { looks, time }) => {
+    if (looks > 0) stoppedAt ??= time;
+    return { stopped: looks > 0, sessionEnded: false };
+  };
+  await walked({ harness: HARNESS_ROWS.agy }, { process, armed: kept.armed, record: kept.record }, asks);
+  const ends = recorded(asks).filter(({ kind }) => kind !== 'waiter-armed');
+  assert.deepEqual(ends.map(({ kind }) => kind), ['waiter-ended']);
+  assert.ok(ends[0].at >= stoppedAt + HARNESS_END_MS, `${ends[0].at} < ${stoppedAt} + ${HARNESS_END_MS}`);
+  assert.equal(stateAt(kept, ends[0].at), 'deaf');
 });

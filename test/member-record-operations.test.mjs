@@ -198,3 +198,10 @@ test('A32 a member\'s state is answered with what it means, in the board\'s word
   clock.advance(1000);
   assert.equal((await ops.memberState(critic)).means, meaningOfState('deaf'));
 });
+
+test("present names, beside the member's presence and armed receiver, the session and the harness process of the one record it read them from, and none of them where there is no record", async () => {
+  const { ops } = operations();
+  assert.deepEqual(await ops.present(critic), { present: false });
+  await ops.recordBaseline(critic, armed(START + 1000));
+  assert.deepEqual(await ops.present(critic), { present: true, receiver: waiter, session: session.toString(), harness });
+});

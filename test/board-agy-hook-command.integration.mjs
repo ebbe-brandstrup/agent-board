@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { agyPluginPath, commandPath } from './support/places/commands.mjs';
+import { commandPath, doorPath } from './support/places/commands.mjs';
 import { agySessionsForEachTest } from './support/places/harness/agy-sessions.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
-import { runProcess } from './support/places/run-board.mjs';
+import { runProcess, startWatched } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
+import { WAIT_SLICE_MS } from '../src/receiver/receiver-walk.mjs';
+import { DEFAULT_LEASES } from '../src/timing.mjs';
 import { frameShown } from './support/values/frames.mjs';
 import { harnessEvent } from './support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
@@ -22,9 +24,22 @@ import { GRANTS, MEMBERS } from './support/values/members.mjs';
 
 const { builder, critic } = MEMBERS;
 const scratch = scratchFolders('board-agy-hook-command-');
-const PLUGIN = agyPluginPath();
+const PLUGIN = doorPath('agy');
 const PLUGIN_HOOKS = JSON.parse(readFileSync(path.join(PLUGIN, 'hooks.json'), 'utf8'))['agent-board'];
 const CONVERSATION = 'conversation-a';
+/**
+ * How long a case's agy process lives on after its SIGHUP, as agy does for a fraction of a second:
+ * midway between a receiver's wait slice, so the receiver looks at it while it still runs, and the
+ * board's harness-end lease, which the receiver watches it for. A loaded host makes the receiver
+ * notice its stop later, which can only find the process already gone and pass without the watch,
+ * never fail with it: from whenever it looks, it watches longer than this.
+ */
+const AGY_GONE_AFTER_SIGHUP_MS = (WAIT_SLICE_MS + DEFAULT_LEASES.harnessEnd) / 2;
+assert.ok(WAIT_SLICE_MS < DEFAULT_LEASES.harnessEnd, 'a receiver looks at its stop within the harness-end lease, so a gap between the two exists');
+/** A stand-in agy process: it runs the receiver command it is given as its background command, and exits that long after its SIGHUP. */
+const AGY_ENDING_AFTER_SIGHUP = `const child = require('node:child_process').spawn(process.argv[1], process.argv.slice(2), { stdio: 'ignore' });
+process.on('SIGHUP', () => setTimeout(() => process.exit(0), ${AGY_GONE_AFTER_SIGHUP_MS}));
+child.on('exit', () => {});`;
 /** The receiver command the plugin has the agent run for the critic in `CONVERSATION`, written out by hand. */
 const RECEIVER_COMMAND = `node ${path.join(PLUGIN, 'board-receive.mjs')} --as ${critic} --harness agy --session ${CONVERSATION}`;
 
@@ -50,19 +65,33 @@ function runHook(args, env = {}) {
   return runProcess(process.execPath, [commandPath('board-agy-hook'), ...args], { env: { ...rest, ...env }, stdin: event });
 }
 
-test('with no member named, each hook as a process answers its nothing, with no board opened', async () => {
-  const answers = await Promise.all(['post-invocation', 'stop', 'pre-tool-use'].map(async (name) => (await runHook([name])).stdout));
-  assert.deepEqual(answers, ['{}', '{}', '']);
+/** What each of the plugin's hooks answers where it has nothing to say, by the agy event it runs for. */
+const NOTHING = { PreInvocation: '{}', PostInvocation: '{}', Stop: '{}', PreToolUse: '' };
+/** The process environment, less what would name a member or a board, with `env` over it. */
+const withoutBoard = (env) => {
+  const { BOARD_MEMBER, BOARD_CONFIG, ...rest } = process.env;
+  return { ...rest, ...env };
+};
+
+test('A27 without BOARD_MEMBER each of the plugin\'s hooks, fed its recorded event, answers its nothing and touches no board', async () => {
+  assert.deepEqual(Object.keys(PLUGIN_HOOKS).sort(), Object.keys(NOTHING).sort());
+  for (const event of Object.keys(PLUGIN_HOOKS)) {
+    const { status, stdout, stderr } = await runPluginHook(event, harnessEvent('agy', event), withoutBoard({ BOARD_CONFIG: '/nowhere/config.json' }));
+    assert.deepEqual([status, stdout, stderr], [0, NOTHING[event], ''], event);
+  }
+});
+
+test('A27 with a board that refuses, each of the plugin\'s hooks, fed its recorded event, answers its nothing, exit 0, with the reason on standard error for each event that reaches the board', async () => {
+  for (const event of Object.keys(PLUGIN_HOOKS)) {
+    const { status, stdout, stderr } = await runPluginHook(event, harnessEvent('agy', event), withoutBoard({ BOARD_MEMBER: critic, BOARD_CONFIG: '/nowhere/config.json' }));
+    assert.deepEqual([status, stdout], [0, NOTHING[event]], event);
+    if (event !== 'PreToolUse') assert.ok(stderr.includes('/nowhere/config.json'), `${event}: ${stderr}`);
+  }
 });
 
 test('an unknown hook name exits 1 with the reason on standard error and nothing on standard output', async () => {
   const { status, stdout, stderr } = await runHook(['no-such-hook']);
   assert.deepEqual([status, stdout, stderr === ''], [1, '', false]);
-});
-
-test('a board that cannot be reached leaves a hook answering its nothing, with the reason on standard error', async () => {
-  const { stdout, stderr } = await runHook(['stop'], { BOARD_MEMBER: critic, PLUGIN_ROOT: '/plugin', BOARD_CONFIG: '/nowhere/config.json' });
-  assert.deepEqual([stdout, stderr.startsWith('board-agy-hook stop:')], ['{}', true]);
 });
 
 test("fed agy's PreToolUse for the receiver command its Stop names, the plugin's hook allows it", async () => {
@@ -95,9 +124,31 @@ describe("the agy plugin's hooks on a local board", () => {
     assert.deepEqual(JSON.parse(await readFile(path.join(files.artifactDirectoryPath, 'scratch', 'agent-board-send-back.json'), 'utf8')), { armed: null, prompts: 1 });
   });
 
-  test("A26 fed agy's PreInvocation, the plugin's hook records the turn's start, so its member reads working, and answers {}", async () => {
-    const { status, stdout } = await runPluginHook('PreInvocation', harnessEvent('agy', 'PreInvocation', { conversationId: CONVERSATION, rootConversationId: CONVERSATION }), env());
-    assert.deepEqual([status, stdout, (await board.run(['state', critic])).value.state], [0, '{}', 'working']);
+  test("A26 each recorded event the agy row maps writes its meaning through the plugin's hooks: PreInvocation starts the turn, PostInvocation keeps it, and Stop ends it", async () => {
+    const files = await conversationFiles([['USER_INPUT', { content: 'begin' }], ['PLANNER_RESPONSE', { content: 'ok' }]]);
+    const hook = (event) => runPluginHook(event, harnessEvent('agy', event, { conversationId: CONVERSATION, rootConversationId: CONVERSATION, ...files }), env());
+    const stateNow = async () => (await board.run(['state', critic])).value;
+    const started = await hook('PreInvocation');
+    const { state, since } = await stateNow();
+    assert.deepEqual([started.status, started.stdout, state], [0, '{}', 'working']);
+    const within = await hook('PostInvocation');
+    const stillWorking = await stateNow();
+    assert.deepEqual([within.status, within.stdout, stillWorking.state, stillWorking.since], [0, '{}', 'working', since]);
+    const ended = await hook('Stop');
+    assert.deepEqual([ended.status, JSON.parse(ended.stdout).decision, (await stateNow()).state], [0, 'continue', 'deaf']);
+  });
+
+  test("P-STATE a receiver whose agy process ends as agy ends, its SIGHUP first and the process gone after it, records that process's end, so its member reads offline, its end held in the record", async ({ signal }) => {
+    const receiver = [process.execPath, path.join(PLUGIN, 'board-receive.mjs'), '--harness', 'agy', '--session', CONVERSATION];
+    const agy = await startWatched(process.execPath, ['-e', AGY_ENDING_AFTER_SIGHUP, ...receiver], { env: env(), stdio: ['ignore', 'ignore', 'ignore'], ownGroup: true });
+    try {
+      await eventually(signal, async () => (await board.run(['state', critic])).value.state, (state) => state === 'listening', 'the receiver arms');
+      process.kill(-agy.pid, 'SIGHUP');
+      const record = await eventually(signal, () => board.memberRecord(critic), (held) => held.waiterEnded !== undefined, 'the receiver ends');
+      assert.deepEqual([record.ended !== undefined, (await board.run(['state', critic])).value.state], [true, 'offline']);
+    } finally {
+      await agy.stop();
+    }
   });
 
   test("A4 fed agy's PostInvocation for a model call shown a message in the transcript, the plugin's hook marks it read and answers {}", async () => {

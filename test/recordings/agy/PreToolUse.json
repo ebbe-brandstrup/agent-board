@@ -1,0 +1,27 @@
+{
+  "recorded": "agy 1.5.30, T1's probe: the PreToolUse hook's standard input in ~/.cache/agent-board-never-silent/probe/agy/out/ws1/932053102274375-PreToolUse.json, the home folder written as /home/someone",
+  "event": {
+    "artifactDirectoryPath": "/home/someone/.gemini/antigravity-cli/brain/1a8db048-729d-408d-a9b6-3a4abb091fb1",
+    "conversationId": "1a8db048-729d-408d-a9b6-3a4abb091fb1",
+    "cwd": "/home/someone/.cache/agent-board-never-silent/probe/agy/ws1",
+    "hookEventName": "PreToolUse",
+    "lastUserInput": "Use run_command to start this in the background (do not wait for it): node /home/someone/.cache/agent-board-never-silent/probe/agy/bin/child.mjs /home/someone/.cache/agent-board-never-silent/probe/agy/out/a1-child.log . Then reply ARMED and end your turn.",
+    "modelName": "gemini-4-neon-low",
+    "rootConversationId": "1a8db048-729d-408d-a9b6-3a4abb091fb1",
+    "stepIdx": 2,
+    "toolCall": {
+      "args": {
+        "CommandLine": "node /home/someone/.cache/agent-board-never-silent/probe/agy/bin/child.mjs /home/someone/.cache/agent-board-never-silent/probe/agy/out/a1-child.log",
+        "IsDaemon": true,
+        "WaitMsBeforeAsync": 500,
+        "toolSummary": "Start background child process"
+      },
+      "id": "call_3999852293327314855",
+      "name": "run_command"
+    },
+    "transcriptPath": "/home/someone/.gemini/antigravity-cli/brain/1a8db048-729d-408d-a9b6-3a4abb091fb1/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/home/someone/.cache/agent-board-never-silent/probe/agy/ws1"
+    ]
+  }
+}

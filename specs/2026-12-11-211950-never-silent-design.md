@@ -134,11 +134,12 @@ kind of writer:
 | baseline | `session` | the receiver as it arms | the session the record is about |
 | baseline | `waiter`, `until` | the receiver: armed, each renewal, ended | the member's one receiver, kept once its lease ends, and when that lease lapses; an end leaves the waiter an end and no lease, so no reader's clock can take it for attached; a renewal attaches a lapsed lease again, and only an arming attaches an ended waiter again |
 | baseline | `harness` | the receiver as it arms | the harness process: the receiver's parent, by host, process id and start time |
-| baseline | `ended` | the receiver, seeing its parent go | when the harness process ended |
+| baseline | `ended` | the receiver, seeing its harness process go by its identity, or watching it for a bound after a signal to stop; or the board command a door runs on its harness's end event, for the harness process it runs in | when the harness process ended |
 | layer | `turn`, `turnSince`, `turnUntil` | the harness's events through its door | in a turn or not, since when, and the time the turn claim lapses unless an event within the turn renews it |
 
-The baseline is written by board code alone: the receiver is the board's process, whatever started it. The layer is
-written only by the harness's door.
+The baseline is written by board code alone: the receiver is the board's process, whatever started it, and a harness's
+end may also come from a board command its door runs on the event that means the harness is ending; which event, and
+which of its reasons, is data in the harness's row. The layer is written only by the harness's door.
 
 **The state is a pure function of the record, the reader's clock, and whether the recorded harness process lives**,
 never stored. Whether it lives is `alive`, `gone` or `unknown`: a reader on the recorded host checks the process id and

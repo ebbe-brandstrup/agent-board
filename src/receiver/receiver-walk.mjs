@@ -1,6 +1,7 @@
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { fitsWake, framed, RENEWAL_NOTE, wakeRoom, wakeText } from './frame.mjs';
+import { harnessEnded } from './harness-end.mjs';
 import { handOverCommand } from './harness-rows.mjs';
 
 /** The kinds of ask a receiver's walk makes, each answered as `receiverWalk` says. */
@@ -112,6 +113,7 @@ const NOW = Object.freeze({ ask: ASKS.time });
  * @param {SessionId} input.session the harness's session, whose run each wake hands messages to
  * @param {boolean} [input.newRun] whether this receiver starts a new run of its session
  * @param {number} [input.timeout] milliseconds after which the receiver ends, where that comes before its row's `longestWait`
+ * @param {number} input.harnessEnd the board's harness-end lease, as `harnessEnded` watches for it
  * @param {number} input.presence the board's presence lease: the milliseconds each arming and renewal
  *   of the receiver's waiter lease keeps the member present
  * @param {number} input.interval the board's wake interval: the fewest milliseconds between two
@@ -124,7 +126,7 @@ const NOW = Object.freeze({ ask: ASKS.time });
  * @throws {BoardRefusal} `bad-record`, before any ask, for a session that is not a `SessionId`; any
  *   failed answer it does not take as the board's answer, a failure to commit a wake included
  */
-export function* receiverWalk({ member, harness, session, newRun = false, timeout = Infinity, interval, presence, receiver }) {
+export function* receiverWalk({ member, harness, session, newRun = false, timeout = Infinity, interval, presence, harnessEnd, receiver }) {
   requireSessionId(session);
   const startedAt = yield NOW;
   const outcome = { handedOver: [], failed: [] };
@@ -136,10 +138,10 @@ export function* receiverWalk({ member, harness, session, newRun = false, timeou
   try {
     ended = yield* served({ member, harness, session, newRun, startedAt, timeout, interval, receiver, waiter, renewalDue, outcome });
   } catch (error) {
-    yield* waiterEndedQuietly(waiter);
+    yield* waiterEndedQuietly(waiter, harnessEnd);
     throw error;
   }
-  yield* waiterEnded(waiter);
+  yield* waiterEnded(waiter, harnessEnd);
   return ended;
 }
 
@@ -182,17 +184,17 @@ function* recorded({ session, receiver }, kind, fields) {
 
 /**
  * Records the waiter ended, so it is not attached for the rest of its lease; first, where its
- * session has ended by then, the end of the harness process its arming recorded.
+ * session has ended by then, the end of the harness process its arming recorded (`harnessEnded`).
  */
-function* waiterEnded(waiter) {
-  if ((yield { ask: ASKS.process }).sessionEnded) yield* recorded(waiter, 'harness-ended', { at: yield NOW, harness: waiter.harness });
+function* waiterEnded(waiter, harnessEnd) {
+  if (yield* harnessEnded(harnessEnd, ASKS)) yield* recorded(waiter, 'harness-ended', { at: yield NOW, harness: waiter.harness });
   yield* recorded(waiter, 'waiter-ended', { at: yield NOW });
 }
 
 /** Where recording the end fails too, the error being thrown stays the one the caller learns of; the waiter lapses with its lease. */
-function* waiterEndedQuietly(waiter) {
+function* waiterEndedQuietly(waiter, harnessEnd) {
   try {
-    yield* waiterEnded(waiter);
+    yield* waiterEnded(waiter, harnessEnd);
   } catch {
     // reported by the error that ended the receiver
   }

@@ -2836,6 +2836,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "event", field: "session_id" },
     run: { from: "event", field: "source", starts: ["startup", "resume", "fork"] },
     armedByEvents: true,
+    background: { by: "env", name: "CLAUDE_CODE_ENTRYPOINT", only: ["cli", null] },
+    ends: { by: "event", name: "SessionEnd", field: "reason", only: ["prompt_input_exit", "other"] },
     events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
@@ -2848,6 +2850,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "argument" },
     run: { from: "argument", starts: ["startup", "new", "resume", "fork"] },
     armedByEvents: true,
+    background: { by: "always" },
+    ends: { by: "none" },
     events: { agent_start: "turn-started", turn_start: "in-turn", turn_end: "in-turn", agent_settled: "turn-ended" },
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
@@ -2860,6 +2864,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "event", field: "session_id" },
     run: { from: "none" },
     armedByEvents: false,
+    background: { by: "always" },
+    ends: { by: "none" },
     events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
@@ -2872,6 +2878,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "argument" },
     run: { from: "none" },
     armedByEvents: false,
+    background: { by: "always" },
+    ends: { by: "none" },
     events: { PreInvocation: "turn-started", PostInvocation: "in-turn", Stop: "turn-ended" },
     eventName: { from: "argument" },
     maxBytes: 9500,
@@ -2945,8 +2953,8 @@ async function transcriptText(readFile6, path18) {
     throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path18)}, cannot be read: ${error.message}`);
   }
 }
-function row({ handOver, prompt, session, run: run2, armedByEvents, events, eventName, maxBytes, lineEndBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
+function row({ handOver, prompt, session, run: run2, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
 }
 
 // src/time-forms.mjs
@@ -3227,6 +3235,16 @@ async function readFromPrompt({ port, member, harness, input, readFile: readFile
   return outcome2;
 }
 
+// src/receiver/session-member.mjs
+var NOT_ON_THE_BOARD = Object.freeze({
+  onBoard: false,
+  means: "Neither --as nor BOARD_MEMBER names a member, so this session is not on the board: nothing was recorded, read or armed. Start the session with BOARD_MEMBER naming its member to put it on the board."
+});
+function sessionMember({ as, env }) {
+  if (as !== void 0) return as;
+  return env.BOARD_MEMBER ? MemberId.parse(env.BOARD_MEMBER) : void 0;
+}
+
 // src/receiver/state-door.mjs
 function turnOf(harness, given2) {
   return turnOfNamed(harness, eventNameOf(harness, { input: given2.input, argument: given2.event }), given2);
@@ -3268,11 +3286,55 @@ function shellWord(word) {
   return SAFE_WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
+// src/member-record.mjs
+var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", harness: "object?", ended: "time?", layerChangedAt: "time?" };
+var RECORD = {
+  key: "turn",
+  kinds: {
+    in: { ...BASELINE_FIELDS, turnSince: "time", turnUntil: "time" },
+    out: { ...BASELINE_FIELDS, turnSince: "time?" }
+  }
+};
+var HARNESS = { host: "text", pid: "positive-integer", startedAt: "text" };
+var REFUSAL2 = { code: "bad-record", what: "a member's record" };
+var HARNESS_REFUSAL = { code: "bad-record", what: "a member's harness process" };
+function serialiseMemberRecord(record) {
+  return JSON.stringify(record);
+}
+function parseMemberRecord(text2) {
+  return recordOf(parsedJson(text2, REFUSAL2));
+}
+function recordOf(plain) {
+  const fields = kinded(plain, RECORD, REFUSAL2);
+  refuseHalfALease(fields);
+  holding(REFUSAL2, () => requireRecordedSession(fields.session));
+  if (fields.waiter !== void 0) holding(REFUSAL2, () => BoardId.parse(fields.waiter));
+  const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
+  return Object.freeze({ ...fields, ...harness });
+}
+function refuseHalfALease({ waiter, waiterEnded, until, waiterSince }) {
+  if (waiterEnded === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
+  throw new BoardRefusal(REFUSAL2.code, `${REFUSAL2.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
+}
+function harnessProcessOf(value) {
+  return Object.freeze(shaped(value, HARNESS, HARNESS_REFUSAL));
+}
+function isSameProcess(recorded, harness) {
+  return recorded !== void 0 && harness !== void 0 && recorded.host === harness.host && recorded.pid === harness.pid && recorded.startedAt === harness.startedAt;
+}
+function armedReceiverOf(record) {
+  return record?.waiter === void 0 ? void 0 : BoardId.parse(record.waiter);
+}
+
 // src/agy/stop.mjs
-function stopDecision({ present, now, last }) {
-  if (present) return "nothing";
+function stopDecision({ presence, here, now, last }) {
+  if (!needsItsOwnReceiver(presence, here)) return "nothing";
   if (last === void 0) return "start";
   return now.armed !== last.armed || now.prompts > last.prompts ? "start" : "nothing";
+}
+function needsItsOwnReceiver({ present, session, harness }, here) {
+  if (!present) return true;
+  return session !== here.conversation && isSameProcess(harness, here.harness);
 }
 
 // src/agy/hooks.mjs
@@ -3286,11 +3348,11 @@ var HOOKS = {
 async function agyHook(name, { env, input, io: io2 }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal("bad-invocation", `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(", ")}`);
   const { event: eventName, nothing, answer: answer2 } = HOOKS[name];
-  if (!env.BOARD_MEMBER) return { stdout: nothing, stderr: "" };
   try {
+    const member = sessionMember({ env });
+    if (member === void 0) return { stdout: nothing, stderr: "" };
     const event = eventOf(input);
     if (event.conversationId !== event.rootConversationId) return { stdout: nothing, stderr: "" };
-    const member = MemberId.parse(env.BOARD_MEMBER);
     const { turnFailed } = await recordTurnBeside({ board: io2.board, member, harness: harnessRow("agy"), given: { input, event: eventName, session: event.conversationId } });
     const turnReport = turnFailed === void 0 ? "" : failureLine(name, `its turn event was not recorded: ${turnFailed}`);
     const answered3 = await answeredOrNothing(name, () => answer2({ event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2 }));
@@ -3324,9 +3386,10 @@ async function markFramedMessagesRead({ input, member, io: io2 }) {
 async function sendBackToStartReceiver({ event, member, pluginRoot, io: io2 }) {
   const record = sendBackRecordOf(event);
   const port = await io2.port();
-  const { present, receiver } = await port.present(member);
-  const now = { armed: receiver?.toString() ?? null, prompts: typedPrompts(await io2.readFile(event.transcriptPath)) };
-  if (stopDecision({ present, now, last: await lastSendBack(io2, record) }) === "nothing") return HOOKS.stop.nothing;
+  const presence = await port.present(member);
+  const here = { conversation: event.conversationId, harness: await io2.harnessProcess() };
+  const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io2.readFile(event.transcriptPath)) };
+  if (stopDecision({ presence, here, now, last: await lastSendBack(io2, record) }) === "nothing") return HOOKS.stop.nothing;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
   await io2.writeFile(record, JSON.stringify(now));
   return JSON.stringify({ decision: "continue", reason: stopInstruction(command) });
@@ -3361,7 +3424,7 @@ var AGY_HOOK = subcommand(
   "<name>",
   "Answers the agy plugin's hook <name>, `pre-invocation`, `post-invocation`, `stop` or `pre-tool-use`, for the event on standard input, as the member BOARD_MEMBER names. Each first records what its event means for the conversation's turn, where the agy row maps it: `pre-invocation` a turn started, `post-invocation` an event within the turn, `stop` the turn ended. Then `post-invocation` marks read each message framed in the steps the model call newly showed, `stop` sends the agent back to start a receiver where the member is not present and a receiver was armed or a prompt typed since it last did, and `pre-tool-use` allows the receiver command `stop` asks for. It prints only the event's result shape: `{}` where it has nothing to say, and for `pre-tool-use` nothing at all.",
   async ({ name }, io2) => {
-    const { stdout, stderr } = await agyHook(name, { env: io2.env, input: await io2.readStdin(), io: { board: io2.board, port: io2.port, readFile: io2.readFile, writeFile: io2.writeFile } });
+    const { stdout, stderr } = await agyHook(name, { env: io2.env, input: await io2.readStdin(), io: { board: io2.board, port: io2.port, readFile: io2.readFile, writeFile: io2.writeFile, harnessProcess: io2.harnessProcess } });
     return new Answer({}, { stdout, ...stderr === "" ? {} : { stderr } });
   }
 );
@@ -3393,6 +3456,11 @@ var DEFAULT_LEASES = Object.freeze({
   staleWrite: 6e4,
   /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
   send: 1e4,
+  /**
+   * A harness process, watched by a receiver asked to stop: a harness that is ending, which goes within
+   * this of signalling its receiver, from one that stopped the receiver and runs on.
+   */
+  harnessEnd: 1e3,
   /** A member's turn claim, as each event of its turn renews it: a session in a turn from one whose turn's events stopped coming. */
   turn: 6e5,
   /**
@@ -3404,12 +3472,12 @@ var DEFAULT_LEASES = Object.freeze({
 });
 var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
-var REFUSAL2 = { code: "bad-config", what: "the board's leases" };
+var REFUSAL3 = { code: "bad-config", what: "the board's leases" };
 function timingOf(settings, clock, { deadline: deadline2 = Infinity } = {}) {
   return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2 });
 }
 function checkedLeases(settings) {
-  return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL2);
+  return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL3);
 }
 
 // src/config.mjs
@@ -3419,7 +3487,7 @@ var ADAPTERS = {
   nats: { server: "text", issuer: "text", ca: "text?", ...SETTINGS }
 };
 var DEFAULT_WAKE_INTERVAL_MS = 1e4;
-var REFUSAL3 = { code: "bad-config", what: "the board configuration" };
+var REFUSAL4 = { code: "bad-config", what: "the board configuration" };
 var PLATFORMS = {
   win32: {
     paths: path2.win32,
@@ -3438,7 +3506,7 @@ var PLATFORMS = {
 function readConfig({ env, platform, readFile: readFile6, homedir: homedir2 }) {
   const folders = userFolders(env, PLATFORMS[platform === "win32" ? "win32" : "other"], homedir2);
   const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
-  const configured = kinded(loadFile(readFile6, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL3);
+  const configured = kinded(loadFile(readFile6, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL4);
   const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
   const { leases } = configured;
   return Object.freeze({
@@ -4312,6 +4380,26 @@ async function harnessLives(recorded, here = THIS_HOST) {
   const observed = pid === void 0 ? { unreadable: "not recorded on this host" } : await here.observe(pid);
   return harnessLivesGiven(recorded, { host: here.host, observed });
 }
+function processInProcFiles(stat5, cmdline) {
+  if (stat5 === void 0 || cmdline === void 0) return void 0;
+  const [, ppid] = stat5.slice(stat5.lastIndexOf(")") + 1).trim().split(/\s+/);
+  return { ppid: Number(ppid), args: cmdline.split("\0").filter((arg) => arg !== "") };
+}
+function processInPsLine(line) {
+  const [ppid, ...args] = line.trim().split(/\s+/);
+  return ppid === "" || ppid === void 0 ? void 0 : { ppid: Number(ppid), args };
+}
+var PROCESS_READERS = {
+  darwin: async (pid) => processInPsLine((await run("/bin/ps", ["-o", "ppid=,args=", "-p", String(pid)]).catch(() => ({ stdout: "" }))).stdout),
+  linux: async (pid) => processInProcFiles(await textOrUndefined(`/proc/${pid}/stat`), await textOrUndefined(`/proc/${pid}/cmdline`))
+};
+async function readProcess(pid) {
+  try {
+    return await PROCESS_READERS[process.platform]?.(pid);
+  } catch {
+    return void 0;
+  }
+}
 var OBSERVERS = {
   darwin: async (pid) => observedInKernProc((await run("/usr/sbin/sysctl", ["-b", "kern.proc"], { encoding: "buffer", maxBuffer: 256 * 1024 * 1024 })).stdout, pid, process.pid),
   linux: async (pid) => observedInProcStat(await textOrUndefined(`/proc/${pid}/stat`), await readFile2("/proc/sys/kernel/random/boot_id", "utf8"), {
@@ -4348,8 +4436,8 @@ function leaseSlice(length) {
 function forwarderAskDue({ askedAt, now, every }) {
   return askedAt === void 0 || now - askedAt >= every;
 }
-var RECORD = { holder: "text", until: "time", pid: "text?", host: "text?", startedAt: "text?", released: "time?", failed: "text?", predecessors: "list?", checked: "positive-integer?" };
-var REFUSAL4 = { code: "bad-record", what: "a forwarder's record" };
+var RECORD2 = { holder: "text", until: "time", pid: "text?", host: "text?", startedAt: "text?", released: "time?", failed: "text?", predecessors: "list?", checked: "positive-integer?" };
+var REFUSAL5 = { code: "bad-record", what: "a forwarder's record" };
 function forwarderRecord(holder, now, length, pid, { identity, predecessors = [], checked } = {}) {
   return Object.freeze({
     holder,
@@ -4387,8 +4475,8 @@ function parseForwarderRecord(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-record", `a forwarder's record is JSON: ${error.message}`);
   }
-  const record = shaped(plain, RECORD, REFUSAL4);
-  if (record.predecessors !== void 0) record.predecessors = record.predecessors.map((each) => Object.freeze(shaped(each, PROCESS, REFUSAL4)));
+  const record = shaped(plain, RECORD2, REFUSAL5);
+  if (record.predecessors !== void 0) record.predecessors = record.predecessors.map((each) => Object.freeze(shaped(each, PROCESS, REFUSAL5)));
   return Object.freeze(record);
 }
 var PROCESS = { host: "text", pid: "positive-integer", startedAt: "text" };
@@ -5038,46 +5126,6 @@ async function firstFound(look, timeout2, waiting) {
   }
 }
 
-// src/member-record.mjs
-var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", harness: "object?", ended: "time?", layerChangedAt: "time?" };
-var RECORD2 = {
-  key: "turn",
-  kinds: {
-    in: { ...BASELINE_FIELDS, turnSince: "time", turnUntil: "time" },
-    out: { ...BASELINE_FIELDS, turnSince: "time?" }
-  }
-};
-var HARNESS = { host: "text", pid: "positive-integer", startedAt: "text" };
-var REFUSAL5 = { code: "bad-record", what: "a member's record" };
-var HARNESS_REFUSAL = { code: "bad-record", what: "a member's harness process" };
-function serialiseMemberRecord(record) {
-  return JSON.stringify(record);
-}
-function parseMemberRecord(text2) {
-  return recordOf(parsedJson(text2, REFUSAL5));
-}
-function recordOf(plain) {
-  const fields = kinded(plain, RECORD2, REFUSAL5);
-  refuseHalfALease(fields);
-  holding(REFUSAL5, () => requireRecordedSession(fields.session));
-  if (fields.waiter !== void 0) holding(REFUSAL5, () => BoardId.parse(fields.waiter));
-  const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
-  return Object.freeze({ ...fields, ...harness });
-}
-function refuseHalfALease({ waiter, waiterEnded, until, waiterSince }) {
-  if (waiterEnded === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
-  throw new BoardRefusal(REFUSAL5.code, `${REFUSAL5.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
-}
-function harnessProcessOf(value) {
-  return Object.freeze(shaped(value, HARNESS, HARNESS_REFUSAL));
-}
-function isSameProcess(recorded, harness) {
-  return recorded !== void 0 && harness !== void 0 && recorded.host === harness.host && recorded.pid === harness.pid && recorded.startedAt === harness.startedAt;
-}
-function armedReceiverOf(record) {
-  return record?.waiter === void 0 ? void 0 : BoardId.parse(record.waiter);
-}
-
 // src/member-state.mjs
 var PRESENT = /* @__PURE__ */ new Set(["working", "listening"]);
 function stateOf(record, { now, harnessLives: harnessLives2 }) {
@@ -5264,8 +5312,7 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
     present: async (member) => {
       const record = await store.read(member);
       const { present } = presenceOf(record, await readingOf(record, clock.now()));
-      const receiver = armedReceiverOf(record);
-      return receiver === void 0 ? { present } : { present, receiver };
+      return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
     },
     heartbeat: async (member, ttl) => {
       let seen;
@@ -5277,6 +5324,9 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       return presenceOf(written, written === seen.record ? seen.reading : await readingOf(written, seen.reading.now));
     }
   };
+}
+function withoutAbsent(answer2) {
+  return Object.fromEntries(Object.entries(answer2).filter(([, value]) => value !== void 0));
 }
 function memberRecordOrNone(text2) {
   return memberRecordAsRead(text2).record;
@@ -20355,6 +20405,38 @@ function openBoard(config, { env, clock, running, timeout: timeout2 }) {
   return { ...ADAPTERS2[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing, deadline: timing.deadline };
 }
 
+// src/receiver/harness-end.mjs
+function processReading({ signalled, parentChanged, wrapped, harness }) {
+  return { stopped: signalled || wrapped && parentChanged, sessionEnded: harness === "gone" || parentChanged && !wrapped };
+}
+
+// src/receiver/harness-parent.mjs
+var SHELLS = /* @__PURE__ */ new Set(["sh", "dash", "bash", "zsh", "ash", "ksh", "mksh"]);
+var MOST_WRAPPERS = 8;
+var OPTIONS_WITH_A_VALUE = /* @__PURE__ */ new Set(["--rcfile", "--init-file"]);
+function isWrapperShell([program = "", ...args]) {
+  if (!SHELLS.has(program.split("/").at(-1))) return false;
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at];
+    if (!/^[-+]/.test(arg)) return true;
+    if (arg.startsWith("--")) at += OPTIONS_WITH_A_VALUE.has(arg) ? 1 : 0;
+    else if (/[oO]$/.test(arg)) at += 1;
+  }
+  return false;
+}
+async function harnessAbove(parent, readProcess2) {
+  const wrappers = [];
+  let pid = parent;
+  for (let seen = await readProcess2(pid); isLookedThrough(seen, wrappers); seen = await readProcess2(pid)) {
+    wrappers.push({ pid, ppid: seen.ppid });
+    pid = seen.ppid;
+  }
+  return { harness: pid, wrappers };
+}
+function isLookedThrough(seen, wrappers) {
+  return seen !== void 0 && isWrapperShell(seen.args) && seen.ppid >= 1 && wrappers.length < MOST_WRAPPERS;
+}
+
 // src/receiver/session-parent.mjs
 var SESSION = process.ppid;
 function sessionEnded() {
@@ -20376,6 +20458,15 @@ var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 function processIo() {
   let opened;
   const board = async ({ timeout: timeout2 } = {}) => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1], timeout: timeout2 });
+  let above;
+  const harnessAboveThis = () => above ??= harnessAbove(sessionProcessId(), readProcess);
+  let identity;
+  const harnessProcess = () => identity ??= harnessAboveThis().then(({ harness }) => processIdentity(harness));
+  const processNow = async (signalled) => {
+    const wrapped = (await harnessAboveThis()).wrappers.length > 0;
+    const harness = wrapped ? await harnessLives(await harnessProcess()) : "unknown";
+    return processReading({ signalled, parentChanged: sessionEnded(), wrapped, harness });
+  };
   const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
     const stop = new AbortController();
     for (const signal of signals) process.once(signal, () => stop.abort());
@@ -20397,9 +20488,10 @@ function processIo() {
     emit,
     env: process.env,
     stopSignal,
+    harnessProcess,
     receiverEffects: () => {
       const stopped = stopSignal(RECEIVER_STOPS);
-      return { now: systemClock.now, sleep: systemClock.sleep, sessionEnded, stopped: () => stopped.aborted, harnessProcess: () => processIdentity(sessionProcessId()), run: runToItsEnd };
+      return { now: systemClock.now, sleep: systemClock.sleep, process: () => processNow(stopped.aborted), harnessProcess, run: runToItsEnd };
     }
   };
 }

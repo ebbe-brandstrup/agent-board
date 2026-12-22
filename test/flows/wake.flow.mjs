@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { userInfo } from 'node:os';
 import path from 'node:path';
-import { agyPluginPath, commandPath } from '../support/places/commands.mjs';
+import { commandPath, doorPath } from '../support/places/commands.mjs';
 import { codexCalls } from '../support/places/codex-calls.mjs';
 import { flowBoards } from '../support/places/flow-boards.mjs';
 import { scratchFolders } from '../support/places/scratch.mjs';
 import { runProcess, startWatched, textOf } from '../support/places/run-board.mjs';
 import { frameShown } from '../support/values/frames.mjs';
-import { harnessEvent } from '../support/values/harness-events.mjs';
+import { harnessEvent, recordingOf } from '../support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from '../support/values/members.mjs';
 
 const { builder, critic } = MEMBERS;
@@ -65,7 +65,7 @@ for (const [kind, openBoard] of Object.entries(boards)) {
 
     test("A6 agy: the plugin's receiver, run as the agent runs it, exits 0 with the message alone on standard output", async () => {
       const on = await opened();
-      const receiver = receiving(on, path.join(agyPluginPath(), 'board-receive.mjs'), ['--harness', 'agy', '--session', 'an-agy-conversation'], '');
+      const receiver = receiving(on, path.join(doorPath('agy'), 'board-receive.mjs'), ['--harness', 'agy', '--session', 'an-agy-conversation'], '');
       const posted = await post(on);
       const { status, stdout, stderr } = await receiver;
       assert.deepEqual([status, stdout, stderr], [0, frameOf(kind, posted), '']);
@@ -81,7 +81,7 @@ for (const [kind, openBoard] of Object.entries(boards)) {
         const closed = once(receiver.child, 'close');
         const posted = await post(on);
         const calls = await eventually(signal, codex.calls, (list) => list.length > 0, 'the receiver runs codex queue');
-        assert.deepEqual(calls.map(({ argv }) => argv), [['queue', '--thread', 'a-codex-thread', '--message', frameOf(kind, posted)]]);
+        assert.deepEqual(calls.map(({ argv }) => argv), [['queue', '--thread', recordingOf('codex', 'SessionStart').event.session_id, '--message', frameOf(kind, posted)]]);
         receiver.kill('SIGTERM');
         const [status] = await settles(signal, closed, 'the codex receiver ends on SIGTERM');
         assert.deepEqual([status, JSON.parse(await stdout)], [0, handedOver(posted.id, 'stopped')]);

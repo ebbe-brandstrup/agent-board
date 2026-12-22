@@ -1,0 +1,12 @@
+{
+  "recorded": "Claude Code 2.1.346, T1's probe: the UserPromptSubmit hook's standard input in ~/.cache/agent-board-never-silent/probe/claude/dumps/20261212T092131.313-UserPromptSubmit-68084.json, the home folder written as /home/someone",
+  "event": {
+    "session_id": "4b60c94c-fe3a-439a-9049-532f3d1a314b",
+    "transcript_path": "/home/someone/.claude/projects/-home-someone--cache-agent-board-never-silent-probe-claude-work/4b60c94c-fe3a-439a-9049-532f3d1a314b.jsonl",
+    "cwd": "/home/someone/.cache/agent-board-never-silent/probe/claude/work",
+    "prompt_id": "a864a38a-6e9a-4ab5-9473-b96c74d2b463",
+    "permission_mode": "bypassPermissions",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Run the bash command: echo hi"
+  }
+}

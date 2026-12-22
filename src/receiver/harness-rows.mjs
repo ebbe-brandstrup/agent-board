@@ -65,6 +65,22 @@ const TEXT = '{text}';
  * the event on standard input. Such a receiver first writes read for each message framed in the
  * event's prompt, then arms.
  *
+ * `background` says in which of the harness's sessions it runs a receiver beside the session, as
+ * `armedByEvents` or the harness's own start of it has it run: `{ by: 'always' }` in every one, and
+ * `{ by: 'env', name, only }` in those whose environment, as the harness gives it to its hooks, sets
+ * `name` to one of `only`, `null` standing for `name` not set. Claude Code names an interactive
+ * session to its hooks by `CLAUDE_CODE_ENTRYPOINT=cli`, and its print mode (`claude -p`) by
+ * `sdk-cli`, where it runs an `asyncRewake` hook as any other, holding the run until the hook ends;
+ * an entrypoint not measured runs none, so a run it drives is never held, and the variable unset is
+ * a receiver run outside Claude Code.
+ *
+ * `ends` names the event that means the harness process is ending, `{ by: 'event', name, field,
+ * only }`, where the event's `field` is one of `only`, or `{ by: 'none' }` for a harness with no
+ * such event. Claude Code runs `SessionEnd` with reason `prompt_input_exit` on `/exit` and `other`
+ * on a closed window or a signal, and also with `clear` on `/clear`, after which the process goes on
+ * with a new session. A reason not measured ends nothing, so its member reads deaf, never offline
+ * while its process runs.
+ *
  * `maxBytes` is the most one hand-over carries, the bound of a wake: a wake holds as many unread
  * messages as fit within it, and a first message too large for it alone is handed over bounded, as
  * `framed` says. `codex queue` takes the message as one argument, and Linux lets one argument hold
@@ -105,6 +121,8 @@ export const HARNESS_ROWS = Object.freeze({
     session: { from: 'event', field: 'session_id' },
     run: { from: 'event', field: 'source', starts: ['startup', 'resume', 'fork'] },
     armedByEvents: true,
+    background: { by: 'env', name: 'CLAUDE_CODE_ENTRYPOINT', only: ['cli', null] },
+    ends: { by: 'event', name: 'SessionEnd', field: 'reason', only: ['prompt_input_exit', 'other'] },
     events: { UserPromptSubmit: 'turn-started', PreToolUse: 'in-turn', PostToolUse: 'in-turn', Stop: 'turn-ended' },
     eventName: { from: 'event', field: 'hook_event_name' },
     maxBytes: 50_000,
@@ -117,6 +135,8 @@ export const HARNESS_ROWS = Object.freeze({
     session: { from: 'argument' },
     run: { from: 'argument', starts: ['startup', 'new', 'resume', 'fork'] },
     armedByEvents: true,
+    background: { by: 'always' },
+    ends: { by: 'none' },
     events: { agent_start: 'turn-started', turn_start: 'in-turn', turn_end: 'in-turn', agent_settled: 'turn-ended' },
     eventName: { from: 'argument' },
     maxBytes: MAX_TEXT_BYTES,
@@ -129,6 +149,8 @@ export const HARNESS_ROWS = Object.freeze({
     session: { from: 'event', field: 'session_id' },
     run: { from: 'none' },
     armedByEvents: false,
+    background: { by: 'always' },
+    ends: { by: 'none' },
     events: { UserPromptSubmit: 'turn-started', PreToolUse: 'in-turn', PostToolUse: 'in-turn', Stop: 'turn-ended' },
     eventName: { from: 'event', field: 'hook_event_name' },
     maxBytes: 100_000,
@@ -141,6 +163,8 @@ export const HARNESS_ROWS = Object.freeze({
     session: { from: 'argument' },
     run: { from: 'none' },
     armedByEvents: false,
+    background: { by: 'always' },
+    ends: { by: 'none' },
     events: { PreInvocation: 'turn-started', PostInvocation: 'in-turn', Stop: 'turn-ended' },
     eventName: { from: 'argument' },
     maxBytes: 9_500,
@@ -216,6 +240,37 @@ const RUN_SOURCES = {
  */
 export function startsRun(harness, given) {
   return RUN_SOURCES[harness.run.from](harness.run, given);
+}
+
+/** Whether each way a row names runs a receiver beside a session with the given environment. */
+const BACKGROUNDS = {
+  always: () => true,
+  env: ({ name, only }, env) => only.includes(env[name] ?? null),
+};
+
+/** Whether each way a row names its harness's end is met by an event of the given name and input. */
+const ENDS = {
+  none: () => false,
+  event: ({ name, field, only }, eventName, input) => eventName === name && only.includes(jsonObjectOrUndefined(input)?.[field] ?? null),
+};
+
+/**
+ * @param {object} harness
+ * @param {string | undefined} name the event's name, as the harness gives it
+ * @param {string} input the event, as the harness gives it on standard input
+ * @returns {boolean} whether the event means the harness process is ending, as its row's `ends` says
+ */
+export function endsHarness(harness, name, input) {
+  return ENDS[harness.ends.by](harness.ends, name, input);
+}
+
+/**
+ * @param {object} harness
+ * @param {Record<string, string | undefined>} env the session's environment, as its harness gives it to its doors
+ * @returns {boolean} whether the harness runs a receiver beside this session, as its row's `background` says
+ */
+export function runsInBackground(harness, env) {
+  return BACKGROUNDS[harness.background.by](harness.background, env);
 }
 
 const fromTheEvent = (source) => source.from === 'event';
@@ -336,6 +391,6 @@ async function transcriptText(readFile, path) {
   }
 }
 
-function row({ handOver, prompt, session, run, armedByEvents, events, eventName, maxBytes, lineEndBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
+function row({ handOver, prompt, session, run, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
 }

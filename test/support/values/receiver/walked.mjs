@@ -20,6 +20,9 @@ export const INTERVAL = 1000;
 /** The presence lease the cases' receivers keep their waiter lease on, unless a case gives its own. */
 export const PRESENCE_MS = 30_000;
 
+/** The bound the cases' receivers watch their harness process for once asked to stop, unless a case gives its own. */
+export const HARNESS_END_MS = 1000;
+
 /** The harness process the cases' receivers serve, unless a case gives its own. */
 export const HARNESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1765000000.000001' });
 
@@ -69,8 +72,8 @@ export const frameFor = (message, maxBytes) => framed(message, { reader: critic,
 const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
 
 /**
- * One receiver's walk (`receiverWalk`) for the critic's `session`, with `INTERVAL` between wakes and
- * `PRESENCE_MS` of presence unless `input` says otherwise, its asks answered from values.
+ * One receiver's walk (`receiverWalk`) for the critic's `session`, with `INTERVAL` between wakes,
+ * `PRESENCE_MS` of presence and `HARNESS_END_MS` of watch for its harness's end unless `input` says otherwise, its asks answered from values.
  *
  * The time starts at 0 and moves only by a sleep and by a look that finds nothing, each by its
  * length. A look gives the oldest of `unread` on the board by then, a message with an `arrivesAt`
@@ -137,7 +140,7 @@ export async function walked(input, observations = {}, asks = []) {
     if (kind !== ASKS.time) asks.push({ ...ask, time: seen.time });
     return answer(ask, seen);
   }]));
-  return answeredWalk(receiverWalk({ member: critic, session, interval: INTERVAL, presence: PRESENCE_MS, receiver: RECEIVER, ...input }), logged, RECEIVER_WALK);
+  return answeredWalk(receiverWalk({ member: critic, session, interval: INTERVAL, presence: PRESENCE_MS, harnessEnd: HARNESS_END_MS, receiver: RECEIVER, ...input }), logged, RECEIVER_WALK);
 }
 
 /**

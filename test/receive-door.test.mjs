@@ -34,7 +34,7 @@ const TIMING = timingOf(undefined, virtualClock());
  * time on by its wait, and the first such look moves it on to `firstEmptyLookEndsAt` at least, as a
  * receiver left waiting for days finds it.
  */
-function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION }, wakeInterval = 1000, wokenAt, readByTheCritic = [], effects = {}, firstEmptyLookEndsAt = 0, turnFailure }) {
+function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION }, wakeInterval = 1000, wokenAt, readByTheCritic = [], effects = {}, firstEmptyLookEndsAt = 0, turnFailure, env = {} }) {
   const armed = [];
   const turns = [];
   const wakes = [];
@@ -86,10 +86,11 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
   };
   const counting = eachCallCounted(port, counted);
   const io = {
+    env,
     board: async () => ({ port: counting, wakeInterval, timing: TIMING }),
     port: async () => counting,
     readStdin: async () => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...event }),
-    receiverEffects: () => eachCallCounted({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, sessionEnded: () => false, stopped: () => false, harnessProcess: async () => undefined, run: async () => ({ status: 0 }), ...effects }, counted),
+    receiverEffects: () => eachCallCounted({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, process: () => ({ stopped: false, sessionEnded: false }), harnessProcess: async () => undefined, run: async () => ({ status: 0 }), ...effects }, counted),
   };
   return { io, armed, wakes, records, released, turns };
 }
@@ -122,9 +123,17 @@ test("a receiver's wake leaves out a message the board shows its member read, an
   assert.deepEqual([exitCode, value.handedOver, stderr], [2, [next.id.toString()], wakeText([framed(next, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.claude.maxBytes) })], 1)]);
 });
 
+test("a claude receiver in print mode records its prompt's turn and reads what the prompt carries, and arms and hands over nothing, exiting 0", async () => {
+  const [inPrompt, waiting] = [messageSaying('in the prompt'), messageSaying('waiting')];
+  const { io, armed, turns } = ioWhoseReadsFail([waiting], { prompt: `woken by ${framed(inPrompt, { reader: critic })}`, env: { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' } });
+  const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  assert.deepEqual([exitCode, value.handedOver, value.ended, stderr, armed.length, turns], [0, [], 'not-armed', undefined, 0, [['run/critic', 'turn-started', SESSION]]]);
+  assert.equal(value.readFailed, 'disk on fire', 'the read of the frame in its prompt was made, and failed as this board fails every read');
+});
+
 test('a receiver asked to stop, or whose session has ended, before it arms ends saying which, arming nothing', async () => {
   for (const [ending, ended] of [['stopped', 'stopped'], ['sessionEnded', 'session-ended']]) {
-    const { io, armed } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '', effects: { [ending]: () => true } });
+    const { io, armed } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '', effects: { process: () => ({ stopped: false, sessionEnded: false, [ending]: true }) } });
     const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
     assert.deepEqual([exitCode, value.ended, armed.length], [0, ended, 0], ending);
   }

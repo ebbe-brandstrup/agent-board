@@ -119,9 +119,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   `factAnswer` gives it, and to `{}` for a message
  *   the board does not hold and for one the reader may not read, the same answer for both. A message
  *   whose post alone cannot be read has its facts; one with a fact that cannot be read is refused `bad-record`.
- * - `present(member)` resolves to `{ present, receiver? }`, read from one state of the member's
- *   record: whether the member's state is `working` or `listening`, and the receiver that record
- *   holds as its waiter, absent where it holds none. So a receiver's arming, which makes it armed
+ * - `present(member)` resolves to `{ present, receiver?, session?, harness? }`, read from one state
+ *   of the member's record: whether the member's state is `working` or `listening`, the receiver that
+ *   record holds as its waiter, the session it is about and the harness process it names, each
+ *   absent where it holds none. So a receiver's arming, which makes it armed
  *   and present in one write, is never seen armed and not yet present. The read may be of a state
  *   older than the last write, so it may name a receiver older than the one `armedReceiver` names.
  * - `posts(reader, from)` resolves to the posts `from` sent, oldest first; refuses a reader not

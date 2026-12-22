@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COMMANDS } from '../../../scripts/commands.mjs';
+import { DOORS } from '../../../scripts/doors.mjs';
 
 /**
  * The folder the suites run the package's commands from: `bin`, the source, unless
@@ -22,32 +23,31 @@ export function commandPath(name) {
   return path.join(folder, `${name}.mjs`);
 }
 
-/** The files of the agy plugin's folder that its sources hold; the commands it runs are built or, from `bin`, imported. */
-const AGY_PLUGIN_COMMANDS = ['board', 'board-agy-hook', 'board-receive'];
-
-let agyPlugin;
+const doors = new Map();
 
 /**
- * @returns {string} the agy plugin's folder, as the suites run it: from `dist`, the build's
- *   `agy-plugin` folder copied to a temporary folder outside the package with nothing beside it;
- *   from `bin`, a folder holding the plugin's sources, whose commands run the files of `bin`
+ * @param {string} harness a harness whose door is a folder (`DOORS`)
+ * @returns {string} that door's folder, as the suites run it: from `dist`, the build's folder of the
+ *   door copied to a temporary folder outside the package with nothing beside it; from `bin`, a
+ *   folder holding the door's sources, whose commands run the files of `bin`
  */
-export function agyPluginPath() {
-  agyPlugin ??= FROM === 'dist' ? vendoredAgyPlugin() : agyPluginOverBin();
-  return agyPlugin;
+export function doorPath(harness) {
+  if (!Object.hasOwn(DOORS, harness)) throw new Error(`${JSON.stringify(harness)} has no door folder: ${Object.keys(DOORS).join(', ')}`);
+  if (!doors.has(harness)) doors.set(harness, FROM === 'dist' ? vendoredDoor(DOORS[harness]) : doorOverBin(harness, DOORS[harness]));
+  return doors.get(harness);
 }
 
-function vendoredAgyPlugin() {
-  const copy = mkdtempSync(path.join(tmpdir(), 'board-agy-plugin-'));
-  cpSync(path.join(PACKAGE, 'dist', 'agy-plugin'), copy, { recursive: true });
+function vendoredDoor({ folder }) {
+  const copy = mkdtempSync(path.join(tmpdir(), `board-${folder}-`));
+  cpSync(path.join(PACKAGE, 'dist', folder), copy, { recursive: true });
   process.on('exit', () => rmSync(copy, { recursive: true, force: true }));
   return copy;
 }
 
-function agyPluginOverBin() {
-  const copy = mkdtempSync(path.join(tmpdir(), 'board-agy-plugin-'));
-  cpSync(path.join(PACKAGE, 'plugins', 'agy'), copy, { recursive: true });
-  for (const name of AGY_PLUGIN_COMMANDS) writeFileSync(path.join(copy, `${name}.mjs`), `import ${JSON.stringify(pathToFileURL(commandPath(name)).href)};\n`);
+function doorOverBin(harness, { folder, commands }) {
+  const copy = mkdtempSync(path.join(tmpdir(), `board-${folder}-`));
+  cpSync(path.join(PACKAGE, 'plugins', harness), copy, { recursive: true });
+  for (const name of commands) writeFileSync(path.join(copy, `${name}.mjs`), `import ${JSON.stringify(pathToFileURL(commandPath(name)).href)};\n`);
   process.on('exit', () => rmSync(copy, { recursive: true, force: true }));
   return copy;
 }

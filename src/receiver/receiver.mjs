@@ -13,6 +13,8 @@ import { ASKS, RECEIVER_WALK, receiverWalk } from './receiver-walk.mjs';
  * @param {boolean} [input.newRun] whether this receiver starts a new run of its session
  * @param {number} [input.timeout] milliseconds after which the receiver, once armed, ends, where that
  *   comes before its row's `longestWait`
+ * @param {number} input.harnessEnd the board's harness-end lease: how long a receiver asked to stop
+ *   watches its harness process before taking it as living
  * @param {number} input.presence the board's presence lease: the milliseconds each arming and renewal
  *   of the receiver's waiter lease keeps the member present
  * @param {number} input.interval the board's wake interval: the fewest milliseconds between two
@@ -25,8 +27,8 @@ import { ASKS, RECEIVER_WALK, receiverWalk } from './receiver-walk.mjs';
  * @throws {BoardRefusal} what the walk throws: `bad-record`, before arming, for a session that is
  *   not a `SessionId`; any refusal of the port, a failure to commit a wake included, which makes no hand-over
  */
-export function receive({ port, member, harness, session, newRun, timeout, interval, presence, receiver, effects }) {
-  return answeredWalk(receiverWalk({ member, harness, session, newRun, timeout, interval, presence, receiver }), receiverAnswers({ port, member, effects }), RECEIVER_WALK);
+export function receive({ port, member, harness, session, newRun, timeout, interval, presence, harnessEnd, receiver, effects }) {
+  return answeredWalk(receiverWalk({ member, harness, session, newRun, timeout, interval, presence, harnessEnd, receiver }), receiverAnswers({ port, member, effects }), RECEIVER_WALK);
 }
 
 /**
@@ -36,14 +38,15 @@ export function receive({ port, member, harness, session, newRun, timeout, inter
  * @param {object} input
  * @param {import('../adapter.mjs').BoardPort} input.port
  * @param {MemberId} input.member
- * @param {object} input.effects `now()` in milliseconds, `sleep(ms)`, `sessionEnded()`, `stopped()`,
+ * @param {object} input.effects `now()` in milliseconds, `sleep(ms)`, `process()` resolving to
+ *   `{ stopped, sessionEnded }` (`processReading`),
  *   `harnessProcess()` resolving to the harness process the session runs in, undefined where it
  *   cannot be read, and `run(argv)` resolving to `{ status }`, 0 where the command succeeded
  * @returns {Record<string, (ask: object) => unknown>} an answer for each kind of ask in `ASKS`
  */
 export function receiverAnswers({ port, member, effects }) {
   return {
-    [ASKS.process]: () => ({ stopped: effects.stopped(), sessionEnded: effects.sessionEnded() }),
+    [ASKS.process]: () => effects.process(),
     [ASKS.time]: () => effects.now(),
     [ASKS.harnessProcess]: () => effects.harnessProcess(),
     [ASKS.armed]: () => port.armedReceiver(member),

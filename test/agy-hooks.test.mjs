@@ -29,6 +29,8 @@ const messageSaying = (text) => {
 /** The time the board's clock reads for the hooks, and its turn lease. */
 const START = msOfTime('2026-12-10T00:00:00.000Z');
 const TURN_LEASE = 600_000;
+/** The agy process the hooks run in, as its process identity reads. */
+const AGY_PROCESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
 /** An argument of a call on the board as a case reads it: an event as its JSON, anything else as its text. */
 const asRecorded = (arg) => (arg?.constructor === Object ? JSON.stringify(arg) : String(arg));
 
@@ -39,11 +41,11 @@ const asRecorded = (arg) => (arg?.constructor === Object ? JSON.stringify(arg) :
  * double gives no answer for included, so a case sees every read a hook makes. The board is not
  * thenable, as a port is not, so awaiting it gives the board itself.
  */
-function reaching({ present = false, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false } = {}) {
+function reaching({ present = false, presentFor = CONVERSATION, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false } = {}) {
   const calls = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
   const answers = {
-    present: () => (armed === undefined ? { present } : { present, receiver: BoardId.parse(armed) }),
+    present: () => ({ present, ...(present ? { session: presentFor, harness: AGY_PROCESS } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
     markRead: () => ({ recorded: true }),
   };
   const operation = (name) => async (...args) => {
@@ -64,6 +66,7 @@ function reaching({ present = false, armed, refusal, files = { '/transcript': ty
       if (unwritable) throw Object.assign(new Error(`EACCES: ${file}`), { code: 'EACCES' });
       files[file] = text;
     },
+    harnessProcess: async () => AGY_PROCESS,
   };
   return { io, calls, files };
 }
@@ -124,8 +127,13 @@ test('Stop sends the agent back with the instruction naming the receiver command
   assert.deepEqual([JSON.parse(stdout), stderr], [{ decision: 'continue', reason: stopInstruction(COMMAND) }, '']);
 });
 
-test('Stop answers {} where the member is present', async () => {
+test('Stop answers {} where the member is present for its conversation', async () => {
   assert.equal((await run('stop', EVENTS.stop, reaching({ present: true }))).stdout, '{}');
+});
+
+test("Stop sends the agent back where the member is present for another conversation of the hook's own agy process, as a fork or a clear leaves it", async () => {
+  const { stdout } = await run('stop', EVENTS.stop, reaching({ present: true, presentFor: 'conversation-before-the-fork' }));
+  assert.deepEqual(JSON.parse(stdout), { decision: 'continue', reason: stopInstruction(COMMAND) });
 });
 
 const RECEIVER_A = BoardId.fresh(systemClock).toString();
@@ -266,7 +274,7 @@ test("an agy Stop made once a receiver's first write of its arming has landed, b
   const stop = async () => (await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: hooksReach })).stdout;
   assert.equal(JSON.parse(await stop()).decision, 'continue', 'no receiver yet, so the agent is sent back');
   const held = board.holdOnceTheNextWriteLands();
-  const effects = { now: board.clock.now, sessionEnded: () => false, harnessProcess: async () => Object.freeze({ host: 'the-host', pid: 4242, startedAt: 'then' }) };
+  const effects = { now: board.clock.now, process: () => ({ stopped: false, sessionEnded: false }), harnessProcess: async () => Object.freeze({ host: 'the-host', pid: 4242, startedAt: 'then' }) };
   const arming = answeredWalk(armedWaiter({ session: SessionId.parse(CONVERSATION), receiver: BoardId.fresh(systemClock), presence: 30_000 }), receiverAnswers({ port: board.port, member: critic, effects }), RECEIVER_WALK);
   await held.reached;
   const meanwhile = await stop();

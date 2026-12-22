@@ -2848,6 +2848,11 @@ var DEFAULT_LEASES = Object.freeze({
   staleWrite: 6e4,
   /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
   send: 1e4,
+  /**
+   * A harness process, watched by a receiver asked to stop: a harness that is ending, which goes within
+   * this of signalling its receiver, from one that stopped the receiver and runs on.
+   */
+  harnessEnd: 1e3,
   /** A member's turn claim, as each event of its turn renews it: a session in a turn from one whose turn's events stopped coming. */
   turn: 6e5,
   /**
@@ -3813,6 +3818,26 @@ async function harnessLives(recorded, here = THIS_HOST) {
   const pid = pidToObserve(recorded, here.host);
   const observed = pid === void 0 ? { unreadable: "not recorded on this host" } : await here.observe(pid);
   return harnessLivesGiven(recorded, { host: here.host, observed });
+}
+function processInProcFiles(stat5, cmdline) {
+  if (stat5 === void 0 || cmdline === void 0) return void 0;
+  const [, ppid] = stat5.slice(stat5.lastIndexOf(")") + 1).trim().split(/\s+/);
+  return { ppid: Number(ppid), args: cmdline.split("\0").filter((arg) => arg !== "") };
+}
+function processInPsLine(line) {
+  const [ppid, ...args] = line.trim().split(/\s+/);
+  return ppid === "" || ppid === void 0 ? void 0 : { ppid: Number(ppid), args };
+}
+var PROCESS_READERS = {
+  darwin: async (pid) => processInPsLine((await run("/bin/ps", ["-o", "ppid=,args=", "-p", String(pid)]).catch(() => ({ stdout: "" }))).stdout),
+  linux: async (pid) => processInProcFiles(await textOrUndefined(`/proc/${pid}/stat`), await textOrUndefined(`/proc/${pid}/cmdline`))
+};
+async function readProcess(pid) {
+  try {
+    return await PROCESS_READERS[process.platform]?.(pid);
+  } catch {
+    return void 0;
+  }
 }
 var OBSERVERS = {
   darwin: async (pid) => observedInKernProc((await run("/usr/sbin/sysctl", ["-b", "kern.proc"], { encoding: "buffer", maxBuffer: 256 * 1024 * 1024 })).stdout, pid, process.pid),
@@ -4926,8 +4951,7 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
     present: async (member) => {
       const record = await store.read(member);
       const { present } = presenceOf(record, await readingOf(record, clock.now()));
-      const receiver = armedReceiverOf(record);
-      return receiver === void 0 ? { present } : { present, receiver };
+      return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
     },
     heartbeat: async (member, ttl) => {
       let seen;
@@ -4939,6 +4963,9 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       return presenceOf(written, written === seen.record ? seen.reading : await readingOf(written, seen.reading.now));
     }
   };
+}
+function withoutAbsent(answer2) {
+  return Object.fromEntries(Object.entries(answer2).filter(([, value]) => value !== void 0));
 }
 function memberRecordOrNone(text2) {
   return memberRecordAsRead(text2).record;
@@ -20022,6 +20049,38 @@ function openBoard(config, { env, clock, running, timeout: timeout2 }) {
   return { ...ADAPTERS2[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing, deadline: timing.deadline };
 }
 
+// src/receiver/harness-end.mjs
+function processReading({ signalled, parentChanged, wrapped, harness }) {
+  return { stopped: signalled || wrapped && parentChanged, sessionEnded: harness === "gone" || parentChanged && !wrapped };
+}
+
+// src/receiver/harness-parent.mjs
+var SHELLS = /* @__PURE__ */ new Set(["sh", "dash", "bash", "zsh", "ash", "ksh", "mksh"]);
+var MOST_WRAPPERS = 8;
+var OPTIONS_WITH_A_VALUE = /* @__PURE__ */ new Set(["--rcfile", "--init-file"]);
+function isWrapperShell([program = "", ...args]) {
+  if (!SHELLS.has(program.split("/").at(-1))) return false;
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at];
+    if (!/^[-+]/.test(arg)) return true;
+    if (arg.startsWith("--")) at += OPTIONS_WITH_A_VALUE.has(arg) ? 1 : 0;
+    else if (/[oO]$/.test(arg)) at += 1;
+  }
+  return false;
+}
+async function harnessAbove(parent, readProcess2) {
+  const wrappers = [];
+  let pid = parent;
+  for (let seen = await readProcess2(pid); isLookedThrough(seen, wrappers); seen = await readProcess2(pid)) {
+    wrappers.push({ pid, ppid: seen.ppid });
+    pid = seen.ppid;
+  }
+  return { harness: pid, wrappers };
+}
+function isLookedThrough(seen, wrappers) {
+  return seen !== void 0 && isWrapperShell(seen.args) && seen.ppid >= 1 && wrappers.length < MOST_WRAPPERS;
+}
+
 // src/receiver/session-parent.mjs
 var SESSION = process.ppid;
 function sessionEnded() {
@@ -20043,6 +20102,15 @@ var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 function processIo() {
   let opened;
   const board = async ({ timeout: timeout2 } = {}) => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1], timeout: timeout2 });
+  let above;
+  const harnessAboveThis = () => above ??= harnessAbove(sessionProcessId(), readProcess);
+  let identity;
+  const harnessProcess = () => identity ??= harnessAboveThis().then(({ harness }) => processIdentity(harness));
+  const processNow = async (signalled) => {
+    const wrapped = (await harnessAboveThis()).wrappers.length > 0;
+    const harness = wrapped ? await harnessLives(await harnessProcess()) : "unknown";
+    return processReading({ signalled, parentChanged: sessionEnded(), wrapped, harness });
+  };
   const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
     const stop = new AbortController();
     for (const signal of signals) process.once(signal, () => stop.abort());
@@ -20064,9 +20132,10 @@ function processIo() {
     emit,
     env: process.env,
     stopSignal,
+    harnessProcess,
     receiverEffects: () => {
       const stopped = stopSignal(RECEIVER_STOPS);
-      return { now: systemClock.now, sleep: systemClock.sleep, sessionEnded, stopped: () => stopped.aborted, harnessProcess: () => processIdentity(sessionProcessId()), run: runToItsEnd };
+      return { now: systemClock.now, sleep: systemClock.sleep, process: () => processNow(stopped.aborted), harnessProcess, run: runToItsEnd };
     }
   };
 }

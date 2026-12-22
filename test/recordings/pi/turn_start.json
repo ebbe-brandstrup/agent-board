@@ -1,0 +1,5 @@
+{
+  "recorded": "pi 1.8.0, T1's probe: the turn_start handler's event in ~/.cache/agent-board-never-silent/probe/pi/logs/s1.log, as the probe logged it: only the fields reason, source, text, streamingBehavior, previousSessionFile, messageType, prompt, willRetry, toolName and message.role, where present; the session id is the extension context's",
+  "sessionId": "01a26959-f844-7756-9892-38a03664e289",
+  "event": {}
+}

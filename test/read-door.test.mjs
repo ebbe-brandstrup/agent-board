@@ -9,7 +9,7 @@ import { readForReceiver, readFromPrompt } from '../src/receiver/read-door.mjs';
 import { READ } from '../src/receiver/commands.mjs';
 import { runSingleCommand } from '../src/command.mjs';
 import { timingOf } from '../src/timing.mjs';
-import { harnessEvent } from './support/values/harness-events.mjs';
+import { harnessEvent, recordingOf } from './support/values/harness-events.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
@@ -160,7 +160,7 @@ test("board-read records the turn its prompt event starts beside its read, and a
   const run = (reaches) => runSingleCommand('board-read', READ, ['--as', 'run/critic', '--harness', 'codex'], reaches.io, { forHarness: true });
   const recorded = readDoorReaching(harnessEvent('codex', 'UserPromptSubmit', { prompt }));
   const { exitCode, value } = await run(recorded);
-  assert.deepEqual([exitCode, value, recorded.turns], [0, { read: [shown.id.toString()], queued: [], refused: [] }, [['run/critic', 'turn-started', 'a-codex-thread']]]);
+  assert.deepEqual([exitCode, value, recorded.turns], [0, { read: [shown.id.toString()], queued: [], refused: [] }, [['run/critic', 'turn-started', recordingOf('codex', 'UserPromptSubmit').event.session_id]]]);
   const cases = {
     'a session the event does not give': [harnessEvent('codex', 'UserPromptSubmit', { prompt, session_id: undefined }), {}, /session_id/],
     'a board that fails to record it': [harnessEvent('codex', 'UserPromptSubmit', { prompt }), { turnFailure: new TypeError('disk on fire') }, /disk on fire/],

@@ -1,4 +1,4 @@
-import { eventNameOf, meaningOf, sessionOf } from './harness-rows.mjs';
+import { endsHarness, eventNameOf, meaningOf, sessionOf } from './harness-rows.mjs';
 
 /**
  * Writes the layer of a member's record (`applyLayer`) from its harness's turn events: what an event
@@ -74,4 +74,43 @@ export async function recordTurnBeside({ board, member, harness, given }) {
   } catch (error) {
     return { turnFailed: error.message };
   }
+}
+
+/**
+ * The end of its harness process an event means, by its row (`endsHarness`), for the session the
+ * row names.
+ *
+ * @param {object} harness the harness's row
+ * @param {string | undefined} name the event's name
+ * @param {{ input: string, session?: string }} given what the event gave on standard input, and `--session`
+ * @returns {{ session: import('../session-id.mjs').SessionId } | undefined} undefined for an event
+ *   that does not end the harness process
+ * @throws {BoardRefusal} `bad-invocation` for an end whose session is not where the row says
+ */
+export function harnessEndOf(harness, name, { input, session }) {
+  return endsHarness(harness, name, input) ? { session: sessionOf(harness, { input, argument: session }) } : undefined;
+}
+
+/**
+ * Records a harness's end (`harnessEndOf`) on its member's record as the end of the harness process
+ * the door runs in, its parent, stamped with the board's clock. The record takes it only where it
+ * names that process (`applyBaseline`), so an end that comes after the member was armed from
+ * another process changes nothing. No end, or a harness process the door cannot read, opens no
+ * board and records nothing; the receiver's own watch of its harness process then stays the record's
+ * only way to learn the end.
+ *
+ * @param {object} input
+ * @param {() => Promise<{ port: object, timing: import('../timing.mjs').Timing }>} input.board
+ * @param {import('../member-id.mjs').MemberId} input.member
+ * @param {ReturnType<typeof harnessEndOf>} input.end
+ * @param {() => Promise<object | undefined>} input.harnessProcess the door's harness process, undefined where it cannot be read
+ * @returns {Promise<void>}
+ * @throws {BoardRefusal} as the port's `recordBaseline` refuses, and as opening the board does
+ */
+export async function recordHarnessEnd({ board, member, end, harnessProcess }) {
+  if (end === undefined) return;
+  const harness = await harnessProcess();
+  if (harness === undefined) return;
+  const { port, timing } = await board();
+  await port.recordBaseline(member, { kind: 'harness-ended', session: end.session, at: timing.clock.now(), harness });
 }

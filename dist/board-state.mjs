@@ -2848,6 +2848,11 @@ var DEFAULT_LEASES = Object.freeze({
   staleWrite: 6e4,
   /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
   send: 1e4,
+  /**
+   * A harness process, watched by a receiver asked to stop: a harness that is ending, which goes within
+   * this of signalling its receiver, from one that stopped the receiver and runs on.
+   */
+  harnessEnd: 1e3,
   /** A member's turn claim, as each event of its turn renews it: a session in a turn from one whose turn's events stopped coming. */
   turn: 6e5,
   /**
@@ -3813,6 +3818,26 @@ async function harnessLives(recorded2, here = THIS_HOST) {
   const pid = pidToObserve(recorded2, here.host);
   const observed = pid === void 0 ? { unreadable: "not recorded on this host" } : await here.observe(pid);
   return harnessLivesGiven(recorded2, { host: here.host, observed });
+}
+function processInProcFiles(stat5, cmdline) {
+  if (stat5 === void 0 || cmdline === void 0) return void 0;
+  const [, ppid] = stat5.slice(stat5.lastIndexOf(")") + 1).trim().split(/\s+/);
+  return { ppid: Number(ppid), args: cmdline.split("\0").filter((arg) => arg !== "") };
+}
+function processInPsLine(line) {
+  const [ppid, ...args] = line.trim().split(/\s+/);
+  return ppid === "" || ppid === void 0 ? void 0 : { ppid: Number(ppid), args };
+}
+var PROCESS_READERS = {
+  darwin: async (pid) => processInPsLine((await run("/bin/ps", ["-o", "ppid=,args=", "-p", String(pid)]).catch(() => ({ stdout: "" }))).stdout),
+  linux: async (pid) => processInProcFiles(await textOrUndefined(`/proc/${pid}/stat`), await textOrUndefined(`/proc/${pid}/cmdline`))
+};
+async function readProcess(pid) {
+  try {
+    return await PROCESS_READERS[process.platform]?.(pid);
+  } catch {
+    return void 0;
+  }
 }
 var OBSERVERS = {
   darwin: async (pid) => observedInKernProc((await run("/usr/sbin/sysctl", ["-b", "kern.proc"], { encoding: "buffer", maxBuffer: 256 * 1024 * 1024 })).stdout, pid, process.pid),
@@ -4926,8 +4951,7 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
     present: async (member) => {
       const record = await store.read(member);
       const { present } = presenceOf(record, await readingOf(record, clock.now()));
-      const receiver = armedReceiverOf(record);
-      return receiver === void 0 ? { present } : { present, receiver };
+      return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
     },
     heartbeat: async (member, ttl) => {
       let seen;
@@ -4939,6 +4963,9 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       return presenceOf(written, written === seen.record ? seen.reading : await readingOf(written, seen.reading.now));
     }
   };
+}
+function withoutAbsent(answer2) {
+  return Object.fromEntries(Object.entries(answer2).filter(([, value]) => value !== void 0));
 }
 function memberRecordOrNone(text2) {
   return memberRecordAsRead(text2).record;
@@ -20017,6 +20044,51 @@ function openBoard(config, { env, clock, running, timeout: timeout2 }) {
   return { ...ADAPTERS2[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing, deadline: timing.deadline };
 }
 
+// src/receiver/harness-end.mjs
+function harnessEndWatch({ stopped, sessionEnded: sessionEnded2 }, { watched, bound }) {
+  if (sessionEnded2) return "ended";
+  return stopped && watched < bound ? "watch" : "lives";
+}
+function processReading({ signalled, parentChanged, wrapped, harness }) {
+  return { stopped: signalled || wrapped && parentChanged, sessionEnded: harness === "gone" || parentChanged && !wrapped };
+}
+var HARNESS_END_LOOKS = 10;
+function* harnessEnded(bound, asks) {
+  const look = bound / HARNESS_END_LOOKS;
+  for (let watched = 0; ; watched += look) {
+    const verdict = harnessEndWatch(yield { ask: asks.process }, { watched, bound });
+    if (verdict !== "watch") return verdict === "ended";
+    yield { ask: asks.wait, ms: look };
+  }
+}
+
+// src/receiver/harness-parent.mjs
+var SHELLS = /* @__PURE__ */ new Set(["sh", "dash", "bash", "zsh", "ash", "ksh", "mksh"]);
+var MOST_WRAPPERS = 8;
+var OPTIONS_WITH_A_VALUE = /* @__PURE__ */ new Set(["--rcfile", "--init-file"]);
+function isWrapperShell([program = "", ...args]) {
+  if (!SHELLS.has(program.split("/").at(-1))) return false;
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at];
+    if (!/^[-+]/.test(arg)) return true;
+    if (arg.startsWith("--")) at += OPTIONS_WITH_A_VALUE.has(arg) ? 1 : 0;
+    else if (/[oO]$/.test(arg)) at += 1;
+  }
+  return false;
+}
+async function harnessAbove(parent, readProcess2) {
+  const wrappers = [];
+  let pid = parent;
+  for (let seen = await readProcess2(pid); isLookedThrough(seen, wrappers); seen = await readProcess2(pid)) {
+    wrappers.push({ pid, ppid: seen.ppid });
+    pid = seen.ppid;
+  }
+  return { harness: pid, wrappers };
+}
+function isLookedThrough(seen, wrappers) {
+  return seen !== void 0 && isWrapperShell(seen.args) && seen.ppid >= 1 && wrappers.length < MOST_WRAPPERS;
+}
+
 // src/receiver/session-parent.mjs
 var SESSION = process.ppid;
 function sessionEnded() {
@@ -20038,6 +20110,15 @@ var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 function processIo() {
   let opened;
   const board = async ({ timeout: timeout2 } = {}) => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1], timeout: timeout2 });
+  let above;
+  const harnessAboveThis = () => above ??= harnessAbove(sessionProcessId(), readProcess);
+  let identity;
+  const harnessProcess = () => identity ??= harnessAboveThis().then(({ harness }) => processIdentity(harness));
+  const processNow = async (signalled) => {
+    const wrapped = (await harnessAboveThis()).wrappers.length > 0;
+    const harness = wrapped ? await harnessLives(await harnessProcess()) : "unknown";
+    return processReading({ signalled, parentChanged: sessionEnded(), wrapped, harness });
+  };
   const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
     const stop = new AbortController();
     for (const signal of signals) process.once(signal, () => stop.abort());
@@ -20059,9 +20140,10 @@ function processIo() {
     emit,
     env: process.env,
     stopSignal,
+    harnessProcess,
     receiverEffects: () => {
       const stopped = stopSignal(RECEIVER_STOPS);
-      return { now: systemClock.now, sleep: systemClock.sleep, sessionEnded, stopped: () => stopped.aborted, harnessProcess: () => processIdentity(sessionProcessId()), run: runToItsEnd };
+      return { now: systemClock.now, sleep: systemClock.sleep, process: () => processNow(stopped.aborted), harnessProcess, run: runToItsEnd };
     }
   };
 }
@@ -20138,6 +20220,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "event", field: "session_id" },
     run: { from: "event", field: "source", starts: ["startup", "resume", "fork"] },
     armedByEvents: true,
+    background: { by: "env", name: "CLAUDE_CODE_ENTRYPOINT", only: ["cli", null] },
+    ends: { by: "event", name: "SessionEnd", field: "reason", only: ["prompt_input_exit", "other"] },
     events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
@@ -20150,6 +20234,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "argument" },
     run: { from: "argument", starts: ["startup", "new", "resume", "fork"] },
     armedByEvents: true,
+    background: { by: "always" },
+    ends: { by: "none" },
     events: { agent_start: "turn-started", turn_start: "in-turn", turn_end: "in-turn", agent_settled: "turn-ended" },
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
@@ -20162,6 +20248,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "event", field: "session_id" },
     run: { from: "none" },
     armedByEvents: false,
+    background: { by: "always" },
+    ends: { by: "none" },
     events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
@@ -20174,6 +20262,8 @@ var HARNESS_ROWS = Object.freeze({
     session: { from: "argument" },
     run: { from: "none" },
     armedByEvents: false,
+    background: { by: "always" },
+    ends: { by: "none" },
     events: { PreInvocation: "turn-started", PostInvocation: "in-turn", Stop: "turn-ended" },
     eventName: { from: "argument" },
     maxBytes: 9500,
@@ -20218,6 +20308,20 @@ var RUN_SOURCES = {
 };
 function startsRun(harness, given2) {
   return RUN_SOURCES[harness.run.from](harness.run, given2);
+}
+var BACKGROUNDS = {
+  always: () => true,
+  env: ({ name, only }, env) => only.includes(env[name] ?? null)
+};
+var ENDS = {
+  none: () => false,
+  event: ({ name, field, only }, eventName, input) => eventName === name && only.includes(jsonObjectOrUndefined(input)?.[field] ?? null)
+};
+function endsHarness(harness, name, input) {
+  return ENDS[harness.ends.by](harness.ends, name, input);
+}
+function runsInBackground(harness, env) {
+  return BACKGROUNDS[harness.background.by](harness.background, env);
 }
 var fromTheEvent = (source) => source.from === "event";
 function receiverReadsEvent(harness) {
@@ -20276,8 +20380,8 @@ async function transcriptText(readFile6, path17) {
     throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path17)}, cannot be read: ${error.message}`);
   }
 }
-function row({ handOver, prompt, session, run: run2, armedByEvents, events, eventName, maxBytes, lineEndBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
+function row({ handOver, prompt, session, run: run2, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
 }
 
 // src/receiver/frame.mjs
@@ -20390,7 +20494,7 @@ var RECEIVER_WALK = "a receiver's walk";
 var RENEWALS_PER_LEASE2 = 3;
 var WAIT_SLICE_MS = 500;
 var NOW = Object.freeze({ ask: ASKS3.time });
-function* receiverWalk({ member, harness, session, newRun = false, timeout: timeout2 = Infinity, interval, presence, receiver }) {
+function* receiverWalk({ member, harness, session, newRun = false, timeout: timeout2 = Infinity, interval, presence, harnessEnd, receiver }) {
   requireSessionId(session);
   const startedAt = yield NOW;
   const outcome2 = { handedOver: [], failed: [] };
@@ -20402,10 +20506,10 @@ function* receiverWalk({ member, harness, session, newRun = false, timeout: time
   try {
     ended = yield* served({ member, harness, session, newRun, startedAt, timeout: timeout2, interval, receiver, waiter, renewalDue, outcome: outcome2 });
   } catch (error) {
-    yield* waiterEndedQuietly(waiter);
+    yield* waiterEndedQuietly(waiter, harnessEnd);
     throw error;
   }
-  yield* waiterEnded(waiter);
+  yield* waiterEnded(waiter, harnessEnd);
   return ended;
 }
 function* armedWaiter({ session, receiver, presence }) {
@@ -20422,13 +20526,13 @@ function* leased(waiter, kind, fields = {}) {
 function* recorded({ session, receiver }, kind, fields) {
   yield { ask: ASKS3.record, event: { kind, session, waiter: receiver, ...fields } };
 }
-function* waiterEnded(waiter) {
-  if ((yield { ask: ASKS3.process }).sessionEnded) yield* recorded(waiter, "harness-ended", { at: yield NOW, harness: waiter.harness });
+function* waiterEnded(waiter, harnessEnd) {
+  if (yield* harnessEnded(harnessEnd, ASKS3)) yield* recorded(waiter, "harness-ended", { at: yield NOW, harness: waiter.harness });
   yield* recorded(waiter, "waiter-ended", { at: yield NOW });
 }
-function* waiterEndedQuietly(waiter) {
+function* waiterEndedQuietly(waiter, harnessEnd) {
   try {
-    yield* waiterEnded(waiter);
+    yield* waiterEnded(waiter, harnessEnd);
   } catch {
   }
 }
@@ -20560,12 +20664,12 @@ function* isReadAsFarAsKnown(member, id) {
 }
 
 // src/receiver/receiver.mjs
-function receive({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, receiver, effects }) {
-  return answeredWalk(receiverWalk({ member, harness, session, newRun, timeout: timeout2, interval, presence, receiver }), receiverAnswers({ port, member, effects }), RECEIVER_WALK);
+function receive({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, harnessEnd, receiver, effects }) {
+  return answeredWalk(receiverWalk({ member, harness, session, newRun, timeout: timeout2, interval, presence, harnessEnd, receiver }), receiverAnswers({ port, member, effects }), RECEIVER_WALK);
 }
 function receiverAnswers({ port, member, effects }) {
   return {
-    [ASKS3.process]: () => ({ stopped: effects.stopped(), sessionEnded: effects.sessionEnded() }),
+    [ASKS3.process]: () => effects.process(),
     [ASKS3.time]: () => effects.now(),
     [ASKS3.harnessProcess]: () => effects.harnessProcess(),
     [ASKS3.armed]: () => port.armedReceiver(member),
@@ -20580,6 +20684,17 @@ function receiverAnswers({ port, member, effects }) {
     [ASKS3.release]: ({ session: run2, ids }) => port.releaseHandOver(member, { session: run2, ids }),
     [ASKS3.run]: ({ argv }) => effects.run(argv)
   };
+}
+
+// src/receiver/session-member.mjs
+var NOT_ON_THE_BOARD = Object.freeze({
+  onBoard: false,
+  means: "Neither --as nor BOARD_MEMBER names a member, so this session is not on the board: nothing was recorded, read or armed. Start the session with BOARD_MEMBER naming its member to put it on the board."
+});
+var SESSION_MEMBER_HELP = "The member is <id>, or BOARD_MEMBER where --as is not given; in a session neither names a member of, it opens no board and prints { onBoard: false, means }.";
+function sessionMember({ as, env }) {
+  if (as !== void 0) return as;
+  return env.BOARD_MEMBER ? MemberId.parse(env.BOARD_MEMBER) : void 0;
 }
 
 // src/receiver/state-door.mjs
@@ -20603,45 +20718,62 @@ async function recordTurnBeside({ board, member, harness, given: given2 }) {
     return { turnFailed: error.message };
   }
 }
+function harnessEndOf(harness, name, { input, session }) {
+  return endsHarness(harness, name, input) ? { session: sessionOf(harness, { input, argument: session }) } : void 0;
+}
+async function recordHarnessEnd({ board, member, end, harnessProcess }) {
+  if (end === void 0) return;
+  const harness = await harnessProcess();
+  if (harness === void 0) return;
+  const { port, timing } = await board();
+  await port.recordBaseline(member, { kind: "harness-ended", session: end.session, at: timing.clock.now(), harness });
+}
 
 // src/receiver/commands.mjs
-var RECEIVE = subcommand(
-  "--as <id> --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>]",
-  "Records what the session event on standard input means for the session's turn where the harness's row maps it, reporting one it cannot record as turnFailed, and writes read for the messages framed in that event where the harness gives one, then arms the member <id>'s receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. A message the board holds and cannot read is handed over in its turn as its id and why, so the session can ask its sender for it again. It goes on until a newer receiver is armed, the session ends or the receiver is stopped, and goes on while a local board's forwarder cannot serve the board's record, as where the record is damaged, since it waits on what the board has published: a message posted once the record is put right still wakes the session. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing; it counts from when the board is opened, before anything is read, so a read the forwarder has not decided by then is left on the board for the forwarder to record, and the receiver ends without arming. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise.",
-  async ({ as, harness: name, session: argument, sessionStart, timeout: timeout2 }, io2) => {
-    const harness = harnessRow(name);
+var RECEIVE = harnessDoor(
+  "[--session <name>] [--session-start <name>] [--timeout <ms>]",
+  "Records what the session event on standard input means for the session's turn where the harness's row maps it, reporting one it cannot record as turnFailed, and writes read for the messages framed in that event where the harness gives one, then, in a session where the harness runs a receiver in the background, arms the member's receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. A message the board holds and cannot read is handed over in its turn as its id and why, so the session can ask its sender for it again. It goes on until a newer receiver is armed, the session ends or the receiver is stopped, and goes on while a local board's forwarder cannot serve the board's record, as where the record is damaged, since it waits on what the board has published: a message posted once the record is put right still wakes the session. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing; it counts from when the board is opened, before anything is read, so a read the forwarder has not decided by then is left on the board for the forwarder to record, and the receiver ends without arming. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise. In a session where the harness runs no receiver in the background, as Claude Code's print mode (CLAUDE_CODE_ENTRYPOINT=sdk-cli) and any entrypoint other than an interactive session's (cli), it records the turn and writes the reads and then ends, arming nothing, with ended not-armed.",
+  async ({ member, harness, session: argument, sessionStart, timeout: timeout2 }, io2) => {
     const input = receiverReadsEvent(harness) ? await io2.readStdin() : "";
     const session = sessionOf(harness, { input, argument });
     const newRun = startsRun(harness, { input, sessionStart });
     const { port, wakeInterval, timing, deadline: deadline2 } = await io2.board({ timeout: timeout2 });
-    const turnRecorded = await recordTurnBeside({ board: async () => ({ port, timing }), member: as, harness, given: { input, session: argument } });
-    const reads = harness.armedByEvents ? await readForReceiver({ port, member: as, harness, input }) : NOTHING_READ;
-    const outcome2 = await receive({ port, member: as, harness, session, newRun, timeout: timeLeft(deadline2, timing.clock, timeout2), interval: wakeInterval, presence: timing.leases.presence, receiver: BoardId.fresh(timing.clock), effects: io2.receiverEffects() });
+    const turnRecorded = await recordTurnBeside({ board: async () => ({ port, timing }), member, harness, given: { input, session: argument } });
+    const reads = harness.armedByEvents ? await readForReceiver({ port, member, harness, input }) : NOTHING_READ;
+    if (!runsInBackground(harness, io2.env)) return { ...reads, ...turnRecorded, ...NOT_ARMED };
+    const outcome2 = await receive({ port, member, harness, session, newRun, timeout: timeLeft(deadline2, timing.clock, timeout2), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), effects: io2.receiverEffects() });
     return answerFor({ ...reads, ...turnRecorded, ...outcome2 });
   }
 );
-var READ = subcommand(
-  "--as <id> --harness <name>",
-  "Reads the harness's prompt-side event on standard input and marks read, as <id>, each message framed in the prompt's text, printing { read, queued, refused }. Where the harness's row maps the event, it also records what the event means for the session's turn, for the session the event names; one it cannot record is printed as turnFailed, saying why, beside what it read.",
-  async ({ as, harness: name }, io2) => {
-    const harness = harnessRow(name);
+var READ = harnessDoor(
+  "",
+  "Reads the harness's prompt-side event on standard input and marks read, as the member, each message framed in the prompt's text, printing { read, queued, refused }. Where the harness's row maps the event, it also records what the event means for the session's turn, for the session the event names; one it cannot record is printed as turnFailed, saying why, beside what it read.",
+  async ({ member, harness }, io2) => {
     const input = await io2.readStdin();
-    const turnRecorded = await recordTurnBeside({ board: io2.board, member: as, harness, given: { input } });
-    return { ...await readFromPrompt({ port: await io2.port(), member: as, harness, input, readFile: io2.readFile }), ...turnRecorded };
+    const turnRecorded = await recordTurnBeside({ board: io2.board, member, harness, given: { input } });
+    return { ...await readFromPrompt({ port: await io2.port(), member, harness, input, readFile: io2.readFile }), ...turnRecorded };
   }
 );
-var STATE2 = subcommand(
-  "--as <id> --harness <name> [--session <name>] [--event <name>]",
-  "Records what the harness's event means for the turn of the member <id>'s session, as the harness's row maps its events: a turn started, an event within the turn, which keeps the turn claimed for the board's turn lease, or the turn ended. An event the row does not map records nothing. The event is read from standard input where the harness gives its events there, its name from the event, and named by --event where the harness gives its events no name, as a pi extension does; the session comes from the event where the harness gives it there, and from --session otherwise. Prints the member's state, since when and what it means, { state, since, means }, as `board state` does. Refused bad-invocation, recording nothing, where the event names itself nowhere the row looks, or a mapped event's session is not where the row says; any refusal exits 1, never the 2 a harness reads as its own signal, with its reason on standard error.",
-  async ({ as, harness: name, session, event }, io2) => {
-    const harness = harnessRow(name);
+var STATE2 = harnessDoor(
+  "[--session <name>] [--event <name>]",
+  "Records what the harness's event means for the turn of the member's session, as the harness's row maps its events: a turn started, an event within the turn, which keeps the turn claimed for the board's turn lease, or the turn ended. An event the row does not map records nothing. Where the row names the event as its harness's end, as Claude Code's SessionEnd for /exit (reason prompt_input_exit) or a closed window or signal (other), it records that the harness process it runs in ended: where the member's record names that process, the member then reads offline on every board that reads the record; a record that names another process is left as it is. The event is read from standard input where the harness gives its events there, its name from the event, and named by --event where the harness gives its events no name, as a pi extension does; the session comes from the event where the harness gives it there, and from --session otherwise. Prints the member's state, since when and what it means, { state, since, means }, as `board state` does. Refused bad-invocation, recording nothing, where the event names itself nowhere the row looks, or a mapped event's session is not where the row says; any refusal exits 1, never the 2 a harness reads as its own signal, with its reason on standard error.",
+  async ({ member, harness, session, event }, io2) => {
     const input = stateDoorReadsEvent(harness) ? await io2.readStdin() : "";
-    const turn = turnOfNamed(harness, requireEventName(harness, { input, argument: event }), { input, session });
-    await recordTurn({ board: io2.board, member: as, turn });
-    return (await io2.port()).memberState(as);
+    const eventName = requireEventName(harness, { input, argument: event });
+    await recordTurn({ board: io2.board, member, turn: turnOfNamed(harness, eventName, { input, session }) });
+    await recordHarnessEnd({ board: io2.board, member, end: harnessEndOf(harness, eventName, { input, session }), harnessProcess: io2.harnessProcess });
+    return (await io2.port()).memberState(member);
   }
 );
+function harnessDoor(form, does, run2) {
+  return subcommand(`[--as <id>] --harness <name>${form === "" ? "" : ` ${form}`}`, `${SESSION_MEMBER_HELP} ${does}`, async ({ as, harness: name, ...given2 }, io2) => {
+    const harness = harnessRow(name);
+    const member = sessionMember({ as, env: io2.env });
+    return member === void 0 ? NOT_ON_THE_BOARD : run2({ ...given2, member, harness }, io2);
+  });
+}
 var NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [] });
+var NOT_ARMED = Object.freeze({ handedOver: [], failed: [], ended: "not-armed" });
 function timeLeft(deadline2, clock, timeout2) {
   return Number.isFinite(deadline2) ? Math.max(0, deadline2 - clock.now()) : timeout2;
 }

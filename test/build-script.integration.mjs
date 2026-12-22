@@ -5,6 +5,7 @@ import { appendFileSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DOORS } from '../scripts/doors.mjs';
 
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
 
@@ -45,33 +46,39 @@ test('a source changed after the build fails the check, and building again passe
 
 const filesUnder = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name))).sort();
 
-test('the build writes the agy plugin folder: its three source files as they are, and the one-file builds of its hook, its receiver and the `board` entry a forwarder is started from', (t) => {
+/** Each door's folder under `dist`, with the folder of its sources. */
+const doorFolders = (copy) => Object.entries(DOORS).map(([harness, { folder, commands }]) => ({ harness, commands, built: path.join(copy, 'dist', folder), sources: path.join(PACKAGE, 'plugins', harness) }));
+
+test('the build writes each door\'s folder: every file of its sources as it is, and the one-file builds of the commands its harness runs and of the `board` entry a forwarder is started from', (t) => {
   const copy = builtCopy(t);
-  const plugin = path.join(copy, 'dist', 'agy-plugin');
-  assert.deepEqual(filesUnder(plugin), ['board-agy-hook.mjs', 'board-receive.mjs', 'board.mjs', 'hooks.json', 'plugin.json', path.join('rules', 'AGENTS.md')]);
-  for (const file of ['plugin.json', 'hooks.json', path.join('rules', 'AGENTS.md')]) {
-    assert.equal(readFileSync(path.join(plugin, file), 'utf8'), readFileSync(path.join(PACKAGE, 'plugins', 'agy', file), 'utf8'), file);
-  }
-  for (const command of ['board', 'board-agy-hook', 'board-receive']) {
-    assert.equal(readFileSync(path.join(plugin, `${command}.mjs`), 'utf8'), readFileSync(path.join(copy, 'dist', `${command}.mjs`), 'utf8'), command);
+  assert.deepEqual(Object.keys(DOORS).sort(), ['agy', 'claude']);
+  for (const { harness, commands, built, sources } of doorFolders(copy)) {
+    assert.ok(commands.includes('board'), harness);
+    assert.deepEqual(filesUnder(built), [...filesUnder(sources), ...commands.map((command) => `${command}.mjs`)].sort(), harness);
+    for (const file of filesUnder(sources)) assert.equal(readFileSync(path.join(built, file), 'utf8'), readFileSync(path.join(sources, file), 'utf8'), `${harness}: ${file}`);
+    for (const command of commands) assert.equal(readFileSync(path.join(built, `${command}.mjs`), 'utf8'), readFileSync(path.join(copy, 'dist', `${command}.mjs`), 'utf8'), `${harness}: ${command}`);
   }
 });
 
-test('a plugin file that differs, one that is missing and one the build does not make fail the check by name', (t) => {
+test("in each door, a copied source file that differs, a built command that is missing and a file the build does not make fail the check by name, and a file left as built is not named", (t) => {
   const copy = builtCopy(t);
-  const plugin = path.join(copy, 'dist', 'agy-plugin');
-  appendFileSync(path.join(plugin, 'hooks.json'), ' ');
-  rmSync(path.join(plugin, 'rules'), { recursive: true });
-  writeFileSync(path.join(plugin, 'notes.txt'), '');
-  const { status, stderr } = build(copy, '--check');
-  assert.equal(status, 1);
-  for (const named of ['dist/agy-plugin/hooks.json', 'dist/agy-plugin/rules/AGENTS.md', 'dist/agy-plugin/notes.txt']) assert.ok(stderr.includes(named), `${named}: ${stderr}`);
-  assert.doesNotMatch(stderr, /agy-plugin\/plugin\.json/);
+  for (const { harness, commands, built, sources } of doorFolders(copy)) {
+    const [changed] = filesUnder(sources);
+    const removed = `${commands.at(-1)}.mjs`;
+    appendFileSync(path.join(built, changed), ' ');
+    rmSync(path.join(built, removed));
+    writeFileSync(path.join(built, 'notes.txt'), '');
+    const { status, stderr } = build(copy, '--check');
+    assert.equal(status, 1, harness);
+    for (const named of [changed, removed, 'notes.txt']) assert.ok(stderr.includes(path.relative(copy, path.join(built, named))), `${harness} ${named}: ${stderr}`);
+    assert.ok(!stderr.includes(path.relative(copy, path.join(built, 'board.mjs'))), `${harness}: ${stderr}`);
+    assert.equal(build(copy).status, 0, harness);
+  }
 });
 
 test('a folder of the build that holds a command and no board entry fails the check, saying what the entry is for', (t) => {
   const copy = builtCopy(t);
-  for (const folder of [path.join(copy, 'dist'), path.join(copy, 'dist', 'agy-plugin')]) {
+  for (const folder of [path.join(copy, 'dist'), ...doorFolders(copy).map(({ built }) => built)]) {
     rmSync(path.join(folder, 'board.mjs'));
     const { status, stderr } = build(copy, '--check');
     assert.equal(status, 1);
@@ -80,10 +87,13 @@ test('a folder of the build that holds a command and no board entry fails the ch
   }
 });
 
-test('a plugin source changed after the build fails the check, and building again passes it', (t) => {
+test('A27 check:dist fails where a door is stale: a door\'s source changed after the build fails the check, and building again passes it', (t) => {
   const copy = builtCopy(t);
-  appendFileSync(path.join(copy, 'plugins', 'agy', 'rules', 'AGENTS.md'), '\nA later line.\n');
-  assert.equal(build(copy, '--check').status, 1);
-  assert.equal(build(copy).status, 0);
-  assert.equal(build(copy, '--check').status, 0);
+  for (const { harness } of doorFolders(copy)) {
+    const sources = path.join(copy, 'plugins', harness);
+    appendFileSync(path.join(sources, filesUnder(sources)[0]), '\n');
+    assert.equal(build(copy, '--check').status, 1, harness);
+    assert.equal(build(copy).status, 0, harness);
+    assert.equal(build(copy, '--check').status, 0, harness);
+  }
 });

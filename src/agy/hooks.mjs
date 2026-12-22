@@ -1,8 +1,8 @@
-import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { jsonObjectOrUndefined } from '../receiver/json-object.mjs';
 import { harnessRow } from '../receiver/harness-rows.mjs';
 import { readFromPrompt } from '../receiver/read-door.mjs';
+import { sessionMember } from '../receiver/session-member.mjs';
 import { recordTurnBeside } from '../receiver/state-door.mjs';
 import { typedPrompts } from '../receiver/transcript.mjs';
 import { receiverCommand, stopInstruction } from './receiver-command.mjs';
@@ -40,20 +40,21 @@ const HOOKS = {
  * @param {Record<string, string | undefined>} input.env the session's environment: `BOARD_MEMBER`,
  *   and `PLUGIN_ROOT`, the plugin's folder, which agy sets for its hooks
  * @param {string} input.input the event, a JSON object on standard input
- * @param {{ board: () => Promise<{ port: object, timing: object }>, port: () => Promise<object>, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void> }} input.io
- *   the board and its port, opened where a hook needs them, and the files of the conversation: its
- *   transcript, and the record `stop` keeps, whose folder `writeFile` makes where it is missing
+ * @param {{ board: () => Promise<{ port: object, timing: object }>, port: () => Promise<object>, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void>, harnessProcess: () => Promise<object | undefined> }} input.io
+ *   the board and its port, opened where a hook needs them, the files of the conversation: its
+ *   transcript, and the record `stop` keeps, whose folder `writeFile` makes where it is missing; and
+ *   the agy process the hook runs in, its parent, undefined where it cannot be read
  * @returns {Promise<{ stdout: string, stderr: string }>}
  * @throws {BoardRefusal} `bad-invocation` for a name that is no hook of the plugin
  */
 export async function agyHook(name, { env, input, io }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal('bad-invocation', `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(', ')}`);
   const { event: eventName, nothing, answer } = HOOKS[name];
-  if (!env.BOARD_MEMBER) return { stdout: nothing, stderr: '' };
   try {
+    const member = sessionMember({ env });
+    if (member === undefined) return { stdout: nothing, stderr: '' };
     const event = eventOf(input);
     if (event.conversationId !== event.rootConversationId) return { stdout: nothing, stderr: '' };
-    const member = MemberId.parse(env.BOARD_MEMBER);
     const { turnFailed } = await recordTurnBeside({ board: io.board, member, harness: harnessRow('agy'), given: { input, event: eventName, session: event.conversationId } });
     const turnReport = turnFailed === undefined ? '' : failureLine(name, `its turn event was not recorded: ${turnFailed}`);
     const answered = await answeredOrNothing(name, () => answer({ event, input, member, pluginRoot: env.PLUGIN_ROOT, io }));
@@ -95,16 +96,17 @@ async function markFramedMessagesRead({ input, member, io }) {
  * own folder, which agy gives its hooks for their state, what stood when it did. The record is
  * written before the answer, so a send-back it could not record is never made.
  *
- * The armed receiver and presence are read from one state of the member's record (`present`), so a
- * receiver's arming is never read as armed and not yet present, which would send the agent back a
- * second time.
+ * The armed receiver, presence and the session and harness process they are for are read from one
+ * state of the member's record (`present`), so a receiver's arming is never read as armed and not
+ * yet present, which would send the agent back a second time.
  */
 async function sendBackToStartReceiver({ event, member, pluginRoot, io }) {
   const record = sendBackRecordOf(event);
   const port = await io.port();
-  const { present, receiver } = await port.present(member);
-  const now = { armed: receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
-  if (stopDecision({ present, now, last: await lastSendBack(io, record) }) === 'nothing') return HOOKS.stop.nothing;
+  const presence = await port.present(member);
+  const here = { conversation: event.conversationId, harness: await io.harnessProcess() };
+  const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
+  if (stopDecision({ presence, here, now, last: await lastSendBack(io, record) }) === 'nothing') return HOOKS.stop.nothing;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
   await io.writeFile(record, JSON.stringify(now));
   return JSON.stringify({ decision: 'continue', reason: stopInstruction(command) });

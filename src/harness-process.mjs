@@ -138,6 +138,47 @@ export async function harnessLives(recorded, here = THIS_HOST) {
   return harnessLivesGiven(recorded, { host: here.host, observed });
 }
 
+/**
+ * @param {string | undefined} stat the text of Linux's `/proc/<pid>/stat`, undefined where there is none
+ * @param {string | undefined} cmdline the text of `/proc/<pid>/cmdline`: its arguments, each ended by a NUL
+ * @returns {{ ppid: number, args: string[] } | undefined} the process's parent and its arguments;
+ *   undefined where either file is missing
+ */
+export function processInProcFiles(stat, cmdline) {
+  if (stat === undefined || cmdline === undefined) return undefined;
+  const [, ppid] = stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/);
+  return { ppid: Number(ppid), args: cmdline.split('\0').filter((arg) => arg !== '') };
+}
+
+/**
+ * @param {string} line what `ps -o ppid=,args= -p <pid>` prints for one process
+ * @returns {{ ppid: number, args: string[] } | undefined} its parent, and its arguments split at
+ *   spaces, which `ps` joins them with; undefined where it printed nothing
+ */
+export function processInPsLine(line) {
+  const [ppid, ...args] = line.trim().split(/\s+/);
+  return ppid === '' || ppid === undefined ? undefined : { ppid: Number(ppid), args };
+}
+
+/** How each platform reads a process's parent and arguments; any other platform cannot. */
+const PROCESS_READERS = {
+  darwin: async (pid) => processInPsLine((await run('/bin/ps', ['-o', 'ppid=,args=', '-p', String(pid)]).catch(() => ({ stdout: '' }))).stdout),
+  linux: async (pid) => processInProcFiles(await textOrUndefined(`/proc/${pid}/stat`), await textOrUndefined(`/proc/${pid}/cmdline`)),
+};
+
+/**
+ * @param {number} pid
+ * @returns {Promise<{ ppid: number, args: string[] } | undefined>} the process's parent and
+ *   arguments on this host; undefined where it is gone, or this host cannot read them
+ */
+export async function readProcess(pid) {
+  try {
+    return await PROCESS_READERS[process.platform]?.(pid);
+  } catch {
+    return undefined;
+  }
+}
+
 /** How each platform reads a process id; any other platform cannot. */
 const OBSERVERS = {
   darwin: async (pid) => observedInKernProc((await run('/usr/sbin/sysctl', ['-b', 'kern.proc'], { encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 })).stdout, pid, process.pid),

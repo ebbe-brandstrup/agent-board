@@ -14,7 +14,7 @@ import { parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
-import { agyPluginPath, commandPath } from './support/places/commands.mjs';
+import { commandPath, doorPath } from './support/places/commands.mjs';
 import { isRunning, runProcess, startWatched, valueOf } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
@@ -78,7 +78,7 @@ describe('a command that finds no forwarder starts one', () => {
 const child = spawn(process.execPath, [process.argv[1], '--as', process.argv[2], '--harness', 'pi', '--session', 's', '--timeout', '600000'], { detached: true, stdio: 'ignore' });
 console.log(child.pid);
 process.stdin.resume();`;
-    const standIn = await startWatched(process.execPath, ['-e', hook, path.join(agyPluginPath(), 'board-receive.mjs'), MEMBERS.critic], { env: board.envOf(), stdio: ['pipe', 'pipe', 'inherit'] });
+    const standIn = await startWatched(process.execPath, ['-e', hook, path.join(doorPath('agy'), 'board-receive.mjs'), MEMBERS.critic], { env: board.envOf(), stdio: ['pipe', 'pipe', 'inherit'] });
     let group;
     try {
       group = Number(await firstLine(standIn.child.stdout));

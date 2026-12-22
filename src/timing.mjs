@@ -19,6 +19,11 @@ export const DEFAULT_LEASES = Object.freeze({
   staleWrite: 60_000,
   /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
   send: 10_000,
+  /**
+   * A harness process, watched by a receiver asked to stop: a harness that is ending, which goes within
+   * this of signalling its receiver, from one that stopped the receiver and runs on.
+   */
+  harnessEnd: 1_000,
   /** A member's turn claim, as each event of its turn renews it: a session in a turn from one whose turn's events stopped coming. */
   turn: 600_000,
   /**
