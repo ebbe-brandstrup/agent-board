@@ -87,7 +87,7 @@ const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
  * default; `armed`, the member's armed receiver, `RECEIVER` by default; `lastWake`, the member's last
  * wake, none by default; `commit`, whether a wake is committed, as it is by default; `facts`, a
  * message's facts, unread by default; `run`, a command's status, 0 by default; `harnessProcess`, the
- * harness process the session runs in, `HARNESS` by default; `record` and `release`, nothing. A
+ * harness process the session runs in, `HARNESS` by default; `record`, `release` and `serving`, nothing. A
  * release gives its messages back to the looks. A function that throws is a failed answer; `next`
  * replaces the looks for a case whose look fails.
  *
@@ -133,6 +133,7 @@ export async function walked(input, observations = {}, asks = []) {
       for (const id of ask.ids) handed.delete(id);
     },
     [ASKS.run]: run,
+    [ASKS.serving]: () => {},
   };
   const counted = askBound();
   const logged = Object.fromEntries(Object.entries(answers).map(([kind, answer]) => [kind, (ask) => {
@@ -144,10 +145,10 @@ export async function walked(input, observations = {}, asks = []) {
 }
 
 /**
- * The kinds of the asks in `asks`, in order, but the process's, its harness process's and the armed
- * receiver's: the board's writes and looks, and the waits.
+ * The kinds of the asks in `asks`, in order, but the process's, its harness process's, the armed
+ * receiver's and the telling of whoever started it: the board's writes and looks, and the waits.
  */
-export const boardAsks = (asks) => asks.map(({ ask }) => ask).filter((ask) => ![ASKS.process, ASKS.harnessProcess, ASKS.armed].includes(ask));
+export const boardAsks = (asks) => asks.map(({ ask }) => ask).filter((ask) => ![ASKS.process, ASKS.harnessProcess, ASKS.armed, ASKS.serving].includes(ask));
 
 /** The events the walk recorded on the member's record, in order, each with the time it was asked at. */
 export const recorded = (asks) => asks.filter(({ ask }) => ask === ASKS.record).map(({ event, time }) => ({ ...event, time }));

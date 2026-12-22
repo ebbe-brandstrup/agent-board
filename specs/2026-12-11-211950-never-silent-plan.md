@@ -454,7 +454,7 @@ through the port on both boards).
       forwarder lost for any other reason is still waited on or replaced. Failing door case first, over a record in an
       earlier form. **Commit.**
 
-### T9: One built door per harness (P-DOORS, A27, A28)
+### [x] T9: One built door per harness (P-DOORS, A27, A28)
 
 **Files:** Create `plugins/claude/`, `plugins/pi/` (the extension, in the form pi loads, per M4), `plugins/codex/`
 (per M2). Modify `plugins/agy/hooks.json` (the mapped events) and `scripts/build.mjs` (each door into `dist/`). Create
@@ -462,11 +462,11 @@ through the port on both boards).
 stand-ins in `test/harness/` are not extended: T11 removes them. Tests: `test/build.test.mjs`,
 `test/contract/a6-rows.mjs`, a door test per harness fed the recordings.
 
-- [ ] **Write the failing cases:** `check:dist fails where a door is stale`; for each door, `without BOARD_MEMBER it
+- [x] **Write the failing cases:** `check:dist fails where a door is stale`; for each door, `without BOARD_MEMBER it
       touches no board`, `with a board refusal it answers its harness's valid shape` and `each recorded event the row
       maps writes its meaning`; `the built pi extension, loaded by a host that replays pi's recorded events, is woken,
       marks read and writes its turn events`.
-- [ ] **Run**; see them fail. **Implement**; run green, then `node --run build` and `node --run check:dist`.
+- [x] **Run**; see them fail. **Implement**; run green, then `node --run build` and `node --run check:dist`.
       **Commit.**
 
 ### [x] T10: The second wake path, dropped (P-SECOND-WAKE)

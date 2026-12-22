@@ -5,7 +5,10 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { RECEIVE } from '../src/receiver/commands.mjs';
 import { framed, RENEWAL_NOTE, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
-import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
+import { handOverCommand, HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
+import { endedUnheard } from '../src/receiver/unheard.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
+import { SessionId } from '../src/session-id.mjs';
 import { finish } from '../src/process-io.mjs';
 import { otherWorkFirst, virtualClock } from './support/values/clock.mjs';
 import { askBound, eachCallCounted } from './support/values/receiver/walked.mjs';
@@ -20,6 +23,8 @@ const messageSaying = (text) => {
 };
 
 const SESSION = 'claude-session-1';
+/** The Codex process a detached receiver watches, as its hook read it. */
+const CODEX_PROCESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1765000000.000001' });
 const TIMING = timingOf(undefined, virtualClock());
 
 /**
@@ -90,7 +95,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     board: async () => ({ port: counting, wakeInterval, timing: TIMING }),
     port: async () => counting,
     readStdin: async () => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...event }),
-    receiverEffects: () => eachCallCounted({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, process: () => ({ stopped: false, sessionEnded: false }), harnessProcess: async () => undefined, run: async () => ({ status: 0 }), ...effects }, counted),
+    receiverEffects: () => eachCallCounted({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, process: () => ({ stopped: false, sessionEnded: false }), harnessProcess: async () => undefined, run: async () => ({ status: 0 }), serving: () => {}, startedApart: false, starterReads: () => true, ...effects }, counted),
   };
   return { io, armed, wakes, records, released, turns };
 }
@@ -153,7 +158,7 @@ test('a codex receiver queues the wake on its session with codex queue, and repo
     return { status: 3 };
   };
   const { io, released } = ioWhoseReadsFail([waiting], { prompt: '', event: { hook_event_name: 'SessionStart', source: 'startup', session_id: 'codex-thread' }, effects: { run } });
-  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'codex', '--timeout', '1000'], io, { forHarness: true });
+  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'codex', '--timeout', '1000', '--harness-process', JSON.stringify(CODEX_PROCESS)], io, { forHarness: true });
   assert.deepEqual([exitCode, value.handedOver, value.failed, value.ended], [0, [], [{ id: waiting.id.toString(), status: 3 }], 'timeout']);
   assert.deepEqual(released, [['codex-thread', [waiting.id.toString()]]]);
   assert.deepEqual(ran, [['codex', 'queue', '--thread', 'codex-thread', '--message', wakeText([framed(waiting, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.codex.maxBytes) })], 0)]]);
@@ -219,6 +224,134 @@ test("an agy receiver's answer is the wake's text alone on standard output with 
   const answer = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'agy', '--session', SESSION], io, { forHarness: true });
   assert.deepEqual([answer.exitCode, answer.value.handedOver, answer.value.ended, answer.stderr], [0, [waiting.id.toString()], 'handed-over', undefined]);
   assert.equal(answer.stdout, wakeText([framed(waiting, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.agy.maxBytes, 2), lineEndBytes: 2 })], 0));
+});
+
+const CODEX_START = { hook_event_name: 'SessionStart', source: 'startup', session_id: 'codex-thread' };
+const codexHook = (io, ...more) => runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'codex', ...more], io, { forHarness: true });
+
+/**
+ * `io` whose detaching is recorded in `detached` and answered by `copyEnds`, and whose harness
+ * process is `harness`, which a case gives as undefined for one the hook cannot read; arming nothing itself, as a hook that detaches its receiver must not.
+ */
+function ioOfACodexHook({ copyEnds, harness }) {
+  const { io, armed } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '', event: CODEX_START });
+  const detached = [];
+  return {
+    armed,
+    detached,
+    io: { ...io, harnessProcess: async () => harness, board: async () => assert.fail('the hook opened the board'), detach: async (given) => { detached.push(given); return copyEnds; } },
+  };
+}
+
+test("a codex hook starts its receiver apart from itself, giving it the event and the Codex process it read, and once that receiver serves ends at once, printing nothing", async () => {
+  const { io, armed, detached } = ioOfACodexHook({ copyEnds: { serving: true }, harness: CODEX_PROCESS });
+  const { exitCode, stdout, stderr } = await codexHook(io);
+  assert.deepEqual([exitCode, stdout, stderr, armed], [0, '', undefined, []]);
+  assert.deepEqual(detached, [{ harnessProcess: CODEX_PROCESS, input: await io.readStdin() }]);
+});
+
+test("a codex hook whose receiver ended before it served answers as that receiver did: its exit status and its reason", async () => {
+  const { io } = ioOfACodexHook({ copyEnds: { status: 1, signal: null, stdout: '', stderr: 'board-receive: no board\n' }, harness: CODEX_PROCESS });
+  const { exitCode, stdout, stderr } = await codexHook(io);
+  assert.deepEqual([exitCode, stdout, stderr], [1, '', 'board-receive: no board\n']);
+});
+
+test("a codex hook whose receiver was ended by a signal before it served fails, saying so", async () => {
+  const { io } = ioOfACodexHook({ copyEnds: { status: null, signal: 'SIGKILL', stdout: '', stderr: '' }, harness: CODEX_PROCESS });
+  const { exitCode, stderr } = await codexHook(io);
+  assert.equal(exitCode, 1);
+  assert.match(stderr, /SIGKILL before it was armed/);
+});
+
+test("a codex hook that cannot read the Codex process it runs under starts no receiver, and fails saying why", async () => {
+  const { io, detached } = ioOfACodexHook({ copyEnds: { serving: true }, harness: undefined });
+  const { exitCode, stderr } = await codexHook(io);
+  assert.deepEqual([exitCode, detached], [1, []]);
+  assert.match(stderr, /harness process/);
+});
+
+test("a codex hook whose event names no session starts no receiver, failing where Codex shows it", async () => {
+  const { io, detached } = ioOfACodexHook({ copyEnds: { serving: true }, harness: CODEX_PROCESS });
+  const { exitCode, stderr } = await codexHook({ ...io, readStdin: async () => JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup' }) });
+  assert.deepEqual([exitCode, detached], [1, []]);
+  assert.match(stderr, /session/);
+});
+
+test("a receiver given the harness process to watch runs where it was started, watching that process", async () => {
+  const watched = [];
+  const { io } = ioWhoseReadsFail([], { prompt: '', event: CODEX_START });
+  const effectsOf = io.receiverEffects;
+  const { exitCode, value } = await codexHook({ ...io, receiverEffects: (how) => { watched.push(how); return effectsOf(); } }, '--timeout', '1000', '--harness-process', JSON.stringify(CODEX_PROCESS));
+  assert.deepEqual([exitCode, value.ended, watched], [0, 'timeout', [{ watching: CODEX_PROCESS }]]);
+});
+
+test("a claude receiver, whose harness does not wait on its hooks, runs where it was started and watches its own ancestry", async () => {
+  const watched = [];
+  const { io } = ioWhoseReadsFail([], { prompt: '', event: { session_id: SESSION, hook_event_name: 'SessionStart', source: 'startup' } });
+  const effectsOf = io.receiverEffects;
+  const { value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--timeout', '1000'], { ...io, receiverEffects: (how) => { watched.push(how); return effectsOf(); } }, { forHarness: true });
+  assert.deepEqual([value.ended, watched], ['timeout', [{ watching: undefined }]]);
+});
+
+test("a codex hook in a session no member's prints nothing on standard output, starting no receiver", async () => {
+  const { io, detached } = ioOfACodexHook({ copyEnds: { serving: true }, harness: CODEX_PROCESS });
+  const { exitCode, stdout } = await runSingleCommand('board-receive', RECEIVE, ['--harness', 'codex'], { ...io, env: {} }, { forHarness: true });
+  assert.deepEqual([exitCode, stdout, detached], [0, '', []]);
+});
+
+test("every door Codex runs prints nothing on standard output when it succeeds, as Codex fails a hook whose output holds keys it does not know", async () => {
+  const { io } = ioWhoseReadsFail([], { prompt: '', event: CODEX_START });
+  const { exitCode, stdout } = await codexHook(io, '--timeout', '1000', '--harness-process', JSON.stringify(CODEX_PROCESS));
+  assert.deepEqual([exitCode, stdout], [0, '']);
+});
+
+/**
+ * `io` of a receiver started apart from its hook, whose board refuses it, whose starter still reads
+ * its answer where `reading` says, and whose hand-overs are recorded in `ran`.
+ */
+function ioOfARefusedCopy({ reading }) {
+  const { io } = ioWhoseReadsFail([], { prompt: '', event: CODEX_START });
+  const ran = [];
+  const effects = io.receiverEffects();
+  return {
+    ran,
+    io: { ...io, board: async () => { throw new BoardRefusal('no-board', 'the board went away'); }, receiverEffects: () => ({ ...effects, startedApart: true, starterReads: () => reading, run: async (argv) => { ran.push(argv); return { status: 0 }; } }) },
+  };
+}
+
+const asACopy = ['--harness-process', JSON.stringify(CODEX_PROCESS)];
+
+test("a receiver started apart whose starter no longer hears it, refused before it is armed, tells its session why through the row's hand-over and is refused", async () => {
+  const { io, ran } = ioOfARefusedCopy({ reading: false });
+  const { exitCode } = await codexHook(io, ...asACopy);
+  assert.equal(exitCode, 1);
+  assert.deepEqual(ran, [handOverCommand(HARNESS_ROWS.codex, { session: SessionId.parse('codex-thread'), text: endedUnheard(new BoardRefusal('no-board', 'the board went away')) })]);
+});
+
+test('a receiver started apart whose starter still hears it, refused, tells its session nothing, as its starter passes the refusal on', async () => {
+  const { io, ran } = ioOfARefusedCopy({ reading: true });
+  const { exitCode, stderr } = await codexHook(io, ...asACopy);
+  assert.deepEqual([exitCode, ran], [1, []]);
+  assert.match(stderr, /the board went away/);
+});
+
+test("a receiver started apart that fails once it serves tells its session why, even where its starter's pipe still takes a write", async () => {
+  const { io } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '', event: CODEX_START });
+  const ran = [];
+  const effects = io.receiverEffects();
+  const board = async (limit) => {
+    const opened = await io.board(limit);
+    return { ...opened, port: { ...opened.port, commitWake: async () => { throw new BoardRefusal('no-board', 'the board went away'); } } };
+  };
+  const { exitCode } = await codexHook({ ...io, board, receiverEffects: () => ({ ...effects, startedApart: true, starterReads: () => true, run: async (argv) => { ran.push(argv); return { status: 0 }; } }) }, ...asACopy);
+  assert.equal(exitCode, 1);
+  assert.deepEqual(ran, [handOverCommand(HARNESS_ROWS.codex, { session: SessionId.parse('codex-thread'), text: endedUnheard(new BoardRefusal('no-board', 'the board went away')) })]);
+});
+
+test("on a harness whose doors print nothing, a door prints nothing on standard output whatever its answer carries for it", async () => {
+  const { io } = ioOfACodexHook({ copyEnds: { status: 1, signal: null, stdout: 'what the receiver printed\n', stderr: 'why\n' }, harness: CODEX_PROCESS });
+  const { exitCode, stdout, stderr } = await codexHook(io);
+  assert.deepEqual([exitCode, stdout, stderr], [1, '', 'why\n']);
 });
 
 /** A process's standard streams and exit status, keeping what each stream was given. */

@@ -2499,13 +2499,181 @@ function requireMemberId(value) {
   return value;
 }
 
+// src/session-id.mjs
+var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+var CONSTRUCTION3 = /* @__PURE__ */ Symbol("SessionId construction");
+var SessionId = class _SessionId {
+  #text;
+  /** Not for callers: a session id is made by `parse`. */
+  constructor(construction, text2) {
+    if (construction !== CONSTRUCTION3) throw new BoardRefusal("bad-invocation", "a session id is made by SessionId.parse");
+    this.#text = text2;
+    Object.freeze(this);
+  }
+  /**
+   * @param {unknown} text
+   * @returns {SessionId}
+   * @throws {BoardRefusal} `bad-invocation` for anything outside the grammar
+   */
+  static parse(text2) {
+    if (typeof text2 !== "string" || !SESSION_ID.test(text2)) {
+      throw new BoardRefusal("bad-invocation", `a session id is a letter or digit, then letters, digits, "_" and "-", at most 128 in all, not ${JSON.stringify(text2) ?? "nothing"}`);
+    }
+    return new _SessionId(CONSTRUCTION3, text2);
+  }
+  /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` */
+  static isSessionId(value) {
+    return typeof value === "object" && value !== null && #text in value;
+  }
+  toString() {
+    return this.#text;
+  }
+  toJSON() {
+    return this.#text;
+  }
+  /** @param {unknown} other @returns {boolean} whether `other` is a session id with the same text */
+  equals(other) {
+    return _SessionId.isSessionId(other) && other.toString() === this.#text;
+  }
+};
+var HEARTBEAT_SESSION = "_board-heartbeat";
+function requireRecordedSession(text2) {
+  if (text2 !== HEARTBEAT_SESSION) SessionId.parse(text2);
+  return text2;
+}
+function requireSessionId(value) {
+  if (!SessionId.isSessionId(value)) throw new BoardRefusal("bad-record", "a session id value is needed");
+  return value;
+}
+
+// src/time-forms.mjs
+function timeText(ms) {
+  return new Date(ms).toISOString();
+}
+function msOfTime(text2) {
+  return Date.parse(text2);
+}
+function dateAt(ms) {
+  return new Date(ms);
+}
+
+// src/shape.mjs
+var TYPES = {
+  text: { accepts: (value) => typeof value === "string" && value !== "", described: "non-empty text" },
+  string: { accepts: (value) => typeof value === "string", described: "text" },
+  boolean: { accepts: (value) => typeof value === "boolean", described: "true or false" },
+  list: { accepts: Array.isArray, described: "a list" },
+  object: { accepts: isJsonObject, described: "a JSON object" },
+  time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" },
+  milliseconds: { accepts: isPositiveInteger, described: "a whole number of milliseconds above 0" },
+  "positive-integer": { accepts: isPositiveInteger, described: "a whole number above 0" }
+};
+var TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+function shaped(value, fields, refusal) {
+  const refuse = refuserFor(refusal);
+  if (!isJsonObject(value)) refuse("must be a JSON object");
+  const present = Object.keys(value).filter((key) => value[key] !== void 0);
+  const undeclared = present.filter((key) => !Object.hasOwn(fields, key));
+  if (undeclared.length > 0) refuse(`does not take ${undeclared.join(", ")}`);
+  const declared = Object.entries(fields).map(([name, spec]) => ({ name, ...fieldSpec(spec) }));
+  const missing = declared.filter(({ name, optional }) => !optional && !present.includes(name));
+  if (missing.length > 0) refuse(`needs ${missing.map(({ name }) => name).join(" and ")}`);
+  const mistyped = declared.find(({ name, type }) => present.includes(name) && !TYPES[type].accepts(value[name]));
+  if (mistyped) refuse(`${mistyped.name} must be ${TYPES[mistyped.type].described}`);
+  return Object.fromEntries(declared.filter(({ name }) => present.includes(name)).map(({ name }) => [name, value[name]]));
+}
+function kinded(value, { key, kinds, absent }, refusal) {
+  const refuse = refuserFor(refusal);
+  if (!isJsonObject(value)) refuse("must be a JSON object");
+  const { [key]: named, ...fields } = value;
+  const kind = named === void 0 ? absent : named;
+  if (typeof kind !== "string" || !Object.hasOwn(kinds, kind)) {
+    refuse(`names the ${key} ${JSON.stringify(kind) ?? "nothing"}; the ${key}s are ${Object.keys(kinds).join(", ")}`);
+  }
+  return { [key]: kind, ...shaped(fields, kinds[kind], refusal) };
+}
+function parsedJson(text2, refusal) {
+  try {
+    return JSON.parse(text2);
+  } catch (error) {
+    throw new BoardRefusal(refusal.code, `${refusal.what} is JSON: ${error.message}`);
+  }
+}
+function holding(refusal, read2) {
+  try {
+    return read2();
+  } catch (error) {
+    if (error instanceof BoardRefusal) throw new BoardRefusal(refusal.code, `${refusal.what} holds ${error.message}`);
+    throw error;
+  }
+}
+function fieldSpec(spec) {
+  const optional = spec.endsWith("?");
+  return { type: optional ? spec.slice(0, -1) : spec, optional };
+}
+function refuserFor({ code, what }) {
+  return (why) => {
+    throw new BoardRefusal(code, `${what} ${why}`);
+  };
+}
+function isTime(value) {
+  return typeof value === "string" && TIME.test(value) && timeText(msOfTime(value)) === value;
+}
+function isPositiveInteger(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+function isJsonObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+// src/member-record.mjs
+var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", harness: "object?", ended: "time?", layerChangedAt: "time?" };
+var RECORD = {
+  key: "turn",
+  kinds: {
+    in: { ...BASELINE_FIELDS, turnSince: "time", turnUntil: "time" },
+    out: { ...BASELINE_FIELDS, turnSince: "time?" }
+  }
+};
+var HARNESS = { host: "text", pid: "positive-integer", startedAt: "text" };
+var REFUSAL = { code: "bad-record", what: "a member's record" };
+var HARNESS_REFUSAL = { code: "bad-record", what: "a member's harness process" };
+function serialiseMemberRecord(record) {
+  return JSON.stringify(record);
+}
+function parseMemberRecord(text2) {
+  return recordOf(parsedJson(text2, REFUSAL));
+}
+function recordOf(plain) {
+  const fields = kinded(plain, RECORD, REFUSAL);
+  refuseHalfALease(fields);
+  holding(REFUSAL, () => requireRecordedSession(fields.session));
+  if (fields.waiter !== void 0) holding(REFUSAL, () => BoardId.parse(fields.waiter));
+  const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
+  return Object.freeze({ ...fields, ...harness });
+}
+function refuseHalfALease({ waiter, waiterEnded, until, waiterSince }) {
+  if (waiterEnded === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
+  throw new BoardRefusal(REFUSAL.code, `${REFUSAL.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
+}
+function harnessProcessOf(value) {
+  return Object.freeze(shaped(value, HARNESS, HARNESS_REFUSAL));
+}
+function isSameProcess(recorded, harness) {
+  return recorded !== void 0 && harness !== void 0 && recorded.host === harness.host && recorded.pid === harness.pid && recorded.startedAt === harness.startedAt;
+}
+function armedReceiverOf(record) {
+  return record?.waiter === void 0 ? void 0 : BoardId.parse(record.waiter);
+}
+
 // src/forms.mjs
 var KINDS = {
   id: (text2) => MemberId.parse(text2),
   ms: wholeMilliseconds,
   msg: boardIdFromInvocation,
   text: (text2) => text2,
-  name: nonEmptyText
+  name: nonEmptyText,
+  process: harnessProcessGiven
 };
 var UNITS = /\[--(?<optionalName>[a-z-]+)(?: <(?<optionalKind>[a-z]+)>)?\]|--(?<requiredName>[a-z-]+) <(?<requiredKind>[a-z]+)>|<(?<positionalKind>[a-z]+)>/g;
 function formOf(text2) {
@@ -2569,6 +2737,13 @@ function boardIdFromInvocation(text2) {
 }
 function camelCase(name) {
   return name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+}
+function harnessProcessGiven(text2) {
+  try {
+    return harnessProcessOf(JSON.parse(text2));
+  } catch {
+    throw new BoardRefusal("bad-invocation", `a harness process is its identity as JSON, { "host", "pid", "startedAt" }, not ${JSON.stringify(text2)}`);
+  }
 }
 
 // src/text-limit.mjs
@@ -2751,53 +2926,6 @@ function jsonObjectOrUndefined(text2) {
   }
 }
 
-// src/session-id.mjs
-var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-var CONSTRUCTION3 = /* @__PURE__ */ Symbol("SessionId construction");
-var SessionId = class _SessionId {
-  #text;
-  /** Not for callers: a session id is made by `parse`. */
-  constructor(construction, text2) {
-    if (construction !== CONSTRUCTION3) throw new BoardRefusal("bad-invocation", "a session id is made by SessionId.parse");
-    this.#text = text2;
-    Object.freeze(this);
-  }
-  /**
-   * @param {unknown} text
-   * @returns {SessionId}
-   * @throws {BoardRefusal} `bad-invocation` for anything outside the grammar
-   */
-  static parse(text2) {
-    if (typeof text2 !== "string" || !SESSION_ID.test(text2)) {
-      throw new BoardRefusal("bad-invocation", `a session id is a letter or digit, then letters, digits, "_" and "-", at most 128 in all, not ${JSON.stringify(text2) ?? "nothing"}`);
-    }
-    return new _SessionId(CONSTRUCTION3, text2);
-  }
-  /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` */
-  static isSessionId(value) {
-    return typeof value === "object" && value !== null && #text in value;
-  }
-  toString() {
-    return this.#text;
-  }
-  toJSON() {
-    return this.#text;
-  }
-  /** @param {unknown} other @returns {boolean} whether `other` is a session id with the same text */
-  equals(other) {
-    return _SessionId.isSessionId(other) && other.toString() === this.#text;
-  }
-};
-var HEARTBEAT_SESSION = "_board-heartbeat";
-function requireRecordedSession(text2) {
-  if (text2 !== HEARTBEAT_SESSION) SessionId.parse(text2);
-  return text2;
-}
-function requireSessionId(value) {
-  if (!SessionId.isSessionId(value)) throw new BoardRefusal("bad-record", "a session id value is needed");
-  return value;
-}
-
 // src/receiver/harness-rows.mjs
 var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
 var HARNESS_ROWS = Object.freeze({
@@ -2813,7 +2941,8 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
     lineEndBytes: 1,
-    longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3
+    longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
+    hook: { waits: false, output: "value" }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -2827,7 +2956,8 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
-    longestWait: Infinity
+    longestWait: Infinity,
+    hook: { waits: false, output: "value" }
   }),
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", "{session}", "--message", "{text}"] },
@@ -2841,7 +2971,8 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
     lineEndBytes: 1,
-    longestWait: Infinity
+    longestWait: Infinity,
+    hook: { waits: true, output: "nothing" }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
@@ -2855,7 +2986,8 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: 9500,
     lineEndBytes: 2,
-    longestWait: Infinity
+    longestWait: Infinity,
+    hook: { waits: false, output: "value" }
   })
 });
 function harnessRow(name) {
@@ -2899,88 +3031,8 @@ var EVENT_NAME_SOURCES = {
 function eventNameOf(harness, given2) {
   return EVENT_NAME_SOURCES[harness.eventName.from].nameOf(harness.eventName, given2);
 }
-function row({ handOver, prompt, session, run: run2, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
-}
-
-// src/time-forms.mjs
-function timeText(ms) {
-  return new Date(ms).toISOString();
-}
-function msOfTime(text2) {
-  return Date.parse(text2);
-}
-function dateAt(ms) {
-  return new Date(ms);
-}
-
-// src/shape.mjs
-var TYPES = {
-  text: { accepts: (value) => typeof value === "string" && value !== "", described: "non-empty text" },
-  string: { accepts: (value) => typeof value === "string", described: "text" },
-  boolean: { accepts: (value) => typeof value === "boolean", described: "true or false" },
-  list: { accepts: Array.isArray, described: "a list" },
-  object: { accepts: isJsonObject, described: "a JSON object" },
-  time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" },
-  milliseconds: { accepts: isPositiveInteger, described: "a whole number of milliseconds above 0" },
-  "positive-integer": { accepts: isPositiveInteger, described: "a whole number above 0" }
-};
-var TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-function shaped(value, fields, refusal) {
-  const refuse = refuserFor(refusal);
-  if (!isJsonObject(value)) refuse("must be a JSON object");
-  const present = Object.keys(value).filter((key) => value[key] !== void 0);
-  const undeclared = present.filter((key) => !Object.hasOwn(fields, key));
-  if (undeclared.length > 0) refuse(`does not take ${undeclared.join(", ")}`);
-  const declared = Object.entries(fields).map(([name, spec]) => ({ name, ...fieldSpec(spec) }));
-  const missing = declared.filter(({ name, optional }) => !optional && !present.includes(name));
-  if (missing.length > 0) refuse(`needs ${missing.map(({ name }) => name).join(" and ")}`);
-  const mistyped = declared.find(({ name, type }) => present.includes(name) && !TYPES[type].accepts(value[name]));
-  if (mistyped) refuse(`${mistyped.name} must be ${TYPES[mistyped.type].described}`);
-  return Object.fromEntries(declared.filter(({ name }) => present.includes(name)).map(({ name }) => [name, value[name]]));
-}
-function kinded(value, { key, kinds, absent }, refusal) {
-  const refuse = refuserFor(refusal);
-  if (!isJsonObject(value)) refuse("must be a JSON object");
-  const { [key]: named, ...fields } = value;
-  const kind = named === void 0 ? absent : named;
-  if (typeof kind !== "string" || !Object.hasOwn(kinds, kind)) {
-    refuse(`names the ${key} ${JSON.stringify(kind) ?? "nothing"}; the ${key}s are ${Object.keys(kinds).join(", ")}`);
-  }
-  return { [key]: kind, ...shaped(fields, kinds[kind], refusal) };
-}
-function parsedJson(text2, refusal) {
-  try {
-    return JSON.parse(text2);
-  } catch (error) {
-    throw new BoardRefusal(refusal.code, `${refusal.what} is JSON: ${error.message}`);
-  }
-}
-function holding(refusal, read2) {
-  try {
-    return read2();
-  } catch (error) {
-    if (error instanceof BoardRefusal) throw new BoardRefusal(refusal.code, `${refusal.what} holds ${error.message}`);
-    throw error;
-  }
-}
-function fieldSpec(spec) {
-  const optional = spec.endsWith("?");
-  return { type: optional ? spec.slice(0, -1) : spec, optional };
-}
-function refuserFor({ code, what }) {
-  return (why) => {
-    throw new BoardRefusal(code, `${what} ${why}`);
-  };
-}
-function isTime(value) {
-  return typeof value === "string" && TIME.test(value) && timeText(msOfTime(value)) === value;
-}
-function isPositiveInteger(value) {
-  return Number.isSafeInteger(value) && value > 0;
-}
-function isJsonObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+function row({ handOver, prompt, session, run: run2, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait, hook }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait, hook: Object.freeze(hook) });
 }
 
 // src/records.mjs
@@ -3003,7 +3055,7 @@ var POST_FIELDS = { id: "text", from: "text", to: "text", text: "string", verifi
 var FACT_FIELDS = { id: "text", fact: "text", about: "text", by: "text", at: "time" };
 var MEMBER_FIELDS = ["from", "to", "by"];
 var BOARD_ID_FIELDS = ["id", "thread", "replyTo", "about"];
-var REFUSAL = { code: "bad-record", what: "a record" };
+var REFUSAL2 = { code: "bad-record", what: "a record" };
 function newPost({ id, from, to, text: text2, verifiedBy, replyTo, at, threadOf }) {
   const post3 = { kind: "post", id: boardIdAsText(id), from: memberIdAsText(from), to: memberIdAsText(to), text: text2, verifiedBy, replyTo: replyTo === void 0 ? void 0 : boardIdAsText(replyTo), at };
   refuseMalformedBeforeParentLookup(post3);
@@ -3069,7 +3121,7 @@ function parseFactOf(text2, { id, kind }) {
   return fact;
 }
 function checkedRecord(plain) {
-  const fields = kinded(plain, { key: "kind", kinds: { post: POST_FIELDS, fact: factFieldsOf(plain) } }, REFUSAL);
+  const fields = kinded(plain, { key: "kind", kinds: { post: POST_FIELDS, fact: factFieldsOf(plain) } }, REFUSAL2);
   if (fields.kind === "post" && !VERIFIED_BY.includes(fields.verifiedBy)) {
     throw new BoardRefusal("bad-record", `a post's sender is verified by ${VERIFIED_BY.join(", ")}, not ${JSON.stringify(fields.verifiedBy)}`);
   }
@@ -3306,46 +3358,6 @@ function shellWord(word) {
   return SAFE_WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
-// src/member-record.mjs
-var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", harness: "object?", ended: "time?", layerChangedAt: "time?" };
-var RECORD = {
-  key: "turn",
-  kinds: {
-    in: { ...BASELINE_FIELDS, turnSince: "time", turnUntil: "time" },
-    out: { ...BASELINE_FIELDS, turnSince: "time?" }
-  }
-};
-var HARNESS = { host: "text", pid: "positive-integer", startedAt: "text" };
-var REFUSAL2 = { code: "bad-record", what: "a member's record" };
-var HARNESS_REFUSAL = { code: "bad-record", what: "a member's harness process" };
-function serialiseMemberRecord(record) {
-  return JSON.stringify(record);
-}
-function parseMemberRecord(text2) {
-  return recordOf(parsedJson(text2, REFUSAL2));
-}
-function recordOf(plain) {
-  const fields = kinded(plain, RECORD, REFUSAL2);
-  refuseHalfALease(fields);
-  holding(REFUSAL2, () => requireRecordedSession(fields.session));
-  if (fields.waiter !== void 0) holding(REFUSAL2, () => BoardId.parse(fields.waiter));
-  const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
-  return Object.freeze({ ...fields, ...harness });
-}
-function refuseHalfALease({ waiter, waiterEnded, until, waiterSince }) {
-  if (waiterEnded === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
-  throw new BoardRefusal(REFUSAL2.code, `${REFUSAL2.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
-}
-function harnessProcessOf(value) {
-  return Object.freeze(shaped(value, HARNESS, HARNESS_REFUSAL));
-}
-function isSameProcess(recorded, harness) {
-  return recorded !== void 0 && harness !== void 0 && recorded.host === harness.host && recorded.pid === harness.pid && recorded.startedAt === harness.startedAt;
-}
-function armedReceiverOf(record) {
-  return record?.waiter === void 0 ? void 0 : BoardId.parse(record.waiter);
-}
-
 // src/agy/stop.mjs
 function stopDecision({ presence, here, now, last }) {
   if (!needsItsOwnReceiver(presence, here)) return "nothing";
@@ -3451,10 +3463,11 @@ var AGY_HOOK = subcommand(
 
 // src/process-io.mjs
 import { spawn as spawn2 } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeSync } from "node:fs";
 import { mkdir as mkdir2, readFile as readFile5, writeFile } from "node:fs/promises";
 import path17 from "node:path";
 import { homedir } from "node:os";
+import { createInterface } from "node:readline";
 import { text } from "node:stream/consumers";
 
 // src/config.mjs
@@ -20425,10 +20438,23 @@ function openBoard(config, { env, clock, running, timeout: timeout2 }) {
   return { ...ADAPTERS2[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing, deadline: timing.deadline };
 }
 
-// src/receiver/harness-end.mjs
-function processReading({ signalled, parentChanged, wrapped, harness }) {
-  return { stopped: signalled || wrapped && parentChanged, sessionEnded: harness === "gone" || parentChanged && !wrapped };
+// src/receiver/detached.mjs
+var SERVING = Object.freeze({ serving: true });
+var STARTER_ENV = "BOARD_RECEIVER_STARTER_FD";
+var STARTER_FD = 3;
+function starterDescriptor(env) {
+  return env[STARTER_ENV] === String(STARTER_FD) ? STARTER_FD : void 0;
 }
+
+// src/receiver/harness-end.mjs
+function processReading({ between, ...observed }) {
+  return READINGS[between](observed);
+}
+var READINGS = {
+  nothing: ({ signalled, parentChanged }) => ({ stopped: signalled, sessionEnded: parentChanged }),
+  wrappers: ({ signalled, parentChanged, harness }) => ({ stopped: signalled || parentChanged, sessionEnded: harness === "gone" }),
+  detached: ({ signalled, harness }) => ({ stopped: signalled, sessionEnded: harness === "gone" })
+};
 
 // src/receiver/harness-parent.mjs
 var SHELLS = /* @__PURE__ */ new Set(["sh", "dash", "bash", "zsh", "ash", "ksh", "mksh"]);
@@ -20485,7 +20511,7 @@ function processIo() {
   const processNow = async (signalled) => {
     const wrapped = (await harnessAboveThis()).wrappers.length > 0;
     const harness = wrapped ? await harnessLives(await harnessProcess()) : "unknown";
-    return processReading({ signalled, parentChanged: sessionEnded(), wrapped, harness });
+    return processReading({ signalled, parentChanged: sessionEnded(), between: wrapped ? "wrappers" : "nothing", harness });
   };
   const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
     const stop = new AbortController();
@@ -20509,9 +20535,15 @@ function processIo() {
     env: process.env,
     stopSignal,
     harnessProcess,
-    receiverEffects: () => {
+    detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), "--harness-process", JSON.stringify(watching)], input),
+    receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS);
-      return { now: systemClock.now, sleep: systemClock.sleep, process: () => processNow(stopped.aborted), harnessProcess, run: runToItsEnd };
+      const clock = { now: systemClock.now, sleep: systemClock.sleep };
+      if (watching === void 0) return { ...clock, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, process.stderr), serving: () => {
+      }, startedApart: false, starterReads: () => true };
+      const watchedNow = async () => processReading({ signalled: stopped.aborted, parentChanged: sessionEnded(), between: "detached", harness: await harnessLives(watching) });
+      const starter = starterOf(process.env);
+      return { ...clock, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, "ignore"), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
     }
   };
 }
@@ -20527,11 +20559,51 @@ function finish({ exitCode, value, stderr, stdout }, to) {
   if (stderr !== void 0) to.stderr.write(stderr);
   to.exitCode = exitCode;
 }
-async function runToItsEnd([command, ...args]) {
+function startedApart(args, input) {
+  const copy2 = spawn2(process.execPath, args, { detached: true, env: { ...process.env, [STARTER_ENV]: String(STARTER_FD) }, stdio: ["pipe", "pipe", "pipe", "pipe"] });
+  const printed = { stdout: "", stderr: "" };
+  for (const stream of ["stdout", "stderr"]) copy2[stream].on("data", (chunk) => {
+    printed[stream] += chunk;
+  });
+  copy2.stdin.on("error", () => {
+  });
+  copy2.stdin.end(input);
+  return new Promise((resolve2) => {
+    createInterface({ input: copy2.stdio[STARTER_FD] }).on("line", (line) => {
+      if (line !== SERVING2) return;
+      for (const stream of copy2.stdio) stream?.destroy();
+      copy2.unref();
+      resolve2({ serving: true });
+    });
+    copy2.once("error", (error) => resolve2({ status: null, signal: error.code ?? error.message, ...printed }));
+    copy2.once("close", (status, signal) => resolve2({ status, signal, ...printed }));
+  });
+}
+var [SERVING2, ENDING] = ["serving", "ending"];
+function starterOf(env) {
+  const fd = starterDescriptor(env);
+  if (fd === void 0) return { apart: false, serves: () => {
+  }, reads: () => true };
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {
+  });
+  const told = (word) => {
+    try {
+      writeSync(fd, `${word}
+`);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return { apart: true, serves: () => {
+    told(SERVING2);
+  }, reads: () => told(ENDING) };
+}
+async function runToItsEnd([command, ...args], output) {
   const status = await new Promise((resolve2) => {
     let child;
     try {
-      child = spawn2(command, args, { stdio: ["ignore", process.stderr, process.stderr] });
+      child = spawn2(command, args, { stdio: ["ignore", output, output] });
     } catch (error) {
       resolve2(error.code ?? error.message);
       return;

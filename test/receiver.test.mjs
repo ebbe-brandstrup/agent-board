@@ -274,3 +274,18 @@ test('a receiver given no session is refused before anything is armed', async ()
     assert.deepEqual(asks, [], String(given));
   }
 });
+
+test('a receiver tells whoever started it that it serves once, after it is armed and before its first look', async () => {
+  const asks = [];
+  await walked({ harness: HARNESS_ROWS.codex, timeout: 1000 }, {}, asks);
+  const kinds = asks.map(({ ask }) => ask);
+  assert.equal(kinds.filter((kind) => kind === ASKS.serving).length, 1);
+  assert.ok(kinds.indexOf(ASKS.record) < kinds.indexOf(ASKS.serving) && kinds.indexOf(ASKS.serving) < kinds.indexOf(ASKS.next), kinds.join(' '));
+  assert.equal(recorded(asks).at(0).kind, 'waiter-armed');
+});
+
+test('a receiver that does not arm, as where its session has already ended, never tells whoever started it that it serves', async () => {
+  const asks = [];
+  const outcome = await walked({ harness: HARNESS_ROWS.codex, timeout: 1000 }, { process: () => ({ stopped: false, sessionEnded: true }) }, asks);
+  assert.deepEqual([outcome.ended, asks.filter(({ ask }) => ask === ASKS.serving)], ['session-ended', []]);
+});

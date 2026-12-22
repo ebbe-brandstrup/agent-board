@@ -155,7 +155,12 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **End event:** none; the receiver sees its harness process go, and watches it for a short while where it is stopped.
 - **Hooks:** a hook runs only once Codex trusts it, and an untrusted one is skipped without a word. `SessionStart`
   fires at the first prompt, not at launch.
-- **Door:** a hooks configuration that runs the receiver and the state door.
+- **Door:** a hooks file that runs the receiver, the read door and the state door, which its reader merges into
+  Codex's own. Codex waits for a hook to end, its outputs included, before the session goes on, so the receiver's hook
+  starts it apart from itself, naming the Codex process it read, and ends once it is armed; the receiver watches that
+  process alone. Codex fails a hook whose standard output holds keys it does not know, so its doors print nothing
+  there.
+- **Trust:** by the fingerprint Codex records for each hook once its user trusts it at Codex's review.
 - **Not offered:** a wake into a running turn.
 
 ## What a new harness must offer

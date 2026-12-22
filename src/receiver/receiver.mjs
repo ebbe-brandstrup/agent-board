@@ -41,7 +41,8 @@ export function receive({ port, member, harness, session, newRun, timeout, inter
  * @param {object} input.effects `now()` in milliseconds, `sleep(ms)`, `process()` resolving to
  *   `{ stopped, sessionEnded }` (`processReading`),
  *   `harnessProcess()` resolving to the harness process the session runs in, undefined where it
- *   cannot be read, and `run(argv)` resolving to `{ status }`, 0 where the command succeeded
+ *   cannot be read, `run(argv)` resolving to `{ status }`, 0 where the command succeeded, and
+ *   `serving()`, which tells whoever started the receiver that it is armed
  * @returns {Record<string, (ask: object) => unknown>} an answer for each kind of ask in `ASKS`
  */
 export function receiverAnswers({ port, member, effects }) {
@@ -60,5 +61,6 @@ export function receiverAnswers({ port, member, effects }) {
     [ASKS.facts]: ({ reader, id }) => port.facts(reader, id),
     [ASKS.release]: ({ session: run, ids }) => port.releaseHandOver(member, { session: run, ids }),
     [ASKS.run]: ({ argv }) => effects.run(argv),
+    [ASKS.serving]: () => effects.serving(),
   };
 }

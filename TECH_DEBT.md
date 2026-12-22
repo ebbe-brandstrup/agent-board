@@ -511,17 +511,21 @@ itself, so a harness release that changes what it does, or what it sends, passes
   it), which runs the agy plugin's hooks as agy was observed to run them. The cases on it hold what only a session
   shows: that a session is sent back to start a receiver after a wake while another background command runs, and
   that two sessions given one member keep one receiver between them.
-- **A stand-in `codex` command** (`test/support/places/codex/`), which the wake flow's codex row puts on the receiver's
-  path. It models `codex queue` as a command that takes the message and exits 0, and records the command line it was
-  given.
-- **The events the hook commands' door files are fed** (`test/support/values/harness-events.json`), written in the
-  shapes the harnesses were observed to send rather than recorded from them, with the agy transcript the
-  PostInvocation case writes in agy's step shape.
+- **A stand-in `codex` command** (`test/support/places/codex/`), which the wake flow's codex row puts on the
+  receiver's path. It models `codex queue` as a command that queues the message, says so on its output and exits 0, or
+  exits 101 where nobody reads that output, and records the command line it was given.
+- **A stand-in Codex process** (`test/support/places/codex-hooks.mjs`), which runs the built hooks file as Codex was
+  observed to: each hook through a shell, with the event on its input, killing a hook's process group at its timeout.
+  The cases on it hold that a receiver leaves the hook, outlives that kill, and ends with the Codex process.
+- **A stand-in pi host** (`test/support/places/pi/host.mjs`), which loads the built extension and gives it pi's events.
+- **The recorded events the doors are fed** (`test/recordings/`), each written once from a real session of the version
+  its file names.
 - **A stand-in Claude Code session** (`test/support/places/harness/stand-in-claude.mjs`), which the release probe
   drives.
 
-Revisit when the harness suite lands: the change that adds it removes the stand-in sessions, the `codex` command and
-the cases on them, and its recordings replace the events file and the transcript.
+Revisit when the harness suite lands: the change that adds it removes the stand-in sessions, hosts and
+processes, the `codex` command and the cases a real session proves, and compares what each harness sends with the
+recordings.
 
 ## No gate checks the paths the probes under `probes/` run
 

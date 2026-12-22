@@ -87,3 +87,16 @@ test('a name is read as the text it is, and an empty name is a bad invocation', 
   assert.deepEqual([values.harness, values.session], ['codex', '019a-thread']);
   assert.throws(() => argumentsFor(receive, ['--as', 'run/critic', '--harness', '']), refusedAs('bad-invocation'));
 });
+
+const watching = formOf('[--harness-process <process>]');
+const IDENTITY = { host: 'the-host', pid: 4242, startedAt: '1765000000.000001' };
+
+test("a process is read as a harness process's identity, its host, process id and start time, as JSON", () => {
+  assert.deepEqual(argumentsFor(watching, ['--harness-process', JSON.stringify(IDENTITY)]).harnessProcess, IDENTITY);
+});
+
+for (const [name, text] of [['text that is not JSON', 'the-host:4242'], ['JSON without a start time', JSON.stringify({ host: 'the-host', pid: 4242 })], ['a process id of 0', JSON.stringify({ ...IDENTITY, pid: 0 })]]) {
+  test(`a process given as ${name} is a bad invocation`, () => {
+    assert.throws(() => argumentsFor(watching, ['--harness-process', text]), refusedAs('bad-invocation'));
+  });
+}

@@ -2499,13 +2499,181 @@ function requireMemberId(value) {
   return value;
 }
 
+// src/session-id.mjs
+var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+var CONSTRUCTION3 = /* @__PURE__ */ Symbol("SessionId construction");
+var SessionId = class _SessionId {
+  #text;
+  /** Not for callers: a session id is made by `parse`. */
+  constructor(construction, text2) {
+    if (construction !== CONSTRUCTION3) throw new BoardRefusal("bad-invocation", "a session id is made by SessionId.parse");
+    this.#text = text2;
+    Object.freeze(this);
+  }
+  /**
+   * @param {unknown} text
+   * @returns {SessionId}
+   * @throws {BoardRefusal} `bad-invocation` for anything outside the grammar
+   */
+  static parse(text2) {
+    if (typeof text2 !== "string" || !SESSION_ID.test(text2)) {
+      throw new BoardRefusal("bad-invocation", `a session id is a letter or digit, then letters, digits, "_" and "-", at most 128 in all, not ${JSON.stringify(text2) ?? "nothing"}`);
+    }
+    return new _SessionId(CONSTRUCTION3, text2);
+  }
+  /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` */
+  static isSessionId(value) {
+    return typeof value === "object" && value !== null && #text in value;
+  }
+  toString() {
+    return this.#text;
+  }
+  toJSON() {
+    return this.#text;
+  }
+  /** @param {unknown} other @returns {boolean} whether `other` is a session id with the same text */
+  equals(other) {
+    return _SessionId.isSessionId(other) && other.toString() === this.#text;
+  }
+};
+var HEARTBEAT_SESSION = "_board-heartbeat";
+function requireRecordedSession(text2) {
+  if (text2 !== HEARTBEAT_SESSION) SessionId.parse(text2);
+  return text2;
+}
+function requireSessionId(value) {
+  if (!SessionId.isSessionId(value)) throw new BoardRefusal("bad-record", "a session id value is needed");
+  return value;
+}
+
+// src/time-forms.mjs
+function timeText(ms) {
+  return new Date(ms).toISOString();
+}
+function msOfTime(text2) {
+  return Date.parse(text2);
+}
+function dateAt(ms) {
+  return new Date(ms);
+}
+
+// src/shape.mjs
+var TYPES = {
+  text: { accepts: (value) => typeof value === "string" && value !== "", described: "non-empty text" },
+  string: { accepts: (value) => typeof value === "string", described: "text" },
+  boolean: { accepts: (value) => typeof value === "boolean", described: "true or false" },
+  list: { accepts: Array.isArray, described: "a list" },
+  object: { accepts: isJsonObject, described: "a JSON object" },
+  time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" },
+  milliseconds: { accepts: isPositiveInteger, described: "a whole number of milliseconds above 0" },
+  "positive-integer": { accepts: isPositiveInteger, described: "a whole number above 0" }
+};
+var TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+function shaped(value, fields, refusal) {
+  const refuse = refuserFor(refusal);
+  if (!isJsonObject(value)) refuse("must be a JSON object");
+  const present = Object.keys(value).filter((key) => value[key] !== void 0);
+  const undeclared = present.filter((key) => !Object.hasOwn(fields, key));
+  if (undeclared.length > 0) refuse(`does not take ${undeclared.join(", ")}`);
+  const declared = Object.entries(fields).map(([name, spec]) => ({ name, ...fieldSpec(spec) }));
+  const missing = declared.filter(({ name, optional }) => !optional && !present.includes(name));
+  if (missing.length > 0) refuse(`needs ${missing.map(({ name }) => name).join(" and ")}`);
+  const mistyped = declared.find(({ name, type }) => present.includes(name) && !TYPES[type].accepts(value[name]));
+  if (mistyped) refuse(`${mistyped.name} must be ${TYPES[mistyped.type].described}`);
+  return Object.fromEntries(declared.filter(({ name }) => present.includes(name)).map(({ name }) => [name, value[name]]));
+}
+function kinded(value, { key, kinds, absent }, refusal) {
+  const refuse = refuserFor(refusal);
+  if (!isJsonObject(value)) refuse("must be a JSON object");
+  const { [key]: named, ...fields } = value;
+  const kind = named === void 0 ? absent : named;
+  if (typeof kind !== "string" || !Object.hasOwn(kinds, kind)) {
+    refuse(`names the ${key} ${JSON.stringify(kind) ?? "nothing"}; the ${key}s are ${Object.keys(kinds).join(", ")}`);
+  }
+  return { [key]: kind, ...shaped(fields, kinds[kind], refusal) };
+}
+function parsedJson(text2, refusal) {
+  try {
+    return JSON.parse(text2);
+  } catch (error) {
+    throw new BoardRefusal(refusal.code, `${refusal.what} is JSON: ${error.message}`);
+  }
+}
+function holding(refusal, read2) {
+  try {
+    return read2();
+  } catch (error) {
+    if (error instanceof BoardRefusal) throw new BoardRefusal(refusal.code, `${refusal.what} holds ${error.message}`);
+    throw error;
+  }
+}
+function fieldSpec(spec) {
+  const optional = spec.endsWith("?");
+  return { type: optional ? spec.slice(0, -1) : spec, optional };
+}
+function refuserFor({ code, what }) {
+  return (why) => {
+    throw new BoardRefusal(code, `${what} ${why}`);
+  };
+}
+function isTime(value) {
+  return typeof value === "string" && TIME.test(value) && timeText(msOfTime(value)) === value;
+}
+function isPositiveInteger(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+function isJsonObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+// src/member-record.mjs
+var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", harness: "object?", ended: "time?", layerChangedAt: "time?" };
+var RECORD = {
+  key: "turn",
+  kinds: {
+    in: { ...BASELINE_FIELDS, turnSince: "time", turnUntil: "time" },
+    out: { ...BASELINE_FIELDS, turnSince: "time?" }
+  }
+};
+var HARNESS = { host: "text", pid: "positive-integer", startedAt: "text" };
+var REFUSAL = { code: "bad-record", what: "a member's record" };
+var HARNESS_REFUSAL = { code: "bad-record", what: "a member's harness process" };
+function serialiseMemberRecord(record) {
+  return JSON.stringify(record);
+}
+function parseMemberRecord(text2) {
+  return recordOf(parsedJson(text2, REFUSAL));
+}
+function recordOf(plain) {
+  const fields = kinded(plain, RECORD, REFUSAL);
+  refuseHalfALease(fields);
+  holding(REFUSAL, () => requireRecordedSession(fields.session));
+  if (fields.waiter !== void 0) holding(REFUSAL, () => BoardId.parse(fields.waiter));
+  const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
+  return Object.freeze({ ...fields, ...harness });
+}
+function refuseHalfALease({ waiter, waiterEnded: waiterEnded2, until, waiterSince }) {
+  if (waiterEnded2 === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
+  throw new BoardRefusal(REFUSAL.code, `${REFUSAL.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
+}
+function harnessProcessOf(value) {
+  return Object.freeze(shaped(value, HARNESS, HARNESS_REFUSAL));
+}
+function isSameProcess(recorded2, harness) {
+  return recorded2 !== void 0 && harness !== void 0 && recorded2.host === harness.host && recorded2.pid === harness.pid && recorded2.startedAt === harness.startedAt;
+}
+function armedReceiverOf(record) {
+  return record?.waiter === void 0 ? void 0 : BoardId.parse(record.waiter);
+}
+
 // src/forms.mjs
 var KINDS = {
   id: (text2) => MemberId.parse(text2),
   ms: wholeMilliseconds,
   msg: boardIdFromInvocation,
   text: (text2) => text2,
-  name: nonEmptyText
+  name: nonEmptyText,
+  process: harnessProcessGiven
 };
 var UNITS = /\[--(?<optionalName>[a-z-]+)(?: <(?<optionalKind>[a-z]+)>)?\]|--(?<requiredName>[a-z-]+) <(?<requiredKind>[a-z]+)>|<(?<positionalKind>[a-z]+)>/g;
 function formOf(text2) {
@@ -2569,6 +2737,13 @@ function boardIdFromInvocation(text2) {
 }
 function camelCase(name) {
   return name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+}
+function harnessProcessGiven(text2) {
+  try {
+    return harnessProcessOf(JSON.parse(text2));
+  } catch {
+    throw new BoardRefusal("bad-invocation", `a harness process is its identity as JSON, { "host", "pid", "startedAt" }, not ${JSON.stringify(text2)}`);
+  }
 }
 
 // src/text-limit.mjs
@@ -2743,94 +2918,15 @@ function badInvocation(why) {
 
 // src/process-io.mjs
 import { spawn as spawn2 } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeSync } from "node:fs";
 import { mkdir as mkdir2, readFile as readFile5, writeFile } from "node:fs/promises";
 import path16 from "node:path";
 import { homedir } from "node:os";
+import { createInterface } from "node:readline";
 import { text } from "node:stream/consumers";
 
 // src/config.mjs
 import path from "node:path";
-
-// src/time-forms.mjs
-function timeText(ms) {
-  return new Date(ms).toISOString();
-}
-function msOfTime(text2) {
-  return Date.parse(text2);
-}
-function dateAt(ms) {
-  return new Date(ms);
-}
-
-// src/shape.mjs
-var TYPES = {
-  text: { accepts: (value) => typeof value === "string" && value !== "", described: "non-empty text" },
-  string: { accepts: (value) => typeof value === "string", described: "text" },
-  boolean: { accepts: (value) => typeof value === "boolean", described: "true or false" },
-  list: { accepts: Array.isArray, described: "a list" },
-  object: { accepts: isJsonObject, described: "a JSON object" },
-  time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" },
-  milliseconds: { accepts: isPositiveInteger, described: "a whole number of milliseconds above 0" },
-  "positive-integer": { accepts: isPositiveInteger, described: "a whole number above 0" }
-};
-var TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-function shaped(value, fields, refusal) {
-  const refuse = refuserFor(refusal);
-  if (!isJsonObject(value)) refuse("must be a JSON object");
-  const present = Object.keys(value).filter((key) => value[key] !== void 0);
-  const undeclared = present.filter((key) => !Object.hasOwn(fields, key));
-  if (undeclared.length > 0) refuse(`does not take ${undeclared.join(", ")}`);
-  const declared = Object.entries(fields).map(([name, spec]) => ({ name, ...fieldSpec(spec) }));
-  const missing = declared.filter(({ name, optional }) => !optional && !present.includes(name));
-  if (missing.length > 0) refuse(`needs ${missing.map(({ name }) => name).join(" and ")}`);
-  const mistyped = declared.find(({ name, type }) => present.includes(name) && !TYPES[type].accepts(value[name]));
-  if (mistyped) refuse(`${mistyped.name} must be ${TYPES[mistyped.type].described}`);
-  return Object.fromEntries(declared.filter(({ name }) => present.includes(name)).map(({ name }) => [name, value[name]]));
-}
-function kinded(value, { key, kinds, absent }, refusal) {
-  const refuse = refuserFor(refusal);
-  if (!isJsonObject(value)) refuse("must be a JSON object");
-  const { [key]: named, ...fields } = value;
-  const kind = named === void 0 ? absent : named;
-  if (typeof kind !== "string" || !Object.hasOwn(kinds, kind)) {
-    refuse(`names the ${key} ${JSON.stringify(kind) ?? "nothing"}; the ${key}s are ${Object.keys(kinds).join(", ")}`);
-  }
-  return { [key]: kind, ...shaped(fields, kinds[kind], refusal) };
-}
-function parsedJson(text2, refusal) {
-  try {
-    return JSON.parse(text2);
-  } catch (error) {
-    throw new BoardRefusal(refusal.code, `${refusal.what} is JSON: ${error.message}`);
-  }
-}
-function holding(refusal, read2) {
-  try {
-    return read2();
-  } catch (error) {
-    if (error instanceof BoardRefusal) throw new BoardRefusal(refusal.code, `${refusal.what} holds ${error.message}`);
-    throw error;
-  }
-}
-function fieldSpec(spec) {
-  const optional = spec.endsWith("?");
-  return { type: optional ? spec.slice(0, -1) : spec, optional };
-}
-function refuserFor({ code, what }) {
-  return (why) => {
-    throw new BoardRefusal(code, `${what} ${why}`);
-  };
-}
-function isTime(value) {
-  return typeof value === "string" && TIME.test(value) && timeText(msOfTime(value)) === value;
-}
-function isPositiveInteger(value) {
-  return Number.isSafeInteger(value) && value > 0;
-}
-function isJsonObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 // src/timing.mjs
 var DEFAULT_LEASES = Object.freeze({
@@ -2864,12 +2960,12 @@ var DEFAULT_LEASES = Object.freeze({
 });
 var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
-var REFUSAL = { code: "bad-config", what: "the board's leases" };
+var REFUSAL2 = { code: "bad-config", what: "the board's leases" };
 function timingOf(settings, clock, { deadline: deadline2 = Infinity } = {}) {
   return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2 });
 }
 function checkedLeases(settings) {
-  return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL);
+  return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL2);
 }
 
 // src/config.mjs
@@ -2879,7 +2975,7 @@ var ADAPTERS = {
   nats: { server: "text", issuer: "text", ca: "text?", ...SETTINGS }
 };
 var DEFAULT_WAKE_INTERVAL_MS = 1e4;
-var REFUSAL2 = { code: "bad-config", what: "the board configuration" };
+var REFUSAL3 = { code: "bad-config", what: "the board configuration" };
 var PLATFORMS = {
   win32: {
     paths: path.win32,
@@ -2898,7 +2994,7 @@ var PLATFORMS = {
 function readConfig({ env, platform, readFile: readFile6, homedir: homedir2 }) {
   const folders = userFolders(env, PLATFORMS[platform === "win32" ? "win32" : "other"], homedir2);
   const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
-  const configured = kinded(loadFile(readFile6, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL2);
+  const configured = kinded(loadFile(readFile6, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL3);
   const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
   const { leases } = configured;
   return Object.freeze({
@@ -2968,53 +3064,6 @@ function localFolder(folder, { isAbsolute, defaultFolder }) {
     throw new BoardRefusal("bad-config", `the local board's folder must be an absolute path, not ${JSON.stringify(folder)}`);
   }
   return folder;
-}
-
-// src/session-id.mjs
-var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-var CONSTRUCTION3 = /* @__PURE__ */ Symbol("SessionId construction");
-var SessionId = class _SessionId {
-  #text;
-  /** Not for callers: a session id is made by `parse`. */
-  constructor(construction, text2) {
-    if (construction !== CONSTRUCTION3) throw new BoardRefusal("bad-invocation", "a session id is made by SessionId.parse");
-    this.#text = text2;
-    Object.freeze(this);
-  }
-  /**
-   * @param {unknown} text
-   * @returns {SessionId}
-   * @throws {BoardRefusal} `bad-invocation` for anything outside the grammar
-   */
-  static parse(text2) {
-    if (typeof text2 !== "string" || !SESSION_ID.test(text2)) {
-      throw new BoardRefusal("bad-invocation", `a session id is a letter or digit, then letters, digits, "_" and "-", at most 128 in all, not ${JSON.stringify(text2) ?? "nothing"}`);
-    }
-    return new _SessionId(CONSTRUCTION3, text2);
-  }
-  /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` */
-  static isSessionId(value) {
-    return typeof value === "object" && value !== null && #text in value;
-  }
-  toString() {
-    return this.#text;
-  }
-  toJSON() {
-    return this.#text;
-  }
-  /** @param {unknown} other @returns {boolean} whether `other` is a session id with the same text */
-  equals(other) {
-    return _SessionId.isSessionId(other) && other.toString() === this.#text;
-  }
-};
-var HEARTBEAT_SESSION = "_board-heartbeat";
-function requireRecordedSession(text2) {
-  if (text2 !== HEARTBEAT_SESSION) SessionId.parse(text2);
-  return text2;
-}
-function requireSessionId(value) {
-  if (!SessionId.isSessionId(value)) throw new BoardRefusal("bad-record", "a session id value is needed");
-  return value;
 }
 
 // src/local/board-folder.mjs
@@ -3875,8 +3924,8 @@ function leaseSlice(length) {
 function forwarderAskDue({ askedAt, now, every }) {
   return askedAt === void 0 || now - askedAt >= every;
 }
-var RECORD = { holder: "text", until: "time", pid: "text?", host: "text?", startedAt: "text?", released: "time?", failed: "text?", predecessors: "list?", checked: "positive-integer?" };
-var REFUSAL3 = { code: "bad-record", what: "a forwarder's record" };
+var RECORD2 = { holder: "text", until: "time", pid: "text?", host: "text?", startedAt: "text?", released: "time?", failed: "text?", predecessors: "list?", checked: "positive-integer?" };
+var REFUSAL4 = { code: "bad-record", what: "a forwarder's record" };
 function forwarderRecord(holder, now, length, pid, { identity, predecessors = [], checked } = {}) {
   return Object.freeze({
     holder,
@@ -3914,8 +3963,8 @@ function parseForwarderRecord(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-record", `a forwarder's record is JSON: ${error.message}`);
   }
-  const record = shaped(plain, RECORD, REFUSAL3);
-  if (record.predecessors !== void 0) record.predecessors = record.predecessors.map((each) => Object.freeze(shaped(each, PROCESS, REFUSAL3)));
+  const record = shaped(plain, RECORD2, REFUSAL4);
+  if (record.predecessors !== void 0) record.predecessors = record.predecessors.map((each) => Object.freeze(shaped(each, PROCESS, REFUSAL4)));
   return Object.freeze(record);
 }
 var PROCESS = { host: "text", pid: "positive-integer", startedAt: "text" };
@@ -4198,7 +4247,7 @@ var POST_FIELDS = { id: "text", from: "text", to: "text", text: "string", verifi
 var FACT_FIELDS = { id: "text", fact: "text", about: "text", by: "text", at: "time" };
 var MEMBER_FIELDS = ["from", "to", "by"];
 var BOARD_ID_FIELDS = ["id", "thread", "replyTo", "about"];
-var REFUSAL4 = { code: "bad-record", what: "a record" };
+var REFUSAL5 = { code: "bad-record", what: "a record" };
 function newPost({ id, from, to, text: text2, verifiedBy, replyTo, at, threadOf }) {
   const post3 = { kind: "post", id: boardIdAsText(id), from: memberIdAsText(from), to: memberIdAsText(to), text: text2, verifiedBy, replyTo: replyTo === void 0 ? void 0 : boardIdAsText(replyTo), at };
   refuseMalformedBeforeParentLookup(post3);
@@ -4264,7 +4313,7 @@ function parseFactOf(text2, { id, kind }) {
   return fact;
 }
 function checkedRecord(plain) {
-  const fields = kinded(plain, { key: "kind", kinds: { post: POST_FIELDS, fact: factFieldsOf(plain) } }, REFUSAL4);
+  const fields = kinded(plain, { key: "kind", kinds: { post: POST_FIELDS, fact: factFieldsOf(plain) } }, REFUSAL5);
   if (fields.kind === "post" && !VERIFIED_BY.includes(fields.verifiedBy)) {
     throw new BoardRefusal("bad-record", `a post's sender is verified by ${VERIFIED_BY.join(", ")}, not ${JSON.stringify(fields.verifiedBy)}`);
   }
@@ -4723,46 +4772,6 @@ async function firstFound(look, timeout2, waiting) {
     await waiting.askForForwarder(deadline2);
     await clock.sleep(Math.max(0, Math.min(POLL_MS, deadline2 - clock.now())));
   }
-}
-
-// src/member-record.mjs
-var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", harness: "object?", ended: "time?", layerChangedAt: "time?" };
-var RECORD2 = {
-  key: "turn",
-  kinds: {
-    in: { ...BASELINE_FIELDS, turnSince: "time", turnUntil: "time" },
-    out: { ...BASELINE_FIELDS, turnSince: "time?" }
-  }
-};
-var HARNESS = { host: "text", pid: "positive-integer", startedAt: "text" };
-var REFUSAL5 = { code: "bad-record", what: "a member's record" };
-var HARNESS_REFUSAL = { code: "bad-record", what: "a member's harness process" };
-function serialiseMemberRecord(record) {
-  return JSON.stringify(record);
-}
-function parseMemberRecord(text2) {
-  return recordOf(parsedJson(text2, REFUSAL5));
-}
-function recordOf(plain) {
-  const fields = kinded(plain, RECORD2, REFUSAL5);
-  refuseHalfALease(fields);
-  holding(REFUSAL5, () => requireRecordedSession(fields.session));
-  if (fields.waiter !== void 0) holding(REFUSAL5, () => BoardId.parse(fields.waiter));
-  const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
-  return Object.freeze({ ...fields, ...harness });
-}
-function refuseHalfALease({ waiter, waiterEnded: waiterEnded2, until, waiterSince }) {
-  if (waiterEnded2 === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
-  throw new BoardRefusal(REFUSAL5.code, `${REFUSAL5.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
-}
-function harnessProcessOf(value) {
-  return Object.freeze(shaped(value, HARNESS, HARNESS_REFUSAL));
-}
-function isSameProcess(recorded2, harness) {
-  return recorded2 !== void 0 && harness !== void 0 && recorded2.host === harness.host && recorded2.pid === harness.pid && recorded2.startedAt === harness.startedAt;
-}
-function armedReceiverOf(record) {
-  return record?.waiter === void 0 ? void 0 : BoardId.parse(record.waiter);
 }
 
 // src/member-state.mjs
@@ -18136,11 +18145,11 @@ var CATCH_UP_POLL_MS = 10;
 var VIEW_RETRY_MS = 50;
 async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter, { deliverPolicy, startSeq, onMessage, deadline: deadline2 }) {
   const inbox = createInbox(inboxPrefix);
-  let received = 0;
+  let received2 = 0;
   const subscription = nc.subscribe(inbox, {
     callback: (error, message) => {
       if (error) return;
-      received += 1;
+      received2 += 1;
       onMessage(message);
     }
   });
@@ -18152,7 +18161,7 @@ async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter
   }
   if (name === void 0) return void 0;
   return {
-    caughtUp: (enough) => caughtUp(jsm, stream, name, () => received, { clock, enough }),
+    caughtUp: (enough) => caughtUp(jsm, stream, name, () => received2, { clock, enough }),
     stop: async () => {
       subscription.unsubscribe();
       await jsm.consumers.delete(stream, name).catch(() => {
@@ -18176,11 +18185,11 @@ async function createdOnAFreeName(jsm, stream, names, config, { clock, deadline:
     await clock.sleep(Math.min(VIEW_RETRY_MS, Math.max(0, deadline2 - clock.now())));
   }
 }
-async function caughtUp(jsm, stream, name, received, { clock, enough = () => false }) {
+async function caughtUp(jsm, stream, name, received2, { clock, enough = () => false }) {
   for (; ; ) {
     if (enough()) return;
     const info = await jsm.consumers.info(stream, name);
-    if (info.num_pending === 0 && received() >= info.delivered.consumer_seq) return;
+    if (info.num_pending === 0 && received2() >= info.delivered.consumer_seq) return;
     await clock.sleep(CATCH_UP_POLL_MS);
   }
 }
@@ -20044,14 +20053,41 @@ function openBoard(config, { env, clock, running, timeout: timeout2 }) {
   return { ...ADAPTERS2[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing, deadline: timing.deadline };
 }
 
+// src/receiver/detached.mjs
+function detaches(harness, watching) {
+  return harness.hook.waits && watching === void 0;
+}
+function harnessToWatch(harnessProcess) {
+  if (harnessProcess !== void 0) return harnessProcess;
+  throw new BoardRefusal("no-harness-process", "cannot read the harness process this hook runs under, so a receiver started apart from the hook could never tell that its session ended; no receiver was started");
+}
+function hookAnswer(end) {
+  if (end.serving) return new Answer(SERVING, { stdout: "" });
+  if (end.status !== null) return new Answer({ serving: false, status: end.status }, { exitCode: end.status, stdout: end.stdout, stderr: end.stderr });
+  const why = `the receiver was ended by ${end.signal} before it was armed`;
+  return new Answer({ refused: "board-failed", why }, { exitCode: EXIT.refusal, stdout: "", stderr: `board-receive: ${why}
+` });
+}
+var SERVING = Object.freeze({ serving: true });
+var STARTER_ENV = "BOARD_RECEIVER_STARTER_FD";
+var STARTER_FD = 3;
+function starterDescriptor(env) {
+  return env[STARTER_ENV] === String(STARTER_FD) ? STARTER_FD : void 0;
+}
+
 // src/receiver/harness-end.mjs
 function harnessEndWatch({ stopped, sessionEnded: sessionEnded2 }, { watched, bound }) {
   if (sessionEnded2) return "ended";
   return stopped && watched < bound ? "watch" : "lives";
 }
-function processReading({ signalled, parentChanged, wrapped, harness }) {
-  return { stopped: signalled || wrapped && parentChanged, sessionEnded: harness === "gone" || parentChanged && !wrapped };
+function processReading({ between, ...observed }) {
+  return READINGS[between](observed);
 }
+var READINGS = {
+  nothing: ({ signalled, parentChanged }) => ({ stopped: signalled, sessionEnded: parentChanged }),
+  wrappers: ({ signalled, parentChanged, harness }) => ({ stopped: signalled || parentChanged, sessionEnded: harness === "gone" }),
+  detached: ({ signalled, harness }) => ({ stopped: signalled, sessionEnded: harness === "gone" })
+};
 var HARNESS_END_LOOKS = 10;
 function* harnessEnded(bound, asks) {
   const look = bound / HARNESS_END_LOOKS;
@@ -20117,7 +20153,7 @@ function processIo() {
   const processNow = async (signalled) => {
     const wrapped = (await harnessAboveThis()).wrappers.length > 0;
     const harness = wrapped ? await harnessLives(await harnessProcess()) : "unknown";
-    return processReading({ signalled, parentChanged: sessionEnded(), wrapped, harness });
+    return processReading({ signalled, parentChanged: sessionEnded(), between: wrapped ? "wrappers" : "nothing", harness });
   };
   const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
     const stop = new AbortController();
@@ -20141,9 +20177,15 @@ function processIo() {
     env: process.env,
     stopSignal,
     harnessProcess,
-    receiverEffects: () => {
+    detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), "--harness-process", JSON.stringify(watching)], input),
+    receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS);
-      return { now: systemClock.now, sleep: systemClock.sleep, process: () => processNow(stopped.aborted), harnessProcess, run: runToItsEnd };
+      const clock = { now: systemClock.now, sleep: systemClock.sleep };
+      if (watching === void 0) return { ...clock, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, process.stderr), serving: () => {
+      }, startedApart: false, starterReads: () => true };
+      const watchedNow = async () => processReading({ signalled: stopped.aborted, parentChanged: sessionEnded(), between: "detached", harness: await harnessLives(watching) });
+      const starter = starterOf(process.env);
+      return { ...clock, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, "ignore"), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
     }
   };
 }
@@ -20159,11 +20201,51 @@ function finish({ exitCode, value, stderr, stdout }, to) {
   if (stderr !== void 0) to.stderr.write(stderr);
   to.exitCode = exitCode;
 }
-async function runToItsEnd([command, ...args]) {
+function startedApart(args, input) {
+  const copy2 = spawn2(process.execPath, args, { detached: true, env: { ...process.env, [STARTER_ENV]: String(STARTER_FD) }, stdio: ["pipe", "pipe", "pipe", "pipe"] });
+  const printed = { stdout: "", stderr: "" };
+  for (const stream of ["stdout", "stderr"]) copy2[stream].on("data", (chunk) => {
+    printed[stream] += chunk;
+  });
+  copy2.stdin.on("error", () => {
+  });
+  copy2.stdin.end(input);
+  return new Promise((resolve2) => {
+    createInterface({ input: copy2.stdio[STARTER_FD] }).on("line", (line) => {
+      if (line !== SERVING2) return;
+      for (const stream of copy2.stdio) stream?.destroy();
+      copy2.unref();
+      resolve2({ serving: true });
+    });
+    copy2.once("error", (error) => resolve2({ status: null, signal: error.code ?? error.message, ...printed }));
+    copy2.once("close", (status, signal) => resolve2({ status, signal, ...printed }));
+  });
+}
+var [SERVING2, ENDING] = ["serving", "ending"];
+function starterOf(env) {
+  const fd = starterDescriptor(env);
+  if (fd === void 0) return { apart: false, serves: () => {
+  }, reads: () => true };
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {
+  });
+  const told = (word) => {
+    try {
+      writeSync(fd, `${word}
+`);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return { apart: true, serves: () => {
+    told(SERVING2);
+  }, reads: () => told(ENDING) };
+}
+async function runToItsEnd([command, ...args], output) {
   const status = await new Promise((resolve2) => {
     let child;
     try {
-      child = spawn2(command, args, { stdio: ["ignore", process.stderr, process.stderr] });
+      child = spawn2(command, args, { stdio: ["ignore", output, output] });
     } catch (error) {
       resolve2(error.code ?? error.message);
       return;
@@ -20201,7 +20283,8 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
     lineEndBytes: 1,
-    longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3
+    longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
+    hook: { waits: false, output: "value" }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -20215,7 +20298,8 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
-    longestWait: Infinity
+    longestWait: Infinity,
+    hook: { waits: false, output: "value" }
   }),
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", "{session}", "--message", "{text}"] },
@@ -20229,7 +20313,8 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
     lineEndBytes: 1,
-    longestWait: Infinity
+    longestWait: Infinity,
+    hook: { waits: true, output: "nothing" }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
@@ -20243,7 +20328,8 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: 9500,
     lineEndBytes: 2,
-    longestWait: Infinity
+    longestWait: Infinity,
+    hook: { waits: false, output: "value" }
   })
 });
 function harnessRow(name) {
@@ -20330,8 +20416,8 @@ function requireEventName(harness, given2) {
   if (name === void 0) throw new BoardRefusal("bad-invocation", EVENT_NAME_SOURCES[harness.eventName.from].missing(harness.eventName));
   return name;
 }
-function row({ handOver, prompt, session, run: run2, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
+function row({ handOver, prompt, session, run: run2, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait, hook }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait, hook: Object.freeze(hook) });
 }
 
 // src/receiver/frame.mjs
@@ -20493,7 +20579,7 @@ async function readForReceiver(input) {
   }
 }
 
-// src/receiver/receiver-walk.mjs
+// src/receiver/receiver-asks.mjs
 var ASKS3 = Object.freeze({
   process: "process",
   time: "time",
@@ -20508,9 +20594,12 @@ var ASKS3 = Object.freeze({
   commit: "commit",
   facts: "facts",
   release: "release",
-  run: "run"
+  run: "run",
+  serving: "serving"
 });
 var RECEIVER_WALK = "a receiver's walk";
+
+// src/receiver/receiver-walk.mjs
 var RENEWALS_PER_LEASE2 = 3;
 var WAIT_SLICE_MS = 500;
 var NOW = Object.freeze({ ask: ASKS3.time });
@@ -20522,6 +20611,7 @@ function* receiverWalk({ member, harness, session, newRun = false, timeout: time
   if (endedFirst !== void 0) return { ...outcome2, ended: endedFirst };
   if (timeout2 <= 0) return { ...outcome2, ended: "timeout" };
   const { waiter, renewalDue } = yield* armedWaiter({ session, receiver, presence });
+  yield { ask: ASKS3.serving };
   let ended;
   try {
     ended = yield* served({ member, harness, session, newRun, startedAt, timeout: timeout2, interval, receiver, waiter, renewalDue, outcome: outcome2 });
@@ -20702,8 +20792,21 @@ function receiverAnswers({ port, member, effects }) {
     [ASKS3.commit]: ({ session: run2, ids, at, follows }) => port.commitWake(member, { session: run2, ids, at, follows }),
     [ASKS3.facts]: ({ reader, id }) => port.facts(reader, id),
     [ASKS3.release]: ({ session: run2, ids }) => port.releaseHandOver(member, { session: run2, ids }),
-    [ASKS3.run]: ({ argv }) => effects.run(argv)
+    [ASKS3.run]: ({ argv }) => effects.run(argv),
+    [ASKS3.serving]: () => effects.serving()
   };
+}
+
+// src/receiver/unheard.mjs
+function endedUnheard(error) {
+  const why = error instanceof BoardRefusal ? `${error.code}: ${error.message}` : error.message;
+  return `agent-board: the receiver for this session's messages has ended, failing with ${why}. Messages to you now wait unread on the board, and are handed to you once a session of yours starts a receiver again.`;
+}
+function starterHears({ startedApart: startedApart2, served: served2, reading }) {
+  return !startedApart2 || !served2 && reading;
+}
+function unheardNotice(harness, { session, error, heard }) {
+  return heard ? void 0 : handOverCommand(harness, { session, text: endedUnheard(error) });
 }
 
 // src/receiver/session-member.mjs
@@ -20751,20 +20854,40 @@ async function recordHarnessEnd({ board, member, end, harnessProcess }) {
 
 // src/receiver/commands.mjs
 var RECEIVE = harnessDoor(
-  "[--session <name>] [--session-start <name>] [--timeout <ms>]",
-  "Records what the session event on standard input means for the session's turn where the harness's row maps it, reporting one it cannot record as turnFailed, and writes read for the messages framed in that event where the harness gives one, then, in a session where the harness runs a receiver in the background, arms the member's receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. A message the board holds and cannot read is handed over in its turn as its id and why, so the session can ask its sender for it again. It goes on until a newer receiver is armed, the session ends or the receiver is stopped, and goes on while a local board's forwarder cannot serve the board's record, as where the record is damaged, since it waits on what the board has published: a message posted once the record is put right still wakes the session. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing; it counts from when the board is opened, before anything is read, so a read the forwarder has not decided by then is left on the board for the forwarder to record, and the receiver ends without arming. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise. In a session where the harness runs no receiver in the background, as Claude Code's print mode (CLAUDE_CODE_ENTRYPOINT=sdk-cli) and any entrypoint other than an interactive session's (cli), it records the turn and writes the reads and then ends, arming nothing, with ended not-armed.",
-  async ({ member, harness, session: argument, sessionStart, timeout: timeout2 }, io2) => {
+  "[--session <name>] [--session-start <name>] [--timeout <ms>] [--harness-process <process>]",
+  "Records what the session event on standard input means for the session's turn where the harness's row maps it, reporting one it cannot record as turnFailed, and writes read for the messages framed in that event where the harness gives one, then, in a session where the harness runs a receiver in the background, arms the member's receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. A message the board holds and cannot read is handed over in its turn as its id and why, so the session can ask its sender for it again. It goes on until a newer receiver is armed, the session ends or the receiver is stopped, and goes on while a local board's forwarder cannot serve the board's record, as where the record is damaged, since it waits on what the board has published: a message posted once the record is put right still wakes the session. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing; it counts from when the board is opened, before anything is read, so a read the forwarder has not decided by then is left on the board for the forwarder to record, and the receiver ends without arming. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise. In a session where the harness runs no receiver in the background, as Claude Code's print mode (CLAUDE_CODE_ENTRYPOINT=sdk-cli) and any entrypoint other than an interactive session's (cli), it records the turn and writes the reads and then ends, arming nothing, with ended not-armed. Where the harness waits for its hooks to end before the session goes on, as Codex does, the hook starts the receiver apart from itself, giving it the event and --harness-process, the harness process the hook runs under as JSON { host, pid, startedAt }, and ends once that receiver is armed, or answers as it did where it ended first; refused no-harness-process, starting nothing, where the hook cannot read that process. A receiver given --harness-process runs where it is started and ends once that process has. One that fails once its hook no longer reads its answer, because it was armed or because the harness ended the hook first, tells the session why through the harness's hand-over. On a harness that fails a hook whose output holds keys it does not read, as Codex does, the answer is printed as nothing on standard output, its exit status and standard error kept.",
+  async ({ member, harness, session: argument, sessionStart, timeout: timeout2, harnessProcess: watching }, io2) => {
     const input = receiverReadsEvent(harness) ? await io2.readStdin() : "";
     const session = sessionOf(harness, { input, argument });
     const newRun = startsRun(harness, { input, sessionStart });
-    const { port, wakeInterval, timing, deadline: deadline2 } = await io2.board({ timeout: timeout2 });
-    const turnRecorded = await recordTurnBeside({ board: async () => ({ port, timing }), member, harness, given: { input, session: argument } });
-    const reads = harness.armedByEvents ? await readForReceiver({ port, member, harness, input }) : NOTHING_READ;
-    if (!runsInBackground(harness, io2.env)) return { ...reads, ...turnRecorded, ...NOT_ARMED };
-    const outcome2 = await receive({ port, member, harness, session, newRun, timeout: timeLeft(deadline2, timing.clock, timeout2), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), effects: io2.receiverEffects() });
-    return answerFor({ ...reads, ...turnRecorded, ...outcome2 });
+    if (detaches(harness, watching)) return hookAnswer(await io2.detach({ input, harnessProcess: harnessToWatch(await io2.harnessProcess()) }));
+    const given2 = io2.receiverEffects({ watching });
+    let served2 = false;
+    const effects = { ...given2, serving: () => {
+      served2 = true;
+      return given2.serving();
+    } };
+    try {
+      return await received({ member, harness, input, session, argument, newRun, timeout: timeout2, effects }, io2);
+    } catch (error) {
+      await toldIfUnheard({ harness, session, error, effects, served: served2 });
+      throw error;
+    }
   }
 );
+async function received({ member, harness, input, session, argument, newRun, timeout: timeout2, effects }, io2) {
+  const { port, wakeInterval, timing, deadline: deadline2 } = await io2.board({ timeout: timeout2 });
+  const turnRecorded = await recordTurnBeside({ board: async () => ({ port, timing }), member, harness, given: { input, session: argument } });
+  const reads = harness.armedByEvents ? await readForReceiver({ port, member, harness, input }) : NOTHING_READ;
+  if (!runsInBackground(harness, io2.env)) return { ...reads, ...turnRecorded, ...NOT_ARMED };
+  const outcome2 = await receive({ port, member, harness, session, newRun, timeout: timeLeft(deadline2, timing.clock, timeout2), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), effects });
+  return answerFor({ ...reads, ...turnRecorded, ...outcome2 });
+}
+async function toldIfUnheard({ harness, session, error, effects, served: served2 }) {
+  const heard = starterHears({ startedApart: effects.startedApart, served: served2, reading: effects.starterReads() });
+  const notice = unheardNotice(harness, { session, error, heard });
+  if (notice !== void 0) await effects.run(notice);
+}
 var READ = harnessDoor(
   "",
   "Reads the harness's prompt-side event on standard input and marks read, as the member, each message framed in the prompt's text, printing { read, queued, refused }. Where the harness's row maps the event, it also records what the event means for the session's turn, for the session the event names; one it cannot record is printed as turnFailed, saying why, beside what it read.",
@@ -20789,8 +20912,13 @@ function harnessDoor(form, does, run2) {
   return subcommand(`[--as <id>] --harness <name>${form === "" ? "" : ` ${form}`}`, `${SESSION_MEMBER_HELP} ${does}`, async ({ as, harness: name, ...given2 }, io2) => {
     const harness = harnessRow(name);
     const member = sessionMember({ as, env: io2.env });
-    return member === void 0 ? NOT_ON_THE_BOARD : run2({ ...given2, member, harness }, io2);
+    return inHarnessShape(harness, member === void 0 ? NOT_ON_THE_BOARD : await run2({ ...given2, member, harness }, io2));
   });
+}
+function inHarnessShape(harness, result) {
+  if (harness.hook.output === "value") return result;
+  const answer2 = result instanceof Answer ? result : new Answer(result);
+  return new Answer(answer2.value, { exitCode: answer2.exitCode, stderr: answer2.stderr, stdout: "" });
 }
 var NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [] });
 var NOT_ARMED = Object.freeze({ handedOver: [], failed: [], ended: "not-armed" });

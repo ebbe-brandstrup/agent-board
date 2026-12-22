@@ -32,7 +32,8 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
     lineEndBytes: 1,
-    longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3
+    longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
+    hook: { waits: false, output: "value" }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -46,7 +47,8 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
-    longestWait: Infinity
+    longestWait: Infinity,
+    hook: { waits: false, output: "value" }
   }),
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", "{session}", "--message", "{text}"] },
@@ -60,7 +62,8 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
     lineEndBytes: 1,
-    longestWait: Infinity
+    longestWait: Infinity,
+    hook: { waits: true, output: "nothing" }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
@@ -74,11 +77,12 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: 9500,
     lineEndBytes: 2,
-    longestWait: Infinity
+    longestWait: Infinity,
+    hook: { waits: false, output: "value" }
   })
 });
-function row({ handOver, prompt, session, run: run2, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
+function row({ handOver, prompt, session, run: run2, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait, hook }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait, hook: Object.freeze(hook) });
 }
 
 // src/receiver/prompts.mjs

@@ -1,12 +1,14 @@
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
+import { createInterface } from 'node:readline';
 import { text } from 'node:stream/consumers';
 import { configFoundFromAnyFolder, readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
 import { harnessLives, processIdentity, readProcess } from './harness-process.mjs';
+import { STARTER_ENV, STARTER_FD, starterDescriptor } from './receiver/detached.mjs';
 import { processReading } from './receiver/harness-end.mjs';
 import { harnessAbove } from './receiver/harness-parent.mjs';
 import { sessionEnded, sessionProcessId } from './receiver/session-parent.mjs';
@@ -25,13 +27,16 @@ const RECEIVER_STOPS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
  * that is not a shell wrapping its command (`harnessAbove`), as this host names it
  * (`processIdentity`), read once. A receiver reads its process as `processReading` judges it: its
  * parent changing (`sessionEnded`), and, where a wrapper shell stands between them, whether that
- * harness identity still lives (`harnessLives`).
+ * harness identity still lives (`harnessLives`). A receiver given the harness process to watch, as
+ * one its hook started apart from itself (`detach`), watches that identity alone, speaks to its
+ * starter as `starterOf` says, and its hand-overs' output goes nowhere, as nothing reads its outputs
+ * once it serves.
  * The board is opened once, at its first use, with the command's time limit where it gives one, and
  * `closeBoard` lets it go. The board is given this
  * command's file and this process's environment, which a local board starts its forwarder from
  * (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
  *
- * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, receiverEffects: () => object, closeBoard: () => Promise<void> }}
+ * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, closeBoard: () => Promise<void> }}
  */
 export function processIo() {
   let opened;
@@ -43,7 +48,7 @@ export function processIo() {
   const processNow = async (signalled) => {
     const wrapped = (await harnessAboveThis()).wrappers.length > 0;
     const harness = wrapped ? await harnessLives(await harnessProcess()) : 'unknown';
-    return processReading({ signalled, parentChanged: sessionEnded(), wrapped, harness });
+    return processReading({ signalled, parentChanged: sessionEnded(), between: wrapped ? 'wrappers' : 'nothing', harness });
   };
   const stopSignal = (signals = ['SIGTERM', 'SIGINT']) => {
     const stop = new AbortController();
@@ -64,9 +69,14 @@ export function processIo() {
     env: process.env,
     stopSignal,
     harnessProcess,
-    receiverEffects: () => {
+    detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), '--harness-process', JSON.stringify(watching)], input),
+    receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS);
-      return { now: systemClock.now, sleep: systemClock.sleep, process: () => processNow(stopped.aborted), harnessProcess, run: runToItsEnd };
+      const clock = { now: systemClock.now, sleep: systemClock.sleep };
+      if (watching === undefined) return { ...clock, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, process.stderr), serving: () => {}, startedApart: false, starterReads: () => true };
+      const watchedNow = async () => processReading({ signalled: stopped.aborted, parentChanged: sessionEnded(), between: 'detached', harness: await harnessLives(watching) });
+      const starter = starterOf(process.env);
+      return { ...clock, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, 'ignore'), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
     },
   };
 }
@@ -97,17 +107,82 @@ export function finish({ exitCode, value, stderr, stdout }, to) {
 }
 
 /**
- * Runs a hand-over's command with its output on this process's standard error, so the receiver's
- * own output stays one JSON value.
+ * Starts this command again as a process apart from this one, with `input` on its standard input,
+ * and waits until it says it serves (`starterOf`) or ends first.
+ *
+ * It runs in a session of its own because Codex ends a hook's whole process group with SIGKILL at
+ * the hook's timeout (measured on 0.170.0), and the receiver must outlive that. Its outputs are pipes
+ * to this process alone, so a harness that waits for this process's outputs to close, as Codex does,
+ * is not held by it.
+ *
+ * @param {string[]} args this command's file and its arguments
+ * @param {string} input
+ * @returns {Promise<{ serving: true } | { status: number | null, signal: string | null, stdout: string, stderr: string }>}
+ *   `serving` once it serves, letting it go on alone; otherwise its exit status or the signal that
+ *   ended it, and what it printed on each output
+ */
+function startedApart(args, input) {
+  const copy = spawn(process.execPath, args, { detached: true, env: { ...process.env, [STARTER_ENV]: String(STARTER_FD) }, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+  const printed = { stdout: '', stderr: '' };
+  for (const stream of ['stdout', 'stderr']) copy[stream].on('data', (chunk) => { printed[stream] += chunk; });
+  copy.stdin.on('error', () => {});
+  copy.stdin.end(input);
+  return new Promise((resolve) => {
+    createInterface({ input: copy.stdio[STARTER_FD] }).on('line', (line) => {
+      if (line !== SERVING) return;
+      for (const stream of copy.stdio) stream?.destroy();
+      copy.unref();
+      resolve({ serving: true });
+    });
+    copy.once('error', (error) => resolve({ status: null, signal: error.code ?? error.message, ...printed }));
+    copy.once('close', (status, signal) => resolve({ status, signal, ...printed }));
+  });
+}
+
+/** What a receiver started apart says to its starter: that it serves, or that it is ending, which only a starter still reading takes. */
+const [SERVING, ENDING] = ['serving', 'ending'];
+
+/**
+ * The hook that started this receiver apart from itself, on the descriptor `env` names
+ * (`starterDescriptor`). `serves` tells it the receiver serves; `reads` says whether it still takes
+ * a write, which it does not once it has ended. The descriptor stays open for the receiver's life,
+ * so nothing else the receiver opens can take its number. Whether the starter hears the receiver is
+ * the core's to decide from these (`starterHears`). A receiver given no descriptor is not started
+ * apart, and writes none.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @returns {{ apart: boolean, serves: () => void, reads: () => boolean }}
+ */
+function starterOf(env) {
+  const fd = starterDescriptor(env);
+  if (fd === undefined) return { apart: false, serves: () => {}, reads: () => true };
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
+  const told = (word) => {
+    try {
+      writeSync(fd, `${word}\n`);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return { apart: true, serves: () => { told(SERVING); }, reads: () => told(ENDING) };
+}
+
+/**
+ * Runs a hand-over's command with its output on `output`: this process's standard error, so the
+ * receiver's own output stays one JSON value, or nowhere, for a receiver whose outputs nobody reads
+ * once it serves. Nowhere is not the same as a closed pipe: `codex queue` queues its message and then
+ * exits 101 when its output is a pipe nobody reads (measured on 0.170.0), which the receiver would
+ * take for a failed hand-over and hand the message again.
  *
  * @returns {Promise<{ status: number | string }>} its exit code, the signal that ended it, or the
  *   error code of a command that could not be started, such as `ENOENT` or `E2BIG`
  */
-async function runToItsEnd([command, ...args]) {
+async function runToItsEnd([command, ...args], output) {
   const status = await new Promise((resolve) => {
     let child;
     try {
-      child = spawn(command, args, { stdio: ['ignore', process.stderr, process.stderr] });
+      child = spawn(command, args, { stdio: ['ignore', output, output] });
     } catch (error) {
       resolve(error.code ?? error.message);
       return;

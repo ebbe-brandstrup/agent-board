@@ -47,17 +47,17 @@ describe('board-read on a local board', () => {
   });
   afterEach(() => board.close());
 
-  test("A4 fed Codex's UserPromptSubmit, whose prompt shows a message, it writes read for that message and answers what it read", async () => {
+  test("A4 fed Codex's UserPromptSubmit, whose prompt shows a message, it writes read for that message, printing nothing, as Codex takes a hook's output", async () => {
     const { value: posted } = await board.run(['post', '--from', builder, '--to', critic, 'read me']);
     const prompt = `the session's prompt: ${frameOf(posted, 'read me')}`;
     const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], board.envOf(critic), { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt }) });
-    assert.deepEqual([status, JSON.parse(stdout)], [0, { read: [posted.id], queued: [], refused: [] }]);
+    assert.deepEqual([status, stdout], [0, '']);
     assert.equal(typeof (await board.run(['facts', posted.id, '--as', critic])).value.read, 'string');
   });
 
   test("A26 fed Codex's UserPromptSubmit, it records the turn's start for the event's thread, so its member reads working", async () => {
     const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], board.envOf(critic), { stdin: harnessEvent('codex', 'UserPromptSubmit') });
-    assert.deepEqual([status, JSON.parse(stdout), (await board.run(['state', critic])).value.state], [0, { read: [], queued: [], refused: [] }, 'working']);
+    assert.deepEqual([status, stdout, (await board.run(['state', critic])).value.state], [0, '', 'working']);
   });
 
   const { [critic]: asGranted, ...others } = GRANTS.members;

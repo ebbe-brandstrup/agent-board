@@ -3,15 +3,9 @@ import { requireSessionId } from '../session-id.mjs';
 import { fitsWake, framed, RENEWAL_NOTE, wakeRoom, wakeText } from './frame.mjs';
 import { harnessEnded } from './harness-end.mjs';
 import { handOverCommand } from './harness-rows.mjs';
+import { ASKS } from './receiver-asks.mjs';
 
-/** The kinds of ask a receiver's walk makes, each answered as `receiverWalk` says. */
-export const ASKS = Object.freeze({
-  process: 'process', time: 'time', harnessProcess: 'harness-process', armed: 'armed', record: 'record', startRun: 'start-run',
-  lastWake: 'last-wake', wait: 'wait', next: 'next', count: 'count', commit: 'commit', facts: 'facts', release: 'release', run: 'run',
-});
-
-/** A receiver's walk, as an ask nothing answers names it (`answeredWalk`). */
-export const RECEIVER_WALK = "a receiver's walk";
+export { ASKS, RECEIVER_WALK } from './receiver-asks.mjs';
 
 /** How many times a receiver renews its waiter lease within the lease each renewal writes. */
 export const RENEWALS_PER_LEASE = 3;
@@ -106,6 +100,9 @@ const NOW = Object.freeze({ ask: ASKS.time });
  * - `{ ask: ASKS.facts, reader, id }`: the message's facts as `reader` is shown them.
  * - `{ ask: ASKS.release, session, ids }`: nothing, once the messages `ids` are no longer handed to `session`'s run.
  * - `{ ask: ASKS.run, argv }`: `{ status }` once the command has run, 0 where it succeeded.
+ * - `{ ask: ASKS.serving }`: nothing, once whoever started the receiver is told that it is armed and
+ *   serves its session; asked once, after the arming and before the first look, and never by a
+ *   receiver that does not arm.
  *
  * @param {object} input
  * @param {MemberId} input.member
@@ -134,6 +131,7 @@ export function* receiverWalk({ member, harness, session, newRun = false, timeou
   if (endedFirst !== undefined) return { ...outcome, ended: endedFirst };
   if (timeout <= 0) return { ...outcome, ended: 'timeout' };
   const { waiter, renewalDue } = yield* armedWaiter({ session, receiver, presence });
+  yield { ask: ASKS.serving };
   let ended;
   try {
     ended = yield* served({ member, harness, session, newRun, startedAt, timeout, interval, receiver, waiter, renewalDue, outcome });

@@ -22,20 +22,31 @@ test('a receiver that ends without being asked to stop takes a harness process i
 const signalled = false;
 
 test("a receiver whose parent is its harness process, and has changed, reads its session ended at once, as no wrapper shell stands between them", () => {
-  assert.deepEqual(processReading({ signalled, parentChanged: true, wrapped: false, harness: 'unknown' }), { stopped: false, sessionEnded: true });
+  assert.deepEqual(processReading({ signalled, parentChanged: true, between: 'nothing', harness: 'unknown' }), { stopped: false, sessionEnded: true });
 });
 
 test("a wrapper shell gone while the harness process lives is a stop, never the harness's end", () => {
-  assert.deepEqual(processReading({ signalled, parentChanged: true, wrapped: true, harness: 'alive' }), { stopped: true, sessionEnded: false });
-  assert.deepEqual(processReading({ signalled, parentChanged: true, wrapped: true, harness: 'unknown' }), { stopped: true, sessionEnded: false });
+  assert.deepEqual(processReading({ signalled, parentChanged: true, between: 'wrappers', harness: 'alive' }), { stopped: true, sessionEnded: false });
+  assert.deepEqual(processReading({ signalled, parentChanged: true, between: 'wrappers', harness: 'unknown' }), { stopped: true, sessionEnded: false });
 });
 
 test("the harness process above a wrapper shell, gone by its own identity, is the session's end, whether or not the wrapper went first", () => {
-  for (const parentChanged of [false, true]) assert.deepEqual(processReading({ signalled, parentChanged, wrapped: true, harness: 'gone' }), { stopped: parentChanged, sessionEnded: true }, String(parentChanged));
+  for (const parentChanged of [false, true]) assert.deepEqual(processReading({ signalled, parentChanged, between: 'wrappers', harness: 'gone' }), { stopped: parentChanged, sessionEnded: true }, String(parentChanged));
 });
 
 test('a receiver asked to stop by a signal is stopped, and a running session with its wrapper in place reads neither', () => {
-  assert.deepEqual(processReading({ signalled: true, parentChanged: false, wrapped: true, harness: 'alive' }), { stopped: true, sessionEnded: false });
-  assert.deepEqual(processReading({ signalled, parentChanged: false, wrapped: true, harness: 'alive' }), { stopped: false, sessionEnded: false });
-  assert.deepEqual(processReading({ signalled, parentChanged: false, wrapped: false, harness: 'unknown' }), { stopped: false, sessionEnded: false });
+  assert.deepEqual(processReading({ signalled: true, parentChanged: false, between: 'wrappers', harness: 'alive' }), { stopped: true, sessionEnded: false });
+  assert.deepEqual(processReading({ signalled, parentChanged: false, between: 'wrappers', harness: 'alive' }), { stopped: false, sessionEnded: false });
+  assert.deepEqual(processReading({ signalled, parentChanged: false, between: 'nothing', harness: 'unknown' }), { stopped: false, sessionEnded: false });
+});
+
+test("a receiver detached from its hook, its parent changed as it was started, reads its session ended only once its harness process is gone by its own identity", () => {
+  for (const parentChanged of [false, true]) {
+    assert.deepEqual(processReading({ signalled, parentChanged, between: 'detached', harness: 'alive' }), { stopped: false, sessionEnded: false }, String(parentChanged));
+    assert.deepEqual(processReading({ signalled, parentChanged, between: 'detached', harness: 'gone' }), { stopped: false, sessionEnded: true }, String(parentChanged));
+  }
+});
+
+test('a receiver detached from its hook is stopped by a signal alone', () => {
+  assert.deepEqual(processReading({ signalled: true, parentChanged: true, between: 'detached', harness: 'alive' }), { stopped: true, sessionEnded: false });
 });

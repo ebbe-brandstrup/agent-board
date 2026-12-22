@@ -175,3 +175,15 @@ test("pi's session_shutdown ends its harness process as pi quits, and not for /r
 test("a pi session_shutdown for another session command, a reason never measured, or none, ends nothing, so the member reads deaf rather than offline while its process may run on", () => {
   for (const reason of ['new', 'resume', 'fork', 'a-reason-nobody-measured', undefined]) assert.equal(endsHarness(HARNESS_ROWS.pi, 'session_shutdown', harnessEvent('pi', 'session_shutdown', { reason })), false, String(reason));
 });
+
+test("codex waits on the hook that starts its receiver, so the receiver goes on detached; claude's asyncRewake hook, pi's extension and agy's background command leave theirs running beside the session", () => {
+  assert.deepEqual(Object.fromEntries(Object.entries(HARNESS_ROWS).map(([name, { hook }]) => [name, hook.waits])), { claude: false, pi: false, codex: true, agy: false });
+});
+
+test("codex fails a hook whose standard output has keys it does not know, so its doors print nothing there; every other harness's doors print their value", () => {
+  assert.deepEqual(Object.fromEntries(Object.entries(HARNESS_ROWS).map(([name, { hook }]) => [name, hook.output])), { claude: 'value', pi: 'value', codex: 'nothing', agy: 'value' });
+});
+
+test("a harness that waits on its hooks hands over by a command, the one way a receiver started apart from its hook reaches its session", () => {
+  for (const [name, row] of Object.entries(HARNESS_ROWS).filter(([, { hook }]) => hook.waits)) assert.equal(row.handOver.by, 'command', name);
+});

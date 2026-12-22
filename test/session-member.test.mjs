@@ -42,8 +42,8 @@ test('A27 without BOARD_MEMBER or --as, each door a harness runs opens no board 
     ['board-read', READ, ['--harness', 'codex'], harnessEvent('codex', 'UserPromptSubmit')],
   ];
   for (const [name, door, args, input] of doors) {
-    const outcome = await runSingleCommand(name, door, args, ioWithNoBoard(input), { forHarness: true });
-    assert.deepEqual(outcome, { exitCode: 0, value: NOT_ON_THE_BOARD }, name);
+    const { exitCode, value } = await runSingleCommand(name, door, args, ioWithNoBoard(input), { forHarness: true });
+    assert.deepEqual({ exitCode, value }, { exitCode: 0, value: NOT_ON_THE_BOARD }, name);
   }
   assert.equal(NOT_ON_THE_BOARD.onBoard, false);
   assert.match(NOT_ON_THE_BOARD.means, /BOARD_MEMBER/);

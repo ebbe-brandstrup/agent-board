@@ -114,6 +114,16 @@ const TEXT = '{text}';
  * `hook_event_name`, and `{ from: 'argument' }` for `--event`, which a pi extension gives, since its
  * handlers are called with no event's name, and the agy plugin's door gives from the hook it is run
  * as, since each of agy's events runs a hook of its own.
+ *
+ * `hook` is how the harness runs the commands it runs as its hooks. `waits` is whether it waits for
+ * the hook that starts a receiver to end, and for its outputs to close, before the session goes on,
+ * as Codex does; such a receiver goes on in a copy of its own, apart from its hook, which watches
+ * the harness process by its identity (`processReading`). Claude Code runs it as an `asyncRewake`
+ * hook beside the session, pi's extension as its child and agy as a background command, so none of
+ * them waits. `output` is what a door prints on standard output when it succeeds: `value`, its JSON
+ * value, which Claude Code takes as an object whose keys it does not know it ignores, and which pi's
+ * extension reads; or `nothing`, as Codex marks a hook failed whose output holds a key it does not
+ * know.
  */
 export const HARNESS_ROWS = Object.freeze({
   claude: row({
@@ -129,6 +139,7 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: 50_000,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
+    hook: { waits: false, output: 'value' },
   }),
   pi: row({
     handOver: { by: 'exit', stream: 'stdout', status: 0 },
@@ -143,6 +154,7 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
+    hook: { waits: false, output: 'value' },
   }),
   codex: row({
     handOver: { by: 'command', argv: ['codex', 'queue', '--thread', '{session}', '--message', '{text}'] },
@@ -157,6 +169,7 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: 100_000,
     lineEndBytes: 1,
     longestWait: Infinity,
+    hook: { waits: true, output: 'nothing' },
   }),
   agy: row({
     handOver: { by: 'exit', stream: 'stdout-alone', status: 0 },
@@ -171,6 +184,7 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: 9_500,
     lineEndBytes: 2,
     longestWait: Infinity,
+    hook: { waits: false, output: 'value' },
   }),
 });
 
@@ -354,6 +368,6 @@ export function requireEventName(harness, given) {
   return name;
 }
 
-function row({ handOver, prompt, session, run, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait });
+function row({ handOver, prompt, session, run, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait, hook }) {
+  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait, hook: Object.freeze(hook) });
 }

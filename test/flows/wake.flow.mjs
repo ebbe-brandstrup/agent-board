@@ -1,19 +1,22 @@
-import { describe, test, afterEach, eventually, settles } from '../support/values/watchdog.mjs';
+import { describe, test, afterEach, eventually } from '../support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { commandPath, doorPath } from '../support/places/commands.mjs';
 import { codexCalls } from '../support/places/codex-calls.mjs';
+import { receiversWatching, startCodex } from '../support/places/codex-hooks.mjs';
 import { flowBoards } from '../support/places/flow-boards.mjs';
 import { scratchFolders } from '../support/places/scratch.mjs';
-import { runProcess, startWatched, textOf } from '../support/places/run-board.mjs';
+import { runProcess } from '../support/places/run-board.mjs';
 import { frameShown } from '../support/values/frames.mjs';
 import { harnessEvent, recordingOf } from '../support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from '../support/values/members.mjs';
 
 const { builder, critic } = MEMBERS;
 const TEXT = 'your turn';
+/** The folder the shipped Codex hooks file names, which its reader replaces with where the board's door folder is. */
+const FOLDER_TO_FILL_IN = '/path/to/agent-board/dist/codex-hooks';
 
 /** The grants, with the builder's entry naming the operating-system user the flow runs as. */
 const BUILDER_NAMES_ITS_USER = { members: { ...GRANTS.members, [builder]: { ...GRANTS.members[builder], user: userInfo().username } } };
@@ -71,23 +74,23 @@ for (const [kind, openBoard] of Object.entries(boards)) {
       assert.deepEqual([status, stdout, stderr], [0, frameOf(kind, posted), '']);
     });
 
-    test("A6 codex: a receiver started by a thread's SessionStart queues the message on it with codex queue, and goes on until it is stopped", async ({ signal }) => {
+    test("A6 codex: the hooks file's SessionStart hook ends once its receiver serves, and that receiver queues the message on the thread with codex queue, which exits 0, and ends with its Codex process", async ({ signal }) => {
       const on = await opened();
-      const codex = codexCalls(scratch);
-      const receiver = await startWatched(process.execPath, [commandPath('board-receive'), '--as', critic, '--harness', 'codex'], { env: codex.envOver(on.envOf(critic)), stdio: ['pipe', 'pipe', 'pipe'] });
-      receiver.child.stdin.end(harnessEvent('codex', 'SessionStart'));
+      const calls = codexCalls(scratch);
+      const door = doorPath('codex');
+      const codex = await startCodex({ env: calls.envOver({ ...on.envOf(critic), BOARD_MEMBER: critic }), cwd: door });
       try {
-        const stdout = textOf(receiver.child.stdout);
-        const closed = once(receiver.child, 'close');
+        const [{ command, timeout }] = JSON.parse(await readFile(path.join(door, 'hooks.json'), 'utf8')).hooks.SessionStart[0].hooks;
+        const sessionStart = { command: command.replaceAll(FOLDER_TO_FILL_IN, door), timeout };
+        const started = await codex.hook(sessionStart, harnessEvent('codex', 'SessionStart'));
+        assert.deepEqual([started.status, started.stdout], [0, '']);
         const posted = await post(on);
-        const calls = await eventually(signal, codex.calls, (list) => list.length > 0, 'the receiver runs codex queue');
-        assert.deepEqual(calls.map(({ argv }) => argv), [['queue', '--thread', recordingOf('codex', 'SessionStart').event.session_id, '--message', frameOf(kind, posted)]]);
-        receiver.kill('SIGTERM');
-        const [status] = await settles(signal, closed, 'the codex receiver ends on SIGTERM');
-        assert.deepEqual([status, JSON.parse(await stdout)], [0, handedOver(posted.id, 'stopped')]);
+        const queued = await eventually(signal, calls.calls, (list) => list.length > 0, 'the receiver runs codex queue');
+        assert.deepEqual(queued.map(({ argv, status }) => [argv, status]), [[['queue', '--thread', recordingOf('codex', 'SessionStart').event.session_id, '--message', frameOf(kind, posted)], 0]]);
       } finally {
-        await receiver.stop();
+        await codex.kill();
       }
+      await eventually(signal, () => receiversWatching(codex.pid), (left) => left.length === 0, 'the receiver ends with its Codex process');
     });
   });
 }
