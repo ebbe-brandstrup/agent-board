@@ -93,7 +93,7 @@ function windowOf(tmux, target, pid) {
       await tmux('send-keys', '-t', target, ...keys);
     },
     async type(text) {
-      await tmux('set-buffer', '-b', typed, text);
+      await tmux('set-buffer', '-b', typed, '--', text);
       await tmux('paste-buffer', '-p', '-d', '-b', typed, '-t', target);
       await tmux('send-keys', '-t', target, 'Enter');
     },

@@ -91,7 +91,10 @@ ran it. It ends once its passes have taken no request, and left no delivered mes
 or its undeliverable fact, for the `idle` lease, and the next command starts one again; a command that waits, as
 `listen` and a receiver do, asks again while it waits, a few times each forwarder lease. Its output, a line saying it
 started, the grants faults it finds and a line saying why it stopped, goes to `forwarder.log` in the board folder,
-which holds the latest run's. Only the commands of the user who owns the board folder start one, the user whose
+which holds the latest run's: a forwarder's output becomes that file once it claims the board, or once it is refused it
+for a reason of its own while no other forwarder holds it. One that lost the board to another, or was stopped before it
+claimed it, removes its own; one that ended before it could, such as one killed, leaves it beside that file as a hidden
+`.forwarder.log.start-<id>` until the next forwarder to claim the board removes it. Only the commands of the user who owns the board folder start one, the user whose
 command made it, since the record is writable by its owner alone; where members run as several users, see [a board
 whose members run as several operating-system users](#a-board-whose-members-run-as-several-operating-system-users). On
 a NATS board no command starts one: the installation keeps it running under a supervisor, as [setting up a NATS
@@ -102,7 +105,7 @@ decision with no time limit while a forwarder runs. A post answered `{ "id", "qu
 has its request left on the board for the next forwarder to deliver, and that answer is how a caller learns that no
 forwarder ran when it posted. On a local board it means a forwarder could not be had: the running user may not start
 one, or the one the command started neither claimed the board within a forwarder lease nor said why it could not, as one
-that crashed does (`forwarder.log` holds its output). One that was refused the board, such as a folder of the board it
+that crashed does (`forwarder.log`, or a start's hidden output file beside it, holds its output). One that was refused the board, such as a folder of the board it
 may not write or a record it cannot read, ends the post `{ "id", "queued": "unreachable", "why" }`, `why` saying what
 failed and that the request waits on the board. A forwarder that is only slow to claim, as on a loaded machine, is left to run: it claims the
 board once it can and delivers what waits. On a NATS board it means that none runs, that the one that ran stopped while

@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { answerAfterStart, failureAsTold, forwarderArgs, LOOK_MS, mayStartOn, nextLook, outcomeOfStart, recentFailure, refusalOfStart, STARTED_WATCH_MS, startDecision } from '../src/local/forwarder-starting.mjs';
+import { answerAfterStart, failureAsTold, forwarderArgs, LOOK_MS, mayStartOn, nextLook, recentFailure, refusalOfStart, STARTED_WATCH_MS, startDecision } from '../src/local/forwarder-starting.mjs';
 import { forwarderRecord, leaseSlice, releasedRecord } from '../src/forwarder/liveness.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -96,16 +96,3 @@ test('the starter stops looking once a lease is live or the forwarder it started
   assert.equal(nextLook({ live: live('7'), ended: false, startedAt: NOW, now: NOW, lease: LEASE }), undefined);
   assert.equal(nextLook({ live: undefined, ended: true, startedAt: NOW, now: NOW, lease: LEASE }), undefined);
 });
-
-test("a started forwarder that holds the lease has its output kept as the board's output file, and the starter answers that a forwarder runs", () => {
-  assert.deepEqual(outcomeOfStart({ live: live('7'), pid: 7 }), { hasForwarder: true, output: 'keep' });
-});
-
-test("a started forwarder that lost the lease to another's has its output removed, so the winner's is not replaced, and the starter answers that a forwarder runs", () => {
-  assert.deepEqual(outcomeOfStart({ live: live('8'), pid: 7 }), { hasForwarder: true, output: 'remove' });
-});
-
-test('a start with no live lease after one forwarder lease is answered none, its output kept, to say why or what its forwarder went on to forward', () => {
-  assert.deepEqual(outcomeOfStart({ live: undefined, pid: 7 }), { hasForwarder: false, output: 'keep' });
-});
-

@@ -4,6 +4,8 @@ import { chmod, mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:f
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { FORWARDER_LOG, ForwarderFailed, forwarderStarter } from '../src/local/forwarder-starter.mjs';
+import { isStartOutput } from '../src/local/start-output.mjs';
+import { linesSaid } from './support/places/local/forwarder-output.mjs';
 import { readForwarderLease, takeForwarderLease } from '../src/local/forwarder-record.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { makeBoardFolder } from '../src/local/board-folders.mjs';
@@ -17,7 +19,6 @@ import { isRunning, runProcess } from './support/places/run-board.mjs';
 import { boardProcesses, endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
-import { withNoForwarder } from './support/places/local/board-factory.mjs';
 
 const newScratch = scratchFolders('board-starter-');
 const AS_ROOT = userInfo().uid === 0 && 'root may write in every folder, whatever its owner or mode';
@@ -52,19 +53,21 @@ async function starterOn({ root, leases = { forwarder: 4000, idle: 9000 }, clock
   return { starter, root: board, clock, leases };
 }
 
-const outputFiles = async (root) => (await readdir(root)).filter((name) => name.includes(FORWARDER_LOG)).sort();
+/** The board's output file and the start outputs in the board folder `root`. */
+const outputFiles = async (root) => (await readdir(root)).filter((name) => name === FORWARDER_LOG || isStartOutput(name)).sort();
 
 /** Resolves once the starter has begun a start on `root`, past its look at the leases: the started forwarder's output file is made. */
-const startBegun = (signal, root) => eventually(signal, async () => (await outputFiles(root)).filter((name) => name !== FORWARDER_LOG), (temporaries) => temporaries.length > 0, 'a start has begun');
+const startBegun = (signal, root) => eventually(signal, async () => (await readdir(root)).filter(isStartOutput), (startOutputs) => startOutputs.length > 0, 'a start has begun');
 
 /**
  * Resolves to `answer()` once it is given, moving `clock` on by `step` each time the starter sleeps on
- * it, and only then: a step taken while the starter works between two sleeps would move its time on
+ * it unanswered, and only then: a step taken while the starter works between two sleeps would move its time on
  * past what the case meant, such as past the slice after its answer.
  */
 const answeredAsItsClockPasses = (signal, clock, step, answer) => eventually(signal, async () => {
-  if (clock.sleeping() > 0) clock.advance(step);
-  return answer();
+  const given = answer();
+  if (given === undefined && clock.sleeping() > 0) clock.advance(step);
+  return given;
 }, (answered) => answered !== undefined, 'the starter answers once one forwarder lease has passed on its clock');
 
 /** The arguments process `pid` runs with, as the operating system lists them. */
@@ -86,7 +89,7 @@ test("a board folder that is not there yet is made and a forwarder is started in
   assert.ok((await stat(root)).isDirectory());
   const { pid } = await readForwarderLease(boardFolder(root));
   assert.match(await argumentsOf(pid), new RegExp(` --idle ${idle}( |$)`), 'the forwarder runs with the idle lease it was given');
-  const lines = async () => (await readFile(path.join(root, FORWARDER_LOG), 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const lines = () => linesSaid(path.join(root, FORWARDER_LOG));
   const said = await eventually(signal, lines, (each) => each.some(({ stopped }) => stopped !== undefined), 'the forwarder ends once idle for the idle lease');
   assert.deepEqual([said[0], said.at(-1)], [{ forwarding: root }, { stopped: root }]);
 });
@@ -99,7 +102,7 @@ test('a forwarder whose lease is live is left alone: the starter answers that th
 });
 
 test("a forwarder refused before it holds a lease leaves why in the board's output file, which its starter tells for one forwarder lease, starting none, and then starts one again", { skip: AS_ROOT }, async () => {
-  const { starter, root, clock, leases } = await starterOn({ clock: steppedClock() });
+  const { starter, root, clock, leases } = await starterOn({ clock: steppedClock(await aFreshFilesTime()) });
   await mkdir(root);
   await mkdir(path.join(root, 'forwarders'), { mode: 0o555 });
   const toldItsRefusal = (error) => error instanceof ForwarderFailed && error.message.includes('the forwarder was refused board-failed: EACCES');
@@ -108,7 +111,9 @@ test("a forwarder refused before it holds a lease leaves why in the board's outp
     await assert.rejects(starter.ensure(), toldItsRefusal);
     assert.match(await readFile(output, 'utf8'), /"refused":"board-failed"/);
     const refusedOutput = await stat(output);
-    clock.advance(leases.forwarder - 1);
+    const untilWritten = Math.round(refusedOutput.mtimeMs) - clock.now();
+    assert.ok(untilWritten >= 0, `the starter's clock starts before the refusal is written, by ${untilWritten} ms`);
+    clock.advance(untilWritten + leases.forwarder - 1);
     await assert.rejects(starter.ensure(), toldItsRefusal);
     assert.equal((await stat(output)).ino, refusedOutput.ino, 'not started again within the lease');
     clock.advance(1);
@@ -135,17 +140,16 @@ test("a forwarder that loses the lease to another's does not replace the winner'
   const held = await heldForThisCase();
   const { starter, root } = await starterOn({ env: held.env });
   await mkdir(root);
-  try {
-    await writeFile(path.join(root, FORWARDER_LOG), 'the winner says this\n');
-    const asked = starter.ensure();
-    await startBegun(signal, root);
-    await anothersLease(root);
-    assert.equal(await settles(signal, asked, 'the starter answers once a lease is live'), true);
-    assert.deepEqual(await outputFiles(root), [FORWARDER_LOG]);
-    assert.equal(await readFile(path.join(root, FORWARDER_LOG), 'utf8'), 'the winner says this\n');
-  } finally {
-    await held.letGo(signal);
-  }
+  await writeFile(path.join(root, FORWARDER_LOG), 'the winner says this\n');
+  const asked = starter.ensure();
+  await startBegun(signal, root);
+  await anothersLease(root);
+  assert.equal(await settles(signal, asked, 'the starter answers once a lease is live'), true);
+  const loser = await eventually(signal, held.pid, Boolean, 'the started forwarder is held');
+  await held.letGo(signal);
+  await eventually(signal, () => isRunning(loser), (running) => !running, 'the forwarder that lost has ended');
+  assert.deepEqual(await outputFiles(root), [FORWARDER_LOG]);
+  assert.equal(await readFile(path.join(root, FORWARDER_LOG), 'utf8'), 'the winner says this\n');
 });
 
 test('askings that overlap share one attempt, so a command that asks twice at once starts one forwarder', async ({ signal }) => {
@@ -207,11 +211,24 @@ test('a board folder its owner may not write in has no forwarder: the starter an
   }
 });
 
-test('a failure after the forwarder was started, such as its output file not being kept, is an error the starter gives, not an answer that none could be had', async () => {
-  const { starter, root } = await starterOn({ env: await withNoForwarder(process.env, await newScratch()) });
+test("a forwarder whose output cannot become the board's output file, as where a folder is in its place, says so on its own output and forwards", async ({ signal }) => {
+  const { starter, root } = await starterOn();
   await mkdir(root);
   const inTheWay = path.join(root, FORWARDER_LOG);
   await mkdir(inTheWay, { recursive: true });
   await writeFile(path.join(inTheWay, 'a file'), '');
-  await assert.rejects(starter.ensure(), (error) => typeof error.syscall === 'string' && error.syscall === 'rename');
+  assert.equal(await starter.ensure(), true);
+  const [own] = (await outputFiles(root)).filter((name) => name !== FORWARDER_LOG);
+  const lines = () => linesSaid(path.join(root, own));
+  const said = await eventually(signal, lines, (each) => each.some(({ forwarding }) => forwarding !== undefined), 'the forwarder says what it forwards');
+  assert.deepEqual(said.map((line) => Object.keys(line)[0]), ['failed', 'forwarding'], JSON.stringify(said));
+  assert.equal(said[0].failed.at, 'the output files of the forwarders started on the board');
+  assert.equal((await readForwarderLease(boardFolder(root))).released, undefined, 'the forwarder still holds the board');
 });
+
+/** The time the file system gives a file made now, on the machine's clock, which the board's own output file is stamped by. */
+async function aFreshFilesTime() {
+  const fresh = path.join(await newScratch(), 'a fresh file');
+  await writeFile(fresh, '');
+  return Math.floor((await stat(fresh)).mtimeMs);
+}

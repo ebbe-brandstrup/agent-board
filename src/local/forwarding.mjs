@@ -5,7 +5,8 @@ import { boardFolder } from './board-folder.mjs';
 import { clearStaleTemporaries, takeMembersFile, unlessUnreadable } from './files.mjs';
 import { makeBoard } from './board-folders.mjs';
 import { boardFolderInThisForm } from './folder-opening.mjs';
-import { takeForwarderLease } from './forwarder-record.mjs';
+import { readForwarderLease, takeForwarderLease } from './forwarder-record.mjs';
+import { keptOnClaim, keptOnEndBeforeClaim } from './start-output-files.mjs';
 import { runForwarding } from '../forwarder/run.mjs';
 import { sayingOnce } from '../forwarder/faults-said.mjs';
 import { PASS_ASKS, forwardingPass, requestsTaken } from './pass-plan.mjs';
@@ -69,6 +70,11 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  * and posts waiting for the forwarder keep waiting; a forwarder hung in its own work lets its lease
  * lapse. When it stops it releases the lease, so the next forwarder may claim it at once.
  *
+ * Its output is the board's from its claim on: the first thing it does once it holds the lease is to
+ * make its own start output the board's output file and remove every other start's (`keptOnClaim`),
+ * and one that ends before it claims keeps or removes its own (`keptOnEndBeforeClaim`), so a
+ * failure that ends it at any later step is told in that file.
+ *
  * Where the board has no record it makes one, published before it is there
  * (`recordMadeWhereThereIsNone`). It writes views only while it holds the record (`publication.mjs`),
  * so a forwarder whose lease has lapsed never writes over its successor's: stopped with the record
@@ -116,9 +122,15 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
   return runForwarding({
     where: root,
     take: async () => {
-      await boardFolderInThisForm(root, clock.now);
-      await makeBoard(root);
-      held = await takeForwarderLease(folder, lease, { clock });
+      try {
+        await boardFolderInThisForm(root, clock.now);
+        await makeBoard(root);
+        held = await takeForwarderLease(folder, lease, { clock });
+      } catch (error) {
+        await keptOnEndBeforeClaim(root, { ended: error, stopped: signal?.aborted === true, readLease: () => readForwarderLease(folder), now: clock.now, sayFault: run.sayFault });
+        throw error;
+      }
+      await keptOnClaim(root, run.sayFault);
     },
     open: async (progressed) => {
       await readiedBeforeItHoldsTheRecord(lease, held, here);

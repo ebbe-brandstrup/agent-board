@@ -1,21 +1,24 @@
 import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { chmod, readFile, rm, stat, symlink } from 'node:fs/promises';
+import { chmod, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardProcesses, signalAll } from './support/places/local/started-forwarders.mjs';
 import { entryHeldAtRelease } from './support/places/local/held-at-release.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
-import { criticsUnread, firstLine, lastHolder, leasedPids, postOn, theOneForwarder } from './support/places/local/started-forwarder-cases.mjs';
+import { criticsUnread, firstLine, fixtureIn, lastHolder, leasedPids, markedPid, pastSinceMade, postOn, startOutputsLeft, theOneForwarder } from './support/places/local/started-forwarder-cases.mjs';
+import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
+import { envOver } from './support/values/command-env.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { readOutbox } from '../src/local/outbox.mjs';
 import { parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
+import { linesSaid } from './support/places/local/forwarder-output.mjs';
 import { commandPath, doorPath } from './support/places/commands.mjs';
-import { isRunning, runProcess, startWatched, valueOf } from './support/places/run-board.mjs';
+import { isRunning, isStopped, runProcess, startWatched, valueOf } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
 const newScratch = scratchFolders('board-started-');
@@ -30,7 +33,7 @@ describe('a command that finds no forwarder starts one', () => {
   });
   afterEach(() => board.close());
 
-  const logLines = async () => (await readFile(path.join(board.folder, FORWARDER_LOG), 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const logLines = () => linesSaid(path.join(board.folder, FORWARDER_LOG));
 
   test('many commands begun at once leave one live lease and one forwarder process running, the one that holds it', async ({ signal }) => {
     const answers = await Promise.all(Array.from({ length: 8 }, (_, index) => postOn(board, `at once ${index}`)));
@@ -160,6 +163,55 @@ describe('a post whose request is written as its forwarder ends idle', () => {
   });
 });
 
+describe("a started forwarder's output", () => {
+  test("is the board's output file from its claim on: one stopped inside its first renewal, before it opens the board, has made it so, and leaves no start output", async ({ signal }) => {
+    const board = await newLocalBoard({ leases: { forwarder: 60_000 } });
+    let posting;
+    try {
+      await board.grant(GRANTS);
+      await board.allowForwarders();
+      const { marker, env } = fixtureIn(await newScratch(), 'stop-in-renewal.mjs', 'BOARD_STOP_IN_RENEWAL_MARKER');
+      posting = await startWatched(process.execPath, [commandPath('board'), 'post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'starts the first'], { env: envOver(board.envOf(), env), stdio: ['ignore', 'ignore', 'ignore'] });
+      const first = await markedPid(signal, marker);
+      await eventually(signal, () => isStopped(first), Boolean, 'the first forwarder stops inside its first renewal, having claimed the board');
+      assert.deepEqual([await startOutputsLeft(board), (await stat(path.join(board.folder, FORWARDER_LOG))).isFile()], [[], true]);
+    } finally {
+      posting?.kill('SIGKILL');
+      await board.close();
+    }
+  });
+});
+
+describe('a command stopped while the forwarder it started claims the board', () => {
+  test("answers once it goes on, though the staleness lease passed while it was stopped, and the forwarder's output is the board's output file", async ({ signal }) => {
+    const leases = { forwarder: 4000, staleWrite: 300 };
+    const board = await newLocalBoard({ leases });
+    const scratch = await newScratch();
+    const held = await heldForwarderEnv(scratch);
+    let run;
+    try {
+      await board.grant(GRANTS);
+      await board.allowForwarders();
+      run = await startWatched(process.execPath, [commandPath('board'), 'present', MEMBERS.critic], { env: envOver(board.envOf(), held.env), stdio: ['ignore', 'pipe', 'pipe'] });
+      await eventually(signal, held.pid, Boolean, 'the started forwarder is held');
+      run.kill('SIGSTOP');
+      const [startOutput] = await startOutputsLeft(board);
+      await pastSinceMade(signal, path.join(board.folder, startOutput), scratch, leases.staleWrite);
+      await held.letGo(signal);
+      await eventually(signal, () => startOutputsLeft(board), (left) => left.length === 0, 'the forwarder has claimed the board, and its output is no longer under the name it started with');
+      run.kill('SIGCONT');
+      const [answer, status] = await Promise.all([firstLine(run.child.stdout), run.exited]);
+      assert.deepEqual([status, JSON.parse(answer || '{}')], [[0, null], { present: false }], answer);
+      const said = await eventually(signal, () => linesSaid(path.join(board.folder, FORWARDER_LOG)), (lines) => lines.length > 0, "the forwarder's first line in the board's output file");
+      assert.deepEqual(said[0], { forwarding: board.folder });
+    } finally {
+      run?.kill('SIGKILL');
+      await held.close();
+      await board.close();
+    }
+  });
+});
+
 describe('where no forwarder may be had', () => {
   let board;
   beforeEach(async () => {
@@ -168,19 +220,23 @@ describe('where no forwarder may be had', () => {
   });
   afterEach(() => board.close());
 
-  test('a post answers queued with no-forwarder where each forwarder its command starts ends without a word, its request left on the board', async () => {
+  test('a post answers queued with no-forwarder where each forwarder its command starts ends before any of its own code runs, its request left on the board, and that forwarder\'s output left in the board folder', async () => {
     const { status, value } = await postOn(board, 'nowhere to run');
     assert.deepEqual([status, value.queued, value.why], [0, 'no-forwarder', undefined], JSON.stringify(value));
     assert.deepEqual(await requestsWaiting(board), [value.id]);
+    assert.ok((await startOutputsLeft(board)).length > 0, 'the output of a forwarder that ended before its own code ran is left in the board folder');
   });
 
-  test('a command that only reads starts the forwarder where it may, and a post queued before is then delivered', async ({ signal }) => {
+  test('a command that only reads starts the forwarder where it may, which removes the outputs earlier starts left, and a post queued before is then delivered', async ({ signal }) => {
     const queued = await postOn(board, 'waits for a forwarder');
     assert.equal(queued.value.queued, 'no-forwarder');
+    const leftBefore = await startOutputsLeft(board);
+    assert.ok(leftBefore.length > 0, 'the starts before left their outputs');
     await board.allowForwarders();
     assert.equal((await board.run(['present', MEMBERS.critic])).status, 0);
     await theOneForwarder(signal, board);
     assert.equal((await board.run(['listen', '--as', MEMBERS.critic])).value.id, queued.value.id);
+    assert.deepEqual((await startOutputsLeft(board)).filter((name) => leftBefore.includes(name)), [], 'the forwarder that claimed removed the outputs earlier starts left');
   });
 });
 

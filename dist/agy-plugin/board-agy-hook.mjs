@@ -3271,11 +3271,11 @@ var PROMPT_SOURCES = {
 async function promptOf(harness, input, effects = {}) {
   return PROMPT_SOURCES[harness.prompt.by](harness.prompt, input, effects);
 }
-async function transcriptText(readFile6, path18) {
+async function transcriptText(readFile6, path19) {
   try {
-    return await readFile6(path18);
+    return await readFile6(path19);
   } catch (error) {
-    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path18)}, cannot be read: ${error.message}`);
+    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path19)}, cannot be read: ${error.message}`);
   }
 }
 function promptMessage({ field, role }, event) {
@@ -3492,7 +3492,7 @@ var AGY_HOOK = subcommand(
 import { spawn as spawn2 } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
 import { mkdir as mkdir2, readFile as readFile5, writeFile } from "node:fs/promises";
-import path17 from "node:path";
+import path18 from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { text } from "node:stream/consumers";
@@ -4567,9 +4567,9 @@ function releasedRecord(record, now, failed) {
 }
 
 // src/local/forwarder-starter.mjs
-import { open as open3, rename as rename3, stat as stat3, utimes } from "node:fs/promises";
+import { open as open3, stat as stat3 } from "node:fs/promises";
 import { userInfo as userInfo4 } from "node:os";
-import path9 from "node:path";
+import path10 from "node:path";
 
 // src/local/forwarder-record.mjs
 async function readForwarderLease(folder) {
@@ -4696,13 +4696,89 @@ function nextLook({ live, ended, startedAt, now, lease }) {
   if (live !== void 0 || ended || now >= givenUpAt) return void 0;
   return Math.min(LOOK_MS, givenUpAt - now);
 }
-function outcomeOfStart({ live, pid }) {
-  const lostToAnother = live !== void 0 && live.pid !== String(pid);
-  return { hasForwarder: live !== void 0, output: lostToAnother ? "remove" : "keep" };
+
+// src/local/start-output.mjs
+var FORWARDER_LOG = "forwarder.log";
+var START_ID = /^[0-9a-f]{12}$/;
+var START_OUTPUT = /^\.forwarder\.log\.start-[0-9a-f]{12}$/;
+function startOutputName(id) {
+  if (typeof id !== "string" || !START_ID.test(id)) throw new TypeError(`a start's id is twelve lowercase hexadecimal digits, not ${JSON.stringify(id)}`);
+  return `.${FORWARDER_LOG}.start-${id}`;
+}
+var isStartOutput = (name) => START_OUTPUT.test(name);
+function ownStartOutput({ stdout, outputs }) {
+  if (stdout === void 0) return void 0;
+  return outputs.find(({ name, dev, ino }) => isStartOutput(name) && dev === stdout.dev && ino === stdout.ino)?.name;
+}
+function onClaim({ own, names }) {
+  return { keep: own, remove: names.filter((name) => isStartOutput(name) && name !== own) };
+}
+function onEndBeforeClaim({ ended, stopped, lease }) {
+  const lostToAnother = ended instanceof BoardRefusal && ended.code === "forwarder-running";
+  return stopped || lostToAnother || lease === "anothers" ? "remove" : "keep";
+}
+
+// src/local/start-output-files.mjs
+import { randomBytes as randomBytes3 } from "node:crypto";
+import { fstat } from "node:fs";
+import { lstat as lstat3, readdir as readdir4, rename as rename3 } from "node:fs/promises";
+import { promisify as promisify2 } from "node:util";
+import path9 from "node:path";
+var newStartOutputName = () => startOutputName(randomBytes3(6).toString("hex"));
+async function keptOnClaim(root, sayFault) {
+  try {
+    const names = await readdir4(root);
+    const { keep: keep2, remove } = onClaim({ own: await ownAmong(root, names), names });
+    if (keep2 !== void 0) await renameIfPresent(path9.join(root, keep2), path9.join(root, FORWARDER_LOG));
+    for (const name of remove) await removeIfPresent(path9.join(root, name));
+  } catch (error) {
+    sayFault("the output files of the forwarders started on the board", error);
+  }
+}
+async function keptOnEndBeforeClaim(root, { ended, stopped, readLease, now, sayFault }) {
+  try {
+    const own = await ownAmong(root, await readdir4(root));
+    if (own === void 0) return;
+    const file = path9.join(root, own);
+    const lease = await leaseAsRead(readLease, now);
+    if (onEndBeforeClaim({ ended, stopped, lease }) === "keep") await renameIfPresent(file, path9.join(root, FORWARDER_LOG));
+    else await removeIfPresent(file);
+  } catch (error) {
+    sayFault("the output file of this forwarder, ended before it claimed the board", error);
+  }
+}
+async function leaseAsRead(readLease, now) {
+  try {
+    return isLive2(await readLease(), now()) ? "anothers" : "none";
+  } catch {
+    return "unreadable";
+  }
+}
+async function ownAmong(root, names) {
+  const outputs = [];
+  for (const name of names.filter(isStartOutput)) {
+    const identity = await lstat3(path9.join(root, name)).catch(() => void 0);
+    if (identity !== void 0) outputs.push({ name, dev: identity.dev, ino: identity.ino });
+  }
+  return ownStartOutput({ stdout: await standardOutput(), outputs });
+}
+async function standardOutput() {
+  try {
+    const { dev, ino } = await promisify2(fstat)(1);
+    return { dev, ino };
+  } catch {
+    return void 0;
+  }
+}
+async function renameIfPresent(from, to) {
+  try {
+    await rename3(from, to);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
 }
 
 // src/local/forwarder-starter.mjs
-var FORWARDER_LOG = "forwarder.log";
 var OUTPUT_END_BYTES = 64 * 1024;
 function forwarderStarter(root, { timing, running, env, user = userInfo4().uid }) {
   const folder = boardFolder(root);
@@ -4713,24 +4789,13 @@ function forwarderStarter(root, { timing, running, env, user = userInfo4().uid }
     return isLive2(lease, clock.now()) ? lease : void 0;
   };
   async function start() {
-    const output = path9.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
-    const child = await launchedWhereAllowed(output);
+    const child = await launchedWhereAllowed(path10.join(root, newStartOutputName()));
     if (child === void 0) return false;
-    const live = await liveOnceLookedEnough(child);
-    const outcome2 = outcomeOfStart({ live, pid: child.pid });
-    if (outcome2.output === "remove") await removeIfPresent(output);
-    else await keptAsTheBoardsOutput(output);
-    return outcome2.hasForwarder;
-  }
-  async function keptAsTheBoardsOutput(output) {
-    const kept = path9.join(root, FORWARDER_LOG);
-    await rename3(output, kept);
-    const nowInSeconds = clock.now() / 1e3;
-    await utimes(kept, nowInSeconds, nowInSeconds);
+    return await liveOnceLookedEnough(child) !== void 0;
   }
   async function boardOutput() {
     try {
-      return await outputAsRead(path9.join(root, FORWARDER_LOG));
+      return await outputAsRead(path10.join(root, FORWARDER_LOG));
     } catch (error) {
       if (isSystemError(error)) return void 0;
       throw error;
@@ -4812,8 +4877,8 @@ function isSystemError(error) {
 
 // src/local/view-reads.mjs
 import { constants as constants2 } from "node:fs";
-import { open as open4, readdir as readdir4, readlink } from "node:fs/promises";
-import path10 from "node:path";
+import { open as open4, readdir as readdir5, readlink } from "node:fs/promises";
+import path11 from "node:path";
 
 // src/local/view-answers.mjs
 var NOT_SHOWN = Object.freeze({ address: void 0, post: () => void 0, facts: () => ({}) });
@@ -5042,7 +5107,7 @@ async function headAtMark(folder, member, mark, afterListingTheHeads) {
   const names = await headNames(folder, member);
   await afterListingTheHeads();
   const name = headAt(names, mark.commit);
-  const text2 = name === void 0 ? void 0 : await viewText(path10.join(folder.views.heads(member), name));
+  const text2 = name === void 0 ? void 0 : await viewText(path11.join(folder.views.heads(member), name));
   if (text2 !== void 0) return parseHead(text2);
   const removedByALaterPublication = names.length > 0 && (await readMark(folder)).commit !== mark.commit;
   if (removedByALaterPublication) throw new HeadRemoved();
@@ -5053,7 +5118,7 @@ async function headAtMark(folder, member, mark, afterListingTheHeads) {
 async function receivedThrough(folder, member, mark) {
   const place = folder.views.source({ records: "posts", of: "recipient", member });
   const [first] = pagesFrom(await namesIn2(place), 0);
-  const text2 = first === void 0 ? void 0 : await ownedText(path10.join(place, String(first)));
+  const text2 = first === void 0 ? void 0 : await ownedText(path11.join(place, String(first)));
   return text2 !== void 0 && parsePage(text2).entries.some(({ commit }) => commit <= mark.commit);
 }
 async function refusalView(folder, member, name) {
@@ -5068,7 +5133,7 @@ async function viewText(file) {
 async function messageFiles(folder, id, kinds) {
   const files = [];
   for (const kind of kinds) {
-    const target = await linkTarget(path10.join(folder.views.links, linkName(id, kind)));
+    const target = await linkTarget(path11.join(folder.views.links, linkName(id, kind)));
     if (target !== void 0) files.push(await fileLinked(folder, target, { id, kind }));
   }
   return { post: files.find(({ kind }) => kind === "post"), facts: files.filter(({ kind }) => kind !== "post") };
@@ -5104,7 +5169,7 @@ async function recordsAfter(folder, source, { after, limit, mark }) {
   const entries = [];
   for (const first of pagesFrom(await namesIn2(place), after)) {
     if (entries.length >= limit) break;
-    const text2 = await ownedText(path10.join(place, String(first)));
+    const text2 = await ownedText(path11.join(place, String(first)));
     if (text2 !== void 0) entries.push(...entriesAfter([parsePage(text2)], { after, mark, limit: limit - entries.length }));
   }
   const read2 = [];
@@ -5148,7 +5213,7 @@ async function ownedText(place) {
 }
 async function namesIn2(folder) {
   try {
-    return await readdir4(folder);
+    return await readdir5(folder);
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes(error?.code)) return [];
     throw error;
@@ -5729,7 +5794,7 @@ function parseRequestFileName(name) {
 }
 
 // src/local/outbox-requests.mjs
-import path12 from "node:path";
+import path13 from "node:path";
 
 // src/addressing.mjs
 function refuseUnlessMayAddress(from, to, mayAddress) {
@@ -5966,7 +6031,7 @@ function whatToTake({ record, grants, userIds, entry }) {
 
 // src/local/outbox.mjs
 import { link as link2, opendir, readFile as readFile3, rm as rm3 } from "node:fs/promises";
-import path11 from "node:path";
+import path12 from "node:path";
 
 // src/forwarder/submission.mjs
 var POLL_MS2 = 20;
@@ -6099,7 +6164,7 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
   let existing;
   await placedFromTemporary(
     async () => {
-      const temporary = path11.join(outbox, temporaryNameFor(name, now()));
+      const temporary = path12.join(outbox, temporaryNameFor(name, now()));
       await writeSynced(temporary, text2);
       return temporary;
     },
@@ -6112,7 +6177,7 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
           `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`
         ));
       }
-      const target = path11.join(outbox, name);
+      const target = path12.join(outbox, name);
       let taken2 = false;
       try {
         await link2(temporary, target);
@@ -6156,7 +6221,7 @@ function isRequest(entry) {
 // src/local/outbox-requests.mjs
 async function writeRequest(own, name, request, { clock }) {
   const first = await writeIntoOutbox(own, { name, text: serialiseRequest(request) }, { now: clock.now });
-  return { remove: () => removeInOwnFolder(own, path12.join(own.outbox, name)), existing: first === void 0 ? void 0 : postAsked(own.member, first) };
+  return { remove: () => removeInOwnFolder(own, path13.join(own.outbox, name)), existing: first === void 0 ? void 0 : postAsked(own.member, first) };
 }
 function postAsked(member, text2) {
   try {
@@ -6182,7 +6247,7 @@ async function tidyOutbox(folder, own, { clock, leases }) {
   const lookUp = await unlessTheViewsCannotBeRead(() => readLookUp(folder, own.member, { names, ids: names.map((name) => requestOrUndefined(name)?.message).filter((id) => id !== void 0) }), void 0);
   if (lookUp === void 0) return;
   const decided2 = tidiedAway({ record: lookUp, owner: own.member, names });
-  for (const name of decided2) await removeInOwnFolder(own, path12.join(own.outbox, name));
+  for (const name of decided2) await removeInOwnFolder(own, path13.join(own.outbox, name));
 }
 
 // src/local/unread.mjs
@@ -6332,9 +6397,9 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
 }
 
 // src/local/forwarding.mjs
-import { randomBytes as randomBytes5 } from "node:crypto";
-import { lstat as lstat3 } from "node:fs/promises";
-import path14 from "node:path";
+import { randomBytes as randomBytes6 } from "node:crypto";
+import { lstat as lstat4 } from "node:fs/promises";
+import path15 from "node:path";
 
 // src/forwarder/run.mjs
 async function runForwarding(door, { watch, idle, emit: emit2, signal, timing }) {
@@ -6784,7 +6849,7 @@ function statementOf(database, sql) {
 var numbered = (row2) => row2 && Object.fromEntries(Object.entries(row2).map(([name, value]) => [name, typeof value === "bigint" ? Number(value) : value]));
 
 // src/local/record-schema.mjs
-import { randomBytes as randomBytes3 } from "node:crypto";
+import { randomBytes as randomBytes4 } from "node:crypto";
 var SCHEMA = `
   CREATE TABLE IF NOT EXISTS posts (
     seq INTEGER PRIMARY KEY,
@@ -6826,7 +6891,7 @@ var SCHEMA = `
   CREATE TABLE IF NOT EXISTS tokens (number INTEGER PRIMARY KEY, token TEXT NOT NULL);
 `;
 var TOKEN_BYTES = 16;
-var newToken = () => randomBytes3(TOKEN_BYTES).toString("hex");
+var newToken = () => randomBytes4(TOKEN_BYTES).toString("hex");
 var holdsTables = (database) => orUnavailable(() => database.prepare("SELECT count(*) AS tables FROM sqlite_master").get()).tables > 0;
 function makeTables(database) {
   database.exec(SCHEMA);
@@ -6993,9 +7058,9 @@ function open5(file) {
 }
 
 // src/local/publication.mjs
-import { randomBytes as randomBytes4 } from "node:crypto";
-import { readdir as readdir5, readlink as readlink2, rename as rename4, rm as rm4, symlink } from "node:fs/promises";
-import path13 from "node:path";
+import { randomBytes as randomBytes5 } from "node:crypto";
+import { readdir as readdir6, readlink as readlink2, rename as rename4, rm as rm4, symlink } from "node:fs/promises";
+import path14 from "node:path";
 
 // src/local/view-publication.mjs
 function pointerText({ commit, at, length, from = "", to = "" }) {
@@ -7119,11 +7184,11 @@ function viewsOf(folder, record, { now, progressed = async () => {
     if (plan.commit.text !== "") await made(() => fileWrittenAs(writer, folder.views.commit(commit), plan.commit.text, now));
     if (plan.links.length > 0) {
       await writer.makeFolder(folder.views.links);
-      for (const { name, target } of plan.links) if (await made(() => linkWrittenAs(writer, path13.join(folder.views.links, name), target, now))) linksMade = true;
+      for (const { name, target } of plan.links) if (await made(() => linkWrittenAs(writer, path14.join(folder.views.links, name), target, now))) linksMade = true;
       if (linksMade) await made(() => writer.syncFolder(folder.views.links));
     }
     for (const { source, page } of plan.pages) await made(() => pageMadeEqual(source, page, asOf, plan.pointers));
-    for (const { member, text: text2 } of plan.heads) await made(() => fileWrittenAs(writer, path13.join(folder.views.heads(member), String(commit)), text2, now));
+    for (const { member, text: text2 } of plan.heads) await made(() => fileWrittenAs(writer, path14.join(folder.views.heads(member), String(commit)), text2, now));
     for (const { owner, request, text: text2 } of plan.refusals) await made(() => fileWrittenAs(writer, folder.views.refusal(owner, request), text2, now));
     return { heads: plan.heads.map(({ member }) => member) };
   };
@@ -7131,7 +7196,7 @@ function viewsOf(folder, record, { now, progressed = async () => {
     const records2 = record.sourcePage(source, page, asOf);
     await progressed();
     if (records2.length === 0) return false;
-    const place = path13.join(folder.views.source(source), String(records2[0].seq));
+    const place = path14.join(folder.views.source(source), String(records2[0].seq));
     const onDisk = pointersIn(await readOwnedRecord(place));
     const commitsRead = /* @__PURE__ */ new Map();
     const pointerOf = async ({ seq, id, kind, commit }) => {
@@ -7158,14 +7223,14 @@ function viewsOf(folder, record, { now, progressed = async () => {
      * from a record, so nothing is lost.
      */
     setAside: async () => {
-      const aside = path13.join(folder.root, `${SET_ASIDE}${randomBytes4(8).toString("hex")}`);
+      const aside = path14.join(folder.root, `${SET_ASIDE}${randomBytes5(8).toString("hex")}`);
       try {
         await rename4(folder.views.root, aside);
       } catch (error) {
         if (error?.code !== "ENOENT") throw error;
       }
       await progressed();
-      for (const name of await namesInFolder(folder.root)) if (name.startsWith(SET_ASIDE)) await removedWithProgress(path13.join(folder.root, name), progressed);
+      for (const name of await namesInFolder(folder.root)) if (name.startsWith(SET_ASIDE)) await removedWithProgress(path14.join(folder.root, name), progressed);
     },
     commitPublished: async (commit) => {
       await made(() => ownedViewWritten(writer, folder.views.mark, { commit: commit - 1, text: markText(commit - 1, markOf(record, commit - 1).token, markOf(record, commit)) }, now));
@@ -7176,8 +7241,8 @@ function viewsOf(folder, record, { now, progressed = async () => {
 }
 var SET_ASIDE = ".views-set-aside-";
 async function removedWithProgress(place, progressed) {
-  for (const entry of await readdir5(place, { withFileTypes: true }).catch(() => [])) {
-    const inside = path13.join(place, entry.name);
+  for (const entry of await readdir6(place, { withFileTypes: true }).catch(() => [])) {
+    const inside = path14.join(place, entry.name);
     if (entry.isDirectory()) await removedWithProgress(inside, progressed);
     else await rm4(inside, { force: true });
     await progressed();
@@ -7186,7 +7251,7 @@ async function removedWithProgress(place, progressed) {
 }
 async function namesInFolder(place) {
   try {
-    return await readdir5(place);
+    return await readdir6(place);
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes(error?.code)) return [];
     throw error;
@@ -7247,7 +7312,7 @@ async function linkWrittenAs(writer, link3, target, now) {
     }
   }
   await writer.makeFolder(writer.staging);
-  const temporary = path13.join(writer.staging, temporaryNameFor(path13.basename(link3), now()));
+  const temporary = path14.join(writer.staging, temporaryNameFor(path14.basename(link3), now()));
   await symlink(target, temporary);
   await rename4(temporary, link3);
   return true;
@@ -7263,7 +7328,7 @@ async function linkTarget2(link3) {
 }
 async function olderHeadsRemoved(folder, member, commit) {
   const older = headsBefore(await headNames(folder, member), commit);
-  for (const name of older) await rm4(path13.join(folder.views.heads(member), name), { force: true });
+  for (const name of older) await rm4(path14.join(folder.views.heads(member), name), { force: true });
   return older.length > 0;
 }
 
@@ -7421,16 +7486,22 @@ async function readOrWhy(read2) {
 var otherWorkFirst = () => new Promise((resolve2) => setImmediate(resolve2));
 async function runForwarder(root, { watch, idle, emit: emit2, timing, signal, openRecord = openRecordForWriting, here = THIS_HOST }) {
   const folder = boardFolder(root);
-  const lease = { holder: randomBytes5(8).toString("hex"), length: timing.leases.forwarder, pid: String(process.pid) };
+  const lease = { holder: randomBytes6(8).toString("hex"), length: timing.leases.forwarder, pid: String(process.pid) };
   const { clock, leases } = timing;
   const run2 = { record: void 0, awaited: void 0, userIds: userIdCache(), clock, timing, here, lease, sayFault: sayingOnce(emit2), endEarlierHolders: () => earlierHoldersEnded(lease, here) };
   let held;
   return runForwarding({
     where: root,
     take: async () => {
-      await boardFolderInThisForm(root, clock.now);
-      await makeBoard(root);
-      held = await takeForwarderLease(folder, lease, { clock });
+      try {
+        await boardFolderInThisForm(root, clock.now);
+        await makeBoard(root);
+        held = await takeForwarderLease(folder, lease, { clock });
+      } catch (error) {
+        await keptOnEndBeforeClaim(root, { ended: error, stopped: signal?.aborted === true, readLease: () => readForwarderLease(folder), now: clock.now, sayFault: run2.sayFault });
+        throw error;
+      }
+      await keptOnClaim(root, run2.sayFault);
     },
     open: async (progressed) => {
       await readiedBeforeItHoldsTheRecord(lease, held, here);
@@ -7549,7 +7620,7 @@ function answersOf(folder, run2, progressed) {
       return outboxOwner(folder.outbox(owner));
     },
     [PASS_ASKS.list]: ({ owner }) => unlessUnreadable(() => readOutbox(folder.outbox(owner)), { names: [], overfull: false }),
-    [PASS_ASKS.take]: ({ entry: { owner, uid, name }, body }) => takeMembersFile(path14.join(folder.outbox(owner), name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body }),
+    [PASS_ASKS.take]: ({ entry: { owner, uid, name }, body }) => takeMembersFile(path15.join(folder.outbox(owner), name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body }),
     [PASS_ASKS.progressed]: () => progressed(),
     [PASS_ASKS.decide]: ({ choices, instead }) => run2.record.decideAll(choices, { instead })
   };
@@ -7557,7 +7628,7 @@ function answersOf(folder, run2, progressed) {
 async function outboxOwner(outbox) {
   return unlessUnreadable(async () => {
     try {
-      const status = await lstat3(outbox);
+      const status = await lstat4(outbox);
       return status.isDirectory() ? status.uid : void 0;
     } catch (error) {
       if (error?.code === "ENOENT") return void 0;
@@ -13543,7 +13614,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path18 = url.pathname;
+  const path19 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -13563,7 +13634,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path18}${search}`;
+  return `${protocol}//${host}:${port}${path19}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -18995,10 +19066,10 @@ function asWritten(_key, value, { source }) {
 import { mkdtemp, rm as rm5 } from "node:fs/promises";
 import { createConnection as createConnection2, createServer as createServer2 } from "node:net";
 import { tmpdir } from "node:os";
-import path15 from "node:path";
+import path16 from "node:path";
 async function keep(credential) {
-  const folder = await mkdtemp(path15.join(tmpdir(), "board-keeper-"));
-  const socket = path15.join(folder, "keeper.sock");
+  const folder = await mkdtemp(path16.join(tmpdir(), "board-keeper-"));
+  const socket = path16.join(folder, "keeper.sock");
   const server = createServer2({ allowHalfOpen: true }, (connection) => answerOn(connection, credential));
   try {
     await new Promise((resolve2, reject) => {
@@ -19371,7 +19442,7 @@ function grantedToPost2(client) {
 }
 
 // src/nats/forwarding.mjs
-import { randomBytes as randomBytes6 } from "node:crypto";
+import { randomBytes as randomBytes7 } from "node:crypto";
 
 // src/nats/credential.mjs
 async function mintCredential({ account, signingSeed, grants, member }) {
@@ -19739,7 +19810,7 @@ async function wakeRecordAsRead2(client, member) {
 async function runNatsForwarder(config, { grants, input, watch, emit: emit2, signal, timing }) {
   const { clock, leases } = timing;
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: "forwarder", permissions: forwarderPermissions() });
-  const holder = randomBytes6(8).toString("hex");
+  const holder = randomBytes7(8).toString("hex");
   const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server);
   const issued = issuedMembers();
   const awaited = awaitedMessages();
@@ -20455,10 +20526,10 @@ function issuedCredential(input) {
 }
 
 // src/recorder/view-file.mjs
-import path16 from "node:path";
+import path17 from "node:path";
 var VIEW_BESIDE_FOLDER = "board.sqlite";
 function defaultViewOf(folder) {
-  return path16.join(path16.dirname(folder), VIEW_BESIDE_FOLDER);
+  return path17.join(path17.dirname(folder), VIEW_BESIDE_FOLDER);
 }
 
 // src/open-board.mjs
@@ -20582,7 +20653,7 @@ function processIo() {
     },
     readFile: (file) => readFile5(file, "utf8"),
     writeFile: async (file, text2) => {
-      await mkdir2(path17.dirname(file), { recursive: true });
+      await mkdir2(path18.dirname(file), { recursive: true });
       await writeFile(file, text2);
     },
     readStdin: async () => process.stdin.isTTY ? "" : text(process.stdin),

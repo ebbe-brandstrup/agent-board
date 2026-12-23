@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import { ownFoldersOf, writeInBoard, writerInOwnFolders } from '../../../../src/
 import { boardFolderInThisForm } from '../../../../src/local/folder-opening.mjs';
 import { openLocalBoard } from '../../../../src/local/adapter.mjs';
 import { FORWARDER_LOG } from '../../../../src/local/forwarder-starter.mjs';
+import { linesSaid } from './forwarder-output.mjs';
 import { commitOwnedRecord, readOwnedRecord } from '../../../../src/local/owned-record.mjs';
 import { loadSqlite } from '../../../../src/local/sqlite.mjs';
 import { MemberId } from '../../../../src/member-id.mjs';
@@ -172,10 +173,10 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
       forwarders.push(await startForwarder(env, home, folder, closing.signal));
     },
     forwarderPids: async () => [...new Set([...forwarders.map(({ pid }) => pid), ...(await boardProcesses(folder))])],
-    forwarderLines: () => linesOf(forwarders[0]?.output ?? startedOutput),
+    forwarderLines: () => linesSaid(forwarders[0]?.output ?? startedOutput),
     forwarderLinesReader: () => {
       const output = forwarders[0]?.output ?? startedOutput;
-      return () => linesOf(output);
+      return () => linesSaid(output);
     },
     holdDelivery: async ({ against = 'IMMEDIATE' } = {}) => {
       if ((await board.forwarderPids()).length === 0) throw new Error('holdDelivery needs a forwarder started, which makes the record');
@@ -266,10 +267,6 @@ function heldNow(holder, against) {
 function letGo(holder) {
   holder.exec('ROLLBACK');
   holder.close();
-}
-
-async function linesOf(output) {
-  return (await readFile(output, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
 }
 
 async function writeGrants(folder, name, table) {

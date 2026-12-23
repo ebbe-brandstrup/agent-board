@@ -1,16 +1,16 @@
-import { open, rename, stat, utimes } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { boardFolder } from './board-folder.mjs';
 import { makeBoard } from './board-folders.mjs';
-import { removeIfPresent, temporaryNameFor } from './files.mjs';
 import { isLive, readForwarderLease } from './forwarder-record.mjs';
 import { boardEntryBeside, launchDetached } from './forwarder-launch.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { answerAfterStart, forwarderArgs, mayStartOn, nextLook, outcomeOfStart, startDecision } from './forwarder-starting.mjs';
+import { answerAfterStart, forwarderArgs, mayStartOn, nextLook, startDecision } from './forwarder-starting.mjs';
+import { FORWARDER_LOG } from './start-output.mjs';
+import { newStartOutputName } from './start-output-files.mjs';
 
-/** The file in the board folder that holds the output of the latest forwarder a command started. */
-export const FORWARDER_LOG = 'forwarder.log';
+export { FORWARDER_LOG };
 
 /** How much of the end of the board's output file the starter reads: enough for the last line a refused forwarder prints. */
 const OUTPUT_END_BYTES = 64 * 1024;
@@ -37,9 +37,9 @@ const OUTPUT_END_BYTES = 64 * 1024;
  * spawns at most one forwarder in each.
  *
  * The forwarder runs with the environment it is given, as the command's own. Its standard output and
- * error go to a file of their own until it is known whether it holds the lease: the winner's becomes
- * the board's `forwarder.log`, written as of that moment on the board's clock, and one that lost to
- * another's lease is removed, so a claimant that loses never replaces the winner's.
+ * error go to a start output of its own (`start-output.mjs`), which the forwarder alone keeps as the
+ * board's `forwarder.log` or removes, once it claims the board or ends before it does; the starter
+ * never touches it after the launch, so how long a start takes decides nothing about the file.
  *
  * @param {string} root the board folder
  * @param {object} context
@@ -55,12 +55,12 @@ const OUTPUT_END_BYTES = 64 * 1024;
  *   not be made. It rejects with `ForwarderFailed` where no lease is live and a failure ended the
  *   board's last forwarder within one forwarder lease (`startDecision`), starting none, so whoever
  *   waits on the board is told why rather than wait on forwarders that end as that one did: a
- *   failure the lease records, or a refusal the board's output file ends in, as a forwarder prints
- *   one when it is refused the board before it claims it, such as a forwarders folder it may not
- *   write. The output file is the board's own, so every command of the board's owner tells the same
- *   failure until a forwarder lease has passed since it was written, and the first to ask after that
- *   starts a forwarder again. It rejects with any other error, such as one reading the lease or
- *   keeping the forwarder's output file, rather than answer that none could be had.
+ *   failure the lease records, or a refusal the board's output file ends in, as a forwarder keeps
+ *   its own output there when it is refused the board before it claims it, such as a forwarders
+ *   folder it may not write. The output file is the board's own, so every command of the board's
+ *   owner tells the same failure until a forwarder lease has passed since it was written, and the
+ *   first to ask after that starts a forwarder again. It rejects with any other error, such as one
+ *   reading the lease, rather than answer that none could be had.
  */
 export function forwarderStarter(root, { timing, running, env, user = userInfo().uid }) {
   const folder = boardFolder(root);
@@ -72,23 +72,11 @@ export function forwarderStarter(root, { timing, running, env, user = userInfo()
     return isLive(lease, clock.now()) ? lease : undefined;
   };
 
+  /** Starts a forwarder on its own start output, which it never touches again, and resolves to whether a forwarder's lease is live once it looks no more. */
   async function start() {
-    const output = path.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
-    const child = await launchedWhereAllowed(output);
+    const child = await launchedWhereAllowed(path.join(root, newStartOutputName()));
     if (child === undefined) return false;
-    const live = await liveOnceLookedEnough(child);
-    const outcome = outcomeOfStart({ live, pid: child.pid });
-    if (outcome.output === 'remove') await removeIfPresent(output);
-    else await keptAsTheBoardsOutput(output);
-    return outcome.hasForwarder;
-  }
-
-  /** Makes `output` the board's output file, written as of now on the board's clock, so every command reads it at the time this one did. */
-  async function keptAsTheBoardsOutput(output) {
-    const kept = path.join(root, FORWARDER_LOG);
-    await rename(output, kept);
-    const nowInSeconds = clock.now() / 1000;
-    await utimes(kept, nowInSeconds, nowInSeconds);
+    return (await liveOnceLookedEnough(child)) !== undefined;
   }
 
   /**

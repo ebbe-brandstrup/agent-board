@@ -627,3 +627,15 @@ answers that it needs its daemon to resume a thread, and a session run by the da
 ends on a model error runs no hook at all, so its member reads `working` until its next turn or the turn lease; a
 message posted then is still run. Revisit when Codex runs its queue after an interrupt, resumes a thread without a
 daemon, or runs a hook where a turn fails: the row then offers what the others do, and the flow's cases for it run.
+
+## A forwarder refused as another claims the board can replace the winner's output file
+
+A forwarder that is refused the board for a reason of its own, such as a folder it may not write, keeps its output as
+`forwarder.log`, so that its refusal is told. It first looks whether another forwarder's lease is live, and then
+renames its file. A forwarder that claims the board in the few milliseconds between has its own output file replaced:
+it goes on forwarding, and its output has no name in the folder for as long as it runs, which on a busy board can be
+days. No message is lost or held up, and no command tells the refusal while the winner's lease is live. What is lost is
+what a person would read of that run, the faults it met and the grants it refused among it. It takes two starts at
+once of which one is refused for its own reason, as where two versions of the board's command are used on one board
+during an upgrade. Revisit where a run's output is found missing: the winner would then keep a link to its output and put it
+back when it renews its lease.

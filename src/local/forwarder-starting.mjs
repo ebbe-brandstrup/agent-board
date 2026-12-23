@@ -38,8 +38,8 @@ export function startDecision({ lease, output, user, failedAt, now, length }) {
 
 /**
  * The board's output file as the starter reads it: the end of what the forwarder last kept there
- * wrote, when it was last written, on the board's clock, and the user id that owns it, the user the
- * forwarder ran as.
+ * wrote, when it was last written, on the machine's clock its forwarder wrote by, and the user id
+ * that owns it, the user the forwarder ran as.
  *
  * @typedef {{ text: string, at: number, owner: number }} BoardOutput
  */
@@ -153,19 +153,3 @@ export function nextLook({ live, ended, startedAt, now, lease }) {
   return Math.min(LOOK_MS, givenUpAt - now);
 }
 
-/**
- * What comes of a start once the starter has stopped looking (`nextLook`). A started forwarder is
- * never ended by its starter: one that has not claimed the board yet is slow, not hung, since nothing
- * a claim waits on can be held, and it goes on to claim the board or to be refused and end.
- *
- * @param {{ live: object | undefined, pid: number | undefined }} input the board's forwarder lease
- *   where it is live, and the process id of the forwarder it started
- * @returns {{ hasForwarder: boolean, output: 'keep' | 'remove' }} `hasForwarder`, what the starter
- *   answers: whether the lease is live; `output`, whether the started forwarder's output becomes the
- *   board's output file or is removed, which it is only where another forwarder holds the live
- *   lease, so a claimant that loses never replaces the winner's
- */
-export function outcomeOfStart({ live, pid }) {
-  const lostToAnother = live !== undefined && live.pid !== String(pid);
-  return { hasForwarder: live !== undefined, output: lostToAnother ? 'remove' : 'keep' };
-}

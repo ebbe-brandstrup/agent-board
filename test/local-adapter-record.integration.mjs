@@ -1,9 +1,10 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { userInfo } from 'node:os';
 import path from 'node:path';
 import { openLocalBoard } from '../src/local/adapter.mjs';
-import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
+import { takeForwarderLease } from '../src/local/forwarder-record.mjs';
 import { commandPath } from './support/places/commands.mjs';
 import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { withNoForwarder } from './support/places/local/board-factory.mjs';
@@ -18,7 +19,7 @@ import { ASKS, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { boardFolderInThisForm } from '../src/local/folder-opening.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { withoutBoardEntry } from './support/values/local/without-board-entry.mjs';
-import { boundedClock, systemTiming } from './support/values/clock.mjs';
+import { boundedClock, systemTiming, virtualClock } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime, timeText } from '../src/time-forms.mjs';
@@ -113,20 +114,22 @@ test("a taken message's acknowledgement is a request in its recipient's outbox, 
   assert.equal(await board.take(critic, { timeout: 0 }), undefined);
 });
 
-test("a board whose first ask for a forwarder fails, as where the started forwarder's output file cannot be kept, asks again at its next operation, which answers once the fault is gone", async () => {
+test("a board whose first ask for a forwarder fails, as where the board's forwarder lease cannot be read, asks again at its next operation, which answers once the fault is gone", { skip: userInfo().uid === 0 && 'root may read every file, whatever its mode' }, async () => {
   const { root, scratch } = await boardHolding();
   const config = path.join(scratch, 'config.json');
   await writeFile(config, JSON.stringify({ adapter: 'local', folder: root }));
-  const inTheWay = path.join(root, FORWARDER_LOG);
-  await mkdir(inTheWay);
-  await writeFile(path.join(inTheWay, 'a file'), '');
+  const folder = boardFolder(root);
+  await mkdir(folder.forwarders, { recursive: true });
+  await takeForwarderLease(folder, { holder: 'another', length: 60_000, pid: '1' }, { clock: virtualClock(msOfTime('2100-01-01T00:00:00.000Z')) });
   const board = openLocalBoard(root, systemTiming, { running: commandPath('board'), env: await withNoForwarder({ ...process.env, BOARD_CONFIG: config }, scratch) });
   const critic = MemberId.parse('run/critic');
   try {
-    await assert.rejects(board.present(critic), (error) => error?.syscall === 'rename');
-    await rm(inTheWay, { recursive: true });
+    await chmod(folder.forwarderLease, 0o000);
+    await assert.rejects(board.present(critic), (error) => error?.code === 'bad-record');
+    await chmod(folder.forwarderLease, 0o755);
     assert.deepEqual(await board.present(critic), { present: false });
   } finally {
+    await chmod(folder.forwarderLease, 0o755);
     await endBoardProcesses(root);
   }
 });

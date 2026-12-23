@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { openBoard } from '../src/open-board.mjs';
 import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
+import { linesSaid } from './support/places/local/forwarder-output.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
 import { meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../src/command.mjs';
@@ -125,7 +126,7 @@ test("a local board's command starts a forwarder from the board entry beside the
   const local = openBoard({ adapter: 'local', folder }, { env: { ...process.env, BOARD_CONFIG: config }, clock: systemClock, running: board });
   assert.deepEqual(await local.port.present(critic), { present: false });
   assert.equal((await liveForwarderRecords(path.join(folder, 'forwarders'))).length, 1, 'the forwarder the command started holds the lease');
-  await eventually(signal, () => readFileSync(path.join(folder, FORWARDER_LOG), 'utf8'), (said) => /"forwarding"/.test(said), 'the started forwarder says what it forwards');
+  await eventually(signal, () => linesSaid(path.join(folder, FORWARDER_LOG)), (said) => said.some(({ forwarding }) => forwarding !== undefined), 'the started forwarder says what it forwards');
 });
 
 test('--idle is for a forwarder that watches: without --watch it is refused as bad-invocation, making nothing, and so on a NATS board', async () => {

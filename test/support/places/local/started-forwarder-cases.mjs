@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../../../../src/local/board-folder.mjs';
-import { readForwarderLease } from '../../../../src/local/forwarder-record.mjs';
-import { FORWARDER_LOG } from '../../../../src/local/forwarder-starter.mjs';
+import { isLive, readForwarderLease } from '../../../../src/local/forwarder-record.mjs';
+import { nextLook } from '../../../../src/local/forwarder-starting.mjs';
+import { timingOf } from '../../../../src/timing.mjs';
+import { isStartOutput } from '../../../../src/local/start-output.mjs';
 import { readViews } from '../../../../src/local/view-reads.mjs';
 import { MemberId } from '../../../../src/member-id.mjs';
 import { eventually } from '../../values/watchdog.mjs';
 import { MEMBERS } from '../../values/members.mjs';
 import { liveForwarderRecords } from './forwarder-liveness.mjs';
 import { boardProcesses } from './started-forwarders.mjs';
+import { isRunning } from '../run-board.mjs';
 
 /*
  * What the cases of a forwarder a local board's command started wait for and look at: the
@@ -73,18 +76,72 @@ export const fixtureIn = (scratch, name, variable) => {
 /** The process id a fixture wrote in its marker, once one has. */
 export const markedPid = (signal, marker) => eventually(signal, () => readFile(marker, 'utf8').catch(() => ''), (text) => text !== '', 'a forwarder takes the fixture\'s marker').then(Number);
 
-/** The output files of the forwarder starts the board's starters have not yet answered: each is renamed or removed once its start has. */
-export const unansweredStarts = async (board) => (await readdir(board.folder)).filter((name) => name.startsWith(`.${FORWARDER_LOG}.`));
+/** The start outputs in the board folder: each stays there until its forwarder claims the board, or ends before it, and keeps or removes it. */
+export const startOutputsLeft = async (board) => (await readdir(board.folder)).filter(isStartOutput);
 
 /**
- * Ends the held forwarder that a port opened in this process started, then waits until the start
- * that launched it has ended too. That start goes on in this process past the port's answer, and its
- * last write in the board folder is to rename or remove its output, so the folder is the case's to
- * remove only once no start is unanswered.
+ * Whether the starter of the held forwarder still looks for it, as the starter's own rule decides
+ * (`nextLook`), from what this observes of the board: the board's lease, live by the starter's own
+ * reading of it; whether the held forwarder has ended; when its start began, as the start output was
+ * made; the time now; and the forwarder lease the board's configuration sets. The times are the ones
+ * the file system gives the start output and a fresh file in `scratch`, so a case that asks this as
+ * a command answers shows that the command did not wait out the start.
+ *
+ * @returns {Promise<{ looks: boolean, observed: object }>} `looks`, the rule's answer, and what it was asked with
  */
-export async function heldStartEnded(signal, held, board) {
+export async function starterStillLooks({ board, held, scratch }) {
+  const [output] = await startOutputsLeft(board);
+  const made = output === undefined ? undefined : await stat(path.join(board.folder, output));
+  const now = await aFreshFilesTime(scratch);
+  const lease = await readForwarderLease(boardFolder(board.folder));
+  const observed = {
+    live: isLive(lease, now) ? lease : undefined,
+    ended: !(await isRunning(await held.pid())),
+    startedAt: made === undefined ? -Infinity : made.birthtimeMs || made.mtimeMs,
+    now,
+    lease: await configuredForwarderLease(board),
+  };
+  return { looks: nextLook(observed) !== undefined, observed };
+}
+
+/** The time the file system gives a file made now in `scratch`. */
+async function aFreshFilesTime(scratch) {
+  const fresh = path.join(scratch, 'a fresh file');
+  await writeFile(fresh, '');
+  return (await stat(fresh)).mtimeMs;
+}
+
+/** The forwarder lease the board's configuration sets, the board's default where it sets none. */
+async function configuredForwarderLease(board) {
+  const { leases } = JSON.parse(await readFile(board.envOf().BOARD_CONFIG, 'utf8'));
+  return timingOf(leases, undefined).leases.forwarder;
+}
+
+/**
+ * Ends the held forwarder that a port opened in this process started, then waits until its process
+ * has gone, so the start that launched it, which goes on in this process past the port's answer, has
+ * only reads of the board folder left, and the folder is the case's to remove.
+ */
+export async function heldStartEnded(signal, held) {
+  const pid = await held.pid();
   await held.close();
-  await eventually(signal, () => unansweredStarts(board), (starts) => starts.length === 0, 'the start of the held forwarder has kept or removed its output, once the forwarder has ended');
+  if (pid !== undefined) await eventually(signal, () => isRunning(pid), (running) => !running, 'the held forwarder has ended');
+}
+
+/**
+ * Resolves once more than `length` milliseconds have passed since `file` was made, as the times the
+ * file system gives a fresh file in `scratch` show, so a case waits out a lease on the machine's own
+ * clock without reading it.
+ */
+export async function pastSinceMade(signal, file, scratch, length) {
+  const { birthtimeMs, mtimeMs } = await stat(file);
+  const made = birthtimeMs || mtimeMs;
+  const fresh = path.join(scratch, 'a fresh file');
+  const freshTime = async () => {
+    await writeFile(fresh, '');
+    return (await stat(fresh)).mtimeMs;
+  };
+  await eventually(signal, freshTime, (now) => now - made > length, `${length} ms have passed since ${path.basename(file)} was made`);
 }
 
 /** The first line a stream gives, or all it gave where it ended before a line did. */
