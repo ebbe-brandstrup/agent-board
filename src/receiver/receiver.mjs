@@ -11,6 +11,7 @@ import { ASKS, RECEIVER_WALK, receiverWalk } from './receiver-walk.mjs';
  * @param {object} input.harness the harness's row
  * @param {SessionId} input.session the harness's session, whose run each wake hands messages to
  * @param {boolean} [input.newRun] whether this receiver starts a new run of its session
+ * @param {boolean} [input.atTurnEnd] whether it is started for its session's turn end, as `receiverWalk` takes it
  * @param {number} [input.timeout] milliseconds after which the receiver, once armed, ends, where that
  *   comes before its row's `longestWait`
  * @param {number} input.harnessEnd the board's harness-end lease: how long a receiver asked to stop
@@ -27,8 +28,8 @@ import { ASKS, RECEIVER_WALK, receiverWalk } from './receiver-walk.mjs';
  * @throws {BoardRefusal} what the walk throws: `bad-record`, before arming, for a session that is
  *   not a `SessionId`; any refusal of the port, a failure to commit a wake included, which makes no hand-over
  */
-export function receive({ port, member, harness, session, newRun, timeout, interval, presence, harnessEnd, receiver, effects }) {
-  return answeredWalk(receiverWalk({ member, harness, session, newRun, timeout, interval, presence, harnessEnd, receiver }), receiverAnswers({ port, member, effects }), RECEIVER_WALK);
+export function receive({ port, member, harness, session, newRun, atTurnEnd, timeout, interval, presence, harnessEnd, receiver, effects }) {
+  return answeredWalk(receiverWalk({ member, harness, session, newRun, atTurnEnd, timeout, interval, presence, harnessEnd, receiver }), receiverAnswers({ port, member, effects }), RECEIVER_WALK);
 }
 
 /**
@@ -51,6 +52,7 @@ export function receiverAnswers({ port, member, effects }) {
     [ASKS.time]: () => effects.now(),
     [ASKS.harnessProcess]: () => effects.harnessProcess(),
     [ASKS.armed]: () => port.armedReceiver(member),
+    [ASKS.presence]: () => port.ownPresence(member),
     [ASKS.record]: ({ event }) => port.recordBaseline(member, event),
     [ASKS.startRun]: (ask) => port.startRun(member, ask.session),
     [ASKS.lastWake]: () => port.lastWake(member),

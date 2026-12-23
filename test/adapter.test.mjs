@@ -24,6 +24,7 @@ function recordingPort({ taken } = {}) {
     memberState: async () => ({ state: 'deaf' }),
     facts: async () => ({}),
     present: async () => ({ present: true }),
+    ownPresence: async () => ({ present: true }),
     posts: async () => [],
     nextUnread: async () => undefined,
     startRun: async () => {},

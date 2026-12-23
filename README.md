@@ -419,8 +419,8 @@ member's requests until it is.
 **An answer that carries a fact or a state says what it means.** An agent learns the board from its answers, not
 from this document. Where the board holds that no session of a message's recipient was in reach to read it, `board facts`
 gives the message's `undeliverable` fact, with the recipient's state at that moment, since when, and `means`, the
-board's own sentence naming that state: the message stays on the board unread and reaches the member's next session or
-run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it
+board's own sentence naming that state: the message stays on the board unread, a session it was handed may still hold it
+and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it
 with the same `--id` is the same message and changes nothing; and a read recorded later means it was read after all.
 A message's outcome is its read where one is held, and otherwise its undeliverable fact; a read after the fact is
 recorded as any read is, and both stand. `board state` gives each state's `means` the same way.
@@ -469,7 +469,7 @@ between two, and, where more messages wait, a last unmarked line of the board's 
 renews a receiver is a line of the board's and holds no frame, so it marks nothing read.
 
 ```sh
-board-receive [--as <id>] --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>] [--harness-process <process>]
+board-receive [--as <id>] --harness <name> [--session <name>] [--session-start <name>] [--event <name>] [--timeout <ms>] [--harness-process <process>]
 board-read [--as <id>] --harness <name>
 board-state [--as <id>] --harness <name> [--session <name>] [--event <name>]
 board-agy-hook <name>

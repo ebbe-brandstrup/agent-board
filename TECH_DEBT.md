@@ -616,3 +616,14 @@ every host but this one. Linux has no such command by default, so there every ha
 A fault that only a harness on Linux shows is therefore not seen by the gate; the doors' own integration cases do run
 there. Revisit where the board is used on Linux with one of these harnesses, or where macOS drops `sandbox-exec`, which
 Apple calls deprecated: a second row would then start the harness in a namespace with no network and a read-only home.
+
+## Codex runs no queued message after an interrupted turn until its user's next prompt
+
+Codex hands a message over by queueing it on the session's thread. After a turn is interrupted with Escape or Ctrl-C,
+Codex leaves its queue alone until its user types, whatever is queued meanwhile, while a Claude Code or pi session is
+woken by the next message. The member reads `listening`, since its receiver runs and its turn is over, and a message
+handed to it gets its undeliverable fact after the bound, so no message ends in silence. Codex's `queue --resume`
+answers that it needs its daemon to resume a thread, and a session run by the daemon hides its end from the board. A turn that Codex
+ends on a model error runs no hook at all, so its member reads `working` until its next turn or the turn lease; a
+message posted then is still run. Revisit when Codex runs its queue after an interrupt, resumes a thread without a
+daemon, or runs a hook where a turn fails: the row then offers what the others do, and the flow's cases for it run.

@@ -87,7 +87,8 @@ const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
  * default; `armed`, the member's armed receiver, `RECEIVER` by default; `lastWake`, the member's last
  * wake, none by default; `commit`, whether a wake is committed, as it is by default; `facts`, a
  * message's facts, unread by default; `run`, a command's status, 0 by default; `harnessProcess`, the
- * harness process the session runs in, `HARNESS` by default; `record`, `release` and `serving`, nothing. A
+ * harness process the session runs in, `HARNESS` by default; `presence`, the member's presence as the
+ * board's `present` answers it, not present by default; `record`, `release` and `serving`, nothing. A
  * release gives its messages back to the looks. A function that throws is a failed answer; `next`
  * replaces the looks for a case whose look fails.
  *
@@ -98,7 +99,7 @@ const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
  */
 export async function walked(input, observations = {}, asks = []) {
   const { unread = [], process = () => RUNNING, armed = () => RECEIVER, lastWake = () => undefined, commit = () => true } = observations;
-  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), harnessProcess = () => HARNESS, record = () => {}, release = () => {}, next } = observations;
+  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), harnessProcess = () => HARNESS, presence = () => ({ present: false }), record = () => {}, release = () => {}, next } = observations;
   const handed = new Set();
   const seen = { time: 0, looks: 0, commits: 0 };
   const waiting = (except = []) => unread.filter(({ id, arrivesAt = 0 }) => arrivesAt <= seen.time && !handed.has(id.toString()) && !except.map(String).includes(id.toString()));
@@ -112,6 +113,7 @@ export async function walked(input, observations = {}, asks = []) {
     [ASKS.time]: () => seen.time,
     [ASKS.harnessProcess]: harnessProcess,
     [ASKS.armed]: armed,
+    [ASKS.presence]: presence,
     [ASKS.record]: record,
     [ASKS.startRun]: () => {},
     [ASKS.lastWake]: lastWake,

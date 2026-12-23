@@ -2757,7 +2757,7 @@ function requireWithinLimit(text2) {
 }
 
 // src/adapter.mjs
-var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "releaseHandOver", "markRead", "heartbeat", "recordBaseline", "recordLayer", "memberRecord", "memberState", "facts", "present", "posts", "show", "armedReceiver", "lastWake", "records", "mayPost"]);
+var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "releaseHandOver", "markRead", "heartbeat", "recordBaseline", "recordLayer", "memberRecord", "memberState", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "records", "mayPost"]);
 function asPort(implementation) {
   const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== "function");
   if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(", ")}`);
@@ -4296,7 +4296,7 @@ function meaningOfState(state) {
   return STATE_MEANINGS[state];
 }
 function meaningOfUndeliverable(state) {
-  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread and reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
+  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
 }
 function handedMessage({ id, from, thread, text: text2, verifiedBy }) {
   return { id, from, thread, text: text2, verifiedBy };
@@ -4960,6 +4960,10 @@ function earliest(...times) {
 // src/member-records.mjs
 function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
   const readingOf = async (record, now) => ({ now, harnessLives: await harnessLives2(record?.harness) });
+  const presenceIn = async (record) => {
+    const { present } = presenceOf(record, await readingOf(record, clock.now()));
+    return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
+  };
   const stateNow = async (member) => {
     const record = await store.read(member);
     return stateOf(record, await readingOf(record, clock.now()));
@@ -4973,11 +4977,8 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       const { state, since } = await stateNow(member);
       return { state, ...since === void 0 ? {} : { since }, means: meaningOfState(state) };
     },
-    present: async (member) => {
-      const record = await store.read(member);
-      const { present } = presenceOf(record, await readingOf(record, clock.now()));
-      return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
-    },
+    present: async (member) => presenceIn(await store.read(member)),
+    ownPresence: async (member) => presenceIn(await store.readOwn(member)),
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {
@@ -5894,6 +5895,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     memberState: members.memberState,
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
+    ownPresence: members.ownPresence,
     posts: (reader, from) => posts(folder, reader, from, timing),
     nextUnread: (member, { session, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout2, new Set(except.map(String)), waiting),
     startRun: async (member, session) => {
@@ -19658,6 +19660,7 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     memberState: members.memberState,
     facts: as(facts2),
     present: members.present,
+    ownPresence: members.ownPresence,
     posts: as(posts2),
     show: as(show2),
     nextUnread: as(nextUnread2),

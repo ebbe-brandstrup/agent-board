@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { frameShown } from './support/values/frames.mjs';
 import { anthropicAnswer, anthropicTurn } from './support/values/scripted-model/anthropic.mjs';
 import { responsesAnswer, responsesTurn } from './support/values/scripted-model/openai-responses.mjs';
-import { answerTo, holdUntil } from './support/values/scripted-model/script.mjs';
+import { answerTo, failTurn, heldToolRuns, holdUntil } from './support/values/scripted-model/script.mjs';
 
 const POSTED = { id: '01JDQ0000000000000000R0001', thread: '01JDQ0000000000000000R0002' };
 const FRAME = frameShown(POSTED, { from: 'run/builder', text: 'your turn', verifiedBy: 'os-user' });
@@ -18,8 +18,9 @@ describe('the scripted model answers a turn by its script', () => {
     assert.deepEqual(answerTo({ carriesToolResult: true, running: 4242, text: '' }, { reply: REPLY }), { wait: 4242 });
   });
 
-  test('a turn asking to hold calls the shell with a command that ends once the file exists', () => {
-    assert.deepEqual(answerTo({ carriesToolResult: false, text: `please ${holdUntil("/tmp/it's/release")}` }), { shell: "until [ -e '/tmp/it'\\''s/release' ]; do sleep 0.1; done" });
+  test('a turn asking to hold calls the shell with a command that first marks itself running, then ends once the file exists', () => {
+    assert.deepEqual(answerTo({ carriesToolResult: false, text: `please ${holdUntil("/tmp/it's/release")}` }), { shell: "touch '/tmp/it'\\''s/release.running' && until [ -e '/tmp/it'\\''s/release' ]; do sleep 0.1; done" });
+    assert.equal(heldToolRuns("/tmp/it's/release"), "/tmp/it's/release.running");
   });
 
   test('a hold is refused for a file whose path has white space, which the typed text cannot carry', () => {
@@ -39,6 +40,11 @@ describe('the scripted model answers a turn by its script', () => {
   test("agy's request to start the receiver runs its command line in the background", () => {
     const text = "Start the agent board's receiver now, in the background.\n\n(node /tmp/door/board-receive.mjs --harness agy)\n\nnode /tmp/door/board-receive.mjs --harness agy\n";
     assert.deepEqual(answerTo({ carriesToolResult: false, text }), { shell: 'node /tmp/door/board-receive.mjs --harness agy', background: true });
+  });
+
+  test('a turn whose text ends asking to fail is refused, and one where more follows, as a harness joins a refused prompt to the next, is answered as the rest asks', () => {
+    assert.deepEqual(answerTo({ carriesToolResult: false, text: `${holdUntil('/tmp/x')}\n\n${failTurn()}` }, { reply: REPLY }), { refuse: 'the scripted model refuses this request' });
+    assert.deepEqual(answerTo({ carriesToolResult: false, text: `${failTurn()}\n\nhello` }, { reply: REPLY }), { text: 'OK' });
   });
 
   test('any other turn is answered with OK', () => {
@@ -94,6 +100,11 @@ describe('the Messages interface', () => {
     const message = JSON.parse(anthropicAnswer({ model: 'scripted', tools: [] }, { shell: 'echo hi' }, '1').body);
     assert.deepEqual([message.content, message.stop_reason], [[{ type: 'text', text: 'OK' }], 'end_turn']);
   });
+
+  test('a refusal is answered with status 400 and the Messages error of an invalid request', () => {
+    const { status, contentType, body } = anthropicAnswer({ model: 'scripted', stream: true }, { refuse: 'no' }, '1');
+    assert.deepEqual([status, contentType, JSON.parse(body)], [400, 'application/json', { type: 'error', error: { type: 'invalid_request_error', message: 'no' } }]);
+  });
 });
 
 describe('the Responses interface', () => {
@@ -138,5 +149,10 @@ describe('the Responses interface', () => {
   test('a shell call asked of a request that offers no shell, as a side request, is answered with text', () => {
     const [answer] = eventsOf(responsesAnswer({ tools: [] }, { shell: 'echo hi' }, '1').body).at(-1).response.output;
     assert.deepEqual([answer.type, answer.content[0].text], ['message', 'OK']);
+  });
+
+  test('a refusal is answered with status 400 and the Responses error of an invalid request', () => {
+    const { status, contentType, body } = responsesAnswer({ tools: [] }, { refuse: 'no' }, '1');
+    assert.deepEqual([status, contentType, JSON.parse(body)], [400, 'application/json', { error: { message: 'no', type: 'invalid_request_error', param: null, code: null } }]);
   });
 });

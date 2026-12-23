@@ -28,7 +28,7 @@ var HARNESS_ROWS = Object.freeze({
     armedByEvents: true,
     background: { by: "env", name: "CLAUDE_CODE_ENTRYPOINT", only: ["cli", null] },
     ends: { by: "event", name: "SessionEnd", field: "reason", only: ["prompt_input_exit", "other"] },
-    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
+    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended", StopFailure: "turn-ended" },
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
     lineEndBytes: 1,
@@ -43,7 +43,7 @@ var HARNESS_ROWS = Object.freeze({
     armedByEvents: true,
     background: { by: "always" },
     ends: { by: "event", name: "session_shutdown", field: "reason", only: ["quit"] },
-    events: { agent_start: "turn-started", turn_start: "in-turn", turn_end: "in-turn", agent_settled: "turn-ended" },
+    events: { agent_start: "turn-started", turn_start: "in-turn", agent_settled: "turn-ended" },
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
@@ -58,7 +58,7 @@ var HARNESS_ROWS = Object.freeze({
     armedByEvents: false,
     background: { by: "always" },
     ends: { by: "none" },
-    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
+    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended", Interrupt: "turn-ended" },
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
     lineEndBytes: 1,
@@ -100,6 +100,7 @@ function promptMessage({ field, role }, event) {
 // plugins/pi/board-extension.mjs
 var PI = HARNESS_ROWS.pi;
 var STATE_EVENTS = /* @__PURE__ */ new Set([...Object.keys(PI.events), PI.ends.name]);
+var TURN_ENDS = new Set(Object.keys(PI.events).filter((name) => PI.events[name] === "turn-ended"));
 function boardExtension(pi) {
   const receivers = /* @__PURE__ */ new Set();
   let shutDown = false;
@@ -136,6 +137,7 @@ function boardExtension(pi) {
     pi.on(name, async (event, ctx) => {
       alsoOn[name]?.(event, ctx);
       if (STATE_EVENTS.has(name)) await recordState(name, event, ctx);
+      if (TURN_ENDS.has(name)) startReceiver(ctx, ["--event", name], "");
     });
   }
 }

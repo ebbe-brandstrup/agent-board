@@ -29,11 +29,12 @@ export function anthropicTurn(request) {
  * the text `OK`.
  *
  * @param {{ model: string, stream?: boolean, tools?: { name: string }[] }} request the request's body
- * @param {{ text: string } | { shell: string }} decision
+ * @param {{ text: string } | { shell: string } | { refuse: string }} decision
  * @param {string} id the answer's id
- * @returns {{ contentType: string, body: string }}
+ * @returns {{ status?: number, contentType: string, body: string }} `status` where it is not 200
  */
 export function anthropicAnswer(request, decision, id) {
+  if ('refuse' in decision) return { status: 400, contentType: 'application/json', body: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: decision.refuse } }) };
   const shell = 'shell' in decision ? (request.tools ?? []).find(({ name }) => /^bash$/i.test(name)) : undefined;
   const block = shell ? { type: 'tool_use', id: `toolu_${id}`, name: shell.name, input: { command: decision.shell, description: 'scripted' } } : { type: 'text', text: decision.text ?? 'OK' };
   const stopReason = shell ? 'tool_use' : 'end_turn';

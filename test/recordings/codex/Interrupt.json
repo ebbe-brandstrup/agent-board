@@ -1,0 +1,12 @@
+{
+  "recorded": "Codex 0.170.0, embedded (--no-daemon), T11's measurement: the Interrupt hook's standard input as Escape interrupted a turn whose tool still ran, the test's folder written as /tmp/case",
+  "event": {
+    "session_id": "01a2a05d-a840-79d1-a8b8-fd6f4ae4c4a4",
+    "turn_id": "01a2a05d-a887-7e23-b3f3-d7b2272e260b",
+    "transcript_path": "/tmp/case/home/.codex/sessions/2026/12/23/rollout-2026-12-23T01-47-02-01a2a05d-a840-79d1-a8b8-fd6f4ae4c4a4.jsonl",
+    "cwd": "/tmp/case/workspace",
+    "hook_event_name": "Interrupt",
+    "model": "scripted",
+    "permission_mode": "bypassPermissions"
+  }
+}

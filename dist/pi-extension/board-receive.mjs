@@ -2766,7 +2766,7 @@ function requireWithinLimit(text2) {
 }
 
 // src/adapter.mjs
-var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "releaseHandOver", "markRead", "heartbeat", "recordBaseline", "recordLayer", "memberRecord", "memberState", "facts", "present", "posts", "show", "armedReceiver", "lastWake", "records", "mayPost"]);
+var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "releaseHandOver", "markRead", "heartbeat", "recordBaseline", "recordLayer", "memberRecord", "memberState", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "records", "mayPost"]);
 function asPort(implementation) {
   const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== "function");
   if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(", ")}`);
@@ -4305,7 +4305,7 @@ function meaningOfState(state) {
   return STATE_MEANINGS[state];
 }
 function meaningOfUndeliverable(state) {
-  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread and reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
+  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
 }
 function handedMessage({ id, from, thread, text: text2, verifiedBy }) {
   return { id, from, thread, text: text2, verifiedBy };
@@ -4969,6 +4969,10 @@ function earliest(...times) {
 // src/member-records.mjs
 function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
   const readingOf = async (record, now) => ({ now, harnessLives: await harnessLives2(record?.harness) });
+  const presenceIn = async (record) => {
+    const { present } = presenceOf(record, await readingOf(record, clock.now()));
+    return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
+  };
   const stateNow = async (member) => {
     const record = await store.read(member);
     return stateOf(record, await readingOf(record, clock.now()));
@@ -4982,11 +4986,8 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       const { state, since } = await stateNow(member);
       return { state, ...since === void 0 ? {} : { since }, means: meaningOfState(state) };
     },
-    present: async (member) => {
-      const record = await store.read(member);
-      const { present } = presenceOf(record, await readingOf(record, clock.now()));
-      return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
-    },
+    present: async (member) => presenceIn(await store.read(member)),
+    ownPresence: async (member) => presenceIn(await store.readOwn(member)),
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {
@@ -5903,6 +5904,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     memberState: members.memberState,
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
+    ownPresence: members.ownPresence,
     posts: (reader, from) => posts(folder, reader, from, timing),
     nextUnread: (member, { session, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout2, new Set(except.map(String)), waiting),
     startRun: async (member, session) => {
@@ -19667,6 +19669,7 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     memberState: members.memberState,
     facts: as(facts2),
     present: members.present,
+    ownPresence: members.ownPresence,
     posts: as(posts2),
     show: as(show2),
     nextUnread: as(nextUnread2),
@@ -20300,7 +20303,7 @@ var HARNESS_ROWS = Object.freeze({
     armedByEvents: true,
     background: { by: "env", name: "CLAUDE_CODE_ENTRYPOINT", only: ["cli", null] },
     ends: { by: "event", name: "SessionEnd", field: "reason", only: ["prompt_input_exit", "other"] },
-    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
+    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended", StopFailure: "turn-ended" },
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
     lineEndBytes: 1,
@@ -20315,7 +20318,7 @@ var HARNESS_ROWS = Object.freeze({
     armedByEvents: true,
     background: { by: "always" },
     ends: { by: "event", name: "session_shutdown", field: "reason", only: ["quit"] },
-    events: { agent_start: "turn-started", turn_start: "in-turn", turn_end: "in-turn", agent_settled: "turn-ended" },
+    events: { agent_start: "turn-started", turn_start: "in-turn", agent_settled: "turn-ended" },
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
@@ -20330,7 +20333,7 @@ var HARNESS_ROWS = Object.freeze({
     armedByEvents: false,
     background: { by: "always" },
     ends: { by: "none" },
-    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
+    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended", Interrupt: "turn-ended" },
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
     lineEndBytes: 1,
@@ -20611,6 +20614,7 @@ var ASKS3 = Object.freeze({
   time: "time",
   harnessProcess: "harness-process",
   armed: "armed",
+  presence: "presence",
   record: "record",
   startRun: "start-run",
   lastWake: "last-wake",
@@ -20625,32 +20629,26 @@ var ASKS3 = Object.freeze({
 });
 var RECEIVER_WALK = "a receiver's walk";
 
-// src/receiver/receiver-walk.mjs
-var RENEWALS_PER_LEASE2 = 3;
-var WAIT_SLICE_MS = 500;
-var NOW = Object.freeze({ ask: ASKS3.time });
-function* receiverWalk({ member, harness, session, newRun = false, timeout: timeout2 = Infinity, interval, presence, harnessEnd, receiver }) {
-  requireSessionId(session);
-  const startedAt = yield NOW;
-  const outcome2 = { handedOver: [], failed: [] };
-  const endedFirst = endedInItsProcess(yield { ask: ASKS3.process });
-  if (endedFirst !== void 0) return { ...outcome2, ended: endedFirst };
-  if (timeout2 <= 0) return { ...outcome2, ended: "timeout" };
-  const { waiter, renewalDue } = yield* armedWaiter({ session, receiver, presence });
-  yield { ask: ASKS3.serving };
-  let ended;
-  try {
-    ended = yield* served({ member, harness, session, newRun, startedAt, timeout: timeout2, interval, receiver, waiter, renewalDue, outcome: outcome2 });
-  } catch (error) {
-    yield* waiterEndedQuietly(waiter, harnessEnd);
-    throw error;
-  }
-  yield* waiterEnded(waiter, harnessEnd);
-  return ended;
+// src/receiver/own-receiver.mjs
+function needsItsOwnReceiver({ present, session, harness }, here) {
+  if (!present) return true;
+  return session !== here.session && isSameProcess(harness, here.harness);
 }
-function* armedWaiter({ session, receiver, presence }) {
+function* armingGrounds({ session, atTurnEnd }) {
   const harness = yield { ask: ASKS3.harnessProcess };
-  const replaces = yield { ask: ASKS3.armed };
+  if (!atTurnEnd) return { harness, replaces: yield { ask: ASKS3.armed } };
+  const presence = yield { ask: ASKS3.presence };
+  if (!needsItsOwnReceiver(presence, { session: session.toString(), harness })) return void 0;
+  return { harness, replaces: presence.receiver };
+}
+
+// src/receiver/waiter.mjs
+var RENEWALS_PER_LEASE2 = 3;
+var NOW = Object.freeze({ ask: ASKS3.time });
+function* armedWaiter({ session, receiver, presence, atTurnEnd = false }) {
+  const grounds = yield* armingGrounds({ session, atTurnEnd });
+  if (grounds === void 0) return void 0;
+  const { harness, replaces } = grounds;
   const waiter = { session, receiver, presence, harness };
   return { waiter, renewalDue: yield* leased(waiter, "waiter-armed", { harness, replaces }) };
 }
@@ -20672,21 +20670,46 @@ function* waiterEndedQuietly(waiter, harnessEnd) {
   } catch {
   }
 }
+
+// src/receiver/receiver-walk.mjs
+var WAIT_SLICE_MS = 500;
+var NOW2 = Object.freeze({ ask: ASKS3.time });
+function* receiverWalk({ member, harness, session, newRun = false, atTurnEnd = false, timeout: timeout2 = Infinity, interval, presence, harnessEnd, receiver }) {
+  requireSessionId(session);
+  const startedAt = yield NOW2;
+  const outcome2 = { handedOver: [], failed: [] };
+  const endedFirst = endedInItsProcess(yield { ask: ASKS3.process });
+  if (endedFirst !== void 0) return { ...outcome2, ended: endedFirst };
+  if (timeout2 <= 0) return { ...outcome2, ended: "timeout" };
+  const arming = yield* armedWaiter({ session, receiver, presence, atTurnEnd });
+  if (arming === void 0) return { ...outcome2, ended: "not-needed" };
+  const { waiter, renewalDue } = arming;
+  yield { ask: ASKS3.serving };
+  let ended;
+  try {
+    ended = yield* served({ member, harness, session, newRun, startedAt, timeout: timeout2, interval, receiver, waiter, renewalDue, outcome: outcome2 });
+  } catch (error) {
+    yield* waiterEndedQuietly(waiter, harnessEnd);
+    throw error;
+  }
+  yield* waiterEnded(waiter, harnessEnd);
+  return ended;
+}
 function* served({ member, harness, session, newRun, startedAt, timeout: timeout2, interval, receiver, waiter, renewalDue: firstRenewalDue, outcome: outcome2 }) {
   if (newRun) yield { ask: ASKS3.startRun, session };
   const handOver = HAND_OVERS[harness.handOver.by];
-  const { deadline: deadline2, renews } = endOf2({ longestWait: harness.longestWait, startedAt, now: yield NOW, timeout: timeout2 });
+  const { deadline: deadline2, renews } = endOf2({ longestWait: harness.longestWait, startedAt, now: yield NOW2, timeout: timeout2 });
   let lastWake2 = yield { ask: ASKS3.lastWake };
-  let wakeFrom = nextWakeFrom(lastWake2, interval, yield NOW);
+  let wakeFrom = nextWakeFrom(lastWake2, interval, yield NOW2);
   let renewalDue = firstRenewalDue;
   for (; ; ) {
     const ended = yield* whyItMustEnd(receiver);
     if (ended !== void 0) return { ...outcome2, ended };
-    let now = yield NOW;
+    let now = yield NOW2;
     if (now >= deadline2) return { ...outcome2, ...renews ? yield* handOver.atLongestWait({ harness, session, lastWake: lastWake2 }) : { ended: "timeout" } };
     if (now >= renewalDue) {
       renewalDue = yield* leased(waiter, "renewed");
-      now = yield NOW;
+      now = yield NOW2;
     }
     const { sleep, look } = pauseBefore({ now, deadline: deadline2, renewalDue, wakeFrom });
     if (sleep !== void 0) {
@@ -20699,7 +20722,7 @@ function* served({ member, harness, session, newRun, startedAt, timeout: timeout
     const endedWhileGathering = yield* whyItMustEnd(receiver);
     if (endedWhileGathering !== void 0) return { ...outcome2, ended: endedWhileGathering };
     const waitingAfter = Math.max(0, (yield { ask: ASKS3.count, session }) - gathered.length);
-    const at = yield NOW;
+    const at = yield NOW2;
     if (!(yield { ask: ASKS3.commit, session, ids: gathered.map(({ id }) => id.toString()), at, follows: lastWake2 })) {
       ({ lastWake: lastWake2, wakeFrom } = yield* afterRefusedCommit({ followed: lastWake2, at, interval }));
       continue;
@@ -20715,7 +20738,7 @@ function* served({ member, harness, session, newRun, startedAt, timeout: timeout
 function* afterRefusedCommit({ followed, at, interval }) {
   const lastWake2 = yield { ask: ASKS3.lastWake };
   const wokenAt = lastWake2 === followed ? at : lastWake2;
-  return { lastWake: lastWake2, wakeFrom: nextWakeFrom(wokenAt, interval, yield NOW) };
+  return { lastWake: lastWake2, wakeFrom: nextWakeFrom(wokenAt, interval, yield NOW2) };
 }
 function endOf2({ longestWait, startedAt, now, timeout: timeout2 }) {
   const renewsAt = startedAt + longestWait;
@@ -20753,7 +20776,7 @@ var HAND_OVERS = {
       return { ended: "handed-over", exit: exitOf(harness, wake.text) };
     },
     *atLongestWait({ harness, session, lastWake: lastWake2 }) {
-      const at = yield NOW;
+      const at = yield NOW2;
       if (!(yield { ask: ASKS3.commit, session, ids: [], at, follows: lastWake2 })) return { ended: "newer-receiver" };
       return { ended: "renewed", exit: exitOf(harness, RENEWAL_NOTE) };
     }
@@ -20800,8 +20823,8 @@ function* isReadAsFarAsKnown(member, id) {
 }
 
 // src/receiver/receiver.mjs
-function receive({ port, member, harness, session, newRun, timeout: timeout2, interval, presence, harnessEnd, receiver, effects }) {
-  return answeredWalk(receiverWalk({ member, harness, session, newRun, timeout: timeout2, interval, presence, harnessEnd, receiver }), receiverAnswers({ port, member, effects }), RECEIVER_WALK);
+function receive({ port, member, harness, session, newRun, atTurnEnd, timeout: timeout2, interval, presence, harnessEnd, receiver, effects }) {
+  return answeredWalk(receiverWalk({ member, harness, session, newRun, atTurnEnd, timeout: timeout2, interval, presence, harnessEnd, receiver }), receiverAnswers({ port, member, effects }), RECEIVER_WALK);
 }
 function receiverAnswers({ port, member, effects }) {
   return {
@@ -20809,6 +20832,7 @@ function receiverAnswers({ port, member, effects }) {
     [ASKS3.time]: () => effects.now(),
     [ASKS3.harnessProcess]: () => effects.harnessProcess(),
     [ASKS3.armed]: () => port.armedReceiver(member),
+    [ASKS3.presence]: () => port.ownPresence(member),
     [ASKS3.record]: ({ event }) => port.recordBaseline(member, event),
     [ASKS3.startRun]: (ask) => port.startRun(member, ask.session),
     [ASKS3.lastWake]: () => port.lastWake(member),
@@ -20877,15 +20901,19 @@ async function recordHarnessEnd({ board, member, end, harnessProcess }) {
   const { port, timing } = await board();
   await port.recordBaseline(member, { kind: "harness-ended", session: end.session, at: timing.clock.now(), harness });
 }
+function endsTurn(harness, given2) {
+  return meaningOf(harness, eventNameOf(harness, { input: given2.input, argument: given2.event })) === "turn-ended";
+}
 
 // src/receiver/commands.mjs
 var RECEIVE = harnessDoor(
-  "[--session <name>] [--session-start <name>] [--timeout <ms>] [--harness-process <process>]",
-  "Records what the session event on standard input means for the session's turn where the harness's row maps it, reporting one it cannot record as turnFailed, and writes read for the messages framed in that event where the harness gives one, then, in a session where the harness runs a receiver in the background, arms the member's receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. A message the board holds and cannot read is handed over in its turn as its id and why, so the session can ask its sender for it again. It goes on until a newer receiver is armed, the session ends or the receiver is stopped, and goes on while a local board's forwarder cannot serve the board's record, as where the record is damaged, since it waits on what the board has published: a message posted once the record is put right still wakes the session. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing; it counts from when the board is opened, before anything is read, so a read the forwarder has not decided by then is left on the board for the forwarder to record, and the receiver ends without arming. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise. In a session where the harness runs no receiver in the background, as Claude Code's print mode (CLAUDE_CODE_ENTRYPOINT=sdk-cli) and any entrypoint other than an interactive session's (cli), it records the turn and writes the reads and then ends, arming nothing, with ended not-armed. Where the harness waits for its hooks to end before the session goes on, as Codex does, the hook starts the receiver apart from itself, giving it the event and --harness-process, the harness process the hook runs under as JSON { host, pid, startedAt }, and ends once that receiver is armed, or answers as it did where it ended first; refused no-harness-process, starting nothing, where the hook cannot read that process. A receiver given --harness-process runs where it is started and ends once that process has. One that fails once its hook no longer reads its answer, because it was armed or because the harness ended the hook first, tells the session why through the harness's hand-over. On a harness that fails a hook whose output holds keys it does not read, as Codex does, the answer is printed as nothing on standard output, its exit status and standard error kept.",
-  async ({ member, harness, session: argument, sessionStart, timeout: timeout2, harnessProcess: watching }, io2) => {
+  "[--session <name>] [--session-start <name>] [--event <name>] [--timeout <ms>] [--harness-process <process>]",
+  "Records what the session event on standard input means for the session's turn where the harness's row maps it, reporting one it cannot record as turnFailed, and writes read for the messages framed in that event where the harness gives one, then, in a session where the harness runs a receiver in the background, arms the member's receiver for this session, retiring the earlier one, and wakes the session, as the harness's row says, with the unread messages it was not yet handed in its current run: as many as one wake carries, oldest first, saying how many more wait, at most once per the board's wake interval. A message the board holds and cannot read is handed over in its turn as its id and why, so the session can ask its sender for it again. It goes on until a newer receiver is armed, the session ends or the receiver is stopped, and goes on while a local board's forwarder cannot serve the board's record, as where the record is damaged, since it waits on what the board has published: a message posted once the record is put right still wakes the session. At its row's longest wait, where its harness ends it otherwise, a receiver that hands over by exiting renews itself, waking the session with a note that needs no action so that its turn arms the next receiver. A --timeout in milliseconds that comes before that ends the receiver quietly, waking nothing; it counts from when the board is opened, before anything is read, so a read the forwarder has not decided by then is left on the board for the forwarder to record, and the receiver ends without arming. The event's name comes from the event where the harness gives it there, and from --event otherwise, as a pi extension names it; --event given to a harness that names its events in the event is refused bad-invocation. A receiver started for an event that ends the session's turn, as pi's agent_settled, records no turn, since the harness's door records the end with board-state and waits for it before it starts the receiver, and arms only where the session has no receiver of its own, as when the session was handed a wake its user took back before it became a turn, and otherwise ends with ended not-needed, arming nothing, so a session whose turn is over keeps a receiver. The session comes from the event where the harness gives it there, and from --session otherwise. A new run of the session starts where the event says so for a harness that gives it there, and where --session-start names a reason that starts one otherwise. In a session where the harness runs no receiver in the background, as Claude Code's print mode (CLAUDE_CODE_ENTRYPOINT=sdk-cli) and any entrypoint other than an interactive session's (cli), it records the turn and writes the reads and then ends, arming nothing, with ended not-armed. Where the harness waits for its hooks to end before the session goes on, as Codex does, the hook starts the receiver apart from itself, giving it the event and --harness-process, the harness process the hook runs under as JSON { host, pid, startedAt }, and ends once that receiver is armed, or answers as it did where it ended first; refused no-harness-process, starting nothing, where the hook cannot read that process. A receiver given --harness-process runs where it is started and ends once that process has. One that fails once its hook no longer reads its answer, because it was armed or because the harness ended the hook first, tells the session why through the harness's hand-over. On a harness that fails a hook whose output holds keys it does not read, as Codex does, the answer is printed as nothing on standard output, its exit status and standard error kept.",
+  async ({ member, harness, session: argument, sessionStart, event, timeout: timeout2, harnessProcess: watching }, io2) => {
     const input = receiverReadsEvent(harness) ? await io2.readStdin() : "";
     const session = sessionOf(harness, { input, argument });
     const newRun = startsRun(harness, { input, sessionStart });
+    const atTurnEnd = endsTurn(harness, { input, event });
     if (detaches(harness, watching)) return hookAnswer(await io2.detach({ input, harnessProcess: harnessToWatch(await io2.harnessProcess()) }));
     const given2 = io2.receiverEffects({ watching });
     let served2 = false;
@@ -20894,19 +20922,19 @@ var RECEIVE = harnessDoor(
       return given2.serving();
     } };
     try {
-      return await received({ member, harness, input, session, argument, newRun, timeout: timeout2, effects }, io2);
+      return await received({ member, harness, input, session, argument, event, newRun, atTurnEnd, timeout: timeout2, effects }, io2);
     } catch (error) {
       await toldIfUnheard({ harness, session, error, effects, served: served2 });
       throw error;
     }
   }
 );
-async function received({ member, harness, input, session, argument, newRun, timeout: timeout2, effects }, io2) {
+async function received({ member, harness, input, session, argument, event, newRun, atTurnEnd, timeout: timeout2, effects }, io2) {
   const { port, wakeInterval, timing, deadline: deadline2 } = await io2.board({ timeout: timeout2 });
-  const turnRecorded = await recordTurnBeside({ board: async () => ({ port, timing }), member, harness, given: { input, session: argument }, at: await io2.eventTime() });
+  const turnRecorded = atTurnEnd ? {} : await recordTurnBeside({ board: async () => ({ port, timing }), member, harness, given: { input, session: argument, event }, at: await io2.eventTime() });
   const reads = harness.armedByEvents ? await readForReceiver({ port, member, harness, input }) : NOTHING_READ;
   if (!runsInBackground(harness, io2.env)) return { ...reads, ...turnRecorded, ...NOT_ARMED };
-  const outcome2 = await receive({ port, member, harness, session, newRun, timeout: timeLeft(deadline2, timing.clock, timeout2), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), effects });
+  const outcome2 = await receive({ port, member, harness, session, newRun, atTurnEnd, timeout: timeLeft(deadline2, timing.clock, timeout2), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), effects });
   return answerFor({ ...reads, ...turnRecorded, ...outcome2 });
 }
 async function toldIfUnheard({ harness, session, error, effects, served: served2 }) {

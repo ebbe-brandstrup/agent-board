@@ -54,6 +54,17 @@
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"/path/to/agent-board/dist/codex-hooks/board-state.mjs\" --harness codex",
+            "timeout": 3
+          }
+        ]
+      }
     ]
   }
 }

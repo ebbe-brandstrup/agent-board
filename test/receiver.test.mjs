@@ -8,7 +8,7 @@ import { BoardId } from '../src/ids.mjs';
 import { applyBaseline } from '../src/member-events.mjs';
 import { stateOf } from '../src/member-state.mjs';
 import { SessionId } from '../src/session-id.mjs';
-import { boardAsks, critic, frameFor, HARNESS, INTERVAL, messageSaying, NEWER, PRESENCE_MS, RECEIVER, recorded, recordedKinds, session, walked } from './support/values/receiver/walked.mjs';
+import { boardAsks, critic, frameFor, HARNESS, INTERVAL, keptRecord, messageSaying, NEWER, PRESENCE_MS, RECEIVER, recorded, recordedKinds, session, walked } from './support/values/receiver/walked.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 const commits = (asks) => asks.filter(({ ask }) => ask === ASKS.commit);
@@ -179,6 +179,42 @@ test('a receiver whose session has ended before it arms does not arm, so it reti
   const outcome = await walked({ harness: HARNESS_ROWS.claude }, { unread: [messageSaying('hi')], process: () => ({ stopped: false, sessionEnded: true }) }, asks);
   assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'session-ended' });
   assert.deepEqual(boardAsks(asks), []);
+});
+
+test("a receiver started at its session's turn end arms nothing and hands nothing over where its member is present for that session in the same harness process, keeping the receiver it has", async () => {
+  const asks = [];
+  const presentHere = () => ({ present: true, session: session.toString(), harness: HARNESS, receiver: EARLIER });
+  const outcome = await walked({ harness: HARNESS_ROWS.pi, atTurnEnd: true }, { unread: [messageSaying('hi')], presence: presentHere }, asks);
+  assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'not-needed' });
+  assert.deepEqual(asks.filter(({ ask }) => [ASKS.record, ASKS.next, ASKS.commit].includes(ask)), [], 'it neither armed nor looked');
+});
+
+test("a receiver started at its session's turn end arms and wakes the session where its member is not present, as after a wake the session never took up", async () => {
+  const message = messageSaying('hi');
+  const asks = [];
+  const outcome = await walked({ harness: HARNESS_ROWS.pi, atTurnEnd: true }, { unread: [message], presence: () => ({ present: false, session: session.toString(), harness: HARNESS }) }, asks);
+  assert.deepEqual([outcome.ended, outcome.handedOver], ['handed-over', ids(message)]);
+  assert.equal(recordedKinds(asks)[0], 'waiter-armed');
+});
+
+test("a receiver started at its session's turn end arms in place of the receiver its look at presence found, so one armed after that look stays armed, and the receiver ends displaced by it", async () => {
+  const kept = keptRecord();
+  kept.arm({ kind: 'waiter-armed', session, waiter: EARLIER, at: 0, until: 1, harness: HARNESS });
+  const presenceThenANewerArming = () => {
+    const looked = { present: false, session: session.toString(), harness: HARNESS, receiver: EARLIER };
+    kept.arm({ kind: 'waiter-armed', session, waiter: NEWER, replaces: EARLIER, at: 0, until: 60_000, harness: HARNESS });
+    return looked;
+  };
+  const outcome = await walked({ harness: HARNESS_ROWS.pi, atTurnEnd: true }, { unread: [messageSaying('hi')], presence: presenceThenANewerArming, armed: kept.armed, record: kept.record });
+  assert.deepEqual([outcome.ended, outcome.handedOver, kept.armed().toString()], ['newer-receiver', [], NEWER.toString()]);
+});
+
+test("a receiver not started at a turn's end arms whoever is present, and asks nothing of presence", async () => {
+  const asks = [];
+  const presentHere = () => ({ present: true, session: session.toString(), harness: HARNESS, receiver: EARLIER });
+  const outcome = await walked({ harness: HARNESS_ROWS.claude }, { unread: [messageSaying('hi')], presence: presentHere }, asks);
+  assert.equal(outcome.ended, 'handed-over');
+  assert.deepEqual(asks.filter(({ ask }) => ask === ASKS.presence), []);
 });
 
 test('a command row hands the unread messages over in one wake, committed for its session before it runs the command, and goes on until its timeout', async () => {

@@ -187,9 +187,9 @@ write the meaning too, so no event runs two commands. Kinds are data: a new harn
 
 | Row | turn-started | in-turn | turn-ended |
 | --- | --- | --- | --- |
-| `claude` | `UserPromptSubmit` | `PreToolUse`, `PostToolUse` | `Stop` |
-| `pi` | `agent_start` | `turn_start`, `turn_end` | `agent_settled` |
-| `codex` | `UserPromptSubmit` | `PreToolUse`, `PostToolUse` (M2) | `Stop` |
+| `claude` | `UserPromptSubmit` | `PreToolUse`, `PostToolUse` | `Stop`, `StopFailure` |
+| `pi` | `agent_start` | `turn_start` | `agent_settled` |
+| `codex` | `UserPromptSubmit` | `PreToolUse`, `PostToolUse` (M2) | `Stop`, `Interrupt` |
 | `agy` | `PreInvocation` | `PostInvocation` | `Stop` |
 
 The turn claim lasts `leases.turn`, default 600,000 ms, from its last event. A turn with no event for longer, as one

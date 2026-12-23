@@ -91,6 +91,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     },
     unreadCount: async (member, session) => unread.filter(({ id }) => !recorded.has(`${session}/${id}`)).length,
     lastWake: async () => wakes.at(-1) ?? wokenAt,
+    ownPresence: async () => ({ present: false }),
   };
   const counting = eachCallCounted(port, counted);
   const io = {
@@ -123,6 +124,13 @@ test("a receiver records the turn its prompt event starts, and one whose turn ev
   const failing = ioWhoseReadsFail([waiting], { prompt: '', turnFailure: new TypeError('disk on fire') });
   const failed = await run(failing.io);
   assert.deepEqual([failed.exitCode, failing.armed.length, failed.value.handedOver, failed.value.turnFailed], [2, 1, [waiting.id.toString()], 'disk on fire']);
+});
+
+test("a receiver started for its session's turn end records no turn, which its harness's door has recorded before it, and arms where its session has no receiver", async () => {
+  const waiting = messageSaying('waiting');
+  const { io, armed, turns } = ioWhoseReadsFail([waiting], { prompt: '' });
+  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'pi', '--session', 'a-pi-session', '--event', 'agent_settled'], io, { forHarness: true });
+  assert.deepEqual([exitCode, value.handedOver, armed.length, turns], [0, [waiting.id.toString()], 1, []]);
 });
 
 test("a receiver's wake leaves out a message the board shows its member read, and says how many more wait as the board counts them", async () => {

@@ -38,8 +38,8 @@ export async function startScriptedModel(modelInterface, settings) {
     await heldWhile(paused, asked);
     const decision = answerTo(asked, settings);
     turns.push({ ...asked, decision });
-    const { contentType, body: written } = answer(body, decision, String((answered += 1)));
-    response.writeHead(200, { 'content-type': contentType }).end(written);
+    const { status = 200, contentType, body: written } = answer(body, decision, String((answered += 1)));
+    response.writeHead(status, { 'content-type': contentType }).end(written);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

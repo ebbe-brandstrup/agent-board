@@ -84,6 +84,8 @@ describe("the NATS board's operations under each member's issued credential", ()
     await critics.recordLayer(critic, { kind: 'turn-started', session, at: RECORD_AT_MS, turnLease: RECORD_LEASE_MS });
     assert.deepEqual([(await builders.memberRecord(critic)).session, (await builders.memberRecord(critic)).turn], ['composition', 'in']);
     assert.deepEqual(await builders.memberState(critic), { state: 'working', since: timeText(RECORD_AT_MS), means: meaningOfState('working') });
+    const own = await critics.ownPresence(critic);
+    assert.deepEqual([own.present, own.receiver?.toString(), own.session], [true, receiver.toString(), 'composition']);
 
     assert.deepEqual(await critics.markRead(first.id, critic), { recorded: true });
     assert.deepEqual(Object.keys(await critics.facts(critic, first.id)).sort(), ['delivered', 'read']);

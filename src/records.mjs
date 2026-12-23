@@ -181,15 +181,16 @@ export function meaningOfState(state) {
  * What an undeliverable fact means, in one sentence naming the state its member was in, for a sender
  * that learns of it from an answer: no session of the member was in reach to read the message for the
  * board's bound, whether none was there to be handed it, the one handed it did not read it, or the
- * member may no longer read it; it stays on the board unread and reaches the member's next session
- * that may read it unsent; a plain post again is a second message, and one with the same `--id` is the
+ * member may no longer read it; it stays on the board unread, a session it was handed may still hold
+ * it to read later, as one whose user took back the turn it came in does, and it reaches the
+ * member's next session that may read it unsent; a plain post again is a second message, and one with the same `--id` is the
  * same message; and a later read means it was read after all.
  *
  * @param {'working' | 'listening' | 'deaf' | 'offline'} state
  * @returns {string}
  */
 export function meaningOfUndeliverable(state) {
-  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread and reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
+  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
 }
 
 /**

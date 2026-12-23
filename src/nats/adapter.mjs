@@ -89,6 +89,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     memberState: members.memberState,
     facts: as(facts),
     present: members.present,
+    ownPresence: members.ownPresence,
     posts: as(posts),
     show: as(show),
     nextUnread: as(nextUnread),

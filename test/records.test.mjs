@@ -197,6 +197,10 @@ test('A32 an undeliverable message is said to wait on the board unread for the m
   }
 });
 
+test('an undeliverable message is said to be one a session it was handed may still hold and read later, as a session whose user took back the turn it came in does', () => {
+  for (const state of STATES) assert.match(meaningOfUndeliverable(state), /a session it was handed may still hold it and read it later/);
+});
+
 test('A32 an undeliverable message is said to be a second message where posted again, and the same message where posted with the same --id', () => {
   for (const state of STATES) {
     assert.match(meaningOfUndeliverable(state), /posting it again makes a second message the member will read as well/);

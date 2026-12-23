@@ -46,6 +46,8 @@ import { BoardRefusal } from './refusal.mjs';
  * - `present(member)` resolves to `{ present, receiver?, session?, harness? }`, all read from one
  *   record: whether that state is `working` or `listening`, the record's waiter, the session the
  *   record is about and the harness process it names, each absent where the record holds none.
+ * - `ownPresence(member)` resolves as `present` does, read by `readOwn`, so it sees the member's
+ *   last write, refusing as `readOwn` does.
  * - `heartbeat(member, ttl)` applies a `heartbeat` event, with the record's harness process checked.
  *   Its lease lasts `ttl` milliseconds from the moment it is made on the record it is written to, so
  *   one made again, or by a process that was paused, gives no lease of an earlier moment. It resolves
@@ -60,6 +62,10 @@ import { BoardRefusal } from './refusal.mjs';
  */
 export function memberRecordOperations(store, { clock, harnessLives }) {
   const readingOf = async (record, now) => ({ now, harnessLives: await harnessLives(record?.harness) });
+  const presenceIn = async (record) => {
+    const { present } = presenceOf(record, await readingOf(record, clock.now()));
+    return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
+  };
   const stateNow = async (member) => {
     const record = await store.read(member);
     return stateOf(record, await readingOf(record, clock.now()));
@@ -73,11 +79,8 @@ export function memberRecordOperations(store, { clock, harnessLives }) {
       const { state, since } = await stateNow(member);
       return { state, ...(since === undefined ? {} : { since }), means: meaningOfState(state) };
     },
-    present: async (member) => {
-      const record = await store.read(member);
-      const { present } = presenceOf(record, await readingOf(record, clock.now()));
-      return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
-    },
+    present: async (member) => presenceIn(await store.read(member)),
+    ownPresence: async (member) => presenceIn(await store.readOwn(member)),
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {

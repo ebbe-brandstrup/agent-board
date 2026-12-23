@@ -81,7 +81,13 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
     resume: (session) => open(setup.resume(session)),
     continue: () => open(setup.continue()),
     fork: (session) => open(setup.fork(session)),
+    print: async (prompt) => {
+      windows += 1;
+      const window = await terminal.open(`w${windows}`, commandLine({ program, args: [...setup.print(prompt), ...setup.start(door)], environment, confinement }), folders.workspace);
+      await eventually(NO_CASE, () => window.ended(), (ended) => ended, `${name} exits once it has answered the prompt it was given in print mode`);
+    },
     exit: (window) => window.type(setup.exit),
+    abort: (window) => window.keys(...setup.abort),
     compact: async (window) => {
       await window.type(setup.compact);
       await window.keys(...setup.sendNow);
@@ -104,7 +110,10 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
  * @property {(session: string) => Promise<import('./terminal.mjs').Window>} fork a new session forked from `session`
  *   Each of these four waits until the harness is ready for a prompt, and types the row's `firstPrompt` where it has one,
  *   so the session's `SessionStart` hooks have run or are running.
+ * @property {(prompt: string) => Promise<void>} print runs a new session in print mode, in a window of its own, with
+ *   `prompt`, and resolves once the harness has exited
  * @property {(window: import('./terminal.mjs').Window) => Promise<void>} exit asks the session in `window` to end
+ * @property {(window: import('./terminal.mjs').Window) => Promise<void>} abort aborts the turn the session in `window` runs
  * @property {(window: import('./terminal.mjs').Window) => Promise<void>} compact asks the session in `window` to compact
  *   now, mid-turn too
  * @property {() => Promise<number[]>} receivers the ids of the processes running the door's receiver

@@ -10,7 +10,9 @@
  *   text, its wake, is sent to the session as a follow-up message.
  * - Each event pi's row maps to the session's turn, and its end event, is given to `board-state`,
  *   which the extension awaits, as pi awaits the extension, so the turn's events reach the record in
- *   the order pi runs them.
+ *   the order pi runs them, before pi goes on.
+ * - Once the turn's end is recorded, it runs a receiver named for that event, which arms where the
+ *   session has no receiver of its own, as after a wake pi took back into its editor.
  * - At `session_shutdown` it first asks its receivers to stop and lets pi exit without waiting for
  *   them, as pi ends none of an extension's processes and waits for any it still holds, and then
  *   records the end; no receiver's wake is sent after that.
@@ -26,6 +28,8 @@ import { isPromptEvent } from '../../src/receiver/prompts.mjs';
 const PI = HARNESS_ROWS.pi;
 /** The events `board-state` is given: those pi's row maps to the session's turn, and its end. */
 const STATE_EVENTS = new Set([...Object.keys(PI.events), PI.ends.name]);
+/** The events that end the session's turn, each of which runs a receiver named for it once it is recorded. */
+const TURN_ENDS = new Set(Object.keys(PI.events).filter((name) => PI.events[name] === 'turn-ended'));
 
 export default function boardExtension(pi) {
   const receivers = new Set();
@@ -69,6 +73,7 @@ export default function boardExtension(pi) {
     pi.on(name, async (event, ctx) => {
       alsoOn[name]?.(event, ctx);
       if (STATE_EVENTS.has(name)) await recordState(name, event, ctx);
+      if (TURN_ENDS.has(name)) startReceiver(ctx, ['--event', name], '');
     });
   }
 }

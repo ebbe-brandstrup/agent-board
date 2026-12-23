@@ -125,6 +125,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   absent where it holds none. So a receiver's arming, which makes it armed
  *   and present in one write, is never seen armed and not yet present. The read may be of a state
  *   older than the last write, so it may name a receiver older than the one `armedReceiver` names.
+ * - `ownPresence(member)` resolves as `present` does, from the member's own record as `armedReceiver`
+ *   reads it, so a member's look after its own arming sees that arming or a later one. A member
+ *   acting as itself asks it, as a receiver or a hook does deciding whether its session needs a
+ *   receiver of its own; a board may refuse `not-granted` to a caller that is not the member.
  * - `posts(reader, from)` resolves to the posts `from` sent, oldest first; refuses a reader not
  *   granted the traffic of `from`.
  * - `show(reader, id)` resolves to the post `id` whole; refuses `unknown-message` for a message the
@@ -159,11 +163,11 @@ import { requireWithinLimit } from './text-limit.mjs';
  *
  * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, releaseHandOver: Function, markRead: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function, memberRecord: Function,
- *   memberState: Function, facts: Function, present: Function, posts: Function, show: Function,
+ *   memberState: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
  *   armedReceiver: Function, unreadCount: Function, lastWake: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberRecord', 'memberState', 'facts', 'present', 'posts', 'show', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberRecord', 'memberState', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

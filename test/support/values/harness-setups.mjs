@@ -16,10 +16,11 @@ const MODEL = 'scripted';
  * folder and a reader of the door's files; `review`, where the harness asks its user to trust the
  * door at first start, what its window shows then and the keys that trust it as the README tells a
  * user to; `start`, its arguments with the board's door installed; `resume`, `continue` and `fork`,
- * the arguments added to take up a session; `firstPrompt`, what is typed once a session is ready
+ * the arguments added to take up a session; `print`, the arguments that run one prompt and exit, null where no case
+ * runs the harness so; `firstPrompt`, what is typed once a session is ready
  * where the harness runs its `SessionStart` hooks at a session's first prompt rather than at its start,
  * null where it runs them at its start; `exit` and `compact`, what is typed to end a session and to
- * compact it; `compacted`, what its window shows once it has compacted; `offers`, for each of
+ * compact it; `abort`, the keys that abort a running turn; `compacted`, what its window shows once it has compacted; `offers`, for each of
  * `OFFERS`, true where the harness offers it, otherwise why it does not (`leftOutUnlessOffered`); `sendNow`, the keys that send a line
  * typed mid-turn at once rather than queue it for the turn's end. `name` is what the harness is called.
  */
@@ -51,9 +52,11 @@ export const HARNESS_SETUPS = Object.freeze({
     resume: (session) => ['--resume', session],
     continue: () => ['--continue'],
     fork: (session) => ['--resume', session, '--fork-session'],
+    print: null,
     firstPrompt: null,
     exit: '/exit',
     compact: '/compact',
+    abort: ['Escape'],
     compacted: /Compacted/i,
     offers: Object.freeze({
       resume: true,
@@ -61,6 +64,8 @@ export const HARNESS_SETUPS = Object.freeze({
       fork: true,
       compactionMidTurn: true,
       compactionKeepingReceiver: 'Claude Code runs its SessionStart hooks again as it compacts, which arms a new receiver for the run compaction keeps',
+      wakeAfterAbort: true,
+      endOnModelError: true,
     }),
     sendNow: ['C-x', 'C-s'],
   }),
@@ -79,9 +84,11 @@ export const HARNESS_SETUPS = Object.freeze({
     resume: (session) => ['resume', session],
     continue: () => ['resume', '--last'],
     fork: (session) => ['fork', session],
+    print: null,
     firstPrompt: 'hello',
     exit: '/exit',
     compact: '/compact',
+    abort: ['Escape'],
     compacted: /Context compacted/,
     offers: Object.freeze({
       resume: true,
@@ -89,6 +96,40 @@ export const HARNESS_SETUPS = Object.freeze({
       fork: true,
       compactionMidTurn: 'Codex refuses /compact while a task is in progress, so a message handed in a turn cannot be held across a compaction',
       compactionKeepingReceiver: true,
+      wakeAfterAbort: 'Codex runs nothing queued on an interrupted thread until its user types the next prompt, whether it was queued before the interrupt or after it; neither time nor a further codex queue starts it',
+      endOnModelError: 'Codex runs no hook for a turn its model refuses, so its member reads working until its next turn or the turn lease',
+    }),
+    sendNow: [],
+  }),
+  pi: Object.freeze({
+    name: 'pi',
+    program: 'pi',
+    modelInterface: 'anthropic',
+    ready: '/200k (auto)',
+    environment: ({ home }) => ({ PI_CODING_AGENT_DIR: path.join(home, '.pi', 'agent'), PI_OFFLINE: '1' }),
+    seeds: (_folders, { model }) => ({
+      '.pi/agent/models.json': JSON.stringify({ providers: { scripted: { baseUrl: model, api: 'anthropic-messages', apiKey: SCRIPTED_MODEL_KEY, models: [{ id: MODEL, contextWindow: 200_000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } }),
+      '.pi/agent/settings.json': JSON.stringify({ compaction: { keepRecentTokens: 1 } }),
+    }),
+    review: null,
+    start: (door) => ['--provider', 'scripted', '--model', MODEL, '-e', path.join(door, 'board-extension.mjs')],
+    resume: (session) => ['--session', session],
+    continue: () => ['--continue'],
+    fork: (session) => ['--fork', session],
+    print: (prompt) => ['-p', prompt],
+    firstPrompt: null,
+    exit: '/quit',
+    compact: '/compact',
+    abort: ['Escape'],
+    compacted: /Compacted from/,
+    offers: Object.freeze({
+      resume: true,
+      continue: true,
+      fork: true,
+      compactionMidTurn: 'pi aborts the turn to compact it, so no turn runs across a compaction to keep its run',
+      compactionKeepingReceiver: true,
+      wakeAfterAbort: true,
+      endOnModelError: true,
     }),
     sendNow: [],
   }),
@@ -99,7 +140,7 @@ export const HARNESS_SETUPS = Object.freeze({
  * continuing the workspace's last one, and by forking it; compacting while a turn runs; and keeping
  * the receiver that served a session across its compaction.
  */
-export const OFFERS = Object.freeze(['resume', 'continue', 'fork', 'compactionMidTurn', 'compactionKeepingReceiver']);
+export const OFFERS = Object.freeze(['resume', 'continue', 'fork', 'compactionMidTurn', 'compactionKeepingReceiver', 'wakeAfterAbort', 'endOnModelError']);
 
 /**
  * Whether a case of `what` is left out for the harness `setup`, as `node:test`'s `skip` takes it:
@@ -117,6 +158,20 @@ export function leftOutUnlessOffered(setup, what) {
   if (offered === true) return false;
   if (typeof offered === 'string' && offered.length > 0) return offered;
   throw new Error(`a harness's row says whether it offers ${what}, true or the reason it does not; it says ${JSON.stringify(offered)}`);
+}
+
+/**
+ * Whether a case of what a harness does where it does not offer `what` is left out for `setup`, as
+ * `node:test`'s `skip` takes it: false where the row gives a reason it does not offer it, and where
+ * it offers it, a reason naming the offer, whose own case holds the harness instead.
+ *
+ * @param {{ offers?: Record<string, unknown> }} setup a row of `HARNESS_SETUPS`
+ * @param {string} what one of `OFFERS`
+ * @returns {false | string}
+ * @throws {Error} as `leftOutUnlessOffered` throws
+ */
+export function leftOutWhereOffered(setup, what) {
+  return leftOutUnlessOffered(setup, what) === false ? `the harness offers ${what}, which the flow holds it to instead` : false;
 }
 
 /** The folder the Codex door's hooks file names, which the README tells a user to replace with where the door is. */

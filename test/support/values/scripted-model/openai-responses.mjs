@@ -33,11 +33,12 @@ export function responsesTurn(request) {
  * with the text `OK`.
  *
  * @param {{ tools?: { name?: string }[] }} request the request's body
- * @param {{ text: string } | { shell: string } | { wait: number }} decision
+ * @param {{ text: string } | { shell: string } | { wait: number } | { refuse: string }} decision
  * @param {string} id the answer's id
- * @returns {{ contentType: string, body: string }}
+ * @returns {{ status?: number, contentType: string, body: string }} `status` where it is not 200
  */
 export function responsesAnswer(request, decision, id) {
+  if ('refuse' in decision) return { status: 400, contentType: 'application/json', body: JSON.stringify({ error: { message: decision.refuse, type: 'invalid_request_error', param: null, code: null } }) };
   const call = toolCall(request, decision);
   const item = call === undefined
     ? { type: 'message', id: `msg_${id}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: decision.text ?? 'OK', annotations: [] }] }

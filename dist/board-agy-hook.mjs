@@ -2757,7 +2757,7 @@ function requireWithinLimit(text2) {
 }
 
 // src/adapter.mjs
-var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "releaseHandOver", "markRead", "heartbeat", "recordBaseline", "recordLayer", "memberRecord", "memberState", "facts", "present", "posts", "show", "armedReceiver", "lastWake", "records", "mayPost"]);
+var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "releaseHandOver", "markRead", "heartbeat", "recordBaseline", "recordLayer", "memberRecord", "memberState", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "records", "mayPost"]);
 function asPort(implementation) {
   const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== "function");
   if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(", ")}`);
@@ -2937,7 +2937,7 @@ var HARNESS_ROWS = Object.freeze({
     armedByEvents: true,
     background: { by: "env", name: "CLAUDE_CODE_ENTRYPOINT", only: ["cli", null] },
     ends: { by: "event", name: "SessionEnd", field: "reason", only: ["prompt_input_exit", "other"] },
-    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
+    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended", StopFailure: "turn-ended" },
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
     lineEndBytes: 1,
@@ -2952,7 +2952,7 @@ var HARNESS_ROWS = Object.freeze({
     armedByEvents: true,
     background: { by: "always" },
     ends: { by: "event", name: "session_shutdown", field: "reason", only: ["quit"] },
-    events: { agent_start: "turn-started", turn_start: "in-turn", turn_end: "in-turn", agent_settled: "turn-ended" },
+    events: { agent_start: "turn-started", turn_start: "in-turn", agent_settled: "turn-ended" },
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
@@ -2967,7 +2967,7 @@ var HARNESS_ROWS = Object.freeze({
     armedByEvents: false,
     background: { by: "always" },
     ends: { by: "none" },
-    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended" },
+    events: { UserPromptSubmit: "turn-started", PreToolUse: "in-turn", PostToolUse: "in-turn", Stop: "turn-ended", Interrupt: "turn-ended" },
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
     lineEndBytes: 1,
@@ -3088,7 +3088,7 @@ function meaningOfState(state) {
   return STATE_MEANINGS[state];
 }
 function meaningOfUndeliverable(state) {
-  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread and reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
+  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
 }
 function handedMessage({ id, from, thread, text: text2, verifiedBy }) {
   return { id, from, thread, text: text2, verifiedBy };
@@ -3363,15 +3363,37 @@ function shellWord(word) {
   return SAFE_WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
-// src/agy/stop.mjs
-function stopDecision({ presence, here, now, last }) {
-  if (!needsItsOwnReceiver(presence, here)) return "nothing";
-  if (last === void 0) return "start";
-  return now.armed !== last.armed || now.prompts > last.prompts ? "start" : "nothing";
-}
+// src/receiver/receiver-asks.mjs
+var ASKS = Object.freeze({
+  process: "process",
+  time: "time",
+  harnessProcess: "harness-process",
+  armed: "armed",
+  presence: "presence",
+  record: "record",
+  startRun: "start-run",
+  lastWake: "last-wake",
+  wait: "wait",
+  next: "next",
+  count: "count",
+  commit: "commit",
+  facts: "facts",
+  release: "release",
+  run: "run",
+  serving: "serving"
+});
+
+// src/receiver/own-receiver.mjs
 function needsItsOwnReceiver({ present, session, harness }, here) {
   if (!present) return true;
-  return session !== here.conversation && isSameProcess(harness, here.harness);
+  return session !== here.session && isSameProcess(harness, here.harness);
+}
+
+// src/agy/stop.mjs
+function stopDecision({ presence, here, now, last }) {
+  if (!needsItsOwnReceiver(presence, { session: here.conversation, harness: here.harness })) return "nothing";
+  if (last === void 0) return "start";
+  return now.armed !== last.armed || now.prompts > last.prompts ? "start" : "nothing";
 }
 
 // src/agy/hooks.mjs
@@ -3423,7 +3445,7 @@ async function markFramedMessagesRead({ input, member, io: io2 }) {
 async function sendBackToStartReceiver({ event, member, pluginRoot, io: io2 }) {
   const record = sendBackRecordOf(event);
   const port = await io2.port();
-  const presence = await port.present(member);
+  const presence = await port.ownPresence(member);
   const here = { conversation: event.conversationId, harness: await io2.harnessProcess() };
   const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io2.readFile(event.transcriptPath)) };
   if (stopDecision({ presence, here, now, last: await lastSendBack(io2, record) }) === "nothing") return HOOKS.stop.nothing;
@@ -5350,6 +5372,10 @@ function earliest(...times) {
 // src/member-records.mjs
 function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
   const readingOf = async (record, now) => ({ now, harnessLives: await harnessLives2(record?.harness) });
+  const presenceIn = async (record) => {
+    const { present } = presenceOf(record, await readingOf(record, clock.now()));
+    return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
+  };
   const stateNow = async (member) => {
     const record = await store.read(member);
     return stateOf(record, await readingOf(record, clock.now()));
@@ -5363,11 +5389,8 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       const { state, since } = await stateNow(member);
       return { state, ...since === void 0 ? {} : { since }, means: meaningOfState(state) };
     },
-    present: async (member) => {
-      const record = await store.read(member);
-      const { present } = presenceOf(record, await readingOf(record, clock.now()));
-      return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
-    },
+    present: async (member) => presenceIn(await store.read(member)),
+    ownPresence: async (member) => presenceIn(await store.readOwn(member)),
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {
@@ -5654,7 +5677,7 @@ var REFUSAL7 = { code: "bad-record", what: "an outbox request" };
 var ANY_ID = "0".repeat(26);
 var MAX_REQUEST_BYTES = Buffer.byteLength(serialiseRequest(postRequest({ to: longestMemberId(), text: "", replyTo: BoardId.parse(ANY_ID) }))) + 6 * MAX_TEXT_BYTES;
 var MAX_OUTBOX_ENTRIES = 128;
-var ASKS = Object.freeze({ post: void 0, read: "read", acknowledge: "acknowledged" });
+var ASKS2 = Object.freeze({ post: void 0, read: "read", acknowledge: "acknowledged" });
 var FILE = ".json";
 function postRequest({ to, text: text2, replyTo }) {
   return checkedRequest({ kind: "post", to: requireMemberId(to).toString(), text: text2, replyTo: replyTo === void 0 ? void 0 : requireBoardId(replyTo).toString() });
@@ -5762,9 +5785,9 @@ function refuseMarkUnlessRecipient(grants, reader, post3, id) {
 
 // src/forwarder/decisions.mjs
 var KINDS2 = {
-  post: { name: "post", bodied: true, asks: ASKS.post, settledBy: { member: "from", holds: (view) => "delivered" in view.facts }, check: checkPost, decide: decidePost, awaited: true },
-  read: { name: "read", bodied: false, asks: ASKS.read, settledBy: { member: "to", holds: (view) => "read" in view.facts }, check: checkMark, decide: decideRead, awaited: true },
-  acknowledge: { name: "acknowledge", bodied: false, asks: ASKS.acknowledge, settledBy: { member: "to", holds: (view) => view.acknowledged === true }, check: checkMark, decide: decideAcknowledgement, awaited: false }
+  post: { name: "post", bodied: true, asks: ASKS2.post, settledBy: { member: "from", holds: (view) => "delivered" in view.facts }, check: checkPost, decide: decidePost, awaited: true },
+  read: { name: "read", bodied: false, asks: ASKS2.read, settledBy: { member: "to", holds: (view) => "read" in view.facts }, check: checkMark, decide: decideRead, awaited: true },
+  acknowledge: { name: "acknowledge", bodied: false, asks: ASKS2.acknowledge, settledBy: { member: "to", holds: (view) => view.acknowledged === true }, check: checkMark, decide: decideAcknowledgement, awaited: false }
 };
 function isSettled(view, owner, asked) {
   const rule = kindAsking(asked.fact)?.settledBy;
@@ -6191,7 +6214,7 @@ async function take(folder, member, timeout2, waiting) {
   return next === void 0 ? void 0 : taken(own, next, waiting);
 }
 async function firstUnacknowledged(folder, own) {
-  const asked = await askedBy(own.outbox, ASKS.acknowledge);
+  const asked = await askedBy(own.outbox, ASKS2.acknowledge);
   return readViews(folder, async (views) => {
     const next = (await views.head(own.member)).unacknowledged.find((id) => !asked.has(id));
     return next === void 0 ? void 0 : postOrStandIn(views, BoardId.parse(next));
@@ -6200,7 +6223,7 @@ async function firstUnacknowledged(folder, own) {
 function taken(own, post3, timing) {
   const { id } = post3;
   const ack = async () => {
-    const asked = { message: id, fact: ASKS.acknowledge, attempt: BoardId.fresh(timing.clock) };
+    const asked = { message: id, fact: ASKS2.acknowledge, attempt: BoardId.fresh(timing.clock) };
     await writeRequest(own, requestFileName(asked), acknowledgeRequest(), timing);
   };
   return { message: handedItem(post3), ack };
@@ -6222,7 +6245,7 @@ async function post(folder, { from, to, text: text2, replyTo, id }, { timing, st
 async function markRead(folder, id, reader, { timing, starter }) {
   const own = await ownFoldersOf(folder, reader);
   await tidyOutbox(folder, own, timing);
-  const asked = { message: id, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
+  const asked = { message: id, fact: ASKS2.read, attempt: BoardId.fresh(timing.clock) };
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, reader);
   const message = await unlessTheViewsCannotBeRead(() => readMessage(folder, id, reader), NOT_READ);
@@ -6284,6 +6307,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     memberState: members.memberState,
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
+    ownPresence: members.ownPresence,
     posts: (reader, from) => posts(folder, reader, from, timing),
     nextUnread: (member, { session, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout2, new Set(except.map(String)), waiting),
     startRun: async (member, session) => {
@@ -19608,19 +19632,19 @@ function requireOwn(client, member, what) {
 }
 
 // src/nats/unread-walk.mjs
-var ASKS2 = Object.freeze({ timeLeft: "time-left", read: "read", settle: "settle", post: "post" });
+var ASKS3 = Object.freeze({ timeLeft: "time-left", read: "read", settle: "settle", post: "post" });
 function* lookWalk(entries, passing) {
   let worked = false;
   for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
     const address = addressOrUndefined(key);
     if (address !== void 0 && passing.has(address.id.toString())) continue;
-    if (worked && !(yield { ask: ASKS2.timeLeft })) return void 0;
+    if (worked && !(yield { ask: ASKS3.timeLeft })) return void 0;
     worked = true;
-    if (address === void 0 || (yield { ask: ASKS2.read, address })) {
-      yield { ask: ASKS2.settle, key };
+    if (address === void 0 || (yield { ask: ASKS3.read, address })) {
+      yield { ask: ASKS3.settle, key };
       continue;
     }
-    const found = yield { ask: ASKS2.post, address };
+    const found = yield { ask: ASKS3.post, address };
     if (found !== void 0) return found;
   }
   return void 0;
@@ -19964,13 +19988,13 @@ function unreadOf(client, member, wakes) {
   }
   function firstNotIn(passing, entries, deadline2) {
     return answeredWalk(lookWalk(entries, passing), {
-      [ASKS2.timeLeft]: () => clock.now() < deadline2,
-      [ASKS2.read]: ({ address }) => isRead(address),
-      [ASKS2.settle]: async ({ key }) => {
+      [ASKS3.timeLeft]: () => clock.now() < deadline2,
+      [ASKS3.read]: ({ address }) => isRead(address),
+      [ASKS3.settle]: async ({ key }) => {
         await client.removeKey(BUCKETS.unread, key);
         entries.delete(key);
       },
-      [ASKS2.post]: async ({ address }) => {
+      [ASKS3.post]: async ({ address }) => {
         const post3 = await postAt(client, address).catch(standInWhereUnreadable(address.id));
         return post3 === void 0 ? void 0 : handedItem(post3);
       }
@@ -20048,6 +20072,7 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     memberState: members.memberState,
     facts: as(facts2),
     present: members.present,
+    ownPresence: members.ownPresence,
     posts: as(posts2),
     show: as(show2),
     nextUnread: as(nextUnread2),
@@ -20097,7 +20122,7 @@ async function markRead2(client, connection, id, reader, timing) {
   const message = BoardId.parse(String(id));
   const found = await client.whileOpen(shownMessage(client, message));
   refuseUnlessRecipient({ to: found.isToTheMember ? client.member : void 0 }, reader, message);
-  const asked = { message, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
+  const asked = { message, fact: ASKS2.read, attempt: BoardId.fresh(timing.clock) };
   const door = requestsOf3(connection, timing.clock, { held: async (now) => await isHeldAt(now, found.subjectOf("read")) || void 0 });
   return submitRead(door, asked, readRequest(), { timing, reachWithin: timing.leases.connection });
 }

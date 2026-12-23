@@ -10,20 +10,11 @@ const here = { conversation: 'conversation-b', harness: THIS_PROCESS };
 const presentFor = (session, harness = THIS_PROCESS) => ({ present: true, session, harness });
 const ABSENT = { present: false };
 
-test('Stop sends the agent back nowhere the member is present for its own conversation', () => {
-  for (const last of [undefined, at('r1', 1), at('r2', 1)]) assert.equal(stopDecision({ presence: presentFor('conversation-b'), here, now: at('r2', 1), last }), 'nothing', JSON.stringify(last));
-});
-
-test('Stop sends the agent back where the member is present for another conversation of its own agy process, which a fork or a clear left behind', () => {
-  assert.equal(stopDecision({ presence: presentFor('conversation-a'), here, now: at('r1', 1), last: undefined }), 'start');
+test("Stop sends the agent back only where its conversation needs a receiver of its own, as the shared rule decides it", () => {
+  assert.equal(stopDecision({ presence: presentFor('conversation-b'), here, now: at('r2', 1), last: undefined }), 'nothing', 'present for its own conversation');
+  assert.equal(stopDecision({ presence: presentFor('conversation-a', ANOTHER_PROCESS), here, now: at('r1', 1), last: undefined }), 'nothing', 'present for another process');
+  assert.equal(stopDecision({ presence: presentFor('conversation-a'), here, now: at('r1', 1), last: undefined }), 'start', 'present for another conversation of its own process');
   assert.equal(stopDecision({ presence: presentFor('conversation-a'), here, now: at('r1', 1), last: at('r1', 1) }), 'nothing', 'and only once until a receiver is armed or a prompt typed, as anywhere else');
-});
-
-test('Stop sends the agent back nowhere the member is present for a conversation of another agy process, or of a process it cannot tell, which it does not take over', () => {
-  for (const presence of [presentFor('conversation-a', ANOTHER_PROCESS), { present: true, session: 'conversation-a' }, { present: true }]) {
-    assert.equal(stopDecision({ presence, here, now: at('r1', 1), last: undefined }), 'nothing', JSON.stringify(presence));
-  }
-  assert.equal(stopDecision({ presence: presentFor('conversation-a'), here: { ...here, harness: undefined }, now: at('r1', 1), last: undefined }), 'nothing', 'its own process unknown');
 });
 
 test('Stop sends the agent back where the member is not present and the conversation never sent it back', () => {

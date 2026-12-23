@@ -54,9 +54,9 @@ setInterval(() => {}, 60_000);`;
 const isWhatClaudeReads = (stdout) => stdout === '' || JSON.parse(stdout)?.constructor === Object;
 
 test("the plugin runs the receiver in the background at SessionStart and UserPromptSubmit, and the state door, in the foreground, at every other event the claude row maps and at its harness's end", () => {
-  assert.deepEqual(Object.keys(HOOKS).sort(), ['PostToolUse', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit']);
+  assert.deepEqual(Object.keys(HOOKS).sort(), ['PostToolUse', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'StopFailure', 'UserPromptSubmit']);
   for (const event of ['SessionStart', 'UserPromptSubmit']) assert.deepEqual([/board-receive\.mjs/.test(hookOf(event).command), hookOf(event).asyncRewake], [true, true], event);
-  for (const event of ['PreToolUse', 'PostToolUse', 'Stop', 'SessionEnd']) assert.deepEqual([/board-state\.mjs/.test(hookOf(event).command), hookOf(event).asyncRewake], [true, undefined], event);
+  for (const event of ['PreToolUse', 'PostToolUse', 'Stop', 'StopFailure', 'SessionEnd']) assert.deepEqual([/board-state\.mjs/.test(hookOf(event).command), hookOf(event).asyncRewake], [true, undefined], event);
 });
 
 test('A27 without BOARD_MEMBER each of the plugin\'s hooks touches no board, exits 0 and answers an object Claude Code reads, saying the session is not on the board', async () => {

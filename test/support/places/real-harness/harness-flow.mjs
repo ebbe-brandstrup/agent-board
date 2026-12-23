@@ -1,13 +1,13 @@
 import { describe, before, after, casesInOrder, eventually } from '../../values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { access, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { newLocalBoard } from '../local/board-factory.mjs';
 import { scratchFolders } from '../scratch.mjs';
 import { allInTurn } from '../run-board.mjs';
-import { HARNESS_SETUPS, leftOutUnlessOffered } from '../../values/harness-setups.mjs';
+import { HARNESS_SETUPS, leftOutUnlessOffered, leftOutWhereOffered } from '../../values/harness-setups.mjs';
 import { GRANTS, MEMBERS } from '../../values/members.mjs';
-import { holdUntil } from '../../values/scripted-model/script.mjs';
+import { failTurn, heldToolRuns, holdUntil } from '../../values/scripted-model/script.mjs';
 import { installedHarness, startRealHarness } from './real-harness.mjs';
 
 const { builder, critic } = MEMBERS;
@@ -35,6 +35,8 @@ export function harnessFlow(name) {
     let root;
     let window;
     let session;
+    /** The message the aborted-turn cases follow: handed to the session in the turn its user aborted. */
+    let handedBeforeTheAbort;
     before(async () => {
       board = await newLocalBoard({ leases: { undeliverable: UNDELIVERABLE_MS } });
       await board.grant(GRANTS);
@@ -83,15 +85,22 @@ export function harnessFlow(name) {
       assert.ok(session, 'the member record names the session');
       await eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 1, 'one receiver runs for the session');
       const posted = await post('idle wake');
-      const facts = await eventually(signal, () => factsOf(posted), ({ answered }) => answered !== undefined, `message ${posted.id} is answered`);
-      assert.ok(facts.read <= facts.answered, `read ${facts.read} before answered ${facts.answered}`);
+      await eventually(signal, () => factsOf(posted), ({ read, answered }) => read !== undefined && answered !== undefined, `message ${posted.id} is read and answered`);
       await becomes(signal, 'listening');
     });
 
-    test("a turn's tool renews the turn as it starts, and again as it ends, before the model is asked for its next answer", async ({ signal }) => {
+    test("a turn is renewed while it runs, before its model is asked or once its tool starts, and again once its tool ends, before the model is asked for its next answer", async ({ signal }) => {
       const released = path.join(root, 'tmp', 'release-renewals');
-      await window.type(holdUntil(released));
-      const started = await eventually(signal, recordNow, ({ turn, layerChangedAt, turnSince }) => turn === 'in' && layerChangedAt > turnSince, "the tool's start renews the turn");
+      const hold = holdUntil(released);
+      const asked = harness.model.pause();
+      await window.type(hold);
+      await eventually(signal, () => asked.held, (held) => held.some(({ text }) => text.includes(hold)), 'the model is asked for its answer to the prompt');
+      const beforeTheModel = await eventually(signal, recordNow, ({ turn }) => turn === 'in', 'the turn the prompt started is recorded');
+      asked.resume();
+      await eventually(signal, () => access(heldToolRuns(released)).then(() => true, () => false), (runs) => runs, 'the tool that holds the turn runs');
+      const whileItRuns = await recordNow();
+      assert.equal(whileItRuns.turn, 'in');
+      assert.ok(beforeTheModel.layerChangedAt > beforeTheModel.turnSince || whileItRuns.layerChangedAt > beforeTheModel.layerChangedAt, 'the turn was renewed while it runs, before its model was asked or once its tool started');
       const pause = harness.model.pause();
       const answered = harness.model.turns.length;
       await writeFile(released, '');
@@ -99,7 +108,7 @@ export function harnessFlow(name) {
       const { turn, layerChangedAt } = await recordNow();
       assert.equal(harness.model.turns.length, answered, 'the model has answered nothing since it paused');
       assert.equal(turn, 'in');
-      assert.ok(layerChangedAt > started.layerChangedAt, "the tool's end renewed the turn");
+      assert.ok(layerChangedAt > whileItRuns.layerChangedAt, "the turn was renewed once its tool ended");
       pause.resume();
       await becomes(signal, 'listening');
     });
@@ -109,6 +118,47 @@ export function harnessFlow(name) {
       await release();
       await readBy(signal, posted);
       await becomes(signal, 'listening');
+    });
+
+    test('a turn that ends on a model error ends, and its member listens; the next post is read', { skip: leftOutUnlessOffered(setup, 'endOnModelError') }, async ({ signal }) => {
+      await becomes(signal, 'listening');
+      const { since: listeningSince } = (await board.run(['state', critic])).value;
+      await window.type(failTurn());
+      await eventually(signal, () => harness.model.turns, (turns) => turns.some(({ decision }) => 'refuse' in decision), 'the model refuses the turn');
+      await eventually(signal, () => board.run(['state', critic]), ({ value }) => value.state === 'listening' && value.since > listeningSince, `${critic} listens again once the refused turn has ended`);
+      const next = await post('after the model error');
+      await readBy(signal, next);
+      await becomes(signal, 'listening');
+    });
+
+    test('an aborted turn ends, and its member listens with one receiver; a message it was handed is read, or undeliverable while the member listens', async ({ signal }) => {
+      const { posted, release } = await handedInAHeldTurn(signal, 'before the abort');
+      await harness.abort(window);
+      await release();
+      await becomes(signal, 'listening');
+      await eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 1, 'one receiver serves the session');
+      const outcome = await eventually(signal, () => factsOf(posted), ({ read, undeliverable }) => read !== undefined || undeliverable !== undefined, `message ${posted.id} has an outcome`);
+      assert.ok(outcome.read !== undefined || outcome.undeliverable.state === 'listening', JSON.stringify(outcome));
+      handedBeforeTheAbort = posted;
+    });
+
+    test('after an aborted turn the next post is read with no prompt typed, and what the abort left in the editor is read once its user sends it, each message handed to the model once', { skip: leftOutUnlessOffered(setup, 'wakeAfterAbort') }, async ({ signal }) => {
+      const next = await post('after the abort');
+      await readBy(signal, next);
+      await becomes(signal, 'listening');
+      await window.keys('Enter');
+      await readBy(signal, handedBeforeTheAbort);
+      await becomes(signal, 'listening');
+      assert.deepEqual([handedBeforeTheAbort, next].map(({ id }) => harness.model.handOvers(id)), [1, 1], 'each message was handed to the model once');
+    });
+
+    test('after an aborted turn, what waited is read once its user sends a prompt, each message handed to the model once', { skip: leftOutWhereOffered(setup, 'wakeAfterAbort') }, async ({ signal }) => {
+      const next = await post('after the abort');
+      await eventually(signal, () => factsOf(next), ({ undeliverable }) => undeliverable?.state === 'listening', `message ${next.id} waits, undeliverable while the member listens`);
+      await window.type('go on');
+      for (const waited of [handedBeforeTheAbort, next]) await readBy(signal, waited);
+      await becomes(signal, 'listening');
+      assert.deepEqual([handedBeforeTheAbort, next].map(({ id }) => harness.model.handOvers(id)), [1, 1]);
     });
 
     test('compaction between turns keeps the session and leaves one receiver serving it, and a message posted after it is read', async ({ signal }) => {

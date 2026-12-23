@@ -64,9 +64,9 @@ const scratch = scratchFolders('board-codex-hooks-');
 const runHook = (event, env) => runProcess('/bin/sh', ['-c', hookOf(event).command], { env: hookEnv(env), stdin: harnessEvent('codex', event), cwd: DOOR });
 
 test('the hooks file starts the receiver at SessionStart, reads the prompt at UserPromptSubmit, and runs the state door at every other event the codex row maps', () => {
-  assert.deepEqual(Object.keys(INSTALLED).sort(), ['PostToolUse', 'PreToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit']);
+  assert.deepEqual(Object.keys(INSTALLED).sort(), ['Interrupt', 'PostToolUse', 'PreToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit']);
   const commandOf = (event) => /\/(board-[a-z]+)\.mjs" --harness codex$/.exec(hookOf(event).command)?.[1];
-  assert.deepEqual(Object.fromEntries(Object.keys(INSTALLED).map((event) => [event, commandOf(event)])), { SessionStart: 'board-receive', UserPromptSubmit: 'board-read', PreToolUse: 'board-state', PostToolUse: 'board-state', Stop: 'board-state' });
+  assert.deepEqual(Object.fromEntries(Object.keys(INSTALLED).map((event) => [event, commandOf(event)])), { SessionStart: 'board-receive', UserPromptSubmit: 'board-read', PreToolUse: 'board-state', PostToolUse: 'board-state', Stop: 'board-state', Interrupt: 'board-state' });
 });
 
 test("A27 without BOARD_MEMBER each door's hook touches no board, exits 0 and prints nothing, as Codex takes a hook's output", async () => {

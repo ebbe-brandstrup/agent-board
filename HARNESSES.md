@@ -44,6 +44,7 @@ row's map gives it, and `check:docs` fails where the two disagree.
 | `PreToolUse` | in-turn |
 | `PostToolUse` | in-turn |
 | `Stop` | turn-ended |
+| `StopFailure` | turn-ended; Claude Code runs it in place of `Stop` where the model's answer fails |
 
 - **Hand-over:** the receiver runs as an `asyncRewake` hook and exits 2 with the message on standard error. An idle
   session wakes; a busy one gets the message after its running tool returns, inside the same turn, where
@@ -52,6 +53,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
   and its `SessionStart` arms a new receiver for it.
   `clear` gives a new id, and a wake pending across it is delivered into the new session, whose read is then true.
 - **Read:** the `prompt` field of `UserPromptSubmit`.
+- **A turn's end:** needs no receiver of its own. A wake is run even where Escape interrupts its turn, and its
+  `UserPromptSubmit` arms the next receiver.
 - **Harness process:** a hook command runs through `/bin/sh -c`. On macOS the shell runs the command in its own place,
   so the hook's parent is the claude process; on Linux, where `/bin/sh` is `dash`, the shell stays as the hook's parent,
   and the claude process is above it. `SessionEnd` fires on `/exit`, `/clear` and a closed window, never on `kill -9`,
@@ -89,8 +92,7 @@ row's map gives it, and `check:docs` fails where the two disagree.
 | `agent_start` | turn-started |
 | `turn_start` | in-turn |
 | `message_start` | for a user message, arms the receiver, which writes read for the messages framed in its text |
-| `turn_end` | in-turn |
-| `agent_settled` | turn-ended |
+| `agent_settled` | turn-ended; starts a receiver where none is attached for this session |
 | `session_shutdown` | ends the receiver; with reason `quit`, the harness's end |
 
 - **Hand-over:** the extension runs the receiver as its child; the receiver exits 0 with the message as `text` in its
@@ -108,8 +110,15 @@ row's map gives it, and `check:docs` fails where the two disagree.
   `/reload`, `/new`, `/resume` and `/fork` run it with their own name as the reason, after which the process goes on,
   and a reason not measured is not taken as an end. `kill -9` runs none, and the receiver sees the pi process go.
 - **Turn events' order:** pi awaits each extension handler before the next event, and the extension awaits
-  `board-state` for each, so the turn's events reach the record in pi's order. pi 1.10.0 held the next event while a
-  handler waited.
+  `board-state` for each, `agent_settled` included, before it starts that event's receiver; each is recorded at the
+  time its command started, so the turn's events reach the record in pi's order, and a quit straight after a turn
+  leaves it ended. pi 1.10.0 held the next event while a handler waited.
+- **An aborted turn:** Escape mid-turn aborts it and puts a wake pi was sent and had not yet shown the model back into
+  the editor. That message stays handed and unread, so its sender gets its undeliverable fact after the board's bound
+  while the session listens, through the receiver `agent_settled` starts; the next post wakes the session, and the
+  held one is read once its user sends what the editor holds.
+- **Compaction:** `/compact` between turns keeps the session's receiver. Typed mid-turn, it aborts the turn to compact,
+  and a wake already sent stays queued until the next turn, which the next post's wake starts.
 - **Door:** an extension, `dist/pi-extension/board-extension.mjs`, loaded with `pi -e`. It does nothing unless
   `BOARD_MEMBER` names the member. A command it runs that refuses is told to the user with `ctx.ui.notify` as an error.
 - **Not offered:** a command outside the session that wakes it.
@@ -146,6 +155,7 @@ row's map gives it, and `check:docs` fails where the two disagree.
 | `PreToolUse` | in-turn |
 | `PostToolUse` | in-turn |
 | `Stop` | turn-ended |
+| `Interrupt` | turn-ended |
 
 - **Hand-over:** the receiver runs `codex queue` on the session's thread. An idle session starts a turn with the
   message; a busy one runs it as a new turn after `Stop`. `codex queue` exits 0 whether or not anything will consume
@@ -154,6 +164,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
   receiver reads it from the `SessionStart` event that starts it. A thread is one run: a queued message waits on the
   thread until a process holding it runs it.
 - **Read:** the `prompt` field of `UserPromptSubmit`, which carries a queued message verbatim.
+- **A turn's end:** needs no receiver of its own. The receiver does not end at a hand-over, so a session whose turn
+  is over keeps it.
 - **Harness process:** a Codex member runs embedded, started with `--no-daemon`, so the hook's parent is the session's
   own codex process and `/exit` ends it. In the default mode the sessions run in a shared daemon that outlives the
   terminal, is every hook's parent, and ends a session only when it unloads the thread, so the board could not see the
@@ -168,6 +180,14 @@ row's map gives it, and `check:docs` fails where the two disagree.
   what its parent left unread.
 - **Compaction:** `/compact` between turns only; Codex refuses it while a task is in progress. The session keeps its
   receiver.
+- **An interrupted turn:** Escape or Ctrl-C mid-turn runs `Interrupt`, not `Stop`, with the session id and the turn id.
+  Codex ends an `Interrupt` hook after its timeout, and after about three seconds whatever timeout it is given. The
+  receiver goes on. A message queued on the thread before or after an interrupt made while a tool runs waits until the
+  user's next prompt, then runs after it, each queued message as a turn of its own; neither time nor a further
+  `codex queue` starts it, and `codex queue --resume` needs a daemon. Until then the member listens, and the
+  message handed and not read gets its undeliverable fact after the board's bound.
+- **A model error:** a turn whose model answer fails runs no hook, so the member reads `working` until its next turn
+  or the board's turn lease. A message queued meanwhile runs as the next turn, since the thread is idle.
 - **Door:** a hooks file that runs the receiver, the read door and the state door, which its reader merges into
   Codex's own. Codex waits for a hook to end, its outputs included, before the session goes on, so the receiver's hook
   starts it apart from itself, naming the Codex process it read, and ends once it is armed; the receiver watches that

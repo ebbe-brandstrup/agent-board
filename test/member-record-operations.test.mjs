@@ -205,3 +205,11 @@ test("present names, beside the member's presence and armed receiver, the sessio
   await ops.recordBaseline(critic, armed(START + 1000));
   assert.deepEqual(await ops.present(critic), { present: true, receiver: waiter, session: session.toString(), harness });
 });
+
+test("a member's own presence is its record as its last write left it, where another reader's read may still see none", async () => {
+  const { store, ops } = operations();
+  await ops.recordBaseline(critic, armed(START + 5000));
+  store.read = async () => undefined;
+  assert.deepEqual(await ops.ownPresence(critic), { present: true, receiver: waiter, session: 'the-session', harness });
+  assert.deepEqual(await ops.present(critic), { present: false });
+});

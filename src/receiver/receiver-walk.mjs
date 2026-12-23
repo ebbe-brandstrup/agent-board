@@ -1,14 +1,13 @@
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { fitsWake, framed, RENEWAL_NOTE, wakeRoom, wakeText } from './frame.mjs';
-import { harnessEnded } from './harness-end.mjs';
 import { handOverCommand } from './harness-rows.mjs';
 import { ASKS } from './receiver-asks.mjs';
+import { armedWaiter, leased, waiterEnded, waiterEndedQuietly } from './waiter.mjs';
 
 export { ASKS, RECEIVER_WALK } from './receiver-asks.mjs';
+export { armedWaiter, RENEWALS_PER_LEASE } from './waiter.mjs';
 
-/** How many times a receiver renews its waiter lease within the lease each renewal writes. */
-export const RENEWALS_PER_LEASE = 3;
 
 /**
  * The longest a receiver waits on the board at once. Between waits it learns whether a newer
@@ -89,6 +88,8 @@ const NOW = Object.freeze({ ask: ASKS.time });
  * - `{ ask: ASKS.time }`: the time, in milliseconds.
  * - `{ ask: ASKS.harnessProcess }`: the harness process the session runs in, undefined where it cannot be read.
  * - `{ ask: ASKS.armed }`: the member's armed receiver, undefined where none is armed.
+ * - `{ ask: ASKS.presence }`: the member's presence, `{ present, receiver?, session?, harness? }`, from its own record as
+ *   its last write left it, as the board's `ownPresence` reads it.
  * - `{ ask: ASKS.record, event }`: anything, once `event` (`member-events.mjs`) is recorded on the member's record.
  * - `{ ask: ASKS.startRun, session }`: nothing, once a new run of `session` is started.
  * - `{ ask: ASKS.lastWake }`: the time of the member's last wake, undefined where it was never woken.
@@ -109,6 +110,8 @@ const NOW = Object.freeze({ ask: ASKS.time });
  * @param {object} input.harness the harness's row
  * @param {SessionId} input.session the harness's session, whose run each wake hands messages to
  * @param {boolean} [input.newRun] whether this receiver starts a new run of its session
+ * @param {boolean} [input.atTurnEnd] whether it is started for its session's turn end, so it arms only
+ *   where the session needs a receiver of its own (`armingGrounds`)
  * @param {number} [input.timeout] milliseconds after which the receiver ends, where that comes before its row's `longestWait`
  * @param {number} input.harnessEnd the board's harness-end lease, as `harnessEnded` watches for it
  * @param {number} input.presence the board's presence lease: the milliseconds each arming and renewal
@@ -119,18 +122,20 @@ const NOW = Object.freeze({ ask: ASKS.time });
  * @returns {Generator<object, { handedOver: string[], failed: { id: string, status: unknown }[], ended: string,
  *   exit?: { stream: string, status: number, text: string } }, unknown>} whose result is the ids handed
  *   over, the hand-overs that failed, and why it ended: `handed-over` or `renewed` (with the `exit` its
- *   row makes), `newer-receiver`, `not-armed`, `session-ended`, `stopped` or `timeout`
+ *   row makes), `newer-receiver`, `not-armed`, `not-needed`, `session-ended`, `stopped` or `timeout`
  * @throws {BoardRefusal} `bad-record`, before any ask, for a session that is not a `SessionId`; any
  *   failed answer it does not take as the board's answer, a failure to commit a wake included
  */
-export function* receiverWalk({ member, harness, session, newRun = false, timeout = Infinity, interval, presence, harnessEnd, receiver }) {
+export function* receiverWalk({ member, harness, session, newRun = false, atTurnEnd = false, timeout = Infinity, interval, presence, harnessEnd, receiver }) {
   requireSessionId(session);
   const startedAt = yield NOW;
   const outcome = { handedOver: [], failed: [] };
   const endedFirst = endedInItsProcess(yield { ask: ASKS.process });
   if (endedFirst !== undefined) return { ...outcome, ended: endedFirst };
   if (timeout <= 0) return { ...outcome, ended: 'timeout' };
-  const { waiter, renewalDue } = yield* armedWaiter({ session, receiver, presence });
+  const arming = yield* armedWaiter({ session, receiver, presence, atTurnEnd });
+  if (arming === undefined) return { ...outcome, ended: 'not-needed' };
+  const { waiter, renewalDue } = arming;
   yield { ask: ASKS.serving };
   let ended;
   try {
@@ -141,61 +146,6 @@ export function* receiverWalk({ member, harness, session, newRun = false, timeou
   }
   yield* waiterEnded(waiter, harnessEnd);
   return ended;
-}
-
-/**
- * Arms a receiver as its member's by recording what the receiver is on the member's record
- * (`member-events.mjs`). Every event names the receiver as the waiter and its session, and carries
- * the receiver's time as `at`.
- *
- * It arms with one event (`waiter-armed`), in place of the receiver it reads armed just before,
- * which makes the receiver the member's armed receiver, the record's waiter, with a lease of
- * `presence` and the harness process the receiver serves, read before arming, so no reader sees the
- * receiver armed and not yet present. The read sees every arming that landed before it, so an arming
- * is left out only where another receiver armed between that read and the write, or where the write
- * is made again after a newer arming; this receiver is then not armed. Which record each later event
- * changes is the record's rules' to decide: a renewal (`renewed`) and a waiter's end (`waiter-ended`)
- * apply only while the record holds this receiver as its waiter, so a receiver a newer arming
- * retired renews and ends nothing, however it ends.
- *
- * @returns {Generator<object, { waiter: object, renewalDue: number }, unknown>} whose result is the
- *   armed waiter, as `waiterEnded` ends it, and when the next renewal of its lease is due,
- *   `RENEWALS_PER_LEASE` to a lease
- */
-export function* armedWaiter({ session, receiver, presence }) {
-  const harness = yield { ask: ASKS.harnessProcess };
-  const replaces = yield { ask: ASKS.armed };
-  const waiter = { session, receiver, presence, harness };
-  return { waiter, renewalDue: yield* leased(waiter, 'waiter-armed', { harness, replaces }) };
-}
-
-/** Records `kind` with a waiter lease of `presence` from now, and says when its renewal is due. */
-function* leased(waiter, kind, fields = {}) {
-  const at = yield NOW;
-  yield* recorded(waiter, kind, { at, until: at + waiter.presence, ...fields });
-  return at + waiter.presence / RENEWALS_PER_LEASE;
-}
-
-function* recorded({ session, receiver }, kind, fields) {
-  yield { ask: ASKS.record, event: { kind, session, waiter: receiver, ...fields } };
-}
-
-/**
- * Records the waiter ended, so it is not attached for the rest of its lease; first, where its
- * session has ended by then, the end of the harness process its arming recorded (`harnessEnded`).
- */
-function* waiterEnded(waiter, harnessEnd) {
-  if (yield* harnessEnded(harnessEnd, ASKS)) yield* recorded(waiter, 'harness-ended', { at: yield NOW, harness: waiter.harness });
-  yield* recorded(waiter, 'waiter-ended', { at: yield NOW });
-}
-
-/** Where recording the end fails too, the error being thrown stays the one the caller learns of; the waiter lapses with its lease. */
-function* waiterEndedQuietly(waiter, harnessEnd) {
-  try {
-    yield* waiterEnded(waiter, harnessEnd);
-  } catch {
-    // reported by the error that ended the receiver
-  }
 }
 
 /** Serves the session as the member's armed receiver until the receiver must end; `receiverWalk` says how. */

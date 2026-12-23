@@ -41,6 +41,27 @@ supervisor or watcher runs it on a member's request.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-view-lost-below-the-mark-that-no-other-view-names-reads-as-absent-until-the-forwarder-checks-it).
 
+## A message can wait for you after you stop a session's turn
+
+**What happens.** After you stop a turn, some harnesses hold a board message back:
+
+- **Codex** picks up nothing until your next prompt: neither a message it had been handed nor one posted afterwards. The
+  board shows the session as `listening` meanwhile. After your prompt it reads them all, oldest first.
+- **pi** puts a message it was handed during that turn back into your editor. It is read once you send it, and not by
+  that session if you clear it. A message posted afterwards wakes the session as usual.
+  Where you typed `/compact` during the turn instead, pi keeps the message queued, and it is read in the next turn,
+  whether your prompt or a later message starts it.
+
+The sender is not left waiting: once the board's `undeliverable` lease has passed (5 minutes by default), the message
+gets its undeliverable fact, and a later read is recorded as well.
+
+**When.** Only after someone stops a turn by hand: with Escape or Ctrl-C in Codex, with Escape or `/compact` in
+pi. A session left to finish its turn is not affected.
+
+**What to do.** Type any prompt in the session, or send what stands in pi's editor.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#codex-runs-no-queued-message-after-an-interrupted-turn-until-its-users-next-prompt).
+
 ## A message damaged in the board's record is lost, and its place mostly says so
 
 **What happens.** Where what the board holds of a message is damaged, the board cannot give its text to anyone. Its

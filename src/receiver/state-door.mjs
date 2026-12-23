@@ -123,3 +123,16 @@ export async function recordHarnessEnd({ board, member, end, harnessProcess }) {
   const { port, timing } = await board();
   await port.recordBaseline(member, { kind: 'harness-ended', session: end.session, at: timing.clock.now(), harness });
 }
+
+/**
+ * Whether a harness's event ends the session's turn, by its row's map (`meaningOf`), wherever the row
+ * names its events; it reads no session.
+ *
+ * @param {object} harness the harness's row
+ * @param {{ input: string, event?: string }} given what the event gave on standard input, and `--event`
+ * @returns {boolean}
+ * @throws {BoardRefusal} `bad-invocation` for `--event` given to a row that names its events in the event
+ */
+export function endsTurn(harness, given) {
+  return meaningOf(harness, eventNameOf(harness, { input: given.input, argument: given.event })) === 'turn-ended';
+}

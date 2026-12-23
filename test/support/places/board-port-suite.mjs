@@ -14,6 +14,8 @@ const [session, otherSession] = [SessionId.parse('session-one'), SessionId.parse
 const [first, second] = [msOfTime('2026-12-01T10:00:00.000Z'), msOfTime('2026-12-01T10:00:07.250Z')];
 /** A presence lease that outlasts any case, and one that has lapsed by the time it is asked of. */
 const LONG_TTL_MS = 3_600_000;
+/** The end of a lease that lasts past any run of the suite, so a member armed with it is present while a case runs. */
+const LEASE_PAST_EVERY_RUN = msOfTime('2999-01-01T00:00:00.000Z');
 const LAPSED_TTL_MS = 1;
 /**
  * How long a look that is expected to end with none waits. Only such a look is given a timeout: a look
@@ -74,8 +76,8 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       return { delivered: marker.queued === undefined, id: marker.id.toString(), answer: marker };
     });
     const commit = async (port, ids, to = session, at = first) => port.commitWake(critic, { session: to, ids, at, follows: await port.lastWake(critic) });
-    /** Arms `receiver` as the critic's by recording its arming in place of the one the port reads armed, as a receiver does. */
-    const armedOn = async (port, receiver) => port.recordBaseline(critic, { kind: 'waiter-armed', session, waiter: receiver, at: first, until: first + LONG_TTL_MS, replaces: await port.armedReceiver(critic) });
+    /** Arms `receiver` as the critic's until `until` by recording its arming in place of the one the port reads armed, as a receiver does. */
+    const armedOn = async (port, receiver, until = first + LONG_TTL_MS) => port.recordBaseline(critic, { kind: 'waiter-armed', session, waiter: receiver, at: first, until, replaces: await port.armedReceiver(critic) });
 
     test('the next unread is the oldest post to the member that is not read, and it stays next until it is, with what the board verified its sender by', async () => {
       const port = portAs();
@@ -262,6 +264,16 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       await armedOn(port, newer);
       assert.equal((await portAs().armedReceiver(critic))?.toString(), newer.toString());
       assert.equal(await portAs(builder).armedReceiver(builder), undefined);
+    });
+
+    // A replica that has not seen the member's last write cannot be arranged on one server, so this case holds each
+    // board's answer to the member's own look; that the look sees past a lagging read is held by the operations' unit cases.
+    test("a member's own presence, looked at right after its arming, is present for the arming's session and names the receiver armed last", async () => {
+      const [earlier, newer] = [BoardId.fresh(systemClock), BoardId.fresh(systemClock)];
+      await armedOn(portAs(), earlier, LEASE_PAST_EVERY_RUN);
+      await armedOn(portAs(), newer, LEASE_PAST_EVERY_RUN);
+      const { present, receiver, session: of } = await portAs().ownPresence(critic);
+      assert.deepEqual([present, receiver?.toString(), of?.toString()], [true, newer.toString(), session.toString()]);
     });
 
     test('of receivers armed at once, each in place of the one it read armed, exactly one is the armed one, and it stays so', async () => {

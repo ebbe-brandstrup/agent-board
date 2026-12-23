@@ -98,13 +98,14 @@ async function markFramedMessagesRead({ input, member, io }) {
  * written before the answer, so a send-back it could not record is never made.
  *
  * The armed receiver, presence and the session and harness process they are for are read from one
- * state of the member's record (`present`), so a receiver's arming is never read as armed and not
- * yet present, which would send the agent back a second time.
+ * state of the member's own record as its last write left it (`ownPresence`), so a receiver's arming
+ * is never read as armed and not yet present, which would send the agent back a second time, and an
+ * arming a lagging read has not seen is never missed, which would leave the session without one.
  */
 async function sendBackToStartReceiver({ event, member, pluginRoot, io }) {
   const record = sendBackRecordOf(event);
   const port = await io.port();
-  const presence = await port.present(member);
+  const presence = await port.ownPresence(member);
   const here = { conversation: event.conversationId, harness: await io.harnessProcess() };
   const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
   if (stopDecision({ presence, here, now, last: await lastSendBack(io, record) }) === 'nothing') return HOOKS.stop.nothing;

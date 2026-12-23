@@ -1,7 +1,7 @@
 import { describe, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { commandLine, sandboxProfile } from './support/values/command-line.mjs';
-import { HARNESS_SETUPS, OFFERS, SCRIPTED_MODEL_KEY, harnessEnvironment, harnessHere, installedFiles, leftOutUnlessOffered, programOn } from './support/values/harness-setups.mjs';
+import { HARNESS_SETUPS, OFFERS, SCRIPTED_MODEL_KEY, harnessEnvironment, harnessHere, installedFiles, leftOutUnlessOffered, leftOutWhereOffered, programOn } from './support/values/harness-setups.mjs';
 
 const GIVEN = Object.freeze({
   root: '/tmp/case/claude',
@@ -96,6 +96,12 @@ describe('what a harness offers the flow is read from its row, true or the reaso
   test('an offer is false where it is offered and its reason where it is not, as a case is left out', () => {
     const setup = { offers: { resume: true, continue: true, fork: 'no fork here', compactionMidTurn: true, compactionKeepingReceiver: true } };
     assert.deepEqual([leftOutUnlessOffered(setup, 'resume'), leftOutUnlessOffered(setup, 'fork')], [false, 'no fork here']);
+  });
+
+  test('a case of what a harness does in place of an offer is left out where the offer is made, naming it, and run where it is not', () => {
+    const setup = { offers: { resume: true, fork: 'no fork here' } };
+    assert.deepEqual([leftOutWhereOffered(setup, 'fork'), leftOutWhereOffered(setup, 'resume')], [false, 'the harness offers resume, which the flow holds it to instead']);
+    assert.throws(() => leftOutWhereOffered({ offers: {} }, 'fork'), /fork/);
   });
 
   test('a row that does not say, or says neither true nor a reason, is refused rather than run', () => {

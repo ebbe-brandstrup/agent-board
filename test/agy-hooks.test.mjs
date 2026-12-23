@@ -47,7 +47,7 @@ function reaching({ present = false, presentFor = CONVERSATION, armed, refusal, 
   const calls = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
   const answers = {
-    present: () => ({ present, ...(present ? { session: presentFor, harness: AGY_PROCESS } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
+    ownPresence: () => ({ present, ...(present ? { session: presentFor, harness: AGY_PROCESS } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
     markRead: () => ({ recorded: true }),
   };
   const operation = (name) => async (...args) => {
@@ -287,9 +287,9 @@ test("an agy Stop made once a receiver's first write of its arming has landed, b
   assert.equal(await stop(), '{}', 'the receiver it started is present');
 });
 
-test("a Stop records the turn's end, then reads the member's presence and its armed receiver in one read of the board, so they are of one state of its record", async () => {
+test("a Stop records the turn's end, then reads the member's presence and its armed receiver in one read of its own record, so they are of one state of it as its last write left it", async () => {
   const reaches = reaching({ files: { '/transcript': typed(1) } });
   await decisionOf(reaches);
   const turnEnded = JSON.stringify({ kind: 'turn-ended', session: CONVERSATION, at: MADE, turnLease: TURN_LEASE });
-  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', critic.toString(), turnEnded], ['open'], ['present', critic.toString()]]);
+  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', critic.toString(), turnEnded], ['open'], ['ownPresence', critic.toString()]]);
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { harnessEndOf, recordHarnessEnd, recordTurn, recordTurnBeside, turnOf } from '../src/receiver/state-door.mjs';
+import { endsTurn, harnessEndOf, recordHarnessEnd, recordTurn, recordTurnBeside, turnOf } from '../src/receiver/state-door.mjs';
 import { applyLayer } from '../src/member-events.mjs';
 import { runSingleCommand } from '../src/command.mjs';
 import { STATE } from '../src/receiver/commands.mjs';
@@ -21,25 +21,34 @@ const turnFor = (harness, given) => {
   return turn === undefined ? undefined : { kind: turn.kind, session: turn.session.toString() };
 };
 
-/** Each row's mapped events as its harness gives them to a door: the event on standard input, and the arguments its door is run with for the event. */
+/** Each row's mapped events as its harness gives them to a door: the event on standard input, the arguments its door is run with for the event, and the session it names. */
 const MAPPED = {
-  claude: { arguments: () => ({}), session: recordedSession('claude'), events: { UserPromptSubmit: 'turn-started', PreToolUse: 'in-turn', PostToolUse: 'in-turn', Stop: 'turn-ended' } },
-  codex: { arguments: () => ({}), session: recordedSession('codex'), events: { UserPromptSubmit: 'turn-started', PreToolUse: 'in-turn', PostToolUse: 'in-turn', Stop: 'turn-ended' } },
-  agy: { arguments: (event) => ({ session: 'an-agy-conversation', event }), session: 'an-agy-conversation', events: { PreInvocation: 'turn-started', PostInvocation: 'in-turn', Stop: 'turn-ended' } },
+  claude: { arguments: () => ({}), session: (event) => recordingOf('claude', event).event.session_id, events: { UserPromptSubmit: 'turn-started', PreToolUse: 'in-turn', PostToolUse: 'in-turn', Stop: 'turn-ended', StopFailure: 'turn-ended' } },
+  codex: { arguments: () => ({}), session: (event) => recordingOf('codex', event).event.session_id, events: { UserPromptSubmit: 'turn-started', PreToolUse: 'in-turn', PostToolUse: 'in-turn', Stop: 'turn-ended', Interrupt: 'turn-ended' } },
+  agy: { arguments: (event) => ({ session: 'an-agy-conversation', event }), session: () => 'an-agy-conversation', events: { PreInvocation: 'turn-started', PostInvocation: 'in-turn', Stop: 'turn-ended' } },
 };
 
 test('A26 for each row, each event its map names writes its meaning for the session its row names', () => {
   for (const [harness, { arguments: given, session, events }] of Object.entries(MAPPED)) {
     for (const [name, kind] of Object.entries(events)) {
-      assert.deepEqual(turnFor(harness, { input: harnessEvent(harness, name), ...given(name) }), { kind, session }, `${harness} ${name}`);
+      assert.deepEqual(turnFor(harness, { input: harnessEvent(harness, name), ...given(name) }), { kind, session: session(name) }, `${harness} ${name}`);
     }
   }
-  const pi = { agent_start: 'turn-started', turn_start: 'in-turn', turn_end: 'in-turn', agent_settled: 'turn-ended' };
+  const pi = { agent_start: 'turn-started', turn_start: 'in-turn', agent_settled: 'turn-ended' };
   for (const [name, kind] of Object.entries(pi)) assert.deepEqual(turnFor('pi', { input: '', event: name, session: 'a-pi-session' }), { kind, session: 'a-pi-session' }, `pi ${name}`);
+});
+
+test("an event its row maps to the turn's end is the turn's end, wherever the row names it, and needs no session to be one; any other event is not", () => {
+  assert.equal(endsTurn(HARNESS_ROWS.pi, { input: '', event: 'agent_settled' }), true, 'pi agent_settled');
+  for (const name of ['Stop', 'Interrupt']) assert.equal(endsTurn(HARNESS_ROWS.codex, { input: harnessEvent('codex', name, { session_id: undefined }) }), true, `codex ${name}`);
+  for (const event of ['agent_start', 'turn_end', 'message_start', undefined]) assert.equal(endsTurn(HARNESS_ROWS.pi, { input: '', event }), false, `pi ${event}`);
+  assert.equal(endsTurn(HARNESS_ROWS.claude, { input: harnessEvent('claude', 'UserPromptSubmit') }), false, 'claude UserPromptSubmit');
+  assert.throws(() => endsTurn(HARNESS_ROWS.claude, { input: harnessEvent('claude', 'Stop'), event: 'Stop' }), refusedAs('bad-invocation'), '--event given to a row that names its events in the event');
 });
 
 test('A26 an event its row does not map writes nothing, and needs no session', () => {
   assert.equal(turnFor('claude', { input: harnessEvent('claude', 'SessionStart') }), undefined);
+  assert.equal(turnFor('pi', { input: '', event: 'turn_end', session: 'a-pi-session' }), undefined, "pi's turn_end, which pi runs straight before the turn_start of the next model call");
   assert.equal(turnFor('claude', { input: harnessEvent('claude', 'SessionStart', { session_id: undefined }) }), undefined);
   assert.equal(turnFor('agy', { input: harnessEvent('agy', 'PreToolUse'), event: 'PreToolUse' }), undefined);
   assert.equal(turnFor('pi', { input: 'a typed prompt', event: 'input' }), undefined);
