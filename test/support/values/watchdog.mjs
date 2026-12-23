@@ -29,6 +29,9 @@ const PROBE_EVERY_MS = 20;
 
 let casesEnded = false;
 
+/** The failures of `after` hooks, which this file's cases-ended hook fails the file with. */
+const failedTeardowns = [];
+
 /**
  * Ends the test file's process, failing and naming what still holds it, where it is still running
  * `WATCHDOG_MS` after its cases have ended: a timer, a socket or a child process a case or a failed
@@ -36,12 +39,14 @@ let casesEnded = false;
  * ended at the watchdog together rather than each at `CASE_LIMIT_MS`.
  * Its cases have ended where `node:test` says they have, at its first top-level `after` hook, which
  * this module registers as it is loaded, before any file's own; `node --test-force-exit` ends a run
- * at the same point. Ending the process closes the lifeline of every process it started
+ * at the same point. It also fails the file with every `after` hook that failed before it
+ * (`countedAfter`). Ending the process closes the lifeline of every process it started
  * (`startWatched` in `test/support/places/run-board.mjs`), so those end too.
  */
 nodeAfter(() => {
   casesEnded = true;
   later(endHeldProcess, WATCHDOG_MS).unref();
+  if (failedTeardowns.length > 0) throw new AggregateError(failedTeardowns, "a suite's teardown failed");
 });
 
 function endHeldProcess() {
@@ -167,11 +172,27 @@ function caseParts(args) {
 /** A hook's options come after its function. */
 const hookParts = ([run, given = {}]) => ({ leading: [run], given, trailing: [] });
 
+/**
+ * The `after` hook `run`, whose failure the file's cases-ended hook throws again. `node:test`
+ * reports a failed `after` of a `describe` but leaves it out of the run's failures and exit status,
+ * so a suite's teardown that finds what the suite left running would otherwise pass the gate.
+ */
+function countedAfter(run) {
+  return async function hook(...args) {
+    try {
+      return await run.apply(this, args);
+    } catch (error) {
+      failedTeardowns.push(error);
+      throw error;
+    }
+  };
+}
+
 export const test = limited(nodeTest, caseParts);
 export const it = limited(nodeIt, caseParts);
 export const describe = limited(nodeDescribe, caseParts);
 export const before = limited(nodeBefore, hookParts);
-export const after = limited(nodeAfter, hookParts);
+export const after = limited(nodeAfter, ([run, given = {}]) => hookParts([countedAfter(run), given]));
 export const beforeEach = limited(nodeBeforeEach, hookParts);
 export const afterEach = limited(nodeAfterEach, hookParts);
 
@@ -179,12 +200,17 @@ export const afterEach = limited(nodeAfterEach, hookParts);
  * Declares cases each of which builds on the state the one before it left, as a flow's cases do on
  * one session. Once a case has failed or run out of time, each later one is left out at once,
  * naming the case that failed, so a run reports the first failure rather than its consequences.
- * Called inside a `describe`; returns the `test` its cases are declared with.
+ * Called inside a `describe`; returns the `test` its cases are declared with, which takes a case's
+ * name, its options where it has any, as `node:test` does, and its function.
  */
 export function casesInOrder() {
   let failed;
   afterEach((context) => {
     if (!context.passed) failed ??= context.name;
   });
-  return (name, run) => test(name, async (context) => (failed === undefined ? run(context) : context.skip(`left out, as "${failed}" failed before it`)));
+  return (name, ...rest) => {
+    const run = rest.at(-1);
+    const options = rest.length > 1 ? rest[0] : {};
+    return test(name, options, async (context) => (failed === undefined ? run(context) : context.skip(`left out, as "${failed}" failed before it`)));
+  };
 }

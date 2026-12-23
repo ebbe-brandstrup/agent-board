@@ -2,6 +2,7 @@ import { describe, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { frameShown } from './support/values/frames.mjs';
 import { anthropicAnswer, anthropicTurn } from './support/values/scripted-model/anthropic.mjs';
+import { responsesAnswer, responsesTurn } from './support/values/scripted-model/openai-responses.mjs';
 import { answerTo, holdUntil } from './support/values/scripted-model/script.mjs';
 
 const POSTED = { id: '01JDQ0000000000000000R0001', thread: '01JDQ0000000000000000R0002' };
@@ -11,6 +12,10 @@ const REPLY = { board: '/tmp/door/board.mjs', as: 'run/critic' };
 describe('the scripted model answers a turn by its script', () => {
   test('a turn carrying a tool result ends with DONE, whatever its text asks', () => {
     assert.deepEqual(answerTo({ carriesToolResult: true, text: holdUntil('/tmp/x') }, { reply: REPLY }), { text: 'DONE' });
+  });
+
+  test('a turn carrying the result of a command still running waits on it again, so a held turn stays held', () => {
+    assert.deepEqual(answerTo({ carriesToolResult: true, running: 4242, text: '' }, { reply: REPLY }), { wait: 4242 });
   });
 
   test('a turn asking to hold calls the shell with a command that ends once the file exists', () => {
@@ -88,5 +93,50 @@ describe('the Messages interface', () => {
   test('a shell call asked of a request that offers no shell, as a side request, is answered with text', () => {
     const message = JSON.parse(anthropicAnswer({ model: 'scripted', tools: [] }, { shell: 'echo hi' }, '1').body);
     assert.deepEqual([message.content, message.stop_reason], [[{ type: 'text', text: 'OK' }], 'end_turn']);
+  });
+});
+
+describe('the Responses interface', () => {
+  const said = (text) => ({ type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
+  const result = (output) => ({ type: 'function_call_output', call_id: 'call_1', output });
+  const eventsOf = (body) => body.trim().split('\n\n').map((block) => JSON.parse(block.split('\n')[1].replace('data: ', '')));
+
+  test("a request's turn is its last input, as the text of the user's message", () => {
+    const request = { input: [said('context'), { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'OK' }] }, said('hello')] };
+    assert.deepEqual(responsesTurn(request), { carriesToolResult: false, text: 'hello' });
+  });
+
+  test("a turn whose last input is a tool's output carries a tool result, and names the command it says still runs", () => {
+    assert.deepEqual(responsesTurn({ input: [said('hold'), result('Chunk ID: a\nProcess exited with code 0\n')] }), { carriesToolResult: true, text: '' });
+    assert.deepEqual(responsesTurn({ input: [said('hold'), result('Wall time: 30.0 seconds\nProcess running with session ID 66488\n')] }), { carriesToolResult: true, running: 66488, text: '' });
+  });
+
+  test('a request given as a string is a turn of that text', () => {
+    assert.deepEqual(responsesTurn({ input: 'hello' }), { carriesToolResult: false, text: 'hello' });
+  });
+
+  test('a request with no input is refused', () => {
+    assert.throws(() => responsesTurn({ input: [] }), /holds an input/);
+  });
+
+  test('text is streamed as one assistant message, completed', () => {
+    const { contentType, body } = responsesAnswer({ tools: [] }, { text: 'OK' }, '7');
+    assert.equal(contentType, 'text/event-stream');
+    const events = eventsOf(body);
+    assert.deepEqual(events.map(({ type }) => type), ['response.created', 'response.output_item.added', 'response.output_text.delta', 'response.output_item.done', 'response.completed']);
+    assert.deepEqual(events.at(-1).response.output, [{ type: 'message', id: 'msg_7', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'OK', annotations: [] }] }]);
+  });
+
+  test('a shell call is a call of exec_command, and a wait a call of write_stdin on the running command, each waiting thirty seconds', () => {
+    const request = { tools: [{ name: 'exec_command' }, { name: 'write_stdin' }] };
+    const [shell] = eventsOf(responsesAnswer(request, { shell: 'echo hi' }, '3').body).at(-1).response.output;
+    assert.deepEqual([shell.type, shell.name, shell.call_id, JSON.parse(shell.arguments)], ['function_call', 'exec_command', 'call_3', { cmd: 'echo hi', yield_time_ms: 30000 }]);
+    const [wait] = eventsOf(responsesAnswer(request, { wait: 66488 }, '4').body).at(-1).response.output;
+    assert.deepEqual([wait.name, JSON.parse(wait.arguments)], ['write_stdin', { session_id: 66488, chars: '', yield_time_ms: 30000 }]);
+  });
+
+  test('a shell call asked of a request that offers no shell, as a side request, is answered with text', () => {
+    const [answer] = eventsOf(responsesAnswer({ tools: [] }, { shell: 'echo hi' }, '1').body).at(-1).response.output;
+    assert.deepEqual([answer.type, answer.content[0].text], ['message', 'OK']);
   });
 });

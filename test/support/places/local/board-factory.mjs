@@ -10,6 +10,9 @@ import { FORWARDER_LOG } from '../../../../src/local/forwarder-starter.mjs';
 import { commitOwnedRecord, readOwnedRecord } from '../../../../src/local/owned-record.mjs';
 import { loadSqlite } from '../../../../src/local/sqlite.mjs';
 import { MemberId } from '../../../../src/member-id.mjs';
+import { SessionId } from '../../../../src/session-id.mjs';
+import { handedTo } from '../../../../src/wake-record.mjs';
+import { wakeRecordAsRead } from '../../../../src/local/wake-records.mjs';
 import { afterAPass } from '../pass-marker.mjs';
 import { beganWith, CASE_WAKE_INTERVAL_MS } from '../case-boards.mjs';
 import { allInTurn, runBoard, startWatched, stopAll, valueOf } from '../run-board.mjs';
@@ -85,6 +88,9 @@ export async function withNoForwarder(base, scratch) {
  *   A case waits for a member's presence by asking this again, since the board signals no change of
  *   presence, and a watch on the folder that holds it, on macOS's FSEvents, starts late enough to
  *   miss the write; each ask goes through the port in this process, so it starts no process.
+ * - `handedTo(member, session)` resolves to the ids of the messages the member's wake record holds as
+ *   handed to the current run of `session`. The record drops a message at its next change once the
+ *   board holds its read, so a case reads this only while the message is unread.
  *
  * Forwarders may run on this board only between `allowForwarders()` or `start()` and the next
  * `stop()` or `killForwarders()`. At any other time a forwarder the board's commands start ends
@@ -156,6 +162,11 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     port: (timing = systemTiming) => openLocalBoard(folder, timing, { running: commandPath('board'), env }),
     present: async (member) => (await (presencePort ??= board.port()).present(MemberId.parse(member))).present,
     memberRecord: (member) => (presencePort ??= board.port()).memberRecord(MemberId.parse(member)),
+    handedTo: async (member, session) => {
+      const read = await wakeRecordAsRead(boardFolder(folder), MemberId.parse(member));
+      if ('unreadable' in read) throw new Error(`${member}'s wake record cannot be read: ${read.unreadable}`);
+      return [...handedTo(read.record, SessionId.parse(session))];
+    },
     start: async () => {
       await letForwardersRun(true);
       forwarders.push(await startForwarder(env, home, folder, closing.signal));

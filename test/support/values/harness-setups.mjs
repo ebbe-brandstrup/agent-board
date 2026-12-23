@@ -11,13 +11,21 @@ const MODEL = 'scripted';
  * harness. Each row: `program`, the command that runs the harness; `modelInterface`, the interface it speaks
  * to its model; `ready`, what its window shows once it takes a prompt; `environment`, the variables
  * that point it at the scripted model and keep its state in the test's folders; `seeds`, the files
- * under its home that answer what it asks at first start; `start`, its arguments with the board's
- * door installed; `resume`, `continue` and `fork`, the arguments added to take up a session; `exit`
- * and `compact`, what is typed to end a session and to compact it; `sendNow`, the keys that send a
- * line typed mid-turn at once rather than queue it for the turn's end.
+ * under its home that answer what it asks at first start and install the board's door where the
+ * harness reads it from its home, given the state folders, the scripted model's URL, the door's
+ * folder and a reader of the door's files; `review`, where the harness asks its user to trust the
+ * door at first start, what its window shows then and the keys that trust it as the README tells a
+ * user to; `start`, its arguments with the board's door installed; `resume`, `continue` and `fork`,
+ * the arguments added to take up a session; `firstPrompt`, what is typed once a session is ready
+ * where the harness runs its `SessionStart` hooks at a session's first prompt rather than at its start,
+ * null where it runs them at its start; `exit` and `compact`, what is typed to end a session and to
+ * compact it; `compacted`, what its window shows once it has compacted; `offers`, for each of
+ * `OFFERS`, true where the harness offers it, otherwise why it does not (`leftOutUnlessOffered`); `sendNow`, the keys that send a line
+ * typed mid-turn at once rather than queue it for the turn's end. `name` is what the harness is called.
  */
 export const HARNESS_SETUPS = Object.freeze({
   claude: Object.freeze({
+    name: 'Claude Code',
     program: 'claude',
     modelInterface: 'anthropic',
     ready: 'bypass permissions on',
@@ -38,25 +46,136 @@ export const HARNESS_SETUPS = Object.freeze({
       }),
       '.claude/settings.json': JSON.stringify({ skipDangerousModePermissionPrompt: true }),
     }),
+    review: null,
     start: (door) => ['--model', MODEL, '--dangerously-skip-permissions', '--plugin-dir', door],
     resume: (session) => ['--resume', session],
     continue: () => ['--continue'],
     fork: (session) => ['--resume', session, '--fork-session'],
+    firstPrompt: null,
     exit: '/exit',
     compact: '/compact',
+    compacted: /Compacted/i,
+    offers: Object.freeze({
+      resume: true,
+      continue: true,
+      fork: true,
+      compactionMidTurn: true,
+      compactionKeepingReceiver: 'Claude Code runs its SessionStart hooks again as it compacts, which arms a new receiver for the run compaction keeps',
+    }),
     sendNow: ['C-x', 'C-s'],
+  }),
+  codex: Object.freeze({
+    name: 'Codex',
+    program: 'codex',
+    modelInterface: 'openai-responses',
+    ready: 'Ask Codex',
+    environment: ({ home }) => ({ CODEX_HOME: path.join(home, '.codex') }),
+    seeds: ({ workspace }, { model, door, doorFile }) => ({
+      '.codex/config.toml': codexConfiguration({ model, workspace }),
+      '.codex/hooks.json': codexHooksInstalled(doorFile('hooks.json'), door),
+    }),
+    review: { shows: 'Hooks need review', keys: ['Down', 'Enter'] },
+    start: () => ['--no-daemon', '--dangerously-bypass-approvals-and-sandbox'],
+    resume: (session) => ['resume', session],
+    continue: () => ['resume', '--last'],
+    fork: (session) => ['fork', session],
+    firstPrompt: 'hello',
+    exit: '/exit',
+    compact: '/compact',
+    compacted: /Context compacted/,
+    offers: Object.freeze({
+      resume: true,
+      continue: true,
+      fork: true,
+      compactionMidTurn: 'Codex refuses /compact while a task is in progress, so a message handed in a turn cannot be held across a compaction',
+      compactionKeepingReceiver: true,
+    }),
+    sendNow: [],
   }),
 });
 
-/** The folders of a harness's state under the test's folder `root`: its home, its workspace and its temporary folder. */
+/**
+ * What the flow every harness runs asks of a row's `offers`: taking a session up by resuming it, by
+ * continuing the workspace's last one, and by forking it; compacting while a turn runs; and keeping
+ * the receiver that served a session across its compaction.
+ */
+export const OFFERS = Object.freeze(['resume', 'continue', 'fork', 'compactionMidTurn', 'compactionKeepingReceiver']);
+
+/**
+ * Whether a case of `what` is left out for the harness `setup`, as `node:test`'s `skip` takes it:
+ * false where the row offers it, otherwise the row's reason.
+ *
+ * @param {{ offers?: Record<string, unknown> }} setup a row of `HARNESS_SETUPS`
+ * @param {string} what one of `OFFERS`
+ * @returns {false | string}
+ * @throws {Error} where `what` is not one of `OFFERS`, or the row says neither true nor a reason for it, so a row that
+ *   does not say is never read as offering it
+ */
+export function leftOutUnlessOffered(setup, what) {
+  if (!OFFERS.includes(what)) throw new Error(`the flow does not ask whether a harness offers ${what}; it asks about ${OFFERS.join(', ')}`);
+  const offered = setup.offers?.[what];
+  if (offered === true) return false;
+  if (typeof offered === 'string' && offered.length > 0) return offered;
+  throw new Error(`a harness's row says whether it offers ${what}, true or the reason it does not; it says ${JSON.stringify(offered)}`);
+}
+
+/** The folder the Codex door's hooks file names, which the README tells a user to replace with where the door is. */
+const CODEX_DOOR_AS_SHIPPED = '/path/to/agent-board/dist/codex-hooks';
+
+/**
+ * The Codex door's hooks file `shipped` installed as the README tells a user to: the folder it names
+ * replaced with `door`, where the door is.
+ *
+ * @param {string} shipped the text of the hooks file as the door ships it
+ * @param {string} door
+ * @returns {string}
+ * @throws {Error} where `shipped` does not name the folder to replace, as then no command would run the door
+ */
+export function codexHooksInstalled(shipped, door) {
+  if (!shipped.includes(CODEX_DOOR_AS_SHIPPED)) throw new Error(`the Codex hooks file does not name the folder ${CODEX_DOOR_AS_SHIPPED}, which a user replaces with where the door is`);
+  return shipped.replaceAll(CODEX_DOOR_AS_SHIPPED, door);
+}
+
+/**
+ * Codex's configuration in the test's state: its model the scripted one, reached over the
+ * Responses interface at `model`, the workspace trusted, and nothing it would send anywhere else
+ * turned on.
+ */
+function codexConfiguration({ model, workspace }) {
+  return [
+    `model = ${JSON.stringify(MODEL)}`,
+    'model_provider = "scripted"',
+    'check_for_update_on_startup = false',
+    '[model_providers.scripted]',
+    'name = "scripted"',
+    `base_url = ${JSON.stringify(`${model}/v1`)}`,
+    'wire_api = "responses"',
+    `[projects.${JSON.stringify(workspace)}]`,
+    'trust_level = "trusted"',
+    '[analytics]',
+    'enabled = false',
+    '[feedback]',
+    'enabled = false',
+    '[tui]',
+    'screen_reader_detection_done = true',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The folders of a harness's state under the test's folder `root`: its home, its workspace, its
+ * temporary folder, and `programs`, which holds a link to the harness's program, so its door runs
+ * the harness's own command by its name, as a user's shell finds it, with no folder of the owner's
+ * on the search path.
+ */
 export function stateFolders(root) {
-  return { home: path.join(root, 'home'), workspace: path.join(root, 'workspace'), tmp: path.join(root, 'tmp') };
+  return { home: path.join(root, 'home'), workspace: path.join(root, 'workspace'), tmp: path.join(root, 'tmp'), programs: path.join(root, 'programs') };
 }
 
 /** The variables a harness takes from the board's environment for its door: where the board is, and the fixtures its commands load. */
 const FROM_THE_BOARD = ['BOARD_CONFIG', 'BOARD_FORWARDERS_CLOSED', 'NODE_OPTIONS'];
 
-/** The folders a harness's own programs are found in, before the one Node is in. */
+/** The system's folders, found on the search path after the harness's own program and before Node. */
 const SYSTEM_FOLDERS = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
 
 /**
@@ -76,10 +195,10 @@ const SYSTEM_FOLDERS = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
  */
 export function harnessEnvironment(setup, { root, model, proxy, board, member, nodeFolder }) {
   for (const [what, url] of [['the scripted model', model], ['the proxy', proxy]]) refuseOffLoopback(what, url);
-  const { home, tmp } = stateFolders(root);
+  const { home, tmp, programs } = stateFolders(root);
   const fromTheBoard = Object.fromEntries(FROM_THE_BOARD.filter((name) => board[name] !== undefined).map((name) => [name, board[name]]));
   return {
-    PATH: [...SYSTEM_FOLDERS, nodeFolder].join(':'),
+    PATH: [programs, ...SYSTEM_FOLDERS, nodeFolder].join(':'),
     TERM: 'xterm-256color',
     LANG: 'en_US.UTF-8',
     HOME: home,

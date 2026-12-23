@@ -48,7 +48,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **Hand-over:** the receiver runs as an `asyncRewake` hook and exits 2 with the message on standard error. An idle
   session wakes; a busy one gets the message after its running tool returns, inside the same turn, where
   `UserPromptSubmit` fires again with the turn's own id.
-- **Session and run:** `session_id` from the hook's input; `source` says whether a run starts. `compact` keeps the run.
+- **Session and run:** `session_id` from the hook's input; `source` says whether a run starts. `compact` keeps the run,
+  and its `SessionStart` arms a new receiver for it.
   `clear` gives a new id, and a wake pending across it is delivered into the new session, whose read is then true.
 - **Read:** the `prompt` field of `UserPromptSubmit`.
 - **Harness process:** a hook command runs through `/bin/sh -c`. On macOS the shell runs the command in its own place,
@@ -157,9 +158,16 @@ row's map gives it, and `check:docs` fails where the two disagree.
   own codex process and `/exit` ends it. In the default mode the sessions run in a shared daemon that outlives the
   terminal, is every hook's parent, and ends a session only when it unloads the thread, so the board could not see the
   session end.
-- **End event:** none; the receiver sees its harness process go, and watches it for a short while where it is stopped.
+- **End event:** none mapped. Codex runs `SessionEnd`, with reason `other`, as `/exit` ends a session, and nothing when
+  its process is killed; the receiver sees its harness process go either way, and watches it for a short while where
+  it is stopped.
 - **Hooks:** a hook runs only once Codex trusts it, and an untrusted one is skipped without a word. `SessionStart`
-  fires at the first prompt, not at launch.
+  fires at the first prompt, not at launch, and so does a session's taken up with `codex resume` or `codex fork`.
+- **Take-up:** `codex resume <thread>`, `codex resume --last` and `codex fork <thread>`. A message queued on a thread
+  and not yet run is run by the session that resumes the thread; a fork is a new thread, and its own receiver hands it
+  what its parent left unread.
+- **Compaction:** `/compact` between turns only; Codex refuses it while a task is in progress. The session keeps its
+  receiver.
 - **Door:** a hooks file that runs the receiver, the read door and the state door, which its reader merges into
   Codex's own. Codex waits for a hook to end, its outputs included, before the session goes on, so the receiver's hook
   starts it apart from itself, naming the Codex process it read, and ends once it is armed; the receiver watches that
@@ -167,6 +175,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
   there.
 - **Trust:** by the fingerprint Codex records for each hook once its user trusts it at Codex's review.
 - **Not offered:** a wake into a running turn.
+- **Not measured:** whether a session run with `--no-daemon` runs a message queued on its thread while a Codex daemon
+  for the same home is up. The tests run Codex in a sandbox that refuses the daemon's lock, which lies outside the
+  test's folders, so they cannot start one.
 
 ## What a new harness must offer
 

@@ -6,8 +6,9 @@ import { framedMessages } from '../../../../src/receiver/frame.mjs';
  * decides when a turn runs, which tool it calls and when it ends by what it types, and a message the
  * board hands the session is answered as the board's rules tell a session to answer it.
  *
- * A turn is read from the conversation in the model interface the harness speaks (`anthropic.mjs`):
- * whether it carries the result of a tool call, and the text of the last thing the user side said.
+ * A turn is read from the conversation in the model interface the harness speaks (`anthropic.mjs`,
+ * `openai-responses.mjs`): whether it carries the result of a tool call, whether that call's command
+ * still runs, and the text of the last thing the user side said.
  */
 
 /**
@@ -25,7 +26,9 @@ const RECEIVER_REQUEST = /Start the agent board's receiver now[\s\S]*?\n\n(?<com
 /**
  * The model's answer to one turn.
  *
- * - A turn that carries a tool's result is ended, with the text `DONE`.
+ * - A turn that carries the result of a command still running, which a harness's shell tool gives
+ *   once it stops waiting, waits on it again, so a held turn stays held.
+ * - A turn that carries any other tool's result is ended, with the text `DONE`.
  * - A turn whose text asks for `holdUntil(file)` calls the shell with a command that ends once `file`
  *   exists.
  * - A turn whose text carries a frame of the board's replies to the framed message with `board post`,
@@ -35,13 +38,14 @@ const RECEIVER_REQUEST = /Start the agent board's receiver now[\s\S]*?\n\n(?<com
  *   background.
  * - Any other turn is answered with the text `OK`.
  *
- * @param {{ carriesToolResult: boolean, text: string }} turn
+ * @param {{ carriesToolResult: boolean, running?: number, text: string }} turn `running` the id
+ *   the harness gives a command still running, where the tool's result says it runs
  * @param {{ reply?: { board: string, as: string } }} [settings] `reply.board` the path of the `board`
  *   command a session runs with node, and `reply.as` the member the session is
- * @returns {{ text: string } | { shell: string, background?: true }}
+ * @returns {{ text: string } | { shell: string, background?: true } | { wait: number }}
  */
-export function answerTo({ carriesToolResult, text }, { reply } = {}) {
-  if (carriesToolResult) return { text: 'DONE' };
+export function answerTo({ carriesToolResult, running, text }, { reply } = {}) {
+  if (carriesToolResult) return running === undefined ? { text: 'DONE' } : { wait: running };
   const hold = /HOLD-UNTIL (?<file>\S+)/.exec(text);
   if (hold) return { shell: `until [ -e ${shellWord(hold.groups.file)} ]; do sleep 0.1; done` };
   const receiver = RECEIVER_REQUEST.exec(text);

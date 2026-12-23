@@ -11,12 +11,11 @@ import { scratchFolders } from '../support/places/scratch.mjs';
 import { runProcess } from '../support/places/run-board.mjs';
 import { frameShown } from '../support/values/frames.mjs';
 import { harnessEvent, recordingOf } from '../support/values/harness-events.mjs';
+import { codexHooksInstalled } from '../support/values/harness-setups.mjs';
 import { GRANTS, MEMBERS } from '../support/values/members.mjs';
 
 const { builder, critic } = MEMBERS;
 const TEXT = 'your turn';
-/** The folder the shipped Codex hooks file names, which its reader replaces with where the board's door folder is. */
-const FOLDER_TO_FILL_IN = '/path/to/agent-board/dist/codex-hooks';
 
 /** The grants, with the builder's entry naming the operating-system user the flow runs as. */
 const BUILDER_NAMES_ITS_USER = { members: { ...GRANTS.members, [builder]: { ...GRANTS.members[builder], user: userInfo().username } } };
@@ -80,8 +79,7 @@ for (const [kind, openBoard] of Object.entries(boards)) {
       const door = doorPath('codex');
       const codex = await startCodex({ env: calls.envOver({ ...on.envOf(critic), BOARD_MEMBER: critic }), cwd: door });
       try {
-        const [{ command, timeout }] = JSON.parse(await readFile(path.join(door, 'hooks.json'), 'utf8')).hooks.SessionStart[0].hooks;
-        const sessionStart = { command: command.replaceAll(FOLDER_TO_FILL_IN, door), timeout };
+        const [sessionStart] = JSON.parse(codexHooksInstalled(await readFile(path.join(door, 'hooks.json'), 'utf8'), door)).hooks.SessionStart[0].hooks;
         const started = await codex.hook(sessionStart, harnessEvent('codex', 'SessionStart'));
         assert.deepEqual([started.status, started.stdout], [0, '']);
         const posted = await post(on);

@@ -31,8 +31,6 @@ const SYSTEM_ALLOWANCES = [
   ['(allow file-ioctl (regex #"^/dev/ttys[0-9]+$"))', 'it sets up the terminal it was started in, as it can open no other'],
   ['(allow file-write* (literal "/dev/null"))', 'output a program discards'],
   ['(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))', "the system's notifications, as of a change of time zone"],
-  ['(allow network-outbound (remote ip "localhost:*"))', 'the scripted model and the proxy, on loopback'],
-  ['(allow network-bind network-inbound (local ip "localhost:*"))', 'a server of its own on loopback, as agy starts its language server'],
 ];
 
 /**
@@ -64,19 +62,21 @@ const UNSANDBOXED_PROGRAMS = [
  * A macOS sandbox profile that refuses a harness every operation but those it is measured to need
  * (`SYSTEM_ALLOWANCES`, `SYSTEM_SERVICES`, `UNSANDBOXED_PROGRAMS`), and keeps those from the owner's
  * things: it may write, and connect to a unix socket, only in the test's own folders `own`, the null
- * device and its own window; read and write no other terminal; connect to and serve on no host but
- * loopback; reach no system service off the list; and read nothing under `ownerHome` but `own` and
+ * device and its own window; read and write no other terminal; connect to nothing on the network but
+ * the loopback `ports` the test opened, and serve on none; reach no system service off the list; and read nothing under `ownerHome` but `own` and
  * the folders in `readable`, with only the names of the folders above those. Anything outside the
  * home it may read, so a folder in `readable` outside the home needs nothing and is left out. Rules
  * later in a profile win, so each allowance follows the denial it narrows. Every path is as the
  * system resolves it, as the sandbox matches resolved paths.
  *
- * @param {{ ownerHome: string, own: string[], readable: string[] }} given `ownerHome` the home of the
- *   user the tests run as; `own` the folders the test made for the harness and its board;
- *   `readable` the files and folders the harness, its door and Node are installed as
+ * @param {{ ownerHome: string, own: string[], readable: string[], ports: number[] }} given `ownerHome`
+ *   the home of the user the tests run as; `own` the folders the test made for the harness and its
+ *   board; `readable` the files and folders the harness, its door and Node are installed as; `ports`
+ *   the loopback ports of the servers the test started for the harness, the scripted model and the
+ *   proxy, so no service of the owner's on loopback is reached
  * @returns {string}
  */
-export function sandboxProfile({ ownerHome, own, readable }) {
+export function sandboxProfile({ ownerHome, own, readable, ports }) {
   const inHome = readable.filter((folder) => isWithin(folder, ownerHome));
   const above = [...new Set([...inHome, ...own].flatMap((folder) => foldersBetween(ownerHome, folder)))];
   return [
@@ -91,6 +91,7 @@ export function sandboxProfile({ ownerHome, own, readable }) {
     ...above.map((folder) => `(allow file-read-metadata (literal ${quoted(folder)}))`),
     ...own.map((folder) => `(allow file-read* file-write* (subpath ${quoted(folder)}))`),
     ...own.map((folder) => `(allow network-outbound (remote unix-socket (subpath ${quoted(folder)})))`),
+    ...ports.map((port) => `(allow network-outbound (remote ip "localhost:${port}")) ; a server the test started for it`),
   ].join('\n');
 }
 

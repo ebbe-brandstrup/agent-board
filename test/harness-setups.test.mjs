@@ -1,7 +1,7 @@
 import { describe, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { commandLine, sandboxProfile } from './support/values/command-line.mjs';
-import { HARNESS_SETUPS, SCRIPTED_MODEL_KEY, harnessEnvironment, harnessHere, installedFiles, programOn } from './support/values/harness-setups.mjs';
+import { HARNESS_SETUPS, OFFERS, SCRIPTED_MODEL_KEY, harnessEnvironment, harnessHere, installedFiles, leftOutUnlessOffered, programOn } from './support/values/harness-setups.mjs';
 
 const GIVEN = Object.freeze({
   root: '/tmp/case/claude',
@@ -35,8 +35,8 @@ describe("a harness's environment is a closed list, built from what it is given"
     assert.deepEqual([environment.ANTHROPIC_BASE_URL, environment.ANTHROPIC_API_KEY, environment.HTTPS_PROXY, environment.HTTP_PROXY, environment.NO_PROXY], [GIVEN.model, SCRIPTED_MODEL_KEY, GIVEN.proxy, GIVEN.proxy, '127.0.0.1']);
   });
 
-  test("the search path holds the system's folders and Node's, and none of the owner's", () => {
-    assert.equal(harnessEnvironment(HARNESS_SETUPS.claude, GIVEN).PATH, '/usr/bin:/bin:/usr/sbin:/sbin:/opt/node/bin');
+  test("the search path holds the test's folder of the harness's program, the system's folders and Node's, and none of the owner's", () => {
+    assert.equal(harnessEnvironment(HARNESS_SETUPS.claude, GIVEN).PATH, '/tmp/case/claude/programs:/usr/bin:/bin:/usr/sbin:/sbin:/opt/node/bin');
   });
 
   for (const [what, url] of [['the scripted model', 'model'], ['the proxy', 'proxy']]) {
@@ -55,6 +55,58 @@ describe("Claude Code's first start is answered in its own state", () => {
       [true, true, [SCRIPTED_MODEL_KEY.slice(-20)], true],
     );
     assert.deepEqual(JSON.parse(seeds['.claude/settings.json']), { skipDangerousModePermissionPrompt: true });
+  });
+});
+
+describe("Codex's first start is answered in its own state, with the board's door installed", () => {
+  const SHIPPED = JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'node "/path/to/agent-board/dist/codex-hooks/board-receive.mjs" --harness codex' }] }] } });
+  const seeds = HARNESS_SETUPS.codex.seeds({ workspace: '/tmp/case/codex/workspace' }, { model: 'http://127.0.0.1:4791', door: '/tmp/door/codex-hooks', doorFile: (file) => (file === 'hooks.json' ? SHIPPED : undefined) });
+
+  test('its configuration names the scripted model over the Responses interface at the given address, and trusts the workspace', () => {
+    const configuration = seeds['.codex/config.toml'];
+    for (const line of ['model = "scripted"', 'model_provider = "scripted"', 'base_url = "http://127.0.0.1:4791/v1"', 'wire_api = "responses"', '[projects."/tmp/case/codex/workspace"]', 'trust_level = "trusted"']) {
+      assert.ok(configuration.split('\n').includes(line), `${line}\n${configuration}`);
+    }
+  });
+
+  test("its hooks file is the door's, its commands naming the door's folder, as the README tells a user to install it", () => {
+    assert.equal(JSON.parse(seeds['.codex/hooks.json']).hooks.SessionStart[0].hooks[0].command, 'node "/tmp/door/codex-hooks/board-receive.mjs" --harness codex');
+  });
+
+  test("its seeds refuse a hooks file that does not name the folder a user replaces, so the door is never installed unplaced", () => {
+    const moved = SHIPPED.replaceAll('/path/to/agent-board/dist/codex-hooks', '/elsewhere/codex-hooks');
+    assert.throws(() => HARNESS_SETUPS.codex.seeds({ workspace: '/tmp/case/codex/workspace' }, { model: 'http://127.0.0.1:4791', door: '/tmp/door/codex-hooks', doorFile: () => moved }), /does not name the folder .*\/path\/to\/agent-board\/dist\/codex-hooks/);
+  });
+
+  test("its state is in the test's folder", () => {
+    assert.equal(harnessEnvironment(HARNESS_SETUPS.codex, { ...GIVEN, root: '/tmp/case/codex' }).CODEX_HOME, '/tmp/case/codex/home/.codex');
+  });
+});
+
+describe('what a harness offers the flow is read from its row, true or the reason it is not offered', () => {
+  test('every row says, of everything the flow asks about, that it is offered or why not', () => {
+    for (const [name, setup] of Object.entries(HARNESS_SETUPS)) {
+      for (const what of OFFERS) {
+        const leftOut = leftOutUnlessOffered(setup, what);
+        assert.ok(leftOut === false || leftOut.length > 0, `${name} says whether it offers ${what}`);
+      }
+    }
+  });
+
+  test('an offer is false where it is offered and its reason where it is not, as a case is left out', () => {
+    const setup = { offers: { resume: true, continue: true, fork: 'no fork here', compactionMidTurn: true, compactionKeepingReceiver: true } };
+    assert.deepEqual([leftOutUnlessOffered(setup, 'resume'), leftOutUnlessOffered(setup, 'fork')], [false, 'no fork here']);
+  });
+
+  test('a row that does not say, or says neither true nor a reason, is refused rather than run', () => {
+    for (const fork of [undefined, false, '', 1]) {
+      assert.throws(() => leftOutUnlessOffered({ offers: { fork } }, 'fork'), /fork/);
+    }
+    assert.throws(() => leftOutUnlessOffered({}, 'fork'), /fork/);
+  });
+
+  test('an offer the flow does not ask about is refused', () => {
+    assert.throws(() => leftOutUnlessOffered({ offers: { teleport: true } }, 'teleport'), /teleport/);
   });
 });
 
@@ -96,7 +148,7 @@ describe('the command line that runs a harness', () => {
 
 describe('the sandbox profile a harness runs under', () => {
   const OWN = ['/private/var/folders/t/case', '/private/var/folders/t/board'];
-  const profileOf = (given) => sandboxProfile({ ownerHome: '/home/owner', own: OWN, readable: [], ...given }).split('\n');
+  const profileOf = (given) => sandboxProfile({ ownerHome: '/home/owner', own: OWN, readable: [], ports: [4791, 4792], ...given }).split('\n');
   const ruleOf = (line) => line.replace(/ ; .*$/, '');
   const rules = (given) => profileOf(given).map(ruleOf);
   const servicesAllowed = (lines) => lines.flatMap((line) => line.match(/^\(allow mach-lookup \(global-name "(.+)"\)\)$/)?.slice(1) ?? []);
@@ -117,13 +169,13 @@ describe('the sandbox profile a harness runs under', () => {
     ]);
   });
 
-  test('it connects to and serves on loopback alone, and connects to unix sockets in its own folders alone', () => {
+  test("it connects to the loopback ports the test opened and to unix sockets in its own folders, and to nothing else, and serves on none", () => {
     const network = rules({}).filter((line) => line.includes('network'));
     assert.deepEqual(network, [
-      '(allow network-outbound (remote ip "localhost:*"))',
-      '(allow network-bind network-inbound (local ip "localhost:*"))',
       '(allow network-outbound (remote unix-socket (subpath "/private/var/folders/t/case")))',
       '(allow network-outbound (remote unix-socket (subpath "/private/var/folders/t/board")))',
+      '(allow network-outbound (remote ip "localhost:4791"))',
+      '(allow network-outbound (remote ip "localhost:4792"))',
     ]);
   });
 
@@ -167,7 +219,7 @@ describe('the sandbox profile a harness runs under', () => {
   });
 
   test("the test's own folder in the owner's home is read and written, with the names of the folders above it, as its allowances follow the home's denial", () => {
-    const lines = sandboxProfile({ ownerHome: '/home/owner', own: ['/home/owner/.cache/case'], readable: [] }).split('\n').map(ruleOf);
+    const lines = sandboxProfile({ ownerHome: '/home/owner', own: ['/home/owner/.cache/case'], readable: [], ports: [] }).split('\n').map(ruleOf);
     const homeDenied = '(deny file-read* (subpath "/home/owner"))';
     for (const allowance of ['(allow file-read* file-write* (subpath "/home/owner/.cache/case"))', '(allow file-read-metadata (literal "/home/owner"))', '(allow file-read-metadata (literal "/home/owner/.cache"))']) {
       assert.ok(before(lines, homeDenied, allowance), `${allowance}\n${lines.join('\n')}`);

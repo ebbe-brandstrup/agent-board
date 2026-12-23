@@ -12,6 +12,7 @@ import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { runProcess } from './support/places/run-board.mjs';
 import { harnessEvent, recordingOf } from './support/values/harness-events.mjs';
+import { codexHooksInstalled } from './support/values/harness-setups.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 
 /*
@@ -23,17 +24,15 @@ import { GRANTS, MEMBERS } from './support/values/members.mjs';
 
 const { critic } = MEMBERS;
 const DOOR = doorPath('codex');
-/** The folder the shipped hooks file names, which its reader replaces with where the board's door folder is. */
-const FOLDER_TO_FILL_IN = '/path/to/agent-board/dist/codex-hooks';
-const SHIPPED = JSON.parse(readFileSync(path.join(DOOR, 'hooks.json'), 'utf8')).hooks;
+/** The hooks file as a user installs it, with the board's door folder filled in. */
+const INSTALLED = JSON.parse(codexHooksInstalled(readFileSync(path.join(DOOR, 'hooks.json'), 'utf8'), DOOR)).hooks;
 
 /** The one hook the hooks file runs for `event`, its command with the board's folder filled in and its timeout in seconds. */
 function hookOf(event) {
-  const hooks = (SHIPPED[event] ?? []).flatMap((entry) => entry.hooks);
+  const hooks = (INSTALLED[event] ?? []).flatMap((entry) => entry.hooks);
   assert.equal(hooks.length, 1, `the hooks file runs one command for ${event}`);
   const [{ command, timeout }] = hooks;
-  assert.ok(command.includes(FOLDER_TO_FILL_IN), `${event} names the folder its reader fills in`);
-  return { command: command.replaceAll(FOLDER_TO_FILL_IN, DOOR), timeout };
+  return { command, timeout };
 }
 
 /** One event for each door the hooks file runs: the receiver's, the read door's and the state door's. */
@@ -65,9 +64,9 @@ const scratch = scratchFolders('board-codex-hooks-');
 const runHook = (event, env) => runProcess('/bin/sh', ['-c', hookOf(event).command], { env: hookEnv(env), stdin: harnessEvent('codex', event), cwd: DOOR });
 
 test('the hooks file starts the receiver at SessionStart, reads the prompt at UserPromptSubmit, and runs the state door at every other event the codex row maps', () => {
-  assert.deepEqual(Object.keys(SHIPPED).sort(), ['PostToolUse', 'PreToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit']);
+  assert.deepEqual(Object.keys(INSTALLED).sort(), ['PostToolUse', 'PreToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit']);
   const commandOf = (event) => /\/(board-[a-z]+)\.mjs" --harness codex$/.exec(hookOf(event).command)?.[1];
-  assert.deepEqual(Object.fromEntries(Object.keys(SHIPPED).map((event) => [event, commandOf(event)])), { SessionStart: 'board-receive', UserPromptSubmit: 'board-read', PreToolUse: 'board-state', PostToolUse: 'board-state', Stop: 'board-state' });
+  assert.deepEqual(Object.fromEntries(Object.keys(INSTALLED).map((event) => [event, commandOf(event)])), { SessionStart: 'board-receive', UserPromptSubmit: 'board-read', PreToolUse: 'board-state', PostToolUse: 'board-state', Stop: 'board-state' });
 });
 
 test("A27 without BOARD_MEMBER each door's hook touches no board, exits 0 and prints nothing, as Codex takes a hook's output", async () => {

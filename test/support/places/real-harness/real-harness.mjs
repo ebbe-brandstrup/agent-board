@@ -1,10 +1,10 @@
-import { accessSync, constants, lstatSync, readlinkSync, realpathSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { accessSync, constants, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { doorPath } from '../commands.mjs';
-import { allInTurn } from '../run-board.mjs';
+import { allInTurn, runProcess } from '../run-board.mjs';
 import { NO_CASE, eventually } from '../../values/watchdog.mjs';
 import { commandLine, sandboxProfile } from '../../values/command-line.mjs';
 import { HARNESS_SETUPS, harnessEnvironment, harnessHere, installedFiles, programOn, stateFolders } from '../../values/harness-setups.mjs';
@@ -50,18 +50,28 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
   const setup = HARNESS_SETUPS[name];
   const folders = stateFolders(root);
   await Promise.all(Object.values(folders).map((folder) => mkdir(folder, { recursive: true })));
-  await seeded(folders.home, setup.seeds(folders));
+  await symlink(program, path.join(folders.programs, setup.program));
   const door = doorPath(name);
   const model = await startScriptedModel(setup.modelInterface, { reply: { board: path.join(door, 'board.mjs'), as: member } });
+  await seeded(folders.home, setup.seeds(folders, { model: model.url, door, doorFile: (file) => readFileSync(path.join(door, file), 'utf8') }));
   const proxy = await startRefusingProxy();
   const environment = harnessEnvironment(setup, { root, model: model.url, proxy: proxy.url, board: boardEnvironment, member, nodeFolder: path.dirname(process.execPath) });
-  const confinement = sandboxProfile({ ownerHome: realpathSync(homedir()), own: [root, boardFolder].map((folder) => realpathSync(folder)), readable: [...installedFiles(program, linkAt), ...installedFiles(process.execPath, linkAt), THE_PACKAGE].map(resolvedName) });
+  const confinement = sandboxProfile({ ownerHome: realpathSync(homedir()), own: [root, boardFolder].map((folder) => realpathSync(folder)), readable: [...installedFiles(program, linkAt), ...installedFiles(process.execPath, linkAt), THE_PACKAGE].map(resolvedName), ports: [model.url, proxy.url].map((url) => Number(new URL(url).port)) });
+  let reviewed = setup.review === null;
+  /** Trusts the door where the harness asks its user to at its first start, as the README tells a user to. */
+  const trusted = async (window) => {
+    await eventually(NO_CASE, () => readiness(window), ({ shown }) => shown.includes(setup.review.shows), `${name} asks for its door to be trusted`);
+    await window.keys(...setup.review.keys);
+  };
   const terminal = newTerminal(root);
   let windows = 0;
   const open = async (args) => {
     windows += 1;
     const window = await terminal.open(`w${windows}`, commandLine({ program, args: [...args, ...setup.start(door)], environment, confinement }), folders.workspace);
+    if (!reviewed) await trusted(window);
+    reviewed = true;
     await eventually(NO_CASE, () => readiness(window), ({ shown }) => shown.includes(setup.ready), `${name} shows it is ready for a prompt`);
+    if (setup.firstPrompt !== null) await window.type(setup.firstPrompt);
     return window;
   };
   return {
@@ -76,23 +86,35 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
       await window.type(setup.compact);
       await window.keys(...setup.sendNow);
     },
-    close: () => allInTurn([() => terminal.close(), () => model.close(), () => proxy.close()]),
+    receivers: () => processesRunning(receiverOf(door)),
+    close: () => allInTurn([() => terminal.close(), () => receiversEnded(door), () => model.close(), () => proxy.close()]),
+    nothingLeftRunning: () => doorProcessesEnded(door),
   };
 }
 
 /**
  * @typedef {object} RealHarness
- * @property {{ url: string, turns: object[], handOvers: (id: string) => number }} model the scripted model, with each turn it
- *   answered and how many of them carried a given message framed
+ * @property {{ url: string, turns: object[], handOvers: (id: string) => number, pause: () => { held: object[], resume: () => void } }} model the
+ *   scripted model, with each turn it answered, how many of them carried a given message framed, and
+ *   a pause of its answers
  * @property {{ url: string, refused: string[] }} proxy the proxy, with each host it refused
  * @property {() => Promise<import('./terminal.mjs').Window>} start a new session, in a window of its own
  * @property {(session: string) => Promise<import('./terminal.mjs').Window>} resume the session `session`, taken up
  * @property {() => Promise<import('./terminal.mjs').Window>} continue the workspace's last session, taken up
  * @property {(session: string) => Promise<import('./terminal.mjs').Window>} fork a new session forked from `session`
+ *   Each of these four waits until the harness is ready for a prompt, and types the row's `firstPrompt` where it has one,
+ *   so the session's `SessionStart` hooks have run or are running.
  * @property {(window: import('./terminal.mjs').Window) => Promise<void>} exit asks the session in `window` to end
  * @property {(window: import('./terminal.mjs').Window) => Promise<void>} compact asks the session in `window` to compact
  *   now, mid-turn too
- * @property {() => Promise<void>} close ends every process the harness started and the model and proxy
+ * @property {() => Promise<number[]>} receivers the ids of the processes running the door's receiver
+ * @property {() => Promise<void>} close ends every process the harness started, waits for each receiver its hooks started
+ *   apart from it to end with it, so none still writes in the board once the board is closed, and ends the model and
+ *   proxy; refuses where a receiver outlives the watchdog
+ * @property {() => Promise<void>} nothingLeftRunning resolves once no process runs the door, as a receiver a hook
+ *   started apart from its harness ends once the harness has; refuses where one outlives the watchdog, once it has
+ *   killed it. A forwarder a door started is the board's, and runs in the board's folder, so it is called once the
+ *   harness and then the board are closed, and what it finds the harness left.
  */
 
 /** Where the symbolic link `file` points, as written in it; undefined where `file` is no link. */
@@ -114,5 +136,41 @@ async function seeded(home, files) {
     const file = path.join(home, name);
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, content);
+  }
+}
+
+/** The ids of the processes on this host whose arguments name `file`, or a file in the folder `file`, by the path given or as the system resolves it. */
+async function processesRunning(file) {
+  const names = [file, realpathSync(file)];
+  const { stdout } = await runProcess('ps', ['-A', '-o', 'pid=,args='], { env: process.env });
+  return stdout.split('\n').filter((line) => names.some((name) => line.includes(name))).map((line) => Number(line.trim().split(/\s+/)[0]));
+}
+
+/** The door's receiver, which a harness's `SessionStart` hook runs. */
+const receiverOf = (door) => path.join(door, 'board-receive.mjs');
+
+/** Resolves once no process runs the receiver of the door `door`, as each ends once the harness it watches has. */
+function receiversEnded(door) {
+  return eventually(NO_CASE, () => processesRunning(receiverOf(door)), (running) => running.length === 0, `every receiver of the door in ${door} has ended with its harness`);
+}
+
+/**
+ * Resolves once no process runs the door `door`. Where one still runs at the watchdog, it is
+ * killed, so the run leaves nothing behind, and the wait's failure is thrown.
+ */
+async function doorProcessesEnded(door) {
+  try {
+    await eventually(NO_CASE, () => processesRunning(door), (running) => running.length === 0, `every process running the door in ${door} has ended, the harness and the board closed`);
+  } catch (error) {
+    for (const pid of await processesRunning(door)) killedIfRunning(pid);
+    throw error;
+  }
+}
+
+function killedIfRunning(pid) {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
   }
 }
