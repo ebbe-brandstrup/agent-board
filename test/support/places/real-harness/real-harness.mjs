@@ -1,27 +1,18 @@
-import { accessSync, constants, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { doorPath } from '../commands.mjs';
-import { allInTurn, runProcess } from '../run-board.mjs';
+import { allInTurn, isExecutable, runProcess } from '../run-board.mjs';
 import { NO_CASE, eventually } from '../../values/watchdog.mjs';
-import { commandLine, sandboxProfile } from '../../values/command-line.mjs';
+import { sandboxProfile } from '../../values/command-line.mjs';
 import { HARNESS_SETUPS, harnessEnvironment, harnessHere, installedFiles, programOn, stateFolders } from '../../values/harness-setups.mjs';
 import { startRefusingProxy, startScriptedModel } from './scripted-model.mjs';
-import { newTerminal } from './terminal.mjs';
+import { newTerminal, terminalHere } from './terminal.mjs';
 
 /** This package's folder, whose fixtures the board's commands load where a test's board environment names one. */
 const THE_PACKAGE = path.resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
-
-const isExecutable = (file) => {
-  try {
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 /**
  * Where the harness `name` is installed, found on the tests' own search path, or why a test of it
@@ -32,7 +23,7 @@ const isExecutable = (file) => {
  */
 export function installedHarness(name) {
   const found = (program) => programOn(program, process.env.PATH, isExecutable);
-  return harnessHere(name, { platform: process.platform, program: found(HARNESS_SETUPS[name].program), tmux: found('tmux') });
+  return harnessHere(name, { platform: process.platform, program: found(HARNESS_SETUPS[name].program), terminal: terminalHere() });
 }
 
 /**
@@ -67,7 +58,7 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
   let windows = 0;
   const open = async (args) => {
     windows += 1;
-    const window = await terminal.open(`w${windows}`, commandLine({ program, args: [...args, ...setup.start(door)], environment, confinement }), folders.workspace);
+    const window = await terminal.open(`w${windows}`, { program, args: [...args, ...setup.start(door)], environment, confinement }, folders.workspace);
     if (!reviewed) await trusted(window);
     reviewed = true;
     await eventually(NO_CASE, () => readiness(window), ({ shown }) => shown.includes(setup.ready), `${name} shows it is ready for a prompt`);
@@ -83,7 +74,7 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
     fork: (session) => open(setup.fork(session)),
     print: async (prompt) => {
       windows += 1;
-      const window = await terminal.open(`w${windows}`, commandLine({ program, args: [...setup.print(prompt), ...setup.start(door)], environment, confinement }), folders.workspace);
+      const window = await terminal.open(`w${windows}`, { program, args: [...setup.print(prompt), ...setup.start(door)], environment, confinement }, folders.workspace);
       await eventually(NO_CASE, () => window.ended(), (ended) => ended, `${name} exits once it has answered the prompt it was given in print mode`);
     },
     exit: (window) => window.type(setup.exit),

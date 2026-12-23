@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
+import { isatty } from 'node:tty';
 import { text } from 'node:stream/consumers';
 import { configFoundFromAnyFolder, readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
@@ -16,9 +17,30 @@ import { systemClock } from './system-clock.mjs';
 
 /**
  * The signals that stop a receiver. SIGHUP is among them: agy sends it to a background command when
- * it ends, and a receiver whose terminal closed has no session left to wake.
+ * it ends, and a receiver whose terminal closed has no session left to wake. A receiver takes them
+ * as `finishing` (`STOPPING`).
  */
 const RECEIVER_STOPS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+
+/**
+ * The two ways a command takes the signals that ask it to stop.
+ *
+ * - `finishing`: every such signal asks it to finish and record its end, however many come. A
+ *   receiver stops this way. Whoever sends a stop twice, whether a harness, a terminal or a person, a
+ *   receiver left to the default action at the second would end without recording its end, and a
+ *   reader on another machine cannot look at the harness's process, so the record is all it has.
+ *   The cost: no stop signal ends a receiver before it has finished; only a signal it does not
+ *   handle does, such as SIGKILL or Ctrl-\'s SIGQUIT.
+ * - `forcible`: each signal's first arrival asks it to finish, and a second of that same signal ends
+ *   it at once with the default action, as a person who presses Ctrl-C twice means; a different stop
+ *   signal after the first, such as SIGTERM after SIGINT, asks it to finish again rather than ending
+ *   it. Every other command stops this way. The cost: a second of the same signal leaves its work
+ *   unfinished, such as a forwarder's lease not given back.
+ */
+const STOPPING = {
+  finishing: (signal, stop) => process.on(signal, stop),
+  forcible: (signal, stop) => process.once(signal, stop),
+};
 
 /**
  * What a command run as its own process reaches: the board its configuration names, its standard
@@ -40,6 +62,7 @@ const RECEIVER_STOPS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
  * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, closeBoard: () => Promise<void> }}
  */
 export function processIo() {
+  makeTerminalOutputsNow();
   let opened;
   const board = async ({ timeout } = {}) => (opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1], timeout }));
   let above;
@@ -52,9 +75,9 @@ export function processIo() {
     const harness = wrapped ? await harnessLives(await harnessProcess()) : 'unknown';
     return processReading({ signalled, parentChanged: sessionEnded(), between: wrapped ? 'wrappers' : 'nothing', harness });
   };
-  const stopSignal = (signals = ['SIGTERM', 'SIGINT']) => {
+  const stopSignal = (signals = ['SIGTERM', 'SIGINT'], stopping = STOPPING.forcible) => {
     const stop = new AbortController();
-    for (const signal of signals) process.once(signal, () => stop.abort());
+    for (const signal of signals) stopping(signal, () => stop.abort());
     return stop.signal;
   };
   return {
@@ -66,7 +89,7 @@ export function processIo() {
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, text);
     },
-    readStdin: async () => (process.stdin.isTTY ? '' : text(process.stdin)),
+    readStdin: async () => (isatty(0) ? '' : text(process.stdin)),
     emit,
     env: process.env,
     stopSignal,
@@ -74,14 +97,53 @@ export function processIo() {
     eventTime: () => (started ??= harnessAboveThis().then((above) => startOf(startedByTheHarness(above, process.pid), systemClock.now))),
     detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), '--harness-process', JSON.stringify(watching)], input),
     receiverEffects: ({ watching } = {}) => {
-      const stopped = stopSignal(RECEIVER_STOPS);
+      const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
       const clock = { now: systemClock.now, sleep: systemClock.sleep };
-      if (watching === undefined) return { ...clock, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, process.stderr), serving: () => {}, startedApart: false, starterReads: () => true };
+      if (watching === undefined) return { ...clock, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput('stderr')), serving: () => {}, startedApart: false, starterReads: () => true };
       const watchedNow = async () => processReading({ signalled: stopped.aborted, parentChanged: sessionEnded(), between: 'detached', harness: await harnessLives(watching) });
       const starter = starterOf(process.env);
       return { ...clock, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, 'ignore'), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
     },
   };
+}
+
+/** Each standard output `standardOutput` has made, by its name. */
+const madeOutputs = {};
+
+/**
+ * This process's standard output or standard error, made at its first use with every error on it
+ * ignored. Every write a command makes to either goes through here, so none ends the command: a
+ * command whose output cannot be written, whose reader has gone or whose terminal was revoked, ends
+ * with its own outcome's status, where an unhandled error would have ended it with 1, and a command
+ * that runs on, such as a forwarder whose output file fails, goes on with its work. Nothing is left
+ * to read what it would have written.
+ *
+ * A live reader that does not read still holds a command that has written more than its pipe takes,
+ * until that reader reads or ends.
+ *
+ * @param {'stdout' | 'stderr'} name
+ */
+function standardOutput(name) {
+  return (madeOutputs[name] ??= ignoringErrors(name === 'stdout' ? process.stdout : process.stderr));
+}
+
+function ignoringErrors(stream) {
+  return stream.on('error', () => {});
+}
+
+/**
+ * Makes now each standard output that is a terminal, so that how a command ends depends on nothing
+ * a process that has died owned.
+ *
+ * libuv makes a stream on a terminal by opening the terminal again by its name. Once the process
+ * holding the terminal has been killed, the terminal is revoked and that open never returns, so a
+ * command that first wrote to its terminal then would never end (measured on macOS, Node 24); one
+ * made while the terminal lives meets the revoked terminal as a failed write. Only a terminal is
+ * opened again, so a pipe or a file is made at its first use, and standard input, which a command
+ * reads only where it is not a terminal (`readStdin`), is never made on one.
+ */
+function makeTerminalOutputsNow() {
+  for (const [descriptor, name] of [[1, 'stdout'], [2, 'stderr']]) if (isatty(descriptor)) standardOutput(name);
 }
 
 /** One JSON value on a line of its own, the form a command's every value takes on standard output. */
@@ -91,8 +153,15 @@ function jsonLine(value) {
 
 /** Prints one JSON value on its own line of standard output. */
 export function emit(value) {
-  process.stdout.write(jsonLine(value));
+  standardOutput('stdout').write(jsonLine(value));
 }
+
+/** This process as a command finishes on it: its standard outputs as `standardOutput` makes them, and its exit status. */
+const THIS_PROCESS = {
+  get stdout() { return standardOutput('stdout'); },
+  get stderr() { return standardOutput('stderr'); },
+  set exitCode(code) { process.exitCode = code; },
+};
 
 /**
  * Prints a command's outcome on `to`'s standard output as one JSON value on its own line, or the
@@ -100,10 +169,10 @@ export function emit(value) {
  * sets `to`'s exit status, leaving the process to end once its output is written.
  *
  * @param {import('./command.mjs').Outcome} outcome
- * @param {{ stdout: { write: (text: string) => unknown }, stderr: { write: (text: string) => unknown }, exitCode?: number }} to
- *   the process the command runs as, `process` itself where a command finishes
+ * @param {{ stdout: { write: (text: string) => unknown }, stderr: { write: (text: string) => unknown }, exitCode?: number }} [to]
+ *   where the command finishes, this process unless given
  */
-export function finish({ exitCode, value, stderr, stdout }, to) {
+export function finish({ exitCode, value, stderr, stdout }, to = THIS_PROCESS) {
   to.stdout.write(stdout ?? jsonLine(value));
   if (stderr !== undefined) to.stderr.write(stderr);
   to.exitCode = exitCode;
@@ -159,7 +228,6 @@ const [SERVING, ENDING] = ['serving', 'ending'];
 function starterOf(env) {
   const fd = starterDescriptor(env);
   if (fd === undefined) return { apart: false, serves: () => {}, reads: () => true };
-  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
   const told = (word) => {
     try {
       writeSync(fd, `${word}\n`);

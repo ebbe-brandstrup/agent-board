@@ -2923,6 +2923,7 @@ import { mkdir as mkdir2, readFile as readFile5, writeFile } from "node:fs/promi
 import path17 from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
+import { isatty } from "node:tty";
 import { text } from "node:stream/consumers";
 
 // src/config.mjs
@@ -20241,7 +20242,12 @@ var systemClock = Object.freeze({
 
 // src/process-io.mjs
 var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
+var STOPPING = {
+  finishing: (signal, stop) => process.on(signal, stop),
+  forcible: (signal, stop) => process.once(signal, stop)
+};
 function processIo() {
+  makeTerminalOutputsNow();
   let opened;
   const board = async ({ timeout: timeout2 } = {}) => opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1], timeout: timeout2 });
   let above;
@@ -20254,9 +20260,9 @@ function processIo() {
     const harness = wrapped ? await harnessLives(await harnessProcess()) : "unknown";
     return processReading({ signalled, parentChanged: sessionEnded(), between: wrapped ? "wrappers" : "nothing", harness });
   };
-  const stopSignal = (signals = ["SIGTERM", "SIGINT"]) => {
+  const stopSignal = (signals = ["SIGTERM", "SIGINT"], stopping = STOPPING.forcible) => {
     const stop = new AbortController();
-    for (const signal of signals) process.once(signal, () => stop.abort());
+    for (const signal of signals) stopping(signal, () => stop.abort());
     return stop.signal;
   };
   return {
@@ -20271,7 +20277,7 @@ function processIo() {
       await mkdir2(path17.dirname(file), { recursive: true });
       await writeFile(file, text2);
     },
-    readStdin: async () => process.stdin.isTTY ? "" : text(process.stdin),
+    readStdin: async () => isatty(0) ? "" : text(process.stdin),
     emit,
     env: process.env,
     stopSignal,
@@ -20279,9 +20285,9 @@ function processIo() {
     eventTime: () => started ??= harnessAboveThis().then((above2) => startOf(startedByTheHarness(above2, process.pid), systemClock.now)),
     detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), "--harness-process", JSON.stringify(watching)], input),
     receiverEffects: ({ watching } = {}) => {
-      const stopped = stopSignal(RECEIVER_STOPS);
+      const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
       const clock = { now: systemClock.now, sleep: systemClock.sleep };
-      if (watching === void 0) return { ...clock, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, process.stderr), serving: () => {
+      if (watching === void 0) return { ...clock, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput2("stderr")), serving: () => {
       }, startedApart: false, starterReads: () => true };
       const watchedNow = async () => processReading({ signalled: stopped.aborted, parentChanged: sessionEnded(), between: "detached", harness: await harnessLives(watching) });
       const starter = starterOf(process.env);
@@ -20289,14 +20295,36 @@ function processIo() {
     }
   };
 }
+var madeOutputs = {};
+function standardOutput2(name) {
+  return madeOutputs[name] ??= ignoringErrors(name === "stdout" ? process.stdout : process.stderr);
+}
+function ignoringErrors(stream) {
+  return stream.on("error", () => {
+  });
+}
+function makeTerminalOutputsNow() {
+  for (const [descriptor, name] of [[1, "stdout"], [2, "stderr"]]) if (isatty(descriptor)) standardOutput2(name);
+}
 function jsonLine(value) {
   return `${JSON.stringify(value)}
 `;
 }
 function emit(value) {
-  process.stdout.write(jsonLine(value));
+  standardOutput2("stdout").write(jsonLine(value));
 }
-function finish({ exitCode, value, stderr, stdout }, to) {
+var THIS_PROCESS = {
+  get stdout() {
+    return standardOutput2("stdout");
+  },
+  get stderr() {
+    return standardOutput2("stderr");
+  },
+  set exitCode(code) {
+    process.exitCode = code;
+  }
+};
+function finish({ exitCode, value, stderr, stdout }, to = THIS_PROCESS) {
   to.stdout.write(stdout ?? jsonLine(value));
   if (stderr !== void 0) to.stderr.write(stderr);
   to.exitCode = exitCode;
@@ -20326,8 +20354,6 @@ function starterOf(env) {
   const fd = starterDescriptor(env);
   if (fd === void 0) return { apart: false, serves: () => {
   }, reads: () => true };
-  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {
-  });
   const told = (word) => {
     try {
       writeSync(fd, `${word}
@@ -21068,4 +21094,4 @@ function answerFor({ exit, ...value }) {
 var io = processIo();
 var outcome = await runSingleCommand("board-read", READ, process.argv.slice(2), io, { forHarness: true });
 await io.closeBoard();
-finish(outcome, process);
+finish(outcome);

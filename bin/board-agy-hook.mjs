@@ -7,4 +7,4 @@ const io = processIo();
 const outcome = await runSingleCommand('board-agy-hook', AGY_HOOK, process.argv.slice(2), io, { forHarness: true });
 await io.closeBoard();
 // agy reads a hook's standard output strictly, so a failed invocation prints nothing there, only its reason on standard error.
-finish(outcome.exitCode === EXIT.success ? outcome : { ...outcome, stdout: '' }, process);
+finish(outcome.exitCode === EXIT.success ? outcome : { ...outcome, stdout: '' });

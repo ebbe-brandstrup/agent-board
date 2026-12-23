@@ -273,17 +273,17 @@ function refuseOffLoopback(what, url) {
 
 /**
  * Whether the harness `name` can be run here, and where, or why its cases are left out: it runs
- * only on macOS, whose sandbox keeps it from the owner's home and off every host but loopback, with
- * `tmux` for its terminal, and only where it is installed.
+ * only on macOS, whose sandbox keeps it from the owner's home and off every host but loopback, in a
+ * terminal of the test's own (`terminalOn`), and only where it is installed.
  *
  * @param {keyof typeof HARNESS_SETUPS} name
- * @param {{ platform: string, program: string | undefined, tmux: string | undefined }} found the
- *   platform, and where the harness's program and `tmux` were found, undefined where they were not
+ * @param {{ platform: string, program: string | undefined, terminal: { tmux: string } | { leftOut: string } }} found the
+ *   platform, where the harness's program was found, undefined where it was not, and the terminal
  * @returns {{ program: string } | { leftOut: string }}
  */
-export function harnessHere(name, { platform, program, tmux }) {
+export function harnessHere(name, { platform, program, terminal }) {
   if (platform !== 'darwin') return { leftOut: `${name} is run only where a sandbox keeps it from the owner's home, on macOS, not on ${platform}` };
-  if (tmux === undefined) return { leftOut: `${name} is run in a terminal of the test's own, and tmux, which makes it, is not on the search path` };
+  if ('leftOut' in terminal) return { leftOut: `${name} is run in a terminal, and ${terminal.leftOut}` };
   if (program === undefined) return { leftOut: `${name} is not installed: no ${HARNESS_SETUPS[name].program} on the search path` };
   return { program };
 }

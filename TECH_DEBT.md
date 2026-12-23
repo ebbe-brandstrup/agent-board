@@ -639,3 +639,29 @@ what a person would read of that run, the faults it met and the grants it refuse
 once of which one is refused for its own reason, as where two versions of the board's command are used on one board
 during an upgrade. Revisit where a run's output is found missing: the winner would then keep a link to its output and put it
 back when it renews its lease.
+
+## agy tells the board nothing when its user stops a turn
+
+agy runs no hook on Escape, not even the one its turns end with. Its member reads `working` until the turn lease has
+passed since the turn's last event, then `deaf`, and no receiver runs until the user's next prompt. A message posted
+meanwhile gets its undeliverable fact one undeliverable lease after that, about 15 minutes at the defaults, so it does
+not end in silence, only late. Where a tool ran, agy marks its step `CANCELED` in the conversation's steps at once;
+where the model was answering it leaves no sign. Rejected: watching the steps, which needs a process or a poll and
+covers the first case alone; and a shorter turn lease for agy, under which a long answer would read as `deaf` and its
+sender be told that a message failed which is read later. Revisit when agy runs a hook as a turn is stopped: its row
+then maps it, as Codex's maps `Interrupt`.
+
+## A live reader that does not read holds a command at its end
+
+A command that has written more than its output pipe takes waits at its end until the reader reads or ends. A reader
+that has ended releases it at once. It is unlikely: a command writes one line for its outcome, and a harness reads or
+closes what a receiver hands over. Revisit where a command is seen waiting at its end beside a live harness, or once a
+command writes more than a pipe holds.
+
+## A hand-over command that never ends holds its receiver until it is killed
+
+A receiver that hands a message over by running its harness's own command, as Codex's does with `codex queue`, waits
+for that command to end, and a stop signal does not reach the command. One that never ends therefore holds its
+receiver through every hangup, interrupt and termination signal, until the receiver is killed outright. It is unlikely: every hand-over command measured ends by
+itself. Ending the command at the stop is not free either, since a message it was handing over may or may not have
+reached the session. Revisit where a receiver is found waiting on such a command.

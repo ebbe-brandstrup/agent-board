@@ -31,6 +31,17 @@ function sourcesOfTime(message) {
 }
 
 const IN_SOURCE = sourcesOfTime(ON_THE_CLOCK);
+
+const STREAMS_OWNED = 'A standard stream is reached only through `src/process-io.mjs`, which makes one on a terminal at the start: one first made later, on a terminal whose owner was killed, opens it again and never returns. Use the `io` a command is given.';
+
+/**
+ * The standard streams and the console, refused outside `src/process-io.mjs`, as a member of
+ * `process` or `console`, destructured from one, or imported by name from `node:process`.
+ */
+const STANDARD_STREAMS = {
+  properties: [...['stdin', 'stdout', 'stderr'].map((property) => ({ object: 'process', property, message: STREAMS_OWNED })), { object: 'console', message: STREAMS_OWNED }],
+  imports: ['node:process', 'process'].map((name) => ({ name, importNames: ['stdin', 'stdout', 'stderr'], message: STREAMS_OWNED })),
+};
 const IN_TESTS = sourcesOfTime(IN_A_TEST);
 
 /**
@@ -218,7 +229,7 @@ const SENDS_NO_CRASH_SIGNAL = refusingSyntax(
 const testRules = (...ruleSets) => joinedRules(...ruleSets, SENDS_NO_CRASH_SIGNAL);
 
 /**
- * Three checks. Every name the code and the tests use is defined: a name left behind by a removed
+ * Four checks. Every name the code and the tests use is defined: a name left behind by a removed
  * function, or a missing import, fails here rather than when the line first runs. What a unit test,
  * and every fixture one may import, imports and which globals it names reach for no module or global
  * that writes, starts a process or dials; review holds a deliberate way around that. And the time is
@@ -226,7 +237,8 @@ const testRules = (...ruleSets) => joinedRules(...ruleSets, SENDS_NO_CRASH_SIGNA
  * clock is made only in `src/system-clock.mjs`, with `src/time-forms.mjs` turning a time it was given
  * from one form to another; a test reads no clock, waits for an outcome rather than for a time,
  * and starts every process so that it ends with its test, while `test/support/values/watchdog.mjs` alone holds the
- * bound on a wait.
+ * bound on a wait. And the board's commands reach their standard streams only through
+ * `src/process-io.mjs`.
  */
 export default [
   { ignores: ['dist/', 'node_modules/'] },
@@ -241,7 +253,7 @@ export default [
     rules: {
       ...IN_SOURCE,
       'no-restricted-imports': ['error', {
-        ...IN_SOURCE['no-restricted-imports'][1],
+        paths: [...IN_SOURCE['no-restricted-imports'][1].paths, ...STANDARD_STREAMS.imports],
         patterns: [{ group: ['**/system-clock.mjs'], message: 'The machine\'s clock is given to the board at one composition point, `src/process-io.mjs`; read the clock you are given.' }],
       }],
     },
@@ -254,13 +266,22 @@ export default [
     files: ['src/time-forms.mjs'],
     rules: {
       'no-restricted-globals': ['error', ...IN_SOURCE['no-restricted-globals'].slice(1).filter(({ name }) => name !== 'Date')],
-      'no-restricted-imports': IN_SOURCE['no-restricted-imports'],
+      'no-restricted-imports': ['error', { paths: [...IN_SOURCE['no-restricted-imports'][1].paths, ...STANDARD_STREAMS.imports] }],
       'no-restricted-syntax': ['error', ...IN_SOURCE['no-restricted-syntax'].slice(1),
         { selector: "MemberExpression[object.name='Date'][property.name!='parse']", message: ON_THE_CLOCK },
         { selector: "NewExpression[callee.name='Date'][arguments.length=0]", message: ON_THE_CLOCK },
         { selector: "CallExpression[callee.name='Date']", message: ON_THE_CLOCK },
       ],
     },
+  },
+  {
+    files: ['src/**/*.mjs', 'bin/**/*.mjs'],
+    ignores: ['src/process-io.mjs'],
+    rules: { 'no-restricted-properties': ['error', ...STANDARD_STREAMS.properties] },
+  },
+  {
+    files: ['bin/**/*.mjs', 'src/system-clock.mjs'],
+    rules: { 'no-restricted-imports': ['error', { paths: STANDARD_STREAMS.imports }] },
   },
   {
     files: ['test/**/*.mjs'],

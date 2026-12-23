@@ -8,7 +8,7 @@ import { liveForwarderRecords } from './support/places/local/forwarder-liveness.
 import { meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../src/command.mjs';
@@ -40,6 +40,16 @@ function runBoardWith(env, ...args) {
 }
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
+
+test('a command whose standard output cannot be written ends with its own exit status, 0 for board --help', () => {
+  const readOnly = openSync(localConfig, 'r');
+  try {
+    const { status } = spawnSync(process.execPath, [board, '--help'], { stdio: ['ignore', readOnly, 'ignore'], env: { ...process.env, BOARD_CONFIG: localConfig } });
+    assert.equal(status, 0);
+  } finally {
+    closeSync(readOnly);
+  }
+});
 
 test('board --help prints one JSON value listing every subcommand with its arguments, and exits 0', () => {
   const { status, value } = runBoard('--help');

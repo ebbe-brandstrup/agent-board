@@ -6,4 +6,4 @@ import { STATE } from '../src/receiver/commands.mjs';
 const io = processIo();
 const outcome = await runSingleCommand('board-state', STATE, process.argv.slice(2), io, { forHarness: true });
 await io.closeBoard();
-finish(outcome, process);
+finish(outcome);

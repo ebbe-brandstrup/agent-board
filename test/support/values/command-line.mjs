@@ -3,7 +3,9 @@ import path from 'node:path';
 /**
  * The shell command line that runs `program` with `args` in exactly the environment `environment`,
  * inheriting no variable, under `confinement` where it is given: a macOS sandbox profile
- * (`sandboxProfile`) the program and every process it starts run under.
+ * (`sandboxProfile`) the program and every process it starts run under. The line replaces the shell
+ * that runs it (`exec`), so the program has the shell's process id whatever the shell: bash does
+ * that with a single command of its own accord, and dash does not.
  *
  * @param {{ program: string, args: string[], environment: Record<string, string>, confinement?: string }} run
  * @returns {string}
@@ -11,7 +13,7 @@ import path from 'node:path';
 export function commandLine({ program, args, environment, confinement }) {
   const confined = confinement === undefined ? [] : ['/usr/bin/sandbox-exec', '-p', confinement];
   const variables = Object.entries(environment).map(([name, value]) => `${name}=${value}`);
-  return [...confined, '/usr/bin/env', '-i', ...variables, program, ...args].map(shellWord).join(' ');
+  return ['exec', ...[...confined, '/usr/bin/env', '-i', ...variables, program, ...args].map(shellWord)].join(' ');
 }
 
 /** `word` as one word of a POSIX shell's command line. */

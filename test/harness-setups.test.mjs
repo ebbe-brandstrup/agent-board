@@ -1,6 +1,7 @@
 import { describe, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { commandLine, sandboxProfile } from './support/values/command-line.mjs';
+import { terminalOn } from './support/values/terminal.mjs';
 import { HARNESS_SETUPS, OFFERS, SCRIPTED_MODEL_KEY, harnessEnvironment, harnessHere, installedFiles, leftOutUnlessOffered, leftOutWhereOffered, programOn } from './support/values/harness-setups.mjs';
 
 const GIVEN = Object.freeze({
@@ -117,7 +118,7 @@ describe('what a harness offers the flow is read from its row, true or the reaso
 });
 
 describe('a harness is run where it can be kept in state of its own, and left out elsewhere with the reason', () => {
-  const found = { platform: 'darwin', program: '/usr/local/bin/claude', tmux: '/usr/local/bin/tmux' };
+  const found = { platform: 'darwin', program: '/usr/local/bin/claude', terminal: terminalOn('/usr/local/bin/tmux') };
   test('on macOS, with the harness and tmux installed, it is run from where it was found', () => {
     assert.deepEqual(harnessHere('claude', found), { program: '/usr/local/bin/claude' });
   });
@@ -125,7 +126,7 @@ describe('a harness is run where it can be kept in state of its own, and left ou
     assert.deepEqual(harnessHere('claude', { ...found, platform: 'linux' }), { leftOut: "claude is run only where a sandbox keeps it from the owner's home, on macOS, not on linux" });
   });
   test('without tmux it is left out, naming tmux', () => {
-    assert.deepEqual(harnessHere('claude', { ...found, tmux: undefined }), { leftOut: "claude is run in a terminal of the test's own, and tmux, which makes it, is not on the search path" });
+    assert.deepEqual(harnessHere('claude', { ...found, terminal: terminalOn(undefined) }), { leftOut: "claude is run in a terminal, and tmux, which makes a terminal of the test's own, is not on the search path" });
   });
   test('where it is not installed it is left out, naming its program', () => {
     assert.deepEqual(harnessHere('claude', { ...found, program: undefined }), { leftOut: 'claude is not installed: no claude on the search path' });
@@ -143,12 +144,12 @@ describe('a program is found on the search path as a shell finds it', () => {
 });
 
 describe('the command line that runs a harness', () => {
-  test('runs the program under env -i with exactly the variables given, each word quoted for the shell where it must be', () => {
+  test('runs the program in place of the shell, under env -i with exactly the variables given, each word quoted for the shell where it must be', () => {
     const line = commandLine({ program: '/bin/prog', args: ['--resume', "it's"], environment: { A: '1', B: 'two words' } });
-    assert.equal(line, "/usr/bin/env -i A=1 'B=two words' /bin/prog --resume 'it'\\''s'");
+    assert.equal(line, "exec /usr/bin/env -i A=1 'B=two words' /bin/prog --resume 'it'\\''s'");
   });
   test('runs it under the sandbox profile where one is given', () => {
-    assert.equal(commandLine({ program: '/bin/prog', args: [], environment: {}, confinement: '(version 1)' }), "/usr/bin/sandbox-exec -p '(version 1)' /usr/bin/env -i /bin/prog");
+    assert.equal(commandLine({ program: '/bin/prog', args: [], environment: {}, confinement: '(version 1)' }), "exec /usr/bin/sandbox-exec -p '(version 1)' /usr/bin/env -i /bin/prog");
   });
 });
 

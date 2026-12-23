@@ -8,8 +8,9 @@ import { commandPath } from './support/places/commands.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
-import { allInTurn, isStopped, killIfStill, runCommand, startWatched, stopAll, textOf } from './support/places/run-board.mjs';
+import { allInTurn, isRunning, isStopped, killIfStill, runCommand, startWatched, stopAll, textOf } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
+import { newTerminal, terminalHere } from './support/places/real-harness/terminal.mjs';
 import { frameShown } from './support/values/frames.mjs';
 import { harnessEvent, piUserMessage } from './support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
@@ -54,10 +55,15 @@ async function agyReceiver(env, session, member = critic) {
  */
 const SESSION = "const child = require('node:child_process').spawn('/bin/sh', ['-c', process.argv[1]], { stdio: ['pipe', 'ignore', 'ignore'] }); process.stdout.write(String(child.pid)); setInterval(() => {}, 60000);";
 
+/** The variables a board's environment sets over this process's own, which reach the board. */
+const setByTheBoard = (env) => Object.fromEntries(Object.entries(env).filter(([name, value]) => process.env[name] !== value));
+
 const quoted = (part) => `'${part.replaceAll("'", "'\\''")}'`;
 
 /** Loaded into a receiver's process, it stops the process once its first write of its member's record lands (`pause-in-record-write.mjs`). */
 const PAUSED_IN_RECORD_WRITE = `--import=${new URL('./support/places/harness/pause-in-record-write.mjs', import.meta.url).href}`;
+/** Loaded into a receiver's process, it stops the process once it has handled its first SIGHUP (`stop-after-first-hangup.mjs`). */
+const STOPPED_AFTER_FIRST_HANGUP = `--import=${new URL('./support/places/harness/stop-after-first-hangup.mjs', import.meta.url).href}`;
 /** Loaded into a receiver's process, it stops the process inside its first commit of its member's wake record (`pause-in-wake-commit.mjs`). */
 const PAUSED_IN_WAKE_COMMIT = `--import=${new URL('./support/places/harness/pause-in-wake-commit.mjs', import.meta.url).href}`;
 
@@ -88,11 +94,12 @@ describe('board-receive on a local board', () => {
     return receiver;
   };
   /**
-   * Starts a session process whose child runs `command`, and resolves to the session. The child is
+   * Starts a session process whose child runs `command`, in `sessionEnv` or the board's environment,
+   * and resolves to the session. The child is
    * recorded with its start, so the case's cleanup kills it only while its id is still its own.
    */
-  const session = async (command) => {
-    const sessionProcess = await startWatched(process.execPath, ['-e', SESSION, command], { env: env(), stdio: ['ignore', 'pipe', 'ignore'] });
+  const session = async (command, sessionEnv = env()) => {
+    const sessionProcess = await startWatched(process.execPath, ['-e', SESSION, command], { env: sessionEnv, stdio: ['ignore', 'pipe', 'ignore'] });
     started.push(sessionProcess);
     const pid = Number(String((await once(sessionProcess.child.stdout, 'data'))[0]));
     receivers.push({ pid, startedAt: (await processIdentity(pid))?.startedAt });
@@ -135,6 +142,33 @@ describe('board-receive on a local board', () => {
     assert.deepEqual([outcome.ended, outcome.handedOver], ['session-ended', []]);
     const ended = await criticsRecord();
     assert.deepEqual([ended.harness, typeof ended.ended], [armed.harness, 'string'], 'the end recorded names the harness the arming recorded');
+  });
+
+  test("A5 a receiver run in a terminal whose owner is killed outright ends by itself, its member's end recorded, though its outputs went with the terminal", { skip: terminalHere().leftOut }, async ({ signal }) => {
+    const folder = await scratch();
+    const terminal = newTerminal(folder);
+    started.push({ stop: () => terminal.close() });
+    const environment = { PATH: process.env.PATH, HOME: process.env.HOME, ...setByTheBoard(env()) };
+    const window = await terminal.open('receiver', { program: process.execPath, args: [RECEIVE, '--as', critic, '--harness', 'agy', '--session', 'in-a-terminal'], environment }, folder);
+    receivers.push({ pid: window.pid, startedAt: (await processIdentity(window.pid))?.startedAt });
+    await eventually(signal, isPresent, (present) => present, 'the receiver makes its member present');
+    terminal.killServer();
+    await eventually(signal, () => isRunning(window.pid), (running) => !running, 'the receiver ends once its terminal is gone');
+    assert.equal(typeof (await criticsRecord()).ended, 'string');
+  });
+
+  test('A5 a receiver signalled again after it has handled its first SIGHUP still ends by itself with its harness ended recorded', async ({ signal }) => {
+    const out = path.join(await scratch(), 'outcome.json');
+    const dying = await session(agyReceiverInto(out, 'signalled-twice'), envOver(env(), { NODE_OPTIONS: STOPPED_AFTER_FIRST_HANGUP }));
+    await eventually(signal, isPresent, (present) => present, 'the receiver makes its member present');
+    const { pid: receiver } = receivers.at(-1);
+    process.kill(receiver, 'SIGHUP');
+    await eventually(signal, () => isStopped(receiver), Boolean, 'the receiver stops itself once it has handled its first SIGHUP');
+    process.kill(receiver, 'SIGHUP');
+    dying.kill('SIGKILL');
+    process.kill(receiver, 'SIGCONT');
+    await eventually(signal, () => isRunning(receiver), (running) => !running, 'the receiver ends');
+    assert.equal(typeof (await criticsRecord()).ended, 'string');
   });
 
   test("A5 a receiver started after its session died does not arm, so the member's live receiver keeps the member and hands the next message over", async ({ signal }) => {

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { accessSync, constants } from 'node:fs';
 import { commandPath } from './commands.mjs';
 import { NO_CASE, eventually, settles } from '../values/watchdog.mjs';
 import { isAnEndedReader } from '../values/ended-reader.mjs';
@@ -59,6 +60,16 @@ export function valueOf({ status, stdout, stderr }) {
     return { status, value: JSON.parse(stdout) };
   } catch {
     throw new Error(`board printed no JSON value (exit ${status}): ${stdout}${stderr}`);
+  }
+}
+
+/** Whether `file` is a file this process may run. */
+export function isExecutable(file) {
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
   }
 }
 
