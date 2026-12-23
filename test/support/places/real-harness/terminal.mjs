@@ -70,7 +70,11 @@ async function serverOn(socket, configuration, asTmux) {
 /**
  * @typedef {object} Window
  * @property {number} pid the id of the program the window runs
- * @property {(text: string) => Promise<void>} type types `text` and, once the window shows it, Enter
+ * @property {(text: string) => Promise<void>} type gives the program `text` as one bracketed paste, and then Enter as
+ *   a key of its own, so the program is told where the text ends. Keys typed one by one arrive as a burst, and a
+ *   program that takes a burst as a paste, as Codex does, takes an Enter inside it as a newline of the text rather
+ *   than a submit; the paste says where it ends without inferring it from what the window draws. tmux brackets
+ *   the paste where the program asked for bracketed paste, as every harness the tests drive does
  * @property {(...keys: string[]) => Promise<void>} keys presses each key named, as tmux names keys
  * @property {() => Promise<string>} screen what the window shows
  * @property {() => Promise<boolean>} ended whether the window's program has ended
@@ -79,6 +83,8 @@ async function serverOn(socket, configuration, asTmux) {
 /** @returns {Window} */
 function windowOf(tmux, target, pid) {
   const screen = () => tmux('capture-pane', '-p', '-t', target);
+  /** The window's own tmux buffer, which a typed text is pasted from and removed from as it is pasted. */
+  const typed = `typed in ${target}`;
   return {
     pid,
     screen,
@@ -87,8 +93,8 @@ function windowOf(tmux, target, pid) {
       await tmux('send-keys', '-t', target, ...keys);
     },
     async type(text) {
-      await tmux('send-keys', '-t', target, '-l', text);
-      await eventually(NO_CASE, screen, (shown) => shown.includes(text), `the window shows ${JSON.stringify(text)} typed`);
+      await tmux('set-buffer', '-b', typed, text);
+      await tmux('paste-buffer', '-p', '-d', '-b', typed, '-t', target);
       await tmux('send-keys', '-t', target, 'Enter');
     },
   };

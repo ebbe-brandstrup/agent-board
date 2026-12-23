@@ -216,6 +216,11 @@ The README states the same as a principle of the system for readers of its docum
 yet. A read after an undeliverable is recorded as any read is: the fact said nothing could hand the message to a live
 session for the bound, and the read says it was read after all, as a resumed session does. Both stay true.
 
+**A recipient's reply shows its message was read.** A member replies only to what it was shown, so where the
+recipient's reply finds no read on the message it answers, the reply's own decision records one, in the commit that
+holds the reply and the answer. A message answered by its recipient is therefore never held unread. A reply by anyone
+else records no read.
+
 ### P-DECIDE: when the forwarder writes it
 
 **The baseline decides.** A message to a member is **out of reach** while it is unread and either no waiter is

@@ -2781,7 +2781,7 @@ async function listenOnce(port, member, wait2) {
 var SUBCOMMANDS = Object.freeze({
   post: subcommand(
     "--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>",
-    "Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board's own reason as `why`, where the request was written and the board then could not be reached, or answered and refused every check of it, or the board's forwarder ended failing); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`.",
+    "Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board's own reason as `why`, where the request was written and the board then could not be reached, or answered and refused every check of it, or the board's forwarder ended failing); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`. A post with `--reply-to` records, with its delivery, the message it replies to answered, where that message is not yet, and read, where the sender is that message's recipient and it is not yet read, since its recipient replies only to what it was shown.",
     async ({ from, to, id, replyTo, text: text2 }, io2) => {
       const message = { from, to, id, replyTo, text: text2 === "-" ? await io2.readStdin() : text2 };
       return postMessage(await io2.port(), message);
@@ -5501,7 +5501,7 @@ function checkPost({ record, grants, owner, id, request }) {
 function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
   const threadOf = (parent) => isShownTo(grants, owner, record.addressed(parent)) ? record.post(parent).thread : void 0;
   const post3 = newPost({ id, from: owner, to: request.to, text: request.text, verifiedBy, replyTo: request.replyTo, at: now, threadOf });
-  return { outcome: "recorded", records: [post3, newFact({ fact: "delivered", about: id, by: owner, at: now }), ...answeredBy(record, post3)] };
+  return { outcome: "recorded", records: [post3, newFact({ fact: "delivered", about: id, by: owner, at: now }), ...factsAboutTheParent(record, post3)] };
 }
 function samePost(post3, { from, request }) {
   const sameParent = post3.replyTo === void 0 ? request.replyTo === void 0 : request.replyTo !== void 0 && post3.replyTo.equals(request.replyTo);
@@ -5510,10 +5510,15 @@ function samePost(post3, { from, request }) {
 function idReused(id) {
   return new BoardRefusal("id-reused", `the board holds a different post under the id ${id}; post again under another id, or under this id with the same sender, recipient, parent and text`);
 }
-function answeredBy(record, post3) {
+var FACTS_A_REPLY_RECORDS = Object.freeze([
+  Object.freeze({ fact: "answered", isRecordedBy: () => true }),
+  Object.freeze({ fact: "read", isRecordedBy: (parent, post3) => parent?.to?.equals(post3.from) === true })
+]);
+function factsAboutTheParent(record, post3) {
   if (post3.replyTo === void 0) return [];
-  if ("answered" in record.facts(post3.replyTo)) return [];
-  return [newFact({ fact: "answered", about: post3.replyTo, by: post3.from, at: post3.at })];
+  const parent = record.addressed(post3.replyTo);
+  const held = record.facts(post3.replyTo);
+  return FACTS_A_REPLY_RECORDS.filter(({ fact, isRecordedBy }) => !(fact in held) && isRecordedBy(parent, post3)).map(({ fact }) => newFact({ fact, about: post3.replyTo, by: post3.from, at: post3.at }));
 }
 function checkMark({ record, grants, owner, id }) {
   refuseMarkUnlessRecipient(grants, owner, record.addressed(id), id);

@@ -1,4 +1,4 @@
-import { describe, before, after, casesInOrder, eventually } from '../../values/watchdog.mjs';
+import { describe, before, after, afterEach, casesInOrder, eventually } from '../../values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { access, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -7,8 +7,9 @@ import { scratchFolders } from '../scratch.mjs';
 import { allInTurn } from '../run-board.mjs';
 import { HARNESS_SETUPS, leftOutUnlessOffered, leftOutWhereOffered } from '../../values/harness-setups.mjs';
 import { GRANTS, MEMBERS } from '../../values/members.mjs';
-import { failTurn, heldToolRuns, holdUntil } from '../../values/scripted-model/script.mjs';
+import { failTurn, heldToolRuns, holdUntil, leftUnanswered } from '../../values/scripted-model/script.mjs';
 import { installedHarness, startRealHarness } from './real-harness.mjs';
+import { whatStood } from './what-stood.mjs';
 
 const { builder, critic } = MEMBERS;
 
@@ -46,6 +47,10 @@ export function harnessFlow(name) {
     });
     after(() => allInTurn([() => harness?.close(), () => board?.close(), () => harness?.nothingLeftRunning()]));
     const test = casesInOrder();
+    afterEach(async (context) => {
+      if (context.passed) return;
+      for (const line of await whatStood({ board, member: critic, harness, window })) context.diagnostic(line);
+    });
 
     const post = async (text) => (await board.run(['post', '--from', builder, '--to', critic, text])).value;
     const factsOf = async ({ id }) => (await board.run(['facts', id, '--as', builder])).value;
@@ -85,7 +90,8 @@ export function harnessFlow(name) {
       assert.ok(session, 'the member record names the session');
       await eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 1, 'one receiver runs for the session');
       const posted = await post('idle wake');
-      await eventually(signal, () => factsOf(posted), ({ read, answered }) => read !== undefined && answered !== undefined, `message ${posted.id} is read and answered`);
+      const facts = await eventually(signal, () => factsOf(posted), ({ answered }) => answered !== undefined, `message ${posted.id} is answered`);
+      assert.ok(facts.read !== undefined && facts.read <= facts.answered, `read ${facts.read} no later than answered ${facts.answered}`);
       await becomes(signal, 'listening');
     });
 
@@ -113,11 +119,12 @@ export function harnessFlow(name) {
       await becomes(signal, 'listening');
     });
 
-    test('a message posted mid-turn is read, and the session listens again once the turn ends', async ({ signal }) => {
-      const { posted, release } = await handedInAHeldTurn(signal, 'busy wake');
+    test('a message posted mid-turn is read by its session, which does not reply to it, and the session listens again once the turn ends', async ({ signal }) => {
+      const { posted, release } = await handedInAHeldTurn(signal, `busy wake ${leftUnanswered()}`);
       await release();
       await readBy(signal, posted);
       await becomes(signal, 'listening');
+      assert.equal((await factsOf(posted)).answered, undefined, 'the session did not reply, so its own read is what recorded it');
     });
 
     test('a turn that ends on a model error ends, and its member listens; the next post is read', { skip: leftOutUnlessOffered(setup, 'endOnModelError') }, async ({ signal }) => {

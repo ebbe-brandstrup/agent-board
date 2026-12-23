@@ -2,7 +2,7 @@ import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { decideRequest, isDeferred, isSettled, namesToDecide } from '../src/local/forwarder.mjs';
 import { acknowledgeRequest, parseRequestFileName, postRequest, readRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
-import { newPost, newFact } from '../src/records.mjs';
+import { newPost, newFact, outcomeOf } from '../src/records.mjs';
 import { recordOf } from './support/values/record-lookup.mjs';
 import { grantsFrom, grantsFromTables } from '../src/grants.mjs';
 import { decideRequest as decideByTheRule } from '../src/forwarder/decisions.mjs';
@@ -164,6 +164,49 @@ test("a reply's decision records its parent answered by it, and a later reply re
   const second = decide(recordOf([logged, loggedDelivered, ...first.records]), postEntry(critic, P3, postText(builder, 're again', P1)));
   assert.deepEqual(second.records.filter((record) => record.kind === 'fact' && record.fact === 'answered'), []);
   assert.deepEqual(decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 'not a reply'))).records.filter((record) => record.fact === 'answered'), []);
+});
+
+/** The facts a decision records about the message `about`, each as its kind, member and time. */
+const factsAbout = (decision, about) => decision.records.filter((record) => record.kind === 'fact' && record.about.equals(about)).map(({ fact, by, at }) => [fact, by.toString(), at]);
+
+test("a reply by the recipient of the message it answers records that message read by the recipient, in the reply's own decision", () => {
+  const replied = decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 're', P1)));
+  assert.deepEqual(factsAbout(replied, P1), [['answered', critic.toString(), now], ['read', critic.toString(), now]]);
+});
+
+test("a reply by the message's sender, or by a member that may read it and was not sent it, records no read of it", () => {
+  const byTheSender = decide(withLoggedPost(), postEntry(builder, P2, postText(critic, 'and another thing', P1)));
+  assert.deepEqual(factsAbout(byTheSender, P1), [['answered', builder.toString(), now]]);
+  const reader = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'] }, 'run/lead': { address: ['run/builder'], read: ['run/builder'] } } });
+  const byAReader = decide(withLoggedPost(), postEntry(lead, P2, postText(builder, 'seen it', P1)), { given: reader });
+  assert.deepEqual(factsAbout(byAReader, P1), [['answered', lead.toString(), now]]);
+});
+
+test('a reply by the recipient to a message already read records no second read, and a second reply records nothing more about it', () => {
+  assert.deepEqual(factsAbout(decide(recordOf([logged, loggedDelivered, loggedRead]), postEntry(critic, P2, postText(builder, 're', P1))), P1), [['answered', critic.toString(), now]]);
+  const first = decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 're', P1)));
+  const second = decide(recordOf([logged, loggedDelivered, ...first.records]), postEntry(critic, P3, postText(builder, 're again', P1)));
+  assert.deepEqual(factsAbout(second, P1), []);
+});
+
+test("a reply by the recipient to a message held undeliverable records it read beside that fact, so the message's outcome is its read", () => {
+  const undeliverable = newFact({ fact: 'undeliverable', about: P1, by: critic, at: earlier, state: 'listening' });
+  const replied = decide(recordOf([logged, loggedDelivered, undeliverable]), postEntry(critic, P2, postText(builder, 're', P1)));
+  assert.deepEqual(factsAbout(replied, P1), [['answered', critic.toString(), now], ['read', critic.toString(), now]]);
+  const after = recordOf([logged, loggedDelivered, undeliverable, ...replied.records]);
+  assert.deepEqual([Object.keys(after.facts(P1)).sort(), outcomeOf(after.facts(P1))], [['answered', 'delivered', 'read', 'undeliverable'], 'read']);
+});
+
+test("a reply to a message whose recipient the record cannot say records it answered and not read, where the replier may read its sender's traffic", () => {
+  const reader = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'], read: ['run/builder'] }, 'run/lead': {} } });
+  const recipientUnsaid = { ...withLoggedPost(), addressed: (id) => (id.equals(P1) ? { from: builder, acknowledged: false } : withLoggedPost().addressed(id)) };
+  const replied = decide(recipientUnsaid, postEntry(critic, P2, postText(builder, 're', P1)), { given: reader });
+  assert.deepEqual(factsAbout(replied, P1), [['answered', critic.toString(), now]]);
+});
+
+test("the recipient's read request decided after its reply is settled, recording nothing", () => {
+  const replied = decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 're', P1)));
+  assert.deepEqual(decide(recordOf([logged, loggedDelivered, ...replied.records]), readEntry(critic, P1)), { outcome: 'settled' });
 });
 
 test('a reply to a post the board does not hold is refused as unknown-parent', () => {

@@ -72,7 +72,9 @@ export function isSettled(view, owner, asked) {
  * what it asks for or a refusal of this attempt, is settled. A request from a member the grants do
  * not define is refused with `refuseUnlessDefined`'s reason, which names the grants table that left
  * it out. A post is recorded with its delivered fact when its outbox's owner may address its
- * recipient, with what the adapter verified its sender by; a read is recorded, and an
+ * recipient, with what the adapter verified its sender by, and a reply with its parent's answered
+ * fact where the parent holds none, and its parent's read where its sender is the parent's recipient
+ * and the parent holds none; a read is recorded, and an
  * acknowledgement decided as its message's, when its outbox's owner is the message's recipient. Its
  * file's name says its kind; a file that could not be read holds no request. Anything else is
  * refused, to the outbox's owner under the request's name, except a request of a kind nobody waits
@@ -278,7 +280,7 @@ function checkPost({ record, grants, owner, id, request }) {
 function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
   const threadOf = (parent) => (isShownTo(grants, owner, record.addressed(parent)) ? record.post(parent).thread : undefined);
   const post = newPost({ id, from: owner, to: request.to, text: request.text, verifiedBy, replyTo: request.replyTo, at: now, threadOf });
-  return { outcome: 'recorded', records: [post, newFact({ fact: 'delivered', about: id, by: owner, at: now }), ...answeredBy(record, post)] };
+  return { outcome: 'recorded', records: [post, newFact({ fact: 'delivered', about: id, by: owner, at: now }), ...factsAboutTheParent(record, post)] };
 }
 
 /**
@@ -304,11 +306,26 @@ export function idReused(id) {
   return new BoardRefusal('id-reused', `the board holds a different post under the id ${id}; post again under another id, or under this id with the same sender, recipient, parent and text`);
 }
 
-/** A reply's answered fact about its parent, which its sender is shown: none where the parent is already answered, so a message is answered once, by its first reply. */
-function answeredBy(record, post) {
+/**
+ * The facts a reply records about its parent, each where the parent holds none of its kind, and each
+ * by the reply's sender at the reply's time, as a row saying whether a reply records it (`isRecordedBy`):
+ * - `answered`: any reply, which its sender is shown, so a message is answered once, by its first reply.
+ * - `read`: a reply by the parent's recipient, as a member replies only to a message it was shown; none
+ *   where the record cannot say whom the parent was sent to.
+ * They are recorded in the reply's own decision, so no reader sees a message answered by its
+ * recipient and not read.
+ */
+const FACTS_A_REPLY_RECORDS = Object.freeze([
+  Object.freeze({ fact: 'answered', isRecordedBy: () => true }),
+  Object.freeze({ fact: 'read', isRecordedBy: (parent, post) => parent?.to?.equals(post.from) === true }),
+]);
+
+function factsAboutTheParent(record, post) {
   if (post.replyTo === undefined) return [];
-  if ('answered' in record.facts(post.replyTo)) return [];
-  return [newFact({ fact: 'answered', about: post.replyTo, by: post.from, at: post.at })];
+  const parent = record.addressed(post.replyTo);
+  const held = record.facts(post.replyTo);
+  return FACTS_A_REPLY_RECORDS.filter(({ fact, isRecordedBy }) => !(fact in held) && isRecordedBy(parent, post))
+    .map(({ fact }) => newFact({ fact, about: post.replyTo, by: post.from, at: post.at }));
 }
 
 function checkMark({ record, grants, owner, id }) {

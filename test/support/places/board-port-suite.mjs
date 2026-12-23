@@ -236,8 +236,20 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.deepEqual([asked.thread, answered.thread], [asked.id, asked.id]);
       const shown = await portAs(critic).show(critic, asId(asked.id));
       assert.deepEqual([shown.id, shown.from, shown.to, shown.thread, shown.text].map(String), [asked.id, builder, critic, asked.id, 'ready for review'].map(String));
-      assert.deepEqual(Object.keys(await portAs(builder).facts(builder, asId(asked.id))).sort(), ['answered', 'delivered']);
+      assert.deepEqual(Object.keys(await portAs(builder).facts(builder, asId(asked.id))).sort(), ['answered', 'delivered', 'read']);
       assert.deepEqual((await portAs(critic).posts(critic, builder)).map(({ id, text }) => [id.toString(), text]), [[asked.id, 'ready for review'], [later.id, 'another']]);
+    });
+
+    test("a reply by its message's recipient records the message read with its answer, so the run it was handed to lets it go and no later run is handed it", async () => {
+      const port = portAs();
+      const asked = await post('handed over, not yet shown');
+      assert.equal(await commit(port, [asked.id]), true);
+      await post('re', { from: critic, to: builder, replyTo: asked.id });
+      const { read: at, answered } = await portAs(builder).facts(builder, asId(asked.id));
+      assert.deepEqual([typeof at, at], ['string', answered]);
+      assert.equal(await commit(port, [asked.id], session, second), true, 'the run no longer holds it handed');
+      await port.startRun(critic, session);
+      await noneNext(port);
     });
 
     test('a member the grants let address someone may post, and one they let address no one may not', async () => {

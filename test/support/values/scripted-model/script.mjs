@@ -33,6 +33,11 @@ export function failTurn() {
   return 'FAIL-TURN';
 }
 
+/** What a message's text carries to have the model that is shown it post no reply, so only its session can record it read. */
+export function leftUnanswered() {
+  return 'LEAVE-UNANSWERED';
+}
+
 /** agy's request that the session start the board's receiver: the command line on a line of its own after a blank one. */
 const RECEIVER_REQUEST = /Start the agent board's receiver now[\s\S]*?\n\n(?<command>node [^\n]+)\n/;
 
@@ -48,7 +53,7 @@ const RECEIVER_REQUEST = /Start the agent board's receiver now[\s\S]*?\n\n(?<com
  *   `heldToolRuns(file)` and then ends once `file` exists.
  * - A turn whose text carries a frame of the board's replies to the framed message with `board post`,
  *   as the board's rules tell a session to, where `reply` says how this session posts; it is answered
- *   with text where it does not.
+ *   with text where it does not, and where the text carries `leftUnanswered()`.
  * - A turn whose text is agy's request to start the board's receiver runs that command line in the
  *   background.
  * - Any other turn is answered with the text `OK`.
@@ -67,7 +72,7 @@ export function answerTo({ carriesToolResult, running, text }, { reply } = {}) {
   const receiver = RECEIVER_REQUEST.exec(text);
   if (receiver) return { shell: receiver.groups.command, background: true };
   const [frame] = framedMessages(text).filter(({ from }) => from !== undefined);
-  if (frame && reply) return { shell: replyCommand(reply, frame) };
+  if (frame && reply && !text.includes(leftUnanswered())) return { shell: replyCommand(reply, frame) };
   return { text: 'OK' };
 }
 

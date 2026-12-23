@@ -146,8 +146,8 @@ function readRefusal(stored, { owner, name }) {
 }
 
 /**
- * Appends a decision's outcome. A post's records, its facts (its delivered fact and, for a reply that
- * answers its parent, the parent's answered fact) and the record of its id go in one atomic batch, the post
+ * Appends a decision's outcome. A post's records, its facts (its delivered fact and, for a reply, the
+ * facts it records about its parent, its answered and read facts) and the record of its id go in one atomic batch, the post
  * last; a read is one record; a refusal is kept under its request's name, where that is a request's name.
  * Every record is written once: a batch or record another forwarder wrote first is refused by the stream,
  * and the decision is left to be found settled at the next pass. A post refused so for a record the board
@@ -176,7 +176,8 @@ export async function append(client, record, decision, sayFault) {
 
 /**
  * Whether another forwarder's decision is why a post's batch was refused: it recorded the same post,
- * whose id it then holds, since a batch is written whole, or the parent's answered fact. Asked of the
+ * whose id it then holds, since a batch is written whole, or a fact the batch records about the
+ * parent, its answered or read fact. Asked of the
  * stream's leader, which refused the batch.
  */
 async function wasWrittenByAnother(client, record, { records }) {

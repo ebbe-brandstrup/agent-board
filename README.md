@@ -68,7 +68,7 @@ arguments. The table also gives the recorder's own command, `board-recorder`, wh
 
 | Form | Prints |
 | --- | --- |
-| `board post --from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>` | `{ "id", "thread" }` once the board has delivered the post, however long that takes while a forwarder runs; `{ "id", "queued": "no-forwarder" }` where no forwarder could be had or the one that ran stops, the request left on the board for the next forwarder to deliver; a `<text>` of `-` is read from standard input; an `--id` the board already holds for a post with the same sender, recipient, parent and text is that post, and for a different one is refused `id-reused`; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; `{ "id", "queued": "unreachable", "why" }` where its request is on the board and the board then could not be reached, or answered and refused every check of it, or the board's forwarder ended failing, `why` being the board's own reason; refused `unconfirmed` with an `id` where the board could not be reached and the request may or may not be on it, to post again with `--id <id>`, which is the same post whether or not the first arrived; refused `no-board`, with no id, where nothing was posted |
+| `board post --from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>` | `{ "id", "thread" }` once the board has delivered the post, however long that takes while a forwarder runs; `{ "id", "queued": "no-forwarder" }` where no forwarder could be had or the one that ran stops, the request left on the board for the next forwarder to deliver; a `<text>` of `-` is read from standard input; an `--id` the board already holds for a post with the same sender, recipient, parent and text is that post, and for a different one is refused `id-reused`; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; a reply records its parent answered where it is not yet, and read where its sender is the parent's recipient and it is not yet read; `{ "id", "queued": "unreachable", "why" }` where its request is on the board and the board then could not be reached, or answered and refused every check of it, or the board's forwarder ended failing, `why` being the board's own reason; refused `unconfirmed` with an `id` where the board could not be reached and the request may or may not be on it, to post again with `--id <id>`, which is the same post whether or not the first arrived; refused `no-board`, with no id, where nothing was posted |
 | `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }`; a message the board holds and cannot read comes in its turn as `{ "id", "unreadable" }`, saying why; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to; a message comes again where the board did not get the listen's acknowledgement of it, and on a NATS board every message comes again, from the first, where the member's listener was removed from the server |
 | `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": "no-forwarder" }` (or `"unreachable"` with a `"why"`, the board's own reason, where the board was lost, or answered and refused every check, while waiting for the outcome) once the board holds the request to record it when a forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
 | `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }`, or `{ "present": false }` where a `--ttl` of 0 ends the listening a heartbeat gave; a member whose receiver listens stays present |
@@ -409,7 +409,8 @@ its `timeout`. Just before then the receiver renews itself: it wakes the session
 doing, and the turn that note starts arms the next receiver. A harness that sets no such limit never renews, and no
 setting makes a receiver renew sooner, so renewals cost a turn only as often as the harness's limit forces.
 
-**A receiver settles nothing; a message is settled by its read**, and read is written by the session itself. Where a
+**A receiver settles nothing; a message is settled by its read**, and read is written by the session itself, or by its
+recipient's reply to it, which records it read with the reply, since a member replies only to what it was shown. Where a
 harness arms receivers from the session's own events, the receiver reads the event first and marks read each message
 framed in the event's prompt, then arms. A harness whose receiver runs on its own runs the read door, the `board-read`
 command, on its prompt-side event, and a harness whose events carry only what was typed, as agy's do, reads the steps
@@ -603,8 +604,8 @@ the sessions: the first board command starts the forwarder.
    node /path/to/agent-board/dist/board.mjs post --from run/critic --to <member> --reply-to <id> '<reply>'."
    ```
 
-`board facts <id> --as <member>` then shows each message delivered, read once its session has it, and answered once it is replied
-to.
+`board facts <id> --as <member>` then shows each message delivered, read once its session has it or its recipient replies to
+it, and answered once it is replied to.
 
 ## The board as a view
 

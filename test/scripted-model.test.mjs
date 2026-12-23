@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { frameShown } from './support/values/frames.mjs';
 import { anthropicAnswer, anthropicTurn } from './support/values/scripted-model/anthropic.mjs';
 import { responsesAnswer, responsesTurn } from './support/values/scripted-model/openai-responses.mjs';
-import { answerTo, failTurn, heldToolRuns, holdUntil } from './support/values/scripted-model/script.mjs';
+import { answerTo, failTurn, heldToolRuns, holdUntil, leftUnanswered } from './support/values/scripted-model/script.mjs';
 
 const POSTED = { id: '01JDQ0000000000000000R0001', thread: '01JDQ0000000000000000R0002' };
 const FRAME = frameShown(POSTED, { from: 'run/builder', text: 'your turn', verifiedBy: 'os-user' });
@@ -31,6 +31,11 @@ describe('the scripted model answers a turn by its script', () => {
     assert.deepEqual(answerTo({ carriesToolResult: false, text: `<system-reminder>\n${FRAME}\n</system-reminder>` }, { reply: REPLY }), {
       shell: `node /tmp/door/board.mjs post --from run/critic --to run/builder --reply-to ${POSTED.id} seen`,
     });
+  });
+
+  test("a turn carrying a frame whose message asks to be left unanswered is answered with text, posting no reply", () => {
+    const unanswered = frameShown(POSTED, { from: 'run/builder', text: `for your notes ${leftUnanswered()}`, verifiedBy: 'os-user' });
+    assert.deepEqual(answerTo({ carriesToolResult: false, text: unanswered }, { reply: REPLY }), { text: 'OK' });
   });
 
   test('a turn carrying a frame is answered with text where the session is given no way to post', () => {

@@ -57,6 +57,16 @@ const outputFiles = async (root) => (await readdir(root)).filter((name) => name.
 /** Resolves once the starter has begun a start on `root`, past its look at the leases: the started forwarder's output file is made. */
 const startBegun = (signal, root) => eventually(signal, async () => (await outputFiles(root)).filter((name) => name !== FORWARDER_LOG), (temporaries) => temporaries.length > 0, 'a start has begun');
 
+/**
+ * Resolves to `answer()` once it is given, moving `clock` on by `step` each time the starter sleeps on
+ * it, and only then: a step taken while the starter works between two sleeps would move its time on
+ * past what the case meant, such as past the slice after its answer.
+ */
+const answeredAsItsClockPasses = (signal, clock, step, answer) => eventually(signal, async () => {
+  if (clock.sleeping() > 0) clock.advance(step);
+  return answer();
+}, (answered) => answered !== undefined, 'the starter answers once one forwarder lease has passed on its clock');
+
 /** The arguments process `pid` runs with, as the operating system lists them. */
 async function argumentsOf(pid) {
   const { stdout } = await runProcess('ps', ['-o', 'args=', '-p', String(pid)], { env: process.env });
@@ -160,10 +170,7 @@ test('a forwarder that has neither taken the lease nor ended within one forwarde
   const asked = starter.ensure().then((given) => { answer = { given }; });
   const { pid } = await eventually(signal, async () => ({ pid: await held.pid(), answered: answer !== undefined }), (seen) => seen.pid !== undefined || seen.answered, 'the started forwarder is held, its process id written');
   assert.notEqual(pid, undefined, `the starter started a forwarder before it answered ${JSON.stringify(answer)}`);
-  await eventually(signal, async () => {
-    clock.advance(leases.forwarder);
-    return answer;
-  }, (answered) => answered !== undefined, 'the starter answers once one forwarder lease has passed on its clock');
+  await answeredAsItsClockPasses(signal, clock, leases.forwarder, () => answer);
   await asked;
   assert.deepEqual([answer.given, await isRunning(pid)], [false, true], 'the starter answered none, and left the forwarder running');
   await held.letGo(signal);
@@ -176,10 +183,7 @@ test('a starter whose started forwarder has not claimed the board within one for
   let answer;
   starter.ensure().then((given) => { answer = given; });
   await eventually(signal, held.pid, Boolean, 'the started forwarder is held');
-  await eventually(signal, async () => {
-    if (answer === undefined) clock.advance(leases.forwarder);
-    return answer;
-  }, (answered) => answered !== undefined, 'the starter answers once one forwarder lease has passed on its clock');
+  await answeredAsItsClockPasses(signal, clock, leases.forwarder, () => answer);
   for (let ask = 0; ask < 3; ask += 1) {
     clock.advance(leaseSlice(leases.forwarder) / 4);
     assert.equal(await starter.ensure(), false, `ask ${ask}`);
