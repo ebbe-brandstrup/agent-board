@@ -33,13 +33,12 @@ export function stepDeadline(clock, timeout) {
  *
  * @template T
  * @param {Promise<T>} work
- * @param {number} until milliseconds since the epoch; `Infinity` for none, which waits for the work
+ * @param {number} until milliseconds since the epoch
  * @param {import('../system-clock.mjs').Clock} clock
  * @returns {Promise<{ value: T } | { late: true }>}
  * @throws what `work` throws before `until`
  */
 export async function byDeadline(work, until, clock) {
-  if (until === Infinity) return { value: await work };
   const timer = new AbortController();
   const late = clock.sleep(Math.max(0, until - clock.now()), { signal: timer.signal }).then(() => LATE, () => LATE);
   try {

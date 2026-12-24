@@ -27,7 +27,6 @@ test('work done by the deadline gives its value, and its failure before it is th
 test('work given up on at the deadline that fails later ends nothing', async () => {
   const late = answeredLater();
   assert.deepEqual(await byDeadline(late.promise, clock.now() + 1000, clock), { late: true });
-  assert.deepEqual(await byDeadline(Promise.resolve(8), Infinity, clock), { value: 8 });
   late.reject(new Error('the connection closed long after'));
   await new Promise((resolve) => setImmediate(resolve));
 });

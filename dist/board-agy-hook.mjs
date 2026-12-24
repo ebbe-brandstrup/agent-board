@@ -4409,7 +4409,6 @@ function stepDeadline(clock, timeout2) {
   return clock.now() + Math.min(timeout2 ?? Infinity, STEP_WAIT_MS);
 }
 async function byDeadline(work, until, clock) {
-  if (until === Infinity) return { value: await work };
   const timer = new AbortController();
   const late = clock.sleep(Math.max(0, until - clock.now()), { signal: timer.signal }).then(() => LATE, () => LATE);
   try {
