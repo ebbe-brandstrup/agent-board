@@ -416,8 +416,9 @@ setting makes a receiver renew sooner, so renewals cost a turn only as often as 
 recipient's reply to it, which records it read with the reply, since a member replies only to what it was shown. Where a
 harness arms receivers from the session's own events, the receiver reads the event first and marks read each message
 framed in the event's prompt, then arms. A harness whose receiver runs on its own runs the read door, the `board-read`
-command, on its prompt-side event, and a harness whose events carry only what was typed, as agy's do, reads the steps
-the model newly saw from the session's transcript. A read the board cannot record yet, as while no forwarder runs, waits among the
+command, on its prompt-side event, or, as pi's door does, on the conversation a model request carried once the model
+has answered it; a harness whose events carry only what was typed, as agy's do, reads the steps the model was shown
+from the session's transcript. A read the board cannot record yet, as while no forwarder runs, waits among the
 member's requests until it is.
 
 **An answer that carries a fact or a state says what it means.** An agent learns the board from its answers, not
@@ -434,7 +435,8 @@ recorded as any read is, and both stand. `board state` gives each state's `means
 was attached, or the session its receiver serves was handed the message and did not read it, or the grants no longer
 define the member.
 A session in a turn holds the fact back while its turn lasts, since a turn reads what reached it; nothing else does, so
-a harness that reports no turns still gets every fact. A member dropped from the grants is handed nothing more on a
+a harness that reports no turns still gets every fact. A turn is the harness process's that claimed it, so a turn a
+process left claimed when it was killed ends once another process takes the session up and arms its receiver. A member dropped from the grants is handed nothing more on a
 local board, and on a NATS board once its credential is revoked.
 
 **A run of a session is handed each message once.** A receiver learns its session from its harness. Before each wake
@@ -442,7 +444,7 @@ it commits, in one write somewhere only the member writes, which messages it han
 wake is recorded whole or not at all; it never hands a session a message already handed to it in the same run, and of
 two receivers of one run committing the same message, only one does. A run is the session as one holder keeps it, such as one process of its harness,
 and a harness's row says where a new run starts: a Claude Code session started or resumed in a new process, a pi
-session started, taken up or forked. A new run starts handed nothing the earlier runs were, since a message
+session started, taken up or forked, an agy conversation held by another agy process. A new run starts handed nothing the earlier runs were, since a message
 handed into a process that has ended may have ended with it. Whether a run is woken again therefore never depends on
 its read being recorded, or on its frame surviving the harness. A message handed to a run that ended without reading
 it reaches the session's next run or the member's next session: a message reaches a member at least once, each run of
@@ -474,7 +476,7 @@ renews a receiver is a line of the board's and holds no frame, so it marks nothi
 
 ```sh
 board-receive [--as <id>] --harness <name> [--session <name>] [--session-start <name>] [--event <name>] [--timeout <ms>] [--harness-process <process>]
-board-read [--as <id>] --harness <name>
+board-read [--as <id>] --harness <name> [--timeout <ms>]
 board-state [--as <id>] --harness <name> [--session <name>] [--event <name>]
 board-agy-hook <name>
 board show <msg> --as <id>
@@ -486,7 +488,8 @@ of a harness puts on the board only the sessions started with it; in a session n
 which prints only what the agy event it answers takes. `board-receive --timeout` ends the receiver quietly after that many milliseconds, waking
 nothing, where that comes before its row's longest wait; the time counts from when the command opens the board, and a read its
 event asked for that the forwarder has not recorded by then is left on the board for the forwarder; it is never needed for a harness's limit, which the row
-already knows, and it never makes a receiver renew. A harness's turn events tell the board whether its session is in a
+already knows, and it never makes a receiver renew. `board-read --timeout` bounds its wait for the forwarder the same way: a read not
+recorded by then is printed queued and left on the board for the forwarder. A harness's turn events tell the board whether its session is in a
 turn: `board-state` records what one means, as the harness's row maps its events ([`HARNESSES.md`](HARNESSES.md) lists
 them), and prints the member's state, `{ "state", "since", "means" }`. An event that already runs `board-receive`,
 `board-read` or `board-agy-hook` has that command record what it means, so no event runs two commands; one it cannot
@@ -499,8 +502,8 @@ row's hand-over. The harnesses:
 | Harness | How a message is handed over | Where read comes from |
 | --- | --- | --- |
 | `claude` | The receiver, run as a Claude Code hook with `asyncRewake`, exits 2 with the wake on standard error, which wakes the session, idle or busy. A wake is at most 50,000 bytes, the most Claude Code keeps of a hook's blocking error. Claude Code ends the hook at its `timeout`, which is at most 2,147,483 seconds, so the receiver renews itself a minute before that. Its session is the hook event's `session_id`, and a `SessionStart` whose `source` is `startup`, `resume` or `fork` starts a new run. `compact` keeps the run, since the process lives on; `clear` gives the session a new id, which was handed nothing. | The receiver armed by `UserPromptSubmit` reads the hook's JSON input before it arms. |
-| `pi` | The receiver exits 0 printing `{ "read", "queued", "refused", "handedOver", "failed", "ended", "text" }`, a wake being at most the board's largest message. Its session is `--session`, and `--session-start` gives the reason of a `session_start` event: `startup`, `new`, `resume` and `fork` start a new run, and `reload` keeps it. | The receiver armed when a user message enters the conversation the model is shown takes pi's `message_start` event, as JSON, on standard input, and writes read for the messages framed in that message's text before it arms; plain text is refused as a bad invocation. A `message_start` for a system or assistant message carries no text to read, and the extension runs no receiver for one. |
-| `agy` | The receiver, which the agent starts as a background command at the plugin's request, exits 0 with the wake's text alone on standard output, which agy hands the agent when the command ends, idle or busy. A wake is at most 9,500 bytes as agy carries it, each line end taking two, under the 10,000 or so bytes agy passes whole before it cuts an output to its head and tail. Its session is `--session`, the agy conversation's id, and a conversation is one run. | The plugin's `PostInvocation` hook reads, from the conversation's transcript, the steps the model call newly showed the model. |
+| `pi` | The receiver exits 0 printing `{ "read", "queued", "refused", "handedOver", "failed", "ended", "text" }`, a wake being at most the board's largest message. Its session is `--session`, and `--session-start` gives the reason of a `session_start` event: `startup`, `new`, `resume` and `fork` start a new run, and `reload` keeps it. | The extension runs `board-read` once pi's model has answered a request, fed pi's `context` event for that request, as JSON, on standard input: it writes read for the messages framed anywhere in the conversation the request carried. A message entering the conversation is not read on that alone, since a turn an exit cuts short takes it in with no request carrying it; a request whose answer is aborted or fails reads nothing, and the next answered one reads it. |
+| `agy` | The receiver, which the agent starts as a background command at the plugin's request, exits 0 with the wake's text alone on standard output, which agy hands the agent when the command ends, idle or busy. A wake is at most 9,500 bytes as agy carries it, each line end taking two, under the 10,000 or so bytes agy passes whole before it cuts an output to its head and tail. Its session is `--session`, the agy conversation's id, and a run is the agy process holding it, recorded with each run as the process the receiver runs under. | The plugin's `PostInvocation` hook reads, from the conversation's transcript, the steps the model was shown since the last read it recorded as answered. |
 | `codex` | The receiver runs `codex queue --thread <session> --message <wake>` for each wake, a wake being at most 100,000 bytes, and keeps running. Its session is the hook event's `session_id`, the Codex thread's UUID: the receiver is started by Codex's `SessionStart` hook, with that event on standard input. Codex waits for a hook to end before its session goes on, so the hook starts the receiver apart from itself with `--harness-process` naming the Codex process it runs under, and ends once the receiver is armed; that receiver ends once the Codex process has, and one that fails once its hook no longer reads it, because it was armed or because Codex ended the hook at its timeout first, tells the session why with `codex queue`. Codex fails a hook whose output holds what it does not read, so on Codex every door prints nothing on standard output. A thread is one run, since a queued message is held by the thread rather than a process. A queue that fails is reported in `failed` and not tried on that thread again, so later messages still go. | Codex's `UserPromptSubmit` hook runs `board-read`. |
 
 A receiver with no session from where its row says does not start, and one given `--session` or `--session-start`
@@ -511,8 +514,8 @@ pi's door is an extension, `dist/pi-extension/board-extension.mjs`, built with t
 session on the board with `pi -e /path/to/agent-board/dist/pi-extension/board-extension.mjs` and `BOARD_MEMBER` naming
 its member, set for that session alone. A session without it is not on the board, and the extension does nothing in
 it. The extension arms the receiver when the session starts, with the `session_start` event's reason, and again when a
-user message enters the conversation the model is shown, fed pi's `message_start` event, whose message's text marks
-the messages framed in it read; a system or assistant message arms none. pi's `input` event is not that event: it fires when a follow-up is typed, up to a
+user message enters the conversation the model is shown; a system or assistant message arms none. It writes read once
+the model has answered a request, for the messages framed in the conversation that request carried. pi's `input` event is not that event: it fires when a follow-up is typed, up to a
 turn before the model sees it. A receiver that ends with a wake has the extension send it as a follow-up message. The
 extension records the session's turn on pi's turn events, awaiting each so the record keeps pi's order, records the pi
 process's end when pi quits. At `session_shutdown` it first stops its receivers, since pi ends none of an extension's

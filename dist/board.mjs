@@ -2499,53 +2499,6 @@ function requireMemberId(value) {
   return value;
 }
 
-// src/session-id.mjs
-var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-var CONSTRUCTION3 = /* @__PURE__ */ Symbol("SessionId construction");
-var SessionId = class _SessionId {
-  #text;
-  /** Not for callers: a session id is made by `parse`. */
-  constructor(construction, text2) {
-    if (construction !== CONSTRUCTION3) throw new BoardRefusal("bad-invocation", "a session id is made by SessionId.parse");
-    this.#text = text2;
-    Object.freeze(this);
-  }
-  /**
-   * @param {unknown} text
-   * @returns {SessionId}
-   * @throws {BoardRefusal} `bad-invocation` for anything outside the grammar
-   */
-  static parse(text2) {
-    if (typeof text2 !== "string" || !SESSION_ID.test(text2)) {
-      throw new BoardRefusal("bad-invocation", `a session id is a letter or digit, then letters, digits, "_" and "-", at most 128 in all, not ${JSON.stringify(text2) ?? "nothing"}`);
-    }
-    return new _SessionId(CONSTRUCTION3, text2);
-  }
-  /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` */
-  static isSessionId(value) {
-    return typeof value === "object" && value !== null && #text in value;
-  }
-  toString() {
-    return this.#text;
-  }
-  toJSON() {
-    return this.#text;
-  }
-  /** @param {unknown} other @returns {boolean} whether `other` is a session id with the same text */
-  equals(other) {
-    return _SessionId.isSessionId(other) && other.toString() === this.#text;
-  }
-};
-var HEARTBEAT_SESSION = "_board-heartbeat";
-function requireRecordedSession(text2) {
-  if (text2 !== HEARTBEAT_SESSION) SessionId.parse(text2);
-  return text2;
-}
-function requireSessionId(value) {
-  if (!SessionId.isSessionId(value)) throw new BoardRefusal("bad-record", "a session id value is needed");
-  return value;
-}
-
 // src/time-forms.mjs
 function timeText(ms) {
   return new Date(ms).toISOString();
@@ -2626,44 +2579,17 @@ function isJsonObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-// src/member-record.mjs
-var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", harness: "object?", ended: "time?", layerChangedAt: "time?" };
-var RECORD = {
-  key: "turn",
-  kinds: {
-    in: { ...BASELINE_FIELDS, turnSince: "time", turnUntil: "time" },
-    out: { ...BASELINE_FIELDS, turnSince: "time?" }
-  }
-};
-var HARNESS = { host: "text", pid: "positive-integer", startedAt: "text" };
-var REFUSAL = { code: "bad-record", what: "a member's record" };
-var HARNESS_REFUSAL = { code: "bad-record", what: "a member's harness process" };
-function serialiseMemberRecord(record) {
-  return JSON.stringify(record);
-}
-function parseMemberRecord(text2) {
-  return recordOf(parsedJson(text2, REFUSAL));
-}
-function recordOf(plain) {
-  const fields = kinded(plain, RECORD, REFUSAL);
-  refuseHalfALease(fields);
-  holding(REFUSAL, () => requireRecordedSession(fields.session));
-  if (fields.waiter !== void 0) holding(REFUSAL, () => BoardId.parse(fields.waiter));
-  const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
-  return Object.freeze({ ...fields, ...harness });
-}
-function refuseHalfALease({ waiter, waiterEnded, until, waiterSince }) {
-  if (waiterEnded === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
-  throw new BoardRefusal(REFUSAL.code, `${REFUSAL.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
-}
+// src/process-identity.mjs
+var HARNESS_PROCESS = { host: "text", pid: "positive-integer", startedAt: "text" };
+var REFUSAL = { code: "bad-record", what: "a harness process" };
 function harnessProcessOf(value) {
-  return Object.freeze(shaped(value, HARNESS, HARNESS_REFUSAL));
+  return Object.freeze(shaped(value, HARNESS_PROCESS, REFUSAL));
 }
-function isSameProcess(recorded, harness) {
-  return recorded !== void 0 && harness !== void 0 && recorded.host === harness.host && recorded.pid === harness.pid && recorded.startedAt === harness.startedAt;
+function isSameProcess(one, another) {
+  return one !== void 0 && another !== void 0 && one.host === another.host && one.pid === another.pid && one.startedAt === another.startedAt;
 }
-function armedReceiverOf(record) {
-  return record?.waiter === void 0 ? void 0 : BoardId.parse(record.waiter);
+function mayBeSameProcess(one, another) {
+  return one === void 0 || another === void 0 || isSameProcess(one, another);
 }
 
 // src/forms.mjs
@@ -3070,6 +2996,53 @@ function localFolder(folder, { isAbsolute, defaultFolder }) {
     throw new BoardRefusal("bad-config", `the local board's folder must be an absolute path, not ${JSON.stringify(folder)}`);
   }
   return folder;
+}
+
+// src/session-id.mjs
+var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+var CONSTRUCTION3 = /* @__PURE__ */ Symbol("SessionId construction");
+var SessionId = class _SessionId {
+  #text;
+  /** Not for callers: a session id is made by `parse`. */
+  constructor(construction, text2) {
+    if (construction !== CONSTRUCTION3) throw new BoardRefusal("bad-invocation", "a session id is made by SessionId.parse");
+    this.#text = text2;
+    Object.freeze(this);
+  }
+  /**
+   * @param {unknown} text
+   * @returns {SessionId}
+   * @throws {BoardRefusal} `bad-invocation` for anything outside the grammar
+   */
+  static parse(text2) {
+    if (typeof text2 !== "string" || !SESSION_ID.test(text2)) {
+      throw new BoardRefusal("bad-invocation", `a session id is a letter or digit, then letters, digits, "_" and "-", at most 128 in all, not ${JSON.stringify(text2) ?? "nothing"}`);
+    }
+    return new _SessionId(CONSTRUCTION3, text2);
+  }
+  /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` */
+  static isSessionId(value) {
+    return typeof value === "object" && value !== null && #text in value;
+  }
+  toString() {
+    return this.#text;
+  }
+  toJSON() {
+    return this.#text;
+  }
+  /** @param {unknown} other @returns {boolean} whether `other` is a session id with the same text */
+  equals(other) {
+    return _SessionId.isSessionId(other) && other.toString() === this.#text;
+  }
+};
+var HEARTBEAT_SESSION = "_board-heartbeat";
+function requireRecordedSession(text2) {
+  if (text2 !== HEARTBEAT_SESSION) SessionId.parse(text2);
+  return text2;
+}
+function requireSessionId(value) {
+  if (!SessionId.isSessionId(value)) throw new BoardRefusal("bad-record", "a session id value is needed");
+  return value;
 }
 
 // src/local/board-folder.mjs
@@ -3577,7 +3550,7 @@ import { lstat as lstat2, readdir as readdir3, stat as stat2 } from "node:fs/pro
 import { userInfo as userInfo3 } from "node:os";
 
 // src/board-form.mjs
-var BOARD_FORM = "2";
+var BOARD_FORM = "3";
 
 // src/local/folder-form.mjs
 var START_ANEW = "this build does not read it, so start a new board folder";
@@ -3946,7 +3919,7 @@ function leaseSlice(length) {
 function forwarderAskDue({ askedAt, now, every }) {
   return askedAt === void 0 || now - askedAt >= every;
 }
-var RECORD2 = { holder: "text", until: "time", pid: "text?", host: "text?", startedAt: "text?", released: "time?", failed: "text?", predecessors: "list?", checked: "positive-integer?" };
+var RECORD = { holder: "text", until: "time", pid: "text?", host: "text?", startedAt: "text?", released: "time?", failed: "text?", predecessors: "list?", checked: "positive-integer?" };
 var REFUSAL4 = { code: "bad-record", what: "a forwarder's record" };
 function forwarderRecord(holder, now, length, pid, { identity, predecessors = [], checked } = {}) {
   return Object.freeze({
@@ -3985,7 +3958,7 @@ function parseForwarderRecord(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-record", `a forwarder's record is JSON: ${error.message}`);
   }
-  const record = shaped(plain, RECORD2, REFUSAL4);
+  const record = shaped(plain, RECORD, REFUSAL4);
   if (record.predecessors !== void 0) record.predecessors = record.predecessors.map((each) => Object.freeze(shaped(each, PROCESS, REFUSAL4)));
   return Object.freeze(record);
 }
@@ -4861,6 +4834,42 @@ async function firstFound(look, timeout2, waiting) {
   }
 }
 
+// src/member-record.mjs
+var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", harness: "object?", ended: "time?", layerChangedAt: "time?" };
+var RECORD2 = {
+  key: "turn",
+  kinds: {
+    in: { ...BASELINE_FIELDS, turnSince: "time", turnUntil: "time", turnHarness: "object?" },
+    out: { ...BASELINE_FIELDS, turnSince: "time?" }
+  }
+};
+var REFUSAL6 = { code: "bad-record", what: "a member's record" };
+function serialiseMemberRecord(record) {
+  return JSON.stringify(record);
+}
+function parseMemberRecord(text2) {
+  return recordOf(parsedJson(text2, REFUSAL6));
+}
+function recordOf(plain) {
+  const fields = kinded(plain, RECORD2, REFUSAL6);
+  refuseHalfALease(fields);
+  holding(REFUSAL6, () => requireRecordedSession(fields.session));
+  if (fields.waiter !== void 0) holding(REFUSAL6, () => BoardId.parse(fields.waiter));
+  const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
+  const turnHarness = fields.turnHarness === void 0 ? {} : { turnHarness: harnessProcessOf(fields.turnHarness) };
+  return Object.freeze({ ...fields, ...harness, ...turnHarness });
+}
+function refuseHalfALease({ waiter, waiterEnded, until, waiterSince }) {
+  if (waiterEnded === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
+  throw new BoardRefusal(REFUSAL6.code, `${REFUSAL6.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
+}
+function isTurnOfItsProcess(record) {
+  return mayBeSameProcess(record.harness, record.turnHarness);
+}
+function armedReceiverOf(record) {
+  return record?.waiter === void 0 ? void 0 : BoardId.parse(record.waiter);
+}
+
 // src/member-state.mjs
 var PRESENT = /* @__PURE__ */ new Set(["working", "listening"]);
 function stateOf(record, { now, harnessLives: harnessLives2 }) {
@@ -4873,7 +4882,7 @@ function stateOf(record, { now, harnessLives: harnessLives2 }) {
 }
 function presenceOf(record, reading) {
   if (!PRESENT.has(stateOf(record, reading).state)) return { present: false };
-  const leases = [record.until, record.turn === "in" ? record.turnUntil : void 0].filter((until) => isLive(until, reading.now));
+  const leases = [record.until, isInLiveTurn(record, reading.now) ? record.turnUntil : void 0].filter((until) => isLive(until, reading.now));
   return { present: true, until: latest(...leases) };
 }
 function isOffline(record, harnessLives2) {
@@ -4887,10 +4896,11 @@ function waiterEnd(record, now) {
   return isLive(record.until, now) ? void 0 : record.until;
 }
 function isInLiveTurn(record, now) {
-  return record.turn === "in" && isLive(record.turnUntil, now);
+  return record.turn === "in" && isLive(record.turnUntil, now) && isTurnOfItsProcess(record);
 }
 function lastTurnEnd(record) {
-  return record.turn === "in" ? record.turnUntil : record.turnSince;
+  if (record.turn === "in") return isTurnOfItsProcess(record) ? record.turnUntil : void 0;
+  return record.turnSince;
 }
 function latest(...times) {
   const known = times.filter((time) => time !== void 0);
@@ -4914,6 +4924,7 @@ var TAKES = {
 var APPLIES_TO = {
   any: () => true,
   itsWaiter: (record, { waiter }) => record.waiterEnded === void 0 && record.waiter === waiter,
+  itsTurnsProcess: (record, { harness }) => record.turn !== "in" || mayBeSameProcess(harness, record.turnHarness),
   itsHarness: (record, { harness, waiter }) => record.ended === void 0 && (harness === void 0 ? record.harness === void 0 && record.waiter === waiter : isSameProcess(record.harness, harness))
 };
 var STARTS = {
@@ -4943,9 +4954,9 @@ var BASELINE = {
 var LAYER = {
   name: "a member's record's layer",
   kinds: {
-    "turn-started": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
-    "in-turn": { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
-    "turn-ended": { times: AT, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnEnded }
+    "turn-started": { times: AT_TURN_LEASE, reads: ["harness"], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
+    "in-turn": { times: AT_TURN_LEASE, reads: ["harness"], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
+    "turn-ended": { times: AT, reads: ["harness"], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsTurnsProcess, starts: STARTS.withNoWaiter, change: withTurnEnded }
   }
 };
 function applyBaseline(record, event) {
@@ -5010,15 +5021,15 @@ function withHarnessEnded(record, { at, harness }) {
 function withWaiterEnded(record, { at }) {
   return { ...record, until: void 0, waiterSince: void 0, waiterEnded: earliest(record.until, timeText(at)) };
 }
-function withTurnClaimed(record, { at, turnLease }) {
-  const turnSince = isInLiveTurn2(record, at) ? record.turnSince : timeText(at);
-  return { ...record, turn: "in", turnSince, turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
+function withTurnClaimed(record, { at, turnLease, harness }) {
+  const turnSince = isInLiveTurnOf(record, at, harness) ? record.turnSince : timeText(at);
+  return { ...record, turn: "in", turnSince, turnUntil: leaseUntil(at, turnLease), turnHarness: harness, layerChangedAt: timeText(at) };
 }
-function isInLiveTurn2(record, at) {
-  return record.turn === "in" && isLive(record.turnUntil, at);
+function isInLiveTurnOf(record, at, harness) {
+  return record.turn === "in" && isLive(record.turnUntil, at) && mayBeSameProcess(harness, record.turnHarness);
 }
 function withTurnEnded(record, { at }) {
-  return { ...record, turn: "out", turnSince: timeText(at), turnUntil: void 0, layerChangedAt: timeText(at) };
+  return { ...record, turn: "out", turnSince: timeText(at), turnUntil: void 0, turnHarness: void 0, layerChangedAt: timeText(at) };
 }
 function attachedSince(record, at) {
   return isLive(record.until, at) ? record.waiterSince : timeText(at);
@@ -5123,63 +5134,81 @@ async function stillAt(place, version4) {
   return (await readOwnedRecord(place)).version === version4;
 }
 
+// src/deep-frozen.mjs
+function deepFrozen(value) {
+  if (value === null || typeof value !== "object") return value;
+  return Object.freeze(Array.isArray(value) ? value.map(deepFrozen) : Object.fromEntries(Object.entries(value).map(([key, field]) => [key, deepFrozen(field)])));
+}
+
 // src/wake-record.mjs
-var RECORD3 = { last: "time?", runs: "object" };
+var RECORD3 = { last: "time?", runs: "object", holders: "object?" };
 var HAND_OVER = { state: "text", since: "time" };
 var HAND_OVER_STATES = /* @__PURE__ */ new Set(["handed", "released"]);
-var REFUSAL6 = { code: "bad-record", what: "a member's wake record" };
-var EMPTY_WAKE_RECORD = Object.freeze({ last: void 0, runs: Object.freeze({}) });
+var REFUSAL7 = { code: "bad-record", what: "a member's wake record" };
+var EMPTY_WAKE_RECORD = Object.freeze({ last: void 0, runs: Object.freeze({}), holders: Object.freeze({}) });
 function lastWakeOf(record) {
   return record.last;
 }
-function handedTo(record, session) {
-  return new Set(Object.entries(runOf(record, session)).filter(([, { state }]) => state === "handed").map(([id]) => id));
+function handedTo(record, session, process2) {
+  return new Set(Object.entries(runAsHeldBy(record, session, process2)).filter(([, { state }]) => state === "handed").map(([id]) => id));
 }
-function handedAt(record, session) {
-  return new Map(Object.entries(runOf(record, session)).map(([id, { since }]) => [id, since]));
+function handedAt(record, session, process2) {
+  return new Map(Object.entries(runAsHeldBy(record, session, process2)).map(([id, { since }]) => [id, since]));
 }
 function handedIds(record) {
   return [...new Set(Object.values(record.runs).flatMap((run2) => Object.keys(run2)))];
 }
 var change = (apply) => (record, input, read2) => apply(withoutRead(record, read2), checkedHandOver(input));
-var withWake = change((record, { session, ids, at, follows }) => {
-  const run2 = runOf(record, session);
+var withWake = change((record, { session, ids, at, follows, holder }) => {
+  const run2 = runAsHeldBy(record, session, holder);
   if (record.last !== follows) return void 0;
   if (ids.some((id) => run2[id]?.state === "handed")) return void 0;
   const handed = Object.fromEntries(ids.map((id) => [id, { state: "handed", since: run2[id]?.since ?? at }]));
-  return frozenRecord(at, { ...record.runs, [session.toString()]: { ...run2, ...handed } });
+  const holders = holder === void 0 ? record.holders : { ...record.holders, [session.toString()]: holder };
+  return frozenRecord(at, { ...record.runs, [session.toString()]: { ...run2, ...handed } }, holders);
 });
-var withRunStarted = change((record, { session }) => {
+var withRunStarted = change((record, { session, holder, keptForItsHolder = false }) => {
+  if (keptForItsHolder && holder === void 0) throw new BoardRefusal("bad-record", "a run kept for the harness process holding it names that process");
+  if (keptForItsHolder && isRunOf(record, session, holder)) return frozenRecord(record.last, record.runs, record.holders);
   const { [session.toString()]: _started, ...others } = record.runs;
-  return frozenRecord(record.last, others);
+  return frozenRecord(record.last, others, record.holders);
 });
-var withHandOverReleased = change((record, { session, ids }) => {
-  const run2 = runOf(record, session);
+function isRunOf(record, session, holder) {
+  return isSameProcess(record.holders[session.toString()], holder);
+}
+function runAsHeldBy(record, session, process2) {
+  return mayBeSameProcess(record.holders[session.toString()], process2) ? runOf(record, session) : {};
+}
+var withHandOverReleased = change((record, { session, ids, holder }) => {
+  const run2 = runAsHeldBy(record, session, holder);
   const released = Object.fromEntries(ids.filter((id) => run2[id] !== void 0).map((id) => [id, { state: "released", since: run2[id].since }]));
-  return frozenRecord(record.last, { ...record.runs, [session.toString()]: { ...run2, ...released } });
+  return frozenRecord(record.last, { ...record.runs, [session.toString()]: { ...runOf(record, session), ...released } }, record.holders);
 });
 var WAKE_RECORD_CHANGES = Object.freeze({ withWake, withRunStarted, withHandOverReleased });
 function serialiseWakeRecord(record) {
   const runs = Object.fromEntries(Object.entries(record.runs).map(([session, run2]) => [session, Object.fromEntries(Object.entries(run2).map(([id, { state, since }]) => [id, { state, since: timeText(since) }]))]));
-  return JSON.stringify({ ...record.last === void 0 ? {} : { last: timeText(record.last) }, runs });
+  const holders = Object.keys(record.holders).length === 0 ? {} : { holders: record.holders };
+  return JSON.stringify({ ...record.last === void 0 ? {} : { last: timeText(record.last) }, runs, ...holders });
 }
 function parseWakeRecord(text2) {
-  const { last, runs } = shaped(parsedJson(text2, REFUSAL6), RECORD3, REFUSAL6);
+  const { last, runs, holders = {} } = shaped(parsedJson(text2, REFUSAL7), RECORD3, REFUSAL7);
   const lastMs = last === void 0 ? void 0 : msOfTime(last);
-  const parsedRuns = Object.entries(runs).map(([session, run2]) => [holding(REFUSAL6, () => SessionId.parse(session)).toString(), parsedRun(run2)]);
-  return frozenRecord(lastMs, Object.fromEntries(parsedRuns));
+  const parsedRuns = Object.entries(runs).map(([session, run2]) => [sessionKey(session), parsedRun(run2)]);
+  const parsedHolders = Object.entries(holders).map(([session, holder]) => [sessionKey(session), harnessProcessOf(holder)]);
+  return frozenRecord(lastMs, Object.fromEntries(parsedRuns), Object.fromEntries(parsedHolders));
 }
+var sessionKey = (session) => holding(REFUSAL7, () => SessionId.parse(session)).toString();
 function parsedRun(run2) {
   if (run2 === null || typeof run2 !== "object" || Array.isArray(run2)) throw new BoardRefusal("bad-record", "a run in a member's wake record must map message ids to their hand-overs");
   return Object.fromEntries(Object.entries(run2).map(([id, handOver]) => [messageId(id), parsedHandOver(handOver)]));
 }
 function parsedHandOver(handOver) {
-  const { state, since } = shaped(handOver, HAND_OVER, REFUSAL6);
+  const { state, since } = shaped(handOver, HAND_OVER, REFUSAL7);
   if (!HAND_OVER_STATES.has(state)) throw new BoardRefusal("bad-record", `a hand-over in a member's wake record is handed or released, not ${JSON.stringify(state)}`);
   return { state, since: msOfTime(since) };
 }
 function messageId(id) {
-  return holding(REFUSAL6, () => BoardId.parse(id)).toString();
+  return holding(REFUSAL7, () => BoardId.parse(id)).toString();
 }
 function checkedHandOver({ session, ids, ...rest }) {
   return { ...rest, session: requireSessionId(session), ...ids === void 0 ? {} : { ids: ids.map((id) => BoardId.parse(String(id)).toString()) } };
@@ -5189,11 +5218,12 @@ function runOf(record, session) {
 }
 function withoutRead(record, read2) {
   const runs = Object.entries(record.runs).map(([session, run2]) => [session, Object.fromEntries(Object.entries(run2).filter(([id]) => !read2.has(id)))]);
-  return { last: record.last, runs: Object.fromEntries(runs) };
+  return { last: record.last, runs: Object.fromEntries(runs), holders: record.holders };
 }
-function frozenRecord(last, runs) {
-  const held = Object.entries(runs).filter(([, run2]) => Object.keys(run2).length > 0);
-  return Object.freeze({ last, runs: Object.freeze(Object.fromEntries(held.map(([session, run2]) => [session, Object.freeze(Object.fromEntries(Object.entries(run2).map(([id, handOver]) => [id, Object.freeze({ ...handOver })])))]))) });
+function frozenRecord(last, runs, holders) {
+  const heldRuns = Object.fromEntries(Object.entries(runs).filter(([, run2]) => Object.keys(run2).length > 0));
+  const holdersOfHeldRuns = Object.fromEntries(Object.entries(holders).filter(([session]) => Object.hasOwn(heldRuns, session)));
+  return deepFrozen({ last, runs: heldRuns, holders: holdersOfHeldRuns });
 }
 
 // src/local/wake-records.mjs
@@ -5332,7 +5362,7 @@ var REQUESTS = {
   read: {},
   acknowledge: {}
 };
-var REFUSAL7 = { code: "bad-record", what: "an outbox request" };
+var REFUSAL8 = { code: "bad-record", what: "an outbox request" };
 var ANY_ID = "0".repeat(26);
 var MAX_REQUEST_BYTES = Buffer.byteLength(serialiseRequest(postRequest({ to: longestMemberId(), text: "", replyTo: BoardId.parse(ANY_ID) }))) + 6 * MAX_TEXT_BYTES;
 var MAX_OUTBOX_ENTRIES = 128;
@@ -5365,7 +5395,7 @@ var FILE_REFUSALS = {
   "too-large": "holds a text over the limit"
 };
 function checkedRequest(plain) {
-  const fields = kinded(plain, { key: "kind", kinds: REQUESTS }, REFUSAL7);
+  const fields = kinded(plain, { key: "kind", kinds: REQUESTS }, REFUSAL8);
   if (fields.kind === "post") {
     fields.to = MemberId.parse(fields.to);
     if (fields.replyTo !== void 0) fields.replyTo = BoardId.parse(fields.replyTo);
@@ -5845,18 +5875,18 @@ async function tidyOutbox(folder, own, { clock, leases }) {
 }
 
 // src/local/unread.mjs
-async function nextUnread(folder, member, session, timeout2, except, waiting) {
+async function nextUnread(folder, member, run2, timeout2, except, waiting) {
   const own = await definedMembersFolders(folder, member);
-  const post3 = await firstFound(() => firstWaiting(folder, own, session, except), timeout2, waiting);
+  const post3 = await firstFound(() => firstWaiting(folder, own, run2, except), timeout2, waiting);
   return post3 === void 0 ? void 0 : handedItem(post3);
 }
-async function unreadCount(folder, member, session) {
+async function unreadCount(folder, member, run2) {
   const own = await definedMembersFolders(folder, member);
-  return readViews(folder, async (views) => (await waitingFor(views, own, session, /* @__PURE__ */ new Set())).length);
+  return readViews(folder, async (views) => (await waitingFor(views, own, run2, /* @__PURE__ */ new Set())).length);
 }
-async function firstWaiting(folder, own, session, except) {
+async function firstWaiting(folder, own, run2, except) {
   return readViews(folder, async (views) => {
-    const [next] = await waitingFor(views, own, session, except);
+    const [next] = await waitingFor(views, own, run2, except);
     return next === void 0 ? void 0 : postOrStandIn(views, BoardId.parse(next));
   });
 }
@@ -5864,9 +5894,9 @@ async function postOrStandIn(views, id) {
   const message = await views.message(id, ["post"]);
   return readOrStandIn(id, message.post);
 }
-async function waitingFor(views, own, session, except) {
+async function waitingFor(views, own, { session, holder }, except) {
   const { unread } = await views.head(own.member);
-  const handed = handedTo((await readWakeRecord(own)).record, session);
+  const handed = handedTo((await readWakeRecord(own)).record, session, holder);
   return unread.filter((id) => !handed.has(id) && !except.has(id));
 }
 
@@ -5973,17 +6003,17 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     present: members.present,
     ownPresence: members.ownPresence,
     posts: (reader, from) => posts(folder, reader, from, timing),
-    nextUnread: (member, { session, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, requireSessionId(session), timeout2, new Set(except.map(String)), waiting),
-    startRun: async (member, session) => {
-      await changeWakeRecord(folder, member, (record, read2) => withRunStarted(record, { session }, read2), timing);
+    nextUnread: (member, { session, holder, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout2, new Set(except.map(String)), waiting),
+    startRun: async (member, session, { holder, keptForItsHolder } = {}) => {
+      await changeWakeRecord(folder, member, (record, read2) => withRunStarted(record, { session, holder, keptForItsHolder }, read2), timing);
     },
-    commitWake: (member, { session, ids, at, follows }) => changeWakeRecord(folder, member, (record, read2) => withWake(record, { session, ids, at, follows }, read2), timing),
-    releaseHandOver: async (member, { session, ids }) => {
-      await changeWakeRecord(folder, member, (record, read2) => withHandOverReleased(record, { session, ids }, read2), timing);
+    commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read2) => withWake(record, { session, ids, at, follows, holder }, read2), timing),
+    releaseHandOver: async (member, { session, ids, holder }) => {
+      await changeWakeRecord(folder, member, (record, read2) => withHandOverReleased(record, { session, ids, holder }, read2), timing);
     },
     show: (reader, id) => show(folder, reader, id),
     armedReceiver: members.armedReceiver,
-    unreadCount: (member, session) => unreadCount(folder, member, requireSessionId(session)),
+    unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder }),
     lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
     records: (reader, { after } = {}) => readRecords(folder, reader, after),
     mayPost: (member) => grantedToPost(folder, member)
@@ -6956,7 +6986,7 @@ function isOutOfReach({ handable, waiterAttached, handed }) {
 }
 function handedToWaitersRun(message, record, wakes) {
   if (record === void 0 || !("record" in wakes)) return void 0;
-  return handedAt(wakes.record, record.session).get(message.id.toString());
+  return handedAt(wakes.record, record.session, record.harness).get(message.id.toString());
 }
 function lastInReach({ message, handedAt: handedAt2, state }) {
   const moments = [msOfTime(message.at), state.since === void 0 ? void 0 : msOfTime(state.since), handedAt2];
@@ -19177,11 +19207,11 @@ async function refusalOf(client, owner, name) {
   const stored2 = await client.get(STREAM, SUBJECTS.refused(owner, name));
   return stored2 === null ? void 0 : readRefusal(stored2, { owner, name });
 }
-var REFUSAL8 = { code: "text", why: "string", ofOneMessage: "boolean" };
+var REFUSAL9 = { code: "text", why: "string", ofOneMessage: "boolean" };
 function readRefusal(stored2, { owner, name }) {
   const unreadable = { code: "bad-record", what: "the recorded refusal" };
   try {
-    return recordedRefusal(shaped(parsedJson(stored2.string(), unreadable), REFUSAL8, unreadable));
+    return recordedRefusal(shaped(parsedJson(stored2.string(), unreadable), REFUSAL9, unreadable));
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
     return unreadableRefusal({ owner, name });
@@ -19617,8 +19647,8 @@ function headed(name) {
 function unreadOf(client, member, wakes) {
   const { clock } = client;
   const isRead = (address) => isHeldAt(client, SUBJECTS.fact("read", address));
-  const handedToRun = async (session) => handedTo((await wakes.read()).record, session);
-  async function next(session, deadline2, except) {
+  const handedToRun = async ({ session, holder }) => handedTo((await wakes.read()).record, session, holder);
+  async function next(run2, deadline2, except) {
     const entries = /* @__PURE__ */ new Map();
     let changed2 = () => {
     };
@@ -19636,7 +19666,7 @@ function unreadOf(client, member, wakes) {
         const wake = new Promise((resolve2) => {
           changed2 = resolve2;
         });
-        const passing = /* @__PURE__ */ new Set([...await handedToRun(session), ...except]);
+        const passing = /* @__PURE__ */ new Set([...await handedToRun(run2), ...except]);
         const found = await firstNotIn(passing, entries, deadline2);
         if (found !== void 0) return found;
         const left = deadline2 - clock.now();
@@ -19670,8 +19700,8 @@ function unreadOf(client, member, wakes) {
       }
     }, LOOK_WALK);
   }
-  async function count(session) {
-    const known = await handedToRun(session);
+  async function count(run2) {
+    const known = await handedToRun(run2);
     let waiting = 0;
     for (const address of await liveAddresses()) {
       if (known.has(address.id.toString())) continue;
@@ -19842,30 +19872,30 @@ function listenerOf(member, redelivery) {
     deliver_policy: "all"
   };
 }
-async function nextUnread2(client, member, { session, timeout: timeout2, except = [] } = {}) {
+async function nextUnread2(client, member, { session, holder, timeout: timeout2, except = [] } = {}) {
   requireCaller(client, member);
   requireSessionId(session);
-  return client.unread.next(session, timeout2 === void 0 ? Infinity : client.clock.now() + timeout2, except.map(String));
+  return client.unread.next({ session, holder }, timeout2 === void 0 ? Infinity : client.clock.now() + timeout2, except.map(String));
 }
-async function unreadCount2(client, member, session) {
+async function unreadCount2(client, member, session, holder) {
   requireCaller(client, member);
-  return client.unread.count(requireSessionId(session));
+  return client.unread.count({ session: requireSessionId(session), holder });
 }
-async function commitWake(client, member, { session, ids, at, follows }) {
+async function commitWake(client, member, { session, ids, at, follows, holder }) {
   requireCaller(client, member);
-  return client.wakes.change((record, read2) => withWake(record, { session, ids, at, follows }, read2));
+  return client.wakes.change((record, read2) => withWake(record, { session, ids, at, follows, holder }, read2));
 }
-async function releaseHandOver(client, member, { session, ids }) {
+async function releaseHandOver(client, member, { session, ids, holder }) {
   requireCaller(client, member);
-  await client.wakes.change((record, read2) => withHandOverReleased(record, { session, ids }, read2));
+  await client.wakes.change((record, read2) => withHandOverReleased(record, { session, ids, holder }, read2));
 }
 async function lastWake(client, member) {
   requireCaller(client, member);
   return lastWakeOf((await client.wakes.read()).record);
 }
-async function startRun(client, member, session) {
+async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
   requireCaller(client, member);
-  await client.wakes.change((record, read2) => withRunStarted(record, { session }, read2));
+  await client.wakes.change((record, read2) => withRunStarted(record, { session, holder, keptForItsHolder }, read2));
 }
 async function records(client, reader, { after } = {}) {
   requireCaller(client, reader);
@@ -19935,7 +19965,7 @@ function accountClaimsOf(jwt) {
 
 // src/nats/revocation-turn.mjs
 var HOLDER = { server: "text", client: "positive-integer" };
-var REFUSAL9 = { code: "bad-record", what: "the turn to revoke" };
+var REFUSAL10 = { code: "bad-record", what: "the turn to revoke" };
 var LOOK_MS2 = 50;
 var NO_CLIENT = Number.MAX_SAFE_INTEGER;
 async function turnTaken(client, nc, timing) {
@@ -19980,7 +20010,7 @@ async function heldTurn(client) {
 function holderOf(text2) {
   if (text2 === void 0) return void 0;
   try {
-    return shaped(parsedJson(text2, REFUSAL9), HOLDER, REFUSAL9);
+    return shaped(parsedJson(text2, REFUSAL10), HOLDER, REFUSAL10);
   } catch (error) {
     if (error instanceof BoardRefusal) return void 0;
     throw error;

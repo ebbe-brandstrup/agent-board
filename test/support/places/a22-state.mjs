@@ -95,6 +95,18 @@ export function a22State(openBoard) {
       }
     });
 
+    test("a turn is the harness process's that claimed it: one left claimed by an earlier process is over once another arms the session, and one the arming process claims stays", async () => {
+      const port = board.portAs(critic);
+      const taking = await processIdentity(process.pid);
+      const earlier = { ...taking, startedAt: `${taking.startedAt}-an-earlier-start` };
+      await armedOn(port, session, waiter, earlier);
+      await port.recordLayer(critic, { ...turnStarted(1), harness: earlier });
+      await armedOn(port, session, newerWaiter, taking);
+      assert.equal((await stateTo()).state, 'listening');
+      await port.recordLayer(critic, { ...turnStarted(2), harness: taking });
+      assert.deepEqual([(await stateTo()).state, (await port.memberRecord(critic)).turnHarness], ['working', taking]);
+    });
+
     test("an old session's layer event leaves a newer session's record", async () => {
       const port = board.portAs(critic);
       await armedOn(port, newerSession, newerWaiter);

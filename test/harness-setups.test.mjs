@@ -2,7 +2,8 @@ import { describe, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { commandLine, sandboxProfile } from './support/values/command-line.mjs';
 import { terminalOn } from './support/values/terminal.mjs';
-import { HARNESS_SETUPS, OFFERS, SCRIPTED_MODEL_KEY, harnessEnvironment, harnessHere, installedFiles, leftOutUnlessOffered, leftOutWhereOffered, programOn } from './support/values/harness-setups.mjs';
+import { HARNESS_SETUPS, SCRIPTED_MODEL_KEY, harnessEnvironment, harnessHere, installedFiles, programOn } from './support/values/harness-setups.mjs';
+import { OFFERS, leftOutUnlessOffered, leftOutWhereOffered } from './support/values/harness-offers.mjs';
 
 const GIVEN = Object.freeze({
   root: '/tmp/case/claude',
@@ -196,6 +197,27 @@ describe('the sandbox profile a harness runs under', () => {
       '(allow file-read* file-write* (subpath "/private/var/folders/t/board"))',
     ]);
     assert.ok(before(lines, '(allow file-read*)', '(deny file-read-data file-write* (regex #"^/dev/ttys[0-9]+$"))'), lines.join('\n'));
+  });
+
+  test('a harness that serves on loopback, as its row asks, may bind and take connections on a loopback port, and still connects out only to the ports the test opened', () => {
+    const lines = rules({ allowances: ['servesOnLoopback'] });
+    assert.deepEqual(lines.filter((line) => /network-(bind|inbound)/.test(line)), ['(allow network-bind (local ip "localhost:*"))', '(allow network-inbound (local ip "localhost:*"))']);
+    assert.deepEqual(lines.filter((line) => line.includes('network-outbound (remote ip')), ['(allow network-outbound (remote ip "localhost:4791"))', '(allow network-outbound (remote ip "localhost:4792"))']);
+  });
+
+  test('a harness that opens terminals, as its row asks, may open one and use the terminals it opened, and no other, the allowance following the denial of every other terminal', () => {
+    const lines = rules({ allowances: ['opensTerminals'] });
+    const own = '(allow file-read-data file-write-data (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))';
+    assert.ok(lines.includes('(allow pseudo-tty)') && lines.includes('(allow file-read-data file-write-data file-ioctl (literal "/dev/ptmx"))'), lines.join('\n'));
+    assert.ok(before(lines, '(deny file-read-data file-write* (regex #"^/dev/ttys[0-9]+$"))', own), lines.join('\n'));
+  });
+
+  test('a harness whose row asks for nothing beyond the base may serve on no port and open no terminal', () => {
+    assert.deepEqual(rules({}).filter((line) => /network-(bind|inbound)|pseudo-tty|ptmx|extension/.test(line)), []);
+  });
+
+  test('an allowance no row may ask for is refused, naming those it may', () => {
+    assert.throws(() => profileOf({ allowances: ['everyTerminal'] }), /there is no allowance "everyTerminal": a row may ask for servesOnLoopback, opensTerminals/);
   });
 
   test('it runs ps outside the sandbox, which refuses a setuid program', () => {

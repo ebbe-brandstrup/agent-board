@@ -13,10 +13,10 @@ import { needsItsOwnReceiver } from '../receiver/own-receiver.mjs';
  * one more time than receivers were armed and prompts typed in it, whatever the harness allows a turn.
  *
  * @param {object} input
- * @param {{ present: boolean, session?: string, harness?: import('../member-record.mjs').HarnessProcess }} input.presence
+ * @param {{ present: boolean, session?: string, harness?: import('../process-identity.mjs').HarnessProcess }} input.presence
  *   whether the member is present, and the session and harness process its record names, as the
  *   board's `ownPresence` reads them from the member's own record
- * @param {{ conversation: string, harness?: import('../member-record.mjs').HarnessProcess }} input.here
+ * @param {{ conversation: string, harness?: import('../process-identity.mjs').HarnessProcess }} input.here
  *   this conversation, and the agy process it runs in, undefined where it cannot be read
  * @param {{ armed: string | null, prompts: number }} input.now the member's armed receiver and the
  *   prompts typed into the conversation, as they stand

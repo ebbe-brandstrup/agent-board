@@ -5,8 +5,8 @@
 
 /**
  * The turn a Messages request carries: the last message of the user's side, past the system
- * messages a harness may put after it, read as whether it holds a tool's result and the text of its
- * text parts.
+ * messages a harness may put after it, read as whether it holds a tool's result and its text: the
+ * text of each tool result and each text part, in order, so a wake is read wherever it is shown.
  *
  * @param {{ messages: { role: string, content: string | object[] }[] }} request the request's body
  * @returns {{ carriesToolResult: boolean, text: string }}
@@ -18,8 +18,16 @@ export function anthropicTurn(request) {
   const parts = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content;
   return {
     carriesToolResult: parts.some(({ type }) => type === 'tool_result'),
-    text: parts.filter(({ type }) => type === 'text').map(({ text }) => text).join('\n'),
+    text: parts.map(textOfPart).filter((text) => text !== undefined).join('\n'),
   };
+}
+
+/** The text of a message's part: a text part's own, and a tool result's, whether given whole or as parts; none for any other. */
+function textOfPart(part) {
+  if (part.type === 'text') return part.text;
+  if (part.type !== 'tool_result') return undefined;
+  if (typeof part.content === 'string') return part.content;
+  return (part.content ?? []).filter(({ type }) => type === 'text').map(({ text }) => text).join('\n');
 }
 
 /**

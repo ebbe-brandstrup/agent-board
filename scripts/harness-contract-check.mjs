@@ -3,14 +3,16 @@
  * heading that names the row in backticks, and says in that section's event table what each of the
  * harness's events means. An event whose meaning cell begins with a turn meaning (`turn-started`,
  * `in-turn`, `turn-ended`) is a turn event; any other event in the table, such as one that arms the
- * receiver, is not judged.
+ * receiver, is not judged. Its "What a new harness must offer" table names, in its last column, every
+ * field a row holds, and no other.
  *
  * @param {string} markdown the harness contract
  * @param {Record<string, { events: Record<string, string> }>} rows the harness table, each row's map
  *   of its harness's event names to their meanings
  * @returns {string[]} a finding for each row with no section, each section for a row the table does
- *   not hold, each event a row maps that its section does not give that meaning, and each turn event
- *   a section gives a meaning its row does not map it to
+ *   not hold, each event a row maps that its section does not give that meaning, each turn event
+ *   a section gives a meaning its row does not map it to, and each row field the requirements of a
+ *   new harness name that no row holds or leave out
  */
 export function harnessContractFindings(markdown, rows) {
   const sections = harnessSections(markdown);
@@ -18,6 +20,24 @@ export function harnessContractFindings(markdown, rows) {
     ...Object.keys(rows).filter((row) => !sections.has(row)).map((row) => `there is no section for the ${JSON.stringify(row)} row`),
     ...[...sections.keys()].filter((row) => !Object.hasOwn(rows, row)).map((row) => `there is a section for the ${JSON.stringify(row)} row, which the harness table does not hold`),
     ...[...sections].filter(([row]) => Object.hasOwn(rows, row)).flatMap(([row, said]) => turnEventFindings(row, rows[row].events, said)),
+    ...rowFieldFindings(requiredFields(markdown), new Set(Object.values(rows).flatMap(Object.keys))),
+  ];
+}
+
+const REQUIREMENTS_HEADING = '## What a new harness must offer';
+
+/** The row fields the requirements' table names: each name in backticks in its rows' last cell. */
+function requiredFields(markdown) {
+  const after = markdown.split(REQUIREMENTS_HEADING)[1] ?? '';
+  const section = after.split('\n## ')[0];
+  const lastCells = section.split('\n').filter((line) => line.startsWith('|')).map((line) => line.split('|').at(-2) ?? '');
+  return new Set(lastCells.flatMap((cell) => [...cell.matchAll(/`([^`]+)`/g)].map(([, field]) => field)));
+}
+
+function rowFieldFindings(named, held) {
+  return [
+    ...[...named].filter((field) => !held.has(field)).map((field) => `the requirements of a new harness name the row field ${JSON.stringify(field)}, which no row holds`),
+    ...[...held].filter((field) => !named.has(field)).map((field) => `the requirements of a new harness do not name the row field ${JSON.stringify(field)}`),
   ];
 }
 

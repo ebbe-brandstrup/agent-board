@@ -116,7 +116,7 @@ test('a hook whose event is not a JSON object with its conversation, or whose bo
     }
   }
   const fault = async () => { throw new TypeError('a fault'); };
-  const broken = { board: fault, port: fault, readFile: async () => '', writeFile: async () => {}, eventTime: async () => MADE };
+  const broken = { board: fault, port: fault, readFile: async () => '', writeFile: async () => {}, harnessProcess: async () => AGY_PROCESS, eventTime: async () => MADE };
   assert.deepEqual(await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: broken }), { stdout: '{}', stderr: 'board-agy-hook stop: its turn event was not recorded: a fault\nboard-agy-hook stop: a fault\n' });
 });
 
@@ -178,20 +178,22 @@ test('every hook in a subagent\'s conversation answers its nothing and opens no 
   }
 });
 
-test('PostInvocation marks read, as the member, each message framed in the steps the model call newly showed, and answers {}', async () => {
+test("PostInvocation marks read, as the member, each message framed in what the model call showed since the board was last told of reads, records it told up to the call's response in the conversation's folder, and answers {}", async () => {
   const [seen, newly] = [messageSaying('already shown'), messageSaying('new')];
   const step = (index, type, content) => JSON.stringify({ step_index: index, source: 'MODEL', type, content });
-  const transcript = [step(0, 'SYSTEM_MESSAGE', framed(seen, { reader: critic })), step(1, 'PLANNER_RESPONSE', 'ok'), step(2, 'SYSTEM_MESSAGE', framed(newly, { reader: critic }))].join('\n') + '\n';
-  const reaches = reaching({ files: { '/transcript': transcript } });
+  const transcript = [step(0, 'SYSTEM_MESSAGE', framed(seen, { reader: critic })), step(1, 'PLANNER_RESPONSE', 'ok'), step(2, 'SYSTEM_MESSAGE', framed(newly, { reader: critic })), step(3, 'PLANNER_RESPONSE', 'seen')].join('\n') + '\n';
+  const files = { '/transcript': transcript, '/artifacts/scratch/agent-board-read-through.json': JSON.stringify({ readThrough: 1 }) };
+  const reaches = reaching({ files });
   assert.deepEqual(await run('post-invocation', eventOf('PostInvocation', { initialNumSteps: 3 }), reaches), { stdout: '{}', stderr: '' });
-  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind: 'in-turn', session: CONVERSATION, at: MADE, turnLease: TURN_LEASE })], ['open'], ['markRead', newly.id.toString(), 'run/critic']]);
+  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind: 'in-turn', session: CONVERSATION, at: MADE, turnLease: TURN_LEASE, harness: AGY_PROCESS })], ['open'], ['markRead', newly.id.toString(), 'run/critic']]);
+  assert.deepEqual(JSON.parse(files['/artifacts/scratch/agent-board-read-through.json']), { readThrough: 3 });
 });
 
 test("a hook whose turn event cannot be recorded, as for a conversation id that is no session, reports why and still answers its event", async () => {
   const shown = messageSaying('shown');
   const transcript = `${JSON.stringify({ step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: framed(shown, { reader: critic }) })}\n`;
   const reaches = reaching({ files: { '/transcript': transcript } });
-  const { stdout, stderr } = await run('post-invocation', eventOf('PostInvocation', { conversationId: 'a.b', rootConversationId: 'a.b', initialNumSteps: 0 }), reaches);
+  const { stdout, stderr } = await run('post-invocation', eventOf('PostInvocation', { conversationId: 'a.b', rootConversationId: 'a.b', initialNumSteps: 1 }), reaches);
   assert.deepEqual([stdout, reaches.calls.filter(([call]) => call !== 'open')], ['{}', [['markRead', shown.id.toString(), 'run/critic']]]);
   assert.match(stderr, /^board-agy-hook post-invocation: its turn event was not recorded: a session id is/);
 });
@@ -201,7 +203,7 @@ test("each hook records the turn event of the hook it is run as, whether or not 
   for (const [name, kind] of Object.entries(meanings)) {
     const reaches = reaching();
     await run(name, { ...EVENTS[name], hookEventName: undefined }, reaches);
-    assert.deepEqual(reaches.calls.slice(0, 2), [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind, session: CONVERSATION, at: MADE, turnLease: TURN_LEASE })]], name);
+    assert.deepEqual(reaches.calls.slice(0, 2), [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind, session: CONVERSATION, at: MADE, turnLease: TURN_LEASE, harness: AGY_PROCESS })]], name);
   }
 });
 
@@ -278,7 +280,7 @@ test("an agy Stop made once a receiver's first write of its arming has landed, b
   assert.equal(JSON.parse(await stop()).decision, 'continue', 'no receiver yet, so the agent is sent back');
   const held = board.holdOnceTheNextWriteLands();
   const effects = { now: board.clock.now, process: () => ({ stopped: false, sessionEnded: false }), harnessProcess: async () => Object.freeze({ host: 'the-host', pid: 4242, startedAt: 'then' }) };
-  const arming = answeredWalk(armedWaiter({ session: SessionId.parse(CONVERSATION), receiver: BoardId.fresh(systemClock), presence: 30_000 }), receiverAnswers({ port: board.port, member: critic, effects }), RECEIVER_WALK);
+  const arming = answeredWalk(armedWaiter({ session: SessionId.parse(CONVERSATION), receiver: BoardId.fresh(systemClock), presence: 30_000, harness: await effects.harnessProcess() }), receiverAnswers({ port: board.port, member: critic, effects }), RECEIVER_WALK);
   await held.reached;
   const meanwhile = await stop();
   held.release();
@@ -290,6 +292,6 @@ test("an agy Stop made once a receiver's first write of its arming has landed, b
 test("a Stop records the turn's end, then reads the member's presence and its armed receiver in one read of its own record, so they are of one state of it as its last write left it", async () => {
   const reaches = reaching({ files: { '/transcript': typed(1) } });
   await decisionOf(reaches);
-  const turnEnded = JSON.stringify({ kind: 'turn-ended', session: CONVERSATION, at: MADE, turnLease: TURN_LEASE });
+  const turnEnded = JSON.stringify({ kind: 'turn-ended', session: CONVERSATION, at: MADE, turnLease: TURN_LEASE, harness: AGY_PROCESS });
   assert.deepEqual(reaches.calls, [['open'], ['recordLayer', critic.toString(), turnEnded], ['open'], ['ownPresence', critic.toString()]]);
 });

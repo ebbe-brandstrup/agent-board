@@ -28,6 +28,7 @@ const messageSaying = (text) => {
 const SESSION = 'claude-session-1';
 /** The Codex process a detached receiver watches, as its hook read it. */
 const CODEX_PROCESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1765000000.000001' });
+const CLAUDE_PROCESS = Object.freeze({ host: 'the-host', pid: 4343, startedAt: '1765000000.000002' });
 const TIMING = timingOf(undefined, virtualClock());
 
 /**
@@ -59,9 +60,9 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
       return read ? { delivered: timeText(time), read: timeText(time) } : { delivered: timeText(time) };
     },
     armedReceiver: async () => armed.at(-1),
-    recordLayer: async (member, { kind, session, at }) => {
+    recordLayer: async (member, { kind, session, at, harness }) => {
       if (turnFailure !== undefined) throw turnFailure;
-      turns.push([member.toString(), kind, session.toString(), at]);
+      turns.push([member.toString(), kind, session.toString(), at, harness]);
     },
     recordBaseline: async (member, event) => {
       records.push(event);
@@ -100,7 +101,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     eventTime: async () => EVENT_MADE,
     port: async () => counting,
     readStdin: async () => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...event }),
-    receiverEffects: () => eachCallCounted({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, process: () => ({ stopped: false, sessionEnded: false }), harnessProcess: async () => undefined, run: async () => ({ status: 0 }), serving: () => {}, startedApart: false, starterReads: () => true, ...effects }, counted),
+    receiverEffects: () => eachCallCounted({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, process: () => ({ stopped: false, sessionEnded: false }), harnessProcess: async () => CLAUDE_PROCESS, run: async () => ({ status: 0 }), serving: () => {}, startedApart: false, starterReads: () => true, ...effects }, counted),
   };
   return { io, armed, wakes, records, released, turns };
 }
@@ -115,12 +116,12 @@ test('a receiver whose read step fails with an error that is not a refusal still
   assert.ok(stderr.includes(`Message ${after.id} `));
 });
 
-test("a receiver records the turn its prompt event starts, and one whose turn event the board fails to record still arms and hands over, reporting why as turnFailed", async () => {
+test("a receiver records the turn its prompt event starts, claimed by the harness process it serves, and one whose turn event the board fails to record still arms and hands over, reporting why as turnFailed", async () => {
   const waiting = messageSaying('waiting');
   const run = (io) => runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
   const recorded = ioWhoseReadsFail([waiting], { prompt: '' });
   const { exitCode, value } = await run(recorded.io);
-  assert.deepEqual([exitCode, value.handedOver, value.turnFailed, recorded.turns], [2, [waiting.id.toString()], undefined, [['run/critic', 'turn-started', SESSION, EVENT_MADE]]]);
+  assert.deepEqual([exitCode, value.handedOver, value.turnFailed, recorded.turns], [2, [waiting.id.toString()], undefined, [['run/critic', 'turn-started', SESSION, EVENT_MADE, CLAUDE_PROCESS]]]);
   const failing = ioWhoseReadsFail([waiting], { prompt: '', turnFailure: new TypeError('disk on fire') });
   const failed = await run(failing.io);
   assert.deepEqual([failed.exitCode, failing.armed.length, failed.value.handedOver, failed.value.turnFailed], [2, 1, [waiting.id.toString()], 'disk on fire']);
@@ -144,7 +145,7 @@ test("a claude receiver in print mode records its prompt's turn and reads what t
   const [inPrompt, waiting] = [messageSaying('in the prompt'), messageSaying('waiting')];
   const { io, armed, turns } = ioWhoseReadsFail([waiting], { prompt: `woken by ${framed(inPrompt, { reader: critic })}`, env: { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' } });
   const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
-  assert.deepEqual([exitCode, value.handedOver, value.ended, stderr, armed.length, turns], [0, [], 'not-armed', undefined, 0, [['run/critic', 'turn-started', SESSION, EVENT_MADE]]]);
+  assert.deepEqual([exitCode, value.handedOver, value.ended, stderr, armed.length, turns], [0, [], 'not-armed', undefined, 0, [['run/critic', 'turn-started', SESSION, EVENT_MADE, CLAUDE_PROCESS]]]);
   assert.equal(value.readFailed, 'disk on fire', 'the read of the frame in its prompt was made, and failed as this board fails every read');
 });
 

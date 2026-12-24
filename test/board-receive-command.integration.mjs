@@ -124,11 +124,10 @@ describe('board-receive on a local board', () => {
     assert.deepEqual([status, (await board.run(['state', critic])).value.state], [2, 'working']);
   });
 
-  test("A4 fed pi's message_start for a user message that shows a message, a receiver writes read for that message, then hands over the next one as its text", async () => {
-    const [first, second] = [await post('one'), await post('two')];
-    const { status, stdout } = await receive(['--harness', 'pi', '--session', 'a-pi-session'], piUserMessage(frameOf(first, 'one')));
-    assert.deepEqual([status, JSON.parse(stdout)], [0, { read: [first.id], queued: [], refused: [], handedOver: [second.id], failed: [], ended: 'handed-over', text: frameOf(second, 'two') }]);
-    assert.equal(typeof (await board.run(['facts', first.id, '--as', critic])).value.read, 'string');
+  test("A4 fed pi's message_start for a user message, a receiver hands over the first unread message as its text in the value it prints, exit 0", async () => {
+    const first = await post('one');
+    const { status, stdout } = await receive(['--harness', 'pi', '--session', 'a-pi-session'], piUserMessage('a prompt'));
+    assert.deepEqual([status, JSON.parse(stdout)], [0, { read: [], queued: [], refused: [], handedOver: [first.id], failed: [], ended: 'handed-over', text: frameOf(first, 'one') }]);
   });
 
   test("A5 a receiver whose session dies while it waits ends by itself, handing nothing over, having recorded its session's process as the harness and then that harness ended", async ({ signal }) => {

@@ -1,10 +1,12 @@
 import { BoardId } from './ids.mjs';
+import { deepFrozen } from './deep-frozen.mjs';
+import { harnessProcessOf, isSameProcess, mayBeSameProcess } from './process-identity.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { requireSessionId, SessionId } from './session-id.mjs';
 import { holding, parsedJson, shaped } from './shape.mjs';
 import { msOfTime, timeText } from './time-forms.mjs';
 
-const RECORD = { last: 'time?', runs: 'object' };
+const RECORD = { last: 'time?', runs: 'object', holders: 'object?' };
 const HAND_OVER = { state: 'text', since: 'time' };
 const HAND_OVER_STATES = new Set(['handed', 'released']);
 const REFUSAL = { code: 'bad-record', what: "a member's wake record" };
@@ -20,18 +22,35 @@ const REFUSAL = { code: 'bad-record', what: "a member's wake record" };
  * record keeps `since`, the moment of the message's first hand-over to that run, which a release
  * and the retry that follows do not move. A new run of the session starts with nothing handed.
  *
+ * A run whose row keeps it for its harness process also names that process, its `holder`, as the
+ * receiver whose wake handed the run something read it. The holder is part of the run: it is written
+ * by a wake and goes when the run holds nothing more, so the record holds nothing of a session with
+ * nothing handed and unread. Such a run goes on for as long as the same process starts its receivers,
+ * and starts anew where another does, which the record, written with the hand-overs, decides without
+ * reading anything a later session may have written since.
+ *
+ * Every reader and change asks one question of a run, `runAsHeldBy`: what the session's run was
+ * handed, as the process asking holds it. A run another process holds was handed nothing as this
+ * one holds it, so a receiver of the process that took the session up is handed what a receiver of
+ * the earlier one committed late, and the board counts it as handed to no run that process's waiter
+ * serves. A run that names no holder is of a row that does not keep a run for its process, since a
+ * receiver of one that does commits nothing where its process cannot be read; every asker reads it
+ * whole, as it reads any run for a question that names no process.
+ *
  * A record is a value: every change gives a new record and leaves the one it was given as it was.
  * Every change (`WAKE_RECORD_CHANGES`) first drops the messages whose read the board holds, which no
  * receiver asks about again, since a read is never undone, so a record holds only what is unread.
  *
  * @typedef {Readonly<{ state: 'handed' | 'released', since: number }>} HandOver `since` in
  *   milliseconds since the epoch
- * @typedef {{ last: number | undefined, runs: Readonly<Record<string, Readonly<Record<string, HandOver>>>> }} WakeRecord
- *   `last` in milliseconds since the epoch; `runs` maps a session id to its run's hand-overs by message id
+ * @typedef {import('./process-identity.mjs').HarnessProcess} Holder
+ * @typedef {{ last: number | undefined, runs: Readonly<Record<string, Readonly<Record<string, HandOver>>>>, holders: Readonly<Record<string, Holder>> }} WakeRecord
+ *   `last` in milliseconds since the epoch; `runs` maps a session id to its run's hand-overs by
+ *   message id; `holders` maps a session id whose run holds something to the process holding that run, where its wake named one
  */
 
 /** @type {WakeRecord} the record of a member never woken */
-export const EMPTY_WAKE_RECORD = Object.freeze({ last: undefined, runs: Object.freeze({}) });
+export const EMPTY_WAKE_RECORD = Object.freeze({ last: undefined, runs: Object.freeze({}), holders: Object.freeze({}) });
 
 /** @param {WakeRecord} record @returns {number | undefined} when the member's session was last woken */
 export function lastWakeOf(record) {
@@ -41,21 +60,23 @@ export function lastWakeOf(record) {
 /**
  * @param {WakeRecord} record
  * @param {SessionId} session
- * @returns {Set<string>} the ids of the messages the session's current run holds as handed, which its
- *   receivers pass over; a released one is not among them
+ * @param {Holder} [process] the harness process asking, where its row keeps a run for its process
+ * @returns {Set<string>} the ids of the messages the session's current run holds as handed, as
+ *   `process` holds it (`runAsHeldBy`), which its receivers pass over; a released one is not among them
  */
-export function handedTo(record, session) {
-  return new Set(Object.entries(runOf(record, session)).filter(([, { state }]) => state === 'handed').map(([id]) => id));
+export function handedTo(record, session, process) {
+  return new Set(Object.entries(runAsHeldBy(record, session, process)).filter(([, { state }]) => state === 'handed').map(([id]) => id));
 }
 
 /**
  * @param {WakeRecord} record
  * @param {SessionId} session
- * @returns {Map<string, number>} for each message handed to the session's current run, released or
- *   not, the moment of its first hand-over to that run
+ * @param {Holder} [process] as for `handedTo`
+ * @returns {Map<string, number>} for each message handed to the session's current run as `process`
+ *   holds it, released or not, the moment of its first hand-over to that run
  */
-export function handedAt(record, session) {
-  return new Map(Object.entries(runOf(record, session)).map(([id, { since }]) => [id, since]));
+export function handedAt(record, session, process) {
+  return new Map(Object.entries(runAsHeldBy(record, session, process)).map(([id, { since }]) => [id, since]));
 }
 
 /** @param {WakeRecord} record @returns {string[]} the ids of every message the record holds for any run, released or not, once each */
@@ -73,6 +94,8 @@ const change = (apply) => (record, input, read) => apply(withoutRead(record, rea
  * The record once `ids` are handed to the current run of `session` at `at`, which is then the last
  * wake. A renewal is a wake of no messages, under the same rule. A message released from the run is
  * handed again and keeps the moment of its first hand-over; any other is handed first at `at`.
+ * A wake naming its harness process, `holder`, hands into the run as that process holds it
+ * (`runAsHeldBy`): where another process holds the run, the run starts anew first.
  *
  * A wake follows the last wake its receiver knows of, so where another receiver woke the session
  * since, the wake is refused and the interval is counted from that one. A wake holding a message the
@@ -82,51 +105,75 @@ const change = (apply) => (record, input, read) => apply(withoutRead(record, rea
  * time, and the second is kept for that case.
  *
  * @param {WakeRecord} record
- * @param {{ session: SessionId, ids: (string | BoardId)[], at: number, follows?: number }} wake
- *   `follows` is the last wake the receiver knows of, undefined where it knows of none
+ * @param {{ session: SessionId, ids: (string | BoardId)[], at: number, follows?: number, holder?: Holder }} wake
+ *   `follows` is the last wake the receiver knows of, undefined where it knows of none; `holder` is
+ *   named only where the row keeps a run for its harness process
  * @param {Set<string>} read the ids, among those the record holds, whose read the board holds
  * @returns {WakeRecord | undefined} undefined, refusing the wake whole, where the record's last wake
  *   is not `follows` or one of `ids` is handed to the run already
  * @throws {BoardRefusal} `bad-record` for a session that is not a `SessionId` or an id that is not a board id
  */
-export const withWake = change((record, { session, ids, at, follows }) => {
-  const run = runOf(record, session);
+export const withWake = change((record, { session, ids, at, follows, holder }) => {
+  const run = runAsHeldBy(record, session, holder);
   if (record.last !== follows) return undefined;
   if (ids.some((id) => run[id]?.state === 'handed')) return undefined;
   const handed = Object.fromEntries(ids.map((id) => [id, { state: 'handed', since: run[id]?.since ?? at }]));
-  return frozenRecord(at, { ...record.runs, [session.toString()]: { ...run, ...handed } });
+  const holders = holder === undefined ? record.holders : { ...record.holders, [session.toString()]: holder };
+  return frozenRecord(at, { ...record.runs, [session.toString()]: { ...run, ...handed } }, holders);
 });
 
 /**
- * The record once a new run of `session` has started, handed nothing yet.
+ * The record once a new run of `session` has started, handed nothing yet, which leaves nothing of the
+ * session in the record; or, where the run is `keptForItsHolder` and `holder` is the process holding
+ * it, the record as it was.
  *
  * @param {WakeRecord} record
- * @param {{ session: SessionId }} run
+ * @param {{ session: SessionId, holder?: Holder, keptForItsHolder?: boolean }} run `holder` is
+ *   required where `keptForItsHolder`
  * @param {Set<string>} read as for `withWake`
  * @returns {WakeRecord}
- * @throws {BoardRefusal} `bad-record` for a session that is not a `SessionId`
+ * @throws {BoardRefusal} `bad-record` for a session that is not a `SessionId`, and for a run kept for
+ *   its holder that names none
  */
-export const withRunStarted = change((record, { session }) => {
+export const withRunStarted = change((record, { session, holder, keptForItsHolder = false }) => {
+  if (keptForItsHolder && holder === undefined) throw new BoardRefusal('bad-record', 'a run kept for the harness process holding it names that process');
+  if (keptForItsHolder && isRunOf(record, session, holder)) return frozenRecord(record.last, record.runs, record.holders);
   const { [session.toString()]: _started, ...others } = record.runs;
-  return frozenRecord(record.last, others);
+  return frozenRecord(record.last, others, record.holders);
 });
+
+/** Whether the session's run is held by `holder`: both name the same process. */
+function isRunOf(record, session, holder) {
+  return isSameProcess(record.holders[session.toString()], holder);
+}
+
+/**
+ * The one question every reader and change asks of a run: what the session's run was handed, as
+ * `process` holds it. A run another process holds is none of this process's. A run of a row that
+ * keeps runs for their process always names its holder, since its receiver arms and wakes only with
+ * its process read, so a run that names none is a row's that keeps no run per process, which every
+ * asker reads whole, as does a question that names no process.
+ */
+function runAsHeldBy(record, session, process) {
+  return mayBeSameProcess(record.holders[session.toString()], process) ? runOf(record, session) : {};
+}
 
 /**
  * The record once `ids` are released from the current run of `session`, as where handing them over
  * failed, so the run's receiver hands them again at its next look. Each keeps the moment of its first
- * hand-over to the run; an id the run does not hold is left out. The member's last wake, the run's
- * other hand-overs and the other sessions' runs stay.
+ * hand-over to the run; an id the run, as `holder` holds it (`runAsHeldBy`), does not hold is left
+ * out. The member's last wake, the run's other hand-overs and the other sessions' runs stay.
  *
  * @param {WakeRecord} record
- * @param {{ session: SessionId, ids: (string | BoardId)[] }} handOver
+ * @param {{ session: SessionId, ids: (string | BoardId)[], holder?: Holder }} handOver
  * @param {Set<string>} read as for `withWake`
  * @returns {WakeRecord}
  * @throws {BoardRefusal} `bad-record` for a session that is not a `SessionId` or an id that is not a board id
  */
-export const withHandOverReleased = change((record, { session, ids }) => {
-  const run = runOf(record, session);
+export const withHandOverReleased = change((record, { session, ids, holder }) => {
+  const run = runAsHeldBy(record, session, holder);
   const released = Object.fromEntries(ids.filter((id) => run[id] !== undefined).map((id) => [id, { state: 'released', since: run[id].since }]));
-  return frozenRecord(record.last, { ...record.runs, [session.toString()]: { ...run, ...released } });
+  return frozenRecord(record.last, { ...record.runs, [session.toString()]: { ...runOf(record, session), ...released } }, record.holders);
 });
 
 /** Every change of a wake record, by name: each drops the messages whose read the board holds first. */
@@ -135,7 +182,8 @@ export const WAKE_RECORD_CHANGES = Object.freeze({ withWake, withRunStarted, wit
 /** @param {WakeRecord} record @returns {string} the record's text */
 export function serialiseWakeRecord(record) {
   const runs = Object.fromEntries(Object.entries(record.runs).map(([session, run]) => [session, Object.fromEntries(Object.entries(run).map(([id, { state, since }]) => [id, { state, since: timeText(since) }]))]));
-  return JSON.stringify({ ...(record.last === undefined ? {} : { last: timeText(record.last) }), runs });
+  const holders = Object.keys(record.holders).length === 0 ? {} : { holders: record.holders };
+  return JSON.stringify({ ...(record.last === undefined ? {} : { last: timeText(record.last) }), runs, ...holders });
 }
 
 /**
@@ -146,11 +194,14 @@ export function serialiseWakeRecord(record) {
  * @throws {BoardRefusal} `bad-record` for text that is not what `serialiseWakeRecord` writes
  */
 export function parseWakeRecord(text) {
-  const { last, runs } = shaped(parsedJson(text, REFUSAL), RECORD, REFUSAL);
+  const { last, runs, holders = {} } = shaped(parsedJson(text, REFUSAL), RECORD, REFUSAL);
   const lastMs = last === undefined ? undefined : msOfTime(last);
-  const parsedRuns = Object.entries(runs).map(([session, run]) => [holding(REFUSAL, () => SessionId.parse(session)).toString(), parsedRun(run)]);
-  return frozenRecord(lastMs, Object.fromEntries(parsedRuns));
+  const parsedRuns = Object.entries(runs).map(([session, run]) => [sessionKey(session), parsedRun(run)]);
+  const parsedHolders = Object.entries(holders).map(([session, holder]) => [sessionKey(session), harnessProcessOf(holder)]);
+  return frozenRecord(lastMs, Object.fromEntries(parsedRuns), Object.fromEntries(parsedHolders));
 }
+
+const sessionKey = (session) => holding(REFUSAL, () => SessionId.parse(session)).toString();
 
 function parsedRun(run) {
   if (run === null || typeof run !== 'object' || Array.isArray(run)) throw new BoardRefusal('bad-record', "a run in a member's wake record must map message ids to their hand-overs");
@@ -178,11 +229,12 @@ function runOf(record, session) {
 
 function withoutRead(record, read) {
   const runs = Object.entries(record.runs).map(([session, run]) => [session, Object.fromEntries(Object.entries(run).filter(([id]) => !read.has(id)))]);
-  return { last: record.last, runs: Object.fromEntries(runs) };
+  return { last: record.last, runs: Object.fromEntries(runs), holders: record.holders };
 }
 
-/** A frozen record, holding no run that holds nothing. */
-function frozenRecord(last, runs) {
-  const held = Object.entries(runs).filter(([, run]) => Object.keys(run).length > 0);
-  return Object.freeze({ last, runs: Object.freeze(Object.fromEntries(held.map(([session, run]) => [session, Object.freeze(Object.fromEntries(Object.entries(run).map(([id, handOver]) => [id, Object.freeze({ ...handOver })])))]))) });
+/** A frozen record, holding no run that holds nothing, and no holder of a run it does not hold. */
+function frozenRecord(last, runs, holders) {
+  const heldRuns = Object.fromEntries(Object.entries(runs).filter(([, run]) => Object.keys(run).length > 0));
+  const holdersOfHeldRuns = Object.fromEntries(Object.entries(holders).filter(([session]) => Object.hasOwn(heldRuns, session)));
+  return deepFrozen({ last, runs: heldRuns, holders: holdersOfHeldRuns });
 }

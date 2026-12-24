@@ -10,7 +10,6 @@ import { installedHarness, startRealHarness } from './support/places/real-harnes
 import { allInTurn } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { envOver } from './support/values/command-env.mjs';
-import { recordingOf } from './support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 
 /*
@@ -94,8 +93,6 @@ describe('the pi extension on a local board', () => {
   const onTheBoard = (env = {}) => startPi(envOver({ ...board.envOf(critic), BOARD_MEMBER: critic }, env));
   const stateOf = async () => (await board.run(['state', critic])).value;
   const listening = (signal) => eventually(signal, stateOf, ({ state }) => state === 'listening', "the session's receiver arms");
-  /** A user message with `text`, as pi gives it when it enters the conversation. */
-  const userMessage = (recording, text) => ({ message: { ...recordingOf('pi', recording).event.message, content: [{ type: 'text', text }] } });
 
   test("A26 each recorded event the pi row maps writes its meaning through the extension: agent_start starts the turn, turn_start keeps its start, and agent_settled ends it", async ({ signal }) => {
     const pi = await onTheBoard();
@@ -121,23 +118,6 @@ describe('the pi extension on a local board', () => {
     await listening(signal);
     await pi.replay('session_shutdown');
     assert.deepEqual([(await board.memberRecord(critic)).ended !== undefined, (await stateOf()).state], [true, 'offline']);
-  });
-
-  test("A28 the built pi extension, loaded by a host that replays pi's recorded events, is woken, marks read and writes its turn events", async ({ signal }) => {
-    const pi = await onTheBoard();
-    await pi.replay('session_start');
-    await listening(signal);
-    const { value: posted } = await board.run(['post', '--from', builder, '--to', critic, 'the build is green']);
-    const [wake] = await eventually(signal, () => pi.said, (told) => told.length > 0, 'the receiver wakes the session');
-    assert.deepEqual([wake.options, wake.sent.includes('the build is green')], [{ deliverAs: 'followUp' }, true]);
-    await pi.replay('agent_start');
-    assert.equal((await stateOf()).state, 'working');
-    await pi.replay('turn_start');
-    await pi.replay('message_start-followUp', userMessage('message_start-followUp', wake.sent));
-    await eventually(signal, async () => (await board.run(['facts', posted.id, '--as', critic])).value.read, (read) => typeof read === 'string', 'the wake is marked read as it enters the conversation');
-    await pi.replay('turn_end');
-    await pi.replay('agent_settled');
-    await listening(signal);
   });
 
   test("a session_start whose reason starts a new run, as /resume's does, has the receiver hand the session again a wake its earlier run was sent and did not read", async ({ signal }) => {

@@ -58,7 +58,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **Harness process:** a hook command runs through `/bin/sh -c`. On macOS the shell runs the command in its own place,
   so the hook's parent is the claude process; on Linux, where `/bin/sh` is `dash`, the shell stays as the hook's parent,
   and the claude process is above it. `SessionEnd` fires on `/exit`, `/clear` and a closed window, never on `kill -9`,
-  so the board relies on the harness process as well.
+  so the board relies on the harness process as well. Between a hand-over and the next receiver's arming, at the
+  wake's own `UserPromptSubmit`, no receiver runs, so a `kill -9` there records no end, and the member reads offline
+  only where the claude process can be checked.
 - **End event:** `SessionEnd` with reason `prompt_input_exit` (`/exit`) or `other` (a closed window or a signal), the
   reasons measured to end the process. `clear` keeps the process with a new session, and `resume`, an in-session
   `/resume`, keeps it with the session chosen, whose `SessionStart` arms a receiver again; a reason not measured is not
@@ -91,7 +93,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
 | `session_start` | arms the receiver, with its reason; `startup`, `new`, `resume` and `fork` start a new run |
 | `agent_start` | turn-started |
 | `turn_start` | in-turn |
-| `message_start` | for a user message, arms the receiver, which writes read for the messages framed in its text |
+| `message_start` | for a user message, arms the receiver |
+| `context` | kept: the conversation the model request about to be made carries |
+| `message_end` | for an assistant message that answered, runs `board-read` on the kept conversation |
 | `agent_settled` | turn-ended; starts a receiver where none is attached for this session |
 | `session_shutdown` | ends the receiver; with reason `quit`, the harness's end |
 
@@ -100,15 +104,25 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **Session and run:** the session id from the extension's session manager, given as `--session`; the reason from
   `session_start`, given as `--session-start`. Every command-line start is `startup`; `new`, `resume`, `fork` and
   `reload` come from in-session commands, and `reload` keeps the run.
-- **Read:** `message_start`, given to the receiver whole, for a user message entering the conversation the model is
-  shown; its text is the message's text parts. A system or assistant message arms no receiver. Not `input`, which fires
-  when a follow-up is typed, up to a turn before the model sees it.
+- **Read:** the conversation a model request carried, pi's `context` event for it, read once an assistant message ends
+  answered (`stop`, `length` or `toolUse`); its text is every message's text and every summary's. A message entering
+  the conversation is no read: a turn that `/quit` cuts short takes a queued follow-up in on the way out, runs
+  `context` for it and ends its answer `aborted`, with no request sent. An answer that ends `aborted` or `error`
+  reads nothing, and the next answered request, which carries the same conversation, reads it. Since a request carries
+  the whole conversation, an answer reads only the messages the board has not yet answered a read for in this pi
+  process, so most steps read nothing and start nothing. A read holds pi's step until the board answers, for a minute
+  at most, as agy's read hook is bounded: a read not recorded by then stays queued on the board, and one that never
+  reached the board is asked for again at the next answer.
 - **Harness process:** the extension's children have the pi process as their parent. pi never ends an extension's
   child and waits to exit for any it still holds, so at `session_shutdown` the extension first asks its receivers to
   stop and lets go of them, then records the end. The receiver watches the pi process for a crash.
 - **End event:** `session_shutdown` with reason `quit`, as pi exits, on Ctrl+D, a hang-up or the end of print mode.
   `/reload`, `/new`, `/resume` and `/fork` run it with their own name as the reason, after which the process goes on,
-  and a reason not measured is not taken as an end. `kill -9` runs none, and the receiver sees the pi process go.
+  and a reason not measured is not taken as an end. `kill -9` runs none, and the receiver sees the pi process go;
+  between a hand-over and the next receiver's arming, at the wake's `message_start`, no receiver runs, so a `kill -9`
+  there records no end, and the member reads offline only where the pi process can be checked. A quit mid-turn saves
+  a wake handed over and not yet sent into the conversation, so the conversation taken up again can show that message
+  twice, handed once by each run.
 - **Turn events' order:** pi awaits each extension handler before the next event, and the extension awaits
   `board-state` for each, `agent_settled` included, before it starts that event's receiver; each is recorded at the
   time its command started, so the turn's events reach the record in pi's order, and a quit straight after a turn
@@ -116,7 +130,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **An aborted turn:** Escape mid-turn aborts it and puts a wake pi was sent and had not yet shown the model back into
   the editor. That message stays handed and unread, so its sender gets its undeliverable fact after the board's bound
   while the session listens, through the receiver `agent_settled` starts; the next post wakes the session, and the
-  held one is read once its user sends what the editor holds.
+  held one is read once its user sends what the editor holds. Escape while the model answers a request that carried a
+  message reads nothing; the message stays handed to the run, which is not handed it again, and the next answered
+  request reads it.
 - **Compaction:** `/compact` between turns keeps the session's receiver. Typed mid-turn, it aborts the turn to compact,
   and a wake already sent stays queued until the next turn, which the next post's wake starts.
 - **Door:** an extension, `dist/pi-extension/board-extension.mjs`, loaded with `pi -e`. It does nothing unless
@@ -133,18 +149,46 @@ row's map gives it, and `check:docs` fails where the two disagree.
 
 - **Hand-over:** the receiver runs as a background command and exits 0 having printed the message alone on standard
   output; agy shows the model what its background command printed.
-- **Session and run:** the conversation id, given as `--session`. A conversation is one run, resumed or not.
-- **Read:** the part of the conversation's transcript the model call newly showed the model, which `PostInvocation`
-  names by the step count at the call's start.
+- **Session and run:** the conversation id, given as `--session`. A run is the agy process holding the conversation:
+  agy says nothing at a take-up, and writes a wake into the transcript only after the receiver that handed it has
+  exited, so a process killed in between took the wake with it. Every receiver records the process it runs under with
+  the run, and one under another process starts the run anew, handed nothing yet. A receiver that cannot read its
+  process, as one started while agy quits or is killed, arms nothing and wakes nothing, and its messages go to the next
+  run. Where agy lives on after such a failed read, its session is in reach again from its user's next prompt, and
+  reads `deaf` until then. On a host whose process start times cannot be read at all, no agy receiver
+  arms, so the member reads `deaf` and its senders get each message's undeliverable fact.
+- **Read:** the part of the conversation's transcript the model call showed the model, up to its own response, from
+  where the board was last told of reads. The door keeps that point in the conversation's folder and moves it only once
+  the board has answered each read, so a frame shown in a call whose `PostInvocation` never ran, as Escape or a failed
+  model call leaves one, is read by the next call's.
 - **Harness process:** the background command's parent is the agy process; SIGHUP reaches the receiver on every
   ending, `kill -9` included, while the agy process still runs, and the process is gone a fraction of a second later.
-- **End event:** none; the receiver watches its parent after SIGHUP.
+- **End event:** none; the receiver watches its parent after SIGHUP. The next receiver is started only at the turn's
+  end, so an agy that exits between a hand-over and that end, `/quit` included, records no end, and the member reads
+  offline only where the agy process can be checked.
 - **Door:** a plugin folder, `dist/agy-plugin/`, whose hooks answer as the member `BOARD_MEMBER` names; a session
   without it is not on the board, and the plugin does nothing in it.
 - **Fork and clear:** both start a new conversation in the same process. The door asks whether a waiter is attached for
   its own conversation, so the new conversation starts its receiver and retires the old one. A waiter attached for a
   conversation of another agy process is that session's, and the door leaves it be.
-- **Not offered:** a session-start or session-end event; a command outside the session that wakes it.
+- **Before the first prompt:** the receiver is started by the agent at a turn's end, so a new session reads `deaf`,
+  and a resumed one `offline`, until its user types a prompt and that turn ends. A message posted meanwhile gets its
+  undeliverable fact after the board's bound, and the session reads it once that first turn ends. agy runs
+  `SessionStart` at a new conversation's first prompt, not at launch and not on resume, so mapping it would arm nothing
+  sooner.
+- **Take-up:** `agy --conversation <id>` and `agy --continue`; a fork is `/fork` typed in a session taken up. Each
+  waits for its user's first prompt, as above.
+- **Compaction:** `/compact` between turns; typed while a turn runs, agy holds it until the turn has ended. The
+  session keeps its receiver.
+- **An aborted turn:** Escape runs no hook, whether a tool runs or the model is answering, so the member reads
+  `working` until its next prompt or the board's turn lease, then `deaf`. A message posted meanwhile waits, and is
+  read when its user types the next prompt, each message shown to the model once; one still unread then gets its
+  undeliverable fact one undeliverable lease after the turn lease.
+- **A model error:** a turn whose model call fails runs `Stop` and no `PostInvocation`, so the member listens and the
+  call reads nothing; a wake it carried is read by the next call that is answered.
+- **Sandbox:** agy serves a language server on a loopback port, and runs each command in a terminal it opens.
+- **Measured on:** agy 1.6.3.
+- **Not offered:** a session-end event; a command outside the session that wakes it; a hook as a turn is aborted.
 
 ## Codex (`codex`)
 
@@ -206,7 +250,8 @@ Each requirement fills a field of the harness's row in the harness table.
 | Requirement | Row field |
 | --- | --- |
 | A way to take text into the session, idle or busy, without anything typed: the end of a process it started, or a command | `handOver` |
-| An event that gives the session's prompt-side text, or names the part of a transcript the model was just shown | `prompt` |
+| An event that shows what the model was shown, read on evidence the model was shown it: the prompt-side text, a request the model answered, or the part of a transcript a model call showed | `read` |
+| Which of its events show a message entering the session, each arming the next receiver | `arms` |
 | A session id the door can read, and a sign that a new process takes the session up | `session`, `run` |
 | A way to run a receiver beside the session as a child of the harness process, from its events or at its start | `armedByEvents` |
 | The most text one hand-over carries whole, counted with its line ends | `maxBytes`, `lineEndBytes` |
@@ -215,6 +260,7 @@ Each requirement fills a field of the harness's row in the harness table.
 | The event it runs as its process ends, if any, and the reasons of it measured to end the process | `ends` |
 | Events that mark a turn's start, its progress and its end | `events` |
 | A way for a door to learn which event it was run for: a field of the event, or the hook or handler it runs in | `eventName` |
+| Whether the harness waits for a door to end before its session goes on, and what it takes from the door's output | `hook` |
 
 A harness that cannot offer one of these is not supported. One that offers them all gets a row, a door, a section here
 and a flow of its own, which runs the installed harness against a scripted model in every full gate.

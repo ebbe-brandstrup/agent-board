@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
 import { BoardId } from './ids.mjs';
 import { MemberId } from './member-id.mjs';
-import { harnessProcessOf } from './member-record.mjs';
+import { harnessProcessOf } from './process-identity.mjs';
 import { BoardRefusal } from './refusal.mjs';
 
 /** What each placeholder of a form reads its value as. */

@@ -4,6 +4,27 @@ import { createRequire as __boardRequire } from 'node:module'; const require = _
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+// src/deep-frozen.mjs
+function deepFrozen(value) {
+  if (value === null || typeof value !== "object") return value;
+  return Object.freeze(Array.isArray(value) ? value.map(deepFrozen) : Object.fromEntries(Object.entries(value).map(([key, field]) => [key, deepFrozen(field)])));
+}
+
+// src/refusal.mjs
+var BoardRefusal = class extends Error {
+  /**
+   * @param {string} code
+   * @param {string} why
+   * @param {Record<string, string>} [details]
+   */
+  constructor(code, why, details = {}) {
+    super(why);
+    this.name = "BoardRefusal";
+    this.code = code;
+    this.details = Object.freeze({ ...details });
+  }
+};
+
 // src/receiver/json-object.mjs
 function jsonObjectOrUndefined(text) {
   try {
@@ -22,7 +43,8 @@ var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
 var HARNESS_ROWS = Object.freeze({
   claude: row({
     handOver: { by: "exit", stream: "stderr", status: 2 },
-    prompt: { by: "json", field: "prompt" },
+    read: { by: "json", field: "prompt" },
+    arms: { by: "every" },
     session: { from: "event", field: "session_id" },
     run: { from: "event", field: "source", starts: ["startup", "resume", "fork"] },
     armedByEvents: true,
@@ -37,10 +59,11 @@ var HARNESS_ROWS = Object.freeze({
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
-    prompt: { by: "message", field: "message", role: "user" },
+    read: { by: "messages", field: "messages", request: "context", answered: { event: "message_end", field: "message", role: "assistant", stopReasons: ["stop", "length", "toolUse"] } },
+    arms: { by: "message", field: "message", role: "user" },
     session: { from: "argument" },
     run: { from: "argument", starts: ["startup", "new", "resume", "fork"] },
-    armedByEvents: true,
+    armedByEvents: false,
     background: { by: "always" },
     ends: { by: "event", name: "session_shutdown", field: "reason", only: ["quit"] },
     events: { agent_start: "turn-started", turn_start: "in-turn", agent_settled: "turn-ended" },
@@ -52,7 +75,8 @@ var HARNESS_ROWS = Object.freeze({
   }),
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", "{session}", "--message", "{text}"] },
-    prompt: { by: "json", field: "prompt" },
+    read: { by: "json", field: "prompt" },
+    arms: { by: "every" },
     session: { from: "event", field: "session_id" },
     run: { from: "none" },
     armedByEvents: false,
@@ -67,9 +91,10 @@ var HARNESS_ROWS = Object.freeze({
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
-    prompt: { by: "transcript" },
+    read: { by: "transcript" },
+    arms: { by: "every" },
     session: { from: "argument" },
-    run: { from: "none" },
+    run: { from: "process" },
     armedByEvents: false,
     background: { by: "always" },
     ends: { by: "none" },
@@ -81,26 +106,284 @@ var HARNESS_ROWS = Object.freeze({
     hook: { waits: false, output: "value" }
   })
 });
-function row({ handOver, prompt, session, run: run2, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait, hook }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run2), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait, hook: Object.freeze(hook) });
+var NEW_RUN = Object.freeze({ keptForItsHolder: false });
+var RUN_OF_ITS_PROCESS = Object.freeze({ keptForItsHolder: true });
+function row(fields) {
+  return deepFrozen(fields);
 }
 
-// src/receiver/prompts.mjs
-function isPromptEvent(harness, input) {
-  return PROMPT_EVENTS[harness.prompt.by]?.(harness.prompt, input) ?? true;
+// src/ids.mjs
+import { randomBytes } from "node:crypto";
+var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+var TIME_CHARACTERS = 10;
+var RANDOM_BYTES = 10;
+var LATEST_TIME = 2 ** 48 - 1;
+var ULID_SOURCE = "[0-7][0-9A-HJKMNP-TV-Z]{25}";
+var BOARD_ID = new RegExp(`^${ULID_SOURCE}$`);
+var RECORD_ID = new RegExp(`^(?<message>${ULID_SOURCE})(?:\\.(?<fact>[a-z]+))?$`);
+var CONSTRUCTION = /* @__PURE__ */ Symbol("BoardId construction");
+function ulid(time, random) {
+  if (!Number.isInteger(time) || time < 0 || time > LATEST_TIME) throw new RangeError(`a ULID's time is a whole number of milliseconds from 0 to 2^48 - 1, not ${time}`);
+  if (random?.length !== RANDOM_BYTES) throw new RangeError(`a ULID's random source is ${RANDOM_BYTES} bytes`);
+  return timeCharacters(time) + randomCharacters(random);
 }
-var PROMPT_EVENTS = {
-  message: (prompt, input) => promptMessage(prompt, jsonObjectOrUndefined(input)) !== void 0
+var BoardId = class _BoardId {
+  #text;
+  /** Not for callers: an id is made by `parse` or `fresh`. */
+  constructor(construction, text) {
+    if (construction !== CONSTRUCTION) throw new BoardRefusal("bad-record", "a board id is made by BoardId.parse or BoardId.fresh");
+    this.#text = text;
+    Object.freeze(this);
+  }
+  /**
+   * @param {unknown} text
+   * @returns {BoardId}
+   * @throws {BoardRefusal} `bad-record` for anything but a canonical ULID
+   */
+  static parse(text) {
+    if (typeof text !== "string" || !BOARD_ID.test(text)) throw new BoardRefusal("bad-record", `a message id is a ULID in capitals, not ${JSON.stringify(text) ?? "nothing"}`);
+    return new _BoardId(CONSTRUCTION, text);
+  }
+  /**
+   * @param {import('./system-clock.mjs').Clock} clock the clock whose time the id is stamped with
+   * @returns {BoardId} an id for the clock's time and fresh random bytes
+   */
+  static fresh(clock) {
+    return new _BoardId(CONSTRUCTION, ulid(clock.now(), randomBytes(RANDOM_BYTES)));
+  }
+  /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` or `fresh` */
+  static isBoardId(value) {
+    return typeof value === "object" && value !== null && #text in value;
+  }
+  /** @returns {string} the ULID */
+  toString() {
+    return this.#text;
+  }
+  /** @returns {string} the ULID, so a board id serialises as its text */
+  toJSON() {
+    return this.#text;
+  }
+  /** @param {unknown} other @returns {boolean} whether `other` is a board id with the same text */
+  equals(other) {
+    return _BoardId.isBoardId(other) && other.toString() === this.#text;
+  }
+  /** @returns {string} the id's 128 bits as 32 lower-case hexadecimal digits, the time's 48 first */
+  hex() {
+    let bits = 0n;
+    for (const character of this.#text) bits = bits << 5n | BigInt(ALPHABET.indexOf(character));
+    return bits.toString(16).padStart(32, "0");
+  }
+  /**
+   * @param {string} kind a fact's kind, lower-case letters
+   * @returns {string} the id of the fact of that kind about this message, which `parseRecordId` reads back
+   */
+  factId(kind) {
+    return `${this.#text}.${kind}`;
+  }
 };
-function promptMessage({ field, role }, event) {
-  const message = event?.[field];
-  return message?.role === role ? message : void 0;
+function timeCharacters(time) {
+  let remaining = time;
+  let written = "";
+  for (let index = 0; index < TIME_CHARACTERS; index += 1) {
+    written = ALPHABET[remaining % 32] + written;
+    remaining = Math.floor(remaining / 32);
+  }
+  return written;
+}
+function randomCharacters(random) {
+  let bits = 0n;
+  for (const byte of random) bits = bits << 8n | BigInt(byte);
+  let written = "";
+  for (let index = 0; index < RANDOM_BYTES * 8 / 5; index += 1) {
+    written = ALPHABET[Number(bits & 31n)] + written;
+    bits >>= 5n;
+  }
+  return written;
+}
+
+// src/member-id.mjs
+var SEGMENT_SOURCE = "[A-Za-z0-9_-]+";
+var SEGMENT = new RegExp(`^${SEGMENT_SOURCE}$`);
+var MEMBER_ID_SOURCE = `${SEGMENT_SOURCE}(?:/${SEGMENT_SOURCE})*`;
+var MAX_SEGMENT_LENGTH = 64;
+var MAX_MEMBER_ID_LENGTH = 255;
+var CONSTRUCTION2 = /* @__PURE__ */ Symbol("MemberId construction");
+var MemberId = class _MemberId {
+  /** @type {readonly string[]} the segments, frozen; an own field, so ids compare structurally */
+  segments;
+  /** Set only by the constructor, so no object built another way passes as a member id. */
+  #brand = true;
+  /**
+   * Not for callers: an id is made by `parse` or `fromSubjectTokens`.
+   *
+   * @throws {BoardRefusal} `bad-member` when called from outside this module
+   */
+  constructor(construction, segments) {
+    if (construction !== CONSTRUCTION2) {
+      throw new BoardRefusal("bad-member", "a member id is made by MemberId.parse or MemberId.fromSubjectTokens");
+    }
+    this.segments = Object.freeze([...segments]);
+    Object.freeze(this);
+  }
+  /**
+   * @param {unknown} text a member id written with `/` between its segments
+   * @returns {MemberId}
+   * @throws {BoardRefusal} `bad-member` for anything but such text
+   */
+  static parse(text) {
+    return new _MemberId(CONSTRUCTION2, segmentsOf(text, "/"));
+  }
+  /**
+   * @param {unknown} text a member id written as subject tokens, with `.` between its segments
+   * @returns {MemberId}
+   * @throws {BoardRefusal} `bad-member` for anything but such text
+   */
+  static fromSubjectTokens(text) {
+    return new _MemberId(CONSTRUCTION2, segmentsOf(text, "."));
+  }
+  /** @returns {string} the id with `/` between its segments, which `parse` reads back */
+  toString() {
+    return this.segments.join("/");
+  }
+  /** @returns {string} the segments joined with `.`, which `fromSubjectTokens` reads back */
+  toSubjectTokens() {
+    return this.segments.join(".");
+  }
+  /** @returns {string[]} a fresh array of the segments, one folder name each */
+  toPath() {
+    return [...this.segments];
+  }
+  /** @returns {string} the `/` form, so a member id serialises as its text */
+  toJSON() {
+    return this.toString();
+  }
+  /** @param {unknown} other @returns {boolean} whether `other` is a member id with the same segments */
+  equals(other) {
+    return _MemberId.isMemberId(other) && other.toString() === this.toString();
+  }
+  /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` or `fromSubjectTokens` */
+  static isMemberId(value) {
+    return typeof value === "object" && value !== null && #brand in value;
+  }
+};
+function segmentsOf(text, separator) {
+  if (typeof text !== "string") {
+    throw new BoardRefusal("bad-member", `a member id is text, not ${describe(text)}`);
+  }
+  const segments = text.split(separator);
+  const invalid = segments.find((segment) => !SEGMENT.test(segment));
+  if (invalid !== void 0) {
+    throw new BoardRefusal(
+      "bad-member",
+      `${JSON.stringify(text)} is not a member id: each segment between "${separator}" must be one or more of A-Z, a-z, 0-9, "_" and "-"`
+    );
+  }
+  if (segments.some((segment) => segment.length > MAX_SEGMENT_LENGTH)) {
+    throw new BoardRefusal("bad-member", `${JSON.stringify(text)} is not a member id: each segment is at most ${MAX_SEGMENT_LENGTH} characters`);
+  }
+  if (text.length > MAX_MEMBER_ID_LENGTH) {
+    throw new BoardRefusal("bad-member", `a member id is at most ${MAX_MEMBER_ID_LENGTH} characters, and ${JSON.stringify(text)} is ${text.length}`);
+  }
+  return segments;
+}
+function describe(value) {
+  if (value === null) return "null";
+  return Array.isArray(value) ? "an array" : typeof value;
+}
+
+// src/records.mjs
+var STATE_MEANINGS = Object.freeze({
+  working: "The member's session is in a turn; a message posted to it now reaches the session where its receiver is attached, and otherwise waits on the board unread for the member's next session or run; it need not be posted again.",
+  listening: "A receiver of the member's is attached, or its heartbeat is live, so a message posted to it now is handed to the member when it next looks for its messages; it need not be posted again.",
+  deaf: "The member has no receiver attached and its session is not in a turn, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again.",
+  offline: "The member's harness has ended, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again."
+});
+var FACTS = Object.freeze({
+  delivered: { fields: {} },
+  read: { fields: {} },
+  answered: { fields: {} },
+  undeliverable: { fields: { state: "text", since: "time?" }, means: ({ state }) => meaningOfUndeliverable(state) }
+});
+var FACT_KINDS = Object.freeze(Object.keys(FACTS));
+var CARRIED_FIELDS = Object.freeze([...new Set(Object.values(FACTS).flatMap(({ fields }) => Object.keys(fields)))]);
+var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone"]);
+var OUTCOME_KINDS = Object.freeze(["read", "undeliverable"]);
+function meaningOfUndeliverable(state) {
+  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
+}
+
+// src/receiver/frame.mjs
+var VOUCHED = Object.freeze({
+  "os-user": "verified by the board by its operating-system user",
+  credential: "verified by the board by its credential",
+  "grants-alone": "not verified, taken by the board on the grants alone"
+});
+var UNREADABLE = "cannot be read";
+var HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join("|")}), \\d+ characters follow|${UNREADABLE}):\\n`, "g");
+var BETWEEN_FRAMES = "\n\n";
+function waitingLine(waiting) {
+  return waiting === 1 ? "[1 more message is waiting on the board; it comes in a wake that follows.]" : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;
+}
+var WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
+function framedMessages(prompt) {
+  const text = prompt.replaceAll("\r\n", "\n");
+  const closed = [...text.matchAll(HEADER)].filter((match) => text.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
+  const first = /* @__PURE__ */ new Map();
+  for (const { groups } of closed) if (!first.has(groups.id)) first.set(groups.id, groups.from);
+  return [...first].map(([id, from]) => from === void 0 ? { id: BoardId.parse(id) } : { id: BoardId.parse(id), from: MemberId.parse(from) });
+}
+function framedIds(prompt) {
+  return framedMessages(prompt).map(({ id }) => id);
+}
+function closingLine(id) {
+  return `
+End of message ${id}.`;
+}
+
+// src/receiver/reads.mjs
+var NOTHING_READ_YET = Object.freeze({ asked: void 0, answered: Object.freeze(/* @__PURE__ */ new Set()) });
+function afterRequestEvent(harness, reading, { name, input }) {
+  const { request, answered } = harness.read;
+  if (request === void 0) return { reading };
+  if (name === request) return { reading: { ...reading, asked: input } };
+  if (name !== answered.event || reading.asked === void 0 || !isAnswer(answered, input)) return { reading };
+  const read = unansweredPart(harness.read, reading.asked, reading.answered);
+  return { reading: { ...reading, asked: void 0 }, ...read === void 0 ? {} : { read } };
+}
+function afterReadAnswered(reading, { read, queued, refused }) {
+  return { ...reading, answered: /* @__PURE__ */ new Set([...reading.answered, ...read, ...queued, ...refused.map(({ id }) => id)]) };
+}
+function unansweredPart({ field }, asked, answered) {
+  const request = jsonObjectOrUndefined(asked);
+  if (!Array.isArray(request?.[field])) return asked;
+  const unanswered = request[field].filter((message) => framedIds(shownText(message)).some((id) => !answered.has(id.toString())));
+  return unanswered.length === 0 ? void 0 : JSON.stringify({ ...request, [field]: unanswered });
+}
+function isAnswer(answered, input) {
+  const message = jsonObjectOrUndefined(input)?.[answered.field];
+  return message?.role === answered.role && answered.stopReasons.includes(message.stopReason);
+}
+function armsReceiver(harness, input) {
+  return ARMING_EVENTS[harness.arms.by](harness.arms, jsonObjectOrUndefined(input));
+}
+var ARMING_EVENTS = {
+  every: () => true,
+  message: ({ field, role }, event) => event?.[field]?.role === role
+};
+function shownText(message) {
+  if (typeof message?.summary === "string") return message.summary;
+  const { content } = message ?? {};
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.filter((part) => part?.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
 }
 
 // plugins/pi/board-extension.mjs
 var PI = HARNESS_ROWS.pi;
 var STATE_EVENTS = /* @__PURE__ */ new Set([...Object.keys(PI.events), PI.ends.name]);
 var TURN_ENDS = new Set(Object.keys(PI.events).filter((name) => PI.events[name] === "turn-ended"));
+var REQUEST_EVENTS = /* @__PURE__ */ new Set([PI.read.request, PI.read.answered.event]);
+var READ_TIMEOUT_MS = 6e4;
 function boardExtension(pi) {
   const receivers = /* @__PURE__ */ new Set();
   let shutDown = false;
@@ -125,17 +408,27 @@ function boardExtension(pi) {
     shutDown = true;
     for (const child of receivers) stopAndLetGo(child);
   };
+  let reading = NOTHING_READ_YET;
+  const readWhenAnswered = async (name, event, ctx) => {
+    const step = afterRequestEvent(PI, reading, { name, input: JSON.stringify(event) });
+    reading = step.reading;
+    if (step.read === void 0) return;
+    const ended = await run("board-read", ["--timeout", String(READ_TIMEOUT_MS)], step.read).ended;
+    const answer = ended.status === 0 ? answerIn(ended.stdout) : void 0;
+    if (answer === void 0) return tellRefusal(ctx, ended);
+    reading = afterReadAnswered(reading, answer);
+  };
   const alsoOn = {
     session_start: (event, ctx) => startReceiver(ctx, ["--session-start", event.reason], ""),
     message_start: (event, ctx) => {
-      const input = JSON.stringify(event);
-      if (isPromptEvent(PI, input)) startReceiver(ctx, [], input);
+      if (armsReceiver(PI, JSON.stringify(event))) startReceiver(ctx, [], "");
     },
     session_shutdown: stopReceivers
   };
-  for (const name of /* @__PURE__ */ new Set([...STATE_EVENTS, ...Object.keys(alsoOn)])) {
+  for (const name of /* @__PURE__ */ new Set([...STATE_EVENTS, ...Object.keys(alsoOn), ...REQUEST_EVENTS])) {
     pi.on(name, async (event, ctx) => {
       alsoOn[name]?.(event, ctx);
+      if (REQUEST_EVENTS.has(name)) await readWhenAnswered(name, event, ctx);
       if (STATE_EVENTS.has(name)) await recordState(name, event, ctx);
       if (TURN_ENDS.has(name)) startReceiver(ctx, ["--event", name], "");
     });
@@ -164,6 +457,14 @@ function wakeIn(stdout) {
   try {
     const { text } = JSON.parse(stdout);
     return typeof text === "string" && text !== "" ? text : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function answerIn(stdout) {
+  try {
+    const { read, queued, refused } = JSON.parse(stdout);
+    return [read, queued, refused].every(Array.isArray) ? { read, queued, refused } : void 0;
   } catch {
     return void 0;
   }

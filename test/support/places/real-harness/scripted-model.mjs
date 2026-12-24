@@ -3,13 +3,15 @@ import { once } from 'node:events';
 import { text } from 'node:stream/consumers';
 import { anthropicAnswer, anthropicTurn } from '../../values/scripted-model/anthropic.mjs';
 import { responsesAnswer, responsesTurn } from '../../values/scripted-model/openai-responses.mjs';
+import { geminiAnswer, geminiTurn } from '../../values/scripted-model/gemini.mjs';
 import { answerTo } from '../../values/scripted-model/script.mjs';
-import { framedIds } from '../../../../src/receiver/frame.mjs';
+import { handedPerRun, shownIn, timesHanded } from '../../values/scripted-model/hand-overs.mjs';
 
 /** Each model interface the scripted model speaks: the path a harness posts its requests to, how a request's turn is read, and how an answer is written. */
 const INTERFACES = Object.freeze({
   anthropic: { path: /^\/v1\/messages(\?|$)/, turn: anthropicTurn, answer: anthropicAnswer },
   'openai-responses': { path: /^\/v1\/responses(\?|$)/, turn: responsesTurn, answer: responsesAnswer },
+  gemini: { path: /^\/v1beta\/models\/[^/:]+:streamGenerateContent(\?|$)/, turn: geminiTurn, answer: geminiAnswer },
 });
 
 /**
@@ -19,23 +21,30 @@ const INTERFACES = Object.freeze({
  *
  * @param {keyof typeof INTERFACES} modelInterface
  * @param {Parameters<typeof answerTo>[1]} settings what the script is given besides the turn
- * @returns {Promise<{ url: string, turns: object[], handOvers: (id: string) => number, pause: () => { held: object[], resume: () => void }, close: () => Promise<void> }>}
+ * @returns {Promise<{ url: string, turns: object[], handOvers: (id: string) => number, requestsSoFar: () => number, sessionRequestsSoFar: () => number, handOversPerRun: (id: string, starts: { at: number, savedUnsent: boolean }[]) => number[], carrying: (id: string) => number, pause: (holds?: (carried: { offersTools: boolean, ids: string[] }) => boolean) => { held: object[], resume: () => void }, close: () => Promise<void> }>}
  *   `url` the model's base URL; `turns` each turn it was asked to answer, with its answer, in order;
- *   `handOvers(id)` how many of those turns carried the message `id` framed, as its session was
- *   handed it, which no later turn takes back; `pause()` holds the answer to every turn asked from
- *   then on, listing each in `held`, until `resume()` is called, so a case can see the session
+ *   `handOvers(id)` how many times the message `id` was put into the session's conversation, read
+ *   from every request's whole conversation, a request repeated with the same one adding none (`timesHanded`);
+ *   `requestsSoFar()` how many requests it was sent, so a case can mark where a run starts, and
+ *   `sessionRequestsSoFar()` how many of them were the session's own, offering tools;
+ *   `handOversPerRun(id, starts)` the same count for each run, its runs starting at `starts` (`handedPerRun`);
+ *   `carrying(id)` how many of the session's requests carried the message `id` anywhere in their conversation; `pause(holds)` holds the answer to every turn asked from
+ *   then on whose request `holds`, by what it carries (`shownIn`), every one by default, listing each in `held`, until `resume()` is called, so a case can see the session
  *   once the harness has asked for the answer to a tool's result and before it has one
  */
 export async function startScriptedModel(modelInterface, settings) {
   const { path, turn, answer } = INTERFACES[modelInterface];
   const turns = [];
+  const shown = [];
   let answered = 0;
   let paused;
   const server = createServer(async (request, response) => {
     if (request.method !== 'POST' || !path.test(request.url)) return response.writeHead(404).end();
     const body = JSON.parse(await text(request));
+    const carried = shownIn(body);
+    shown.push(carried);
     const asked = turn(body);
-    await heldWhile(paused, asked);
+    await heldWhile(paused, asked, carried);
     const decision = answerTo(asked, settings);
     turns.push({ ...asked, decision });
     const { status = 200, contentType, body: written } = answer(body, decision, String((answered += 1)));
@@ -46,10 +55,14 @@ export async function startScriptedModel(modelInterface, settings) {
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     turns,
-    handOvers: (id) => turns.filter(({ text }) => framedIds(text).some((framed) => framed.toString() === id)).length,
-    pause: () => {
+    handOvers: (id) => timesHanded(shown, id),
+    requestsSoFar: () => shown.length,
+    sessionRequestsSoFar: () => shown.filter(({ offersTools }) => offersTools).length,
+    handOversPerRun: (id, starts) => handedPerRun(shown, id, starts),
+    carrying: (id) => shown.filter(({ offersTools, ids }) => offersTools && ids.includes(id)).length,
+    pause: (holds = () => true) => {
       let resume;
-      const pause = { held: [], resumed: new Promise((resolve) => { resume = resolve; }) };
+      const pause = { holds, held: [], resumed: new Promise((resolve) => { resume = resolve; }) };
       paused = pause;
       return { held: pause.held, resume: () => { paused = undefined; resume(); } };
     },
@@ -57,9 +70,9 @@ export async function startScriptedModel(modelInterface, settings) {
   };
 }
 
-/** Resolves at once where `pause` is undefined; otherwise lists `asked` as held and resolves once the pause is resumed. */
-async function heldWhile(pause, asked) {
-  if (pause === undefined) return;
+/** Resolves at once where `pause` is undefined or does not hold a request carrying `carried`; otherwise lists `asked` as held and resolves once the pause is resumed. */
+async function heldWhile(pause, asked, carried) {
+  if (pause === undefined || !pause.holds(carried)) return;
   pause.held.push(asked);
   await pause.resumed;
 }

@@ -1,7 +1,7 @@
 import { BoardRefusal } from '../refusal.mjs';
 import { jsonObjectOrUndefined } from '../receiver/json-object.mjs';
 import { harnessRow } from '../receiver/harness-rows.mjs';
-import { readFromPrompt } from '../receiver/read-door.mjs';
+import { readWhatWasShown } from '../receiver/read-door.mjs';
 import { sessionMember } from '../receiver/session-member.mjs';
 import { recordTurnBeside } from '../receiver/state-door.mjs';
 import { typedPrompts } from '../receiver/transcript.mjs';
@@ -42,7 +42,7 @@ const HOOKS = {
  * @param {string} input.input the event, a JSON object on standard input
  * @param {{ board: () => Promise<{ port: object, timing: object }>, port: () => Promise<object>, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number> }} input.io
  *   the board and its port, opened where a hook needs them, the files of the conversation: its
- *   transcript, and the record `stop` keeps, whose folder `writeFile` makes where it is missing; and
+ *   transcript, and the records `stop` and `post-invocation` keep, whose folder `writeFile` makes where it is missing; and
  *   the agy process the hook runs in, its parent, undefined where it cannot be read; and when the
  *   event was made, as the hook's process started
  * @returns {Promise<{ stdout: string, stderr: string }>}
@@ -56,7 +56,7 @@ export async function agyHook(name, { env, input, io }) {
     if (member === undefined) return { stdout: nothing, stderr: '' };
     const event = eventOf(input);
     if (event.conversationId !== event.rootConversationId) return { stdout: nothing, stderr: '' };
-    const { turnFailed } = await recordTurnBeside({ board: io.board, member, harness: harnessRow('agy'), given: { input, event: eventName, session: event.conversationId }, at: await io.eventTime() });
+    const { turnFailed } = await recordTurnBeside({ board: io.board, member, harness: harnessRow('agy'), given: { input, event: eventName, session: event.conversationId }, at: await io.eventTime(), process: await io.harnessProcess() });
     const turnReport = turnFailed === undefined ? '' : failureLine(name, `its turn event was not recorded: ${turnFailed}`);
     const answered = await answeredOrNothing(name, () => answer({ event, input, member, pluginRoot: env.PLUGIN_ROOT, io }));
     return { stdout: answered.stdout, stderr: turnReport + answered.stderr };
@@ -88,7 +88,7 @@ function eventOf(input) {
 }
 
 async function markFramedMessagesRead({ input, member, io }) {
-  await readFromPrompt({ port: await io.port(), member, harness: harnessRow('agy'), input, readFile: io.readFile });
+  await readWhatWasShown({ port: await io.port(), member, harness: harnessRow('agy'), input, readFile: io.readFile, writeFile: io.writeFile });
   return HOOKS['post-invocation'].nothing;
 }
 

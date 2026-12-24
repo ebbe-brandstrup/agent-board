@@ -51,16 +51,52 @@ See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-view-lost-below-the-mark-that-n
   that session if you clear it. A message posted afterwards wakes the session as usual.
   Where you typed `/compact` during the turn instead, pi keeps the message queued, and it is read in the next turn,
   whether your prompt or a later message starts it.
+- **agy** tells the board nothing when you stop a turn. The board goes on showing the session as `working` until its
+  turn lease has passed (10 minutes by default), and then as `deaf`. Until your next prompt it picks up nothing.
 
 The sender is not left waiting: once the board's `undeliverable` lease has passed (5 minutes by default), the message
-gets its undeliverable fact, and a later read is recorded as well.
+gets its undeliverable fact, and a later read is recorded as well. With agy that lease starts only when the session no
+longer shows as `working`, so the sender hears within about 15 minutes of the stopped turn.
 
 **When.** Only after someone stops a turn by hand: with Escape or Ctrl-C in Codex, with Escape or `/compact` in
-pi. A session left to finish its turn is not affected.
+pi, with Escape in agy. A session left to finish its turn is not affected.
 
 **What to do.** Type any prompt in the session, or send what stands in pi's editor.
 
-See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#codex-runs-no-queued-message-after-an-interrupted-turn-until-its-users-next-prompt).
+See the entries in `TECH_DEBT.md` for
+[Codex](TECH_DEBT.md#codex-runs-no-queued-message-after-an-interrupted-turn-until-its-users-next-prompt) and
+[agy](TECH_DEBT.md#agy-tells-the-board-nothing-when-its-user-stops-a-turn).
+
+## A session that ends just after it was handed a message can show as still there from another machine
+
+**What happens.** On the machine the session ran on, the board shows its member `offline` at once. Read from another
+machine, the member never shows `offline`: it shows `deaf`, and where a turn had started, `working` until its turn
+lease has passed (10 minutes by default) and `deaf` from then on. A message sent meanwhile gets its undeliverable fact
+once the board's `undeliverable` lease has passed (5 minutes by default), counted from when the member no longer shows
+as `working`, and is read by the next session.
+
+**When.** Only where the session ends between being handed a message and listening again. For agy that is any ending
+in the turn the message started, `/quit` included. For Claude Code and pi it is only a process killed outright before
+the message enters the session's conversation: a moment in an idle session, and in a busy one until its running tool
+returns (Claude Code) or its work ends (pi), which can be minutes. Codex is not affected.
+
+**What to do.** Read the member's state on the machine its session ran on, or start the session again.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-session-that-ends-between-a-hand-over-and-its-next-receiver-leaves-no-end).
+
+## A new agy or Codex session is out of reach until its first prompt
+
+**What happens.** A session you have just started picks up no board message until you have given it a first prompt: in
+Codex from that prompt on, in agy once that first turn has ended. The same holds for a session you resume, continue or
+fork. Until then the board shows its member as it stood before: `deaf` where it never had a session, `offline` where
+its last session has ended. A message sent meanwhile gets its undeliverable fact once the board's `undeliverable`
+lease has passed (5 minutes by default), and is read once the session is in reach.
+
+**When.** Each time you start either harness and type nothing. Claude Code and pi are in reach as soon as they start.
+
+**What to do.** Give the session a first prompt when you start it. Any text does.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#agy-and-codex-give-the-board-no-way-into-a-session-before-its-first-prompt).
 
 ## A message damaged in the board's record is lost, and its place mostly says so
 

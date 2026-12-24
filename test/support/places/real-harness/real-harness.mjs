@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,15 +39,15 @@ export function installedHarness(name) {
  */
 export async function startRealHarness(name, { program, root, member, boardEnvironment, boardFolder }) {
   const setup = HARNESS_SETUPS[name];
-  const folders = stateFolders(root);
+  const folders = stateFolders(realpathSync(root));
   await Promise.all(Object.values(folders).map((folder) => mkdir(folder, { recursive: true })));
   await symlink(program, path.join(folders.programs, setup.program));
-  const door = doorPath(name);
+  const door = await installedDoor(doorPath(name), setup.doorInstalled?.(folders));
   const model = await startScriptedModel(setup.modelInterface, { reply: { board: path.join(door, 'board.mjs'), as: member } });
   await seeded(folders.home, setup.seeds(folders, { model: model.url, door, doorFile: (file) => readFileSync(path.join(door, file), 'utf8') }));
   const proxy = await startRefusingProxy();
   const environment = harnessEnvironment(setup, { root, model: model.url, proxy: proxy.url, board: boardEnvironment, member, nodeFolder: path.dirname(process.execPath) });
-  const confinement = sandboxProfile({ ownerHome: realpathSync(homedir()), own: [root, boardFolder].map((folder) => realpathSync(folder)), readable: [...installedFiles(program, linkAt), ...installedFiles(process.execPath, linkAt), THE_PACKAGE].map(resolvedName), ports: [model.url, proxy.url].map((url) => Number(new URL(url).port)) });
+  const confinement = sandboxProfile({ ownerHome: realpathSync(homedir()), own: [root, boardFolder].map((folder) => realpathSync(folder)), readable: [...installedFiles(program, linkAt), ...installedFiles(process.execPath, linkAt), THE_PACKAGE].map(resolvedName), ports: [model.url, proxy.url].map((url) => Number(new URL(url).port)), allowances: setup.sandbox });
   let reviewed = setup.review === null;
   /** Trusts the door where the harness asks its user to at its first start, as the README tells a user to. */
   const trusted = async (window) => {
@@ -56,13 +56,24 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
   };
   const terminal = newTerminal(root);
   let windows = 0;
-  const open = async (args) => {
+  /** Types the row's first prompt, and waits until the session has asked the model about it, so a case that holds the model's next answer does not hold this one. */
+  const firstPromptAsked = async (window) => {
+    const asked = model.sessionRequestsSoFar();
+    await window.type(setup.firstPrompt);
+    await eventually(NO_CASE, () => model.sessionRequestsSoFar(), (now) => now > asked, `${name} asks the model about its first prompt`);
+  };
+  /** Opens a window running the harness with `args`, and once it is ready types `typed` where given, waiting until the window shows `shown`, then the row's first prompt. */
+  const open = async (args, { typed, shown } = {}) => {
     windows += 1;
-    const window = await terminal.open(`w${windows}`, { program, args: [...args, ...setup.start(door)], environment, confinement }, folders.workspace);
+    const window = await terminal.open(`w${windows}`, { program, args: [...args, ...setup.start(door, folders)], environment, confinement }, folders.workspace);
     if (!reviewed) await trusted(window);
     reviewed = true;
-    await eventually(NO_CASE, () => readiness(window), ({ shown }) => shown.includes(setup.ready), `${name} shows it is ready for a prompt`);
-    if (setup.firstPrompt !== null) await window.type(setup.firstPrompt);
+    await eventually(NO_CASE, () => readiness(window), ({ shown: now }) => now.includes(setup.ready), `${name} shows it is ready for a prompt`);
+    if (typed !== undefined) {
+      await window.type(typed);
+      await eventually(NO_CASE, () => readiness(window), ({ shown: now }) => shown.test(now), `${name} shows what ${typed} does`);
+    }
+    if (setup.firstPrompt !== null) await firstPromptAsked(window);
     return window;
   };
   return {
@@ -71,10 +82,13 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
     start: () => open([]),
     resume: (session) => open(setup.resume(session)),
     continue: () => open(setup.continue()),
-    fork: (session) => open(setup.fork(session)),
+    fork: (session) => {
+      const { args, typed, shown } = setup.fork(session);
+      return open(args, { typed, shown });
+    },
     print: async (prompt) => {
       windows += 1;
-      const window = await terminal.open(`w${windows}`, { program, args: [...setup.print(prompt), ...setup.start(door)], environment, confinement }, folders.workspace);
+      const window = await terminal.open(`w${windows}`, { program, args: [...setup.print(prompt), ...setup.start(door, folders)], environment, confinement }, folders.workspace);
       await eventually(NO_CASE, () => window.ended(), (ended) => ended, `${name} exits once it has answered the prompt it was given in print mode`);
     },
     exit: (window) => window.type(setup.exit),
@@ -91,16 +105,17 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
 
 /**
  * @typedef {object} RealHarness
- * @property {{ url: string, turns: object[], handOvers: (id: string) => number, pause: () => { held: object[], resume: () => void } }} model the
+ * @property {{ url: string, turns: object[], handOvers: (id: string) => number, requestsSoFar: () => number, sessionRequestsSoFar: () => number, handOversPerRun: (id: string, starts: { at: number, savedUnsent: boolean }[]) => number[], carrying: (id: string) => number, pause: (holds?: (carried: { offersTools: boolean, ids: string[] }) => boolean) => { held: object[], resume: () => void } }} model the
  *   scripted model, with each turn it answered, how many of them carried a given message framed, and
  *   a pause of its answers
  * @property {{ url: string, refused: string[] }} proxy the proxy, with each host it refused
  * @property {() => Promise<import('./terminal.mjs').Window>} start a new session, in a window of its own
  * @property {(session: string) => Promise<import('./terminal.mjs').Window>} resume the session `session`, taken up
  * @property {() => Promise<import('./terminal.mjs').Window>} continue the workspace's last session, taken up
- * @property {(session: string) => Promise<import('./terminal.mjs').Window>} fork a new session forked from `session`
+ * @property {(session: string) => Promise<import('./terminal.mjs').Window>} fork a new session forked from `session`, as
+ *   the row's `fork` takes it: by its arguments, or in the session taken up by them, by what it types
  *   Each of these four waits until the harness is ready for a prompt, and types the row's `firstPrompt` where it has one,
- *   so the session's `SessionStart` hooks have run or are running.
+ *   so the session's `SessionStart` hooks have run or are running, waiting until the model is asked about it.
  * @property {(prompt: string) => Promise<void>} print runs a new session in print mode, in a window of its own, with
  *   `prompt`, and resolves once the harness has exited
  * @property {(window: import('./terminal.mjs').Window) => Promise<void>} exit asks the session in `window` to end
@@ -116,6 +131,17 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
  *   killed it. A forwarder a door started is the board's, and runs in the board's folder, so it is called once the
  *   harness and then the board are closed, and what it finds the harness left.
  */
+
+/**
+ * The door the harness loads: `built`, the door's folder as the suites run it, or, where the
+ * harness's row says it loads its door from a folder of its own (`doorInstalled`), a copy of it
+ * there, as the README tells a user to copy it.
+ */
+async function installedDoor(built, into) {
+  if (into === undefined) return built;
+  await cp(built, into, { recursive: true });
+  return into;
+}
 
 /** Where the symbolic link `file` points, as written in it; undefined where `file` is no link. */
 const linkAt = (file) => (lstatSync(file).isSymbolicLink() ? readlinkSync(file) : undefined);

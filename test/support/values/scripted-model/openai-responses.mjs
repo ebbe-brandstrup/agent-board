@@ -8,8 +8,8 @@ const STILL_RUNNING = /Process running with session ID (?<id>\d+)/;
 
 /**
  * The turn a Responses request carries: its last input item, read as whether it is a tool's
- * result, the id of the command that result says is still running, and the text of the last
- * message of the user's side where the last item is one.
+ * result, the id of the command that result says is still running, and its text: a tool result's
+ * output, or the text of a message of the user's side, so a wake is read wherever it is shown.
  *
  * @param {{ input: string | object[] }} request the request's body
  * @returns {{ carriesToolResult: boolean, running?: number, text: string }}
@@ -20,8 +20,9 @@ export function responsesTurn(request) {
   const last = input.at(-1);
   if (last === undefined) throw new Error('a Responses request holds an input');
   if (/_output$/.test(last.type)) {
-    const running = STILL_RUNNING.exec(outputText(last.output))?.groups.id;
-    return { carriesToolResult: true, ...(running === undefined ? {} : { running: Number(running) }), text: '' };
+    const output = outputText(last.output);
+    const running = STILL_RUNNING.exec(output)?.groups.id;
+    return { carriesToolResult: true, ...(running === undefined ? {} : { running: Number(running) }), text: output };
   }
   return { carriesToolResult: false, text: last.type === 'message' && last.role === 'user' ? textOf(last.content) : '' };
 }

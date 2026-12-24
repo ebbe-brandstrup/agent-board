@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { applyBaseline, applyLayer } from '../src/member-events.mjs';
 import { parseMemberRecord } from '../src/member-record.mjs';
 import { stateOf } from '../src/member-state.mjs';
-import { session, newer, waiter, newerWaiter, harness, otherHarness, turnLease, text, at, attached, alive } from './support/values/member-records.mjs';
+import { session, newer, waiter, newerWaiter, harness, otherHarness, turnLease, text, at, record, attached, alive } from './support/values/member-records.mjs';
 
 test('a turn that starts is working from its start until its lease lapses, and nothing else changes', () => {
   const given = attached({ turnSince: text(1) });
@@ -123,4 +123,56 @@ test("an event at the same time as its layer's last change applies, as it does a
   const endedAtOnce = applyLayer(started, { kind: 'turn-ended', session, at: at(2) });
   assert.equal(stateOf(endedAtOnce, alive(3)).state, 'listening');
   assert.deepEqual(applyLayer(endedAtOnce, { kind: 'turn-ended', session, at: at(2) }), endedAtOnce);
+});
+
+const armedFor = (process, minutes) => ({ kind: 'waiter-armed', session, at: at(minutes), waiter: newerWaiter, replaces: waiter, until: at(minutes + 30), harness: process });
+const claimedBy = (process, minutes, kind = 'turn-started') => ({ kind, session, at: at(minutes), turnLease, ...(process === undefined ? {} : { harness: process }) });
+
+test('a turn claims the harness process its event came from, and a turn that ends drops the claim', () => {
+  const started = applyLayer(attached(), claimedBy(harness, 2));
+  assert.deepEqual(started.turnHarness, harness);
+  assert.equal(applyLayer(started, { kind: 'turn-ended', session, at: at(3) }).turnHarness, undefined);
+  assert.deepEqual(parseMemberRecord(JSON.stringify(started)), started);
+});
+
+test('a turn the taking-up process starts just before its receiver arms is still working once that receiver arms', () => {
+  const taken = applyBaseline(applyLayer(attached(), claimedBy(otherHarness, 2)), armedFor(otherHarness, 3));
+  assert.deepEqual(stateOf(taken, alive(4)), { state: 'working', since: text(2), waiterAttached: true });
+});
+
+test('a turn its process left claimed is over once a receiver of another process arms the session, so the session taken up listens', () => {
+  const killedInATurn = applyLayer(attached(), claimedBy(harness, 2));
+  const taken = applyBaseline(killedInATurn, armedFor(otherHarness, 3));
+  assert.deepEqual(stateOf(taken, alive(4)), { state: 'listening', since: text(3), waiterAttached: true });
+});
+
+test('a turn event of the earlier process landing after the session was taken up claims no turn of the process that took it', () => {
+  const taken = applyBaseline(attached(), armedFor(otherHarness, 3));
+  assert.equal(stateOf(applyLayer(taken, claimedBy(harness, 4, 'in-turn')), alive(5)).state, 'listening');
+});
+
+test('a turn event of a process the session is not yet armed for is no turn of the armed one until that process arms', () => {
+  const claimed = applyLayer(attached(), claimedBy(otherHarness, 2));
+  assert.equal(stateOf(claimed, alive(3)).state, 'listening');
+  assert.equal(stateOf(applyBaseline(claimed, armedFor(otherHarness, 3)), alive(4)).state, 'working');
+});
+
+test("a turn started while another process's claim is live starts from its own event", () => {
+  const theirs = applyLayer(attached({ harness: otherHarness }), claimedBy(harness, 2));
+  assert.equal(applyLayer(theirs, claimedBy(otherHarness, 4)).turnSince, text(4));
+});
+
+test('a turn whose process could not be read, or on a record that names no process, is taken as the armed one\'s, so the member reads working until the claim lapses', () => {
+  const unnamed = applyLayer(attached(), claimedBy(undefined, 2));
+  assert.equal(stateOf(applyBaseline(unnamed, armedFor(otherHarness, 3)), alive(4)).state, 'working');
+  assert.equal(stateOf(applyLayer(record({ waiter: waiter.toString(), until: text(30), waiterSince: text(0) }), claimedBy(harness, 2)), alive(4)).state, 'working');
+  assert.equal(stateOf(applyBaseline(unnamed, armedFor(otherHarness, 3)), alive(12)).state, 'listening');
+});
+
+test("a turn's end from another process than the one that claimed the turn leaves that turn working", () => {
+  const ours = applyLayer(attached({ harness: otherHarness }), claimedBy(otherHarness, 2));
+  const endedElsewhere = applyLayer(ours, { kind: 'turn-ended', session, at: at(3), harness });
+  assert.equal(stateOf(endedElsewhere, alive(4)).state, 'working');
+  assert.equal(stateOf(applyLayer(ours, { kind: 'turn-ended', session, at: at(3), harness: otherHarness }), alive(4)).state, 'listening');
+  assert.equal(stateOf(applyLayer(ours, { kind: 'turn-ended', session, at: at(3) }), alive(4)).state, 'listening');
 });

@@ -28,8 +28,8 @@ import { ASKS, RECEIVER_WALK, receiverWalk } from './receiver-walk.mjs';
  * @throws {BoardRefusal} what the walk throws: `bad-record`, before arming, for a session that is
  *   not a `SessionId`; any refusal of the port, a failure to commit a wake included, which makes no hand-over
  */
-export function receive({ port, member, harness, session, newRun, atTurnEnd, timeout, interval, presence, harnessEnd, receiver, effects }) {
-  return answeredWalk(receiverWalk({ member, harness, session, newRun, atTurnEnd, timeout, interval, presence, harnessEnd, receiver }), receiverAnswers({ port, member, effects }), RECEIVER_WALK);
+export function receive({ port, member, harness, session, runStart, atTurnEnd, timeout, interval, presence, harnessEnd, receiver, effects }) {
+  return answeredWalk(receiverWalk({ member, harness, session, runStart, atTurnEnd, timeout, interval, presence, harnessEnd, receiver }), receiverAnswers({ port, member, effects }), RECEIVER_WALK);
 }
 
 /**
@@ -54,14 +54,14 @@ export function receiverAnswers({ port, member, effects }) {
     [ASKS.armed]: () => port.armedReceiver(member),
     [ASKS.presence]: () => port.ownPresence(member),
     [ASKS.record]: ({ event }) => port.recordBaseline(member, event),
-    [ASKS.startRun]: (ask) => port.startRun(member, ask.session),
+    [ASKS.startRun]: (ask) => port.startRun(member, ask.session, { holder: ask.holder, keptForItsHolder: ask.keptForItsHolder }),
     [ASKS.lastWake]: () => port.lastWake(member),
     [ASKS.wait]: ({ ms }) => effects.sleep(ms),
-    [ASKS.next]: ({ session: run, timeout: wait, except }) => port.nextUnread(member, { session: run, timeout: wait, except }),
-    [ASKS.count]: (ask) => port.unreadCount(member, ask.session),
-    [ASKS.commit]: ({ session: run, ids, at, follows }) => port.commitWake(member, { session: run, ids, at, follows }),
+    [ASKS.next]: ({ session: run, holder, timeout: wait, except }) => port.nextUnread(member, { session: run, holder, timeout: wait, except }),
+    [ASKS.count]: ({ session: run, holder }) => port.unreadCount(member, run, holder),
+    [ASKS.commit]: ({ session: run, ids, at, follows, holder }) => port.commitWake(member, { session: run, ids, at, follows, holder }),
     [ASKS.facts]: ({ reader, id }) => port.facts(reader, id),
-    [ASKS.release]: ({ session: run, ids }) => port.releaseHandOver(member, { session: run, ids }),
+    [ASKS.release]: ({ session: run, holder, ids }) => port.releaseHandOver(member, { session: run, holder, ids }),
     [ASKS.run]: ({ argv }) => effects.run(argv),
     [ASKS.serving]: () => effects.serving(),
   };

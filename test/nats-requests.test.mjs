@@ -446,7 +446,7 @@ test('a look for an unread message with nothing to find ends at its deadline on 
   const clock = boundedClock();
   const unread = unreadOf(quietClient(clock), critic, { read: async () => ({ record: EMPTY_WAKE_RECORD }) });
   const started = clock.now();
-  assert.equal(await unread.next('session', started + 4000, []), undefined);
+  assert.equal(await unread.next({ session: 'session' }, started + 4000, []), undefined);
   assert.deepEqual(clock.slept, [4000]);
 });
 

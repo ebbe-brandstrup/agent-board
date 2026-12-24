@@ -37,9 +37,36 @@ test('an exit row commits one wake handing each unread message to its session, h
 
 test('a receiver starting a new run arms itself, recording its arming, before it starts the run, and starts it before it waits for anything', async () => {
   const asks = [];
-  await walked({ harness: HARNESS_ROWS.claude, newRun: true }, { unread: [messageSaying('hi')] }, asks);
+  await walked({ harness: HARNESS_ROWS.claude, runStart: { keptForItsHolder: false } }, { unread: [messageSaying('hi')] }, asks);
   assert.deepEqual(boardAsks(asks), ['record', 'start-run', 'last-wake', 'next', 'next', 'count', 'commit', 'facts', 'record']);
   assert.deepEqual([recorded(asks)[0].kind, recorded(asks)[0].waiter, asks.find(({ ask }) => ask === ASKS.startRun).session], ['waiter-armed', RECEIVER, session]);
+});
+
+test('a receiver starts its run kept for the harness process it runs under where its row says the run is the process, and its wake names that process as the run\'s holder there alone', async () => {
+  for (const keptForItsHolder of [false, true]) {
+    const asks = [];
+    await walked({ harness: HARNESS_ROWS.agy, runStart: { keptForItsHolder } }, { unread: [messageSaying('hi')], harnessProcess: () => HARNESS }, asks);
+    const { holder, keptForItsHolder: kept } = asks.find(({ ask }) => ask === ASKS.startRun);
+    assert.deepEqual([holder, kept, commits(asks)[0].holder], [HARNESS, keptForItsHolder, keptForItsHolder ? HARNESS : undefined]);
+  }
+});
+
+test('a receiver whose run is kept for its harness process asks after, commits to and releases from the run as that process holds it, its renewal included', async () => {
+  const asks = [];
+  await walked({ harness: HARNESS_ROWS.agy, runStart: { keptForItsHolder: true } }, { unread: [messageSaying('hi')], harnessProcess: () => HARNESS }, asks);
+  const ofTheRun = asks.filter(({ ask }) => [ASKS.next, ASKS.count, ASKS.commit].includes(ask));
+  assert.deepEqual(ofTheRun.map(({ ask, holder }) => [ask, holder]), ofTheRun.map(({ ask }) => [ask, HARNESS]));
+  const renewing = [];
+  await walked({ harness: { ...HARNESS_ROWS.claude, longestWait: 0 }, runStart: { keptForItsHolder: true } }, { unread: [], harnessProcess: () => HARNESS }, renewing);
+  assert.deepEqual(commits(renewing).map(({ ids: held, holder }) => [held, holder]), [[[], HARNESS]]);  const releasing = [];
+  await walked({ harness: HARNESS_ROWS.codex, runStart: { keptForItsHolder: true }, timeout: 10 }, { unread: [messageSaying('hi')], run: () => ({ status: 1 }), harnessProcess: () => HARNESS }, releasing);
+  assert.deepEqual(releasing.filter(({ ask }) => ask === ASKS.release).map(({ holder }) => holder), [HARNESS]);
+});
+
+test('a receiver whose session keeps its run starts none', async () => {
+  const asks = [];
+  await walked({ harness: HARNESS_ROWS.codex, timeout: 10 }, { unread: [messageSaying('hi')] }, asks);
+  assert.equal(asks.some(({ ask }) => ask === ASKS.startRun), false);
 });
 
 test('a receiver asks whether a message is read as its member, its recipient', async () => {
@@ -119,6 +146,13 @@ test("a receiver's first write is its arming: itself as the member's waiter for 
   await walked({ harness: HARNESS_ROWS.codex, timeout: 1000 }, { armed: () => armed, record }, asks);
   assert.deepEqual(recorded(asks)[0], { kind: 'waiter-armed', session, waiter: RECEIVER, at: 0, until: PRESENCE_MS, harness: HARNESS, replaces: EARLIER, time: 0 });
   assert.equal(asks.findIndex(({ ask }) => ask === ASKS.harnessProcess) < asks.findIndex(({ ask }) => ask === ASKS.record), true, 'the harness process is read before the arming');
+});
+
+test('a receiver whose row keeps its run for its harness process, and which cannot read that process, as when it is quitting or killed, ends as harness-process-unknown, arming nothing, starting no run and committing no wake', async () => {
+  const asks = [];
+  const outcome = await walked({ harness: HARNESS_ROWS.agy, runStart: { keptForItsHolder: true } }, { unread: [messageSaying('hi')], harnessProcess: () => undefined }, asks);
+  assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'harness-process-unknown' });
+  assert.deepEqual(asks.filter(({ ask }) => [ASKS.record, ASKS.startRun, ASKS.next, ASKS.commit].includes(ask)), []);
 });
 
 test('a receiver whose harness process cannot be read records its arming naming no harness process', async () => {

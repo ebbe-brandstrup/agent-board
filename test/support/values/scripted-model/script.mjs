@@ -7,8 +7,9 @@ import { framedMessages } from '../../../../src/receiver/frame.mjs';
  * board hands the session is answered as the board's rules tell a session to answer it.
  *
  * A turn is read from the conversation in the model interface the harness speaks (`anthropic.mjs`,
- * `openai-responses.mjs`): whether it carries the result of a tool call, whether that call's command
- * still runs, and the text of the last thing the user side said.
+ * `openai-responses.mjs`, `gemini.mjs`): whether it carries the result of a tool call, whether that
+ * call's command still runs, and its text, a tool's result's included, which every interface reads
+ * alike, so a situation is answered one way whatever the harness.
  */
 
 /**
@@ -44,13 +45,16 @@ const RECEIVER_REQUEST = /Start the agent board's receiver now[\s\S]*?\n\n(?<com
 /**
  * The model's answer to one turn.
  *
+ * - A turn that carries a tool's result with a frame of the board in its text, in the result or
+ *   beside it, is replied to as below.
  * - A turn that carries the result of a command still running, which a harness's shell tool gives
  *   once it stops waiting, waits on it again, so a held turn stays held.
  * - A turn that carries any other tool's result is ended, with the text `DONE`.
  * - A turn whose text ends asking for `failTurn()` is refused, as a model refuses an invalid request;
  *   where a harness joins the refused prompt to the next, the turn is answered as the rest asks.
  * - A turn whose text asks for `holdUntil(file)` calls the shell with a command that writes
- *   `heldToolRuns(file)` and then ends once `file` exists.
+ *   `heldToolRuns(file)` and then ends once `file` exists; where it asks more than once, as a turn's
+ *   text after a compaction was seen holding an earlier ask, the last ask decides.
  * - A turn whose text carries a frame of the board's replies to the framed message with `board post`,
  *   as the board's rules tell a session to, where `reply` says how this session posts; it is answered
  *   with text where it does not, and where the text carries `leftUnanswered()`.
@@ -65,15 +69,15 @@ const RECEIVER_REQUEST = /Start the agent board's receiver now[\s\S]*?\n\n(?<com
  * @returns {{ text: string } | { shell: string, background?: true } | { wait: number } | { refuse: string }}
  */
 export function answerTo({ carriesToolResult, running, text }, { reply } = {}) {
-  if (carriesToolResult) return running === undefined ? { text: 'DONE' } : { wait: running };
+  const [frame] = framedMessages(text).filter(({ from }) => from !== undefined);
+  const replied = frame && reply && !text.includes(leftUnanswered()) ? { shell: replyCommand(reply, frame) } : undefined;
+  if (carriesToolResult) return replied ?? (running === undefined ? { text: 'DONE' } : { wait: running });
   if (text.trimEnd().endsWith(failTurn())) return { refuse: 'the scripted model refuses this request' };
-  const hold = /HOLD-UNTIL (?<file>\S+)/.exec(text);
+  const hold = [...text.matchAll(/HOLD-UNTIL (?<file>\S+)/g)].at(-1);
   if (hold) return { shell: `touch ${shellWord(heldToolRuns(hold.groups.file))} && until [ -e ${shellWord(hold.groups.file)} ]; do sleep 0.1; done` };
   const receiver = RECEIVER_REQUEST.exec(text);
   if (receiver) return { shell: receiver.groups.command, background: true };
-  const [frame] = framedMessages(text).filter(({ from }) => from !== undefined);
-  if (frame && reply && !text.includes(leftUnanswered())) return { shell: replyCommand(reply, frame) };
-  return { text: 'OK' };
+  return replied ?? { text: 'OK' };
 }
 
 function replyCommand({ board, as }, { id, from }) {

@@ -37,3 +37,10 @@ test('A30 a harness contract with no section for a row, or with a section for a 
   const withGamma = `${contract()}\n${contractSection('Gamma', 'gamma', ['| `go` | turn-started |'])}`;
   assert.deepEqual(harnessContractFindings(withGamma, ROWS), ['there is a section for the "gamma" row, which the harness table does not hold']);
 });
+
+test("A30 a new harness's requirements that name a row field the harness table does not hold, or leave out one it holds, are a finding naming the field", () => {
+  const naming = (fields) => contract().replace('| Events that mark a turn | `events` |', `| Events that mark a turn | ${fields} |`);
+  assert.deepEqual(harnessContractFindings(naming('`events`, `prompt`'), ROWS), ['the requirements of a new harness name the row field "prompt", which no row holds']);
+  const withRead = { alpha: { ...ROWS.alpha, read: {} }, beta: { ...ROWS.beta, read: {} } };
+  assert.deepEqual(harnessContractFindings(naming('`events`'), withRead), ['the requirements of a new harness do not name the row field "read"']);
+});

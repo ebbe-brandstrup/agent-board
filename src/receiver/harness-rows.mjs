@@ -1,3 +1,4 @@
+import { deepFrozen } from '../deep-frozen.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { SessionId } from '../session-id.mjs';
 import { jsonObjectOrUndefined } from './json-object.mjs';
@@ -11,8 +12,8 @@ const TEXT = '{text}';
 
 /**
  * How each harness takes a message into its session without anything typed, one row per harness. A
- * new harness is a new row: its hand-over is one of the two ways below, and its prompt-side event is
- * read one of the three ways below.
+ * new harness is a new row: its hand-over is one of the two ways below, and what its model was
+ * shown is read one of the three ways below.
  *
  * `handOver` is how the receiver makes the hand-over:
  * - `{ by: 'exit', stream, status }`: the receiver exits with `status`, the framed text on `stream`.
@@ -27,16 +28,23 @@ const TEXT = '{text}';
  *   the harness's session and the framed text, and the hand-over is made once it exits 0. The
  *   receiver goes on to the next message.
  *
- * `prompt` is how the session's prompt-side event gives its text: `{ by: 'json', field }` for a
- * JSON object on standard input holding the text in `field`, as Claude Code's and Codex's hooks
- * have it, with an event that has no such field, such as a session starting, and no input at all,
- * as a receiver started by hand has, carrying none;
- * `{ by: 'message', field, role }` for a JSON event holding a message in `field`, whose text is the
- * prompt where the message is `role`'s, as pi's `message_start` is when a user message enters the
- * conversation the model is shown, and whose other messages are no prompt (`isPromptEvent`);
- * `{ by: 'transcript' }` for a JSON object on standard input naming the conversation's transcript and
- * how many steps it held when the model call began, whose text is what that call newly showed the
- * model (`transcriptWindow`), as agy's `PostInvocation` hook has it.
+ * `read` is where a door finds what the session's model was shown, whose framed messages it writes
+ * read (`readOf`):
+ * - `{ by: 'json', field }`: a JSON object on standard input holding the text in `field`, as Claude
+ *   Code's and Codex's prompt hooks have it. An event that has no such field, such as a session
+ *   starting, and no input at all, as a receiver started by hand has, carry none.
+ * - `{ by: 'transcript' }`: a JSON object on standard input naming the conversation's transcript, how
+ *   many steps it held when the model call began and the conversation's folder; the text is what that
+ *   call showed the model since the board was last told of reads, a record the folder keeps
+ *   (`shownToTheModel`), as agy's `PostInvocation` hook has it.
+ * - `{ by: 'messages', field, request, answered }`: the conversation a model request carried, the
+ *   `field` of the event named `request`, read once an event `answered` describes shows the model
+ *   answered that request: the event named `answered.event` whose `answered.field` is a message of
+ *   `answered.role` ending with one of `stopReasons` (`afterRequestEvent`), as pi's `context` and
+ *   `message_end`. A message enters pi's conversation before a request carries it, so that shows nothing.
+ *
+ * `arms` is which events a door runs the receiver on arm one (`armsReceiver`): `{ by: 'every' }`, or
+ * `{ by: 'message', field, role }`, where the event's message in `field` is `role`'s, as pi's user `message_start`.
  *
  * `session` is where a door learns its session, which the receiver records each hand-over under:
  * `{ from: 'event', field }` for the field of the JSON event on standard input, as Claude Code and
@@ -48,6 +56,7 @@ const TEXT = '{text}';
  * `run` is where the receiver learns that its session starts a new run, one process of the harness
  * holding the session. A hand-over is recorded for one run, and a new run starts with none for what
  * the session has not read, since a hand-over made into an earlier process may have ended with it.
+ * The run is recorded with the harness process the receiver runs under, its holder.
  * - `{ from: 'event', field, starts }`: the event on standard input starts a new run where its
  *   `field` is one of `starts`. Claude Code's SessionStart gives `source`: `startup`, `resume` and
  *   `fork` are a process taking up the conversation. `compact` happens in the live process, where
@@ -57,13 +66,17 @@ const TEXT = '{text}';
  *   start, and a new run starts where it is one of `starts`. A pi extension gives its
  *   `session_start` event's reason: `startup`, `new`, `resume` and `fork` take up a session, while
  *   `reload` reloads the extensions in the live process, whose session still holds what was handed.
+ * - `{ from: 'process' }`: the run is the harness process. Every receiver keeps the run where the
+ *   process it runs under holds it, and starts one anew where another does, as the wake record
+ *   decides from the holder it was written with. agy gives no event or reason at a take-up, and
+ *   writes a wake into its transcript only after the receiver that handed it has exited, so a
+ *   process killed in between took the wake with it.
  * - `{ from: 'none' }`: the session is one run. `codex queue` queues a message on the thread, not in
- *   a process, so a hand-over made is held by the thread. An agy conversation resumed in a new
- *   process is the same session, and what its model was shown is in its transcript.
+ *   a process, so a hand-over made is held by the thread.
  *
  * `armedByEvents` says whether the harness arms a receiver from the session's own events, giving it
- * the event on standard input. Such a receiver first writes read for each message framed in the
- * event's prompt, then arms.
+ * the event on standard input. Such a receiver first writes read for each message framed in what the
+ * event shows, as its `read` names, then arms.
  *
  * `background` says in which of the harness's sessions it runs a receiver beside the session, as
  * `armedByEvents` or the harness's own start of it has it run: `{ by: 'always' }` in every one, and
@@ -128,7 +141,8 @@ const TEXT = '{text}';
 export const HARNESS_ROWS = Object.freeze({
   claude: row({
     handOver: { by: 'exit', stream: 'stderr', status: 2 },
-    prompt: { by: 'json', field: 'prompt' },
+    read: { by: 'json', field: 'prompt' },
+    arms: { by: 'every' },
     session: { from: 'event', field: 'session_id' },
     run: { from: 'event', field: 'source', starts: ['startup', 'resume', 'fork'] },
     armedByEvents: true,
@@ -143,10 +157,11 @@ export const HARNESS_ROWS = Object.freeze({
   }),
   pi: row({
     handOver: { by: 'exit', stream: 'stdout', status: 0 },
-    prompt: { by: 'message', field: 'message', role: 'user' },
+    read: { by: 'messages', field: 'messages', request: 'context', answered: { event: 'message_end', field: 'message', role: 'assistant', stopReasons: ['stop', 'length', 'toolUse'] } },
+    arms: { by: 'message', field: 'message', role: 'user' },
     session: { from: 'argument' },
     run: { from: 'argument', starts: ['startup', 'new', 'resume', 'fork'] },
-    armedByEvents: true,
+    armedByEvents: false,
     background: { by: 'always' },
     ends: { by: 'event', name: 'session_shutdown', field: 'reason', only: ['quit'] },
     events: { agent_start: 'turn-started', turn_start: 'in-turn', agent_settled: 'turn-ended' },
@@ -158,7 +173,8 @@ export const HARNESS_ROWS = Object.freeze({
   }),
   codex: row({
     handOver: { by: 'command', argv: ['codex', 'queue', '--thread', '{session}', '--message', '{text}'] },
-    prompt: { by: 'json', field: 'prompt' },
+    read: { by: 'json', field: 'prompt' },
+    arms: { by: 'every' },
     session: { from: 'event', field: 'session_id' },
     run: { from: 'none' },
     armedByEvents: false,
@@ -173,9 +189,10 @@ export const HARNESS_ROWS = Object.freeze({
   }),
   agy: row({
     handOver: { by: 'exit', stream: 'stdout-alone', status: 0 },
-    prompt: { by: 'transcript' },
+    read: { by: 'transcript' },
+    arms: { by: 'every' },
     session: { from: 'argument' },
-    run: { from: 'none' },
+    run: { from: 'process' },
     armedByEvents: false,
     background: { by: 'always' },
     ends: { by: 'none' },
@@ -234,26 +251,35 @@ export function sessionOf(harness, given) {
   return SessionId.parse(SESSION_SOURCES[harness.session.from](harness.session, given));
 }
 
+const NEW_RUN = Object.freeze({ keptForItsHolder: false });
+const RUN_OF_ITS_PROCESS = Object.freeze({ keptForItsHolder: true });
+
 /** How a receiver learns whether its session starts a new run, from each place a row may name. */
 const RUN_SOURCES = {
   event: ({ field, starts }, { input, sessionStart }) => {
     if (sessionStart !== undefined) throw new BoardRefusal('bad-invocation', `this harness says a new run starts in its event's ${JSON.stringify(field)}, so the receiver takes no --session-start`);
-    return starts.includes(jsonObjectOrUndefined(input)?.[field]);
+    return starts.includes(jsonObjectOrUndefined(input)?.[field]) ? NEW_RUN : undefined;
   },
-  argument: ({ starts }, { sessionStart }) => starts.includes(sessionStart),
+  argument: ({ starts }, { sessionStart }) => (starts.includes(sessionStart) ? NEW_RUN : undefined),
+  process: (source, { sessionStart }) => {
+    if (sessionStart !== undefined) throw new BoardRefusal('bad-invocation', 'this harness holds each session in one run per process, so the receiver takes no --session-start');
+    return RUN_OF_ITS_PROCESS;
+  },
   none: (source, { sessionStart }) => {
     if (sessionStart !== undefined) throw new BoardRefusal('bad-invocation', 'this harness holds each session in one run, so the receiver takes no --session-start');
-    return false;
+    return undefined;
   },
 };
 
 /**
  * @param {object} harness
  * @param {{ input: string, sessionStart?: string }} given what the event gave on standard input, and `--session-start`
- * @returns {boolean} whether the receiver's session starts a new run, from where the row says
+ * @returns {{ keptForItsHolder: boolean } | undefined} the run the receiver starts, from where the row
+ *   says: a new one, or one kept while the harness process holding it is the receiver's own; undefined
+ *   where the session's run goes on
  * @throws {BoardRefusal} `bad-invocation` where `--session-start` is given to a row that does not take it
  */
-export function startsRun(harness, given) {
+export function runStartOf(harness, given) {
   return RUN_SOURCES[harness.run.from](harness.run, given);
 }
 
@@ -368,6 +394,7 @@ export function requireEventName(harness, given) {
   return name;
 }
 
-function row({ handOver, prompt, session, run, armedByEvents, background, ends, events, eventName, maxBytes, lineEndBytes, longestWait, hook }) {
-  return Object.freeze({ handOver: Object.freeze(handOver), prompt: Object.freeze(prompt), session: Object.freeze(session), run: Object.freeze(run), armedByEvents, background: Object.freeze(background), ends: Object.freeze(ends), events: Object.freeze(events), eventName: Object.freeze(eventName), maxBytes, lineEndBytes, longestWait, hook: Object.freeze(hook) });
+/** A row, frozen through every value it holds, so no door can change what another reads. */
+function row(fields) {
+  return deepFrozen(fields);
 }

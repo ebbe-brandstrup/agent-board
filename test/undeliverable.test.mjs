@@ -4,7 +4,7 @@ import { followedKey, mayBeDue, stillFollowed, undeliverableFacts, undeliverable
 import { MemberId } from '../src/member-id.mjs';
 import { EMPTY_WAKE_RECORD, withHandOverReleased, withWake } from '../src/wake-record.mjs';
 import { BoardId } from '../src/ids.mjs';
-import { at, attached, harness, newer, record, session, text } from './support/values/member-records.mjs';
+import { at, attached, harness, newer, otherHarness, record, session, text } from './support/values/member-records.mjs';
 
 const BOUND = 5 * 60_000;
 const [first, second] = [BoardId.parse('01JF0000000000000000000010'), BoardId.parse('01JF0000000000000000000011')];
@@ -38,6 +38,13 @@ test('A24 a message an attached waiter has not been handed is in reach, however 
 
 test('A24 a message handed only to an earlier run of the member is in reach of the run its waiter serves now', () => {
   assert.equal(decidedAt(at(50), { record: attached({ until: text(59) }), wakes: handed(3, [first], newer) }), undefined);
+});
+
+test('A24 a message handed to a run another harness process holds is in reach of the attached waiter, whose process was not handed it, and one handed to its own process\'s run is not', () => {
+  const handedIn = (process) => ({ record: withWake(EMPTY_WAKE_RECORD, { session, ids: [first], at: at(3), holder: process }, new Set()) });
+  const listening = attached({ until: text(59) });
+  assert.equal(decidedAt(at(50), { record: listening, wakes: handedIn(otherHarness) }), undefined);
+  assert.deepEqual(decidedAt(at(8), { record: listening, wakes: handedIn(harness) }), { state: 'listening', since: text(0) });
 });
 
 test('A24 a hand-over that failed and was released keeps the moment of the first hand-over, so the bound runs from it', () => {

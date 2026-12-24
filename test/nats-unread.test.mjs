@@ -121,7 +121,7 @@ for (const [what, connection] of Object.entries(WAITS)) {
     const closed = new Promise((resolve) => { close = resolve; });
     const client = await clientOver({ ...connection, closed: () => closed }, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, clock));
     const unread = unreadOf(client, critic, { read: async () => ({ record: EMPTY_WAKE_RECORD }) });
-    const looking = client.whileOpen(unread.next(session, clock.now() + 25_000, []));
+    const looking = client.whileOpen(unread.next({ session }, clock.now() + 25_000, []));
     looking.catch(() => {});
     await eventually(t.signal, clock.sleeping, (sleeping) => sleeping > 0, `the look waits ${what}`);
     close();
@@ -141,7 +141,7 @@ test('a look that hears a message while it waits leaves nothing sleeping on its 
     hear = ({ subject, seq }) => options.callback(null, { subject, reply: `$JS.ACK.KV_unread.v.1.${seq}.1.1765188000000000000.0`, headers: undefined, data: new Uint8Array(), string: () => '' });
     return connection.subscribe(inbox, options);
   } };
-  const looking = (await unreadOver(listening, [], clock)).next(session, clock.now() + 25_000, []);
+  const looking = (await unreadOver(listening, [], clock)).next({ session }, clock.now() + 25_000, []);
   await eventually(t.signal, clock.sleeping, (sleeping) => sleeping > 0, 'the look waits for a new message');
   hear(entriesOf([id])[0]);
   assert.equal((await settles(t.signal, looking, 'the look hears the message')).text, 'during the look');
@@ -155,7 +155,7 @@ test('each look past a backlog already handed to the run asks the server only to
   const unread = await unreadOver(connection, ids, clock);
   for (let looks = 0; looks < 4; looks += 1) {
     connection.asked.length = 0;
-    assert.equal(await unread.next(session, clock.now(), new Set()), undefined);
+    assert.equal(await unread.next({ session }, clock.now(), new Set()), undefined);
     assert.deepEqual(connection.asked.map((subject) => subject.split('.').slice(2, 4).join(' ')), ['CONSUMER CREATE', 'CONSUMER INFO', 'CONSUMER DELETE']);
   }
 });
@@ -167,7 +167,7 @@ test("a connection's first look, with no time to wait, finds the newest of a bac
   const connection = connectionToUnreadBucket({ entries: entriesOf(ids), stored: new Map([[SUBJECTS.post(addressOf(newest)), serialiseRecord(post)]]), handedAtOnce: 100 });
   const clock = virtualClock();
   const unread = await unreadOver(connection, ids.slice(0, -1), clock);
-  const found = await unread.next(session, clock.now(), new Set());
+  const found = await unread.next({ session }, clock.now(), new Set());
   assert.equal(found?.id.toString(), newest.toString());
 });
 
@@ -187,7 +187,7 @@ test('a look given no time past a backlog of read messages works one entry, remo
   const connection = connectionToUnreadBucket({ entries: entriesOf(ids), stored: recordsOf({ read: ids }) });
   const clock = virtualClock();
   const unread = await unreadOver(connection, [], clock);
-  assert.equal(await unread.next(session, clock.now(), new Set()), undefined);
+  assert.equal(await unread.next({ session }, clock.now(), new Set()), undefined);
   assert.deepEqual(connection.removed, [keyOf(ids[0])]);
   assert.deepEqual(connection.asked.filter((subject) => !subject.startsWith('$JS.API.CONSUMER.')), [`$JS.API.DIRECT.GET.BOARD.${SUBJECTS.fact('read', addressOf(ids[0]))}`, `$KV.unread.${keyOf(ids[0])}`]);
 });
@@ -198,7 +198,7 @@ test('a look that finds a message removes from the bucket each read message it p
   const connection = connectionToUnreadBucket({ entries: entriesOf(ids), stored: recordsOf({ posted: ids, read: ids.slice(0, -1) }) });
   const clock = virtualClock();
   const unread = await unreadOver(connection, [], clock);
-  const found = await unread.next(session, clock.now() + 60_000, new Set());
+  const found = await unread.next({ session }, clock.now() + 60_000, new Set());
   assert.equal(found?.id.toString(), ready.toString());
   assert.deepEqual(connection.removed, ids.slice(0, -1).map(keyOf));
 });

@@ -52,29 +52,36 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   whatever the `timeout`, 0 included, on NATS where the server answers in that time. Until `ack()` resolves, no later message is
  *   taken, and the same message is taken again: at once on the local board, and on NATS once its
  *   acknowledgement wait has passed.
- * - `nextUnread(member, { session, timeout?, except? })` resolves to the oldest message to the member
- *   whose read the board does not hold, that was not handed to the current run of `session`, a
- *   `SessionId`, and whose id is not in `except`, as `{ id, from, thread, text, verifiedBy }`, waiting at most
+ * - `nextUnread(member, { session, holder?, timeout?, except? })` resolves to the oldest message to the
+ *   member whose read the board does not hold, that was not handed to the current run of `session`, a
+ *   `SessionId`, as the harness process `holder` holds it, and whose id is not in `except`, as `{ id, from, thread, text, verifiedBy }`, waiting at most
  *   `timeout` milliseconds where given; `undefined` when the wait ends with none. Acknowledgements do
  *   not count: only a read settles a message here.
- * - `unreadCount(member, session)` resolves to how many messages `nextUnread` would give the current
- *   run of `session` now, one after another: those to the member whose read the board does not hold
+ * - `unreadCount(member, session, holder?)` resolves to how many messages `nextUnread` would give the
+ *   current run of `session`, as `holder` holds it, now, one after another: those to the member whose read the board does not hold
  *   and that were not handed to the run.
- * - `startRun(member, session)` resolves once a new run of the member's `session` has started: the
- *   run was handed nothing, so `nextUnread` for it gives again each message whose read the board
- *   does not hold. What other sessions' runs were handed is left as it is.
- * - `commitWake(member, { session, ids, at, follows })` commits one wake of the member's session
+ * - `startRun(member, session, { holder, keptForItsHolder })` resolves once a new run of the member's
+ *   `session` has started: the run was handed nothing, so `nextUnread` for it gives again each
+ *   message whose read the board does not hold. Where `keptForItsHolder` and the run is held by the
+ *   harness process `holder` already, the run goes on as it was. What other sessions' runs were
+ *   handed is left as it is.
+ * - `commitWake(member, { session, ids, at, follows, holder })` commits one wake of the member's session
  *   whole: the messages `ids` are handed to the current run of `session`, and `at`, milliseconds
  *   since the epoch, is the member's last wake. `follows` is the member's last wake as the caller
  *   knows it, undefined where it knows of none. It resolves to `true` once the board holds the wake,
  *   and to `false`, recording nothing, where the member's last wake is not `follows`, so a wake that
  *   another came between is never made inside the interval since that one, or where one of `ids` was
  *   handed to the run already, so of receivers of one run committing the same message at once
- *   exactly one is answered `true`. A wake of no ids, as a renewal, is under the same rule. Only the
+ *   exactly one is answered `true`. A wake of no ids, as a renewal, is under the same rule. A wake
+ *   naming the harness process `holder` hands into the run as that process holds it: a run another
+ *   process holds starts anew first. The holder is kept with the run, and goes once the run holds
+ *   nothing. Every operation on a run that names `holder` reads and changes the run as that process
+ *   holds it: a run another process holds was handed nothing as `holder` holds it, and a run that
+ *   names none, or an operation that names none, is the session's run whole. Only the
  *   member commits its wakes; what a run was handed goes once the board holds the message's read or
  *   a new run of the session starts.
- * - `releaseHandOver(member, { session, ids })` resolves once the messages `ids` are no longer handed
- *   to the current run of `session`, as where handing them over failed, so `nextUnread` gives them to
+ * - `releaseHandOver(member, { session, ids, holder? })` resolves once the messages `ids` are no longer
+ *   handed to the current run of `session`, as `holder` holds it, as where handing them over failed, so `nextUnread` gives them to
  *   the run again; the member's last wake, the run's other hand-overs and other sessions' runs stay.
  *   Only the member releases its hand-overs.
  * - `markRead(id, reader)` resolves to `{ recorded: true }` once the board holds a read of the

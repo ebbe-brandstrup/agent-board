@@ -21,7 +21,7 @@ const NOW = Object.freeze({ ask: ASKS.time });
  * (`armingGrounds`), or, where it is started at its session's turn end, the one its look at presence
  * found, and only where that look says the session needs it. The event makes the receiver the
  * member's armed receiver, the record's waiter, with a lease of `presence` and the harness process
- * the receiver serves, read before arming, so no reader sees the receiver armed and not yet present. The read sees every arming that landed before it, so an arming
+ * the receiver serves, `harness`, read before arming, so no reader sees the receiver armed and not yet present. The read sees every arming that landed before it, so an arming
  * is left out only where another receiver armed between that read and the write, or where the write
  * is made again after a newer arming; this receiver is then not armed. Which record each later event
  * changes is the record's rules' to decide: a renewal (`renewed`) and a waiter's end (`waiter-ended`)
@@ -32,10 +32,10 @@ const NOW = Object.freeze({ ask: ASKS.time });
  *   armed waiter, as `waiterEnded` ends it, and when the next renewal of its lease is due,
  *   `RENEWALS_PER_LEASE` to a lease; undefined where a receiver started at a turn's end is not needed
  */
-export function* armedWaiter({ session, receiver, presence, atTurnEnd = false }) {
-  const grounds = yield* armingGrounds({ session, atTurnEnd });
+export function* armedWaiter({ session, receiver, presence, harness, atTurnEnd = false }) {
+  const grounds = yield* armingGrounds({ session, atTurnEnd, harness });
   if (grounds === undefined) return undefined;
-  const { harness, replaces } = grounds;
+  const { replaces } = grounds;
   const waiter = { session, receiver, presence, harness };
   return { waiter, renewalDue: yield* leased(waiter, 'waiter-armed', { harness, replaces }) };
 }

@@ -6,7 +6,7 @@ import { BoardRefusal } from './refusal.mjs';
 
 /**
  * @typedef {import('./member-record.mjs').MemberRecord} MemberRecord
- * @typedef {(recorded: import('./member-record.mjs').HarnessProcess | undefined) => Promise<'alive' | 'gone' | 'unknown'>} HarnessCheck
+ * @typedef {(recorded: import('./process-identity.mjs').HarnessProcess | undefined) => Promise<'alive' | 'gone' | 'unknown'>} HarnessCheck
  * @typedef {object} MemberRecordStore a board's members' records
  * @property {(member: import('./member-id.mjs').MemberId) => Promise<MemberRecord | undefined>} read
  *   the member's record, undefined where it has none, or none that parses, or none the board takes

@@ -15,13 +15,19 @@ const MODEL = 'scripted';
  * harness reads it from its home, given the state folders, the scripted model's URL, the door's
  * folder and a reader of the door's files; `review`, where the harness asks its user to trust the
  * door at first start, what its window shows then and the keys that trust it as the README tells a
- * user to; `start`, its arguments with the board's door installed; `resume`, `continue` and `fork`,
- * the arguments added to take up a session; `print`, the arguments that run one prompt and exit, null where no case
+ * user to; `doorInstalled`, the folder the harness loads the door from, which the door is copied
+ * into as the README tells a user, null where the harness is given the door's folder; `start`, its
+ * arguments with the board's door installed, given the door's folder and the state folders;
+ * `resume` and `continue`, the arguments added to take up a session; `fork`, how a session is forked:
+ * the arguments added, and where the harness forks in a session taken up by them, what is typed
+ * there and what its window shows once it has forked; `sandbox`, what the harness needs of the
+ * system beyond every harness (`sandboxProfile`'s allowances); `print`, the arguments that run one prompt and exit, null where no case
  * runs the harness so; `firstPrompt`, what is typed once a session is ready
  * where the harness runs its `SessionStart` hooks at a session's first prompt rather than at its start,
  * null where it runs them at its start; `exit` and `compact`, what is typed to end a session and to
- * compact it; `abort`, the keys that abort a running turn; `compacted`, what its window shows once it has compacted; `offers`, for each of
- * `OFFERS`, true where the harness offers it, otherwise why it does not (`leftOutUnlessOffered`); `sendNow`, the keys that send a line
+ * compact it; `savesUnsentOnExit`, whether a session that exits mid-turn saves what was handed to it
+ * and not yet sent to its model into the conversation a later session takes up, as measured by the exit case; `abort`, the keys that abort a running turn; `compacted`, what its window shows once it has compacted; `offers`, for each of
+ * `OFFERS` (`harness-offers.mjs`), true where the harness offers it, otherwise why it does not; `sendNow`, the keys that send a line
  * typed mid-turn at once rather than queue it for the turn's end. `name` is what the harness is called.
  */
 export const HARNESS_SETUPS = Object.freeze({
@@ -48,13 +54,16 @@ export const HARNESS_SETUPS = Object.freeze({
       '.claude/settings.json': JSON.stringify({ skipDangerousModePermissionPrompt: true }),
     }),
     review: null,
+    doorInstalled: null,
     start: (door) => ['--model', MODEL, '--dangerously-skip-permissions', '--plugin-dir', door],
     resume: (session) => ['--resume', session],
     continue: () => ['--continue'],
-    fork: (session) => ['--resume', session, '--fork-session'],
+    fork: (session) => ({ args: ['--resume', session, '--fork-session'] }),
+    sandbox: [],
     print: null,
     firstPrompt: null,
     exit: '/exit',
+    savesUnsentOnExit: false,
     compact: '/compact',
     abort: ['Escape'],
     compacted: /Compacted/i,
@@ -64,8 +73,10 @@ export const HARNESS_SETUPS = Object.freeze({
       fork: true,
       compactionMidTurn: true,
       compactionKeepingReceiver: 'Claude Code runs its SessionStart hooks again as it compacts, which arms a new receiver for the run compaction keeps',
+      abortEndsTurn: true,
       wakeAfterAbort: true,
       endOnModelError: true,
+      endAfterHandOver: true,
     }),
     sendNow: ['C-x', 'C-s'],
   }),
@@ -80,13 +91,16 @@ export const HARNESS_SETUPS = Object.freeze({
       '.codex/hooks.json': codexHooksInstalled(doorFile('hooks.json'), door),
     }),
     review: { shows: 'Hooks need review', keys: ['Down', 'Enter'] },
+    doorInstalled: null,
     start: () => ['--no-daemon', '--dangerously-bypass-approvals-and-sandbox'],
     resume: (session) => ['resume', session],
     continue: () => ['resume', '--last'],
-    fork: (session) => ['fork', session],
+    fork: (session) => ({ args: ['fork', session] }),
+    sandbox: [],
     print: null,
     firstPrompt: 'hello',
     exit: '/exit',
+    savesUnsentOnExit: false,
     compact: '/compact',
     abort: ['Escape'],
     compacted: /Context compacted/,
@@ -96,8 +110,10 @@ export const HARNESS_SETUPS = Object.freeze({
       fork: true,
       compactionMidTurn: 'Codex refuses /compact while a task is in progress, so a message handed in a turn cannot be held across a compaction',
       compactionKeepingReceiver: true,
+      abortEndsTurn: true,
       wakeAfterAbort: 'Codex runs nothing queued on an interrupted thread until its user types the next prompt, whether it was queued before the interrupt or after it; neither time nor a further codex queue starts it',
       endOnModelError: 'Codex runs no hook for a turn its model refuses, so its member reads working until its next turn or the turn lease',
+      endAfterHandOver: true,
     }),
     sendNow: [],
   }),
@@ -112,13 +128,16 @@ export const HARNESS_SETUPS = Object.freeze({
       '.pi/agent/settings.json': JSON.stringify({ compaction: { keepRecentTokens: 1 } }),
     }),
     review: null,
+    doorInstalled: null,
     start: (door) => ['--provider', 'scripted', '--model', MODEL, '-e', path.join(door, 'board-extension.mjs')],
     resume: (session) => ['--session', session],
     continue: () => ['--continue'],
-    fork: (session) => ['--fork', session],
+    fork: (session) => ({ args: ['--fork', session] }),
+    sandbox: [],
     print: (prompt) => ['-p', prompt],
     firstPrompt: null,
     exit: '/quit',
+    savesUnsentOnExit: true,
     compact: '/compact',
     abort: ['Escape'],
     compacted: /Compacted from/,
@@ -128,51 +147,62 @@ export const HARNESS_SETUPS = Object.freeze({
       fork: true,
       compactionMidTurn: 'pi aborts the turn to compact it, so no turn runs across a compaction to keep its run',
       compactionKeepingReceiver: true,
+      abortEndsTurn: true,
       wakeAfterAbort: true,
       endOnModelError: true,
+      endAfterHandOver: true,
+    }),
+    sendNow: [],
+  }),
+  agy: Object.freeze({
+    name: 'agy',
+    program: 'agy',
+    modelInterface: 'gemini',
+    ready: '? for shortcuts',
+    environment: (_folders, model) => ({ GEMINI_API_KEY: SCRIPTED_MODEL_KEY, GOOGLE_GEMINI_BASE_URL: model }),
+    seeds: () => ({
+      '.gemini/antigravity-cli/jetski_state.pbtxt': AGY_ONBOARDED,
+      '.gemini/antigravity-cli/cache/onboarding.json': JSON.stringify({ consumerOnboardingComplete: true, enterpriseOnboardingComplete: false, onboardingComplete: true }),
+    }),
+    review: null,
+    doorInstalled: ({ workspace }) => path.join(workspace, '.agents', 'plugins', 'agent-board'),
+    start: (_door, { workspace }) => ['--no-server', '--dangerously-skip-permissions', '--settings', JSON.stringify({ modelProvider: 'gemini', trustedWorkspaces: [workspace] })],
+    resume: (session) => ['--conversation', session],
+    continue: () => ['--continue'],
+    fork: (session) => ({ args: ['--conversation', session], typed: '/fork', shown: /Forked conversation/ }),
+    sandbox: ['servesOnLoopback', 'opensTerminals'],
+    print: null,
+    firstPrompt: 'hello',
+    exit: '/exit',
+    savesUnsentOnExit: false,
+    compact: '/compact',
+    abort: ['Escape'],
+    compacted: /steps summarized/,
+    offers: Object.freeze({
+      resume: true,
+      continue: true,
+      fork: true,
+      compactionMidTurn: 'agy queues /compact typed while a turn runs until the turn has ended, so no turn runs across a compaction to keep its run',
+      compactionKeepingReceiver: true,
+      abortEndsTurn: 'agy runs no hook when Escape aborts a turn, whether a tool runs or the model is answering, so its member reads working until its next prompt or the turn lease, and a message posted meanwhile waits for that prompt',
+      wakeAfterAbort: 'agy runs no hook when Escape aborts a turn, so no receiver is started until its user types the next prompt',
+      endOnModelError: true,
+      endAfterHandOver: 'agy hands a wake over as its receiver exits, starts the next receiver only at the turn\'s end and runs no hook as it exits, so an agy that exits in between leaves nothing to record its end, and its member reads offline only where its process can be checked',
     }),
     sendNow: [],
   }),
 });
 
-/**
- * What the flow every harness runs asks of a row's `offers`: taking a session up by resuming it, by
- * continuing the workspace's last one, and by forking it; compacting while a turn runs; and keeping
- * the receiver that served a session across its compaction.
- */
-export const OFFERS = Object.freeze(['resume', 'continue', 'fork', 'compactionMidTurn', 'compactionKeepingReceiver', 'wakeAfterAbort', 'endOnModelError']);
-
-/**
- * Whether a case of `what` is left out for the harness `setup`, as `node:test`'s `skip` takes it:
- * false where the row offers it, otherwise the row's reason.
- *
- * @param {{ offers?: Record<string, unknown> }} setup a row of `HARNESS_SETUPS`
- * @param {string} what one of `OFFERS`
- * @returns {false | string}
- * @throws {Error} where `what` is not one of `OFFERS`, or the row says neither true nor a reason for it, so a row that
- *   does not say is never read as offering it
- */
-export function leftOutUnlessOffered(setup, what) {
-  if (!OFFERS.includes(what)) throw new Error(`the flow does not ask whether a harness offers ${what}; it asks about ${OFFERS.join(', ')}`);
-  const offered = setup.offers?.[what];
-  if (offered === true) return false;
-  if (typeof offered === 'string' && offered.length > 0) return offered;
-  throw new Error(`a harness's row says whether it offers ${what}, true or the reason it does not; it says ${JSON.stringify(offered)}`);
-}
-
-/**
- * Whether a case of what a harness does where it does not offer `what` is left out for `setup`, as
- * `node:test`'s `skip` takes it: false where the row gives a reason it does not offer it, and where
- * it offers it, a reason naming the offer, whose own case holds the harness instead.
- *
- * @param {{ offers?: Record<string, unknown> }} setup a row of `HARNESS_SETUPS`
- * @param {string} what one of `OFFERS`
- * @returns {false | string}
- * @throws {Error} as `leftOutUnlessOffered` throws
- */
-export function leftOutWhereOffered(setup, what) {
-  return leftOutUnlessOffered(setup, what) === false ? `the harness offers ${what}, which the flow holds it to instead` : false;
-}
+/** The state agy keeps of its first start, past its welcome and setup, so it starts ready for a prompt. */
+const AGY_ONBOARDED = [
+  'post_onboarding: {',
+  '  completed_steps: POST_ONBOARDING_STEP_TYPE_MANAGER_WELCOME',
+  '  completed_steps: POST_ONBOARDING_STEP_TYPE_USAGE_MODE',
+  '  completed_steps: POST_ONBOARDING_STEP_TYPE_AGENT_CONFIGURATION',
+  '  completed_steps: POST_ONBOARDING_STEP_TYPE_ADD_WORKSPACE',
+  '}',
+  '',
+].join('\n');
 
 /** The folder the Codex door's hooks file names, which the README tells a user to replace with where the door is. */
 const CODEX_DOOR_AS_SHIPPED = '/path/to/agent-board/dist/codex-hooks';

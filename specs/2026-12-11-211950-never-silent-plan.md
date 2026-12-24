@@ -483,7 +483,7 @@ Dropped by the owner's ruling on M5's result; the journal holds the measurement 
       a row of data. What the model answers, and how each harness's model interface is read and written, are pure
       functions with unit cases. The driver ends what it started, by pid, and removes what it made, whatever the
       outcome.
-- [ ] **Write each harness's cases** from the design's P-REAL table, offered mechanisms only, asserting facts and
+- [x] **Write each harness's cases** from the design's P-REAL table, offered mechanisms only, asserting facts and
       states: Claude Code first, then Codex, pi and agy. A harness not installed is left out, with that reason. A case
       that fails is fixed (a unit case first, as for any defect) or goes to the owner as the decision to declare that
       harness unsupported.

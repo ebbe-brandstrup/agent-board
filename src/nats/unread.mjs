@@ -26,17 +26,17 @@ export function unreadOf(client, member, wakes) {
   const { clock } = client;
   /** Whether the board holds the read of the message at `address`. */
   const isRead = (address) => isHeldAt(client, SUBJECTS.fact('read', address));
-  const handedToRun = async (session) => handedTo((await wakes.read()).record, session);
+  const handedToRun = async ({ session, holder }) => handedTo((await wakes.read()).record, session, holder);
 
   /**
-   * The oldest unread message to the member not handed to `session`'s current run nor named in
-   * `except`, waiting until `deadline` for one; undefined at the deadline, including where the
+   * The oldest unread message to the member not handed to `run`, a session's current run as the
+   * harness process `holder` holds it, `{ session, holder }`, nor named in `except`, waiting until `deadline` for one; undefined at the deadline, including where the
    * member's views stay in use by its other looks until then. How long it runs past `deadline` does
    * not grow with the backlog of entries whose read the board holds: past it, a walk begins no
    * entry's work but its first. It removes every such entry it passes, so the next look starts past
    * them.
    */
-  async function next(session, deadline, except) {
+  async function next(run, deadline, except) {
     const entries = new Map();
     let changed = () => {};
     const prefix = `$KV.${BUCKETS.unread}.`;
@@ -51,7 +51,7 @@ export function unreadOf(client, member, wakes) {
       await view.caughtUp();
       for (;;) {
         const wake = new Promise((resolve) => { changed = resolve; });
-        const passing = new Set([...(await handedToRun(session)), ...except]);
+        const passing = new Set([...(await handedToRun(run)), ...except]);
         const found = await firstNotIn(passing, entries, deadline);
         if (found !== undefined) return found;
         const left = deadline - clock.now();
@@ -91,11 +91,11 @@ export function unreadOf(client, member, wakes) {
   }
 
   /**
-   * How many unread messages `next` would give `session`'s run now, one after another: the entries
-   * not handed to the run whose read the board does not hold, from one listing and one request each.
+   * How many unread messages `next` would give `run` now, one after another: the entries not handed
+   * to the run whose read the board does not hold, from one listing and one request each.
    */
-  async function count(session) {
-    const known = await handedToRun(session);
+  async function count(run) {
+    const known = await handedToRun(run);
     let waiting = 0;
     for (const address of await liveAddresses()) {
       if (known.has(address.id.toString())) continue;

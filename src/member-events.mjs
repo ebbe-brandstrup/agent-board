@@ -1,6 +1,7 @@
 import { requireBoardId } from './ids.mjs';
 import { isLive, leaseUntil } from './lease.mjs';
-import { harnessProcessOf, isSameProcess, recordOf } from './member-record.mjs';
+import { recordOf } from './member-record.mjs';
+import { harnessProcessOf, isSameProcess, mayBeSameProcess } from './process-identity.mjs';
 import { presenceOf } from './member-state.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { HEARTBEAT_SESSION, requireSessionId } from './session-id.mjs';
@@ -47,7 +48,7 @@ import { msOfTime, timeText } from './time-forms.mjs';
  * again is left out.
  *
  * @typedef {import('./member-record.mjs').MemberRecord} MemberRecord
- * @typedef {import('./member-record.mjs').HarnessProcess} HarnessProcess
+ * @typedef {import('./process-identity.mjs').HarnessProcess} HarnessProcess
  */
 
 const AT = { at: 'milliseconds' };
@@ -72,12 +73,15 @@ const TAKES = {
  * one whose harness process is the one the event names, and, where the event names none, the one that
  * names none either and whose waiter is the one the event names, since a harness-less record of the
  * session armed by another waiter is another run's.
+ * A turn's end applies to a record out of a turn, or in one claimed by the process the end names, or
+ * where either is unknown, so a process that ended its own turn late does not end another's.
  * An event of the session applies to no other record, as one of another session that does not take
  * it.
  */
 const APPLIES_TO = {
   any: () => true,
   itsWaiter: (record, { waiter }) => record.waiterEnded === undefined && record.waiter === waiter,
+  itsTurnsProcess: (record, { harness }) => record.turn !== 'in' || mayBeSameProcess(harness, record.turnHarness),
   itsHarness: (record, { harness, waiter }) => record.ended === undefined
     && (harness === undefined ? record.harness === undefined && record.waiter === waiter : isSameProcess(record.harness, harness)),
 };
@@ -111,7 +115,7 @@ const ADMITS = {
 
 /**
  * Each event kind as data: the times it needs, the other values it reads from the event (no layer
- * kind reads a waiter or a harness) and which of them it must name (`NEEDS`), whether it is let in
+ * kind reads a waiter; a turn's claim reads the harness process that made it) and which of them it must name (`NEEDS`), whether it is let in
  * (`ADMITS`), when it takes a record of another session (`TAKES`), which records of its session it
  * applies to (`APPLIES_TO`), what a record it starts holds (`STARTS`), its change to a record it
  * applies to, and, for a kind that names no session, the session it is about.
@@ -130,9 +134,9 @@ const BASELINE = {
 const LAYER = {
   name: "a member's record's layer",
   kinds: {
-    'turn-started': { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
-    'in-turn': { times: AT_TURN_LEASE, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
-    'turn-ended': { times: AT, reads: [], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnEnded },
+    'turn-started': { times: AT_TURN_LEASE, reads: ['harness'], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
+    'in-turn': { times: AT_TURN_LEASE, reads: ['harness'], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.any, starts: STARTS.withNoWaiter, change: withTurnClaimed },
+    'turn-ended': { times: AT, reads: ['harness'], needs: NEEDS.nothing, admits: ADMITS.inTimeOrder, takesTheRecord: TAKES.never, appliesTo: APPLIES_TO.itsTurnsProcess, starts: STARTS.withNoWaiter, change: withTurnEnded },
   },
 };
 
@@ -190,12 +194,14 @@ export function applyBaseline(record, event) {
  * and an event within a turn each keep the start of a turn whose claim is live at `at`, and start
  * a turn at `at` where the record is out of one or its claim has lapsed. A turn's claim lapses
  * `turnLease` after its last event. An event of a session other than the record's leaves the record
- * as it is. With no record, the event starts one for its session. It reads no waiter or harness from the event, whatever it names. An
+ * as it is. With no record, the event starts one for its session. A turn's start and an event within
+ * a turn read the harness process the event names as the turn's (`turnHarness`), and a turn's end
+ * drops it, ending only a turn of the process it names, where both are known; no layer event reads a waiter, or changes the record's own harness process. An
  * event earlier than the layer's last change leaves the record as it is; one that changes it makes
  * `at` that last change.
  *
  * @param {MemberRecord | undefined} record
- * @param {{ kind: 'turn-started' | 'in-turn', session: import('./session-id.mjs').SessionId, at: number, turnLease: number }
+ * @param {{ kind: 'turn-started' | 'in-turn', session: import('./session-id.mjs').SessionId, at: number, turnLease: number, harness?: HarnessProcess }
  *   | { kind: 'turn-ended', session: import('./session-id.mjs').SessionId, at: number }} event `at` in
  *   milliseconds since the epoch, `turnLease` in milliseconds
  * @returns {MemberRecord}
@@ -286,17 +292,18 @@ function withWaiterEnded(record, { at }) {
  * agy runs its turn's start before every model call. A turn whose claim lapsed has been read as
  * over, so the event starts a turn from `at`.
  */
-function withTurnClaimed(record, { at, turnLease }) {
-  const turnSince = isInLiveTurn(record, at) ? record.turnSince : timeText(at);
-  return { ...record, turn: 'in', turnSince, turnUntil: leaseUntil(at, turnLease), layerChangedAt: timeText(at) };
+function withTurnClaimed(record, { at, turnLease, harness }) {
+  const turnSince = isInLiveTurnOf(record, at, harness) ? record.turnSince : timeText(at);
+  return { ...record, turn: 'in', turnSince, turnUntil: leaseUntil(at, turnLease), turnHarness: harness, layerChangedAt: timeText(at) };
 }
 
-function isInLiveTurn(record, at) {
-  return record.turn === 'in' && isLive(record.turnUntil, at);
+/** Whether the record holds a live turn that `harness` claims as well: one of the same process, or where either is unknown. */
+function isInLiveTurnOf(record, at, harness) {
+  return record.turn === 'in' && isLive(record.turnUntil, at) && mayBeSameProcess(harness, record.turnHarness);
 }
 
 function withTurnEnded(record, { at }) {
-  return { ...record, turn: 'out', turnSince: timeText(at), turnUntil: undefined, layerChangedAt: timeText(at) };
+  return { ...record, turn: 'out', turnSince: timeText(at), turnUntil: undefined, turnHarness: undefined, layerChangedAt: timeText(at) };
 }
 
 /** When the waiter renewed at `at` was attached: kept while its lease is live, `at` where it had lapsed. */

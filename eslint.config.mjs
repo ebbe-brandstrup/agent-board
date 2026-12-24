@@ -36,7 +36,9 @@ const STREAMS_OWNED = 'A standard stream is reached only through `src/process-io
 
 /**
  * The standard streams and the console, refused outside `src/process-io.mjs`, as a member of
- * `process` or `console`, destructured from one, or imported by name from `node:process`.
+ * `process` or `console`, destructured from one, or imported by name from `node:process`. A later
+ * block's rule replaces an earlier one's of the same name, so a block that sets its own
+ * `no-restricted-imports` for a file in `src/` or `bin/` carries `imports` in it.
  */
 const STANDARD_STREAMS = {
   properties: [...['stdin', 'stdout', 'stderr'].map((property) => ({ object: 'process', property, message: STREAMS_OWNED })), { object: 'console', message: STREAMS_OWNED }],

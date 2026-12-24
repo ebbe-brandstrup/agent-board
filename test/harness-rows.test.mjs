@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, endsHarness, eventNameOf, handOverCommand, harnessRow, meaningOf, receiverReadsEvent, requireEventName, runsInBackground, sessionOf, startsRun, stateDoorReadsEvent } from '../src/receiver/harness-rows.mjs';
+import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, endsHarness, eventNameOf, handOverCommand, harnessRow, meaningOf, receiverReadsEvent, requireEventName, runsInBackground, runStartOf, sessionOf, stateDoorReadsEvent } from '../src/receiver/harness-rows.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { harnessEvent } from './support/values/harness-events.mjs';
@@ -47,31 +47,37 @@ test('a receiver with no session identity from where its row says is refused as 
   for (const name of ['pi', 'agy']) assert.throws(() => sessionOf(HARNESS_ROWS[name], { input: '{"session_id":"s"}' }), refusedAs('bad-invocation'), name);
 });
 
+const NEW_RUN = { keptForItsHolder: false };
+
 test("claude's receiver starts a new run of its session at a SessionStart whose source is startup, resume or fork, and not at a compaction, which keeps its process, a clear or a prompt", () => {
   const sessionStart = (source) => JSON.stringify({ session_id: 's', hook_event_name: 'SessionStart', source });
-  for (const source of ['startup', 'resume', 'fork']) assert.equal(startsRun(HARNESS_ROWS.claude, { input: sessionStart(source) }), true, source);
-  for (const source of ['clear', 'compact', 'a source not yet known']) assert.equal(startsRun(HARNESS_ROWS.claude, { input: sessionStart(source) }), false, source);
-  assert.equal(startsRun(HARNESS_ROWS.claude, { input: JSON.stringify({ session_id: 's', hook_event_name: 'UserPromptSubmit', prompt: 'resume' }) }), false);
-  assert.equal(startsRun(HARNESS_ROWS.claude, { input: '' }), false);
+  for (const source of ['startup', 'resume', 'fork']) assert.deepEqual(runStartOf(HARNESS_ROWS.claude, { input: sessionStart(source) }), NEW_RUN, source);
+  for (const source of ['clear', 'compact', 'a source not yet known']) assert.equal(runStartOf(HARNESS_ROWS.claude, { input: sessionStart(source) }), undefined, source);
+  assert.equal(runStartOf(HARNESS_ROWS.claude, { input: JSON.stringify({ session_id: 's', hook_event_name: 'UserPromptSubmit', prompt: 'resume' }) }), undefined);
+  assert.equal(runStartOf(HARNESS_ROWS.claude, { input: '' }), undefined);
 });
 
 test("pi's receiver starts a new run at a session_start whose reason its extension gives as --session-start, startup, new, resume or fork, and not at a reload, which keeps its process", () => {
-  for (const reason of ['startup', 'new', 'resume', 'fork']) assert.equal(startsRun(HARNESS_ROWS.pi, { input: '', sessionStart: reason }), true, reason);
-  for (const reason of ['reload', 'a reason not yet known', undefined]) assert.equal(startsRun(HARNESS_ROWS.pi, { input: '', sessionStart: reason }), false, reason);
+  for (const reason of ['startup', 'new', 'resume', 'fork']) assert.deepEqual(runStartOf(HARNESS_ROWS.pi, { input: '', sessionStart: reason }), NEW_RUN, reason);
+  for (const reason of ['reload', 'a reason not yet known', undefined]) assert.equal(runStartOf(HARNESS_ROWS.pi, { input: '', sessionStart: reason }), undefined, reason);
 });
 
-test('a codex thread and an agy conversation are each one run', () => {
-  for (const name of ['codex', 'agy']) assert.equal(startsRun(HARNESS_ROWS[name], { input: '' }), false, name);
+test('a codex thread is one run, whatever process holds it', () => {
+  assert.equal(runStartOf(HARNESS_ROWS.codex, { input: '' }), undefined);
+});
+
+test("every agy receiver starts its session's run kept for the agy process it runs under, so the run is the process", () => {
+  assert.deepEqual(runStartOf(HARNESS_ROWS.agy, { input: '' }), { keptForItsHolder: true });
 });
 
 test('--session-start given to a receiver whose row does not take it is refused as a bad invocation', () => {
   const sessionStart = JSON.stringify({ session_id: 's', hook_event_name: 'SessionStart', source: 'startup' });
-  assert.throws(() => startsRun(HARNESS_ROWS.claude, { input: sessionStart, sessionStart: 'startup' }), (error) => refusedAs('bad-invocation')(error) && /source/.test(error.message));
-  for (const name of ['codex', 'agy']) assert.throws(() => startsRun(HARNESS_ROWS[name], { input: '', sessionStart: 'startup' }), (error) => refusedAs('bad-invocation')(error) && /one run/.test(error.message), name);
+  assert.throws(() => runStartOf(HARNESS_ROWS.claude, { input: sessionStart, sessionStart: 'startup' }), (error) => refusedAs('bad-invocation')(error) && /source/.test(error.message));
+  for (const name of ['codex', 'agy']) assert.throws(() => runStartOf(HARNESS_ROWS[name], { input: '', sessionStart: 'startup' }), (error) => refusedAs('bad-invocation')(error) && /one run/.test(error.message), name);
 });
 
-test("claude's and pi's receivers are armed by the session's events and read the event first; codex's and agy's run on their own", () => {
-  assert.deepEqual([HARNESS_ROWS.claude.armedByEvents, HARNESS_ROWS.pi.armedByEvents, HARNESS_ROWS.codex.armedByEvents, HARNESS_ROWS.agy.armedByEvents], [true, true, false, false]);
+test("claude's receivers are armed by the session's events and read the event first; pi's, codex's and agy's read nothing, pi's reads coming from its model's answered requests", () => {
+  assert.deepEqual([HARNESS_ROWS.claude.armedByEvents, HARNESS_ROWS.pi.armedByEvents, HARNESS_ROWS.codex.armedByEvents, HARNESS_ROWS.agy.armedByEvents], [true, false, false, false]);
 });
 
 test('codex queue takes a message in one argument, so its row carries at most what one argument may hold on Linux, less a margin', () => {
@@ -127,8 +133,8 @@ test("a state door reads its event from standard input where its row names the e
   assert.equal(stateDoorReadsEvent({ ...HARNESS_ROWS.agy, ends: HARNESS_ROWS.pi.ends }), true, "a row that names only its end's reason in the event");
 });
 
-test("a receiver reads the event that starts it from standard input where the session's events arm it or its row takes anything from the event, and reads nothing for agy, whose plugin gives it all as arguments", () => {
-  assert.deepEqual(['claude', 'codex', 'agy', 'pi'].map((name) => receiverReadsEvent(HARNESS_ROWS[name])), [true, true, false, true]);
+test("a receiver reads the event that starts it from standard input where the session's events arm it or its row takes anything from the event, and reads nothing for agy and pi, whose doors give it all as arguments", () => {
+  assert.deepEqual(['claude', 'codex', 'agy', 'pi'].map((name) => receiverReadsEvent(HARNESS_ROWS[name])), [true, true, false, false]);
   const fromTheEvent = { session: { from: 'event', field: 'session_id' }, run: { from: 'event', field: 'source', starts: ['startup'] }, eventName: { from: 'event', field: 'hookEventName' } };
   for (const [field, source] of Object.entries(fromTheEvent)) assert.equal(receiverReadsEvent({ ...HARNESS_ROWS.agy, [field]: source }), true, `an agy row whose ${field} comes from the event`);
 });

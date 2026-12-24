@@ -1,4 +1,5 @@
 import { isLive } from './lease.mjs';
+import { isTurnOfItsProcess } from './member-record.mjs';
 import { msOfTime } from './time-forms.mjs';
 
 /**
@@ -17,7 +18,8 @@ const PRESENT = new Set(['working', 'listening']);
  *
  * - `offline` where the harness ended or is `gone`: since it ended, or else since the waiter ended or
  *   its lease lapsed, where either has.
- * - `working` where a turn claim has not lapsed: since the turn started.
+ * - `working` where a turn claim of the harness process the record is armed for has not lapsed
+ *   (`isTurnOfItsProcess`): since the turn started.
  * - `listening` where a waiter is attached: since the later of the last turn's end, or its claim's
  *   lapse, and the waiter's attaching.
  * - `deaf` otherwise: since the later of the waiter's end and the last turn's end or lapse, and with
@@ -52,7 +54,7 @@ export function stateOf(record, { now, harnessLives }) {
  */
 export function presenceOf(record, reading) {
   if (!PRESENT.has(stateOf(record, reading).state)) return { present: false };
-  const leases = [record.until, record.turn === 'in' ? record.turnUntil : undefined].filter((until) => isLive(until, reading.now));
+  const leases = [record.until, isInLiveTurn(record, reading.now) ? record.turnUntil : undefined].filter((until) => isLive(until, reading.now));
   return { present: true, until: latest(...leases) };
 }
 
@@ -71,12 +73,17 @@ function waiterEnd(record, now) {
 }
 
 function isInLiveTurn(record, now) {
-  return record.turn === 'in' && isLive(record.turnUntil, now);
+  return record.turn === 'in' && isLive(record.turnUntil, now) && isTurnOfItsProcess(record);
 }
 
-/** The last turn's end: where its claim lapses for a turn still claimed, or when it ended. */
+/**
+ * The last turn's end: where its claim lapses for a turn still claimed, or when it ended. A turn of
+ * another process than the record's ended, as far as this record is concerned, by the time its
+ * waiter armed, so it gives no end of its own.
+ */
 function lastTurnEnd(record) {
-  return record.turn === 'in' ? record.turnUntil : record.turnSince;
+  if (record.turn === 'in') return isTurnOfItsProcess(record) ? record.turnUntil : undefined;
+  return record.turnSince;
 }
 
 function latest(...times) {

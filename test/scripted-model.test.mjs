@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { frameShown } from './support/values/frames.mjs';
 import { anthropicAnswer, anthropicTurn } from './support/values/scripted-model/anthropic.mjs';
 import { responsesAnswer, responsesTurn } from './support/values/scripted-model/openai-responses.mjs';
+import { geminiAnswer, geminiTurn } from './support/values/scripted-model/gemini.mjs';
 import { answerTo, failTurn, heldToolRuns, holdUntil, leftUnanswered } from './support/values/scripted-model/script.mjs';
+import { handedPerRun, shownIn, timesHanded } from './support/values/scripted-model/hand-overs.mjs';
 
 const POSTED = { id: '01JDQ0000000000000000R0001', thread: '01JDQ0000000000000000R0002' };
 const FRAME = frameShown(POSTED, { from: 'run/builder', text: 'your turn', verifiedBy: 'os-user' });
@@ -14,6 +16,15 @@ describe('the scripted model answers a turn by its script', () => {
     assert.deepEqual(answerTo({ carriesToolResult: true, text: holdUntil('/tmp/x') }, { reply: REPLY }), { text: 'DONE' });
   });
 
+  test("a turn carrying a tool result whose text is a frame of the board, as agy shows a background command's end beside it, is replied to", () => {
+    assert.deepEqual(answerTo({ carriesToolResult: true, text: `Command exited with code 0.\n${FRAME}` }, { reply: REPLY }), {
+      shell: `node /tmp/door/board.mjs post --from run/critic --to run/builder --reply-to ${POSTED.id} seen`,
+    });
+    const unanswered = frameShown(POSTED, { from: 'run/builder', text: leftUnanswered(), verifiedBy: 'os-user' });
+    assert.deepEqual(answerTo({ carriesToolResult: true, text: unanswered }, { reply: REPLY }), { text: 'DONE' });
+    assert.deepEqual(answerTo({ carriesToolResult: true, text: FRAME }), { text: 'DONE' });
+  });
+
   test('a turn carrying the result of a command still running waits on it again, so a held turn stays held', () => {
     assert.deepEqual(answerTo({ carriesToolResult: true, running: 4242, text: '' }, { reply: REPLY }), { wait: 4242 });
   });
@@ -21,6 +32,10 @@ describe('the scripted model answers a turn by its script', () => {
   test('a turn asking to hold calls the shell with a command that first marks itself running, then ends once the file exists', () => {
     assert.deepEqual(answerTo({ carriesToolResult: false, text: `please ${holdUntil("/tmp/it's/release")}` }), { shell: "touch '/tmp/it'\\''s/release.running' && until [ -e '/tmp/it'\\''s/release' ]; do sleep 0.1; done" });
     assert.equal(heldToolRuns("/tmp/it's/release"), "/tmp/it's/release.running");
+  });
+
+  test("a turn holding more than one ask to hold, as a turn's text after a compaction was seen holding an earlier ask before the new one, holds on the last", () => {
+    assert.deepEqual(answerTo({ carriesToolResult: false, text: `summary: ${holdUntil('/tmp/earlier')}\n${holdUntil('/tmp/latest')}` }), { shell: 'touch /tmp/latest.running && until [ -e /tmp/latest ]; do sleep 0.1; done' });
   });
 
   test('a hold is refused for a file whose path has white space, which the typed text cannot carry', () => {
@@ -65,9 +80,11 @@ describe('the Messages interface', () => {
     assert.deepEqual(anthropicTurn(request), { carriesToolResult: false, text: 'a\nb' });
   });
 
-  test('a turn whose message holds a tool result carries it, with the text beside it', () => {
+  test("a turn whose message holds a tool result carries it, its text the result's text and the text beside it, so a wake shown in either is read", () => {
     const request = { messages: [user([{ type: 'tool_result', tool_use_id: 't1', content: 'done' }, { type: 'text', text: 'note' }])] };
-    assert.deepEqual(anthropicTurn(request), { carriesToolResult: true, text: 'note' });
+    assert.deepEqual(anthropicTurn(request), { carriesToolResult: true, text: 'done\nnote' });
+    const inParts = { messages: [user([{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: FRAME }, { type: 'image', source: {} }] }])] };
+    assert.deepEqual(anthropicTurn(inParts), { carriesToolResult: true, text: FRAME });
   });
 
   test('a turn given as a string is its text', () => {
@@ -122,9 +139,9 @@ describe('the Responses interface', () => {
     assert.deepEqual(responsesTurn(request), { carriesToolResult: false, text: 'hello' });
   });
 
-  test("a turn whose last input is a tool's output carries a tool result, and names the command it says still runs", () => {
-    assert.deepEqual(responsesTurn({ input: [said('hold'), result('Chunk ID: a\nProcess exited with code 0\n')] }), { carriesToolResult: true, text: '' });
-    assert.deepEqual(responsesTurn({ input: [said('hold'), result('Wall time: 30.0 seconds\nProcess running with session ID 66488\n')] }), { carriesToolResult: true, running: 66488, text: '' });
+  test("a turn whose last input is a tool's output carries a tool result, its text the output's, and names the command it says still runs", () => {
+    assert.deepEqual(responsesTurn({ input: [said('hold'), result('Chunk ID: a\nProcess exited with code 0\n')] }), { carriesToolResult: true, text: 'Chunk ID: a\nProcess exited with code 0\n' });
+    assert.deepEqual(responsesTurn({ input: [said('hold'), result('Wall time: 30.0 seconds\nProcess running with session ID 66488\n')] }), { carriesToolResult: true, running: 66488, text: 'Wall time: 30.0 seconds\nProcess running with session ID 66488\n' });
   });
 
   test('a request given as a string is a turn of that text', () => {
@@ -159,5 +176,127 @@ describe('the Responses interface', () => {
   test('a refusal is answered with status 400 and the Responses error of an invalid request', () => {
     const { status, contentType, body } = responsesAnswer({ tools: [] }, { refuse: 'no' }, '1');
     assert.deepEqual([status, contentType, JSON.parse(body)], [400, 'application/json', { error: { message: 'no', type: 'invalid_request_error', param: null, code: null } }]);
+  });
+});
+
+describe('the Gemini interface', () => {
+  const said = (text) => ({ role: 'user', parts: [{ text }] });
+  const result = (response) => ({ role: 'model', parts: [{ functionResponse: { id: 'c1', name: 'run_command', response } }] });
+  const call = { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'run_command', args: {} } }] };
+  const chunksOf = (body) => body.trim().split('\n\n').map((block) => JSON.parse(block.replace('data: ', '')));
+  const AGY_TOOLS = [{ functionDeclarations: [{ name: 'read_file' }, { name: 'run_command' }] }];
+
+  test("a request's turn is its last content, as the text of its parts", () => {
+    const request = { contents: [said('first'), { role: 'model', parts: [{ text: 'OK' }] }, { role: 'user', parts: [{ text: 'a' }, { text: 'b' }] }] };
+    assert.deepEqual(geminiTurn(request), { carriesToolResult: false, text: 'a\nb' });
+  });
+
+  test("a turn whose last content is a tool's response carries a tool result, with the output agy put in it as its text", () => {
+    const shown = `Tool is running as a background task with task id: s/task-14\n\n<SYSTEM_MESSAGE>\n${FRAME}\n</SYSTEM_MESSAGE>`;
+    assert.deepEqual(geminiTurn({ contents: [said('hold'), call, result({ output: shown })] }), { carriesToolResult: true, text: shown });
+    assert.deepEqual(geminiTurn({ contents: [said('hold'), call, result({ error: 'invalid arguments' })] }), { carriesToolResult: true, text: 'invalid arguments' });
+  });
+
+  test("a typed prompt is read as the user's request alone, past what agy adds around it, so a turn asking to fail ends with that ask", () => {
+    const typed = `<USER_REQUEST>\n${failTurn()}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-23T16:15:46+01:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting.\n</USER_SETTINGS_CHANGE>`;
+    assert.deepEqual(geminiTurn({ contents: [said(typed)] }), { carriesToolResult: false, text: failTurn() });
+    assert.deepEqual(answerTo(geminiTurn({ contents: [said(typed)] })), { refuse: 'the scripted model refuses this request' });
+  });
+
+  test("a turn is all the request shows after the model's last answer, as a wake agy put in a canceled tool's response before the next prompt", () => {
+    const request = { contents: [said('<USER_REQUEST>\nhold\n</USER_REQUEST>'), call, result({ error: `Tool execution was canceled\n\n${FRAME}` }), said('<USER_REQUEST>\nhello again\n</USER_REQUEST>')] };
+    assert.deepEqual(geminiTurn(request), { carriesToolResult: false, text: `Tool execution was canceled\n\n${FRAME}\nhello again` });
+    assert.deepEqual(answerTo(geminiTurn(request), { reply: REPLY }), { shell: `node /tmp/door/board.mjs post --from run/critic --to run/builder --reply-to ${POSTED.id} seen` });
+  });
+
+  test('a request with no contents is refused', () => {
+    assert.throws(() => geminiTurn({ contents: [] }), /holds a content/);
+  });
+
+  test('text is streamed as one candidate of the model, stopped', () => {
+    const { status, contentType, body } = geminiAnswer({ tools: AGY_TOOLS }, { text: 'OK' }, '7');
+    assert.deepEqual([status, contentType], [undefined, 'text/event-stream']);
+    const [chunk] = chunksOf(body);
+    assert.deepEqual(chunk.candidates[0].content, { role: 'model', parts: [{ text: 'OK' }] });
+    assert.equal(chunk.candidates[0].finishReason, 'STOP');
+  });
+
+  test("a shell call is a call of run_command with the arguments its schema requires, waiting ten seconds, or half a second where it runs in the background", () => {
+    const call = (decision) => chunksOf(geminiAnswer({ tools: AGY_TOOLS }, decision, '3').body)[0].candidates[0].content.parts[0].functionCall;
+    assert.deepEqual(call({ shell: 'echo hi' }), { id: 'call_3', name: 'run_command', args: { CommandLine: 'echo hi', WaitMsBeforeAsync: 10000, toolSummary: 'Scripted command' } });
+    assert.deepEqual(call({ shell: 'node receive.mjs', background: true }).args, { CommandLine: 'node receive.mjs', WaitMsBeforeAsync: 500, toolSummary: 'Scripted command' });
+  });
+
+  test('a shell call asked of a request that offers no run_command, as a side request, is answered with text', () => {
+    const [chunk] = chunksOf(geminiAnswer({}, { shell: 'echo hi' }, '1').body);
+    assert.deepEqual(chunk.candidates[0].content.parts, [{ text: 'OK' }]);
+  });
+
+  test('a refusal is answered with status 400 and the Gemini error of an invalid argument', () => {
+    const { status, contentType, body } = geminiAnswer({ tools: AGY_TOOLS }, { refuse: 'no' }, '1');
+    assert.deepEqual([status, contentType, JSON.parse(body)], [400, 'application/json', { error: { code: 400, message: 'no', status: 'INVALID_ARGUMENT' } }]);
+  });
+});
+
+describe('how often the board handed a message to the model', () => {
+  const asked = (ids, offersTools = true) => ({ offersTools, ids });
+  const taken = (at) => ({ at, savedUnsent: false });
+  const ID = POSTED.id;
+
+  test('a frame standing once in the conversation is handed once, however many requests carry that conversation, as one repeated after an abort', () => {
+    assert.equal(timesHanded([asked([]), asked([ID]), asked([ID]), asked([ID, 'another'])], ID), 1);
+  });
+
+  test('a frame standing twice in one conversation was handed twice', () => {
+    assert.equal(timesHanded([asked([]), asked([ID, ID])], ID), 2);
+  });
+
+  test('a frame handed again after a compaction dropped it was handed twice, and one a compaction kept was handed once', () => {
+    assert.equal(timesHanded([asked([ID]), asked([]), asked([ID])], ID), 2);
+    assert.equal(timesHanded([asked([ID]), asked([ID]), asked([ID])], ID), 1);
+  });
+
+  test("a harness's side request, which offers no tool and carries a conversation of its own, does not count", () => {
+    assert.equal(timesHanded([asked([ID]), asked([], false), asked([ID])], ID), 1);
+  });
+
+  test("each run is counted the frames its own requests newly show, against the conversation the run before last showed, so a conversation a run takes up is not its hand-over", () => {
+    const requests = [asked([]), asked([ID]), asked([ID]), asked([ID, ID]), asked([ID, ID])];
+    assert.deepEqual(handedPerRun(requests, ID, [taken(3)]), [1, 1]);
+    assert.deepEqual(handedPerRun([asked([ID]), asked([ID]), asked([ID])], ID, [taken(1)]), [1, 0]);
+    assert.deepEqual(handedPerRun([asked([]), asked([ID]), asked([ID, ID, ID])], ID, [taken(2)]), [1, 2]);
+  });
+
+  test("a run taking up a conversation its harness saved with what the run before handed and never sent counts one of that message its first request shows for the run before, and every further one for itself", () => {
+    const savedUnsent = { at: 1, savedUnsent: true };
+    assert.deepEqual(handedPerRun([asked([]), asked([ID, ID])], ID, [savedUnsent]), [1, 1]);
+    assert.deepEqual(handedPerRun([asked([]), asked([ID, ID]), asked([ID, ID, ID])], ID, [savedUnsent]), [1, 2]);
+    assert.deepEqual(handedPerRun([asked([]), asked([ID, ID, ID])], ID, [savedUnsent]), [1, 2]);
+    assert.deepEqual(handedPerRun([asked([ID]), asked([ID, ID])], ID, [savedUnsent]), [2, 0]);
+    assert.deepEqual(handedPerRun([asked([]), asked([]), asked([ID, ID])], ID, [savedUnsent]), [0, 2], 'a rise after the first request of the run taking up is its own');
+  });
+
+  test('a run taking up a conversation saved with nothing unsent counts every frame its requests newly show for itself', () => {
+    assert.deepEqual(handedPerRun([asked([]), asked([ID, ID])], ID, [taken(1)]), [0, 2]);
+  });
+
+  test('a run whose requests start after the last gets the count of none, and side requests stay uncounted in every run', () => {
+    assert.deepEqual(handedPerRun([asked([ID]), asked([ID], false)], ID, [taken(2)]), [1, 0]);
+    assert.equal(handedPerRun([asked([]), asked([ID])], ID, []).length, 1);
+  });
+
+  test('a frame no request carried was not handed', () => {
+    assert.equal(timesHanded([asked(['another'])], ID), 0);
+  });
+
+  test('a frame standing twice in a request, as a wake handed again within a run puts it, is shown twice', () => {
+    const request = { tools: [{ name: 'Bash' }], messages: [{ role: 'user', content: FRAME }, { role: 'assistant', content: 'OK' }, { role: 'user', content: `${FRAME}\n${FRAME}` }] };
+    assert.deepEqual(shownIn(request).ids, [ID, ID, ID]);
+  });
+
+  test("what a request shows is every text it holds, wherever its interface puts it, so a frame anywhere in the conversation is found", () => {
+    const request = { tools: [{ name: 'Bash' }], messages: [{ role: 'user', content: [{ type: 'text', text: FRAME }] }, { role: 'assistant', content: 'OK' }, { role: 'user', content: 'go on' }] };
+    assert.deepEqual(shownIn(request), { offersTools: true, ids: [ID] });
+    assert.deepEqual(shownIn({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }), { offersTools: false, ids: [] });
   });
 });

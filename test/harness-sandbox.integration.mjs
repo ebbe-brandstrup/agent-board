@@ -28,6 +28,7 @@ if (what === 'write') try { fs.writeFileSync(where, 'x'); done('ok'); } catch (e
 if (what === 'host') { connected(net.connect({ host: where, port: 443 })); setTimeout(() => done('waited'), 2000); }
 if (what === 'loopback') connected(net.connect({ host: '127.0.0.1', port: Number(where) }));
 if (what === 'socket') connected(net.connect(where));
+if (what === 'serve') net.createServer().on('error', (error) => done(error.code)).listen(0, '127.0.0.1', () => done('ok'));
 if (what === 'ps') try { execFileSync('/bin/ps', ['-p', String(process.pid)], { stdio: 'ignore' }); done('ok'); } catch (error) { done(error.code ?? 'failed'); }
 `;
 
@@ -42,6 +43,21 @@ system = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
 port = ctypes.c_uint(0)
 code = system.bootstrap_look_up(ctypes.c_uint.in_dll(system, 'bootstrap_port'), sys.argv[1].encode(), ctypes.byref(port))
 print('ok' if code == 0 else f'refused {code}')
+`;
+
+/**
+ * Opens a terminal of its own, writes to it and opens it again by its name, as a harness that runs
+ * each command in a terminal does, and prints `ok`, or the code of the error it met.
+ */
+const OWN_TERMINAL = `
+import os
+try:
+    _, terminal = os.openpty()
+    os.write(terminal, b'x')
+    os.close(os.open(os.ttyname(terminal), os.O_RDWR | os.O_NOCTTY))
+    print('ok')
+except OSError as error:
+    print(error.errno == 1 and 'EPERM' or error.strerror)
 `;
 
 /** Opens a terminal of the test's own, as another window would hold one, prints its device's name and keeps it open until its input ends. */
@@ -129,5 +145,23 @@ describe("the sandbox a harness runs in refuses it the owner's home, every other
       'a loopback port the profile was given': 'ok',
       "the system log's service, on the list": 'ok',
     });
+  });
+
+  test("a harness whose row asks may serve on a loopback port and open terminals of its own, and still reads and writes no terminal it did not open; without the ask it may do neither", async () => {
+    const own = path.join(root, 'w');
+    await mkdir(own);
+    const confinement = (allowances) => sandboxProfile({ ownerHome: path.join(root, 'h2'), own: [own], readable: [path.dirname(process.execPath)], ports: [], allowances });
+    const outcome = async (allowances, program, args) => {
+      const { stdout, stderr } = await runProcess('/bin/sh', ['-c', commandLine({ program, args, environment: {}, confinement: confinement(allowances) })], { env: {} });
+      return stdout.trim() || stderr.trim();
+    };
+    const tried = (allowances) => async () => ({
+      'serving on a loopback port': await outcome(allowances, process.execPath, ['-e', PROBE, 'serve']),
+      'a terminal of its own': await outcome(allowances, '/usr/bin/python3', ['-I', '-c', OWN_TERMINAL]),
+      'a write to another terminal': await outcome(allowances, process.execPath, ['-e', PROBE, 'write', await anotherTerminal()]),
+      'reading another terminal': await outcome(allowances, process.execPath, ['-e', PROBE, 'open', await anotherTerminal()]),
+    });
+    assert.deepEqual(await tried(['servesOnLoopback', 'opensTerminals'])(), { 'serving on a loopback port': 'ok', 'a terminal of its own': 'ok', 'a write to another terminal': 'EPERM', 'reading another terminal': 'EPERM' });
+    assert.deepEqual(await tried([])(), { 'serving on a loopback port': 'EPERM', 'a terminal of its own': 'EPERM', 'a write to another terminal': 'EPERM', 'reading another terminal': 'EPERM' });
   });
 });

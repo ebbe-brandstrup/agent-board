@@ -413,14 +413,15 @@ makes the library wait on its own clock, which the virtual clock cannot move, an
 do it, as they are meant to. Revisit if a wait on the library's clock is seen where the board's
 should be: the rule would then name each library call that takes a `timeout` and allow the few that are meant to.
 
-## An agy wake committed just before its receiver is killed reaches only the member's next session
+## An agy wake committed just before its receiver alone is killed waits for the member's next run
 
-An agy conversation is one run, since a resumed conversation keeps what its earlier process was handed in its
-transcript. A receiver commits a wake before it prints it, so one killed between the two, as when agy's process ends
-in that moment, leaves the message handed to the conversation without its text ever reaching it, and no later receiver
-of that conversation hands it again. The message stays unread and reaches the member's next session. The window is the
-time between a commit and an exit, milliseconds. Revisit if agy gives a hook a sign that a conversation is taken up in
-a new process: the row would then start a new run there, as the Claude Code row does on `SessionStart`.
+A receiver commits a wake before it prints it. One killed between the two while its agy process lives on leaves the
+message handed to that run without its text ever reaching the conversation, and no later receiver of the run hands it
+again. The message stays unread, its sender gets its undeliverable fact, and it reaches the conversation's next run, in
+another agy process, or the member's next session. The window is the time between a commit and an exit, milliseconds,
+and it takes something that kills the receiver and not agy. Where agy ends in that moment too, its next process is a
+new run and is handed the message. Revisit if agy tells a hook what its background command printed: the hand-over could
+then be confirmed from what reached the conversation.
 
 ## A member's record orders a turn's events by their writers' clocks
 
@@ -442,6 +443,35 @@ Revisit when Claude Code's door records a turn's start from a hook that runs bef
 would let these events be ordered by the record too, as every other harness's could be, when a harness gives its hooks
 something that orders a session's events, or when a member is seen reading working after its turn ended because of a
 clock step.
+
+## One failed look at a live agy process leaves its session deaf until the next prompt
+
+An agy receiver names the process that holds its run, and one that cannot read it ends without arming. That is right
+where agy is ending. Where agy lives and the read failed once, as a `ps` that could not run on a loaded machine, the
+receiver does not try again, and agy starts the next one only at the end of a turn its user begins. The member reads
+`deaf` meanwhile and each sender gets the undeliverable fact; agy's user is not told. It is unlikely, as the read is of
+the receiver's own parent, run by the same user, and was not seen to fail while agy lived. Revisit when an agy receiver
+is seen to end `harness-process-unknown` beside a living agy: the read would then be tried again, within a bound, for as
+long as its session has not ended.
+
+## Two agy processes that wake one conversation can hand one of them a message twice
+
+An agy run is the process that holds the conversation, and a member's wake record keeps one holder for each. Where a
+receiver of another process hands the conversation a message after this process's receiver did, the record is the other
+process's from then on, and this one's next wake starts its run anew, handed again what it has not read. It takes two
+live agy processes on one conversation, or a receiver of a killed process that wakes it after its successor has. The
+cost is a repeated wake, never a lost one. Revisit when one conversation is seen open in two agy processes in real use:
+the record would then keep a run for each process.
+
+## A late turn event of an ended process hides its successor's turn until the next event
+
+A member's record holds one turn claim, with the harness process that made it. Where a hook of a process that was
+killed lands after its successor has started a turn, and is stamped later than that start, it replaces the claim, and
+the member reads `listening` while it works, or `deaf` where no receiver is armed, until the successor's next turn
+event. A message posted in that time can
+get its undeliverable fact early, and is read all the same. It takes a hook that outlives its harness and starts after
+the successor's turn did, so it is unlikely, and any event of the running turn repairs it. Revisit when a member is
+seen reading `listening` or `deaf` in the middle of a turn.
 
 ## A receiver's waits are counted on the wall clock
 
@@ -665,3 +695,35 @@ for that command to end, and a stop signal does not reach the command. One that 
 receiver through every hangup, interrupt and termination signal, until the receiver is killed outright. It is unlikely: every hand-over command measured ends by
 itself. Ending the command at the stop is not free either, since a message it was handing over may or may not have
 reached the session. Revisit where a receiver is found waiting on such a command.
+
+## A session that ends between a hand-over and its next receiver leaves no end
+
+A receiver of Claude Code, pi or agy hands a wake over by exiting, and the next one is armed later, so for that time no
+process of the board watches the harness. Claude Code and pi arm again as the wake enters the conversation, at once
+when idle and otherwise once the running tool returns (Claude Code) or the agent's loop ends (pi), and run an end event
+on an ordinary exit, so only a process killed outright in that time leaves no end. agy arms again only at
+the turn's end and runs no hook as it exits, so any exit during the turn a wake started leaves none. The member then
+reads `offline` where its process can be looked up, on its own machine, and elsewhere `deaf`, after `working` for as
+long as the lease of a turn it had started lasts. No message is silent for it, only later in getting its undeliverable fact: about 15
+minutes at the defaults. It is likely with agy wherever a user quits mid-turn, and matters only on a board whose
+members are on several machines. Rejected: a watcher that outlives the receiver, a second process per session for a
+bound already accepted where agy's user stops a turn. Revisit when agy runs a hook as it exits, or when members on
+several machines are seen waiting on it.
+
+## agy and Codex give the board no way into a session before its first prompt
+
+Codex runs its `SessionStart` hooks at a session's first prompt, and agy lets only its agent start a receiver, which it
+does as a turn ends. A session started and left alone therefore has no receiver, and its member reads as it did before
+the session: `deaf`, or `offline` after an earlier session's end. No message is silent for it, since each gets its
+undeliverable fact and is read once the session is in reach. It is likely wherever a session is opened to wait for work
+and given nothing to begin with. Typing a prompt for the user is not the board's to do. Revisit when either harness runs
+a hook, or takes a message from outside, as a session starts.
+
+## Claude Code and Codex are recorded as having read a message a moment before their model is asked
+
+Both doors write a message's read on the harness's prompt event, which comes before the request that shows the model the
+message. A harness killed between the two leaves a message recorded read that no model was asked about: it stands in the
+conversation, and the session that takes it up acts on it only at its next prompt. It is unlikely, as the moment is the
+time a harness takes from its prompt hook to its request, and a session ended by its user in the ordinary way was seen
+to leave the message unread for the next. Closing it takes an event of either harness that comes with the model's
+answer and names what the model was shown. Revisit when one offers it.

@@ -53,13 +53,15 @@ export function turnOfNamed(harness, name, { input, session }) {
  * @param {ReturnType<typeof turnOf>} input.turn
  * @param {number} input.at when the harness made the event, in milliseconds since the epoch, on the
  *   board's clock: for a door run once per event, when the process its harness started for it began
+ * @param {object | undefined} input.process the harness process that made the event, whose turn it
+ *   claims or ends; undefined where the door cannot read it
  * @returns {Promise<void>}
  * @throws {BoardRefusal} as the port's `recordLayer` refuses, and as opening the board does
  */
-export async function recordTurn({ board, member, turn, at }) {
+export async function recordTurn({ board, member, turn, at, process }) {
   if (turn === undefined) return;
   const { port, timing } = await board();
-  await port.recordLayer(member, { ...turn, at, turnLease: timing.leases.turn });
+  await port.recordLayer(member, { ...turn, at, turnLease: timing.leases.turn, ...(process === undefined ? {} : { harness: process }) });
 }
 
 /**
@@ -74,11 +76,12 @@ export async function recordTurn({ board, member, turn, at }) {
  * @param {object} input.harness the harness's row
  * @param {{ input: string, event?: string, session?: string }} input.given as `turnOf` takes it
  * @param {number} input.at when the harness made the event, as `recordTurn` takes it
+ * @param {object | undefined} input.process the harness process that made the event, as `recordTurn` takes it
  * @returns {Promise<{ turnFailed?: string }>} why the turn event was not recorded, where it was not
  */
-export async function recordTurnBeside({ board, member, harness, given, at }) {
+export async function recordTurnBeside({ board, member, harness, given, at, process }) {
   try {
-    await recordTurn({ board, member, turn: turnOf(harness, given), at });
+    await recordTurn({ board, member, turn: turnOf(harness, given), at, process });
     return {};
   } catch (error) {
     return { turnFailed: error.message };

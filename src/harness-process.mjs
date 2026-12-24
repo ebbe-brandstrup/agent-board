@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
  * host's own text, compared for equality and never read as a time: on macOS the kernel's start time
  * to the microsecond, on Linux the boot's id with the start time in ticks since that boot.
  *
- * @typedef {import('./member-record.mjs').HarnessProcess} HarnessProcess
+ * @typedef {import('./process-identity.mjs').HarnessProcess} HarnessProcess
  * @typedef {{ running: true, startedAt: string } | { running: false } | { unreadable: string }} Observation
  *   what this host says of a process id: a process running under it since `startedAt`, none, or
  *   that it cannot say, and why

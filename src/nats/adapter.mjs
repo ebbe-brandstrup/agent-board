@@ -243,25 +243,25 @@ function listenerOf(member, redelivery) {
   };
 }
 
-async function nextUnread(client, member, { session, timeout, except = [] } = {}) {
+async function nextUnread(client, member, { session, holder, timeout, except = [] } = {}) {
   requireCaller(client, member);
   requireSessionId(session);
-  return client.unread.next(session, timeout === undefined ? Infinity : client.clock.now() + timeout, except.map(String));
+  return client.unread.next({ session, holder }, timeout === undefined ? Infinity : client.clock.now() + timeout, except.map(String));
 }
 
-async function unreadCount(client, member, session) {
+async function unreadCount(client, member, session, holder) {
   requireCaller(client, member);
-  return client.unread.count(requireSessionId(session));
+  return client.unread.count({ session: requireSessionId(session), holder });
 }
 
-async function commitWake(client, member, { session, ids, at, follows }) {
+async function commitWake(client, member, { session, ids, at, follows, holder }) {
   requireCaller(client, member);
-  return client.wakes.change((record, read) => withWake(record, { session, ids, at, follows }, read));
+  return client.wakes.change((record, read) => withWake(record, { session, ids, at, follows, holder }, read));
 }
 
-async function releaseHandOver(client, member, { session, ids }) {
+async function releaseHandOver(client, member, { session, ids, holder }) {
   requireCaller(client, member);
-  await client.wakes.change((record, read) => withHandOverReleased(record, { session, ids }, read));
+  await client.wakes.change((record, read) => withHandOverReleased(record, { session, ids, holder }, read));
 }
 
 async function lastWake(client, member) {
@@ -269,9 +269,9 @@ async function lastWake(client, member) {
   return lastWakeOf((await client.wakes.read()).record);
 }
 
-async function startRun(client, member, session) {
+async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
   requireCaller(client, member);
-  await client.wakes.change((record, read) => withRunStarted(record, { session }, read));
+  await client.wakes.change((record, read) => withRunStarted(record, { session, holder, keptForItsHolder }, read));
 }
 
 async function records(client, reader, { after } = {}) {

@@ -8,8 +8,8 @@ import { handedAt as handOversOf } from '../wake-record.mjs';
  * silence, decided from values the forwarder observed, the same on every board.
  *
  * A message is **out of reach** while no live session of its recipient can be handed it: no waiter
- * is attached, or the run the attached waiter serves was handed the message already and has not read
- * it, as a session that dropped a hand-over has, or nothing can be handed to the member at all,
+ * is attached, or the run the attached waiter serves, as its harness process holds it, was handed the
+ * message already and has not read it, as a session that dropped a hand-over has, or nothing can be handed to the member at all,
  * because the grants do not define it or its wake record, which every hand-over is committed to,
  * cannot be read. A turn in progress holds the fact back, since it reads what reached it. Nothing
  * else does: a lapsed turn claim, or none ever written, leaves the decision to the baseline.
@@ -113,10 +113,10 @@ function isOutOfReach({ handable, waiterAttached, handed }) {
   return !handable || !waiterAttached || handed;
 }
 
-/** The first hand-over of the message to the run of the session the record is about, where the wake record holds one. */
+/** The first hand-over of the message to the run the waiter serves, its session's as its harness process holds it, where the wake record holds one. */
 function handedToWaitersRun(message, record, wakes) {
   if (record === undefined || !('record' in wakes)) return undefined;
-  return handOversOf(wakes.record, record.session).get(message.id.toString());
+  return handOversOf(wakes.record, record.session, record.harness).get(message.id.toString());
 }
 
 function lastInReach({ message, handedAt, state }) {

@@ -71,9 +71,9 @@ const TURN_LEASE = 600_000;
 /** A board whose port records each turn event it is given in `calls`, after each opening, or fails with `failure`. */
 function boardRecordingTurns({ failure } = {}) {
   const calls = [];
-  const recordLayer = async (member, { kind, session, at, turnLease }) => {
+  const recordLayer = async (member, { kind, session, at, turnLease, harness }) => {
     if (failure !== undefined) throw failure;
-    calls.push(['recordLayer', member.toString(), kind, session.toString(), at, turnLease]);
+    calls.push(['recordLayer', member.toString(), kind, session.toString(), at, turnLease, ...(harness === undefined ? [] : [harness])]);
   };
   const board = async () => {
     calls.push(['open']);
@@ -91,12 +91,13 @@ test("beside a door's own work, a mapped event is recorded as its turn event, at
   assert.deepEqual([answer, calls], [{}, [['open'], ['recordLayer', 'run/critic', 'turn-started', recordedSession('codex'), MADE, TURN_LEASE]]]);
 });
 
-test('board-state records the turn event its harness event means at the time the event was made, which its process gives, and prints the state', async () => {
+test('board-state records the turn event its harness event means at the time the event was made, which its process gives, claimed by the harness process it runs under, and prints the state', async () => {
   const { board, calls } = boardRecordingTurns();
   const port = { ...(await board()).port, memberState: async () => ({ state: 'working' }) };
-  const io = { env: {}, board, port: async () => port, readStdin: async () => harnessEvent('claude', 'PreToolUse'), eventTime: async () => MADE, harnessProcess: async () => undefined };
+  const claude = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
+  const io = { env: {}, board, port: async () => port, readStdin: async () => harnessEvent('claude', 'PreToolUse'), eventTime: async () => MADE, harnessProcess: async () => claude };
   const { exitCode, value } = await runSingleCommand('board-state', STATE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
-  assert.deepEqual([exitCode, value, calls.slice(1)], [0, { state: 'working' }, [['open'], ['recordLayer', 'run/critic', 'in-turn', recordedSession('claude'), MADE, TURN_LEASE]]]);
+  assert.deepEqual([exitCode, value, calls.slice(1)], [0, { state: 'working' }, [['open'], ['recordLayer', 'run/critic', 'in-turn', recordedSession('claude'), MADE, TURN_LEASE, claude]]]);
 });
 
 /** A board whose port applies each layer event to one record (`applyLayer`), as a board's port does, its clock reading `reads` once a door opens it. */

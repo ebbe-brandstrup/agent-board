@@ -1,6 +1,6 @@
 import { eventually, settles, test, WATCHDOG_MS } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { piUserMessage } from './support/values/harness-events.mjs';
+import { harnessEvent } from './support/values/harness-events.mjs';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -108,6 +108,24 @@ test("a member's listen waiting on the board is refused not-granted, exit 1, as 
   assert.deepEqual([status, value.refused], [1, 'not-granted'], JSON.stringify(value));
 });
 
+test('board-read with --timeout, while the forwarder is stopped and its lease still runs, ends by then, its read left on the board, and the forwarder records it once it goes on', async (t) => {
+  const { server, run, env, grants, forward, keep } = await installation(t);
+  await writeFile(env.BOARD_CONFIG, JSON.stringify({ ...JSON.parse(await readFile(env.BOARD_CONFIG, 'utf8')), leases: { forwarder: 2 * WATCHDOG_MS } }));
+  const forwarder = await forward();
+  const asMember = async (member) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper });
+  const [asBuilder, asCritic] = [await asMember(builder), await asMember(critic)];
+  const { value: posted } = await run(['post', '--from', builder, '--to', critic, 'read me'], '', asBuilder);
+  const readOf = async () => (await run(['facts', posted.id, '--as', critic], '', asCritic)).value.read;
+  forwarder.kill('SIGSTOP');
+  try {
+    const { status } = await runCommand('board-read', ['--as', critic, '--harness', 'codex', '--timeout', '1500'], { ...env, ...asCritic }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: frameShown(posted, { from: builder, text: 'read me', verifiedBy: 'credential' }) }) });
+    assert.deepEqual([status, await readOf()], [0, undefined]);
+  } finally {
+    forwarder.kill('SIGCONT');
+  }
+  await eventually(t.signal, readOf, (read) => typeof read === 'string', 'the forwarder records the read once it goes on');
+});
+
 test("board-read whose credential is another member's, or was revoked, is refused not-granted, exit 1, rather than answering that each message is", async (t) => {
   const { server, run, env, grants, keep } = await installation(t);
   const keeperOf = async (member) => (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper;
@@ -117,7 +135,7 @@ test("board-read whose credential is another member's, or was revoked, is refuse
   const message = BoardId.fresh(systemClock).toString();
   const shown = frameShown({ id: message, thread: message }, { from: builder, text: 'handed over', verifiedBy: 'credential' });
   for (const keeper of [another, revoked]) {
-    const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], { ...env, BOARD_KEEPER: keeper }, { stdin: piUserMessage(shown) });
+    const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, BOARD_KEEPER: keeper }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown }) });
     assert.deepEqual([status, JSON.parse(stdout).refused], [1, 'not-granted'], stdout);
   }
 });
@@ -135,7 +153,7 @@ test("board-read for a member dropped from the grants tables, its credential sti
   const { [critic]: dropped, ...members } = GRANTS.members;
   assert.ok(dropped);
   await writeFile(path.join(grants, 'members.json'), JSON.stringify({ ...GRANTS, members }));
-  const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'pi'], { ...env, ...asCritic }, { stdin: piUserMessage(shown.join('\n')) });
+  const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, ...asCritic }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown.join('\n') }) });
   assert.deepEqual([status, JSON.parse(stdout)], [1, { refused: 'not-granted', why: `${critic} is not a member the grants define` }]);
 });
 

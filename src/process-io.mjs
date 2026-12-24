@@ -115,8 +115,8 @@ const madeOutputs = {};
  * ignored. Every write a command makes to either goes through here, so none ends the command: a
  * command whose output cannot be written, whose reader has gone or whose terminal was revoked, ends
  * with its own outcome's status, where an unhandled error would have ended it with 1, and a command
- * that runs on, such as a forwarder whose output file fails, goes on with its work. Nothing is left
- * to read what it would have written.
+ * that runs on, such as a forwarder whose output file fails, goes on with its work. What it would
+ * have written is lost, to an unwritable file as to a reader that has gone.
  *
  * A live reader that does not read still holds a command that has written more than its pipe takes,
  * until that reader reads or ends.

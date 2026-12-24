@@ -10,7 +10,7 @@ export const DOORS = Object.freeze({
   agy: door({ folder: 'agy-plugin', files: ['plugin.json', 'hooks.json', 'rules/AGENTS.md'], commands: ['board-agy-hook', 'board-receive'] }),
   codex: door({ folder: 'codex-hooks', files: ['hooks.json'], commands: ['board-receive', 'board-read', 'board-state'] }),
   claude: door({ folder: 'claude-plugin', files: ['.claude-plugin/plugin.json', 'hooks/hooks.json'], commands: ['board-receive', 'board-state'] }),
-  pi: door({ folder: 'pi-extension', files: ['board-extension.mjs'], commands: ['board-receive', 'board-state'] }),
+  pi: door({ folder: 'pi-extension', files: ['board-extension.mjs'], commands: ['board-receive', 'board-read', 'board-state'] }),
 });
 
 function door({ folder, files, commands }) {
