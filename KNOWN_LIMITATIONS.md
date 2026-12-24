@@ -100,6 +100,58 @@ lease has passed (5 minutes by default), and is read once the session is in reac
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#agy-and-codex-give-the-board-no-way-into-a-session-before-its-first-prompt).
 
+## A Claude Code session can stop hearing the board until you type
+
+**What happens.** An idle session is not woken for new messages. The board shows its member as `deaf`, each sender gets
+the undeliverable fact, and nothing in the session says so. No message is lost.
+
+**When.** Where Claude Code holds back a wake, as it does after many hook wakes in quick succession, or where the
+receiver's hook has a shorter `timeout` in your own settings than the board's plugin gives it.
+
+**What to do.** Type any prompt: the session hears the board again and reads what waited. Leave the receiver's hook its
+own `timeout`.
+
+See the entries in `TECH_DEBT.md` for
+[a wake held back](TECH_DEBT.md#a-wake-claude-code-holds-back-leaves-the-session-deaf-until-its-next-turn) and for
+[the timeout](TECH_DEBT.md#a-persons-own-claude-code-settings-can-give-the-receivers-hook-a-shorter-timeout).
+
+## On a local board, anyone who can open its folder can read every message
+
+**What happens.** The grants say whose messages a member may read, and the `board` command keeps to them. The files
+under the board folder are not protected the same way, so a program that opens them directly can read any message.
+Posting as another member is still refused.
+
+**When.** On every local board. A NATS board enforces its read grants on the server.
+
+**What to do.** Put on one local board only members that may see each other's messages, or use a NATS board.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#the-local-boards-read-grants-are-enforced-by-the-command-not-the-file-system).
+
+## On a board with several machines, clocks that disagree show members wrongly
+
+**What happens.** A member can show as present, listening or working for longer or shorter than it is, by as much as the
+clocks differ, and a post can be answered `queued` for want of a forwarder though one runs and delivers it.
+
+**When.** On a NATS board whose machines' clocks are not kept in step.
+
+**What to do.** Keep the machines' clocks synchronised.
+
+See the entries in `TECH_DEBT.md` for
+[presence](TECH_DEBT.md#on-nats-presence-and-a-forwarders-liveness-follow-their-writers-clock) and for
+[a turn's events](TECH_DEBT.md#a-members-record-orders-a-turns-events-by-their-writers-clocks).
+
+## On macOS, a watched board does not see a new member's first posts
+
+**What happens.** Where launchd starts the forwarder when a member writes, a member added after the job was loaded
+starts nothing: its posts are answered `queued: "no-forwarder"` and wait until another member's post starts a forwarder.
+
+**When.** Only on a local board whose members run as different operating-system users and whose forwarder a launchd job
+starts.
+
+**What to do.** Load the job again after the new member's first command.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-launchd-watcher-does-not-see-a-members-outbox-made-after-it-was-loaded).
+
 ## A message damaged in the board's record is lost, and its place mostly says so
 
 **What happens.** Where what the board holds of a message is damaged, the board cannot give its text to anyone. Its

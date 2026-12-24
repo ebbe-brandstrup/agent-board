@@ -511,25 +511,25 @@ invocation's answer), `src/receiver/commands.mjs`, `src/recorder/command.mjs`, `
 - [x] **Run**; see it fail for `board post --help` and the terse refusals. **Implement**; run green with
       `node --run check:docs`. **Commit.**
 
-### T13: The documents
+### [x] T13: The documents
 
 **Files:** `README.md`, `TECH_DEBT.md`, `HARNESSES.md`, `KNOWN_LIMITATIONS.md`.
 
-- [ ] **KNOWN_LIMITATIONS.md:** read `TECH_DEBT.md` for every entry a user of the board would notice, and give each one
+- [x] **KNOWN_LIMITATIONS.md:** read `TECH_DEBT.md` for every entry a user of the board would notice, and give each one
       a plain line in `KNOWN_LIMITATIONS.md`: what happens, when, and what to do about it. Each line points to its
       `TECH_DEBT.md` entry for a maintainer. `TECH_DEBT.md` stays the maintainers' record.
 
-- [ ] **README:** the principle that the board's commands and answers explain themselves, so an agent learns them by
+- [x] **README:** the principle that the board's commands and answers explain themselves, so an agent learns them by
       using them; member state and `board state`; the undeliverable fact in `facts` and the view, with the principle
       that a could-not-deliver needs no resend, since the message waits for the member's next session, and that the
       board's answers say so themselves; `leases.undeliverable`
       and `leases.turn`; each harness's door and how it is installed, pi's in place of the extension the integrator
       wrote, pointing to `HARNESSES.md`; the wake path where T10 built it.
-- [ ] **TECH_DEBT:** each deafness entry now says the post ends undeliverable; the failed hand-over entry loses its
+- [x] **TECH_DEBT:** each deafness entry now says the post ends undeliverable; the failed hand-over entry loses its
       Codex case; the shell-wrapped receiver entry says the forwarder's host sees the harness gone; the Codex reads
       entry is removed or rewritten from T11's result.
-- [ ] **HARNESSES.md** brought to what T9 and T11 built.
-- [ ] **Run** `node --run check:docs`; expect exit 0. **Commit.**
+- [x] **HARNESSES.md** brought to what T9 and T11 built.
+- [x] **Run** `node --run check:docs`; expect exit 0. **Commit.**
 
 ### T14: The record, last
 
