@@ -359,8 +359,9 @@ the session goes on.
   harness ignores a background wake and the hook would block the run, so the door arms no receiver there; such a
   run's messages wait for the member's next session, and the undeliverable fact covers the gap.
 - **pi:** an extension file. On `session_start` it runs the receiver with `--session-start <reason>` as its child; when a
-  user message enters the conversation the model is shown it runs the receiver with that message's text, from the
-  event's own payload (`input` fires when a follow-up is typed, up to a turn earlier); when a receiver exits 0 with `text` it calls `sendUserMessage(text, {
+  user message enters the conversation the model is shown it runs the receiver, and once the model has answered a request
+  it runs `board-read` on the conversation that request carried, since a message in the conversation of a turn cut short
+  was shown to no model (`input` fires when a follow-up is typed, up to a turn earlier); when a receiver exits 0 with `text` it calls `sendUserMessage(text, {
   deliverAs: 'followUp' })`; on the row's mapped events it writes their meaning; on `session_shutdown` it ends its
   receiver. The member comes from `BOARD_MEMBER`, as for agy; without it the extension does nothing.
 - **agy:** the existing plugin, gaining the mapped events.

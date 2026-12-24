@@ -151,7 +151,7 @@ extended, a new `test/contract/a22-state.mjs` run by both boards' suites, `test/
       keeps a member listening and never offline`; `a board with no records reads deaf`.
 - [ ] **Run** them; see them fail. **Implement**; run both boards' suites and the quick gate green. **Commit.**
 
-### T4: The receiver writes the baseline (P-STATE, P-DECIDE, A31)
+### [x] T4: The receiver writes the baseline (P-STATE, P-DECIDE, A31)
 
 **Files:** Modify `src/receiver/receiver.mjs`, `src/receiver/session-parent.mjs`, `src/receiver/commands.mjs`, both
 adapters' wake records. Tests: `test/receiver.test.mjs`, `test/receiver-presence.test.mjs`,
@@ -172,7 +172,7 @@ adapters' wake records. Tests: `test/receiver.test.mjs`, `test/receiver-presence
 - [x] **Run**; see them fail. **Implement**; run the receiver unit tests and both boards' receiver suites green.
       **Commit.**
 
-### T4a: Members read published views; a paused reader holds back nothing (P-VIEWS, A5)
+### [x] T4a: Members read published views; a paused reader holds back nothing (P-VIEWS, A5)
 
 The owner's rulings: members stop reading the record; a read the record cannot serve answers from the last views; a
 member's own post or read is answered recorded once every view shows it; no backwards compatibility. P-VIEWS is what
@@ -192,7 +192,7 @@ adapter replaced by one pinning the answer from the last views.
       member's views show it`. **Run**; see them fail. **Implement**; the port suite and A5 on the local board green
       in the whole set twice. **Commit.**
 
-### T4b: The member's record holds its armed receiver (P-STATE, A5)
+### [x] T4b: The member's record holds its armed receiver (P-STATE, A5)
 
 A refactor that T4's reviews asked for. The board keeps the armed receiver apart from the member's record (a file on
 the local board, the `receivers` bucket on NATS), so the core's rule that only the armed receiver may arm, renew or end
@@ -214,7 +214,7 @@ A5 on both boards, the receiver-presence cases.
       again` (A6 and A17's agy cases; their assertions print the session's events), on both boards. **Run**; see it fail. **Implement**; A5, A15 and A17 green on both boards.
       **Commit.**
 
-### T4c: The local wake record holds nothing while a writer is paused (P-DECIDE, A5)
+### [x] T4c: The local wake record holds nothing while a writer is paused (P-DECIDE, A5)
 
 T4 found that a process paused inside a write that holds the member's other writers silences the member, and replaced
 the member record's writer lock with a store that holds nothing (`src/local/owned-record.mjs`). The local wake record
@@ -228,7 +228,7 @@ on the local board, a case pausing a receiver inside its wake commit.
 - [x] **Write the failing case:** `a receiver paused inside its wake commit does not hold a newer receiver's wake`, on
       the local board. **Run**; see it fail. **Implement**; the wake suites green on both boards. **Commit.**
 
-### T4d: Nothing a paused process holds can block another (P-DECIDE, A5)
+### [x] T4d: Nothing a paused process holds can block another (P-DECIDE, A5)
 
 The owner's ruling: never-silent closes it. A forwarder paused (Ctrl-Z, a sleeping machine) while it holds the
 forwarder claim lock blocks every successor, so posts are answered queued and nothing, not even a could-not-deliver

@@ -249,13 +249,11 @@ gives its hooks an id of the process, or if a message is seen handed twice to on
 
 ## On NATS, presence and a forwarder's liveness follow their writer's clock
 
-A heartbeat writes the time it lasts until, and `present` compares it with the reader's clock; the bucket's own
-time-to-live counts seconds, and presence counts milliseconds. Members whose clocks disagree see each other present
-for longer or shorter by that difference. A forwarder's liveness record is judged the same way, so a member whose
-clock runs ahead of the forwarder's can take a running forwarder for none and have its post answered `queued:
-"no-forwarder"` though the forwarder delivers it. Revisit when
-members run on machines whose clocks are not kept in step, or when the server's per-message time-to-live counts
-milliseconds.
+A member's record holds the times its waiter and its turn last until, and a reader compares them with its own clock.
+Members whose clocks disagree see each other present for longer or shorter by that difference. A forwarder's liveness
+record is judged the same way, so a member whose clock runs ahead of the forwarder's can take a running forwarder for
+none and have its post answered `queued: "no-forwarder"` though the forwarder delivers it. Revisit when members run on
+machines whose clocks are not kept in step.
 
 ## A person's own Claude Code settings can give the receiver's hook a shorter timeout
 
@@ -293,14 +291,6 @@ read it. Where that leaves nothing, the receiver wakes nothing, but the committe
 next message waits up to one interval for it. The commit cannot wait for that question, because a read that lands
 between the question and the commit would then be handed over again. The cost is one interval's delay, at most once
 per such race. Revisit if wakes are seen held back this way.
-
-## On NATS, counting what more waits costs a request per unread message
-
-Each wake says how many more messages wait. On NATS that count is a listing of the member's unread entries and one
-request per entry, to learn whether its read is held, so a wake to a member with many unread messages costs that
-many requests. It is made once per wake, and wakes are at most one per interval, so it is bounded by the member's
-unread messages and never by its history. Revisit if a wake to a member with a large backlog is seen slow, by counting
-from the wake record and the unread listing alone.
 
 ## On NATS, a recorder's credential reads at most about thirty members
 
@@ -722,3 +712,12 @@ that runs a command and is refused with a code its help does not name fails, so 
 it. A code that no case meets, or that only a command a test starts in the background meets, can be missing unseen. The
 refusal itself still says why, so its reader loses only the forewarning. Revisit when a command is found refusing with a
 code its help does not name.
+
+## Two unit fixtures stand in for the package's own store
+
+`forwarder-run.mjs`'s `doorOf` and `submission-door.mjs`'s `doorAnswering` answer as the board's store does, so the
+units of a forwarder's run and of a request's submission can be driven on a virtual clock. `TESTING.md` allows no
+stand-in for a part the package owns, since one can agree with a wrong idea of the store. The port suite and the door
+files run the same paths on each real board, which bounds that. It is unlikely to matter. Revisit when either fixture
+is found answering as no board does: the run and the submission would then be steps that ask for values, as the
+receiver's walk is.

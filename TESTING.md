@@ -18,8 +18,10 @@ here is recorded in [`TECH_DEBT.md`](TECH_DEBT.md), with what moves it to the ru
 - **No stand-in for a part the package owns.** A core is tested with values, never over a fake board or a fake store.
   Where a core seems to need a board to be tested, its rule is still mixed with its effects, and the fix is to take
   the rule out into a pure function. No stand-in for a harness either: a harness is proven by its real installed
-  version, run against a scripted model in state of the test's own. A stand-in is kept only for what the package does not own: the one stand-in this standard allows is a NATS connection's wire,
-  for unit tests that count the requests a NATS module makes, or have the wire fail as a server cannot be made to.
+  version, run against a scripted model in state of the test's own. A stand-in is kept only for what the package does
+  not own: the one stand-in this standard allows is a NATS connection's wire, for unit tests that count the requests a
+  NATS module makes, or have the wire fail as a server cannot be made to. The two fixtures that stand in for the
+  package's own store are recorded in `TECH_DEBT.md`, and no other is added.
 - **A case asserts outcomes, never durations.** Any rule about time (intervals, leases, bounds, pacing) is decided by a
   core on the clock it is given and proven by moving a virtual clock. A door or flow case may configure short intervals
   so its outcome arrives quickly; it waits for the event (a listen, a pass marker, an answer, a file appearing), and
@@ -185,7 +187,7 @@ gate is a sequence of two such runs.
 | `quick-gate` | eslint, which checks that every name the code and the tests use is defined, that nothing reads or waits on a clock but the one it is given, that only the module that makes the commands' standard streams reaches them, and the imports of a unit test and of the fixtures it may import, and the globals they name; then the unit tests, `test/**/*.test.mjs` | 15 s | 1.95 s at `7780f09`, load 18.5 → 17.2 | while iterating; on every push, in CI |
 | `check:docs` | the checks on the documents: every command form the README gives is one a command's `--help` gives, and the other way round; every command a document shows being run names a subcommand and flags its command gives; every supervisor recipe that keeps a forwarder running starts it again at least one forwarder lease apart and never gives up, and every systemd unit that runs a forwarder sets no start limit; every JSON example parses, and a grants table in one is a table the board takes; every relative link in a Markdown file names a file or folder that exists | — | 0.99 s at `5261df5`, load 25.7 → 25.6 | on every push, in CI; alone, for a change that touches only documents; inside the full gate |
 | `check:dist` | that `dist/` holds exactly what the source builds to now; `node --run build` rebuilds it | — | 0.47 s at `5261df5`, load 25.6 → 25.6 | on every push, in CI; inside the full gate |
-| `full-gate` | `quick-gate`, `check:docs`, `check:dist`, the door tests `test/**/*.integration.mjs` from `bin/`, then the flows `test/**/*.flow.mjs` from `dist/`, each installed harness's among them | 90 s at a one-minute load below 16 on 16 cores | 64.47 s at `7780f09`, load 16.0 → 23.1; 417.65 s with Claude Code's flow, load 144.8 → 67.3 | once, when an effort's work is done; its last run is on the merge's result |
+| `full-gate` | `quick-gate`, `check:docs`, `check:dist`, the door tests `test/**/*.integration.mjs` from `bin/`, then the flows `test/**/*.flow.mjs` from `dist/`, each installed harness's among them | 90 s at a one-minute load below 16 on 16 cores | 64.47 s at `7780f09`, load 16.0 → 23.1, before any harness ran in it; 242.27 s with all four, at `ec5906c`, on 16 cores already at a load of 16 | once, when an effort's work is done; its last run is on the merge's result |
 | ship | `full-gate`, with every supported harness installed | as `full-gate` | as `full-gate` | at every ship |
 
 **`full-gate` is hermetic.** It needs no network, no login and no model turns. It needs Node, `nats-server` and
@@ -232,11 +234,10 @@ A change runs the tests at the layer it touches, one file at a time while iterat
 | crash recovery | local |
 | server outage | NATS |
 | grants change | local, NATS |
-| a wake per harness | local, NATS |
 | the recorder | local, NATS |
 | could not deliver | local, NATS |
 | onboarding | NATS |
-| Claude Code run for real | local |
+| each harness run for real (`claude`, `pi`, `agy`, `codex`) | local, on macOS |
 
 ## Fixtures and traps
 

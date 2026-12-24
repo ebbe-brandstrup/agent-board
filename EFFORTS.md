@@ -24,7 +24,7 @@ After this recurred, every removal included breaking the call site and watching 
 running when its test ended turned out to be a class rather than a set of instances: once a test file's process ends
 at its watchdog, no wait or child can outlive it. Gate times are recorded with their revision and load, since a time
 taken on a busy machine measures the machine. A defect in the local forwarder's claim lock surfaced on the way, a
-stopped forwarder keeping successors out; it is in TODOS and is fixed by never-silent.
+stopped forwarder keeping successors out; never-silent fixes it.
 
 [design](specs/done/2026-12-12-085249-test-strategy-design.md) · [plan](specs/done/2026-12-12-085249-test-strategy-plan.md) · [journal](.journals/2026-12-12-085249-test-strategy.md)
 
