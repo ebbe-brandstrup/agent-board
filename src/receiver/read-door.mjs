@@ -2,8 +2,9 @@ import { BoardId } from '../ids.mjs';
 import { BoardRefusal, isOfOneMessage } from '../refusal.mjs';
 import { answeredWalk } from '../walk.mjs';
 import { framedIds } from './frame.mjs';
-import { GIVEN_UP, READ_ASKS, readStep } from './read-step.mjs';
+import { READ_ASKS, readStep } from './read-step.mjs';
 import { readOf } from './reads.mjs';
+import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from './step-wait.mjs';
 
 /**
  * @typedef {object} KeptReads the reads a member's sessions on this machine were shown and the board
@@ -19,7 +20,7 @@ import { readOf } from './reads.mjs';
  * Runs the read step (`readStep`) for the messages a session shows it has: each message framed in
  * what the session's model was shown, read from the event as the harness's row says (`readOf`).
  * Nothing else writes read, so a hand-over that never reached a session leaves it unwritten. The
- * step ends by the row's `readWithin`, or by `timeout` where that comes first. Where what was shown
+ * step ends by `STEP_WAIT_MS`, or by `timeout` where that comes first. Where what was shown
  * cannot be read, the step still records the turn and asks for the reads kept before, then throws.
  *
  * @param {object} input
@@ -40,7 +41,7 @@ import { readOf } from './reads.mjs';
  * @throws {BoardRefusal} `bad-invocation` for input the row's event does not give, once the turn is recorded
  */
 export async function readWhatWasShown({ reachPort, member, harness, input, kept, clock, timeout, turn, asking, readFile, writeFile }) {
-  const until = clock.now() + Math.min(timeout ?? Infinity, harness.readWithin);
+  const until = stepDeadline(clock, timeout);
   const walkOf = (shown, told) => answeredWalk(readStep({ shown, until, recordsTurn: turn !== undefined }), readStepAnswers({ reachPort, member, kept, clock, told, turn, asking }), 'the read step');
   let reading;
   try {
@@ -89,8 +90,7 @@ const THE_TURN = 'the turn';
 async function turnBy(turn, until, clock, asking) {
   asking.add(THE_TURN);
   try {
-    const done = await byDeadline(turn().finally(() => asking.delete(THE_TURN)), until, clock);
-    return done.late ? { turnFailed: GIVEN_UP, gaveUp: true } : done.value;
+    return await turnRecordedBy(() => turn().finally(() => asking.delete(THE_TURN)), until, clock);
   } catch (error) {
     return { turnFailed: messageOf(error) };
   }
@@ -113,28 +113,5 @@ async function answerOfRead(reachPort, member, id) {
     return { id, failed: messageOf(error) };
   }
 }
-
-/**
- * `work`'s value, or `{ late: true }` where `until` comes first. Work given up on goes on, and a
- * failure it meets later is handled by the race it lost, so it never ends the process that gave up on it.
- *
- * @template T
- * @param {Promise<T>} work
- * @param {number} until milliseconds since the epoch
- * @param {import('../system-clock.mjs').Clock} clock
- * @returns {Promise<{ value: T } | { late: true }>}
- * @throws what `work` throws before `until`
- */
-export async function byDeadline(work, until, clock) {
-  const timer = new AbortController();
-  const late = clock.sleep(Math.max(0, until - clock.now()), { signal: timer.signal }).then(() => LATE, () => LATE);
-  try {
-    return await Promise.race([work.then((value) => ({ value })), late]);
-  } finally {
-    timer.abort();
-  }
-}
-
-const LATE = Object.freeze({ late: true });
 
 const messageOf = (error) => error?.message ?? String(error);

@@ -30,7 +30,7 @@ export function isAccountedFor(name, ended, help) {
   const isDoor = help.stdout === '';
   const contract = contractIn(isDoor ? help.stderr : help.stdout);
   if (contract === undefined) return false;
-  if (isDoor && ended.status === 2) return typeof lastValue(ended.stdout)?.ended === 'string';
+  if (isDoor && ended.status === 2) return ended.stderr !== '' && (ended.stdout === '' || typeof lastValue(ended.stdout)?.ended === 'string');
   const said = isDoor ? ended.stderr : ended.stdout;
   if (said === (isDoor ? help.stderr : help.stdout)) return true;
   const codes = Object.keys(contract.refuses);

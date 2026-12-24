@@ -60,7 +60,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"/path/to/agent-board/dist/codex-hooks/board-state.mjs\" --harness codex",
+            "command": "node \"/path/to/agent-board/dist/codex-hooks/board-state.mjs\" --harness codex --timeout 2000",
             "timeout": 3
           }
         ]

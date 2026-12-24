@@ -103,12 +103,10 @@ describe('board-receive on a local board', () => {
   /** The command line that runs an agy-row receiver on `session`, its outcome written to `out`. */
   const agyReceiverInto = (out, receiverSession) => `exec ${[process.execPath, RECEIVE, '--as', critic, '--harness', 'agy', '--session', receiverSession].map(quoted).join(' ')} > ${quoted(out)}`;
 
-  test("A4 fed Claude Code's UserPromptSubmit, whose prompt shows a message, a receiver writes read for that message, then hands over the next one with exit 2", async () => {
-    const [first, second] = [await post('one'), await post('two')];
-    const prompt = `Stop hook blocking error from command "SessionStart:startup": ${frameOf(first, 'one')}`;
-    const { status, stdout, stderr } = await receive(['--harness', 'claude'], harnessEvent('claude', 'UserPromptSubmit', { prompt }));
-    assert.deepEqual([status, JSON.parse(stdout), stderr], [2, { read: [first.id], queued: [], refused: [], kept: [], handedOver: [second.id], failed: [], ended: 'handed-over' }, frameOf(second, 'two')]);
-    assert.equal(typeof (await board.run(['facts', first.id, '--as', critic])).value.read, 'string');
+  test("A4 fed Claude Code's UserPromptSubmit, a receiver hands over the message waiting with exit 2, printing nothing on standard output", async () => {
+    const waiting = await post('one');
+    const { status, stdout, stderr } = await receive(['--harness', 'claude'], harnessEvent('claude', 'UserPromptSubmit', { prompt: 'hello' }));
+    assert.deepEqual([status, stdout, stderr], [2, '', frameOf(waiting, 'one')]);
   });
 
   test("A5 a receiver run in a terminal whose owner is killed outright ends by itself, its member's end recorded, though its outputs went with the terminal", { skip: terminalHere().leftOut }, async ({ signal }) => {
@@ -246,7 +244,7 @@ for (const [kind, { open, verifiedBy }] of Object.entries(BOARDS)) {
       await eventually(signal, isPresent, (present) => present, 'the earlier receiver makes its member present');
       const newer = await receiving('the-newer-session');
       const [earlierStatus] = await settles(signal, earlier.exited, 'the earlier receiver ends once a newer one is armed');
-      assert.deepEqual([earlierStatus, JSON.parse(await earlier.stdout)], [0, { read: [], queued: [], refused: [], kept: [], handedOver: [], failed: [], ended: 'newer-receiver' }]);
+      assert.deepEqual([earlierStatus, JSON.parse(await earlier.stdout)], [0, { handedOver: [], failed: [], ended: 'newer-receiver' }]);
       const { value: posted } = await board.run(['post', '--from', builder, '--to', critic, 'for the newer receiver']);
       const [newerStatus] = await settles(signal, newer.exited, 'the newer receiver ends once it has handed the message over');
       assert.deepEqual([newerStatus, await newer.stdout], [0, frameShown(posted, { from: builder, text: 'for the newer receiver', verifiedBy })]);

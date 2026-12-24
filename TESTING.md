@@ -121,7 +121,8 @@ has passed is seen on a marker, a message to a member no session serves, and nev
 A harness's cases share its sessions in order, one file a harness, and the files run
 side by side. Three cases in each are real-system cases, which only a real process can show: the harness killed outright
 mid-turn, and its window closed under it, each leaving its member offline until a session that takes it up reads what
-it was posted; and the harness killed outright between turns, whose waiting receiver records its end. pi has one more, in `pi-extension.integration.mjs`: its print mode ends
+it was posted; and the harness killed outright between turns, whose waiting receiver records its end. One case asks the harness itself whether its user is
+shown why the board refused a door, in the session's own window. pi has one more, in `pi-extension.integration.mjs`: its print mode ends
 while a receiver does not stop, which holds pi open unless the extension lets go.
 
 **A board that accepts a connection and never answers** is a stand-in case, in `nats-doors.integration.mjs`:

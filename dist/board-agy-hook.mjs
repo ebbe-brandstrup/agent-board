@@ -3956,17 +3956,20 @@ var EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 var Answer = class {
   /**
    * @param {unknown} value the one JSON value to print
-   * @param {{ exitCode?: number, stderr?: string, stdout?: string, refusal?: unknown, gaveUp?: boolean }} [how] `stdout` is text printed
+   * @param {{ exitCode?: number, stderr?: string, stdout?: string, refusal?: unknown, gaveUp?: boolean, told?: string }} [how] `stdout` is text printed
    *   alone on standard output in place of the value, for a harness that takes the output whole; `refusal` is said in
-   *   place of the value, as a thrown error is: a `BoardRefusal` as it is, anything else as `board-failed`
+   *   place of the value, as a thrown error is: a `BoardRefusal` as it is, anything else as `board-failed`; `told` is
+   *   one sentence the user of the harness that runs the command must be told, which a harness's door puts in its
+   *   harness's shape
    */
-  constructor(value, { exitCode = EXIT.success, stderr, stdout, refusal, gaveUp = false } = {}) {
+  constructor(value, { exitCode = EXIT.success, stderr, stdout, refusal, gaveUp = false, told } = {}) {
     this.value = value;
     this.exitCode = exitCode;
     if (stderr !== void 0) this.stderr = stderr;
     if (stdout !== void 0) this.stdout = stdout;
     if (refusal !== void 0) this.refusal = refusal;
     if (gaveUp) this.gaveUp = true;
+    if (told !== void 0) this.told = told;
     Object.freeze(this);
   }
 };
@@ -4043,8 +4046,7 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 5e4,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
-    readWithin: 2e4,
-    hook: { waits: false, output: "value" }
+    hook: { waits: false, output: "systemMessage" }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -4060,7 +4062,6 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
-    readWithin: 6e4,
     hook: { waits: false, output: "value" }
   }),
   codex: row({
@@ -4077,8 +4078,7 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 1e5,
     lineEndBytes: 1,
     longestWait: Infinity,
-    readWithin: 2e4,
-    hook: { waits: true, output: "nothing" }
+    hook: { waits: true, output: "systemMessage" }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
@@ -4094,7 +4094,6 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 9500,
     lineEndBytes: 2,
     longestWait: Infinity,
-    readWithin: 45e3,
     hook: { waits: false, output: "value" }
   })
 });
@@ -4263,7 +4262,6 @@ var READ_ASKS = Object.freeze({
   letGoStale: "let-go-stale"
 });
 var NOT_ASKED = "the deadline came before it was asked for";
-var GIVEN_UP = "the board did not answer by the deadline";
 var STILL_ASKED = "an earlier ask of it still waits on the board";
 function* readStep({ shown, until, recordsTurn = false, stillAsked = [] }) {
   if (!Number.isFinite(until)) throw new RangeError(`a read step ends by a time, not ${until}`);
@@ -4301,14 +4299,11 @@ function readStepOutcome({ answers, keptIds, keeping, held, turn }) {
   return {
     ...outcome2,
     ...why === void 0 ? {} : { readFailed: why },
+    ...keeping.failed === void 0 ? {} : { keepFailed: keeping.failed },
     ...turn.turnFailed === void 0 ? {} : { turnFailed: turn.turnFailed },
     ...refusal === void 0 ? {} : { refusal: { code: refusal.refused, message: refusal.message } },
     ...gaveUp ? { gaveUp: true } : {}
   };
-}
-function whyNotRead({ readFailed, kept }) {
-  if (readFailed === void 0) return void 0;
-  return kept.length === 0 ? `a read was not written: ${readFailed}` : `${kept.length === 1 ? "a read was" : "reads were"} not written: ${readFailed}; ${kept.join(", ")} kept on this machine, and asked for again at the member's next read step here`;
 }
 function keepingFailure(keeping, held) {
   if (keeping.failed !== void 0) return `the reads shown could not be kept on this machine, so one the board did not answer now is not asked for again: ${keeping.failed}`;
@@ -4407,9 +4402,31 @@ function shownText(message) {
   return content.filter((part) => part?.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
 }
 
+// src/receiver/step-wait.mjs
+var STEP_WAIT_MS = 5e3;
+var GIVEN_UP = "the board did not answer by the deadline";
+function stepDeadline(clock, timeout2) {
+  return clock.now() + Math.min(timeout2 ?? Infinity, STEP_WAIT_MS);
+}
+async function byDeadline(work, until, clock) {
+  if (until === Infinity) return { value: await work };
+  const timer = new AbortController();
+  const late = clock.sleep(Math.max(0, until - clock.now()), { signal: timer.signal }).then(() => LATE, () => LATE);
+  try {
+    return await Promise.race([work.then((value) => ({ value })), late]);
+  } finally {
+    timer.abort();
+  }
+}
+var LATE = Object.freeze({ late: true });
+async function turnRecordedBy(turn, until, clock) {
+  const done = await byDeadline(turn(), until, clock);
+  return done.late ? { turnFailed: GIVEN_UP, gaveUp: true } : done.value;
+}
+
 // src/receiver/read-door.mjs
 async function readWhatWasShown({ reachPort, member, harness, input, kept, clock, timeout: timeout2, turn, asking, readFile: readFile6, writeFile: writeFile3 }) {
-  const until = clock.now() + Math.min(timeout2 ?? Infinity, harness.readWithin);
+  const until = stepDeadline(clock, timeout2);
   const walkOf = (shown, told) => answeredWalk(readStep({ shown, until, recordsTurn: turn !== void 0 }), readStepAnswers({ reachPort, member, kept, clock, told, turn, asking }), "the read step");
   let reading;
   try {
@@ -4439,8 +4456,7 @@ var THE_TURN = "the turn";
 async function turnBy(turn, until, clock, asking) {
   asking.add(THE_TURN);
   try {
-    const done = await byDeadline(turn().finally(() => asking.delete(THE_TURN)), until, clock);
-    return done.late ? { turnFailed: GIVEN_UP, gaveUp: true } : done.value;
+    return await turnRecordedBy(() => turn().finally(() => asking.delete(THE_TURN)), until, clock);
   } catch (error) {
     return { turnFailed: messageOf(error) };
   }
@@ -4460,16 +4476,6 @@ async function answerOfRead2(reachPort, member, id) {
     return { id, failed: messageOf(error) };
   }
 }
-async function byDeadline(work, until, clock) {
-  const timer = new AbortController();
-  const late = clock.sleep(Math.max(0, until - clock.now()), { signal: timer.signal }).then(() => LATE, () => LATE);
-  try {
-    return await Promise.race([work.then((value) => ({ value })), late]);
-  } finally {
-    timer.abort();
-  }
-}
-var LATE = Object.freeze({ late: true });
 var messageOf = (error) => error?.message ?? String(error);
 
 // src/receiver/session-member.mjs
@@ -4503,6 +4509,32 @@ async function recordTurnBeside({ board, member, harness, given: given2, at, pro
     return { turnFailed: error.message };
   }
 }
+
+// src/receiver/step-told.mjs
+function stepTells(outcome2, event) {
+  const read2 = whyNotRead(outcome2);
+  const turn = outcome2.turnFailed === void 0 ? void 0 : TURN_EVENTS[event];
+  if (turn === void 0) return read2;
+  if (read2 === void 0) return `${turn.subject} was not recorded, as ${outcome2.turnFailed}; ${turn.means}`;
+  if (sharesCause(outcome2)) return `${read2}; for the same reason, ${turn.subject} was not recorded; ${turn.means}`;
+  return `${read2}; and ${turn.subject} was not recorded, as ${outcome2.turnFailed}; ${turn.means}`;
+}
+function whyNotRead({ readFailed, keepFailed, kept = [], refusal }) {
+  if (readFailed === void 0) return void 0;
+  if (keepFailed !== void 0) return `a read of yours was not written${refusal === void 0 ? "" : `, as the board refused it, ${refusal.code}: ${refusal.message},`} and could not be kept on this machine, so it is not asked for again: ${keepFailed}`;
+  if (kept.length === 0) return `a read of yours was not written: ${readFailed}`;
+  if (refusal !== void 0) return `the board refused a read of yours, ${refusal.code}: ${refusal.message}; put that right, and the read, kept on this machine, is asked for again by itself`;
+  return `a read of yours is not written yet, as ${readFailed}; it is kept on this machine and asked for again by itself`;
+}
+function sharesCause({ readFailed, refusal, turnFailed }) {
+  const read2 = readFailed === NOT_ASKED ? GIVEN_UP : readFailed;
+  return turnFailed === read2 || turnFailed === refusal?.message || read2?.endsWith(`: ${turnFailed}`) === true;
+}
+var TURN_EVENTS = Object.freeze({
+  "turn-started": { subject: "the start of your turn", means: "the turn's next event that the board records starts it" },
+  "turn-ended": { subject: "the end of your turn", means: "others see you working until your turn's claim lapses, unless a later event of yours is recorded first" },
+  "harness-ended": { subject: "the end of your session", means: "others see you offline once the board finds its process gone, and deaf where it cannot look" }
+});
 
 // src/agy/receiver-command.mjs
 import path2 from "node:path";
@@ -4576,23 +4608,27 @@ async function agyHook(name, { env, input, io: io2 }) {
     const event = eventOf(input);
     if (event.conversationId !== event.rootConversationId) return { stdout: NOTHING, stderr: "" };
     const turn = async () => recordTurnBeside({ board: io2.board, member, harness: harnessRow("agy"), given: { input, event: eventName, session: event.conversationId }, at: await io2.eventTime(), process: await io2.harnessProcess() });
-    const turnReport = recordsTurnInItsReadStep ? "" : turnFailureLine(name, (await turn()).turnFailed);
-    const answered3 = await answeredOrNothing(name, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2, turn }));
-    return { stdout: answered3.stdout, stderr: turnReport + answered3.stderr, ...answered3.gaveUp ? { gaveUp: true } : {} };
+    const until = stepDeadline(io2.clock);
+    const turnRecorded = recordsTurnInItsReadStep ? {} : await turnRecordedBy(turn, until, io2.clock);
+    const answered3 = await answeredOrNothing(name, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2, turn, until }), recordsTurnInItsReadStep ? Infinity : until, io2.clock);
+    const gaveUp = turnRecorded.gaveUp === true || answered3.gaveUp === true;
+    return { stdout: answered3.stdout, stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow("agy"), eventName))) + answered3.stderr, ...gaveUp ? { gaveUp: true } : {} };
   } catch (error) {
     return { stdout: NOTHING, stderr: failureLine(name, error.message) };
   }
 }
-async function answeredOrNothing(name, answer) {
+async function answeredOrNothing(name, answer, until, clock) {
   try {
-    const answered3 = await answer();
+    const done = await byDeadline(answer(), until, clock);
+    if (done.late) return { stdout: NOTHING, stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
+    const answered3 = done.value;
     return typeof answered3 === "string" ? { stdout: answered3, stderr: "" } : { stderr: "", ...answered3 };
   } catch (error) {
     return { stdout: NOTHING, stderr: failureLine(name, error.message) };
   }
 }
-function turnFailureLine(name, turnFailed) {
-  return turnFailed === void 0 ? "" : failureLine(name, `its turn event was not recorded: ${turnFailed}`);
+function toldLine(name, told) {
+  return told === void 0 ? "" : failureLine(name, told);
 }
 function failureLine(name, why) {
   return `board-agy-hook ${name}: ${why}
@@ -4605,10 +4641,9 @@ function eventOf(input) {
   }
   return event;
 }
-async function markFramedMessagesRead({ name, input, member, io: io2, turn }) {
-  const step = await readWhatWasShown({ reachPort: io2.port, member, harness: harnessRow("agy"), input, kept: await io2.keptReads(member), clock: io2.clock, turn, readFile: io2.readFile, writeFile: io2.writeFile });
-  const why = whyNotRead(step);
-  return { stdout: NOTHING, stderr: turnFailureLine(name, step.turnFailed) + (why === void 0 ? "" : failureLine(name, why)), ...step.gaveUp ? { gaveUp: true } : {} };
+async function markFramedMessagesRead({ name, input, member, io: io2, turn, until }) {
+  const step = await readWhatWasShown({ reachPort: io2.port, member, harness: harnessRow("agy"), input, kept: await io2.keptReads(member), clock: io2.clock, timeout: until - io2.clock.now(), turn, readFile: io2.readFile, writeFile: io2.writeFile });
+  return { stdout: NOTHING, stderr: toldLine(name, stepTells(step, meaningOf(harnessRow("agy"), "PostInvocation"))), ...step.gaveUp ? { gaveUp: true } : {} };
 }
 async function sendBackToStartReceiver({ event, member, pluginRoot, io: io2 }) {
   const record = sendBackRecordOf(event);

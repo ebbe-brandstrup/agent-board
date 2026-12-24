@@ -205,14 +205,6 @@ its entry behind, and every look and every commit reads the record whole. So the
 unread messages times the sessions they were handed to, not by its history. Revisit if a member's record is seen grow: an entry could go once its
 session's receiver has been retired for longer than any run lasts.
 
-## A receiver arms only once its read step ends
-
-A receiver armed by its session's events first marks read each message the event showed and every other read its member
-keeps on that machine, then arms. With the board out of reach that step lasts until its harness's bound, 20 seconds on
-Claude Code, and what is not answered by then stays kept. Until the receiver arms, its member reads `deaf` where no turn
-runs. A receiver given `--timeout` whose step used all of it ends without arming. Revisit if a session is seen unarmed
-for that long while the board is in reach: the receiver would then arm first and ask for the reads beside its wait.
-
 ## A hand-over that fails is not retried in the same run
 
 A receiver of Claude Code or pi commits its wake and then hands it over by exiting, which is what keeps a run of a
@@ -729,14 +721,12 @@ and the read step are.
 A read a session's model was shown is kept on the machine where it was shown, before anything waits on the board, and
 asked for again by a later read step of the same member there: a door's, or that member's receiver's once it is armed
 and after each renewal of its lease. Where no such step reaches the board within seven days, as for a member that never
-runs there again or a board out of reach all that time, the read is let go by the next read step of any
-member of the board there, after that step's own asks, and its sender's undeliverable fact says no session was in reach
-to read the message, though a model read it. A read step that cannot keep the reads still asks for them once. Why a
-read was not written is in what the step prints, but Claude Code and Codex show their user only a refusal of the
-board's, so a read neither kept nor answered there is lost unseen. A step that fails before it reads what was shown, as one whose
-configuration cannot be read, keeps nothing, and on Claude Code and Codex, whose prompt no later event shows again, that
-read is lost the same way. Revisit when something that outlives a member's sessions on a machine, such as the local
-forwarder or a door of its own, can carry a kept read to the board.
+runs there again or a board out of reach all that time, the read is let go by the next read step of any member of the
+board there, after that step's own asks, and its sender's undeliverable fact says no session was in reach to read the
+message, though a model read it. A read neither kept nor answered is lost, and so, on Claude Code and Codex, whose
+prompt no later event shows again, is one whose step fails before it reads what was shown, as where the configuration
+cannot be read. The session's user is told, but for agy's. Revisit when something that outlives a member's sessions on a
+machine, such as the local forwarder or a door of its own, can carry a kept read to the board.
 
 ## Two machines that share one machine id are one host to the board
 
@@ -762,3 +752,30 @@ later runs at lower load. Either agy showed the killed run's saved output again 
 second hand-over, or the board made two. The flow now prints where each copy of the message stood when it fails so.
 A reader who meets it sees a message a second time and loses nothing. Revisit when the flow fails this way again: what
 it prints tells the two apart.
+
+## agy shows its user nothing a hook prints
+
+Every harness's door tells why the board refused it, or why a read was not written, by the harness's own means. agy 1.6.3
+has none: neither a hook's `systemMessage` nor its standard error with exit 1 appeared in a real session's window. It
+shows only its model a background command's output and the `Stop` hook's `reason`. Asking the model to pass a reason on
+would start a turn for each failure and leave the words to the model. The owner has accepted this. Revisit when agy shows
+its user a hook's message: its row then names that means, and the flow's case for it runs on agy too.
+
+## Claude Code's receiver tells its user nothing of its own refusal
+
+Claude Code shows its user nothing of a background hook, which the receiver is, but the wake it ends with. A cause that a
+hook the session waits on meets too, such as a missing board or a refused credential, is told by that hook. Two causes
+are not: the member's grants taken away, and a failure of the receiver's own while it serves. The member then reads
+`deaf` and its senders are told, but its user is not told why. Telling it by a wake loops, as each wake's prompt arms a
+receiver that is refused again, until Claude Code holds wakes back. The owner has accepted this. Revisit when Claude Code
+shows a background hook's message, or if a session is seen deaf this way: the receiver would keep its reason on the
+machine for the next prompt's hook to tell once.
+
+## A turn's end the board could not take leaves its member working until the turn lapses
+
+A harness's event waits on the board for 5 seconds at most, so a board that does not answer holds a session no longer
+than that, but for a Codex session's start, which waits for its receiver to arm. An event given up on is not kept. A lost start is made good by the turn's next event. A lost end leaves the member
+reading `working` until its turn lease has passed, 10 minutes by default, so a message sent meanwhile gets its
+undeliverable fact that much later; a receiver that waits still hands it over. The session's user is told, but for
+agy's. It takes a board out of reach just as a turn ends, and no event after it. Revisit if a member is seen working
+long after its turn: the event would be kept on the machine and recorded later, as a read is.

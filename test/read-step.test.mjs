@@ -1,6 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { GIVEN_UP, NOT_ASKED, READ_ASKS, readStep, STILL_ASKED, whyNotRead } from '../src/receiver/read-step.mjs';
+import { NOT_ASKED, READ_ASKS, readStep, STILL_ASKED } from '../src/receiver/read-step.mjs';
+import { GIVEN_UP } from '../src/receiver/step-wait.mjs';
 
 const read = (id) => ({ id, answered: 'read' });
 const boardRefusal = (id) => ({ id, refused: 'no-board', message: 'the server at nats://board did not answer', ofTheMessage: false });
@@ -102,12 +103,10 @@ test('a read the board holds for its forwarder is reported queued, and let go as
   assert.deepEqual([outcome.queued, asks.find(({ ask }) => ask === READ_ASKS.letGo).ids], [['a'], ['a']]);
 });
 
-test('why a read was not written is told whatever its cause, a refusal of the board included, with the reads kept', () => {
-  const refused = walked({ shown: ['a'] }, { [READ_ASKS.mark]: ({ id }) => boardRefusal(id) }).outcome;
-  const notKept = walked({ shown: ['a'] }, { [READ_ASKS.keep]: () => ({ failed: 'ENOSPC' }), [READ_ASKS.mark]: ({ id }) => ({ id, failed: 'closed' }) }).outcome;
-  assert.match(whyNotRead(refused), /no-board: the server at nats:\/\/board did not answer; a kept on this machine/);
-  assert.match(whyNotRead(notKept), /^a read was not written: the reads shown could not be kept/);
-  assert.equal(whyNotRead(walked({ shown: ['a'] }).outcome), undefined);
+test('a read shown that could not be kept is reported as keepFailed beside why it was not written, as it is lost', () => {
+  const { outcome } = walked({ shown: ['a'] }, { [READ_ASKS.keep]: () => ({ failed: 'ENOSPC' }), [READ_ASKS.mark]: ({ id }) => ({ id, failed: 'closed' }) });
+  assert.deepEqual([outcome.keepFailed, outcome.kept], ['ENOSPC', []]);
+  assert.equal(walked({ shown: ['a'] }).outcome.keepFailed, undefined);
 });
 
 test('a step with no time to end by is refused', () => {

@@ -72,7 +72,7 @@ test("a receiver that ends after the session's end means nothing, whatever it pr
 
 test("board-read's answer moves the reading; a refusal, a signal or an answer that is no read is told to the user, as what it is", () => {
   assert.deepEqual(readEndMeans(ok('{"read":["a"],"queued":[],"refused":[],"kept":["b"]}')), { answer: { read: ['a'], queued: [], refused: [], kept: ['b'] } });
-  assert.deepEqual(readEndMeans(ok('{"read":[],"queued":[],"refused":[],"kept":["b"],"readFailed":"the reads shown could not be kept: EACCES"}')), { answer: { read: [], queued: [], refused: [], kept: ['b'] }, tell: 'agent-board: board-read: the reads shown could not be kept: EACCES' });
+  assert.deepEqual(readEndMeans({ ...ok('{"read":[],"queued":[],"refused":[],"kept":["b"],"readFailed":"closed"}'), stderr: 'board-read: a read of yours is not written yet, as closed; it is kept on this machine and asked for again by itself\n' }), { answer: { read: [], queued: [], refused: [], kept: ['b'] }, tell: 'agent-board: board-read: a read of yours is not written yet, as closed; it is kept on this machine and asked for again by itself' });
   assert.deepEqual(readEndMeans(refused('board-read: no-board: no board here\n')), { tell: 'agent-board: board-read: no-board: no board here' });
   assert.deepEqual(readEndMeans(killedBy('SIGKILL')), { tell: 'agent-board: the command was ended by SIGKILL' });
   for (const missing of ['read', 'queued', 'refused', 'kept']) {
@@ -84,4 +84,8 @@ test("board-read's answer moves the reading; a refusal, a signal or an answer th
 test("board-state's success means nothing, and its refusal is told to the user", () => {
   assert.deepEqual(stateEndMeans(ok('{"state":"working"}')), {});
   assert.deepEqual(stateEndMeans(refused('board-state: no-board: no board here\n')), { tell: 'agent-board: board-state: no-board: no board here' });
+});
+
+test("board-state that succeeded with a sentence for its user, as for an event it gave up on, has it told to the user", () => {
+  assert.deepEqual(stateEndMeans({ ...ok('{"unrecorded":"late"}'), stderr: 'board-state: the end of your turn was not recorded, as late\n' }), { tell: 'agent-board: board-state: the end of your turn was not recorded, as late' });
 });

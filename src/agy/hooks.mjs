@@ -1,10 +1,11 @@
 import { BoardRefusal } from '../refusal.mjs';
 import { jsonObjectOrUndefined } from '../receiver/json-object.mjs';
-import { harnessRow } from '../receiver/harness-rows.mjs';
+import { harnessRow, meaningOf } from '../receiver/harness-rows.mjs';
 import { readWhatWasShown } from '../receiver/read-door.mjs';
-import { whyNotRead } from '../receiver/read-step.mjs';
 import { sessionMember } from '../receiver/session-member.mjs';
 import { recordTurnBeside } from '../receiver/state-door.mjs';
+import { stepTells } from '../receiver/step-told.mjs';
+import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from '../receiver/step-wait.mjs';
 import { typedPrompts } from '../receiver/transcript.mjs';
 import { receiverCommand, stopInstruction } from './receiver-command.mjs';
 import { stopDecision } from './stop.mjs';
@@ -27,11 +28,12 @@ const HOOKS = {
  * Answers one event of an agy hook, as the member the environment names, for the plugin's door
  * `board-agy-hook`. Each hook first records what the event it is run for means for the
  * conversation's turn, as the `agy` row maps it (`recordTurnBeside`), so the event runs no second
- * command, and then answers it. Whatever
+ * command, and then answers it, both by one deadline made as the hook starts (`stepDeadline`), so
+ * nothing the hook does waits on the board past it. Whatever
  * the board answers, what it prints is valid for the event: a failure, of the board or of the
  * event's shape, is reported in `stderr`, which agy logs, and the hook prints `{}`, so agy
- * goes on as it would without the plugin; a turn event that cannot be recorded is reported there
- * too, and the hook still answers. A session with no `BOARD_MEMBER` is not on the board, and a hook
+ * goes on as it would without the plugin; a turn event that cannot be recorded by the step's bound
+ * (`turnRecordedBy`) is reported there too, as `stepTells` says it, and the hook still answers. A session with no `BOARD_MEMBER` is not on the board, and a hook
  * in a subagent's conversation is not the session's: each prints `{}` and opens no board.
  *
  * @param {string} name `pre-invocation`, `post-invocation` or `stop`
@@ -57,29 +59,35 @@ export async function agyHook(name, { env, input, io }) {
     const event = eventOf(input);
     if (event.conversationId !== event.rootConversationId) return { stdout: NOTHING, stderr: '' };
     const turn = async () => recordTurnBeside({ board: io.board, member, harness: harnessRow('agy'), given: { input, event: eventName, session: event.conversationId }, at: await io.eventTime(), process: await io.harnessProcess() });
-    const turnReport = recordsTurnInItsReadStep ? '' : turnFailureLine(name, (await turn()).turnFailed);
-    const answered = await answeredOrNothing(name, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn }));
-    return { stdout: answered.stdout, stderr: turnReport + answered.stderr, ...(answered.gaveUp ? { gaveUp: true } : {}) };
+    const until = stepDeadline(io.clock);
+    const turnRecorded = recordsTurnInItsReadStep ? {} : await turnRecordedBy(turn, until, io.clock);
+    const answered = await answeredOrNothing(name, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, until }), recordsTurnInItsReadStep ? Infinity : until, io.clock);
+    const gaveUp = turnRecorded.gaveUp === true || answered.gaveUp === true;
+    return { stdout: answered.stdout, stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow('agy'), eventName))) + answered.stderr, ...(gaveUp ? { gaveUp: true } : {}) };
   } catch (error) {
     return { stdout: NOTHING, stderr: failureLine(name, error.message) };
   }
 }
 
 /**
- * The hook's answer, or `{}` with the failure reported where answering failed. An answer is what the
- * hook prints, or that with what it reports and whether it gave up on an ask at its deadline.
+ * The hook's answer, or `{}` with the failure reported where answering failed or `until` came first,
+ * which it then gives up at; a read step ends by the hook's deadline itself, and tells what it gave up
+ * on, so its hook is given `Infinity`. An answer is what the hook prints, or that with what it
+ * reports and whether it gave up on an ask at its deadline.
  */
-async function answeredOrNothing(name, answer) {
+async function answeredOrNothing(name, answer, until, clock) {
   try {
-    const answered = await answer();
+    const done = await byDeadline(answer(), until, clock);
+    if (done.late) return { stdout: NOTHING, stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
+    const answered = done.value;
     return typeof answered === 'string' ? { stdout: answered, stderr: '' } : { stderr: '', ...answered };
   } catch (error) {
     return { stdout: NOTHING, stderr: failureLine(name, error.message) };
   }
 }
 
-function turnFailureLine(name, turnFailed) {
-  return turnFailed === undefined ? '' : failureLine(name, `its turn event was not recorded: ${turnFailed}`);
+function toldLine(name, told) {
+  return told === undefined ? '' : failureLine(name, told);
 }
 
 function failureLine(name, why) {
@@ -97,14 +105,12 @@ function eventOf(input) {
 
 /**
  * Runs the read step (`readStep`) for what the model call showed, which records the hook's turn
- * once the reads are kept, by the agy row's `readWithin`; why a read was not written (`whyNotRead`),
- * a refusal of the board's included, and a turn not recorded, are reported on standard error, which
- * agy logs, and the hook prints `{}` whatever came of it.
+ * once the reads are kept, by `STEP_WAIT_MS`; what it left undone, as `stepTells` says it, is
+ * reported on standard error, which agy logs, and the hook prints `{}` whatever came of it.
  */
-async function markFramedMessagesRead({ name, input, member, io, turn }) {
-  const step = await readWhatWasShown({ reachPort: io.port, member, harness: harnessRow('agy'), input, kept: await io.keptReads(member), clock: io.clock, turn, readFile: io.readFile, writeFile: io.writeFile });
-  const why = whyNotRead(step);
-  return { stdout: NOTHING, stderr: turnFailureLine(name, step.turnFailed) + (why === undefined ? '' : failureLine(name, why)), ...(step.gaveUp ? { gaveUp: true } : {}) };
+async function markFramedMessagesRead({ name, input, member, io, turn, until }) {
+  const step = await readWhatWasShown({ reachPort: io.port, member, harness: harnessRow('agy'), input, kept: await io.keptReads(member), clock: io.clock, timeout: until - io.clock.now(), turn, readFile: io.readFile, writeFile: io.writeFile });
+  return { stdout: NOTHING, stderr: toldLine(name, stepTells(step, meaningOf(harnessRow('agy'), 'PostInvocation'))), ...(step.gaveUp ? { gaveUp: true } : {}) };
 }
 
 /**

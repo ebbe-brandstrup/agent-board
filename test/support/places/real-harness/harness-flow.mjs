@@ -1,6 +1,6 @@
 import { describe, before, after, afterEach, casesInOrder, eventually } from '../../values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { access, writeFile } from 'node:fs/promises';
+import { access, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { newLocalBoard } from '../local/board-factory.mjs';
 import { scratchFolders } from '../scratch.mjs';
@@ -377,6 +377,18 @@ export function harnessFlow(name) {
       if (endRecorded) assert.notEqual((await recordNow()).ended, undefined, 'the record names when its harness ended');
       await takenUpAndAskedAbout(signal, [posted], () => harness.fork(session));
       assert.notEqual(await sessionNow(), session);
+    });
+
+    test("a prompt whose board cannot be opened tells its user why, in the session's own window, as its harness shows a door's message", { skip: leftOutUnlessOffered(setup, 'tellsUser') }, async ({ signal }) => {
+      if (await window.ended()) window = await harness.start();
+      const config = board.envOf().BOARD_CONFIG;
+      await rename(config, `${config}.away`);
+      try {
+        await window.type('a prompt whose board cannot be opened');
+        await eventually(signal, () => window.screen(), (shown) => shown.includes('bad-config'), 'the window shows why the board could not be opened');
+      } finally {
+        await rename(`${config}.away`, config);
+      }
     });
   });
 }

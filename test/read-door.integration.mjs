@@ -7,7 +7,7 @@ import { framed } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { askedForKept, readWhatWasShown } from '../src/receiver/read-door.mjs';
 import { keptReadsIn } from '../src/receiver/kept-reads-folder.mjs';
-import { GIVEN_UP } from '../src/receiver/read-step.mjs';
+import { GIVEN_UP } from '../src/receiver/step-wait.mjs';
 import { READ } from '../src/receiver/commands.mjs';
 import { runSingleCommand } from '../src/command.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -160,7 +160,7 @@ async function readDoorReaching(stdin, { turnFailure, refusals } = {}) {
   return { io, reads: board.reads, turns, kept, keptAtTurn };
 }
 
-test("board-read records the turn its prompt event starts beside its read, claimed by the harness process it runs under, and a turn event it cannot record, refused or failed, is reported as turnFailed with its read still made", async () => {
+test("board-read records the turn its prompt event starts beside its read, claimed by the harness process it runs under, and a turn event it cannot record, refused or failed, is reported as turnFailed and told to its user, with its read still made", async () => {
   const shown = messageSaying('shown');
   const prompt = framed(shown, { reader: critic });
   const run = (reaches) => runSingleCommand('board-read', READ, ['--as', 'run/critic', '--harness', 'codex'], reaches.io);
@@ -177,25 +177,34 @@ test("board-read records the turn its prompt event starts beside its read, claim
     const outcome = await run(reaches);
     assert.deepEqual([outcome.exitCode, outcome.value.read, reaches.reads], [0, [shown.id.toString()], [[shown.id.toString(), 'run/critic']]], name);
     assert.match(outcome.value.turnFailed ?? '', why, name);
+    assert.equal(JSON.parse(outcome.stdout).systemMessage, `agent-board: the start of your turn was not recorded, as ${outcome.value.turnFailed}; the turn's next event that the board records starts it`, name);
   }
 });
 
-test("board-read refused by the board, as a member it does not let in, refuses with exit 1 in the refusal's words, and keeps the read", async () => {
+test("board-read refused by the board, as a member it does not let in, tells its Codex user in one sentence with the refusal's words, exit 0, and keeps the read", async () => {
   const shown = messageSaying('shown');
   const refusal = new BoardRefusal('not-granted', 'the credential is not run/critic\'s');
   const reaches = await readDoorReaching(harnessEvent('codex', 'UserPromptSubmit', { prompt: framed(shown, { reader: critic }) }), { refusals: { [shown.id.toString()]: refusal } });
   const outcome = await runSingleCommand('board-read', READ, ['--as', 'run/critic', '--harness', 'codex'], reaches.io);
-  assert.equal(outcome.exitCode, 1);
-  assert.match(outcome.stderr, /not-granted: the credential is not run\/critic's/);
+  assert.deepEqual([outcome.exitCode, JSON.parse(outcome.stdout)], [0, { systemMessage: "agent-board: the board refused a read of yours, not-granted: the credential is not run/critic's; put that right, and the read, kept on this machine, is asked for again by itself" }]);
   assert.deepEqual(await reaches.kept.held(), [shown.id.toString()]);
 });
 
-test('board-read whose board never answers a read says why on standard error, the read kept, as its harness shows a hook\'s errors', async () => {
+test('board-read whose board never answers a read tells its Codex user why, the read kept', async () => {
   const shown = messageSaying('shown');
   const reaches = await readDoorReaching(harnessEvent('codex', 'UserPromptSubmit', { prompt: framed(shown, { reader: critic }) }));
   const port = await reaches.io.port();
   port.markRead = () => new Promise(() => {});
   const outcome = await runSingleCommand('board-read', READ, ['--as', 'run/critic', '--harness', 'codex', '--timeout', '300'], reaches.io);
   assert.deepEqual([outcome.exitCode, outcome.gaveUp], [0, true]);
-  assert.match(outcome.stderr, new RegExp(`board-read: a read was not written: .*; ${shown.id} kept on this machine`));
+  assert.match(JSON.parse(outcome.stdout).systemMessage, /^agent-board: a read of yours is not written yet, as .*; it is kept on this machine and asked for again by itself$/);
+});
+
+test('board-read whose board never answers a read tells its pi user why on standard error, the read kept', async () => {
+  const shown = messageSaying('shown');
+  const reaches = await readDoorReaching(JSON.stringify({ messages: [{ role: 'user', content: [{ type: 'text', text: framed(shown, { reader: critic }) }] }] }));
+  const port = await reaches.io.port();
+  port.markRead = () => new Promise(() => {});
+  const outcome = await runSingleCommand('board-read', READ, ['--as', 'run/critic', '--harness', 'pi', '--timeout', '300'], reaches.io);
+  assert.deepEqual([outcome.exitCode, outcome.gaveUp, outcome.value.kept, outcome.stderr], [0, true, [shown.id.toString()], `board-read: a read of yours is not written yet, as ${GIVEN_UP}; it is kept on this machine and asked for again by itself\n`]);
 });

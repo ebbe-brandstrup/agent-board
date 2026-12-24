@@ -15,14 +15,14 @@
  *   messages framed there; the board's answer moves the session's reading (`afterReadAnswered`), so
  *   no later answer asks again, and an answer that brings no new message starts nothing. It awaits
  *   the read, as pi awaits the extension, so a read is written before pi goes on, and before it
- *   quits, for `READ_TIMEOUT_MS` at most: a read the board's forwarder has not decided by then is
+ *   quits, for the step's bound at most (`STEP_WAIT_MS`): a read the board's forwarder has not decided by then is
  *   left with the board, queued, and one that did not reach the board is kept on this machine and
  *   asked for again at the member's next read step here; a read whose door gave no answer is
  *   asked for again at the next answer. A message enters the conversation before any request carries it, even in a turn an exit
  *   cuts short, so its entering is not taken for a read.
  * - Each event pi's row maps to the session's turn, and its end event, is given to `board-state`,
  *   which the extension awaits, as pi awaits the extension, so the turn's events reach the record in
- *   the order pi runs them, before pi goes on.
+ *   the order pi runs them, before pi goes on, for the step's bound at most.
  * - Once the turn's end is recorded, it runs a receiver named for that event, which arms where the
  *   session has no receiver of its own, as after a wake pi took back into its editor.
  * - At `session_shutdown` it first asks its receivers to stop and lets go of them, and then records
@@ -39,11 +39,6 @@ import { afterReadAnswered, afterRequestEvent, NOTHING_READ_YET } from '../../sr
 import { PI_EVENTS, readEndMeans, receiverEndMeans, stateEndMeans, stepTaken, stepsOn } from '../../src/pi/steps.mjs';
 
 const PI = HARNESS_ROWS.pi;
-/**
- * The longest a read holds pi's step, in milliseconds: the bound agy's plugin gives the hook that
- * reads after its model answers, `PostInvocation`, the same read at the same moment of a turn.
- */
-const READ_TIMEOUT_MS = 60_000;
 
 export default function boardExtension(pi) {
   const receivers = new Set();
@@ -72,7 +67,7 @@ export default function boardExtension(pi) {
     const step = afterRequestEvent(PI, reading, { name, input: JSON.stringify(event) });
     reading = step.reading;
     if (step.read === undefined) return;
-    const means = readEndMeans(await run('board-read', ['--timeout', String(READ_TIMEOUT_MS)], step.read).ended);
+    const means = readEndMeans(await run('board-read', [], step.read).ended);
     if (means.answer !== undefined) reading = afterReadAnswered(reading, means.answer);
     told(ctx, means);
   };

@@ -75,8 +75,7 @@ const TEXT = '{text}';
  *   a process, so a hand-over made is held by the thread.
  *
  * `armedByEvents` says whether the harness arms a receiver from the session's own events, giving it
- * the event on standard input. Such a receiver first writes read for each message framed in what the
- * event shows, as its `read` names, then arms.
+ * the event on standard input, beside the synchronous `board-read` the same prompt event runs.
  *
  * `background` says in which of the harness's sessions it runs a receiver beside the session, as
  * `armedByEvents` or the harness's own start of it has it run: `{ by: 'always' }` in every one, and
@@ -117,12 +116,6 @@ const TEXT = '{text}';
  * waits a minute less than that limit, the room renewing takes. pi's extension, a codex receiver and
  * an agy background command run for as long as they are left to, so their rows wait without a limit.
  *
- * `readWithin` is the longest, in milliseconds, a read step at a door of the row waits on the board,
- * a door's own `--timeout` ending it sooner. It is under what the harness lets the door run: Codex
- * ends its prompt hook at 30 seconds and agy its model-call hook at 60, as the plugins' hooks files
- * give them, and pi's extension gives `board-read` a minute. Claude Code lets its receiver's hook run,
- * but the receiver arms only once its read step ends, so its row keeps the step as short as Codex's.
- *
  * `events` maps the harness's own names of its turn's events to what each means for the member's
  * record: `turn-started`, `in-turn`, which renews the turn's claim, or `turn-ended`. An event the
  * map does not name means nothing to the record. A row's events are its harness's, as
@@ -134,15 +127,15 @@ const TEXT = '{text}';
  * handlers are called with no event's name, and the agy plugin's door gives from the hook it is run
  * as, since each of agy's events runs a hook of its own.
  *
- * `hook` is how the harness runs the commands it runs as its hooks. `waits` is whether it waits for
- * the hook that starts a receiver to end, and for its outputs to close, before the session goes on,
- * as Codex does; such a receiver goes on in a copy of its own, apart from its hook, which watches
- * the harness process by its identity (`processReading`). Claude Code runs it as an `asyncRewake`
- * hook beside the session, pi's extension as its child and agy as a background command, so none of
- * them waits. `output` is what a door prints on standard output when it succeeds: `value`, its JSON
- * value, which Claude Code takes as an object whose keys it does not know it ignores, and which pi's
- * extension reads; or `nothing`, as Codex marks a hook failed whose output holds a key it does not
- * know.
+ * `hook` is how the harness runs its hooks. `waits`: whether it waits for the hook that starts a
+ * receiver, and for its outputs to close, before the session goes on, as Codex does; such a receiver
+ * goes on in a copy apart from its hook, which watches the harness process by its identity
+ * (`processReading`). `output`: how a door answers on standard output and tells its user what they
+ * must know: `value`, its JSON value, read by pi's extension and agy's plugin, the user told on
+ * standard error and a refusal exiting 1; or `systemMessage`, nothing, or `{ systemMessage }` alone,
+ * exit 0, which Claude Code and Codex show from a hook they wait on. Codex shows of a hook that exits
+ * 1 only that it failed, and fails one whose output holds a key it does not know; Claude Code gives a
+ * prompt hook's other output to its model.
  */
 export const HARNESS_ROWS = Object.freeze({
   claude: row({
@@ -159,8 +152,7 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: 50_000,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
-    readWithin: 20_000,
-    hook: { waits: false, output: 'value' },
+    hook: { waits: false, output: 'systemMessage' },
   }),
   pi: row({
     handOver: { by: 'exit', stream: 'stdout', status: 0 },
@@ -176,7 +168,6 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
-    readWithin: 60_000,
     hook: { waits: false, output: 'value' },
   }),
   codex: row({
@@ -193,8 +184,7 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: 100_000,
     lineEndBytes: 1,
     longestWait: Infinity,
-    readWithin: 20_000,
-    hook: { waits: true, output: 'nothing' },
+    hook: { waits: true, output: 'systemMessage' },
   }),
   agy: row({
     handOver: { by: 'exit', stream: 'stdout-alone', status: 0 },
@@ -210,7 +200,6 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: 9_500,
     lineEndBytes: 2,
     longestWait: Infinity,
-    readWithin: 45_000,
     hook: { waits: false, output: 'value' },
   }),
 });
@@ -328,7 +317,7 @@ const fromTheEvent = (source) => source.from === 'event';
 
 /**
  * Whether a receiver is given the event that starts it on standard input: where the session's
- * events arm it, so it reads their prompt, or where its row takes its session, its run or the
+ * events arm it, or where its row takes its session, its run or the
  * event's name from the event. A receiver that takes none of them from there reads nothing, since
  * a harness that starts it as a command may never close its standard input.
  *
@@ -354,7 +343,6 @@ export function stateDoorReadsEvent(harness) {
 
 /**
  * What an event means to its member's record, by the name its harness gives it.
- *
  * @param {object} harness
  * @param {string | undefined} name the event's name, as the harness gives it
  * @returns {'turn-started' | 'in-turn' | 'turn-ended' | undefined} undefined for an event the row

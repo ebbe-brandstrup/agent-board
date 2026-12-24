@@ -3965,17 +3965,20 @@ var EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 var Answer = class {
   /**
    * @param {unknown} value the one JSON value to print
-   * @param {{ exitCode?: number, stderr?: string, stdout?: string, refusal?: unknown, gaveUp?: boolean }} [how] `stdout` is text printed
+   * @param {{ exitCode?: number, stderr?: string, stdout?: string, refusal?: unknown, gaveUp?: boolean, told?: string }} [how] `stdout` is text printed
    *   alone on standard output in place of the value, for a harness that takes the output whole; `refusal` is said in
-   *   place of the value, as a thrown error is: a `BoardRefusal` as it is, anything else as `board-failed`
+   *   place of the value, as a thrown error is: a `BoardRefusal` as it is, anything else as `board-failed`; `told` is
+   *   one sentence the user of the harness that runs the command must be told, which a harness's door puts in its
+   *   harness's shape
    */
-  constructor(value, { exitCode = EXIT.success, stderr, stdout, refusal, gaveUp = false } = {}) {
+  constructor(value, { exitCode = EXIT.success, stderr, stdout, refusal, gaveUp = false, told } = {}) {
     this.value = value;
     this.exitCode = exitCode;
     if (stderr !== void 0) this.stderr = stderr;
     if (stdout !== void 0) this.stdout = stdout;
     if (refusal !== void 0) this.refusal = refusal;
     if (gaveUp) this.gaveUp = true;
+    if (told !== void 0) this.told = told;
     Object.freeze(this);
   }
 };
@@ -20768,8 +20771,7 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 5e4,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
-    readWithin: 2e4,
-    hook: { waits: false, output: "value" }
+    hook: { waits: false, output: "systemMessage" }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -20785,7 +20787,6 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
-    readWithin: 6e4,
     hook: { waits: false, output: "value" }
   }),
   codex: row({
@@ -20802,8 +20803,7 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 1e5,
     lineEndBytes: 1,
     longestWait: Infinity,
-    readWithin: 2e4,
-    hook: { waits: true, output: "nothing" }
+    hook: { waits: true, output: "systemMessage" }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
@@ -20819,7 +20819,6 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 9500,
     lineEndBytes: 2,
     longestWait: Infinity,
-    readWithin: 45e3,
     hook: { waits: false, output: "value" }
   })
 });
@@ -21001,7 +21000,6 @@ var READ_ASKS = Object.freeze({
   letGoStale: "let-go-stale"
 });
 var NOT_ASKED = "the deadline came before it was asked for";
-var GIVEN_UP = "the board did not answer by the deadline";
 var STILL_ASKED = "an earlier ask of it still waits on the board";
 function* readStep({ shown, until, recordsTurn = false, stillAsked = [] }) {
   if (!Number.isFinite(until)) throw new RangeError(`a read step ends by a time, not ${until}`);
@@ -21039,14 +21037,11 @@ function readStepOutcome({ answers, keptIds, keeping, held, turn }) {
   return {
     ...outcome2,
     ...why === void 0 ? {} : { readFailed: why },
+    ...keeping.failed === void 0 ? {} : { keepFailed: keeping.failed },
     ...turn.turnFailed === void 0 ? {} : { turnFailed: turn.turnFailed },
     ...refusal === void 0 ? {} : { refusal: { code: refusal.refused, message: refusal.message } },
     ...gaveUp ? { gaveUp: true } : {}
   };
-}
-function whyNotRead({ readFailed, kept }) {
-  if (readFailed === void 0) return void 0;
-  return kept.length === 0 ? `a read was not written: ${readFailed}` : `${kept.length === 1 ? "a read was" : "reads were"} not written: ${readFailed}; ${kept.join(", ")} kept on this machine, and asked for again at the member's next read step here`;
 }
 function keepingFailure(keeping, held) {
   if (keeping.failed !== void 0) return `the reads shown could not be kept on this machine, so one the board did not answer now is not asked for again: ${keeping.failed}`;
@@ -21141,9 +21136,31 @@ function shownText(message) {
   return content.filter((part) => part?.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
 }
 
+// src/receiver/step-wait.mjs
+var STEP_WAIT_MS = 5e3;
+var GIVEN_UP = "the board did not answer by the deadline";
+function stepDeadline(clock, timeout2) {
+  return clock.now() + Math.min(timeout2 ?? Infinity, STEP_WAIT_MS);
+}
+async function byDeadline(work, until, clock) {
+  if (until === Infinity) return { value: await work };
+  const timer = new AbortController();
+  const late = clock.sleep(Math.max(0, until - clock.now()), { signal: timer.signal }).then(() => LATE, () => LATE);
+  try {
+    return await Promise.race([work.then((value) => ({ value })), late]);
+  } finally {
+    timer.abort();
+  }
+}
+var LATE = Object.freeze({ late: true });
+async function turnRecordedBy(turn, until, clock) {
+  const done = await byDeadline(turn(), until, clock);
+  return done.late ? { turnFailed: GIVEN_UP, gaveUp: true } : done.value;
+}
+
 // src/receiver/read-door.mjs
 async function readWhatWasShown({ reachPort, member, harness, input, kept, clock, timeout: timeout2, turn, asking, readFile: readFile6, writeFile: writeFile3 }) {
-  const until = clock.now() + Math.min(timeout2 ?? Infinity, harness.readWithin);
+  const until = stepDeadline(clock, timeout2);
   const walkOf = (shown, told) => answeredWalk(readStep({ shown, until, recordsTurn: turn !== void 0 }), readStepAnswers({ reachPort, member, kept, clock, told, turn, asking }), "the read step");
   let reading;
   try {
@@ -21176,8 +21193,7 @@ var THE_TURN = "the turn";
 async function turnBy(turn, until, clock, asking) {
   asking.add(THE_TURN);
   try {
-    const done = await byDeadline(turn().finally(() => asking.delete(THE_TURN)), until, clock);
-    return done.late ? { turnFailed: GIVEN_UP, gaveUp: true } : done.value;
+    return await turnRecordedBy(() => turn().finally(() => asking.delete(THE_TURN)), until, clock);
   } catch (error) {
     return { turnFailed: messageOf(error) };
   }
@@ -21197,17 +21213,33 @@ async function answerOfRead2(reachPort, member, id) {
     return { id, failed: messageOf(error) };
   }
 }
-async function byDeadline(work, until, clock) {
-  const timer = new AbortController();
-  const late = clock.sleep(Math.max(0, until - clock.now()), { signal: timer.signal }).then(() => LATE, () => LATE);
-  try {
-    return await Promise.race([work.then((value) => ({ value })), late]);
-  } finally {
-    timer.abort();
-  }
-}
-var LATE = Object.freeze({ late: true });
 var messageOf = (error) => error?.message ?? String(error);
+
+// src/receiver/step-told.mjs
+function stepTells(outcome2, event) {
+  const read2 = whyNotRead(outcome2);
+  const turn = outcome2.turnFailed === void 0 ? void 0 : TURN_EVENTS[event];
+  if (turn === void 0) return read2;
+  if (read2 === void 0) return `${turn.subject} was not recorded, as ${outcome2.turnFailed}; ${turn.means}`;
+  if (sharesCause(outcome2)) return `${read2}; for the same reason, ${turn.subject} was not recorded; ${turn.means}`;
+  return `${read2}; and ${turn.subject} was not recorded, as ${outcome2.turnFailed}; ${turn.means}`;
+}
+function whyNotRead({ readFailed, keepFailed, kept = [], refusal }) {
+  if (readFailed === void 0) return void 0;
+  if (keepFailed !== void 0) return `a read of yours was not written${refusal === void 0 ? "" : `, as the board refused it, ${refusal.code}: ${refusal.message},`} and could not be kept on this machine, so it is not asked for again: ${keepFailed}`;
+  if (kept.length === 0) return `a read of yours was not written: ${readFailed}`;
+  if (refusal !== void 0) return `the board refused a read of yours, ${refusal.code}: ${refusal.message}; put that right, and the read, kept on this machine, is asked for again by itself`;
+  return `a read of yours is not written yet, as ${readFailed}; it is kept on this machine and asked for again by itself`;
+}
+function sharesCause({ readFailed, refusal, turnFailed }) {
+  const read2 = readFailed === NOT_ASKED ? GIVEN_UP : readFailed;
+  return turnFailed === read2 || turnFailed === refusal?.message || read2?.endsWith(`: ${turnFailed}`) === true;
+}
+var TURN_EVENTS = Object.freeze({
+  "turn-started": { subject: "the start of your turn", means: "the turn's next event that the board records starts it" },
+  "turn-ended": { subject: "the end of your turn", means: "others see you working until your turn's claim lapses, unless a later event of yours is recorded first" },
+  "harness-ended": { subject: "the end of your session", means: "others see you offline once the board finds its process gone, and deaf where it cannot look" }
+});
 
 // src/receiver/receiver-asks.mjs
 var ASKS3 = Object.freeze({
@@ -21525,17 +21557,18 @@ var DOOR_REFUSALS = Object.freeze({
 var harnessesWhere = (holds) => Object.keys(HARNESS_ROWS).filter((name) => holds(HARNESS_ROWS[name])).join(", ").replace(/, (?=[^,]*$)/, " and ");
 var handingOverOn = (stream) => harnessesWhere(({ handOver }) => handOver.stream === stream);
 var RECEIVE = harnessDoor({
+  name: "board-receive",
   form: "[--session <name>] [--session-start <name>] [--event <name>] [--timeout <ms>] [--harness-process <process>]",
   does: [
     "Hands the member's messages to its session as they come: the unread ones this run of the session was not handed yet, oldest first, no oftener than the board's wake interval.",
     `On ${harnessesWhere(({ handOver }) => handOver.by === "exit")} it ends once it has handed some over, and its harness has the next receiver started; on ${harnessesWhere(({ handOver }) => handOver.by === "command")} it goes on.`,
     "It also ends when the session ends or a newer receiver replaces it, and, waking nobody, after --timeout milliseconds.",
-    `Before it waits, it records what the event it is started for means for the session's turn, but for a turn's end, which \`board-state\` records, and on ${harnessesWhere(({ armedByEvents }) => armedByEvents)} marks read each message that event shows.`,
+    "It records no turn and marks nothing read that a session was shown: the harness's other doors do. As it serves, it asks the board again for each read the member keeps on this machine.",
     `On ${harnessesWhere(receiverReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ session }) => session.from === "argument")} --session names the session, and --event the event; on ${harnessesWhere(({ run: run2 }) => run2.from === "argument")} --session-start gives the reason a session started.`,
     `On ${harnessesWhere(({ hook }) => hook.waits)}, which waits for its hooks to end, the hook starts the receiver apart from itself, giving it --harness-process, and ends once that one listens.`
   ].join(" "),
   prints: [
-    "One JSON value when it ends: { read, queued, refused, kept, handedOver, failed, ended }, `kept` the reads the board did not answer, which it asks for again while it serves, `ended` saying why, such as `handed-over`, `newer-receiver` or `timeout`, or for one that never listened `not-needed` (at the end of a turn, one already serves the session), `not-armed` (its harness runs none in the background here) or `harness-process-unknown` (it could not read which harness process it serves), with `turnFailed` or `readFailed` for a first step that failed.",
+    "One JSON value when it ends: { handedOver, failed, ended }, `ended` saying why, such as `handed-over`, `newer-receiver` or `timeout`, or for one that never listened `not-needed` (at the end of a turn, one already serves the session), `not-armed` (its harness runs none in the background here) or `harness-process-unknown` (it could not read which harness process it serves).",
     `The messages it hands over are on standard error, exit 2, on ${handingOverOn("stderr")}; in the value's \`text\` on ${handingOverOn("stdout")}; and in place of the value on ${handingOverOn("stdout-alone")}.`
   ].join(" "),
   refuses: { "no-harness-process": "the hook would start a receiver apart from itself and cannot read the harness process to have it watch, so none was started" },
@@ -21553,7 +21586,7 @@ var RECEIVE = harnessDoor({
     } };
     const asking = /* @__PURE__ */ new Set();
     try {
-      return leftAskingIf(asking, await received(asking, { member, harness, input, session, argument, event, runStart, atTurnEnd, timeout: timeout2, effects }, io2));
+      return leftAskingIf(asking, await received(asking, { member, harness, session, runStart, atTurnEnd, timeout: timeout2, effects }, io2));
     } catch (error) {
       await toldIfUnheard({ harness, session, error, effects, served: served2 });
       if (asking.size === 0) throw error;
@@ -21561,30 +21594,17 @@ var RECEIVE = harnessDoor({
     }
   }
 });
-async function received(asking, { member, harness, input, session, argument, event, runStart, atTurnEnd, timeout: timeout2, effects }, io2) {
-  const board = () => io2.board({ timeout: timeout2 });
-  const turn = atTurnEnd ? void 0 : async () => recordTurnBeside({ board, member, harness, given: { input, session: argument, event }, at: await io2.eventTime(), process: await effects.harnessProcess() });
+async function received(asking, { member, harness, session, runStart, atTurnEnd, timeout: timeout2, effects }, io2) {
   const kept = await io2.keptReads(member);
-  const commandEnd = timeout2 === void 0 ? void 0 : io2.clock.now() + timeout2;
-  const timeLeft = () => commandEnd === void 0 ? void 0 : Math.max(0, commandEnd - io2.clock.now());
-  const { refusal, gaveUp, ...reads } = await receiversReadStep({ board, member, harness, input, kept, clock: io2.clock, timeout: timeout2, turn, asking });
-  if (!runsInBackground(harness, io2.env)) return new Answer({ ...reads, ...NOT_ARMED });
-  const { port, wakeInterval, timing } = await board();
-  const outcome2 = await receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeLeft(), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
-  return answerFor({ ...reads, ...outcome2 });
+  if (!runsInBackground(harness, io2.env)) return new Answer(NOT_ARMED);
+  const { port, wakeInterval, timing } = await io2.board({ timeout: timeout2 });
+  const outcome2 = await receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeout2, interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
+  return answerFor(outcome2);
 }
 function leftAskingIf(asking, result) {
   if (asking.size === 0) return result;
   const answer = result instanceof Answer ? result : new Answer(result);
   return new Answer(answer.value, { exitCode: answer.exitCode, stderr: answer.stderr, stdout: answer.stdout, refusal: answer.refusal, gaveUp: true });
-}
-async function receiversReadStep({ board, member, harness, input, kept, clock, timeout: timeout2, turn, asking }) {
-  if (!harness.armedByEvents) return { ...NOTHING_READ, ...turn === void 0 ? {} : await turn() };
-  try {
-    return await readWhatWasShown({ reachPort: async () => (await board()).port, member, harness, input, kept, clock, timeout: timeout2, turn, asking });
-  } catch (error) {
-    return { ...NOTHING_READ, readFailed: error.message };
-  }
 }
 async function toldIfUnheard({ harness, session, error, effects, served: served2 }) {
   const heard = starterHears({ startedApart: effects.startedApart, served: served2, reading: effects.starterReads() });
@@ -21592,8 +21612,9 @@ async function toldIfUnheard({ harness, session, error, effects, served: served2
   if (notice !== void 0) await effects.run(notice);
 }
 var READ = harnessDoor({
+  name: "board-read",
   form: "[--timeout <ms>]",
-  does: "Marks read, as the member, each message shown in the harness's event on standard input, and records what the event means for the session's turn, where it means anything. It waits until the board's forwarder has recorded each read, or for --timeout milliseconds; a read not recorded by then stays on the board for the forwarder, and one not answered by then stays kept on this machine. A refusal of the board's, such as one of the member's credential, refuses the command, and the reads it concerned stay kept.",
+  does: `Marks read, as the member, each message shown in the harness's event on standard input, and records what the event means for the session's turn, where it means anything. It waits until the board's forwarder has recorded each read, for ${STEP_WAIT_MS / 1e3} seconds at most, or for --timeout milliseconds where that is shorter; a read not recorded by then stays on the board for the forwarder, and one not answered by then stays kept on this machine. A refusal of the board's, such as one of the member's credential, refuses the command, and the reads it concerned stay kept.`,
   prints: "{ read, queued, refused, kept }: the ids recorded, those waiting for the forwarder, { id, refused } for each the board would not mark, and those not answered by --timeout or at all, kept on this machine and asked for again at the member's next read step here, with `readFailed` saying why; with `turnFailed`, saying why, where the turn was not recorded.",
   refuses: { "outbox-full": REQUEST_REFUSALS["outbox-full"] },
   run: async ({ member, harness, timeout: timeout2 }, io2) => {
@@ -21601,44 +21622,69 @@ var READ = harnessDoor({
     const board = () => io2.board({ timeout: timeout2 });
     const turn = async () => recordTurnBeside({ board, member, harness, given: { input }, at: await io2.eventTime(), process: await io2.harnessProcess() });
     const { refusal, gaveUp, ...outcome2 } = await readWhatWasShown({ reachPort: async () => (await board()).port, member, harness, input, kept: await io2.keptReads(member), clock: io2.clock, timeout: timeout2, turn, readFile: io2.readFile, writeFile: io2.writeFile });
-    const why = whyNotRead(outcome2);
-    return new Answer(outcome2, { refusal: refusal && new BoardRefusal(refusal.code, refusal.message), gaveUp, ...why === void 0 ? {} : { stderr: `board-read: ${why}
-` } });
+    return new Answer(outcome2, { refusal: refusal && new BoardRefusal(refusal.code, refusal.message), gaveUp, told: stepTells({ ...outcome2, refusal }, meaningOf(harness, eventNameOf(harness, { input }))) });
   }
 });
 var STATE2 = harnessDoor({
-  form: "[--session <name>] [--event <name>]",
+  name: "board-state",
+  form: "[--session <name>] [--event <name>] [--timeout <ms>]",
   does: `Records what the harness's event means for the member: its turn started, goes on or ended, or its harness ended. An event that means none of these records nothing. On ${harnessesWhere(stateDoorReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ eventName }) => eventName.from === "event")} it names itself and its session there; on ${harnessesWhere(({ eventName }) => eventName.from === "argument")} --event and --session do.`,
-  prints: "The member's state after it, { state, since, means }, as `board state` prints it.",
+  prints: `The member's state after it, { state, since, means }, as \`board state\` prints it. Where the board has not answered within ${STEP_WAIT_MS / 1e3} seconds, or --timeout milliseconds where that is shorter, as for a hook its harness ends sooner, { unrecorded }, and the process ends once its output is written; the event may still be recorded. An event within a turn that could not be recorded, refused or not answered, tells its user nothing, as the turn's next event records the turn and its end tells why where it cannot; it answers its refusal as { refused, why }, exit 0.`,
   refuses: {},
-  run: async ({ member, harness, session, event }, io2) => {
+  run: async ({ member, harness, session, event, timeout: timeout2 }, io2) => {
     const input = stateDoorReadsEvent(harness) ? await io2.readStdin() : "";
     const eventName = requireEventName(harness, { input, argument: event });
-    await recordTurn({ board: io2.board, member, turn: turnOfNamed(harness, eventName, { input, session }), at: await io2.eventTime(), process: await io2.harnessProcess() });
-    await recordHarnessEnd({ board: io2.board, member, end: harnessEndOf(harness, eventName, { input, session }), harnessProcess: io2.harnessProcess });
-    return (await io2.port()).memberState(member);
+    const turn = turnOfNamed(harness, eventName, { input, session });
+    const end = harnessEndOf(harness, eventName, { input, session });
+    const recorded2 = async () => {
+      await recordTurn({ board: io2.board, member, turn, at: await io2.eventTime(), process: await io2.harnessProcess() });
+      await recordHarnessEnd({ board: io2.board, member, end, harnessProcess: io2.harnessProcess });
+      return (await io2.port()).memberState(member);
+    };
+    return stateRecordedBy(recorded2(), end === void 0 ? turn?.kind : "harness-ended", stepDeadline(io2.clock, timeout2), io2.clock);
   }
 });
-function harnessDoor({ form, does, prints, refuses, run: run2 }) {
+async function stateRecordedBy(work, event, until, clock) {
+  try {
+    const done = await byDeadline(work, until, clock);
+    return done.late ? new Answer({ unrecorded: GIVEN_UP }, { gaveUp: true, told: stepTells({ turnFailed: GIVEN_UP }, event) }) : done.value;
+  } catch (error) {
+    if (event === "in-turn" && !isBadInvocation(error)) return new Answer(refusedValue(asRefusal(error)));
+    throw error;
+  }
+}
+var isBadInvocation = (error) => error instanceof BoardRefusal && error.code === "bad-invocation";
+function harnessDoor({ name, form, does, prints, refuses, run: run2 }) {
   return new Command({
     form: `[--as <id>] --harness <name> ${form}`,
     does: `${does} The member is --as, or BOARD_MEMBER where --as is not given.`,
-    prints: `${prints} In a session neither names a member of, { onBoard: false, means }, having done nothing. On ${harnessesWhere(({ hook }) => hook.output === "nothing")}, nothing on standard output. A refusal is its reason on standard error, exit 1, with this contract after it for a bad invocation; --help goes there too.`,
+    prints: `${prints} In a session neither names a member of, { onBoard: false, means }, having done nothing. On ${harnessesWhere(({ hook }) => hook.output === "systemMessage")}, nothing on standard output, or where the user must be told something, such as why the board refused the command, { systemMessage } alone, exit 0. Elsewhere a refusal is its reason on standard error, exit 1. A bad invocation is refused there on every harness, exit 1, with this contract after it; --help goes there too.`,
     refuses: { ...DOOR_REFUSALS, ...refuses },
     forHarness: true,
-    run: async ({ as, harness: name, ...given2 }, io2) => {
-      const harness = harnessRow(name);
-      const member = sessionMember({ as, env: io2.env });
-      return inHarnessShape(harness, member === void 0 ? NOT_ON_THE_BOARD : await run2({ ...given2, member, harness }, io2));
+    run: async ({ as, harness: harnessName, ...given2 }, io2) => {
+      const harness = harnessRow(harnessName);
+      try {
+        const member = sessionMember({ as, env: io2.env });
+        return inHarnessShape(harness, name, member === void 0 ? NOT_ON_THE_BOARD : await run2({ ...given2, member, harness }, io2));
+      } catch (error) {
+        if (isBadInvocation(error)) throw error;
+        return inHarnessShape(harness, name, new Answer(null, { refusal: error }));
+      }
     }
   });
 }
-function inHarnessShape(harness, result) {
-  if (harness.hook.output === "value") return result;
+function inHarnessShape(harness, name, result) {
   const answer = result instanceof Answer ? result : new Answer(result);
-  return new Answer(answer.value, { exitCode: answer.exitCode, stderr: answer.stderr, stdout: "", refusal: answer.refusal, gaveUp: answer.gaveUp });
+  const { told, refusal, gaveUp, exitCode, stderr, stdout } = answer;
+  if (harness.hook.output === "value") return new Answer(answer.value, { exitCode, stdout, refusal, gaveUp, stderr: stderr ?? (told === void 0 ? void 0 : `${name}: ${told}
+`) });
+  const message = told ?? (refusal === void 0 ? void 0 : reasonOfRefusal(name, asRefusal(refusal).code, asRefusal(refusal).message));
+  return new Answer(refusal === void 0 ? answer.value : refusedValue(asRefusal(refusal)), { exitCode, stderr, gaveUp, stdout: message === void 0 ? stdout ?? "" : `${JSON.stringify({ systemMessage: `agent-board: ${message}` })}
+` });
 }
-var NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [], kept: [] });
+function refusedValue({ code, message, details }) {
+  return { refused: code, why: message, ...details };
+}
 var NOT_ARMED = Object.freeze({ handedOver: [], failed: [], ended: "not-armed" });
 var EXIT_STREAMS = {
   stderr: (value, { status, text: text2 }) => new Answer(value, { exitCode: status, stderr: text2 }),

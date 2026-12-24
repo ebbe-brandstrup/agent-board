@@ -30,9 +30,6 @@ export const READ_ASKS = Object.freeze({
 /** What an id the deadline came before was answered: it was not asked, and stays kept. */
 export const NOT_ASKED = 'the deadline came before it was asked for';
 
-/** What an ask given up on at the deadline was answered: it may still be decided, and stays kept. */
-export const GIVEN_UP = 'the board did not answer by the deadline';
-
 /** What an id whose earlier ask still waits on the board is answered: it is not asked twice at once, and stays kept. */
 export const STILL_ASKED = 'an earlier ask of it still waits on the board';
 
@@ -82,10 +79,11 @@ function* askedBy(id, until) {
  * What a read step comes to, from its answers.
  *
  * @param {{ answers: import('./kept-reads.mjs').ReadAnswer[], keptIds: string[], keeping: { failed?: string }, held: { failed?: string }, turn: { turnFailed?: string, gaveUp?: boolean } }} step
- * @returns {{ read: string[], queued: string[], refused: { id: string, refused: string }[], kept: string[], readFailed?: string, turnFailed?: string, refusal?: { code: string, message: string }, gaveUp?: true }}
+ * @returns {{ read: string[], queued: string[], refused: { id: string, refused: string }[], kept: string[], readFailed?: string, keepFailed?: string, turnFailed?: string, refusal?: { code: string, message: string }, gaveUp?: true }}
  *   the ids recorded, those held for the forwarder, each refused for its message, and those kept to
  *   be asked for again; why the first that was not settled was not, or why the reads could not be
- *   kept; why the turn was not recorded; the first refusal of the board rather than of one message,
+ *   kept; why the reads shown could not be kept, as `keepFailed`, which are lost; why the turn was
+ *   not recorded; the first refusal of the board rather than of one message,
  *   for the door to tell in its harness's shape; and whether an ask was given up on while it still
  *   waited, so the door's process may end without waiting for it
  */
@@ -105,23 +103,11 @@ export function readStepOutcome({ answers, keptIds, keeping, held, turn }) {
   return {
     ...outcome,
     ...(why === undefined ? {} : { readFailed: why }),
+    ...(keeping.failed === undefined ? {} : { keepFailed: keeping.failed }),
     ...(turn.turnFailed === undefined ? {} : { turnFailed: turn.turnFailed }),
     ...(refusal === undefined ? {} : { refusal: { code: refusal.refused, message: refusal.message } }),
     ...(gaveUp ? { gaveUp: true } : {}),
   };
-}
-
-/**
- * What a door tells its user of a read step that left a read unwritten: why, as `readFailed` says,
- * whatever the cause, a refusal of the board's included, and that the reads it concerned are kept
- * where they are; undefined where every read was answered.
- *
- * @param {{ readFailed?: string, kept: string[] }} outcome as `readStepOutcome` gives it
- * @returns {string | undefined}
- */
-export function whyNotRead({ readFailed, kept }) {
-  if (readFailed === undefined) return undefined;
-  return kept.length === 0 ? `a read was not written: ${readFailed}` : `${kept.length === 1 ? 'a read was' : 'reads were'} not written: ${readFailed}; ${kept.join(', ')} kept on this machine, and asked for again at the member's next read step here`;
 }
 
 function keepingFailure(keeping, held) {

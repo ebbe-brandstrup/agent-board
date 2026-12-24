@@ -25,9 +25,8 @@ describe('board-state on a local board', () => {
 
   const state = (event) => runCommand('board-state', ['--as', critic, '--harness', 'claude'], board.envOf(critic), { stdin: harnessEvent('claude', event) });
 
-  test("A26 fed Claude Code's PreToolUse, it records that the member's session is in a turn and prints the member working since then", async () => {
+  test("A26 fed Claude Code's PreToolUse, it records that the member's session is in a turn, printing nothing Claude Code would show", async () => {
     const inTurn = await state('PreToolUse');
-    const working = JSON.parse(inTurn.stdout);
-    assert.deepEqual([inTurn.status, working.state, typeof working.since], [0, 'working', 'string']);
+    assert.deepEqual([inTurn.status, inTurn.stdout, (await board.run(['state', critic])).value.state], [0, '', 'working']);
   });
 });

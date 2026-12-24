@@ -28,16 +28,23 @@ Every harness meets the board through the same parts. Only the data differs.
   names the part of it the model was just shown. Each read a session's model was shown is kept on its machine before
   anything waits on the board, the turn's record included, and asked for until the board answers about that message:
   by the member's next read step there, a door's or its receiver's, which asks once armed and at each renewal. A read
-  step ends by one deadline, its harness's own bound or the door's time limit where that is sooner, and the receiver's
-  asks by its next renewal; what was not answered by then stays kept, and a door, or a receiver, that leaves an ask
-  waiting on the board ends its process once its answer is written. Why a read was not written, a refusal of the
-  board's included, is reported in the harness's own way. So a read the board could not take when it was
-  shown is not lost, on any harness.
+  step ends by one deadline, a few seconds on every harness or the door's time limit where that is sooner, as its user
+  waits on it and a longer wait buys nothing the next ask does not; the receiver's asks end by its next renewal. What
+  was not answered by then stays kept, and a door, or a receiver, that leaves an ask waiting on the board ends its
+  process once its answer is written. A read the board queued for its forwarder is no failure. Why a read was not
+  written, a refusal of the board's included, is told to the user by the harness's own means of showing a message,
+  with what to do. A read neither kept nor answered is lost, and the user is told so.
 - **Turn events** tell the board whether the session is in a turn. They are a layer over the board's own view and only
   hold back a could-not-deliver fact while a turn runs; a harness release that breaks them makes a working session read
-  as idle, never a message silent.
+  as idle, never a message silent. A door records each one by the same deadline as a read step, and one it gives up on
+  may still be recorded. One within a turn that is not recorded is made good by the turn's next event and tells
+  nothing, so a board out of reach is not told at every tool call; a turn's start or end that is not recorded is told
+  to the user. A lost start is made good by the turn's next event; a lost end leaves the member `working` until its
+  turn claim lapses, and a message to it meanwhile still ends in a fact. Whatever a door's step left undone, a read and
+  the turn's event, it tells in one sentence, the read first, a cause they share said once.
 - **A door** is the built file the harness loads, from the package's `dist/` folder. It translates the harness's
-  events into board commands and fails open: a board refusal goes to standard error and the session goes on.
+  events into board commands and fails open: a board refusal is told to the user by the harness's own means of
+  showing a message, and the session goes on.
 
 Each harness below has a section headed with the name of its row in the harness table. Its table names the harness's
 events the board uses and what each means; a turn event's meaning is `turn-started`, `in-turn` or `turn-ended`, as the
@@ -48,7 +55,7 @@ row's map gives it, and `check:docs` fails where the two disagree.
 | Event | Meaning |
 | --- | --- |
 | `SessionStart` | arms the receiver; `startup`, `resume` and `fork` start a new run |
-| `UserPromptSubmit` | turn-started; writes the read for what the prompt carries, then re-arms the receiver |
+| `UserPromptSubmit` | turn-started; writes the read for what the prompt carries, and re-arms the receiver beside it |
 | `PreToolUse` | in-turn |
 | `PostToolUse` | in-turn |
 | `Stop` | turn-ended |
@@ -60,8 +67,10 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **Session and run:** `session_id` from the hook's input; `source` says whether a run starts. `compact` keeps the run,
   and its `SessionStart` arms a new receiver for it.
   `clear` gives a new id, and a wake pending across it is delivered into the new session, whose read is then true.
-- **Read:** the `prompt` field of `UserPromptSubmit`. No later event shows a prompt again, so a read the board did not
-  answer is asked for by the kept reads, through the receiver the same event armed.
+- **Read:** the `prompt` field of `UserPromptSubmit`, read by `board-read`, a hook the prompt waits on, which also
+  records the turn's start. No later event shows a prompt again, so a read the board did not answer is asked for by
+  the kept reads, through the receiver the same event armed, which arms while the read is made: a message the prompt
+  carries was handed to this run, so the receiver does not hand it again.
 - **A turn's end:** needs no receiver of its own. A wake is run even where Escape interrupts its turn, and its
   `UserPromptSubmit` arms the next receiver.
 - **Harness process:** a hook command runs through `/bin/sh -c`. On macOS the shell runs the command in its own place,
@@ -80,15 +89,24 @@ row's map gives it, and `check:docs` fails where the two disagree.
   while a tool runs is otherwise queued for the turn's end; `ctrl+x ctrl+s` sends it at once, which for `/compact` moves
   the running tool to the background and compacts.
 - **Turn events' order:** Claude Code runs a turn's hooks one after another, but for one run with `asyncRewake`, which
-  runs beside the hooks after it. The receiver, which records the turn's start, runs so: in a turn with two tool calls
-  on Claude Code 2.1.353, `PreToolUse` and `PostToolUse` each ran while the `UserPromptSubmit` hook that started before
-  them was still running. So a turn's events can land out of the order they were made in, and the board orders them by
-  the time each was made: when the process Claude Code started for its hook, the shell where one wraps it, began.
+  runs beside the hooks after it, as the receiver does: in a turn with two tool calls on Claude Code 2.1.353,
+  `PreToolUse` and `PostToolUse` each ran while the `UserPromptSubmit` hook that started before them was still
+  running. The turn's events are recorded by the hooks Claude Code waits on, and the board orders them by the time
+  each was made: when the process Claude Code started for its hook, the shell where one wraps it, began.
 - **Door:** a plugin folder, `dist/claude-plugin/`, loaded with `claude --plugin-dir`. Its hooks run the receiver on
-  `SessionStart` and `UserPromptSubmit` and the state door on the other events above and on `SessionEnd`, as the member
-  `BOARD_MEMBER` names; a session without it is not on the board, and the plugin does nothing in it. In print mode,
-  Claude Code 2.1.354 parses each of the plugin's answers as a hook's JSON output and ignores the keys it does not know,
-  on every event the plugin runs on.
+  `SessionStart` and `UserPromptSubmit`, `board-read` on `UserPromptSubmit`, and the state door on the other events
+  above and on `SessionEnd`, as the member `BOARD_MEMBER` names; a session without it is not on the board, and the
+  plugin does nothing in it. A session started before the plugin gained `board-read` was seen to write no read until it
+  was started again, so a session is started again after an update.
+- **Telling the user:** a hook Claude Code waits on shows its user the `systemMessage` it prints, whatever it exits
+  with; on Claude Code 2.1.358 that was seen on `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and
+  `Stop`. Claude Code adds a prompt hook's other output to its model's context, so a door prints nothing else there.
+  Of an `asyncRewake` hook it shows nothing but the hand-over it exits 2 with, so the receiver's own refusal is not
+  shown. A wake that told it would start a turn whose `UserPromptSubmit` arms a receiver refused again, a wake for
+  every wake.
+  So where the member's grants are taken away, or the receiver fails while it serves, the session stops hearing the
+  board and its user is not told why; senders still get their answer
+  ([KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md#a-claude-code-session-can-stop-hearing-the-board-until-you-type)).
 - **Not offered:** a background wake outside an interactive session, where the hook would block the run. Claude Code
   names an interactive session to its hooks as `CLAUDE_CODE_ENTRYPOINT=cli` and print mode (`claude -p`) as `sdk-cli`;
   the receiver arms only for `cli`, or where the variable is not set, so print mode and any entrypoint not measured,
@@ -120,10 +138,10 @@ row's map gives it, and `check:docs` fails where the two disagree.
   `context` for it and ends its answer `aborted`, with no request sent. An answer that ends `aborted` or `error`
   reads nothing, and the next answered request, which carries the same conversation, reads it. Since a request carries
   the whole conversation, an answer reads only the messages the board has not yet answered a read for in this pi
-  process, so most steps read nothing and start nothing. A read holds pi's step until the board answers, for a minute
-  at most, as agy's read hook is bounded: a read not recorded by then stays queued on the board, and one that never
-  reached the board is kept, as every harness's is. Why a read was not answered, and a refusal of the board's, is
-  told to the user. A read whose `board-read` gave no answer, or refused, is asked for again at the next answer, beside
+  process, so most steps read nothing and start nothing. A read holds pi's step until the board answers, for the read
+  step's bound at most: a read not recorded by then stays queued on the board, and one that never reached the board is
+  kept, as every harness's is. Why a read was not written, a refusal of the board's included, is told to the user as an
+  extension's notice. A read whose `board-read` gave no answer, or refused, is asked for again at the next answer, beside
   the reads kept.
 - **Harness process:** the extension's children have the pi process as their parent. pi never ends an extension's
   child, and in print mode exits only once nothing the extension holds keeps its process alive, where `/quit`, Ctrl+D
@@ -209,7 +227,12 @@ row's map gives it, and `check:docs` fails where the two disagree.
   call reads nothing; a wake it carried is read by the next call that is answered.
 - **Sandbox:** agy serves a language server on a loopback port, and runs each command in a terminal it opens.
 - **Measured on:** agy 1.6.3.
-- **Not offered:** a session-end event; a command outside the session that wakes it; a hook as a turn is aborted.
+- **Telling the user:** agy shows its user nothing a hook prints: neither a `systemMessage` on exit 0 nor standard
+  error on exit 1 appeared, on `PreInvocation` or `PostInvocation`, on agy 1.6.3; only its model sees a background
+  command's output and `Stop`'s `reason`. So an agy user is not told why a board hook failed or a read was not
+  written; the sender still gets their answer
+  ([KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md#agy-does-not-show-you-why-the-board-failed)).
+- **Not offered:** a session-end event; a command outside the session that wakes it; a hook as a turn is aborted; a way to show its user a door's message.
 
 ## Codex (`codex`)
 
@@ -229,7 +252,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
   receiver reads it from the `SessionStart` event that starts it. A thread is one run: a queued message waits on the
   thread until a process holding it runs it.
 - **Read:** the `prompt` field of `UserPromptSubmit`, which carries a queued message verbatim. `board-read` keeps each
-  read before it reaches the board, so one its 30-second hook limit cuts off is asked for by the session's receiver.
+  read before it reaches the board, so one the board did not answer within the read step's bound is asked for by the
+  session's receiver.
 - **A turn's end:** needs no receiver of its own. The receiver does not end at a hand-over, so a session whose turn
   is over keeps it.
 - **Harness process:** a Codex member runs embedded, started with `--no-daemon`, so the hook's parent is the session's
@@ -241,13 +265,18 @@ row's map gives it, and `check:docs` fails where the two disagree.
   it is stopped.
 - **Hooks:** a hook runs only once Codex trusts it, and an untrusted one is skipped without a word. `SessionStart`
   fires at the first prompt, not at launch, and so does a session's taken up with `codex resume` or `codex fork`.
+- **Telling the user:** Codex shows its user the `systemMessage` of a hook that exits 0; on Codex 0.170.0 that was seen
+  on `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` and `Interrupt`. Of a hook that exits 1 it
+  shows only that the hook exited with code 1, whatever it printed, so a door tells its user by a `systemMessage` and
+  exits 0, its hook passing on what the receiver it started said before it served.
 - **Take-up:** `codex resume <thread>`, `codex resume --last` and `codex fork <thread>`. A message queued on a thread
   and not yet run is run by the session that resumes the thread; a fork is a new thread, and its own receiver hands it
   what its parent left unread.
 - **Compaction:** `/compact` between turns only; Codex refuses it while a task is in progress. The session keeps its
   receiver.
 - **An interrupted turn:** Escape or Ctrl-C mid-turn runs `Interrupt`, not `Stop`, with the session id and the turn id.
-  Codex ends an `Interrupt` hook after its timeout, and after about three seconds whatever timeout it is given. The
+  Codex ends an `Interrupt` hook after its timeout, and after about three seconds whatever timeout it is given, so
+  its state door is given a shorter deadline than the step's. The
   receiver goes on. A message queued on the thread before or after an interrupt made while a tool runs waits until the
   user's next prompt, then runs after it, each queued message as a turn of its own; neither time nor a further
   `codex queue` starts it, and `codex queue --resume` needs a daemon. Until then the member listens, and the
@@ -278,12 +307,11 @@ Each requirement fills a field of the harness's row in the harness table.
 | A way to run a receiver beside the session as a child of the harness process, from its events or at its start | `armedByEvents` |
 | The most text one hand-over carries whole, counted with its line ends | `maxBytes`, `lineEndBytes` |
 | How long the harness lets the receiver wait | `longestWait` |
-| How long the harness lets a door's read step wait on the board, under the time it gives the door | `readWithin` |
 | In which sessions it runs a receiver beside the session | `background` |
 | The event it runs as its process ends, if any, and the reasons of it measured to end the process | `ends` |
 | Events that mark a turn's start, its progress and its end | `events` |
 | A way for a door to learn which event it was run for: a field of the event, or the hook or handler it runs in | `eventName` |
-| Whether the harness waits for a door to end before its session goes on, and what it takes from the door's output | `hook` |
+| Whether the harness waits for a door to end before its session goes on, what it takes from the door's output, how it shows its user a door's message, and whether it shows the receiver's | `hook` |
 
 A harness that cannot offer one of these is not supported. One that offers them all gets a row, a door, a section here
 and a flow of its own, which runs the installed harness against a scripted model in every full gate.

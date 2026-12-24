@@ -9,7 +9,7 @@
  * model refused it; and recording its harness's end when it exits, between turns, mid-turn or after a
  * message was handed to it.
  */
-export const OFFERS = Object.freeze(['resume', 'continue', 'fork', 'compactionMidTurn', 'compactionKeepingReceiver', 'restartInProcess', 'abortEndsTurn', 'wakeAfterAbort', 'endOnModelError', 'exitRecorded']);
+export const OFFERS = Object.freeze(['resume', 'continue', 'fork', 'compactionMidTurn', 'compactionKeepingReceiver', 'restartInProcess', 'abortEndsTurn', 'wakeAfterAbort', 'endOnModelError', 'exitRecorded', 'tellsUser']);
 
 /**
  * Whether a case of `what` is left out for the harness `setup`, as `node:test`'s `skip` takes it:

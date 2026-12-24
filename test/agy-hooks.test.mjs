@@ -6,7 +6,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { framed } from '../src/receiver/frame.mjs';
-import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
+import { STEP_WAIT_MS } from '../src/receiver/step-wait.mjs';
 import { memberRecordOperations } from '../src/member-records.mjs';
 import { armedWaiter, RECEIVER_WALK } from '../src/receiver/receiver-walk.mjs';
 import { receiverAnswers } from '../src/receiver/receiver.mjs';
@@ -15,7 +15,7 @@ import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 import { keptHeld } from './support/values/receiver/kept-reads.mjs';
-import { virtualClock } from './support/values/clock.mjs';
+import { otherWorkFirst, virtualClock } from './support/values/clock.mjs';
 
 const critic = MemberId.parse('run/critic');
 const PLUGIN_ROOT = '/plugins/agent-board';
@@ -119,14 +119,40 @@ test('a model call whose read the board refuses, while its turn is recorded, rep
   assert.deepEqual([stdout, /not-granted: the credential is not run\/critic's/.test(stderr)], ['{}', true], stderr);
 });
 
-test('a model call whose read the board never answers ends by its row\'s bound, says it gave up, and keeps the read', async () => {
+/** What `hook` answered once the work it queued has run, or that it still waits, as on a board that never answers and with no deadline of its own; the clock is virtual, so a deadline passes in a moment. */
+async function endedOrStillWaiting(hook) {
+  const stillWaiting = (async () => {
+    for (let turn = 0; turn < 100; turn += 1) await otherWorkFirst();
+    return 'still waiting on the board';
+  })();
+  return Promise.race([hook, stillWaiting]);
+}
+
+test("a pre-invocation hook whose board never answers its turn's record ends by the step's bound, prints {} and reports the lost start", async () => {
+  const { io } = reaching();
+  const neverAnswers = () => new Promise(() => {});
+  const startedAt = CLOCK.now();
+  const answered = await endedOrStillWaiting(agyHook('pre-invocation', { env, input: JSON.stringify(EVENTS['pre-invocation']), io: { ...io, board: neverAnswers, port: neverAnswers } }));
+  assert.deepEqual([answered, CLOCK.now() - startedAt], [{ stdout: '{}', stderr: "board-agy-hook pre-invocation: the start of your turn was not recorded, as the board did not answer by the deadline; the turn's next event that the board records starts it\n", gaveUp: true }, STEP_WAIT_MS]);
+});
+
+test("a stop hook whose board never answers, its turn's record nor its presence, ends by one deadline for the whole hook, prints {} and reports the lost end", async () => {
+  const { io } = reaching();
+  const neverAnswers = () => new Promise(() => {});
+  const startedAt = CLOCK.now();
+  const answered = await endedOrStillWaiting(agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: { ...io, board: neverAnswers, port: neverAnswers } }));
+  assert.deepEqual([answered.stdout, answered.gaveUp, CLOCK.now() - startedAt], ['{}', true, STEP_WAIT_MS]);
+  assert.match(answered.stderr, /^board-agy-hook stop: the end of your turn was not recorded, as the board did not answer by the deadline; .*\nboard-agy-hook stop: its event was not answered, as the board did not answer by the deadline\n$/);
+});
+
+test('a model call whose read the board never answers ends by the read step\'s bound, says it gave up, and keeps the read', async () => {
   const shown = messageSaying('hi');
   const framedStep = JSON.stringify({ step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: framed(shown, { reader: critic }) });
   const reaches = reaching({ files: { '/transcript': `${framedStep}\n` }, markRead: () => new Promise(() => {}) });
   const startedAt = CLOCK.now();
   const answered = await run('post-invocation', eventOf('PostInvocation', { initialNumSteps: 1 }), reaches);
-  assert.deepEqual([answered.stdout, answered.gaveUp, CLOCK.now() - startedAt], ['{}', true, HARNESS_ROWS.agy.readWithin]);
-  assert.match(answered.stderr, new RegExp(`${shown.id} kept on this machine`));
+  assert.deepEqual([answered.stdout, answered.gaveUp, CLOCK.now() - startedAt], ['{}', true, STEP_WAIT_MS]);
+  assert.match(answered.stderr, /a read of yours is not written yet, as .*; it is kept on this machine and asked for again by itself/);
 });
 
 test('a hook whose event is not a JSON object with its conversation, or whose board fails with an error that is no refusal, still answers `{}`', async () => {
@@ -137,8 +163,8 @@ test('a hook whose event is not a JSON object with its conversation, or whose bo
     }
   }
   const fault = async () => { throw new TypeError('a fault'); };
-  const broken = { board: fault, port: fault, readFile: async () => '', writeFile: async () => {}, harnessProcess: async () => AGY_PROCESS, eventTime: async () => MADE };
-  assert.deepEqual(await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: broken }), { stdout: '{}', stderr: 'board-agy-hook stop: its turn event was not recorded: a fault\nboard-agy-hook stop: a fault\n' });
+  const broken = { board: fault, port: fault, clock: CLOCK, readFile: async () => '', writeFile: async () => {}, harnessProcess: async () => AGY_PROCESS, eventTime: async () => MADE };
+  assert.deepEqual(await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: broken }), { stdout: '{}', stderr: `board-agy-hook stop: the end of your turn was not recorded, as a fault; others see you working until your turn's claim lapses, unless a later event of yours is recorded first\nboard-agy-hook stop: a fault\n` });
 });
 
 test('an unknown hook name is refused, and answers nothing a hook would', async () => {
@@ -222,13 +248,13 @@ test("PostInvocation marks read, as the member, each message framed in what the 
   assert.deepEqual(JSON.parse(files['/artifacts/scratch/agent-board-read-through.json']), { readThrough: 3 });
 });
 
-test("a hook whose turn event cannot be recorded, as for a conversation id that is no session, reports why and still answers its event", async () => {
+test("a hook within a turn whose turn event cannot be recorded, as for a conversation id that is no session, still answers its event and reports nothing, as the turn's end does", async () => {
   const shown = messageSaying('shown');
   const transcript = `${JSON.stringify({ step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: framed(shown, { reader: critic }) })}\n`;
   const reaches = reaching({ files: { '/transcript': transcript } });
   const { stdout, stderr } = await run('post-invocation', eventOf('PostInvocation', { conversationId: 'a.b', rootConversationId: 'a.b', initialNumSteps: 1 }), reaches);
   assert.deepEqual([stdout, reaches.calls.filter(([call]) => call !== 'open')], ['{}', [['markRead', shown.id.toString(), 'run/critic']]]);
-  assert.match(stderr, /^board-agy-hook post-invocation: its turn event was not recorded: a session id is/);
+  assert.equal(stderr, '');
 });
 
 test("each hook records the turn event of the hook it is run as, whether or not its event names itself", async () => {

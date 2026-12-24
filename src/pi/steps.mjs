@@ -93,8 +93,8 @@ export function receiverEndMeans(ended, { sessionEnded }) {
 
 /**
  * What `board-read`'s end means: its answer, `{ read, queued, refused, kept }`, which moves the
- * session's reading, with why a read was not answered or could not be kept, where the answer says,
- * told to the user; nothing, where the session is on no board; or why there is no answer, its
+ * session's reading, with the sentence the door gave on standard error, why a read of the user's
+ * was not written, told to the user; nothing, where the session is on no board; or why there is no answer, its
  * refusal included, told to the user as an error.
  *
  * @param {Ended} ended
@@ -104,19 +104,24 @@ export function readEndMeans(ended) {
   if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
   const answer = jsonOf(ended.stdout) ?? {};
   if (answer.onBoard === false) return {};
-  const { read, queued, refused, kept, readFailed } = answer;
+  const { read, queued, refused, kept } = answer;
   if (![read, queued, refused, kept].every(Array.isArray)) return { tell: 'agent-board: board-read answered with no read' };
-  return { answer: { read, queued, refused, kept }, ...(typeof readFailed === 'string' ? { tell: `agent-board: board-read: ${readFailed}` } : {}) };
+  const told = ended.stderr.trim();
+  return { answer: { read, queued, refused, kept }, ...(told === '' ? {} : { tell: `agent-board: ${told}` }) };
 }
 
 /**
- * What `board-state`'s end means: nothing where it succeeded, otherwise why, told to the user as an error.
+ * What `board-state`'s end means: nothing where it succeeded and said nothing; the sentence it gave on
+ * standard error where it succeeded with one, such as why an event it gave up on was not recorded;
+ * otherwise why, told to the user as an error.
  *
  * @param {Ended} ended
  * @returns {{ tell: string } | {}}
  */
 export function stateEndMeans(ended) {
-  return ended.status === 0 ? {} : { tell: whyNotAnswered(ended) };
+  if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
+  const told = ended.stderr.trim();
+  return told === '' ? {} : { tell: `agent-board: ${told}` };
 }
 
 /** Why a command did not answer, as the user is told: what it printed on standard error, or the signal that ended it. */

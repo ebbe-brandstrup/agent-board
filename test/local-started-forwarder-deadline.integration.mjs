@@ -1,4 +1,4 @@
-import { describe, test, eventually } from './support/values/watchdog.mjs';
+import { describe, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { openLocalBoard } from '../src/local/adapter.mjs';
@@ -9,15 +9,12 @@ import { MemberId } from '../src/member-id.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { systemTiming } from './support/values/clock.mjs';
 import { envOver } from './support/values/command-env.mjs';
-import { frameShown } from './support/values/frames.mjs';
-import { harnessEvent } from './support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
-import { boardFiles } from './support/places/local/board-files.mjs';
 import { heldStartEnded, postOn, starterStillLooks } from './support/places/local/started-forwarder-cases.mjs';
 import { commandPath } from './support/places/commands.mjs';
-import { runCommand, startWatched } from './support/places/run-board.mjs';
+import { startWatched } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
 const newScratch = scratchFolders('board-started-deadline-');
@@ -49,12 +46,6 @@ describe('a wait with a timeout that asks for a forwarder', () => {
 const TIMED_COMMANDS = {
   'a listen': { command: 'board', args: ['listen', '--as', MEMBERS.critic, '--timeout', '2000'], endedQuietly: (answer) => answer.none === true },
   'a receiver': { command: 'board-receive', args: ['--as', MEMBERS.critic, '--harness', 'agy', '--session', 'a-session', '--timeout', '2000'], endedQuietly: (answer) => answer.ended === 'timeout' },
-  'a receiver whose event asks it to mark a message read': {
-    command: 'board-receive',
-    args: ['--as', MEMBERS.critic, '--harness', 'claude', '--timeout', '2000'],
-    input: async (board) => harnessEvent('claude', 'UserPromptSubmit', { prompt: frameShown(await publishedPost(board, 'shown to the session'), { from: MEMBERS.builder, text: 'shown to the session', verifiedBy: 'grants-alone' }) }),
-    endedQuietly: (answer) => answer.ended === 'timeout',
-  },
 };
 
 /** A post the board's views show, made through a forwarder that then stops, so the board has none running. */
@@ -81,31 +72,6 @@ describe("a board given its command's deadline", () => {
       assert.equal(starter.looks, true, `the wait ended while its opening's starter still looked for the held forwarder: ${JSON.stringify(starter.observed)}`);
     } finally {
       await heldStartEnded(signal, held);
-      await board.close();
-    }
-  });
-});
-
-describe('a receiver with a time limit whose event asks it to mark a message read', () => {
-  test('ends by its time limit without arming, while the forwarder has not decided the read, and the forwarder decides it later', async ({ signal }) => {
-    const board = await newLocalBoard();
-    let letGo;
-    try {
-      await board.grant(GRANTS);
-      await board.start();
-      const { value: posted } = await postOn(board, 'shown to the session');
-      await boardFiles(board.folder, signal).published();
-      letGo = await board.holdDelivery();
-      const prompt = frameShown(posted, { from: MEMBERS.builder, text: 'shown to the session', verifiedBy: 'grants-alone' });
-      const { status, stdout } = await runCommand('board-receive', ['--as', MEMBERS.critic, '--harness', 'claude', '--timeout', '2000'], board.envOf(), { stdin: harnessEvent('claude', 'UserPromptSubmit', { prompt }) });
-      const ended = JSON.parse(stdout);
-      assert.deepEqual([status, ended.ended, ended.kept, ended.handedOver], [0, 'timeout', [posted.id], []], stdout);
-      assert.equal(await board.port().armedReceiver(MemberId.parse(MEMBERS.critic)), undefined, 'the receiver never armed, so the member has no waiter');
-      await letGo();
-      letGo = undefined;
-      await eventually(signal, async () => (await board.run(['facts', posted.id, '--as', MEMBERS.critic])).value.read, (read) => typeof read === 'string', 'the forwarder decides the read once it may');
-    } finally {
-      await letGo?.();
       await board.close();
     }
   });

@@ -57,8 +57,7 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 5e4,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
-    readWithin: 2e4,
-    hook: { waits: false, output: "value" }
+    hook: { waits: false, output: "systemMessage" }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -74,7 +73,6 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
-    readWithin: 6e4,
     hook: { waits: false, output: "value" }
   }),
   codex: row({
@@ -91,8 +89,7 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 1e5,
     lineEndBytes: 1,
     longestWait: Infinity,
-    readWithin: 2e4,
-    hook: { waits: true, output: "nothing" }
+    hook: { waits: true, output: "systemMessage" }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
@@ -108,7 +105,6 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 9500,
     lineEndBytes: 2,
     longestWait: Infinity,
-    readWithin: 45e3,
     hook: { waits: false, output: "value" }
   })
 });
@@ -427,12 +423,15 @@ function readEndMeans(ended) {
   if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
   const answer = jsonOf(ended.stdout) ?? {};
   if (answer.onBoard === false) return {};
-  const { read, queued, refused, kept, readFailed } = answer;
+  const { read, queued, refused, kept } = answer;
   if (![read, queued, refused, kept].every(Array.isArray)) return { tell: "agent-board: board-read answered with no read" };
-  return { answer: { read, queued, refused, kept }, ...typeof readFailed === "string" ? { tell: `agent-board: board-read: ${readFailed}` } : {} };
+  const told = ended.stderr.trim();
+  return { answer: { read, queued, refused, kept }, ...told === "" ? {} : { tell: `agent-board: ${told}` } };
 }
 function stateEndMeans(ended) {
-  return ended.status === 0 ? {} : { tell: whyNotAnswered(ended) };
+  if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
+  const told = ended.stderr.trim();
+  return told === "" ? {} : { tell: `agent-board: ${told}` };
 }
 function whyNotAnswered({ stderr, signal }) {
   return `agent-board: ${stderr.trim() || `the command was ended by ${signal ?? "an unknown cause"}`}`;
@@ -448,7 +447,6 @@ function jsonOf(text) {
 
 // plugins/pi/board-extension.mjs
 var PI2 = HARNESS_ROWS.pi;
-var READ_TIMEOUT_MS = 6e4;
 function boardExtension(pi) {
   const receivers = /* @__PURE__ */ new Set();
   let sessionEnded = false;
@@ -470,7 +468,7 @@ function boardExtension(pi) {
     const step = afterRequestEvent(PI2, reading, { name, input: JSON.stringify(event) });
     reading = step.reading;
     if (step.read === void 0) return;
-    const means = readEndMeans(await run("board-read", ["--timeout", String(READ_TIMEOUT_MS)], step.read).ended);
+    const means = readEndMeans(await run("board-read", [], step.read).ended);
     if (means.answer !== void 0) reading = afterReadAnswered(reading, means.answer);
     told(ctx, means);
   };

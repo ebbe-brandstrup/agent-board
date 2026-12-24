@@ -126,7 +126,7 @@ test('board-read with --timeout, while the forwarder is stopped and its lease st
   await eventually(t.signal, readOf, (read) => typeof read === 'string', 'the forwarder records the read once it goes on');
 });
 
-test("board-read whose credential is another member's, or was revoked, is refused not-granted, exit 1, rather than answering that each message is", async (t) => {
+test("board-read whose credential is another member's, or was revoked, tells its Codex user the board refused it not-granted, exit 0, rather than answering that each message is", async (t) => {
   const { server, run, env, grants, keep } = await installation(t);
   const keeperOf = async (member) => (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper;
   const [another, revoked] = [await keeperOf(builder), await keeperOf(critic)];
@@ -136,11 +136,11 @@ test("board-read whose credential is another member's, or was revoked, is refuse
   const shown = frameShown({ id: message, thread: message }, { from: builder, text: 'handed over', verifiedBy: 'credential' });
   for (const keeper of [another, revoked]) {
     const refused = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, BOARD_KEEPER: keeper }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown }) });
-    assert.deepEqual([refused.status, refused.stderr.startsWith('board-read: not-granted: ')], [1, true], refused.stderr);
+    assert.deepEqual([refused.status, JSON.parse(refused.stdout).systemMessage.startsWith('agent-board: the board refused a read of yours, not-granted: ')], [0, true], refused.stdout);
   }
 });
 
-test("board-read for a member dropped from the grants tables, its credential still valid, is refused for the member with the board's reason, exit 1, rather than answering that each message is", async (t) => {
+test("board-read for a member dropped from the grants tables, its credential still valid, tells its Codex user the board's reason for the member, exit 0, rather than answering that each message is", async (t) => {
   const { server, run, env, grants, forward, keep } = await installation(t);
   await forward();
   const asMember = async (member) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper });
@@ -154,7 +154,7 @@ test("board-read for a member dropped from the grants tables, its credential sti
   assert.ok(dropped);
   await writeFile(path.join(grants, 'members.json'), JSON.stringify({ ...GRANTS, members }));
   const refused = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, ...asCritic }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown.join('\n') }) });
-  assert.deepEqual([refused.status, refused.stderr], [1, `board-read: not-granted: ${critic} is not a member the grants define\n`]);
+  assert.deepEqual([refused.status, JSON.parse(refused.stdout).systemMessage], [0, `agent-board: the board refused a read of yours, not-granted: ${critic} is not a member the grants define; put that right, and the read, kept on this machine, is asked for again by itself`]);
 });
 
 /** A connection as the board account's own user, for what a case writes or changes on the server itself. */
@@ -293,7 +293,7 @@ test('provision with no server at its address is refused no-board, naming the ad
   await assert.rejects(provision({ server }, { input: credential }, systemTiming), (error) => error instanceof BoardRefusal && error.code === 'no-board' && error.message.includes(server));
 });
 
-test('board-read against a server that accepts and never answers ends by its --timeout, its output whole and the read kept', async (t) => {
+test('board-read against a server that accepts and never answers ends by its --timeout, its output whole, telling its user in one sentence that the read is kept and the turn not recorded', async (t) => {
   const { env, keep, run, grants, server } = await installation(t);
   const mute = createServer(() => {});
   mute.listen(0, '127.0.0.1');
@@ -308,5 +308,5 @@ test('board-read against a server that accepts and never answers ends by its --t
   const prompt = `woken by ${frameShown({ id: shown.id, thread: shown.id }, shown)}`;
   const ended = await runCommand('board-read', ['--as', critic, '--harness', 'claude', '--timeout', '1500'], { ...env, BOARD_CONFIG: config, BOARD_KEEPER: kept.first.keeper, XDG_STATE_HOME: home }, { stdin: harnessEvent('claude', 'UserPromptSubmit', { prompt }) });
   assert.equal(ended.status, 0, ended.stderr);
-  assert.deepEqual(JSON.parse(ended.stdout).kept, [shown.id.toString()], 'ended within the watchdog, its connection lease ten times longer');
+  assert.match(JSON.parse(ended.stdout).systemMessage, /^agent-board: a read of yours is not written yet, as .*; it is kept on this machine and asked for again by itself; for the same reason, the start of your turn was not recorded; the turn's next event that the board records starts it$/, 'ended within the watchdog, its connection lease ten times longer');
 });

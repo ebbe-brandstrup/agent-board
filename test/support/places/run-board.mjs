@@ -157,6 +157,11 @@ function withTheTestsOwnState(env) {
   return { ...env, XDG_STATE_HOME: (testsOwnState ??= madeForThisRun()) };
 }
 
+/** The test's own state folder where `env`, as `withTheTestsOwnState` gave it, names it, which the watcher removes once the test process is gone; '' where `env` names a folder of its own. */
+function ownStateIn(env) {
+  return env?.XDG_STATE_HOME !== undefined && env.XDG_STATE_HOME === testsOwnState ? testsOwnState : '';
+}
+
 let testsOwnState;
 
 function madeForThisRun() {
@@ -174,7 +179,8 @@ function madeForThisRun() {
  *   not within the watchdog or `/bin/sh` could not be started
  */
 function spawnWatched(command, args, { env, stdio, cwd, ownGroup = false }) {
-  const child = spawn('/bin/sh', ['-c', STARTS_THE_COMMAND, 'sh', WATCHER, command, ...args], { env: withTheTestsOwnState(env), cwd, stdio: [...stdio, 'pipe'], detached: ownGroup });
+  const given = withTheTestsOwnState(env);
+  const child = spawn('/bin/sh', ['-c', STARTS_THE_COMMAND, 'sh', WATCHER, ownStateIn(given), command, ...args], { env: given, cwd, stdio: [...stdio, 'pipe'], detached: ownGroup });
   const exited = once(child, 'exit');
   const lifeline = child.stdio[3];
   lifeline.on('error', ignoringAnEndedReader);
@@ -210,7 +216,8 @@ const ENDED = 'ended';
 
 /**
  * The watcher's script, run by a shell of its own with the command's process id as `$1`, as
- * `startWatched` describes it.
+ * `startWatched` describes it, and as `$2` the test's own state folder, which it removes where the
+ * test process went without ending its command, as its exit handler then never ran.
  */
 const WATCHER = [
   "trap '' HUP INT TERM QUIT",
@@ -219,13 +226,15 @@ const WATCHER = [
   `[ "$said" = ${ENDED} ] && exit 0`,
   'parent=$(ps -o ppid= -p $$ 2>/dev/null)',
   '[ -n "$parent" ] && [ $((parent)) -ne "$1" ] || kill -KILL "$1"',
+  '[ -z "$2" ] || rm -rf "$2"',
 ].join('\n');
 
 /**
- * The started shell's script: the watcher, `$1`, in the background with no standard streams of the
- * test's, then the command in the shell's place, without the lifeline.
+ * The started shell's script: the watcher, `$1`, given the test's own state folder, `$2`, in the
+ * background with no standard streams of the test's, then the command in the shell's place, without
+ * the lifeline.
  */
-const STARTS_THE_COMMAND = 'watcher=$1; shift; /bin/sh -c "$watcher" watcher $$ </dev/null >/dev/null 2>&1 & exec "$@" 3<&-';
+const STARTS_THE_COMMAND = 'watcher=$1; state=$2; shift 2; /bin/sh -c "$watcher" watcher $$ "$state" </dev/null >/dev/null 2>&1 & exec "$@" 3<&-';
 
 /**
  * @param {number} pid

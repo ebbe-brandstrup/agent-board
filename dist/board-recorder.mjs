@@ -3956,17 +3956,20 @@ var EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 var Answer = class {
   /**
    * @param {unknown} value the one JSON value to print
-   * @param {{ exitCode?: number, stderr?: string, stdout?: string, refusal?: unknown, gaveUp?: boolean }} [how] `stdout` is text printed
+   * @param {{ exitCode?: number, stderr?: string, stdout?: string, refusal?: unknown, gaveUp?: boolean, told?: string }} [how] `stdout` is text printed
    *   alone on standard output in place of the value, for a harness that takes the output whole; `refusal` is said in
-   *   place of the value, as a thrown error is: a `BoardRefusal` as it is, anything else as `board-failed`
+   *   place of the value, as a thrown error is: a `BoardRefusal` as it is, anything else as `board-failed`; `told` is
+   *   one sentence the user of the harness that runs the command must be told, which a harness's door puts in its
+   *   harness's shape
    */
-  constructor(value, { exitCode = EXIT.success, stderr, stdout, refusal, gaveUp = false } = {}) {
+  constructor(value, { exitCode = EXIT.success, stderr, stdout, refusal, gaveUp = false, told } = {}) {
     this.value = value;
     this.exitCode = exitCode;
     if (stderr !== void 0) this.stderr = stderr;
     if (stdout !== void 0) this.stdout = stdout;
     if (refusal !== void 0) this.refusal = refusal;
     if (gaveUp) this.gaveUp = true;
+    if (told !== void 0) this.told = told;
     Object.freeze(this);
   }
 };

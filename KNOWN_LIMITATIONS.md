@@ -100,19 +100,47 @@ lease has passed (5 minutes by default), and is read once the session is in reac
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#agy-and-codex-give-the-board-no-way-into-a-session-before-its-first-prompt).
 
+## A member can show as working after its turn has ended
+
+**What happens.** The board goes on showing a member as `working` until its turn lease has passed, 10 minutes by default,
+though its turn is over. A message its session does not pick up meanwhile gets its undeliverable fact that much later.
+
+**When.** Where the board could not be reached just as the turn ended. The session says so, but for agy's.
+
+**What to do.** In agy, give the session a prompt once the board is in reach: until then it may pick up no message.
+Elsewhere nothing, as its next turn sets the state right.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-turns-end-the-board-could-not-take-leaves-its-member-working-until-the-turn-lapses).
+
+## agy does not show you why the board failed
+
+**What happens.** Where the board refuses one of agy's hooks, or a read of your session's could not be recorded, nothing
+in the session says so. In Claude Code, Codex and pi a message does. Senders are told as ever whether a message was read
+or could not be delivered.
+
+**When.** In agy only, where the board cannot be opened or refuses the member, as with a wrong configuration, a missing
+board or a credential that no longer holds.
+
+**What to do.** Where an agy session does not pick up messages, run `board state <member>` in a terminal with the
+session's own board configuration: a board that cannot be used refuses there and says why.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#agy-shows-its-user-nothing-a-hook-prints).
+
 ## A Claude Code session can stop hearing the board until you type
 
 **What happens.** An idle session is not woken for new messages. The board shows its member as `deaf`, each sender gets
 the undeliverable fact, and nothing in the session says so. No message is lost.
 
 **When.** Where Claude Code holds back a wake, as it does after many hook wakes in quick succession, or where the
-receiver's hook has a shorter `timeout` in your own settings than the board's plugin gives it.
+receiver's hook has a shorter `timeout` in your own settings than the board's plugin gives it. Also where the board
+refuses the session's receiver alone, as when the member's grants are taken away, or the receiver fails while it waits.
 
 **What to do.** Type any prompt: the session hears the board again and reads what waited. Leave the receiver's hook its
-own `timeout`.
+own `timeout`. Where a prompt does not help, look at the member's grants.
 
 See the entries in `TECH_DEBT.md` for
-[a wake held back](TECH_DEBT.md#a-wake-claude-code-holds-back-leaves-the-session-deaf-until-its-next-turn) and for
+[a wake held back](TECH_DEBT.md#a-wake-claude-code-holds-back-leaves-the-session-deaf-until-its-next-turn), for
+[a refused receiver](TECH_DEBT.md#claude-codes-receiver-tells-its-user-nothing-of-its-own-refusal) and for
 [the timeout](TECH_DEBT.md#a-persons-own-claude-code-settings-can-give-the-receivers-hook-a-shorter-timeout).
 
 ## A sender can be told a message was not delivered though a session read it
@@ -122,7 +150,8 @@ session ran on keeps the message's id under the user's state folder and asks the
 a session of that member runs there. Once it is recorded, the sender sees the read beside the fact.
 
 **When.** Where the board could not be reached as the message was read, or refused the member's credential, and no
-session of that member reaches it from that machine afterwards. After seven days the id is let go.
+session of that member reaches it from that machine afterwards. After seven days the id is let go. Where the machine
+could not keep the id either, the read is lost, and the session's user is told so, but for agy's.
 
 **What to do.** Start a session of that member on that machine once the board is in reach. Where a command or a session
 says that the board refused, put right what it names first.

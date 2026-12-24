@@ -186,8 +186,8 @@ test("codex waits on the hook that starts its receiver, so the receiver goes on 
   assert.deepEqual(Object.fromEntries(Object.entries(HARNESS_ROWS).map(([name, { hook }]) => [name, hook.waits])), { claude: false, pi: false, codex: true, agy: false });
 });
 
-test("codex fails a hook whose standard output has keys it does not know, so its doors print nothing there; every other harness's doors print their value", () => {
-  assert.deepEqual(Object.fromEntries(Object.entries(HARNESS_ROWS).map(([name, { hook }]) => [name, hook.output])), { claude: 'value', pi: 'value', codex: 'nothing', agy: 'value' });
+test("Claude Code's and Codex's doors tell their user by a systemMessage, the way both show a hook's message; pi's and agy's print their value", () => {
+  assert.deepEqual(Object.fromEntries(Object.entries(HARNESS_ROWS).map(([name, { hook }]) => [name, hook.output])), { claude: 'systemMessage', pi: 'value', codex: 'systemMessage', agy: 'value' });
 });
 
 test("a harness that waits on its hooks hands over by a command, the one way a receiver started apart from its hook reaches its session", () => {

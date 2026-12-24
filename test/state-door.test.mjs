@@ -94,7 +94,7 @@ test('board-state records the turn event its harness event means at the time the
   const { board, calls } = boardRecordingTurns();
   const port = { ...(await board()).port, memberState: async () => ({ state: 'working' }) };
   const claude = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
-  const io = { env: {}, board, port: async () => port, readStdin: async () => harnessEvent('claude', 'PreToolUse'), eventTime: async () => MADE, harnessProcess: async () => claude };
+  const io = { env: {}, clock: virtualClock(), board, port: async () => port, readStdin: async () => harnessEvent('claude', 'PreToolUse'), eventTime: async () => MADE, harnessProcess: async () => claude };
   const { exitCode, value } = await runSingleCommand('board-state', STATE, ['--as', 'run/critic', '--harness', 'claude'], io);
   assert.deepEqual([exitCode, value, calls.slice(1)], [0, { state: 'working' }, [['open'], ['recordLayer', 'run/critic', 'in-turn', recordedSession('claude'), MADE, TURN_LEASE, claude]]]);
 });
