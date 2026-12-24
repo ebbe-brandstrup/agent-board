@@ -84,7 +84,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
   names an interactive session to its hooks as `CLAUDE_CODE_ENTRYPOINT=cli` and print mode (`claude -p`) as `sdk-cli`;
   the receiver arms only for `cli`, or where the variable is not set, so print mode and any entrypoint not measured,
   such as an SDK's, arm nothing, and such a run's messages wait for the member's next session or get their
-  undeliverable fact. No command outside the session wakes it.
+  undeliverable fact. Once a print-mode run has ended, its member reads `deaf`, not offline: no receiver armed in it, so
+  its record names no process for `SessionEnd` to end. No command outside the session wakes it.
 
 ## pi (`pi`)
 
@@ -114,7 +115,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
   at most, as agy's read hook is bounded: a read not recorded by then stays queued on the board, and one that never
   reached the board is asked for again at the next answer.
 - **Harness process:** the extension's children have the pi process as their parent. pi never ends an extension's
-  child and waits to exit for any it still holds, so at `session_shutdown` the extension first asks its receivers to
+  child, and in print mode exits only once nothing the extension holds keeps its process alive, where `/quit`, Ctrl+D
+  and a hang-up end it whatever the extension holds. So at `session_shutdown` the extension first asks its receivers to
   stop and lets go of them, then records the end. The receiver watches the pi process for a crash.
 - **End event:** `session_shutdown` with reason `quit`, as pi exits, on Ctrl+D, a hang-up or the end of print mode.
   `/reload`, `/new`, `/resume` and `/fork` run it with their own name as the reason, after which the process goes on,
@@ -161,13 +163,20 @@ row's map gives it, and `check:docs` fails where the two disagree.
   where the board was last told of reads. The door keeps that point in the conversation's folder and moves it only once
   the board has answered each read, so a frame shown in a call whose `PostInvocation` never ran, as Escape or a failed
   model call leaves one, is read by the next call's.
-- **Harness process:** the background command's parent is the agy process; SIGHUP reaches the receiver on every
-  ending, `kill -9` included, while the agy process still runs, and the process is gone a fraction of a second later.
-- **End event:** none; the receiver watches its parent after SIGHUP. The next receiver is started only at the turn's
-  end, so an agy that exits between a hand-over and that end, `/quit` included, records no end, and the member reads
-  offline only where the agy process can be checked.
+- **Harness process:** the background command's parent is the agy process. agy 1.6.3, exiting by `/exit` or a closed
+  window, ends its background command and every process it started, one in a session of its own included, with no
+  signal a process can catch first; a process whose parent had already exited, so that it no longer descends from agy,
+  lives on. agy killed outright hangs up the terminal its background commands run in instead: the receiver has SIGHUP
+  while agy is still its parent, and agy is gone a fraction of a second later.
+- **End event:** none. An agy that exits records no end, as the receiver is ended with it, and its member reads offline
+  only where the agy process can be checked; one killed outright while its receiver waits has its end recorded by
+  the receiver, which watches its parent after SIGHUP.
 - **Door:** a plugin folder, `dist/agy-plugin/`, whose hooks answer as the member `BOARD_MEMBER` names; a session
-  without it is not on the board, and the plugin does nothing in it.
+  without it is not on the board, and the plugin does nothing in it. agy asks its user before the agent runs the
+  receiver unless a rule under `permissions.allow` in its settings, `command(node '<plugin folder>/board-receive.mjs')`,
+  matched against the command as written, allows it; the receiver's path is always quoted so, and a command chained
+  after it or substituted into it is asked about on its own. A hook's answer to `PreToolUse` does not spare that
+  question.
 - **Fork and clear:** both start a new conversation in the same process. The door asks whether a waiter is attached for
   its own conversation, so the new conversation starts its receiver and retires the old one. A waiter attached for a
   conversation of another agy process is that session's, and the door leaves it be.

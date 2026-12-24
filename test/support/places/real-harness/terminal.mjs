@@ -114,6 +114,8 @@ async function serverOn(socket, configuration, asTmux) {
  * @property {(...keys: string[]) => Promise<void>} keys presses each key named, as tmux names keys
  * @property {() => Promise<string>} screen what the window shows
  * @property {() => Promise<boolean>} ended whether the window's program has ended
+ * @property {() => Promise<void>} close closes the window as a person closes a terminal: its terminal goes, and the
+ *   programs in it are hung up
  */
 
 /** @returns {Window} */
@@ -125,6 +127,9 @@ function windowOf(tmux, target, pid) {
     pid,
     screen,
     ended: async () => (await tmux('display-message', '-p', '-t', target, '#{pane_dead}')).trim() === '1',
+    async close() {
+      await tmux('kill-window', '-t', target);
+    },
     async keys(...keys) {
       await tmux('send-keys', '-t', target, ...keys);
     },

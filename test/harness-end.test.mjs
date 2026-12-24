@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { harnessEndWatch, processReading } from '../src/receiver/harness-end.mjs';
+import { RECEIVER_STOPS, harnessEndWatch, processReading } from '../src/receiver/harness-end.mjs';
 
 const BOUND = 1000;
 const watch = (process, watched) => harnessEndWatch(process, { watched, bound: BOUND });
@@ -49,4 +49,8 @@ test("a receiver detached from its hook, its parent changed as it was started, r
 
 test('a receiver detached from its hook is stopped by a signal alone', () => {
   assert.deepEqual(processReading({ signalled: true, parentChanged: true, between: 'detached', harness: 'alive' }), { stopped: true, sessionEnded: false });
+});
+
+test('a receiver is asked to stop by SIGTERM, SIGINT and SIGHUP, the last being what agy sends its background commands as it ends and what a closed terminal sends', () => {
+  assert.deepEqual([...RECEIVER_STOPS].sort(), ['SIGHUP', 'SIGINT', 'SIGTERM']);
 });

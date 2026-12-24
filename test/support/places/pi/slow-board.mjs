@@ -24,13 +24,20 @@ export async function slowBoardAtShutdown(scratch) {
   if (status !== 0) throw new Error(`mkfifo could not make the slow board's pipe: ${stderr}`);
   const stopped = async () => (await readdir(folder)).filter((name) => name.startsWith('stopped-')).map((name) => Number(name.slice('stopped-'.length)));
   return {
-    env: { NODE_OPTIONS: `--import=${new URL('./slow-board-command.mjs', import.meta.url).href}`, BOARD_SLOW_BOARD: folder },
+    env: { NODE_OPTIONS: `--import=${probeIn(folder)}` },
     stopped,
     letGo: (signal) => eventually(signal, () => wroteAByte(go), Boolean, 'the held board-state waits on its pipe, and is written its byte'),
     close: async () => {
       for (const pid of await stopped()) killedIfThere(pid);
     },
   };
+}
+
+/** The probe's URL, naming the fixture's `folder`. */
+function probeIn(folder) {
+  const probe = new URL('./slow-board-command.mjs', import.meta.url);
+  probe.searchParams.set('folder', folder);
+  return probe.href;
 }
 
 function killedIfThere(pid) {

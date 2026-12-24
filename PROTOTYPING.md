@@ -32,7 +32,7 @@ Every test and probe writes only inside a temporary folder it makes, and names t
 ```
 
 The `release` probe runs the one-file build in `dist/` the way a tool that vendors it does, from outside the checkout,
-against a board in a temporary folder: a forwarder or a NATS server, two members posting, a receiver handing a message
-over through a stand-in harness, read written by the stand-in session's prompt event, the reply, `board facts` showing
+against a board in a temporary folder: a forwarder or a NATS server, two members posting, the recipient listening for
+the message, reading it and replying through `board` as a member without a harness does, `board facts` showing
 delivered, read and answered, and the recorder's SQLite view holding the thread. It prints what it used and what it
 wrote, and removes its folder whatever the outcome.

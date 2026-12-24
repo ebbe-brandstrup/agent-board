@@ -1,9 +1,0 @@
-{
-  "recorded": "pi 1.10.0, T9's recording probe: the turn_start of `pi -p`'s prompt, whole, from ~/.cache/agent-board-never-silent/probe/pi/t9/dumps/p1/005-turn_start.json; the session id is the extension context's",
-  "sessionId": "01a29b44-ab64-72e9-bfb9-056d195f0646",
-  "event": {
-    "type": "turn_start",
-    "turnIndex": 0,
-    "timestamp": 1797901298596
-  }
-}

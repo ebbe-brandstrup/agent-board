@@ -30,10 +30,10 @@ test('Stop sends the agent back again only once a receiver was armed or a prompt
   assert.equal(stopDecision({ presence: ABSENT, here, now: at('r1', 2), last: at('r1', 1) }), 'start');
 });
 
-test('the receiver command is the plugin\'s own receiver, as the member, for the agy harness and the conversation, by an absolute path', () => {
+test('the receiver command is the plugin\'s own receiver, as the member, for the agy harness and the conversation, by an absolute path in single quotes whether or not it needs them', () => {
   assert.equal(
     receiverCommand({ pluginRoot: '/plugins/agent-board', member: 'run/critic', conversationId: '0b1c-22' }),
-    'node /plugins/agent-board/board-receive.mjs --as run/critic --harness agy --session 0b1c-22',
+    "node '/plugins/agent-board/board-receive.mjs' --as run/critic --harness agy --session 0b1c-22",
   );
 });
 

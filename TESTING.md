@@ -117,9 +117,23 @@ undeliverable bound has passed, so a run that hands a message again does so whil
 has passed is seen on a marker, a message to a member no session serves, and never timed.
 
 A harness's cases share its sessions in order, one file a harness, and the files run
-side by side. One case in each is a real-system case: the harness process killed
-outright, which only a real process can show, leaves its member offline and its posts undeliverable until a resumed
-session reads them.
+side by side. Three cases in each are real-system cases, which only a real process can show: the harness killed outright
+mid-turn, and its window closed under it, each leaving its member offline until a session that takes it up reads what
+it was posted; and the harness killed outright between turns, whose waiting receiver records its end. pi has one more, in `pi-extension.integration.mjs`: its print mode ends
+while a receiver does not stop, which holds pi open unless the extension lets go.
+
+**A harness's flow is the sunshine case of what is installed into it,** its plugin, hooks file or extension, which it runs
+built, as the harness runs it. No other case replays a harness's session. The commands a harness's hooks run are doors
+of their own: `board-receive`, `board-read` and `board-state` each keep one sunshine case, fed one recorded event as
+any caller feeds it, so a break in a command shows without a harness installed. Three facts of a harness are held otherwise, or not at all:
+
+- **A harness killed above a living wrapper shell** is a stand-in case, in `claude-plugin.integration.mjs`: Linux's
+  `/bin/sh` stays above the command a hook runs, and the flows run on macOS, where it does not. The process in the
+  harness's place stands for that shape of the process table and nothing else.
+- **A Codex hook ended at its timeout while its receiver arms** is a stand-in case, in `codex-hooks.integration.mjs`.
+  [`TECH_DEBT.md`](TECH_DEBT.md) says what a real one takes.
+- **An event no flow makes a harness send,** such as Claude Code's `SessionEnd` with reason `other`, is held by a unit
+  case over a recording, and a change in it is not seen.
 
 **A receiver's end has two real-system cases of its own.** A receiver in a terminal whose owner is killed outright ends
 by itself, with its member's end recorded: macOS alone shows it failing, since opening a revoked terminal again hangs
@@ -203,8 +217,9 @@ A change runs the tests at the layer it touches, one file at a time while iterat
 - A change to a door runs that door's `*.integration.mjs` file, named for it.
 - A change to an adapter (`src/local/`, `src/nats/`) runs the board port suite on that board and the adapter's door
   file.
-- A change to a harness row, a hook or a plugin runs the door file of each hook command it touches, named for the
-  command (`board-receive`, `board-read`, `board-agy-hook`), and the wake flow.
+- A change to a harness row, a hook, a plugin or an extension runs that harness's flow, and the door file of each hook
+  command it touches, named for the command (`board-receive`, `board-read`, `board-state`). A change to an event a door
+  reads also runs every door file that feeds it one.
 - A change that alters what a flow observes runs that flow, from the table below.
 - A change to a fixture runs every file that imports it.
 
@@ -284,7 +299,6 @@ fixture that holds state across a file or a run says so.
 | `nats/cutting-proxy.mjs` | a TCP proxy that forwards one publish, then withholds replies and cuts the client, by closing its connection or by resetting it and the connects that follow; `portThrough`, a member's port that reaches the board through it | in-process; cheap |
 | `nats/silencing-proxy.mjs` | a TCP proxy that can silence its server: what a client says still reaches it, and nothing it says reaches a client, over connections that stay open | in-process; cheap |
 | `nats/delaying-proxy.mjs` | a TCP proxy as a slow link to a server: what either side writes arrives a set time later | in-process; cheap |
-| `pi/pi-session.mjs` | `startPiSession`: a pi session run by a stand-in for pi (`pi/host.mjs`) in a process of its own, with an extension loaded and an environment given; it replays pi's recorded events to the extension, awaiting each handler as pi does, refuses an event name, delivery or notice pi 1.10.0 does not take, and keeps what the extension sent to the session and told the user | a host process per session, and the commands the extension runs |
 | `pi/slow-board.mjs` | `slowBoardAtShutdown`: an environment that makes the board slow at a pi session's end, loaded into the commands the extension runs (`pi/slow-board-command.mjs`): `board-state` recording `session_shutdown` waits until the case lets it go, and a receiver asked to stop says so and never ends on its own; the case's cleanup ends those receivers | two named pipes |
 | `codex-calls.mjs` | `codexCalls`: a stand-in for the `codex` command, first on a receiver's path, which prints what `codex queue` prints and exits 0, or 101 where that output is a pipe nobody reads, and records each command line it is given with that status | a Node start per call |
 | `codex-hooks.mjs` | `startCodex`: a stand-in Codex process that runs each hook it is given as Codex runs one, through `/bin/sh -c` in a process group of its own with the event on standard input, waits for it to exit and its outputs to close, ends the hook's whole process group with SIGKILL at the hook's timeout, and runs until it is killed; `receiversWatching`: the receivers started apart from their hooks that watch a given process, as the host's process list names them | a Node process per stand-in; a `ps` per look |
@@ -300,13 +314,13 @@ fixture that holds state across a file or a run says so.
 | `nats/installation.mjs` | `natsInstallations`: NATS installations as an operator sees them, each an account of its own on the file's one server with a configuration and a grants folder, which runs `board forward` and `board keep` on it and stops them, newest first, once the case ends | one `nats-server` per file, an account per installation, a process per keeper and per forwarder |
 | `nats/listen-waiting.mjs` | `listenWaiting`: its `waits` resolves once a member's listen waits on the board, as the server passes on its pull from the member's listener, and fails at once, naming the listen's answer, where the listen ends first | one connection as the account's own user per case |
 | `real-harness/` | `installedHarness`, where a harness is installed or why its cases are left out; `startRealHarness`, the real harness in a terminal of the test's own (`terminal.mjs`, a tmux server on a socket in the test's folder, run in the foreground as the file's own child, so it and the harness end with the file, and which a case can kill outright, `killServer`, so every window's terminal goes at once; `terminalHere`, whether one can be made here or why a case is left out; a server that ends before making its socket fails at once with what tmux said), with its state seeded there, its door installed, the scripted model, which counts how often each message was handed over, and the refusing proxy on loopback (`scripted-model.mjs`), each window ended with every process below it once the file ends, and the file failed where a process running the door, such as a receiver its hook started, outlives the harness and then the board, which ends the forwarders a door started; closing the harness waits for its receivers to end with it, so none writes in the board as the board is closed; the model's `pause()`, which holds its answers, or only those to requests a case names by what they carry, and lists the turns it holds; `harnessFlow`, the cases every harness runs | per file: a tmux server, a model and a proxy server in the test's process, and a harness process with its hooks' commands per session |
-| `harness/` | a stand-in agy session that runs the agy plugin's hooks and records each event, and each process its hooks start with that process's start, so its cleanup kills only what is still that process; `agy-sessions.mjs`, which starts such sessions on a case's board, each through `run-board.mjs`, and ends them and what they started; a stand-in Claude Code session, which the release probe drives; `pause-in-record-write.mjs` and `pause-in-wake-commit.mjs`, loaded into a receiver's process, which stop it once its first write of its member's record, or of its wake record, lands, through `pause-on-landing.mjs`; `stop-after-first-hangup.mjs`, loaded into a receiver's process, which stops it once it has handled its first SIGHUP, so a case sends the next one strictly after | per case: a board and forwarder, and per session a stand-in, and a shell and a Node start per hook and per receiver it runs |
+| `harness/` | `pause-in-record-write.mjs` and `pause-in-wake-commit.mjs`, loaded into a receiver's process, which stop it once its first write of its member's record, or of its wake record, lands, through `pause-on-landing.mjs`; `stop-after-first-hangup.mjs`, loaded into a receiver's process, which stops it once it has handled its first SIGHUP, so a case sends the next one strictly after | free: loaded into a process a case runs |
 
 Traps:
 
 - A new worktree needs `npm ci` before any gate runs.
 - `node --test` with no file named runs every module under `test/`, by Node's own patterns: every unit, door and flow
-  file, the flows from `bin/`, and each fixture as a file of its own, the stand-in harness sessions among them, which
+  file, the flows from `bin/`, and each fixture as a file of its own, some of which
   fail when run that way. Run a gate, or name the files.
 - `tmux` must be on the path for a harness's flow and for every other case that runs a program in a terminal of the
   test's own, such as a receiver whose terminal's owner is killed; a harness must be installed for its cases to run.

@@ -4,7 +4,9 @@ import path from 'node:path';
 /**
  * Loaded with `--import` into the board's commands a pi extension runs, as a board slow to answer
  * at a session's end would make them (`slowBoardAtShutdown`), with the fixture's files in the folder
- * `BOARD_SLOW_BOARD`:
+ * named by the `folder` parameter of the URL it is imported by, so the commands find it through
+ * `NODE_OPTIONS` alone. pi's own Node, which runs with the same `NODE_OPTIONS` as the commands it
+ * starts, loads it too, and it does nothing there, as pi runs neither command:
  *
  * - `board-state` recording `session_shutdown` is held before anything of its own runs, until a
  *   byte is written to the named pipe `go`. It waits for the byte, not for the pipe's end, and opens
@@ -13,7 +15,7 @@ import path from 'node:path';
  * - a receiver asked to stop with SIGTERM writes `stopped-<its pid>`, then never ends on its own: it
  *   waits on the named pipe `stuck`, which nothing opens for writing.
  */
-const folder = process.env.BOARD_SLOW_BOARD;
+const folder = new URL(import.meta.url).searchParams.get('folder');
 const command = path.basename(process.argv[1] ?? '');
 if (command === 'board-state.mjs' && process.argv.includes('session_shutdown')) waitForAByte(path.join(folder, 'go'));
 if (command === 'board-receive.mjs') {

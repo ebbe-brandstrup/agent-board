@@ -378,59 +378,105 @@ function shownText(message) {
   return content.filter((part) => part?.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
 }
 
-// plugins/pi/board-extension.mjs
+// src/pi/steps.mjs
 var PI = HARNESS_ROWS.pi;
 var STATE_EVENTS = /* @__PURE__ */ new Set([...Object.keys(PI.events), PI.ends.name]);
 var TURN_ENDS = new Set(Object.keys(PI.events).filter((name) => PI.events[name] === "turn-ended"));
 var REQUEST_EVENTS = /* @__PURE__ */ new Set([PI.read.request, PI.read.answered.event]);
+var SESSION_START = "session_start";
+var MESSAGE_START = "message_start";
+var PI_EVENTS = Object.freeze([.../* @__PURE__ */ new Set([SESSION_START, MESSAGE_START, ...STATE_EVENTS, ...REQUEST_EVENTS])]);
+function stepsOn(name, event) {
+  return [
+    ...stepsBefore(name, event),
+    ...REQUEST_EVENTS.has(name) ? [{ step: "read" }] : [],
+    ...STATE_EVENTS.has(name) ? [{ step: "record-state" }] : [],
+    ...TURN_ENDS.has(name) ? [{ step: "start-receiver", args: ["--event", name] }] : []
+  ];
+}
+function stepsBefore(name, event) {
+  if (name === SESSION_START) return [{ step: "start-receiver", args: ["--session-start", event?.reason] }];
+  if (name === MESSAGE_START && armsReceiver(PI, JSON.stringify(event))) return [{ step: "start-receiver", args: [] }];
+  if (name === PI.ends.name) return [{ step: "stop-receivers" }];
+  return [];
+}
+function stepTaken(step, { sessionEnded }) {
+  return !(sessionEnded && step.step === "start-receiver");
+}
+function receiverEndMeans(ended, { sessionEnded }) {
+  if (sessionEnded) return {};
+  if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
+  const wake = jsonOf(ended.stdout)?.text;
+  return typeof wake === "string" && wake !== "" ? { send: wake } : {};
+}
+function readEndMeans(ended) {
+  if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
+  const answer = jsonOf(ended.stdout) ?? {};
+  if (answer.onBoard === false) return {};
+  const { read, queued, refused } = answer;
+  return [read, queued, refused].every(Array.isArray) ? { answer: { read, queued, refused } } : { tell: "agent-board: board-read answered with no read" };
+}
+function stateEndMeans(ended) {
+  return ended.status === 0 ? {} : { tell: whyNotAnswered(ended) };
+}
+function whyNotAnswered({ stderr, signal }) {
+  return `agent-board: ${stderr.trim() || `the command was ended by ${signal ?? "an unknown cause"}`}`;
+}
+function jsonOf(text) {
+  try {
+    const value = JSON.parse(text);
+    return value?.constructor === Object ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+
+// plugins/pi/board-extension.mjs
+var PI2 = HARNESS_ROWS.pi;
 var READ_TIMEOUT_MS = 6e4;
 function boardExtension(pi) {
   const receivers = /* @__PURE__ */ new Set();
-  let shutDown = false;
-  const startReceiver = (ctx, args, input) => {
-    if (shutDown) return;
-    const receiver = run("board-receive", ["--session", sessionOf(ctx), ...args], input);
+  let sessionEnded = false;
+  const told = (ctx, { tell }) => {
+    if (tell !== void 0) ctx.ui.notify(tell, "error");
+  };
+  const startReceiver = (ctx, args) => {
+    const receiver = run("board-receive", ["--session", sessionOf(ctx), ...args], "");
     receivers.add(receiver.child);
     receiver.ended.then((ended) => {
       receivers.delete(receiver.child);
-      if (shutDown) return;
-      const { status, stdout } = ended;
-      if (status !== 0) return tellRefusal(ctx, ended);
-      const wake = wakeIn(stdout);
-      if (wake !== void 0) pi.sendUserMessage(wake, { deliverAs: "followUp" });
+      const means = receiverEndMeans(ended, { sessionEnded });
+      if (means.send !== void 0) pi.sendUserMessage(means.send, { deliverAs: "followUp" });
+      told(ctx, means);
     });
-  };
-  const recordState = async (name, event, ctx) => {
-    const ended = await run("board-state", ["--session", sessionOf(ctx), "--event", name], JSON.stringify(event)).ended;
-    if (ended.status !== 0) tellRefusal(ctx, ended);
-  };
-  const stopReceivers = () => {
-    shutDown = true;
-    for (const child of receivers) stopAndLetGo(child);
   };
   let reading = NOTHING_READ_YET;
   const readWhenAnswered = async (name, event, ctx) => {
-    const step = afterRequestEvent(PI, reading, { name, input: JSON.stringify(event) });
+    const step = afterRequestEvent(PI2, reading, { name, input: JSON.stringify(event) });
     reading = step.reading;
     if (step.read === void 0) return;
-    const ended = await run("board-read", ["--timeout", String(READ_TIMEOUT_MS)], step.read).ended;
-    const answer = ended.status === 0 ? answerIn(ended.stdout) : void 0;
-    if (answer === void 0) return tellRefusal(ctx, ended);
-    reading = afterReadAnswered(reading, answer);
+    const means = readEndMeans(await run("board-read", ["--timeout", String(READ_TIMEOUT_MS)], step.read).ended);
+    if (means.answer !== void 0) reading = afterReadAnswered(reading, means.answer);
+    told(ctx, means);
   };
-  const alsoOn = {
-    session_start: (event, ctx) => startReceiver(ctx, ["--session-start", event.reason], ""),
-    message_start: (event, ctx) => {
-      if (armsReceiver(PI, JSON.stringify(event))) startReceiver(ctx, [], "");
-    },
-    session_shutdown: stopReceivers
+  const recordState = async (name, event, ctx) => {
+    told(ctx, stateEndMeans(await run("board-state", ["--session", sessionOf(ctx), "--event", name], JSON.stringify(event)).ended));
   };
-  for (const name of /* @__PURE__ */ new Set([...STATE_EVENTS, ...Object.keys(alsoOn), ...REQUEST_EVENTS])) {
+  const stopReceivers = () => {
+    sessionEnded = true;
+    for (const child of receivers) stopAndLetGo(child);
+  };
+  const take = {
+    "stop-receivers": stopReceivers,
+    "start-receiver": (_name, _event, ctx, { args }) => startReceiver(ctx, args),
+    read: (name, event, ctx) => readWhenAnswered(name, event, ctx),
+    "record-state": (name, event, ctx) => recordState(name, event, ctx)
+  };
+  for (const name of PI_EVENTS) {
     pi.on(name, async (event, ctx) => {
-      alsoOn[name]?.(event, ctx);
-      if (REQUEST_EVENTS.has(name)) await readWhenAnswered(name, event, ctx);
-      if (STATE_EVENTS.has(name)) await recordState(name, event, ctx);
-      if (TURN_ENDS.has(name)) startReceiver(ctx, ["--event", name], "");
+      for (const step of stepsOn(name, event)) {
+        if (stepTaken(step, { sessionEnded })) await take[step.step](name, event, ctx, step);
+      }
     });
   }
 }
@@ -453,26 +499,6 @@ function run(command, args, input) {
   return { child, ended };
 }
 var sessionOf = (ctx) => ctx.sessionManager.getSessionId();
-function wakeIn(stdout) {
-  try {
-    const { text } = JSON.parse(stdout);
-    return typeof text === "string" && text !== "" ? text : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function answerIn(stdout) {
-  try {
-    const { read, queued, refused } = JSON.parse(stdout);
-    return [read, queued, refused].every(Array.isArray) ? { read, queued, refused } : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function tellRefusal(ctx, { stderr, signal }) {
-  const why = stderr.trim() || `the command was ended by ${signal ?? "an unknown cause"}`;
-  ctx.ui.notify(`agent-board: ${why}`, "error");
-}
 function stopAndLetGo(child) {
   child.kill("SIGTERM");
   for (const stream of [child.stdin, child.stdout, child.stderr]) stream.destroy();

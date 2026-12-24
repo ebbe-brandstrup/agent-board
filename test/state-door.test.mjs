@@ -50,7 +50,6 @@ test('A26 an event its row does not map writes nothing, and needs no session', (
   assert.equal(turnFor('claude', { input: harnessEvent('claude', 'SessionStart') }), undefined);
   assert.equal(turnFor('pi', { input: '', event: 'turn_end', session: 'a-pi-session' }), undefined, "pi's turn_end, which pi runs straight before the turn_start of the next model call");
   assert.equal(turnFor('claude', { input: harnessEvent('claude', 'SessionStart', { session_id: undefined }) }), undefined);
-  assert.equal(turnFor('agy', { input: harnessEvent('agy', 'PreToolUse'), event: 'PreToolUse' }), undefined);
   assert.equal(turnFor('pi', { input: 'a typed prompt', event: 'input' }), undefined);
   assert.equal(turnFor('pi', { input: 'a typed prompt' }), undefined, 'a pi receiver, which is given no event');
   assert.equal(turnFor('codex', { input: harnessEvent('codex', 'SessionStart') }), undefined, 'a codex receiver, started at its session start');

@@ -20193,6 +20193,7 @@ function starterDescriptor(env) {
 }
 
 // src/receiver/harness-end.mjs
+var RECEIVER_STOPS = Object.freeze(["SIGTERM", "SIGINT", "SIGHUP"]);
 function processReading({ between, ...observed }) {
   return READINGS[between](observed);
 }
@@ -20249,7 +20250,6 @@ var systemClock = Object.freeze({
 });
 
 // src/process-io.mjs
-var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 var STOPPING = {
   finishing: (signal, stop) => process.on(signal, stop),
   forcible: (signal, stop) => process.once(signal, stop)

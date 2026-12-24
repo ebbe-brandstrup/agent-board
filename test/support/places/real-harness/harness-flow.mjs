@@ -37,6 +37,8 @@ export function harnessFlow(name) {
     let root;
     let window;
     let session;
+    /** Whether the harness's end is recorded when it exits; where it is not, a case asserts nothing of it, as that is a limit and no promise. */
+    const endRecorded = leftOutUnlessOffered(setup, 'exitRecorded') === false;
     /** The message the aborted-turn cases follow: posted to the session in the turn its user aborted. */
     let handedBeforeTheAbort;
     before(async () => {
@@ -140,6 +142,15 @@ export function harnessFlow(name) {
       await becomes(signal, 'offline');
       await noReceiverLeft(signal);
     };
+
+    test('a session run for one prompt, which quits straight after its turn, leaves its member not present, its turn ended, with no receiver', { skip: setup.print === null && 'no case runs this harness for one prompt' }, async ({ signal }) => {
+      await harness.print('hello');
+      assert.equal(harness.model.turns.length > 0, true, 'the session asked the scripted model for its turn');
+      const { turn, turnSince, layerChangedAt } = (await recordNow()) ?? {};
+      assert.deepEqual([turn, layerChangedAt !== undefined, turnSince === layerChangedAt], ['out', true, true], 'the turn was recorded, and its end was the last of its events');
+      assert.equal(await board.present(critic), false);
+      await noReceiverLeft(signal);
+    });
 
     test('a session starts and listens with one receiver; a message posted while it is idle wakes it, and is read and answered', async ({ signal }) => {
       window = await harness.start();
@@ -276,12 +287,53 @@ export function harnessFlow(name) {
       assert.equal(harness.model.handOvers(posted.id), 1, 'the session was handed the message once, by the run compaction kept');
     });
 
+    test('a session its user starts again in its own process between turns has its member listen with a receiver of its own, and a message posted after it is read', { skip: leftOutUnlessOffered(setup, 'restartInProcess') }, async ({ signal }) => {
+      await becomes(signal, 'listening');
+      const { waiter: before } = await recordNow();
+      await window.type(setup.restart);
+      await eventually(signal, recordNow, ({ waiter }) => waiter !== undefined && waiter !== before, 'a receiver arms for the session started again');
+      await becomes(signal, 'listening');
+      await eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 1, 'one receiver serves the session started again');
+      session = await sessionNow();
+      const posted = await post('after the restart');
+      await readBy(signal, posted);
+      await becomes(signal, 'listening');
+    });
+
+    test('a session ended by its exit between turns, while its receiver waits, leaves its member offline with no receiver, its end recorded where its harness offers that; the session taken up listens again', { skip: leftOutUnlessOffered(setup, 'resume') }, async ({ signal }) => {
+      await becomes(signal, 'listening');
+      const ending = window;
+      await harness.exit(ending);
+      await becomes(signal, 'offline');
+      await noReceiverLeft(signal);
+      const { harness: exited, ended } = await recordNow();
+      assert.equal(exited?.pid, ending.pid, 'the record names the harness process that exited');
+      if (endRecorded) assert.notEqual(ended, undefined, 'the record names when its harness ended');
+      window = await harness.resume(session);
+      await becomes(signal, 'listening');
+      assert.equal(await sessionNow(), session);
+    });
+
+    test('a harness killed outright between turns, while its receiver waits, leaves its member offline with no receiver and its end recorded by that receiver; the session taken up listens again', { skip: leftOutUnlessOffered(setup, 'resume') }, async ({ signal }) => {
+      await becomes(signal, 'listening');
+      const killed = window;
+      process.kill(killed.pid, 'SIGKILL');
+      await becomes(signal, 'offline');
+      await noReceiverLeft(signal);
+      const { harness: recorded, ended } = await recordNow();
+      assert.deepEqual([recorded?.pid, ended !== undefined], [killed.pid, true], 'the record names the harness process the kill ended, and when it ended');
+      window = await harness.resume(session);
+      await becomes(signal, 'listening');
+      assert.equal(await sessionNow(), session);
+    });
+
     test('the harness killed outright leaves its member offline with no receiver, and a post to it undeliverable offline; the resumed session is asked about that and what it was handed in a running tool and never read, with nobody typing, each run handed each at most once', { skip: leftOutUnlessOffered(setup, 'resume') }, async ({ signal }) => {
       const handed = await handedWhileAToolRuns(signal, 'before the kill');
       process.kill(window.pid, 'SIGKILL');
       await handed.release();
       await becomes(signal, 'offline');
       await noReceiverLeft(signal);
+      assert.equal((await recordNow()).harness?.pid, window.pid, 'the record names the harness process the kill ended, so a reader on its host sees it gone');
       const posted = await post('while killed');
       const { undeliverable } = await eventually(signal, () => factsOf(posted), (facts) => facts.undeliverable !== undefined, `message ${posted.id} is undeliverable`);
       assert.equal(undeliverable.state, 'offline');
@@ -310,17 +362,20 @@ export function harnessFlow(name) {
       assert.equal((await factsOf(posted)).undeliverable, undefined, 'a message unread while its member works, its model slow to answer, is not undeliverable');
       assert.equal(await stateNow(), 'working');
       await exitedMidTurn(signal, release);
-      const endRecorded = leftOutUnlessOffered(setup, 'endAfterHandOver') === false;
-      assert.equal((await recordNow()).ended !== undefined, endRecorded, endRecorded ? 'the record names when its harness ended' : 'the row says this harness records no end here, and it recorded one');
+      if (endRecorded) assert.notEqual((await recordNow()).ended, undefined, 'the record names when its harness ended');
       await takenUpAndAskedAbout(signal, [posted], () => harness.continue(), { exited: true });
       assert.equal(await sessionNow(), session);
     });
 
-    test('a session forked from one that exited mid-turn is a new session, which is asked about what was posted in the turn of the one it forked and never read, with nobody typing, each run handed it at most once', { skip: leftOutUnlessOffered(setup, 'fork') }, async ({ signal }) => {
+    test('a session whose window is closed mid-turn leaves its member offline with no receiver, its end recorded where its harness offers that; a session forked from it is a new session, which is asked about what was posted in its turn and never read, with nobody typing, each run handed it at most once', { skip: leftOutUnlessOffered(setup, 'fork') }, async ({ signal }) => {
       await becomes(signal, 'listening');
-      const { posted, release } = await postedWhileTheModelAnswers(signal, 'before the fork');
-      await exitedMidTurn(signal, release);
-      await takenUpAndAskedAbout(signal, [posted], () => harness.fork(session), { exited: true });
+      const { posted, release } = await postedWhileTheModelAnswers(signal, 'before the window closed');
+      await window.close();
+      await release();
+      await becomes(signal, 'offline');
+      await noReceiverLeft(signal);
+      if (endRecorded) assert.notEqual((await recordNow()).ended, undefined, 'the record names when its harness ended');
+      await takenUpAndAskedAbout(signal, [posted], () => harness.fork(session));
       assert.notEqual(await sessionNow(), session);
     });
   });

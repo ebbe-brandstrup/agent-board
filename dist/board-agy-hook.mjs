@@ -3348,8 +3348,8 @@ async function recordTurnBeside({ board, member, harness, given: given2, at, pro
 import path from "node:path";
 var RECEIVER_FILE = "board-receive.mjs";
 function receiverCommand({ pluginRoot, member, conversationId }) {
-  const parts = ["node", path.join(pluginRoot, RECEIVER_FILE), "--as", member, "--harness", "agy", "--session", conversationId];
-  return parts.map(shellWord).join(" ");
+  const parts = ["--as", member, "--harness", "agy", "--session", conversationId];
+  return ["node", singleQuoted(path.join(pluginRoot, RECEIVER_FILE)), ...parts.map(shellWord)].join(" ");
 }
 function stopInstruction(command) {
   return `Start the agent board's receiver now: use run_command to run exactly this command line, in the background, and do not wait for it, so that a message posted to you wakes you. Run it nowhere else and change nothing in it:
@@ -3360,7 +3360,10 @@ Then end your turn.`;
 }
 var SAFE_WORD = /^[\w@%+=:,./-]+$/;
 function shellWord(word) {
-  return SAFE_WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+  return SAFE_WORD.test(word) ? word : singleQuoted(word);
+}
+function singleQuoted(word) {
+  return `'${word.replaceAll("'", "'\\''")}'`;
 }
 
 // src/receiver/receiver-asks.mjs
@@ -3397,34 +3400,33 @@ function stopDecision({ presence, here, now, last }) {
 }
 
 // src/agy/hooks.mjs
-var ALLOW = JSON.stringify({ decision: "allow" });
+var NOTHING = "{}";
 var HOOKS = {
-  "pre-invocation": { event: "PreInvocation", nothing: "{}", answer: async () => "{}" },
-  "post-invocation": { event: "PostInvocation", nothing: "{}", answer: markFramedMessagesRead },
-  stop: { event: "Stop", nothing: "{}", answer: sendBackToStartReceiver },
-  "pre-tool-use": { event: "PreToolUse", nothing: "", answer: allowTheReceiverCommand }
+  "pre-invocation": { event: "PreInvocation", answer: async () => NOTHING },
+  "post-invocation": { event: "PostInvocation", answer: markFramedMessagesRead },
+  stop: { event: "Stop", answer: sendBackToStartReceiver }
 };
 async function agyHook(name, { env, input, io: io2 }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal("bad-invocation", `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(", ")}`);
-  const { event: eventName, nothing, answer: answer2 } = HOOKS[name];
+  const { event: eventName, answer: answer2 } = HOOKS[name];
   try {
     const member = sessionMember({ env });
-    if (member === void 0) return { stdout: nothing, stderr: "" };
+    if (member === void 0) return { stdout: NOTHING, stderr: "" };
     const event = eventOf(input);
-    if (event.conversationId !== event.rootConversationId) return { stdout: nothing, stderr: "" };
+    if (event.conversationId !== event.rootConversationId) return { stdout: NOTHING, stderr: "" };
     const { turnFailed } = await recordTurnBeside({ board: io2.board, member, harness: harnessRow("agy"), given: { input, event: eventName, session: event.conversationId }, at: await io2.eventTime(), process: await io2.harnessProcess() });
     const turnReport = turnFailed === void 0 ? "" : failureLine(name, `its turn event was not recorded: ${turnFailed}`);
     const answered3 = await answeredOrNothing(name, () => answer2({ event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2 }));
     return { stdout: answered3.stdout, stderr: turnReport + answered3.stderr };
   } catch (error) {
-    return { stdout: nothing, stderr: failureLine(name, error.message) };
+    return { stdout: NOTHING, stderr: failureLine(name, error.message) };
   }
 }
 async function answeredOrNothing(name, answer2) {
   try {
     return { stdout: await answer2(), stderr: "" };
   } catch (error) {
-    return { stdout: HOOKS[name].nothing, stderr: failureLine(name, error.message) };
+    return { stdout: NOTHING, stderr: failureLine(name, error.message) };
   }
 }
 function failureLine(name, why) {
@@ -3440,7 +3442,7 @@ function eventOf(input) {
 }
 async function markFramedMessagesRead({ input, member, io: io2 }) {
   await readWhatWasShown({ port: await io2.port(), member, harness: harnessRow("agy"), input, readFile: io2.readFile, writeFile: io2.writeFile });
-  return HOOKS["post-invocation"].nothing;
+  return NOTHING;
 }
 async function sendBackToStartReceiver({ event, member, pluginRoot, io: io2 }) {
   const record = sendBackRecordOf(event);
@@ -3448,7 +3450,7 @@ async function sendBackToStartReceiver({ event, member, pluginRoot, io: io2 }) {
   const presence = await port.ownPresence(member);
   const here = { conversation: event.conversationId, harness: await io2.harnessProcess() };
   const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io2.readFile(event.transcriptPath)) };
-  if (stopDecision({ presence, here, now, last: await lastSendBack(io2, record) }) === "nothing") return HOOKS.stop.nothing;
+  if (stopDecision({ presence, here, now, last: await lastSendBack(io2, record) }) === "nothing") return NOTHING;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
   await io2.writeFile(record, JSON.stringify(now));
   return JSON.stringify({ decision: "continue", reason: stopInstruction(command) });
@@ -3467,12 +3469,6 @@ async function lastSendBack(io2, record) {
     throw error;
   }
 }
-async function allowTheReceiverCommand({ event, member, pluginRoot }) {
-  const { toolCall } = event;
-  if (toolCall?.name !== "run_command") return HOOKS["pre-tool-use"].nothing;
-  const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
-  return toolCall.args?.CommandLine === command ? ALLOW : HOOKS["pre-tool-use"].nothing;
-}
 function requirePluginRoot(pluginRoot) {
   if (!pluginRoot) throw new BoardRefusal("bad-invocation", "PLUGIN_ROOT, the plugin's folder, is not set, so the receiver command cannot be named");
   return pluginRoot;
@@ -3481,7 +3477,7 @@ function requirePluginRoot(pluginRoot) {
 // src/agy/commands.mjs
 var AGY_HOOK = subcommand(
   "<name>",
-  "Answers the agy plugin's hook <name>, `pre-invocation`, `post-invocation`, `stop` or `pre-tool-use`, for the event on standard input, as the member BOARD_MEMBER names. Each first records what its event means for the conversation's turn, where the agy row maps it: `pre-invocation` a turn started, `post-invocation` an event within the turn, `stop` the turn ended. Then `post-invocation` marks read each message framed in the steps the model call newly showed, `stop` sends the agent back to start a receiver where the member is not present and a receiver was armed or a prompt typed since it last did, and `pre-tool-use` allows the receiver command `stop` asks for. It prints only the event's result shape: `{}` where it has nothing to say, and for `pre-tool-use` nothing at all.",
+  "Answers the agy plugin's hook <name>, `pre-invocation`, `post-invocation` or `stop`, for the event on standard input, as the member BOARD_MEMBER names. Each first records what its event means for the conversation's turn, where the agy row maps it: `pre-invocation` a turn started, `post-invocation` an event within the turn, `stop` the turn ended. Then `post-invocation` marks read each message framed in the steps the model call newly showed, `stop` sends the agent back to start a receiver where the member is not present and a receiver was armed or a prompt typed since it last did. It prints only the event's result shape, `{}` where it has nothing to say.",
   async ({ name }, io2) => {
     const { stdout, stderr } = await agyHook(name, { env: io2.env, input: await io2.readStdin(), io: { board: io2.board, port: io2.port, readFile: io2.readFile, writeFile: io2.writeFile, harnessProcess: io2.harnessProcess, eventTime: io2.eventTime } });
     return new Answer({}, { stdout, ...stderr === "" ? {} : { stderr } });
@@ -20621,6 +20617,7 @@ function starterDescriptor(env) {
 }
 
 // src/receiver/harness-end.mjs
+var RECEIVER_STOPS = Object.freeze(["SIGTERM", "SIGINT", "SIGHUP"]);
 function processReading({ between, ...observed }) {
   return READINGS[between](observed);
 }
@@ -20677,7 +20674,6 @@ var systemClock = Object.freeze({
 });
 
 // src/process-io.mjs
-var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 var STOPPING = {
   finishing: (signal, stop) => process.on(signal, stop),
   forcible: (signal, stop) => process.once(signal, stop)

@@ -25,7 +25,8 @@ const MODEL = 'scripted';
  * runs the harness so; `firstPrompt`, what is typed once a session is ready
  * where the harness runs its `SessionStart` hooks at a session's first prompt rather than at its start,
  * null where it runs them at its start; `exit` and `compact`, what is typed to end a session and to
- * compact it; `savesUnsentOnExit`, whether a session that exits mid-turn saves what was handed to it
+ * compact it; `restart`, what is typed between turns to start the session again in its own process, null where the
+ * flow types none; `savesUnsentOnExit`, whether a session that exits mid-turn saves what was handed to it
  * and not yet sent to its model into the conversation a later session takes up, as measured by the exit case; `abort`, the keys that abort a running turn; `compacted`, what its window shows once it has compacted; `offers`, for each of
  * `OFFERS` (`harness-offers.mjs`), true where the harness offers it, otherwise why it does not; `sendNow`, the keys that send a line
  * typed mid-turn at once rather than queue it for the turn's end. `name` is what the harness is called.
@@ -60,9 +61,10 @@ export const HARNESS_SETUPS = Object.freeze({
     continue: () => ['--continue'],
     fork: (session) => ({ args: ['--resume', session, '--fork-session'] }),
     sandbox: [],
-    print: null,
+    print: (prompt) => ['-p', prompt],
     firstPrompt: null,
     exit: '/exit',
+    restart: '/clear',
     savesUnsentOnExit: false,
     compact: '/compact',
     abort: ['Escape'],
@@ -73,10 +75,11 @@ export const HARNESS_SETUPS = Object.freeze({
       fork: true,
       compactionMidTurn: true,
       compactionKeepingReceiver: 'Claude Code runs its SessionStart hooks again as it compacts, which arms a new receiver for the run compaction keeps',
+      restartInProcess: true,
       abortEndsTurn: true,
       wakeAfterAbort: true,
       endOnModelError: true,
-      endAfterHandOver: true,
+      exitRecorded: true,
     }),
     sendNow: ['C-x', 'C-s'],
   }),
@@ -100,6 +103,7 @@ export const HARNESS_SETUPS = Object.freeze({
     print: null,
     firstPrompt: 'hello',
     exit: '/exit',
+    restart: null,
     savesUnsentOnExit: false,
     compact: '/compact',
     abort: ['Escape'],
@@ -110,10 +114,11 @@ export const HARNESS_SETUPS = Object.freeze({
       fork: true,
       compactionMidTurn: 'Codex refuses /compact while a task is in progress, so a message handed in a turn cannot be held across a compaction',
       compactionKeepingReceiver: true,
+      restartInProcess: 'Codex starts a new thread at its first prompt, whose SessionStart arms its receiver as the fork case holds; the flow types no command that starts one in the same process',
       abortEndsTurn: true,
       wakeAfterAbort: 'Codex runs nothing queued on an interrupted thread until its user types the next prompt, whether it was queued before the interrupt or after it; neither time nor a further codex queue starts it',
       endOnModelError: 'Codex runs no hook for a turn its model refuses, so its member reads working until its next turn or the turn lease',
-      endAfterHandOver: true,
+      exitRecorded: true,
     }),
     sendNow: [],
   }),
@@ -137,6 +142,7 @@ export const HARNESS_SETUPS = Object.freeze({
     print: (prompt) => ['-p', prompt],
     firstPrompt: null,
     exit: '/quit',
+    restart: '/reload',
     savesUnsentOnExit: true,
     compact: '/compact',
     abort: ['Escape'],
@@ -147,10 +153,11 @@ export const HARNESS_SETUPS = Object.freeze({
       fork: true,
       compactionMidTurn: 'pi aborts the turn to compact it, so no turn runs across a compaction to keep its run',
       compactionKeepingReceiver: true,
+      restartInProcess: true,
       abortEndsTurn: true,
       wakeAfterAbort: true,
       endOnModelError: true,
-      endAfterHandOver: true,
+      exitRecorded: true,
     }),
     sendNow: [],
   }),
@@ -160,13 +167,14 @@ export const HARNESS_SETUPS = Object.freeze({
     modelInterface: 'gemini',
     ready: '? for shortcuts',
     environment: (_folders, model) => ({ GEMINI_API_KEY: SCRIPTED_MODEL_KEY, GOOGLE_GEMINI_BASE_URL: model }),
-    seeds: () => ({
+    seeds: ({ workspace }, { door }) => ({
+      '.gemini/antigravity-cli/settings.json': JSON.stringify({ modelProvider: 'gemini', trustedWorkspaces: [workspace], permissions: { allow: [...agyReceiverAllowed(door), ...SCRIPTED_COMMANDS_ALLOWED(door)] } }),
       '.gemini/antigravity-cli/jetski_state.pbtxt': AGY_ONBOARDED,
       '.gemini/antigravity-cli/cache/onboarding.json': JSON.stringify({ consumerOnboardingComplete: true, enterpriseOnboardingComplete: false, onboardingComplete: true }),
     }),
     review: null,
     doorInstalled: ({ workspace }) => path.join(workspace, '.agents', 'plugins', 'agent-board'),
-    start: (_door, { workspace }) => ['--no-server', '--dangerously-skip-permissions', '--settings', JSON.stringify({ modelProvider: 'gemini', trustedWorkspaces: [workspace] })],
+    start: () => ['--no-server'],
     resume: (session) => ['--conversation', session],
     continue: () => ['--continue'],
     fork: (session) => ({ args: ['--conversation', session], typed: '/fork', shown: /Forked conversation/ }),
@@ -174,6 +182,7 @@ export const HARNESS_SETUPS = Object.freeze({
     print: null,
     firstPrompt: 'hello',
     exit: '/exit',
+    restart: null,
     savesUnsentOnExit: false,
     compact: '/compact',
     abort: ['Escape'],
@@ -184,14 +193,21 @@ export const HARNESS_SETUPS = Object.freeze({
       fork: true,
       compactionMidTurn: 'agy queues /compact typed while a turn runs until the turn has ended, so no turn runs across a compaction to keep its run',
       compactionKeepingReceiver: true,
+      restartInProcess: 'agy starts a new conversation in the same process with /clear as it does with /fork, which the fork case holds, and runs no hook until that conversation\'s first turn ends',
       abortEndsTurn: 'agy runs no hook when Escape aborts a turn, whether a tool runs or the model is answering, so its member reads working until its next prompt or the turn lease, and a message posted meanwhile waits for that prompt',
       wakeAfterAbort: 'agy runs no hook when Escape aborts a turn, so no receiver is started until its user types the next prompt',
       endOnModelError: true,
-      endAfterHandOver: 'agy hands a wake over as its receiver exits, starts the next receiver only at the turn\'s end and runs no hook as it exits, so an agy that exits in between leaves nothing to record its end, and its member reads offline only where its process can be checked',
+      exitRecorded: 'agy runs no hook as it exits, and exiting by /exit or a closed window it ends its background commands with itself, with no signal they can catch, so no receiver is left to record its end, and its member reads offline only where its process can be checked',
     }),
     sendNow: [],
   }),
 });
+
+/** The rule agy's settings take, as the README tells a user to write it, that lets the receiver command of the plugin in `door`, a path with no single quote in it, run. */
+const agyReceiverAllowed = (door) => [`command(node '${path.join(door, 'board-receive.mjs')}')`];
+
+/** The rules that let the scripted model's own commands run in agy: its replies through the plugin's `board` and its held tool runs. None covers the receiver. */
+const SCRIPTED_COMMANDS_ALLOWED = (door) => [`command(node ${path.join(door, 'board.mjs')} post)`, 'command(touch)', 'command(sleep)', 'command([)'];
 
 /** The state agy keeps of its first start, past its welcome and setup, so it starts ready for a prompt. */
 const AGY_ONBOARDED = [

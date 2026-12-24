@@ -10,20 +10,13 @@ import { configFoundFromAnyFolder, readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
 import { harnessLives, processIdentity, readProcess, startOf } from './harness-process.mjs';
 import { STARTER_ENV, STARTER_FD, starterDescriptor } from './receiver/detached.mjs';
-import { processReading } from './receiver/harness-end.mjs';
+import { RECEIVER_STOPS, processReading } from './receiver/harness-end.mjs';
 import { harnessAbove, startedByTheHarness } from './receiver/harness-parent.mjs';
 import { sessionEnded, sessionProcessId } from './receiver/session-parent.mjs';
 import { systemClock } from './system-clock.mjs';
 
 /**
- * The signals that stop a receiver. SIGHUP is among them: agy sends it to a background command when
- * it ends, and a receiver whose terminal closed has no session left to wake. A receiver takes them
- * as `finishing` (`STOPPING`).
- */
-const RECEIVER_STOPS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
-
-/**
- * The two ways a command takes the signals that ask it to stop.
+ * The two ways a command takes the signals that ask it to stop. A receiver takes `RECEIVER_STOPS` as `finishing`.
  *
  * - `finishing`: every such signal asks it to finish and record its end, however many come. A
  *   receiver stops this way. Whoever sends a stop twice, whether a harness, a terminal or a person, a

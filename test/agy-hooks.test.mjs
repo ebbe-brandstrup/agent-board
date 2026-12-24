@@ -43,11 +43,11 @@ const asRecorded = (arg) => (arg?.constructor === Object ? JSON.stringify(arg) :
  * double gives no answer for included, so a case sees every read a hook makes. The board is not
  * thenable, as a port is not, so awaiting it gives the board itself.
  */
-function reaching({ present = false, presentFor = CONVERSATION, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false } = {}) {
+function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false } = {}) {
   const calls = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
   const answers = {
-    ownPresence: () => ({ present, ...(present ? { session: presentFor, harness: AGY_PROCESS } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
+    ownPresence: () => ({ present, ...(present ? { session: presentFor, harness: presentIn } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
     markRead: () => ({ recorded: true }),
   };
   const operation = (name) => async (...args) => {
@@ -76,21 +76,18 @@ function reaching({ present = false, presentFor = CONVERSATION, armed, refusal, 
 
 const run = (name, event, reaches, environment = env) => agyHook(name, { env: environment, input: JSON.stringify(event), io: reaches.io });
 const COMMAND = receiverCommand({ pluginRoot: PLUGIN_ROOT, member: critic.toString(), conversationId: CONVERSATION });
-const toolCall = (CommandLine, name = 'run_command') => ({ toolCall: { name, args: { CommandLine } } });
 
-const NOTHING = { 'pre-invocation': '{}', 'post-invocation': '{}', stop: '{}', 'pre-tool-use': '' };
 const EVENTS = {
   'pre-invocation': eventOf('PreInvocation', { initialNumSteps: 0, invocationNum: 0 }),
   'post-invocation': eventOf('PostInvocation', { initialNumSteps: 0 }),
   stop: eventOf('Stop', { continuationActive: false, fullyIdle: true }),
-  'pre-tool-use': eventOf('PreToolUse', toolCall(COMMAND)),
 };
 
-test('without BOARD_MEMBER each hook answers its nothing, opens no board and reports nothing', async () => {
+test('without BOARD_MEMBER each hook answers `{}`, opens no board and reports nothing', async () => {
   for (const [name, event] of Object.entries(EVENTS)) {
     for (const environment of [{ PLUGIN_ROOT }, { PLUGIN_ROOT, BOARD_MEMBER: '' }]) {
       const reaches = reaching();
-      assert.deepEqual(await run(name, event, reaches, environment), { stdout: NOTHING[name], stderr: '' }, name);
+      assert.deepEqual(await run(name, event, reaches, environment), { stdout: '{}', stderr: '' }, name);
       assert.deepEqual(reaches.calls, [], name);
     }
   }
@@ -108,11 +105,11 @@ test('with a board that refuses, each hook answers its event\'s valid shape and 
   }
 });
 
-test('a hook whose event is not a JSON object with its conversation, or whose board fails with an error that is no refusal, still answers its nothing', async () => {
-  for (const [name, nothing] of Object.entries(NOTHING)) {
+test('a hook whose event is not a JSON object with its conversation, or whose board fails with an error that is no refusal, still answers `{}`', async () => {
+  for (const name of Object.keys(EVENTS)) {
     for (const input of ['', 'not json', '[]', '{"conversationId":"c"}']) {
       const { stdout, stderr } = await agyHook(name, { env, input, io: reaching().io });
-      assert.deepEqual([stdout, stderr === ''], [nothing, false], `${name} ${input}`);
+      assert.deepEqual([stdout, stderr === ''], ['{}', false], `${name} ${input}`);
     }
   }
   const fault = async () => { throw new TypeError('a fault'); };
@@ -136,6 +133,18 @@ test('Stop answers {} where the member is present for its conversation', async (
 
 test("Stop sends the agent back where the member is present for another conversation of the hook's own agy process, as a fork or a clear leaves it", async () => {
   const { stdout } = await run('stop', EVENTS.stop, reaching({ present: true, presentFor: 'conversation-before-the-fork' }));
+  assert.deepEqual(JSON.parse(stdout), { decision: 'continue', reason: stopInstruction(COMMAND) });
+});
+
+test('Stop answers {} where the member is present for a conversation of another agy process, which that session keeps', async () => {
+  const anotherAgy = { ...AGY_PROCESS, pid: AGY_PROCESS.pid + 1 };
+  const { stdout, stderr } = await run('stop', EVENTS.stop, reaching({ present: true, presentFor: 'conversation-of-another-agy', presentIn: anotherAgy }));
+  assert.deepEqual([stdout, stderr], ['{}', '']);
+});
+
+test('Stop sends the agent back where the member is not present, whatever other background commands agy says still run', async () => {
+  const busy = eventOf('Stop', { continuationActive: true, fullyIdle: false });
+  const { stdout } = await run('stop', busy, reaching({ present: false }));
   assert.deepEqual(JSON.parse(stdout), { decision: 'continue', reason: stopInstruction(COMMAND) });
 });
 
@@ -170,10 +179,10 @@ test('Stop without the plugin\'s folder answers {} and says why, as it cannot na
   assert.match(stderr, /PLUGIN_ROOT/);
 });
 
-test('every hook in a subagent\'s conversation answers its nothing and opens no board', async () => {
+test('every hook in a subagent\'s conversation answers `{}` and opens no board', async () => {
   for (const [name, event] of Object.entries(EVENTS)) {
     const reaches = reaching();
-    assert.deepEqual(await run(name, { ...event, conversationId: 'a-subagent' }, reaches), { stdout: NOTHING[name], stderr: '' }, name);
+    assert.deepEqual(await run(name, { ...event, conversationId: 'a-subagent' }, reaches), { stdout: '{}', stderr: '' }, name);
     assert.deepEqual(reaches.calls, [], name);
   }
 });
@@ -205,32 +214,6 @@ test("each hook records the turn event of the hook it is run as, whether or not 
     await run(name, { ...EVENTS[name], hookEventName: undefined }, reaches);
     assert.deepEqual(reaches.calls.slice(0, 2), [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind, session: CONVERSATION, at: MADE, turnLease: TURN_LEASE, harness: AGY_PROCESS })]], name);
   }
-});
-
-test('PreToolUse allows the exact receiver command of its own conversation, and nothing else', async () => {
-  const allowed = await run('pre-tool-use', eventOf('PreToolUse', toolCall(COMMAND)), reaching());
-  assert.deepEqual([JSON.parse(allowed.stdout), allowed.stderr], [{ decision: 'allow' }, '']);
-  const refused = {
-    'the same line with something appended': toolCall(`${COMMAND}; anything`),
-    'the same line with a command before it': toolCall(`anything; ${COMMAND}`),
-    'the same line with a trailing space': toolCall(`${COMMAND} `),
-    'another conversation\'s receiver': toolCall(receiverCommand({ pluginRoot: PLUGIN_ROOT, member: 'run/critic', conversationId: 'conversation-2' })),
-    'another member\'s receiver': toolCall(receiverCommand({ pluginRoot: PLUGIN_ROOT, member: 'run/builder', conversationId: CONVERSATION })),
-    'another plugin folder\'s receiver': toolCall(receiverCommand({ pluginRoot: '/elsewhere', member: 'run/critic', conversationId: CONVERSATION })),
-    'a command that is no receiver': toolCall('ls'),
-    'the receiver command run by another tool': toolCall(COMMAND, 'write_to_file'),
-    'a call with no command': { toolCall: { name: 'run_command', args: {} } },
-    'an event with no tool call': {},
-  };
-  for (const [name, fields] of Object.entries(refused)) {
-    assert.deepEqual(await run('pre-tool-use', eventOf('PreToolUse', fields), reaching()), { stdout: '', stderr: '' }, name);
-  }
-});
-
-test('PreToolUse never opens a board', async () => {
-  const reaches = reaching();
-  await run('pre-tool-use', EVENTS['pre-tool-use'], reaches);
-  assert.deepEqual(reaches.calls, []);
 });
 
 /**

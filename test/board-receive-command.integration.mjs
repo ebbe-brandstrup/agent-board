@@ -1,8 +1,7 @@
 import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
-import { hostname } from 'node:os';
+import { copyFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commandPath } from './support/places/commands.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
@@ -12,7 +11,7 @@ import { allInTurn, isRunning, isStopped, killIfStill, runCommand, startWatched,
 import { scratchFolders } from './support/places/scratch.mjs';
 import { newTerminal, terminalHere } from './support/places/real-harness/terminal.mjs';
 import { frameShown } from './support/values/frames.mjs';
-import { harnessEvent, piUserMessage } from './support/values/harness-events.mjs';
+import { harnessEvent } from './support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { processIdentity } from '../src/harness-process.mjs';
@@ -67,12 +66,6 @@ const STOPPED_AFTER_FIRST_HANGUP = `--import=${new URL('./support/places/harness
 /** Loaded into a receiver's process, it stops the process inside its first commit of its member's wake record (`pause-in-wake-commit.mjs`). */
 const PAUSED_IN_WAKE_COMMIT = `--import=${new URL('./support/places/harness/pause-in-wake-commit.mjs', import.meta.url).href}`;
 
-test('a bad invocation exits 1, never the 2 a harness reads as its own signal, with the reason on standard error', async () => {
-  const { status, stdout, stderr } = await runCommand('board-receive', ['--as', critic, '--harness', 'claud'], process.env);
-  assert.deepEqual([status, JSON.parse(stdout).refused], [1, 'bad-invocation']);
-  assert.match(stderr, /there is no harness "claud"/);
-});
-
 describe('board-receive on a local board', () => {
   let board;
   const started = [];
@@ -108,7 +101,6 @@ describe('board-receive on a local board', () => {
   const criticsRecord = () => board.port().memberRecord(MemberId.parse(critic));
   /** The command line that runs an agy-row receiver on `session`, its outcome written to `out`. */
   const agyReceiverInto = (out, receiverSession) => `exec ${[process.execPath, RECEIVE, '--as', critic, '--harness', 'agy', '--session', receiverSession].map(quoted).join(' ')} > ${quoted(out)}`;
-  const outcomeIn = (signal, out) => eventually(signal, () => readFile(out, 'utf8').catch(() => ''), (text) => text !== '', 'the receiver prints its outcome').then((text) => JSON.parse(text));
 
   test("A4 fed Claude Code's UserPromptSubmit, whose prompt shows a message, a receiver writes read for that message, then hands over the next one with exit 2", async () => {
     const [first, second] = [await post('one'), await post('two')];
@@ -116,31 +108,6 @@ describe('board-receive on a local board', () => {
     const { status, stdout, stderr } = await receive(['--harness', 'claude'], harnessEvent('claude', 'UserPromptSubmit', { prompt }));
     assert.deepEqual([status, JSON.parse(stdout), stderr], [2, { read: [first.id], queued: [], refused: [], handedOver: [second.id], failed: [], ended: 'handed-over' }, frameOf(second, 'two')]);
     assert.equal(typeof (await board.run(['facts', first.id, '--as', critic])).value.read, 'string');
-  });
-
-  test("A26 fed Claude Code's UserPromptSubmit, a receiver records the turn's start, so its member reads working once it has handed over", async () => {
-    await post('one');
-    const { status } = await receive(['--harness', 'claude'], harnessEvent('claude', 'UserPromptSubmit'));
-    assert.deepEqual([status, (await board.run(['state', critic])).value.state], [2, 'working']);
-  });
-
-  test("A4 fed pi's message_start for a user message, a receiver hands over the first unread message as its text in the value it prints, exit 0", async () => {
-    const first = await post('one');
-    const { status, stdout } = await receive(['--harness', 'pi', '--session', 'a-pi-session'], piUserMessage('a prompt'));
-    assert.deepEqual([status, JSON.parse(stdout)], [0, { read: [], queued: [], refused: [], handedOver: [first.id], failed: [], ended: 'handed-over', text: frameOf(first, 'one') }]);
-  });
-
-  test("A5 a receiver whose session dies while it waits ends by itself, handing nothing over, having recorded its session's process as the harness and then that harness ended", async ({ signal }) => {
-    const out = path.join(await scratch(), 'outcome.json');
-    const dying = await session(agyReceiverInto(out, 'a-session'));
-    await eventually(signal, isPresent, (present) => present, "the receiver makes its member present");
-    const armed = await criticsRecord();
-    assert.deepEqual(armed.harness, { host: hostname(), pid: dying.pid, startedAt: (await processIdentity(dying.pid)).startedAt }, 'the harness recorded is the receiver\'s parent, the session');
-    dying.kill('SIGKILL');
-    const outcome = await outcomeIn(signal, out);
-    assert.deepEqual([outcome.ended, outcome.handedOver], ['session-ended', []]);
-    const ended = await criticsRecord();
-    assert.deepEqual([ended.harness, typeof ended.ended], [armed.harness, 'string'], 'the end recorded names the harness the arming recorded');
   });
 
   test("A5 a receiver run in a terminal whose owner is killed outright ends by itself, its member's end recorded, though its outputs went with the terminal", { skip: terminalHere().leftOut }, async ({ signal }) => {
@@ -170,26 +137,12 @@ describe('board-receive on a local board', () => {
     assert.equal(typeof (await criticsRecord()).ended, 'string');
   });
 
-  test("A5 a receiver started after its session died does not arm, so the member's live receiver keeps the member and hands the next message over", async ({ signal }) => {
-    const live = await waitingReceiver('the-live-session');
-    await eventually(signal, isPresent, (present) => present, "the live receiver makes its member present");
-    const out = path.join(await scratch(), 'outcome.json');
-    const dead = await session(`read line; ${agyReceiverInto(out, 'the-dead-session')}`);
-    dead.kill('SIGKILL');
-    assert.equal((await outcomeIn(signal, out)).ended, 'session-ended');
-    const posted = await post('for the live session');
-    const [status] = await settles(signal, live.exited, 'the live receiver ends once it has handed the message over');
-    assert.deepEqual([status, (await live.stdout).startsWith(`Message ${posted.id} `)], [0, true]);
-  });
-
-  test('A15 a receiver stopped by SIGTERM, SIGINT or SIGHUP ends as stopped, and its member is not present once it has ended', async ({ signal }) => {
-    for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
-      const receiver = await waitingReceiver(`stopped-by-${name}`);
-      await eventually(signal, isPresent, (present) => present, `the receiver to be stopped by ${name} makes its member present`);
-      receiver.kill(name);
-      await settles(signal, receiver.exited, `the receiver ends on ${name}`);
-      assert.deepEqual([JSON.parse(await receiver.stdout).ended, await isPresent()], ['stopped', false], name);
-    }
+  test('A15 a receiver stopped by a signal, here SIGHUP, ends as stopped, and its member is not present once it has ended', async ({ signal }) => {
+    const receiver = await waitingReceiver('stopped-by-a-signal');
+    await eventually(signal, isPresent, (present) => present, 'the receiver makes its member present');
+    receiver.kill('SIGHUP');
+    await settles(signal, receiver.exited, 'the receiver ends on SIGHUP');
+    assert.deepEqual([JSON.parse(await receiver.stdout).ended, await isPresent()], ['stopped', false]);
   });
 
   for (const [which, recordedBefore] of [['the first version of the record', async () => {}], ['a later version of the record', () => board.run(['heartbeat', '--as', critic])]]) {

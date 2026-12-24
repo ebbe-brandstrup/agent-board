@@ -67,22 +67,24 @@ See the entries in `TECH_DEBT.md` for
 [Codex](TECH_DEBT.md#codex-runs-no-queued-message-after-an-interrupted-turn-until-its-users-next-prompt) and
 [agy](TECH_DEBT.md#agy-tells-the-board-nothing-when-its-user-stops-a-turn).
 
-## A session that ends just after it was handed a message can show as still there from another machine
+## A session that has ended can show as still there from another machine
 
 **What happens.** On the machine the session ran on, the board shows its member `offline` at once. Read from another
-machine, the member never shows `offline`: it shows `deaf`, and where a turn had started, `working` until its turn
-lease has passed (10 minutes by default) and `deaf` from then on. A message sent meanwhile gets its undeliverable fact
-once the board's `undeliverable` lease has passed (5 minutes by default), counted from when the member no longer shows
-as `working`, and is read by the next session.
+machine, the member never shows `offline`: it shows `deaf`, once the lease of a receiver that was still waiting has
+passed (30 seconds by default), and where a turn had started, `working` until its turn lease has passed (10 minutes by
+default) and `deaf` from then on. A message sent meanwhile gets its undeliverable fact once the board's
+`undeliverable` lease has passed (5 minutes by default), counted from when the member no longer shows as `working`, and
+is read by the next session.
 
-**When.** Only where the session ends between being handed a message and listening again. For agy that is any ending
-in the turn the message started, `/quit` included. For Claude Code and pi it is only a process killed outright before
-the message enters the session's conversation: a moment in an idle session, and in a busy one until its running tool
-returns (Claude Code) or its work ends (pi), which can be minutes. Codex is not affected.
+**When.** With agy, each time a session is ended by `/exit` or by closing its window, and where its process is killed
+outright while no receiver waits. With Claude Code and pi, only where the process is killed outright between being handed a message and that message entering the session's conversation: a moment in an idle
+session, and in a busy one until its running tool returns (Claude Code) or its work ends (pi), which can be minutes.
+Codex is not affected.
 
 **What to do.** Read the member's state on the machine its session ran on, or start the session again.
 
-See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-session-that-ends-between-a-hand-over-and-its-next-receiver-leaves-no-end).
+See the entries in `TECH_DEBT.md` for [agy](TECH_DEBT.md#agy-ends-the-boards-receiver-with-itself-so-an-ordinary-exit-leaves-no-end)
+and for [Claude Code and pi](TECH_DEBT.md#a-session-killed-between-a-hand-over-and-its-next-receiver-leaves-no-end).
 
 ## A new agy or Codex session is out of reach until its first prompt
 

@@ -27,10 +27,6 @@ export function recordingOf(harness, name) {
  * recording (`recordingOf`), with `fields` set over it. `fields` carries a case's own values, such as
  * its session, its prompt or its transcript, each replacing the field of that name whole.
  *
- * pi's extension gives the receiver `session_start`'s reason as `--session-start`, and its
- * `message_start` event itself, as JSON on standard input, of which `piUserMessage` makes one for a
- * user message.
- *
  * @param {string} harness `claude`, `codex`, `agy` or `pi`
  * @param {string} name the event's name, such as `UserPromptSubmit`
  * @param {object} [fields]
@@ -38,11 +34,6 @@ export function recordingOf(harness, name) {
  */
 export function harnessEvent(harness, name, fields = {}) {
   return JSON.stringify({ ...recordingOf(harness, name).event, ...fields });
-}
-
-/** pi's recorded `message_start`, as its extension gives `board-receive`, holding a user message whose one part is `text`. */
-export function piUserMessage(text) {
-  return harnessEvent('pi', 'message_start', { message: { ...recordingOf('pi', 'message_start').event.message, content: [{ type: 'text', text }] } });
 }
 
 /** The home folder a recording names in place of the one it was taken under, which is not the folder of the user it was taken as. */

@@ -536,32 +536,16 @@ A member only meets the server's wording where the adapter's check is missing, s
 Revisit if a refusal is reported that sent someone to `board issue` for a request their grants forbid: the client
 would then answer with the rule the server applied, or the adapter's check would be made the only door to it.
 
-## Stand-ins for the harnesses remain until the harness suite runs real sessions
+## A Codex hook ended at its timeout is shown on a stand-in alone
 
-`TESTING.md` proves each harness by real sessions of its installed version, in the harness suite, which this package
-does not have: no npm script runs it, so the ship gate's second run has nothing to run. Until the package has one,
-these stand in for the harnesses, each proving the package against a model of a harness rather than the harness
-itself, so a harness release that changes what it does, or what it sends, passes them all:
-
-- **A stand-in agy session** (`test/support/places/harness/stand-in-agy.mjs`, started by `agy-sessions.mjs` beside
-  it), which runs the agy plugin's hooks as agy was observed to run them. The cases on it hold what only a session
-  shows: that a session is sent back to start a receiver after a wake while another background command runs, and
-  that two sessions given one member keep one receiver between them.
-- **A stand-in `codex` command** (`test/support/places/codex/`), which the wake flow's codex row puts on the
-  receiver's path. It models `codex queue` as a command that queues the message, says so on its output and exits 0, or
-  exits 101 where nobody reads that output, and records the command line it was given.
-- **A stand-in Codex process** (`test/support/places/codex-hooks.mjs`), which runs the built hooks file as Codex was
-  observed to: each hook through a shell, with the event on its input, killing a hook's process group at its timeout.
-  The cases on it hold that a receiver leaves the hook, outlives that kill, and ends with the Codex process.
-- **A stand-in pi host** (`test/support/places/pi/host.mjs`), which loads the built extension and gives it pi's events.
-- **The recorded events the doors are fed** (`test/recordings/`), each written once from a real session of the version
-  its file names.
-- **A stand-in Claude Code session** (`test/support/places/harness/stand-in-claude.mjs`), which the release probe
-  drives.
-
-Revisit when the harness suite lands: the change that adds it removes the stand-in sessions, hosts and
-processes, the `codex` command and the cases a real session proves, and compares what each harness sends with the
-recordings.
+Codex kills a hook at its timeout, and a receiver the hook started apart from itself outlives that and tells its
+session why it could not arm. One case holds this, on a process that runs the hook and kills it as Codex was observed
+to, and on a `codex` command that records what it was given (`test/support/places/codex-hooks.mjs`, `codex-calls.mjs`),
+so a Codex that ended its hooks another way would pass it. Codex's flow does not reach the timeout: a real case needs
+Codex installed with a hook of a short timeout, which the harness fixture cannot be given, and a pause that only the
+receiver loads, since one given through the environment stops every command of the session. What rests on it is that a
+session learns why it cannot be woken; its senders are told either way. Revisit when Codex is seen to end a hook
+otherwise, or when the fixture takes an installation of the case's own for another reason.
 
 ## No gate checks the paths the probes under `probes/` run
 
@@ -569,13 +553,6 @@ The probes are run by hand, never by a gate, so a test fixture a probe runs by i
 every gate green, and the probe fails only when someone next runs it. The release probe runs a fixture under `test/`
 by its path. Likely to matter at a release, not before. Revisit if a probe is found broken that way: `check:docs` or
 a lint rule could resolve every path a probe names.
-
-## No test shows that the stand-in agy sessions' cleanup reaches the processes they start
-
-The stand-in agy sessions end what they started through `killIfStill`, which kills only a process that still matches
-its recorded start. Its refusal of a reused process id is tested. No test checks that a session's cleanup actually
-reaches every process the session started. The risk is small: each receiver ends by itself once its session is
-killed. Revisit if a test run leaves stand-in processes behind.
 
 ## The test-file watchdog case has a start budget that heavy load can exhaust
 
@@ -600,6 +577,14 @@ looks again at its pace. A status that refused every pull for good would leave s
 No such status is known for the listener the board makes: the ones seen pass once the listener is stated again or its
 waiting pulls end. Revisit if a listen is found waiting while its server refuses each pull: a status that cannot pass
 would then be the listen's refusal.
+
+## The cases of a damaged record vary one rule in integration tests
+
+`TESTING.md` has a rule's variations proven by unit cases. Which numbers and texts of a local board's record count as
+damaged is decided in SQL, where the record is read, and a unit file may not open a database, so
+`local-damaged-record.integration.mjs` holds a case for each kind of damage, each with a board and a forwarder of its
+own. They are right and slow: about 70 s alone, and the longest file of the gate. Revisit when the gate's length
+matters, or when the rule is needed outside SQL: it would then be a function over a row's values.
 
 ## Nothing checks that TESTING.md lists every test fixture
 
@@ -696,19 +681,28 @@ receiver through every hangup, interrupt and termination signal, until the recei
 itself. Ending the command at the stop is not free either, since a message it was handing over may or may not have
 reached the session. Revisit where a receiver is found waiting on such a command.
 
-## A session that ends between a hand-over and its next receiver leaves no end
+## agy ends the board's receiver with itself, so an ordinary exit leaves no end
 
-A receiver of Claude Code, pi or agy hands a wake over by exiting, and the next one is armed later, so for that time no
-process of the board watches the harness. Claude Code and pi arm again as the wake enters the conversation, at once
-when idle and otherwise once the running tool returns (Claude Code) or the agent's loop ends (pi), and run an end event
-on an ordinary exit, so only a process killed outright in that time leaves no end. agy arms again only at
-the turn's end and runs no hook as it exits, so any exit during the turn a wake started leaves none. The member then
-reads `offline` where its process can be looked up, on its own machine, and elsewhere `deaf`, after `working` for as
-long as the lease of a turn it had started lasts. No message is silent for it, only later in getting its undeliverable fact: about 15
-minutes at the defaults. It is likely with agy wherever a user quits mid-turn, and matters only on a board whose
-members are on several machines. Rejected: a watcher that outlives the receiver, a second process per session for a
-bound already accepted where agy's user stops a turn. Revisit when agy runs a hook as it exits, or when members on
-several machines are seen waiting on it.
+agy runs no hook as it exits. On `/exit` or a closed window it first kills its background commands, with every process
+they started, one in a session of its own included, and with no signal they could act on. The receiver is one of them,
+so nothing of the board's is left to record the end. An agy process killed outright while its receiver waits does leave
+an end, since the receiver then gets a hangup it can act on. Without one, the member reads `offline` where its process
+can be looked up, on its own machine, and elsewhere `deaf` once the leases of its receiver and its turn have passed.
+Each sender still gets the undeliverable fact, within about 15 minutes at the defaults. It happens at every ordinary
+end of an agy session, and matters only on a board whose members are on several machines. Rejected: a watcher that
+detaches itself from agy's process tree, which does survive agy, but is a second process for each session and one that
+must itself be found and ended, for agy alone. Revisit when agy runs a hook as it exits or gives its background
+commands a signal they can catch, or when members on several machines are seen waiting on this.
+
+## A session killed between a hand-over and its next receiver leaves no end
+
+A receiver of Claude Code or pi hands a wake over by exiting, and the next one is armed as the wake enters the
+conversation: at once when idle, and otherwise once the running tool returns (Claude Code) or the agent's loop ends
+(pi). For that time no process of the board watches the harness. An ordinary exit runs an end event, so only a process
+killed outright then leaves no end, and its member reads `offline` on its own machine and `deaf` elsewhere, after
+`working` for as long as the lease of a turn it had started lasts. No message is silent for it, only later in getting
+its undeliverable fact. It is unlikely. Rejected: a watcher that outlives the receiver, a second process per session.
+Revisit when members on several machines are seen waiting on it.
 
 ## agy and Codex give the board no way into a session before its first prompt
 

@@ -1,8 +1,9 @@
 /**
  * Whether a receiver, as it ends, takes its harness process as ended, and so records it ended.
  *
- * A harness that is ending signals its receiver before it goes itself: agy sends SIGHUP to its
- * background commands while it still runs, and is gone a fraction of a second later. So a receiver
+ * A harness can signal its receiver before it goes itself: agy killed outright hangs up the terminal
+ * it runs its background commands in, so the receiver has SIGHUP while agy is still its parent, and
+ * agy is gone a fraction of a second later. So a receiver
  * asked to stop watches its harness process for a bound, the board's `harnessEnd` lease, before it
  * takes the process as living. A receiver that ends for any other reason, while its harness process
  * runs, takes it as living at once.
@@ -19,6 +20,12 @@ export function harnessEndWatch({ stopped, sessionEnded }, { watched, bound }) {
   if (sessionEnded) return 'ended';
   return stopped && watched < bound ? 'watch' : 'lives';
 }
+
+/**
+ * The signals that ask a receiver to stop. SIGHUP is among them: an agy killed outright hangs up its
+ * background command's terminal, and a receiver whose terminal closed has no session left to wake.
+ */
+export const RECEIVER_STOPS = Object.freeze(['SIGTERM', 'SIGINT', 'SIGHUP']);
 
 /**
  * What a receiver reads of its process, as its walk asks it (`ASKS.process`): whether it is asked to

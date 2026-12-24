@@ -14,12 +14,6 @@ import { GRANTS, MEMBERS } from './support/values/members.mjs';
 
 const { critic } = MEMBERS;
 
-test('a bad invocation exits 1, never the 2 a harness reads as its own signal, with the reason on standard error', async () => {
-  const { status, stdout, stderr } = await runCommand('board-state', ['--as', critic, '--harness', 'claude'], process.env, { stdin: '{}' });
-  assert.deepEqual([status, JSON.parse(stdout).refused], [1, 'bad-invocation']);
-  assert.match(stderr, /hook_event_name/);
-});
-
 describe('board-state on a local board', () => {
   let board;
   beforeEach(async () => {

@@ -1,7 +1,9 @@
 /**
  * The board's door for pi: an extension pi loads, which runs the board's commands for the session's
  * events. It does nothing of its own unless `BOARD_MEMBER` names the member, as each command it
- * runs answers that the session is not on the board.
+ * runs answers that the session is not on the board. Which steps it takes for each event, in what
+ * order, and what an ended command means, are decided by pi's row (`stepsOn` and the `...EndMeans`
+ * functions of `src/pi/steps.mjs`); the extension runs those steps and lets go of its receivers.
  *
  * - At `session_start` it runs the session's receiver, with the event's reason, and each
  *   `message_start` that pi's row says arms one (`armsReceiver`), as a user message entering the
@@ -22,9 +24,9 @@
  *   the order pi runs them, before pi goes on.
  * - Once the turn's end is recorded, it runs a receiver named for that event, which arms where the
  *   session has no receiver of its own, as after a wake pi took back into its editor.
- * - At `session_shutdown` it first asks its receivers to stop and lets pi exit without waiting for
- *   them, as pi ends none of an extension's processes and waits for any it still holds, and then
- *   records the end; no receiver's wake is sent after that.
+ * - At `session_shutdown` it first asks its receivers to stop and lets go of them, and then records
+ *   the end; no receiver's wake is sent after that. pi ends none of an extension's processes, and in
+ *   print mode exits only once none holds its process, so a receiver slow to stop does not keep it.
  *
  * A command that refuses is told to the user as an error, with its reason, and one ended by a signal
  * the extension did not send, with the signal.
@@ -32,15 +34,10 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HARNESS_ROWS } from '../../src/receiver/harness-rows.mjs';
-import { afterReadAnswered, afterRequestEvent, armsReceiver, NOTHING_READ_YET } from '../../src/receiver/reads.mjs';
+import { afterReadAnswered, afterRequestEvent, NOTHING_READ_YET } from '../../src/receiver/reads.mjs';
+import { PI_EVENTS, readEndMeans, receiverEndMeans, stateEndMeans, stepTaken, stepsOn } from '../../src/pi/steps.mjs';
 
 const PI = HARNESS_ROWS.pi;
-/** The events `board-state` is given: those pi's row maps to the session's turn, and its end. */
-const STATE_EVENTS = new Set([...Object.keys(PI.events), PI.ends.name]);
-/** The events that end the session's turn, each of which runs a receiver named for it once it is recorded. */
-const TURN_ENDS = new Set(Object.keys(PI.events).filter((name) => PI.events[name] === 'turn-ended'));
-/** The events that carry a model request, or may show its answer, which decide what is read. */
-const REQUEST_EVENTS = new Set([PI.read.request, PI.read.answered.event]);
 /**
  * The longest a read holds pi's step, in milliseconds: the bound agy's plugin gives the hook that
  * reads after its model answers, `PostInvocation`, the same read at the same moment of a turn.
@@ -49,31 +46,23 @@ const READ_TIMEOUT_MS = 60_000;
 
 export default function boardExtension(pi) {
   const receivers = new Set();
-  let shutDown = false;
+  let sessionEnded = false;
 
-  /** Runs the session's receiver, fed `input`, and sends the wake it ends with to the session. */
-  const startReceiver = (ctx, args, input) => {
-    if (shutDown) return;
-    const receiver = run('board-receive', ['--session', sessionOf(ctx), ...args], input);
+  /** Tells the user what an ended command means for them, where it means anything. */
+  const told = (ctx, { tell }) => {
+    if (tell !== undefined) ctx.ui.notify(tell, 'error');
+  };
+
+  /** Runs the session's receiver with `args`, and sends the wake it ends with to the session. */
+  const startReceiver = (ctx, args) => {
+    const receiver = run('board-receive', ['--session', sessionOf(ctx), ...args], '');
     receivers.add(receiver.child);
     receiver.ended.then((ended) => {
       receivers.delete(receiver.child);
-      if (shutDown) return;
-      const { status, stdout } = ended;
-      if (status !== 0) return tellRefusal(ctx, ended);
-      const wake = wakeIn(stdout);
-      if (wake !== undefined) pi.sendUserMessage(wake, { deliverAs: 'followUp' });
+      const means = receiverEndMeans(ended, { sessionEnded });
+      if (means.send !== undefined) pi.sendUserMessage(means.send, { deliverAs: 'followUp' });
+      told(ctx, means);
     });
-  };
-
-  const recordState = async (name, event, ctx) => {
-    const ended = await run('board-state', ['--session', sessionOf(ctx), '--event', name], JSON.stringify(event)).ended;
-    if (ended.status !== 0) tellRefusal(ctx, ended);
-  };
-
-  const stopReceivers = () => {
-    shutDown = true;
-    for (const child of receivers) stopAndLetGo(child);
   };
 
   /** How far the session has read, as `afterRequestEvent` and `afterReadAnswered` move it. */
@@ -82,26 +71,31 @@ export default function boardExtension(pi) {
     const step = afterRequestEvent(PI, reading, { name, input: JSON.stringify(event) });
     reading = step.reading;
     if (step.read === undefined) return;
-    const ended = await run('board-read', ['--timeout', String(READ_TIMEOUT_MS)], step.read).ended;
-    const answer = ended.status === 0 ? answerIn(ended.stdout) : undefined;
-    if (answer === undefined) return tellRefusal(ctx, ended);
-    reading = afterReadAnswered(reading, answer);
+    const means = readEndMeans(await run('board-read', ['--timeout', String(READ_TIMEOUT_MS)], step.read).ended);
+    if (means.answer !== undefined) reading = afterReadAnswered(reading, means.answer);
+    told(ctx, means);
   };
 
-  /** What the extension does for an event beside recording it, before it does. */
-  const alsoOn = {
-    session_start: (event, ctx) => startReceiver(ctx, ['--session-start', event.reason], ''),
-    message_start: (event, ctx) => {
-      if (armsReceiver(PI, JSON.stringify(event))) startReceiver(ctx, [], '');
-    },
-    session_shutdown: stopReceivers,
+  const recordState = async (name, event, ctx) => {
+    told(ctx, stateEndMeans(await run('board-state', ['--session', sessionOf(ctx), '--event', name], JSON.stringify(event)).ended));
   };
-  for (const name of new Set([...STATE_EVENTS, ...Object.keys(alsoOn), ...REQUEST_EVENTS])) {
+
+  const stopReceivers = () => {
+    sessionEnded = true;
+    for (const child of receivers) stopAndLetGo(child);
+  };
+
+  const take = {
+    'stop-receivers': stopReceivers,
+    'start-receiver': (_name, _event, ctx, { args }) => startReceiver(ctx, args),
+    read: (name, event, ctx) => readWhenAnswered(name, event, ctx),
+    'record-state': (name, event, ctx) => recordState(name, event, ctx),
+  };
+  for (const name of PI_EVENTS) {
     pi.on(name, async (event, ctx) => {
-      alsoOn[name]?.(event, ctx);
-      if (REQUEST_EVENTS.has(name)) await readWhenAnswered(name, event, ctx);
-      if (STATE_EVENTS.has(name)) await recordState(name, event, ctx);
-      if (TURN_ENDS.has(name)) startReceiver(ctx, ['--event', name], '');
+      for (const step of stepsOn(name, event)) {
+        if (stepTaken(step, { sessionEnded })) await take[step.step](name, event, ctx, step);
+      }
     });
   }
 }
@@ -126,33 +120,7 @@ function run(command, args, input) {
 
 const sessionOf = (ctx) => ctx.sessionManager.getSessionId();
 
-/** The wake a receiver's outcome carries as `text`, where it ended handing one over. */
-function wakeIn(stdout) {
-  try {
-    const { text } = JSON.parse(stdout);
-    return typeof text === 'string' && text !== '' ? text : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The board's answer to a read, `{ read, queued, refused }`, where the command printed one. */
-function answerIn(stdout) {
-  try {
-    const { read, queued, refused } = JSON.parse(stdout);
-    return [read, queued, refused].every(Array.isArray) ? { read, queued, refused } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Tells the user why a command did not answer: its reason on standard error, or the signal that ended it. */
-function tellRefusal(ctx, { stderr, signal }) {
-  const why = stderr.trim() || `the command was ended by ${signal ?? 'an unknown cause'}`;
-  ctx.ui.notify(`agent-board: ${why}`, 'error');
-}
-
-/** Asks a receiver to stop, and lets pi exit without waiting for it. */
+/** Asks a receiver to stop, and lets go of it: neither its pipes nor its process keep pi's own process alive. */
 function stopAndLetGo(child) {
   child.kill('SIGTERM');
   for (const stream of [child.stdin, child.stdout, child.stderr]) stream.destroy();

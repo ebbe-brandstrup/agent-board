@@ -20215,6 +20215,7 @@ function harnessEndWatch({ stopped, sessionEnded: sessionEnded2 }, { watched, bo
   if (sessionEnded2) return "ended";
   return stopped && watched < bound ? "watch" : "lives";
 }
+var RECEIVER_STOPS = Object.freeze(["SIGTERM", "SIGINT", "SIGHUP"]);
 function processReading({ between, ...observed }) {
   return READINGS[between](observed);
 }
@@ -20271,7 +20272,6 @@ var systemClock = Object.freeze({
 });
 
 // src/process-io.mjs
-var RECEIVER_STOPS = ["SIGTERM", "SIGINT", "SIGHUP"];
 var STOPPING = {
   finishing: (signal, stop) => process.on(signal, stop),
   forcible: (signal, stop) => process.once(signal, stop)

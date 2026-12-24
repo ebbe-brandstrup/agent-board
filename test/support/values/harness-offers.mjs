@@ -3,12 +3,13 @@
 /**
  * What the flow every harness runs asks of a row's `offers`: taking a session up by resuming it, by
  * continuing the workspace's last one, and by forking it; compacting while a turn runs; keeping
- * the receiver that served a session across its compaction; telling the board a turn its user
+ * the receiver that served a session across its compaction; starting the session again in its own
+ * process with a command typed between turns; telling the board a turn its user
  * aborted has ended; waking the session after an abort with no prompt typed; ending a turn whose
- * model refused it; and recording its harness's end when it exits after a message was handed to it,
- * before the next receiver arms.
+ * model refused it; and recording its harness's end when it exits, between turns, mid-turn or after a
+ * message was handed to it.
  */
-export const OFFERS = Object.freeze(['resume', 'continue', 'fork', 'compactionMidTurn', 'compactionKeepingReceiver', 'abortEndsTurn', 'wakeAfterAbort', 'endOnModelError', 'endAfterHandOver']);
+export const OFFERS = Object.freeze(['resume', 'continue', 'fork', 'compactionMidTurn', 'compactionKeepingReceiver', 'restartInProcess', 'abortEndsTurn', 'wakeAfterAbort', 'endOnModelError', 'exitRecorded']);
 
 /**
  * Whether a case of `what` is left out for the harness `setup`, as `node:test`'s `skip` takes it:
