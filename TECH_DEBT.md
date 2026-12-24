@@ -179,9 +179,9 @@ bounds the wait whatever the commit's size.
 
 A receiver checks that its session is alive and then arms, which retires the member's earlier receiver. A receiver
 whose session dies, or whose process is stopped, between that check and its arm (one file write where an orphaned process passes to the system's first process; the receiver's whole start where a service manager or a container's first process adopts orphans instead) retires a live session's
-receiver for nothing. No message is lost, because a message is settled only by its read, but the live session hears
-nothing until its next prompt (an idle session until someone types to it, a long-running receiver until it is
-started again). Revisit if members are seen going deaf this way: arming would then have to be decided by something
+receiver for nothing. The live session then hears nothing until its next prompt (an idle session until someone types to
+it, a long-running receiver until it is started again). Its member reads `deaf` meanwhile, and a message to it gets its
+undeliverable fact and waits unread for that prompt. Revisit if members are seen going deaf this way: arming would then have to be decided by something
 that can see both sessions, such as the forwarder checking a receiver's session when it reads the armed record.
 
 ## A receiver wrapped by a shell the board does not list outlives a crashed session
@@ -190,18 +190,11 @@ A door and a receiver look past the shells that wrap a hook's command (`sh`, `da
 `mksh`, each given a command or a script) to the harness process above them, and judge the session's end by that
 process's identity. A hook run through any other program, such as `fish -c` or `env` with a shell after it, puts that
 program between the session and the receiver as if it were the harness, so a session that crashes leaves its receiver
-running while the wrapper lives. No message is lost, but the member shows present with no session behind it. Revisit if
+running while the wrapper lives, and the member reads `listening` with no session behind it. The next message is handed
+to nobody and ends that receiver; the member then no longer listens, the message gets its undeliverable fact, and the
+member's next session reads it. Revisit if
 a harness or an installation is seen wrapping its hooks in another program: add it to the list the doors read, or take
 the harness from a process id the harness passes its hooks, where one does.
-
-## Whether a Codex member's reads are ever written has not been seen
-
-A Codex receiver queues a message into its session's thread once, and read is written only when Codex's prompt-side
-event carries the queued text. That event has not been seen against a real Codex session; if it does not carry the
-text, nothing a Codex member receives is ever read, and each new Codex thread for the member is handed every unread
-message again, and the member's wake record grows with them, as the entry below says. A thread is taken as one run because `codex queue` queues on the thread rather than into a process; that is read from its
-help, not seen. Revisit when Codex is used through the board: check the event, and a queue made while no Codex
-process holds the thread, against a real session first.
 
 ## A member's wake record keeps what each session's run was handed until it is read
 
@@ -209,8 +202,7 @@ The wake record holds, for every session of the member, the messages its current
 message leaves it at the next commit after its read is recorded, and a session's entry empties only as its messages
 are read or a new run of it starts. A session that ends without reading what it was handed, for any harness, leaves
 its entry behind, and every look and every commit reads the record whole. So the record is bounded by the member's
-unread messages times the sessions they were handed to, not by its history, and it is unbounded while a member's
-reads never land, as a Codex member's might. Revisit if a member's record is seen grow: an entry could go once its
+unread messages times the sessions they were handed to, not by its history. Revisit if a member's record is seen grow: an entry could go once its
 session's receiver has been retired for longer than any run lasts.
 
 ## A receiver arms only once the reads its event asked for are answered
@@ -219,26 +211,19 @@ A receiver armed by its session's events first marks read each message framed in
 read waits for its outcome as `board read` does, with no time limit while a live forwarder has not decided it, which
 is intended: a read the board has the request for is recorded however long that takes. A receiver given `--timeout`
 waits no longer than that: a read not decided by then is left on the board for the forwarder, and the receiver ends
-without arming. A receiver with no time limit, as a harness runs one, is not armed until every read is answered, and a harness that ends its hook first, at the hook's timeout, ends the receiver unarmed, so the session hears nothing until its next event arms another. No message is lost, since a
-message is settled only by its read. Revisit if a session is seen deaf this way: the read step would then answer as
+without arming. A receiver with no time limit, as a harness runs one, is not armed until every read is answered, and a harness that ends its hook first, at the hook's timeout, ends the receiver unarmed, so the session hears nothing until its next event arms another. Its member reads `deaf`
+meanwhile, and a message to it gets its undeliverable fact and stays unread for that event. Revisit if a session is seen deaf this way: the read step would then answer as
 soon as each read's request is on the board, leaving its outcome to the forwarder.
 
 ## A hand-over that fails is not retried in the same run
 
-A receiver commits its wake before making it, which is what keeps a run of a session from being handed one message
-twice. A hand-over whose mechanism fails is therefore not tried again in that run, and the message waits for
-the session's next run or the member's next session.
-
-- **A command row** (Codex) lists each message of the failed wake in `failed`, for example a `codex queue` that errs for a passing reason.
-  A Codex thread is one run, so the message waits for the member's next thread. Revisit if Codex hand-overs are seen
-  failing: the row would then record its hand-over after the command succeeds, accepting a second hand-over after a
-  crash in between.
-- **An exit row** (Claude Code, pi) fails when its session is gone before it shows the text: a session closed, killed
-  or crashed between the receiver's exit and the model taking the text. Taking the session up again starts a new run,
-  which is handed the message once: a Claude Code SessionStart whose source is `resume`, or a pi `session_start` whose
-  reason is `resume`. The binary's schema names that source, but which source `claude --resume` and `claude
-  --continue` give from the command line has not been observed. A session never taken up again leaves the message for
-  the member's next session.
+A receiver of Claude Code or pi commits its wake and then hands it over by exiting, which is what keeps a run of a
+session from being handed one message twice. The hand-over fails where the session is gone before it shows the text: one
+closed, killed or crashed between the receiver's exit and the model taking the text. The run is not handed the message
+again. Taking the session up again starts a new run, which is, and otherwise the message waits for the member's next
+session, and its sender gets its undeliverable fact. Codex is not concerned: its receiver sees its command fail, says so
+in `failed`, and releases the messages to be handed to the same thread again. Revisit when Claude Code or pi tells the
+board that a wake was shown.
 
 ## A run's start is not ordered against the other receivers of its process
 
@@ -278,8 +263,8 @@ The receiver renews itself just before its row's longest wait, which holds only 
 longest Claude Code holds and the receiver is given no `--timeout`. The document check refuses either in the hooks this
 package's documents give, but a person who writes their own settings, or merges ours with theirs, can give a smaller
 `timeout`. Claude Code then ends the receiver before it renews, and the idle session is deaf until it is next typed
-to. The member stops showing present once its heartbeat lapses, which `board present` tells a sender, but nothing
-tells the person. Revisit if Claude Code tells a hook its `timeout`, so the receiver can renew within it, or if a
+to. Its member reads `deaf` once the receiver's lease has passed, and each sender gets the undeliverable fact, but
+nothing tells the person at the session. Revisit if Claude Code tells a hook its `timeout`, so the receiver can renew within it, or if a
 session is seen deaf this way.
 
 ## A wake Claude Code holds back leaves the session deaf until its next turn
@@ -287,7 +272,7 @@ session is seen deaf this way.
 A claude receiver wakes its session by exiting, with a wake of messages or the note that renews it, and only the turn
 that wake starts arms the next receiver. Claude Code may hold a wake back, keeping its text for the next turn and
 starting none, as it does after a quick run of hook wakes. No receiver is then armed until the person next types: the
-member stops showing present, and posts wait unread, none lost. The owner accepts
+member reads `deaf`, and each message to it gets its undeliverable fact and waits unread, none lost. The owner accepts
 this, since a receiver has no way to arm its successor except through the session's turn; the wake interval spaces
 the board's own wakes, without depending on how many Claude Code allows. Revisit if Claude Code gives a hook a way to arm again without a turn, or if a held
 wake is seen in use.
@@ -721,3 +706,11 @@ conversation, and the session that takes it up acts on it only at its next promp
 time a harness takes from its prompt hook to its request, and a session ended by its user in the ordinary way was seen
 to leave the message unread for the next. Closing it takes an event of either harness that comes with the model's
 answer and names what the model was shown. Revisit when one offers it.
+
+## `board listen` can print a message already read or replied to
+
+`board listen` gives a member each message no listen has given it before, by an acknowledgement of its own, and does not
+ask whether the message was read or answered. A member that listens beside a harness session, or replies to a message it
+found with `board posts`, can therefore be printed one it has already dealt with, once. Nothing recorded changes by it.
+It is likely only where one member uses both ways of receiving. Revisit when a member is seen acting twice on one
+message: a listen would then pass over what is read.

@@ -77,9 +77,9 @@ default) and `deaf` from then on. A message sent meanwhile gets its undeliverabl
 is read by the next session.
 
 **When.** With agy, each time a session is ended by `/exit` or by closing its window, and where its process is killed
-outright while no receiver waits. With Claude Code and pi, only where the process is killed outright between being handed a message and that message entering the session's conversation: a moment in an idle
-session, and in a busy one until its running tool returns (Claude Code) or its work ends (pi), which can be minutes.
-Codex is not affected.
+outright while no receiver waits. With Claude Code and pi, only where the process is killed outright between being
+handed a message and that message entering the session's conversation: a moment in an idle session, and in a busy one
+until its running tool returns (Claude Code) or its work ends (pi), which can be minutes. Codex is not affected.
 
 **What to do.** Read the member's state on the machine its session ran on, or start the session again.
 
