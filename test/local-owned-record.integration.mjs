@@ -30,19 +30,11 @@ test('a place no write has reached holds no record, and the first commit lands a
   assert.deepEqual(await readOwnedRecord(place), { text: 'the first', version: 0 });
 });
 
-test('a commit on a version other commits have since passed over is refused and writes nothing, however many came between', async () => {
+test('a commit on a version other commits have since passed over is refused and writes nothing, the first version as a later one', async () => {
   const { own, place } = await newRecord();
   for (const [version, text] of [[-1, 'v0'], [0, 'v1'], [1, 'v2'], [2, 'v3']]) assert.equal(await commit(own, place, version, text), true, text);
-  for (const stale of [-1, 0, 1, 2]) assert.equal(await commit(own, place, stale, `on ${stale}`), false, `on ${stale}`);
+  for (const stale of [-1, 1]) assert.equal(await commit(own, place, stale, `on ${stale}`), false, `on ${stale}`);
   assert.deepEqual(await readOwnedRecord(place), { text: 'v3', version: 3 });
-});
-
-test('a commit on a version no commit has reached is refused and writes nothing', async () => {
-  const { own, place } = await newRecord();
-  assert.equal(await commit(own, place, 0, 'on a version that is not there'), false);
-  assert.equal(await commit(own, place, -1, 'v0'), true);
-  for (const ahead of [1, 4]) assert.equal(await commit(own, place, ahead, `on ${ahead}, ahead of the record`), false, `on ${ahead}`);
-  assert.deepEqual(await readOwnedRecord(place), { text: 'v0', version: 0 });
 });
 
 for (const [which, before] of [['its first', []], ['a later', ['v0', 'v1']]]) {

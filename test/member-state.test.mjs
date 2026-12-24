@@ -14,6 +14,16 @@ test('a harness found gone by a check is offline from its waiter\'s end', () => 
   assert.deepEqual(stateOf(lapsed, { now: at(10), harnessLives: 'gone' }), { state: 'offline', since: text(5), waiterAttached: false });
 });
 
+test('a harness found gone after its turn\'s events is offline from the last of them, not from its waiter\'s end', () => {
+  const killedInATurn = record({ waiterEnded: text(0), harness, turn: 'in', turnSince: text(1), turnUntil: text(30), layerChangedAt: text(20) });
+  assert.deepEqual(stateOf(killedInATurn, { now: at(21), harnessLives: 'gone' }), { state: 'offline', since: text(20), waiterAttached: false });
+});
+
+test('a record left deaf by a turn of another process is deaf from that turn\'s last event', () => {
+  const forkedTurn = record({ waiterEnded: text(0), harness, turn: 'in', turnSince: text(1), turnUntil: text(30), turnHarness: { ...harness, pid: 4343 }, layerChangedAt: text(20) });
+  assert.deepEqual(stateOf(forkedTurn, alive(21)), { state: 'deaf', since: text(20), waiterAttached: false });
+});
+
 test('a turn claim not lapsed is working from the turn\'s start, with the waiter attached beside it', () => {
   const working = attached({ turn: 'in', turnSince: text(2), turnUntil: text(12) });
   assert.deepEqual(stateOf(working, alive(10)), { state: 'working', since: text(2), waiterAttached: true });
@@ -44,16 +54,21 @@ test('a lapsed waiter is deaf from its lapse', () => {
   assert.equal(stateOf(lapsed, alive(4)).state, 'listening');
 });
 
+test("a harness found gone while its waiter's lease is live is offline from the waiter's last renewal, not its arming", () => {
+  const renewedInALongTurn = attached({ waiterSince: text(0), renewedAt: text(19), until: text(30), turn: 'in', turnSince: text(1), turnUntil: text(31), layerChangedAt: text(1) });
+  assert.deepEqual(stateOf(renewedInALongTurn, { now: at(20), harnessLives: 'gone' }), { state: 'offline', since: text(19), waiterAttached: false });
+});
+
 test('a gone harness is offline whatever the leases say', () => {
   const live = attached();
   assert.equal(stateOf(live, alive(10)).state, 'listening');
-  assert.deepEqual(stateOf(live, { now: at(10), harnessLives: 'gone' }), { state: 'offline', waiterAttached: false });
+  assert.deepEqual(stateOf(live, { now: at(10), harnessLives: 'gone' }), { state: 'offline', since: text(0), waiterAttached: false });
 });
 
 test('a turn claim from a gone harness counts for nothing', () => {
   const claimOnly = record({ harness, turn: 'in', turnSince: text(2), turnUntil: text(12) });
   assert.deepEqual(stateOf(claimOnly, alive(10)), { state: 'working', since: text(2), waiterAttached: false });
-  assert.deepEqual(stateOf(claimOnly, { now: at(10), harnessLives: 'gone' }), { state: 'offline', waiterAttached: false });
+  assert.deepEqual(stateOf(claimOnly, { now: at(10), harnessLives: 'gone' }), { state: 'offline', since: text(2), waiterAttached: false });
 });
 
 test('a lapsed turn claim falls back to the baseline', () => {

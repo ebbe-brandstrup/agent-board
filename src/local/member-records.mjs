@@ -46,7 +46,6 @@ export function localMemberRecords(folder, { clock }) {
   };
 }
 
-/** The member's record's text, where it can be read and the state folder is the member's; undefined otherwise. */
 /**
  * The member's record as a reader that writes nothing and says damage reads it, such as the board's
  * forwarder: a record is taken only from a state folder that is the member's, as every read takes it.
@@ -67,6 +66,7 @@ export async function memberRecordAsTheForwarderReadsIt(folder, member) {
   return refusal === undefined ? memberRecordAsRead(text) : { unreadable: refusal.message };
 }
 
+/** The member's record's text, where it can be read and the state folder is the member's; undefined otherwise. */
 async function membersRecordText(folder, member) {
   const { text } = await readOwnedRecord(folder.memberRecord(member));
   if (text === undefined) return undefined;

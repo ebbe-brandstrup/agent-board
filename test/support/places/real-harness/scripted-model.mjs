@@ -5,7 +5,7 @@ import { anthropicAnswer, anthropicTurn } from '../../values/scripted-model/anth
 import { responsesAnswer, responsesTurn } from '../../values/scripted-model/openai-responses.mjs';
 import { geminiAnswer, geminiTurn } from '../../values/scripted-model/gemini.mjs';
 import { answerTo } from '../../values/scripted-model/script.mjs';
-import { handedPerRun, shownIn, timesHanded } from '../../values/scripted-model/hand-overs.mjs';
+import { handedPerRun, shownIn, timesHanded, whereShown } from '../../values/scripted-model/hand-overs.mjs';
 
 /** Each model interface the scripted model speaks: the path a harness posts its requests to, how a request's turn is read, and how an answer is written. */
 const INTERFACES = Object.freeze({
@@ -21,13 +21,14 @@ const INTERFACES = Object.freeze({
  *
  * @param {keyof typeof INTERFACES} modelInterface
  * @param {Parameters<typeof answerTo>[1]} settings what the script is given besides the turn
- * @returns {Promise<{ url: string, turns: object[], handOvers: (id: string) => number, requestsSoFar: () => number, sessionRequestsSoFar: () => number, handOversPerRun: (id: string, starts: { at: number, savedUnsent: boolean }[]) => number[], carrying: (id: string) => number, pause: (holds?: (carried: { offersTools: boolean, ids: string[] }) => boolean) => { held: object[], resume: () => void }, close: () => Promise<void> }>}
+ * @returns {Promise<{ url: string, turns: object[], handOvers: (id: string) => number, requestsSoFar: () => number, sessionRequestsSoFar: () => number, handOversPerRun: (id: string, starts: { at: number, savedUnsent: boolean }[]) => number[], whereShown: (id: string, from?: number) => { request: number, offersTools: boolean, frames: { path: string, before: string }[] }[], carrying: (id: string) => number, pause: (holds?: (carried: { offersTools: boolean, ids: string[] }) => boolean) => { held: object[], resume: () => void }, close: () => Promise<void> }>}
  *   `url` the model's base URL; `turns` each turn it was asked to answer, with its answer, in order;
  *   `handOvers(id)` how many times the message `id` was put into the session's conversation, read
  *   from every request's whole conversation, a request repeated with the same one adding none (`timesHanded`);
  *   `requestsSoFar()` how many requests it was sent, so a case can mark where a run starts, and
  *   `sessionRequestsSoFar()` how many of them were the session's own, offering tools;
  *   `handOversPerRun(id, starts)` the same count for each run, its runs starting at `starts` (`handedPerRun`);
+ *   `whereShown(id, from)` each request from the `from`th on whose conversation shows the message `id`, with where each of its frames stands (`whereShown`);
  *   `carrying(id)` how many of the session's requests carried the message `id` anywhere in their conversation; `pause(holds)` holds the answer to every turn asked from
  *   then on whose request `holds`, by what it carries (`shownIn`), every one by default, listing each in `held`, until `resume()` is called, so a case can see the session
  *   once the harness has asked for the answer to a tool's result and before it has one
@@ -36,6 +37,7 @@ export async function startScriptedModel(modelInterface, settings) {
   const { path, turn, answer } = INTERFACES[modelInterface];
   const turns = [];
   const shown = [];
+  const bodies = [];
   let answered = 0;
   let paused;
   const server = createServer(async (request, response) => {
@@ -43,6 +45,7 @@ export async function startScriptedModel(modelInterface, settings) {
     const body = JSON.parse(await text(request));
     const carried = shownIn(body);
     shown.push(carried);
+    bodies.push(body);
     const asked = turn(body);
     await heldWhile(paused, asked, carried);
     const decision = answerTo(asked, settings);
@@ -59,6 +62,7 @@ export async function startScriptedModel(modelInterface, settings) {
     requestsSoFar: () => shown.length,
     sessionRequestsSoFar: () => shown.filter(({ offersTools }) => offersTools).length,
     handOversPerRun: (id, starts) => handedPerRun(shown, id, starts),
+    whereShown: (id, from = 0) => bodies.slice(from).map((body, index) => ({ request: from + index, offersTools: shown[from + index].offersTools, frames: whereShown(body, id) })).filter(({ frames }) => frames.length > 0),
     carrying: (id) => shown.filter(({ offersTools, ids }) => offersTools && ids.includes(id)).length,
     pause: (holds = () => true) => {
       let resume;

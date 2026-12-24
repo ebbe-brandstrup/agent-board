@@ -1,6 +1,7 @@
 import { rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ownFoldersOf, writeInOwnFolder } from '../../../../src/local/board-folders.mjs';
+import { ownFoldersOf } from '../../../../src/local/board-folders.mjs';
+import { writeInOwnFolder } from './board-writes.mjs';
 import { requestFileName } from '../../../../src/forwarder/requests.mjs';
 import { systemTiming } from '../../values/clock.mjs';
 

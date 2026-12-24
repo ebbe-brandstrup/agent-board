@@ -136,6 +136,7 @@ export async function walked(input, observations = {}, asks = []) {
     },
     [ASKS.run]: run,
     [ASKS.serving]: () => {},
+    [ASKS.keptReads]: () => {},
   };
   const counted = askBound();
   const logged = Object.fromEntries(Object.entries(answers).map(([kind, answer]) => [kind, (ask) => {
@@ -150,7 +151,7 @@ export async function walked(input, observations = {}, asks = []) {
  * The kinds of the asks in `asks`, in order, but the process's, its harness process's, the armed
  * receiver's and the telling of whoever started it: the board's writes and looks, and the waits.
  */
-export const boardAsks = (asks) => asks.map(({ ask }) => ask).filter((ask) => ![ASKS.process, ASKS.harnessProcess, ASKS.armed, ASKS.serving].includes(ask));
+export const boardAsks = (asks) => asks.map(({ ask }) => ask).filter((ask) => ![ASKS.process, ASKS.harnessProcess, ASKS.armed, ASKS.serving, ASKS.keptReads].includes(ask));
 
 /** The events the walk recorded on the member's record, in order, each with the time it was asked at. */
 export const recorded = (asks) => asks.filter(({ ask }) => ask === ASKS.record).map(({ event, time }) => ({ ...event, time }));

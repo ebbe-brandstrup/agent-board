@@ -22,6 +22,7 @@ import { checkNext, publish, recordMadeWhereThereIsNone } from './publication.mj
 import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 import { holderDecision, leaseSlice, stillCarried } from '../forwarder/liveness.mjs';
 import { THIS_HOST } from '../harness-process.mjs';
+import { isSameHost } from '../host-identity.mjs';
 import { awaitedMessages, undeliverableDecided } from '../forwarder/undeliverable-pass.mjs';
 import { isQuietPass } from '../forwarder/quiet.mjs';
 import { localUndeliverableStore } from './undeliverable.mjs';
@@ -150,7 +151,6 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
   }, { watch, idle, emit, signal, timing });
 }
 
-
 /**
  * Readies the lease before the forwarder opens the record: it carries on only the earlier holders
  * not seen gone (`stillCarried`), so the list stays bounded by the forwarders that may still hold the
@@ -170,12 +170,13 @@ async function readiedBeforeItHoldsTheRecord(lease, held, here) {
  * looked at once before the record is opened and again after each renewal until it is read, so the
  * name lands with the next renewal and no look delays one. It is never waited for: the forwarder
  * works unnamed meanwhile, as one that cannot be ended while unnamed (`TECH_DEBT.md`), and a host
- * that reads no start times at all never names it.
+ * that reads no start times, or cannot read its own name, does not name it then.
  */
 async function namedWhereItCanBe(lease, here) {
   if (lease.identity !== undefined || !here.readsStartTimes) return;
   const observed = await here.observe(process.pid);
-  if ('startedAt' in observed) lease.identity = { host: here.host, startedAt: observed.startedAt };
+  const { host } = here;
+  if ('startedAt' in observed && host !== undefined) lease.identity = { host, startedAt: observed.startedAt };
 }
 
 /**
@@ -185,7 +186,7 @@ async function namedWhereItCanBe(lease, here) {
 async function decisionsOn(predecessors, here) {
   const decisions = [];
   for (const earlier of predecessors) {
-    const looked = earlier.host === here.host && earlier.pid !== process.pid;
+    const looked = isSameHost(earlier.host, here.host) && earlier.pid !== process.pid;
     decisions.push(holderDecision(earlier, { host: here.host, pid: process.pid, observed: looked ? await here.observe(earlier.pid) : NOT_LOOKED_AT }));
   }
   return decisions;
@@ -274,12 +275,12 @@ async function forwardOnce(folder, run, { progressed, stopped }) {
     await progressed();
     await publish(folder, run.record, { now: run.clock.now, progressed });
     const outcomes = localUndeliverableStore({ folder, record: run.record, sayFault: run.sayFault });
-    const undeliverable = await undeliverableDecided(outcomes, run.awaited, { grants: judged.grants, timing: run.timing, here: run.here, sayFault: run.sayFault });
+    const undeliverable = await undeliverableDecided(outcomes, run.awaited, { grants: judged.grants, timing: run.timing, here: run.here, sayFault: run.sayFault, progressed });
     pass.recorded += undeliverable;
     await progressed();
     if (undeliverable > 0) await publish(folder, run.record, { now: run.clock.now, progressed });
     run.lease.checked = await checkNext(folder, run.record, run.lease.checked, { now: run.clock.now, progressed });
-    return { pass, faults: judged.grants.faults, quiet: isQuietPass({ taken, followed: await run.awaited.followedNow(outcomes) }) };
+    return { pass, faults: judged.grants.faults, quiet: isQuietPass({ taken, followed: await run.awaited.followedNow(outcomes, progressed) }) };
   } catch (error) {
     if (stopped(error)) return { pass, faults: judged.grants.faults, stopped: true };
     if (!(error instanceof RecordUnavailable)) throw error;

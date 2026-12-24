@@ -34,11 +34,11 @@ const READ_SOURCES = {
     }
     const record = readThroughRecordOf(artifactDirectoryPath);
     const { text, readThrough } = shownToTheModel({ initialNumSteps }, await transcriptText(readFile, transcriptPath), await readThroughFrom(readFile, record));
-    return { text, answered: () => writeFile(record, JSON.stringify({ readThrough })) };
+    return { text, kept: () => writeFile(record, JSON.stringify({ readThrough })) };
   },
 };
 
-const textAlone = (text) => ({ text, answered: async () => {} });
+const textAlone = (text) => ({ text, kept: async () => {} });
 
 /**
  * Where a conversation keeps how far its transcript's reads were told the board, in the folder agy
@@ -63,15 +63,17 @@ async function readThroughFrom(readFile, record) {
 
 /**
  * What the session's model was shown, as the row's `read` names where it comes from, and what to do
- * once every read of its messages is answered: a row that reads a transcript then records how far it
- * told the board of reads, so its next event shows what this one did not get answered; the other
- * rows do nothing.
+ * once the door has kept every read of its messages (`kept-reads.mjs`): a row that reads a transcript
+ * then records how far it told the board of reads, so its next event shows only what came after;
+ * the other rows do nothing. A read step that ends before it has kept the reads leaves the record
+ * where it was, so the next event shows them again: the kept reads cannot hold what they were never
+ * given.
  *
  * @param {object} harness
  * @param {string} input what the event gave on standard input
  * @param {{ readFile?: (path: string) => Promise<string>, writeFile?: (path: string, text: string) => Promise<void> }} [effects]
  *   the door's file read and write, which a row that reads a transcript uses and no other row does
- * @returns {Promise<{ text: string, answered: () => Promise<void> }>} the text, empty for an event
+ * @returns {Promise<{ text: string, kept: () => Promise<void> }>} the text, empty for an event
  *   that carries none
  * @throws {BoardRefusal} `bad-invocation` for input that is not what the row's event gives, a
  *   transcript that cannot be read or holds a line that is not a step, and a transcript's event that
@@ -121,17 +123,19 @@ export function afterRequestEvent(harness, reading, { name, input }) {
 }
 
 /**
- * The reading once the board has answered a read: each message it recorded read, holds to record
- * later or refused is answered, and no later answer asks for it again. A read the board did not
- * answer, as one that failed or was ended, moves nothing, so the next answer, whose request still
- * carries the message, asks for it again.
+ * The reading once the read door has answered: each message it recorded read, holds to record
+ * later, refused or kept to ask for again (`kept-reads.mjs`) is answered, and no later answer asks
+ * for it again, as the kept reads hold what the board did not answer. A read door that gave no
+ * answer, as one that failed before it kept the reads or was ended, moves nothing, so the next
+ * answer, whose request still carries the message, asks for it again: the kept reads cannot hold
+ * what they were never given.
  *
  * @param {Reading} reading
- * @param {{ read: string[], queued: string[], refused: { id: string }[] }} answer what the read door printed
+ * @param {{ read: string[], queued: string[], refused: { id: string }[], kept: string[] }} answer what the read door printed
  * @returns {Reading}
  */
-export function afterReadAnswered(reading, { read, queued, refused }) {
-  return { ...reading, answered: new Set([...reading.answered, ...read, ...queued, ...refused.map(({ id }) => id)]) };
+export function afterReadAnswered(reading, { read, queued, refused, kept }) {
+  return { ...reading, answered: new Set([...reading.answered, ...read, ...queued, ...refused.map(({ id }) => id), ...kept]) };
 }
 
 /**

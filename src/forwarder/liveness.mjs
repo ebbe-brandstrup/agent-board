@@ -3,6 +3,7 @@ import { isLive as leaseIsLive, leaseUntil } from '../lease.mjs';
 import { shaped } from '../shape.mjs';
 import { timeText } from '../time-forms.mjs';
 import { harnessLivesGiven } from '../harness-process.mjs';
+import { isSameHost } from '../host-identity.mjs';
 
 /** How many times a kept record is renewed within the length it stays live. */
 export const RENEWALS_PER_LEASE = 4;
@@ -98,17 +99,19 @@ export function inheritedFrom(read) {
  * process recorded, the same id with the same start time; carry it no further where it is `gone`,
  * the id running nothing or another program; `look-again` later where this host cannot read the
  * id's start time; and leave it, carried, to a forwarder on its own host where it ran `elsewhere`,
- * as no process here can end it. A holder that is the looking forwarder's own process, as where
+ * as no process here can end it. A holder with no host, or a looking forwarder that cannot name its
+ * own, is `elsewhere` too (`isSameHost`): it is carried until its lease lapses, never ended or passed
+ * over, so no forwarder takes over one that may be living. A holder that is the looking forwarder's own process, as where
  * forwarders run one after another in one process, is `self`: never ended, and carried no further.
  *
  * @param {ForwarderProcess} recorded
- * @param {{ host: string, pid: number, observed: import('../harness-process.mjs').Observation }} reading
+ * @param {{ host: string | undefined, pid: number, observed: import('../harness-process.mjs').Observation }} reading
  *   this host's name, the looking forwarder's process id, and what this host says of the recorded
  *   process id; not read where the holder ran elsewhere or is the looking process
  * @returns {'end' | 'gone' | 'look-again' | 'elsewhere' | 'self'}
  */
 export function holderDecision(recorded, { host, pid, observed }) {
-  if (recorded.host !== host) return 'elsewhere';
+  if (!isSameHost(recorded.host, host)) return 'elsewhere';
   if (recorded.pid === pid) return 'self';
   if ('unreadable' in observed) return 'look-again';
   return harnessLivesGiven(recorded, { host, observed }) === 'alive' ? 'end' : 'gone';

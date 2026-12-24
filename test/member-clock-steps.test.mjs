@@ -44,7 +44,7 @@ test("a waiter recorded as ended is not attached at a reader whose clock stepped
 
 test("a renewal made after the waiter's clock stepped back gives the lease it says, the waiter attached since it was", () => {
   const given = applyBaseline(armedAtTen, renewed(8, 28));
-  assert.deepEqual(given, { ...armedAtTen, until: text(28) });
+  assert.deepEqual(given, { ...armedAtTen, until: text(28), renewedAt: text(8) });
   assert.equal(stateOf(given, elsewhere(27)).state, 'listening');
   assert.equal(stateOf(given, elsewhere(28)).state, 'deaf');
 });
@@ -85,7 +85,7 @@ test("a harness's end changes nothing of a record armed since for another proces
 test("a heartbeat made after the clock stepped back gives the lease it says, and not the longer one an earlier heartbeat gave", () => {
   const longer = applyBaseline(undefined, heartbeat(10, 50));
   const shorter = applyBaseline(longer, heartbeat(8, 9));
-  assert.deepEqual(shorter, { ...longer, until: text(9) });
+  assert.deepEqual(shorter, { ...longer, until: text(9), renewedAt: text(8) });
   assert.equal(stateOf(shorter, elsewhere(9)).state, 'deaf');
 });
 

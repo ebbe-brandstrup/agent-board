@@ -136,3 +136,8 @@ test('a receiver the interval holds back sleeps until the wake is allowed, a sli
   assert.deepEqual(sleeping({ deadline: now + 130 }), { sleep: 130 });
   assert.deepEqual(sleeping({ renewalDue: now + 70 }), { sleep: 70 });
 });
+
+test('a receiver whose renewal or deadline has already passed waits no time, never a negative one', () => {
+  const now = 10_030;
+  assert.deepEqual([pauseBefore({ now, deadline: now + 1000, renewalDue: now - 40, wakeFrom: now + 500 }), pauseBefore({ now, deadline: now - 40, renewalDue: now + 1000, wakeFrom: now })], [{ sleep: 0 }, { look: 0 }]);
+});

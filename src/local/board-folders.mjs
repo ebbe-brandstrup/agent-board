@@ -6,7 +6,7 @@ import { MemberId } from '../member-id.mjs';
 import { boardFolder, modeOf } from './board-folder.mjs';
 import { makingRefusal } from './folder-owner.mjs';
 import { readGrants } from './grants-folder.mjs';
-import { clearStaleTemporaries, isPresent, removeIfPresent, syncFolder, writeAtomically } from './files.mjs';
+import { clearStaleTemporaries, isPresent, removeIfPresent, syncFolder } from './files.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { userIdsOf } from './os-users.mjs';
 
@@ -106,12 +106,6 @@ function requireInside(own, folder) {
   const parts = partsInside(own.root, folder);
   if (!own.member.equals(memberWhoseFolderIs(parts))) throw new TypeError(`${folder} is not inside the folders of ${own.member}`);
   return parts;
-}
-
-/** Writes a file atomically inside the member's own folders, making its folders first (`makeOwnFolder`); `now` is as `writeAtomically` takes it. */
-export async function writeInOwnFolder(own, file, text, now) {
-  await makeOwnFolder(own, path.dirname(file));
-  await writeAtomically(file, text, now);
 }
 
 /**
@@ -229,12 +223,6 @@ export async function makeBoardFolder(root, folder, { sync = syncFolder } = {}) 
 export async function makeBoard(root) {
   const folder = boardFolder(root);
   for (const made of [folder.root, folder.members, folder.grants, folder.forwarders]) await makeBoardFolder(root, made);
-}
-
-/** Writes a file atomically inside a board folder that is no member's own, making its folders with their modes first; `now` is as `writeAtomically` takes it. */
-export async function writeInBoard(root, file, text, now) {
-  await makeBoardFolder(root, path.dirname(file));
-  await writeAtomically(file, text, now);
 }
 
 /**

@@ -11,9 +11,10 @@ import { followedKey, mayBeDue, stillFollowed, undeliverableFacts } from './unde
  *   where none is held, or why what is held cannot be read
  * @typedef {object} UndeliverableStore what a board answers of the messages its forwarder follows and
  *   their recipients, and where it appends their undeliverable facts
- * @property {(cursor: unknown) => Promise<{ messages: FollowedMessage[], cursor: unknown }>} postedSince
- *   the messages posted since `cursor`, undefined at first, and the cursor after them; a store may
- *   leave out one that holds a fact of `OUTCOME_KINDS` already
+ * @property {(cursor: unknown, progressed: () => Promise<void>) => Promise<{ messages: FollowedMessage[], cursor: unknown }>} postedSince
+ *   the messages posted since `cursor`, undefined at first, and the cursor after them, calling
+ *   `progressed` after each ask of the board that the messages' number makes grow; a store may leave
+ *   out one that holds a fact of `OUTCOME_KINDS` already
  * @property {(message: FollowedMessage) => Promise<{ at: string } | { unreadable: string }>} deliveryOf
  *   when the message was delivered, as its delivered fact says; or why that cannot be read, the board
  *   holding no delivered fact of it or one that is no record
@@ -21,9 +22,9 @@ import { followedKey, mayBeDue, stillFollowed, undeliverableFacts } from './unde
  *   `OUTCOME_KINDS` held of the message, by kind, whether or not each can be read
  * @property {(member: import('../member-id.mjs').MemberId) => Promise<RecordAsRead>} memberRecordOf
  * @property {(member: import('../member-id.mjs').MemberId) => Promise<RecordAsRead>} wakeRecordOf
- * @property {(decided: { fact: import('../records.mjs').Fact, message: FollowedMessage }[]) => Promise<number>} append
+ * @property {(decided: { fact: import('../records.mjs').Fact, message: FollowedMessage }[], progressed: () => Promise<void>) => Promise<number>} append
  *   appends each fact at the board's commit boundary only where its message still has no outcome there,
- *   and answers how many it wrote
+ *   calling `progressed` after each commit, and answers how many it wrote
  */
 
 /**
@@ -37,8 +38,11 @@ import { followedKey, mayBeDue, stillFollowed, undeliverableFacts } from './unde
  * delivery was read before reads nothing of it from the store. One whose delivery cannot be read stays
  * followed, its delivery read again at each look, and why is said to `sayFault`.
  *
- * @returns {{ due: (store: UndeliverableStore, at: { now: number, bound: number, sayFault: import('./faults-said.mjs').SayFault }) => Promise<(FollowedMessage & { at: string, facts: Record<string, unknown> })[]>,
- *   settled: (message: FollowedMessage) => void, followedNow: (store: UndeliverableStore) => Promise<(FollowedMessage & { at: string | undefined, facts: Record<string, unknown> })[]> }}
+ * Each look calls `progressed` after each message it reads of the store, so a look's length between
+ * two calls does not grow with the number of messages followed.
+ *
+ * @returns {{ due: (store: UndeliverableStore, at: { now: number, bound: number, sayFault: import('./faults-said.mjs').SayFault, progressed: () => Promise<void> }) => Promise<(FollowedMessage & { at: string, facts: Record<string, unknown> })[]>,
+ *   settled: (message: FollowedMessage) => void, followedNow: (store: UndeliverableStore, progressed: () => Promise<void>) => Promise<(FollowedMessage & { at: string | undefined, facts: Record<string, unknown> })[]> }}
  *   `due` gives the messages followed that have no outcome and may be due their fact now, each with
  *   its delivery and outcome facts; `settled` stops following one; `followedNow` gives every message
  *   followed, whether or not it may be due, each with its delivery where that was read and the
@@ -49,25 +53,32 @@ export function awaitedMessages() {
   let followed = new Map();
   let cursor;
   return {
-    due: async (store, { now, bound, sayFault }) => {
-      const posted = await store.postedSince(cursor);
+    due: async (store, { now, bound, sayFault, progressed }) => {
+      const posted = await store.postedSince(cursor, progressed);
       for (const message of posted.messages) if (!followed.has(followedKey(message))) followed.set(followedKey(message), { ...message });
       cursor = posted.cursor;
-      for (const message of followed.values()) message.at ??= deliveredAt(await store.deliveryOf(message), message, sayFault);
+      for (const message of followed.values()) {
+        if (message.at !== undefined) continue;
+        message.at = deliveredAt(await store.deliveryOf(message), message, sayFault);
+        await progressed();
+      }
       const mayBeDueNow = [...followed.values()].filter(({ at }) => at !== undefined && mayBeDue(at, now, bound));
-      const read = await factsReadStoppingThoseSettled(store, mayBeDueNow);
+      const read = await factsReadStoppingThoseSettled(store, mayBeDueNow, progressed);
       return read.filter(({ facts }) => outcomeOf(facts) === undefined);
     },
     settled: (message) => {
       followed.delete(followedKey(message));
     },
-    followedNow: (store) => factsReadStoppingThoseSettled(store, [...followed.values()]),
+    followedNow: (store, progressed) => factsReadStoppingThoseSettled(store, [...followed.values()], progressed),
   };
 
   /** Each of `messages` with the outcome facts the store holds of it now; each found with its outcome is no longer followed (`stillFollowed`). */
-  async function factsReadStoppingThoseSettled(store, messages) {
+  async function factsReadStoppingThoseSettled(store, messages, progressed) {
     const read = [];
-    for (const message of messages) read.push({ ...message, facts: await store.outcomeFactsOf(message) });
+    for (const message of messages) {
+      read.push({ ...message, facts: await store.outcomeFactsOf(message) });
+      await progressed();
+    }
     followed = stillFollowed(followed, read);
     return read;
   }
@@ -92,23 +103,26 @@ export function awaitedMessages() {
  *   `leases.undeliverable` the bound
  * @param {import('../harness-process.mjs').Host} pass.here
  * @param {import('./faults-said.mjs').SayFault} pass.sayFault
+ * @param {() => Promise<void>} pass.progressed called after each message and each recipient the pass
+ *   reads, and each fact the store appends, so a forwarder renews its lease and honours a stop within
+ *   a pass however many messages it follows
  * @returns {Promise<number>} how many facts it wrote
- * @throws what the store raised
+ * @throws what the store raised, and what `progressed` throws
  */
-export async function undeliverableDecided(store, awaited, { grants, timing, here, sayFault }) {
+export async function undeliverableDecided(store, awaited, { grants, timing, here, sayFault, progressed }) {
   const [now, bound] = [timing.clock.now(), timing.leases.undeliverable];
-  const messages = await awaited.due(store, { now, bound, sayFault });
-  const observed = await observedRecipients(store, messages, { grants, here, sayFault });
+  const messages = await awaited.due(store, { now, bound, sayFault, progressed });
+  const observed = await observedRecipients(store, messages, { grants, here, sayFault, progressed });
   const facts = undeliverableFacts({ messages, observedOf: (member) => observed.get(member.toString()), now, bound });
   const byId = new Map(messages.map((message) => [followedKey(message), message]));
   const decided = facts.map((fact) => ({ fact, message: byId.get(followedKey({ id: fact.about })) }));
-  const written = await store.append(decided);
+  const written = await store.append(decided, progressed);
   for (const { message } of decided) awaited.settled(message);
   return written;
 }
 
 /** What the pass observed of each recipient of `messages`, by its id's text. */
-async function observedRecipients(store, messages, { grants, here, sayFault }) {
+async function observedRecipients(store, messages, { grants, here, sayFault, progressed }) {
   const observed = new Map();
   for (const { to } of messages) {
     if (observed.has(to.toString())) continue;
@@ -116,6 +130,7 @@ async function observedRecipients(store, messages, { grants, here, sayFault }) {
     const wakes = said(await store.wakeRecordOf(to), `the wake record of ${to}`, sayFault);
     const record = 'record' in memberRecord ? memberRecord.record : undefined;
     observed.set(to.toString(), { record, harnessLives: await harnessLives(record?.harness, here), wakes, granted: isDefined(grants, to) });
+    await progressed();
   }
   return observed;
 }

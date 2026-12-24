@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { boardFolder } from '../../../../src/local/board-folder.mjs';
-import { ownFoldersOf, writeInBoard } from '../../../../src/local/board-folders.mjs';
+import { ownFoldersOf } from '../../../../src/local/board-folders.mjs';
+import { writeInBoard } from './board-writes.mjs';
 import { boardFolderInThisForm } from '../../../../src/local/folder-opening.mjs';
 import { isLive, readForwarderLease } from '../../../../src/local/forwarder-record.mjs';
 import { writeIntoOutbox } from '../../../../src/local/outbox.mjs';

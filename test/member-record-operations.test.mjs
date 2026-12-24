@@ -106,10 +106,10 @@ test('a heartbeat of no lease answers that the member is not present', async () 
 });
 
 test('a receiver arming after heartbeats takes the record', async () => {
-  const { ops } = operations();
+  const { ops, store } = operations();
   await ops.heartbeat(critic, 60_000);
   await ops.recordBaseline(critic, armed(START + 5000));
-  assert.deepEqual(await ops.memberRecord(critic), { session: 'the-session', waiter: waiter.toString(), until: timeText(START + 5000), waiterSince: timeText(START), harness, turn: 'out' });
+  assert.deepEqual(await store.read(critic), { session: 'the-session', waiter: waiter.toString(), until: timeText(START + 5000), waiterSince: timeText(START), renewedAt: timeText(START), harness, turn: 'out' });
 });
 
 test("the state is read with the recorded harness process checked, so a gone harness is offline and not present", async () => {
@@ -119,7 +119,7 @@ test("the state is read with the recorded harness process checked, so a gone har
   assert.deepEqual(live.asked.at(-1), harness);
   const gone = operations('gone');
   await gone.ops.recordBaseline(critic, armed(START + 5000));
-  assert.deepEqual([await gone.ops.memberState(critic), (await gone.ops.present(critic)).present], [said('offline'), false]);
+  assert.deepEqual([await gone.ops.memberState(critic), (await gone.ops.present(critic)).present], [said('offline', timeText(START)), false]);
 });
 
 test('a turn claim is working and present, from the turn layer the member records', async () => {
@@ -129,8 +129,8 @@ test('a turn claim is working and present, from the turn layer the member record
 });
 
 test('no record is deaf with no since, and not present', async () => {
-  const { ops } = operations();
-  assert.deepEqual([await ops.memberRecord(critic), await ops.memberState(critic), (await ops.present(critic)).present], [undefined, said('deaf'), false]);
+  const { ops, store } = operations();
+  assert.deepEqual([await store.read(critic), await ops.memberState(critic), (await ops.present(critic)).present], [undefined, said('deaf'), false]);
 });
 
 test("the armed receiver is the one the member's record holds, and none where it has no record, as presence names it beside whether the member is present", async () => {
@@ -187,7 +187,7 @@ test('an arming that lands while a retired receiver writes its end leaves the me
   held.resume();
   await retiredsEnd;
   clock.advance(20);
-  assert.equal((await ops.memberState(critic)).state, 'listening', JSON.stringify(await ops.memberRecord(critic)));
+  assert.equal((await ops.memberState(critic)).state, 'listening', JSON.stringify(await store.read(critic)));
 });
 
 test('A32 a member\'s state is answered with what it means, in the board\'s words for that state', async () => {

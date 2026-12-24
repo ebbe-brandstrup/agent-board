@@ -105,7 +105,7 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
 
 /**
  * @typedef {object} RealHarness
- * @property {{ url: string, turns: object[], handOvers: (id: string) => number, requestsSoFar: () => number, sessionRequestsSoFar: () => number, handOversPerRun: (id: string, starts: { at: number, savedUnsent: boolean }[]) => number[], carrying: (id: string) => number, pause: (holds?: (carried: { offersTools: boolean, ids: string[] }) => boolean) => { held: object[], resume: () => void } }} model the
+ * @property {{ url: string, turns: object[], handOvers: (id: string) => number, requestsSoFar: () => number, sessionRequestsSoFar: () => number, handOversPerRun: (id: string, starts: { at: number, savedUnsent: boolean }[]) => number[], whereShown: (id: string, from?: number) => object[], carrying: (id: string) => number, pause: (holds?: (carried: { offersTools: boolean, ids: string[] }) => boolean) => { held: object[], resume: () => void } }} model the
  *   scripted model, with each turn it answered, how many of them carried a given message framed, and
  *   a pause of its answers
  * @property {{ url: string, refused: string[] }} proxy the proxy, with each host it refused

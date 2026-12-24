@@ -39,8 +39,9 @@ const refusedNotGranted = (error) => error instanceof BoardRefusal && error.code
  *
  * @param {() => Promise<{ portAs: (member: MemberId) => object, grant: (table: object, name?: string) => Promise<void>,
  *   start: () => Promise<void>, placeRecordText: (member: string, text: string) => Promise<void>,
- *   close: () => Promise<void> }>} openBoard opens a fresh board, as `boardPortSuite` takes it, which
- *   also places a text where the board keeps a member's record (`placeRecordText`)
+ *   recordOf: (member: MemberId) => Promise<object | undefined>, close: () => Promise<void> }>} openBoard
+ *   opens a fresh board, as `boardPortSuite` takes it, which also places a text where the board keeps
+ *   a member's record (`placeRecordText`) and reads the record as its forwarder does (`recordOf`)
  */
 export function a22State(openBoard) {
   let board;
@@ -63,8 +64,9 @@ export function a22State(openBoard) {
       assert.deepEqual([await presentTo(), await stateTo()], [true, said('listening', timeText(AT_MS))]);
       await port.recordLayer(critic, turnStarted(1));
       assert.deepEqual([await presentTo(), await stateTo()], [true, said('working', timeText(AT_MS + 1))]);
+      const newerArming = armed(newerSession, newerWaiter).at;
       await armedOn(port, newerSession, newerWaiter, { ...harness, startedAt: `${harness.startedAt}-another-start` });
-      assert.deepEqual([await presentTo(), await stateTo()], [false, said('offline')]);
+      assert.deepEqual([await presentTo(), await stateTo()], [false, said('offline', timeText(newerArming))], 'offline since the arming that found the harness gone');
     });
 
     test('a heartbeat alone keeps a member listening, never offline, and deaf once it lapses', async ({ signal }) => {
@@ -90,7 +92,7 @@ export function a22State(openBoard) {
         const renewal = { kind: 'renewed', session, at: AT_MS + round, waiter, until: FAR_AHEAD_MS + round };
         const turnEnd = { kind: 'turn-ended', session, at: AT_MS + round };
         await Promise.all([port.recordBaseline(critic, renewal), port.recordLayer(critic, turnEnd)]);
-        const written = await port.memberRecord(critic);
+        const written = await board.recordOf(critic);
         assert.deepEqual([written.until, written.turn, written.turnSince], [timeText(FAR_AHEAD_MS + round), 'out', timeText(AT_MS + round)], `round ${round}`);
       }
     });
@@ -104,15 +106,15 @@ export function a22State(openBoard) {
       await armedOn(port, session, newerWaiter, taking);
       assert.equal((await stateTo()).state, 'listening');
       await port.recordLayer(critic, { ...turnStarted(2), harness: taking });
-      assert.deepEqual([(await stateTo()).state, (await port.memberRecord(critic)).turnHarness], ['working', taking]);
+      assert.deepEqual([(await stateTo()).state, (await board.recordOf(critic)).turnHarness], ['working', taking]);
     });
 
     test("an old session's layer event leaves a newer session's record", async () => {
       const port = board.portAs(critic);
       await armedOn(port, newerSession, newerWaiter);
-      const newers = await port.memberRecord(critic);
+      const newers = await board.recordOf(critic);
       await port.recordLayer(critic, turnStarted(1));
-      assert.deepEqual(await port.memberRecord(critic), newers);
+      assert.deepEqual(await board.recordOf(critic), newers);
       assert.equal((await stateTo()).state, 'listening');
     });
 
@@ -122,17 +124,17 @@ export function a22State(openBoard) {
       const newers = await armedOn(port, session, newerWaiter);
       await port.recordBaseline(critic, { kind: 'renewed', session, at: AT_MS + 1, waiter, until: FAR_AHEAD_MS + 1 });
       await port.recordBaseline(critic, { kind: 'waiter-ended', session, at: AT_MS + 2, waiter });
-      assert.deepEqual(await port.memberRecord(critic), newers);
+      assert.deepEqual(await board.recordOf(critic), newers);
     });
 
     test("the member's record holds its receiver, which stays the armed one once its lease ends, until a newer one arms", async () => {
       const port = board.portAs(critic);
       await armedOn(port);
       await port.recordBaseline(critic, { kind: 'waiter-ended', session, at: AT_MS + 1, waiter });
-      const ended = await port.memberRecord(critic);
+      const ended = await board.recordOf(critic);
       assert.deepEqual([ended.waiter, ended.until, ended.waiterEnded, (await port.armedReceiver(critic))?.toString()], [waiter.toString(), undefined, timeText(AT_MS + 1), waiter.toString()]);
       await armedOn(port, newerSession, newerWaiter);
-      assert.deepEqual([(await port.memberRecord(critic)).waiter, (await port.armedReceiver(critic))?.toString()], [newerWaiter.toString(), newerWaiter.toString()]);
+      assert.deepEqual([(await board.recordOf(critic)).waiter, (await port.armedReceiver(critic))?.toString()], [newerWaiter.toString(), newerWaiter.toString()]);
     });
 
     test('a receiver arming for a new session takes the record', async () => {
@@ -140,7 +142,7 @@ export function a22State(openBoard) {
       await armedOn(port);
       await port.recordLayer(critic, turnStarted(1));
       await armedOn(port, newerSession, newerWaiter);
-      assert.deepEqual(await port.memberRecord(critic), { session: newerSession.toString(), waiter: newerWaiter.toString(), until: timeText(FAR_AHEAD_MS), waiterSince: timeText(AT_MS), turn: 'out' });
+      assert.deepEqual(await board.recordOf(critic), { session: newerSession.toString(), waiter: newerWaiter.toString(), until: timeText(FAR_AHEAD_MS), waiterSince: timeText(AT_MS), renewedAt: timeText(AT_MS), turn: 'out' });
     });
   });
 
@@ -149,14 +151,14 @@ export function a22State(openBoard) {
 
     test("another member's process writing the record is refused not-granted, and the record stays as it was", async () => {
       await armedOn(board.portAs(critic));
-      const before = await board.portAs(critic).memberRecord(critic);
+      const before = await board.recordOf(critic);
       await board.grant(withCriticsUser({ user: 'root' }));
       const builders = board.portAs(builder);
       await assert.rejects(builders.recordBaseline(critic, armed(newerSession, newerWaiter)), refusedNotGranted);
       await assert.rejects(builders.recordLayer(critic, turnStarted(1)), refusedNotGranted);
       await assert.rejects(builders.heartbeat(critic, FAR_AHEAD_MS), refusedNotGranted);
       await board.grant(withCriticsUser({}));
-      assert.deepEqual(await board.portAs(critic).memberRecord(critic), before);
+      assert.deepEqual(await board.recordOf(critic), before);
       assert.equal(before.session, session.toString());
     });
   });

@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { NO_FORWARDER, TIME_LIMIT, UNREACHABLE, answerOfPost, answerOfRead } from '../src/forwarder/submission.mjs';
+import { NO_FORWARDER, UNREACHABLE, answerOfPost, answerOfRead } from '../src/forwarder/submission.mjs';
 
 test("a post's answer is its id and thread once the board holds it, and otherwise its id and why it waits, with the board's own reason where there is one", () => {
   assert.deepEqual(answerOfPost('M', { held: { thread: 'T' } }), { id: 'M', thread: 'T' });
@@ -20,7 +20,6 @@ test('a queued answer says for each reason what it means: the request is on the 
   const told = {
     [NO_FORWARDER]: [/on the board/, /no forwarder/],
     [UNREACHABLE]: [/on the board/, /could not be seen/, /`why`/],
-    [TIME_LIMIT]: [/on the board/, /time limit/],
   };
   for (const [queued, parts] of Object.entries(told)) {
     for (const { means } of [answerOfPost('M', { queued }), answerOfRead('M', { recorded: false, queued })]) {
@@ -30,7 +29,7 @@ test('a queued answer says for each reason what it means: the request is on the 
 });
 
 test('a queued post says that posting it again makes a second message unless under its id, and a queued read that it need not be asked again, each with the fact that shows it done', () => {
-  for (const queued of [NO_FORWARDER, UNREACHABLE, TIME_LIMIT]) {
+  for (const queued of [NO_FORWARDER, UNREACHABLE]) {
     const post = answerOfPost('M', { queued }).means ?? '';
     for (const part of [/need not be posted again/, /makes a second message/, /--id/, /`board facts`.*`delivered`/]) assert.match(post, part, queued);
     const read = answerOfRead('M', { recorded: false, queued }).means ?? '';

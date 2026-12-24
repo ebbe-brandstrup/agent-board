@@ -270,11 +270,11 @@ function leavesTheRecord(record, given, { takesTheRecord, appliesTo }) {
 
 function withWaiterArmed(record, { at, until, waiter, harness }) {
   const ended = isSameProcess(record.harness, harness) ? record.ended : undefined;
-  return { ...record, waiter, until: timeText(until), waiterSince: timeText(at), waiterEnded: undefined, harness, ended };
+  return { ...record, waiter, until: timeText(until), waiterSince: timeText(at), renewedAt: timeText(at), waiterEnded: undefined, harness, ended };
 }
 
 function withLeaseRenewed(record, { at, until }) {
-  return { ...record, until: timeText(until), waiterSince: attachedSince(record, at) };
+  return { ...record, until: timeText(until), waiterSince: attachedSince(record, at), renewedAt: timeText(at) };
 }
 
 function withHarnessEnded(record, { at, harness }) {
@@ -282,7 +282,7 @@ function withHarnessEnded(record, { at, harness }) {
 }
 
 function withWaiterEnded(record, { at }) {
-  return { ...record, until: undefined, waiterSince: undefined, waiterEnded: earliest(record.until, timeText(at)) };
+  return { ...record, until: undefined, waiterSince: undefined, renewedAt: undefined, waiterEnded: earliest(record.until, timeText(at)) };
 }
 
 /**

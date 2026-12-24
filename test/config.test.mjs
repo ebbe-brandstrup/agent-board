@@ -30,14 +30,14 @@ const posix = (overrides = {}) => ({ env: {}, platform: 'linux', homedir: posixH
 
 test('with no configuration file the board is the local board in the default state folder', () => {
   const { readFile, asked } = filesReader({});
-  assert.deepEqual(readConfig(posix({ readFile })), { adapter: 'local', folder: '/home/member/.local/state/board', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(posix({ readFile })), { adapter: 'local', folder: '/home/member/.local/state/board', stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
   assert.deepEqual(asked, ['/home/member/.config/board/config.json']);
 });
 
 test('the XDG variables move both the configuration file and the default folder', () => {
   const { readFile, asked } = filesReader({});
   const env = { XDG_CONFIG_HOME: '/xdg/config', XDG_STATE_HOME: '/xdg/state' };
-  assert.deepEqual(readConfig(posix({ env, readFile })), { adapter: 'local', folder: '/xdg/state/board', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(posix({ env, readFile })), { adapter: 'local', folder: '/xdg/state/board', stateFolder: '/xdg/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
   assert.deepEqual(asked, ['/xdg/config/board/config.json']);
 });
 
@@ -47,7 +47,7 @@ for (const env of [
 ]) {
   test(`empty or relative XDG variables are ignored, as the XDG specification says: ${JSON.stringify(env)}`, () => {
     const { readFile, asked } = filesReader({});
-    assert.deepEqual(readConfig(posix({ env, readFile })), { adapter: 'local', folder: '/home/member/.local/state/board', wakeInterval: DEFAULT_WAKE_INTERVAL });
+    assert.deepEqual(readConfig(posix({ env, readFile })), { adapter: 'local', folder: '/home/member/.local/state/board', stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
     assert.deepEqual(asked, ['/home/member/.config/board/config.json']);
   });
 }
@@ -61,6 +61,7 @@ test('BOARD_CONFIG names the configuration file in place of the standard locatio
     adapter: 'nats',
     server: 'tls://board.example:4222',
     issuer: ISSUER,
+    stateFolder: '/home/member/.local/state',
     wakeInterval: DEFAULT_WAKE_INTERVAL,
   });
   assert.deepEqual(asked, ['/elsewhere/board.json']);
@@ -96,16 +97,16 @@ const withFile = (content) => {
 };
 
 test('a folder field names the local board folder', () => {
-  assert.deepEqual(readConfig(withFile({ adapter: 'local', folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(withFile({ adapter: 'local', folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
 });
 
 test('a configuration with no adapter is the local board', () => {
-  assert.deepEqual(readConfig(withFile({ folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(withFile({ folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
 });
 
 test('a nats configuration keeps its certificate authority', () => {
   const nats = { adapter: 'nats', server: 'tls://board.example', issuer: ISSUER, ca: '/etc/board/ca.pem' };
-  assert.deepEqual(readConfig(withFile(nats)), { ...nats, wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(withFile(nats)), { ...nats, stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
 });
 
 test('a nats server is reached encrypted, or unencrypted only on this machine', () => {
@@ -161,14 +162,14 @@ const windows = (overrides) => ({ env: {}, platform: 'win32', homedir: 'C:\\Home
 test('on Windows the configuration is under APPDATA and the default folder under LOCALAPPDATA', () => {
   const { readFile, asked } = filesReader({});
   const env = { APPDATA: 'D:\\Roaming', LOCALAPPDATA: 'E:\\Local' };
-  assert.deepEqual(readConfig(windows({ env, readFile })), { adapter: 'local', folder: 'E:\\Local\\board', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(windows({ env, readFile })), { adapter: 'local', folder: 'E:\\Local\\board', stateFolder: 'E:\\Local', wakeInterval: DEFAULT_WAKE_INTERVAL });
   assert.deepEqual(asked, ['D:\\Roaming\\board\\config.json']);
 });
 
 for (const env of [{}, { APPDATA: '', LOCALAPPDATA: 'Local' }, { APPDATA: 'Roaming', LOCALAPPDATA: '' }]) {
   test(`on Windows an unset, empty or relative APPDATA or LOCALAPPDATA falls back under the home folder: ${JSON.stringify(env)}`, () => {
     const { readFile, asked } = filesReader({});
-    assert.deepEqual(readConfig(windows({ env, readFile })), { adapter: 'local', folder: 'C:\\Home\\m\\AppData\\Local\\board', wakeInterval: DEFAULT_WAKE_INTERVAL });
+    assert.deepEqual(readConfig(windows({ env, readFile })), { adapter: 'local', folder: 'C:\\Home\\m\\AppData\\Local\\board', stateFolder: 'C:\\Home\\m\\AppData\\Local', wakeInterval: DEFAULT_WAKE_INTERVAL });
     assert.deepEqual(asked, ['C:\\Home\\m\\AppData\\Roaming\\board\\config.json']);
   });
 }
@@ -176,7 +177,7 @@ for (const env of [{}, { APPDATA: '', LOCALAPPDATA: 'Local' }, { APPDATA: 'Roami
 test('on Windows a folder field must be a Windows absolute path', () => {
   const env = { BOARD_CONFIG: 'C:\\c.json' };
   const absolute = filesReader({ 'C:\\c.json': JSON.stringify({ folder: 'D:\\board' }) });
-  assert.deepEqual(readConfig(windows({ env, readFile: absolute.readFile })), { adapter: 'local', folder: 'D:\\board', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(windows({ env, readFile: absolute.readFile })), { adapter: 'local', folder: 'D:\\board', stateFolder: 'C:\\Home\\m\\AppData\\Local', wakeInterval: DEFAULT_WAKE_INTERVAL });
   for (const folder of ['board', '/board']) {
     const relative = filesReader({ 'C:\\c.json': JSON.stringify({ folder }) });
     assert.throws(() => readConfig(windows({ env, readFile: relative.readFile })), refusedAs('bad-config'), folder);

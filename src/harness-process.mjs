@@ -1,7 +1,9 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { readFileSync, readlinkSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { promisify } from 'node:util';
+import { hostIdentity, isSameHost, keptOnceKnown, linuxMachineIdOf, macMachineIdOf } from './host-identity.mjs';
 
 /**
  * A harness process is named by its host, its process id and the start time its host reports for
@@ -13,7 +15,7 @@ import { promisify } from 'node:util';
  * @typedef {{ running: true, startedAt: string } | { running: false } | { unreadable: string }} Observation
  *   what this host says of a process id: a process running under it since `startedAt`, none, or
  *   that it cannot say, and why
- * @typedef {{ host: string, observe: (pid: number) => Promise<Observation>, bootStat: () => Promise<string | undefined>, readsStartTimes: boolean }} Host
+ * @typedef {{ host: string | undefined, observe: (pid: number) => Promise<Observation>, bootStat: () => Promise<string | undefined>, readsStartTimes: boolean }} Host
  *   this host's name, how it reads a process id, what it says of its own boot where its start times
  *   count from it (the text of Linux's `/proc/stat`, and undefined elsewhere), and whether it reads
  *   start times at all, as only some platforms do
@@ -48,7 +50,7 @@ const run = promisify(execFile);
  * @returns {number | undefined}
  */
 export function pidToObserve(recorded, host) {
-  return recorded !== undefined && recorded.host === host ? recorded.pid : undefined;
+  return recorded !== undefined && isSameHost(recorded.host, host) ? recorded.pid : undefined;
 }
 
 /**
@@ -122,8 +124,10 @@ export function hidesOtherUsersProcesses(mountinfo) {
  *   this host cannot read its start time
  */
 export async function processIdentity(pid, here = THIS_HOST) {
+  const { host } = here;
+  if (host === undefined) return undefined;
   const observed = await here.observe(pid);
-  return 'startedAt' in observed ? Object.freeze({ host: here.host, pid, startedAt: observed.startedAt }) : undefined;
+  return 'startedAt' in observed ? Object.freeze({ host, pid, startedAt: observed.startedAt }) : undefined;
 }
 
 /**
@@ -189,12 +193,33 @@ const OBSERVERS = {
   }),
 };
 
+/** How long a command that names the host may take, in milliseconds. */
+const COMMAND_WAIT_MS = 5000;
+
 /** How each platform reads what it says of its own boot, where its start times count from it. */
 const BOOT_READERS = { linux: () => readFile('/proc/stat', 'utf8') };
 
-/** This host: its name, and its platform's way of reading a process id and its own boot. */
+/**
+ * How each platform reads what names it as a host (`hostIdentity`); any other platform by its
+ * hostname alone. A machine id that cannot be read names no host, so this machine's processes are
+ * not named in a record and nothing is matched to them, until a later read names it (`keptOnceKnown`).
+ */
+const HOST_READERS = {
+  darwin: () => ({ machineId: macMachineIdOf(textOfCommand('/usr/sbin/ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'])), hostname: hostname() }),
+  linux: () => ({ machineId: linuxMachineIdOf(readOf('/etc/machine-id')), hostname: hostname(), pidNamespace: linkOf('/proc/self/ns/pid') }),
+};
+
+const thisHost = keptOnceKnown(() => hostIdentity((HOST_READERS[process.platform] ?? (() => ({ hostname: hostname() })))()));
+
+/**
+ * This host: its name, read at its first use and kept once read, undefined while a part of it cannot
+ * be read (`hostIdentity`), so a later use reads it again; and its platform's way of reading a process
+ * id and its own boot.
+ */
 export const THIS_HOST = Object.freeze({
-  host: hostname(),
+  get host() {
+    return thisHost();
+  },
   readsStartTimes: Object.hasOwn(OBSERVERS, process.platform),
   bootStat: async () => BOOT_READERS[process.platform]?.().catch(() => undefined),
   observe: async (pid) => {
@@ -256,4 +281,35 @@ export async function startOf(pid, now, here = THIS_HOST) {
   const observed = await here.observe(pid);
   if (!('startedAt' in observed)) return now();
   return startTimeOf(observed.startedAt, { bootStat: await here.bootStat() }) ?? now();
+}
+
+/**
+ * What a command prints, undefined where it cannot be run or has not ended within
+ * `COMMAND_WAIT_MS`, as a machine whose registry does not answer, which then names no host rather
+ * than holding every door that reads it.
+ */
+function textOfCommand(command, args) {
+  try {
+    return execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: COMMAND_WAIT_MS });
+  } catch {
+    return undefined;
+  }
+}
+
+/** A file's text, or the code its read failed with. */
+function readOf(file) {
+  try {
+    return { text: readFileSync(file, 'utf8') };
+  } catch (error) {
+    return { code: error?.code ?? String(error) };
+  }
+}
+
+/** Where a symbolic link points, or why it could not be read. */
+function linkOf(link) {
+  try {
+    return readlinkSync(link);
+  } catch (error) {
+    return { unreadable: `${link} could not be read: ${error?.code ?? error}` };
+  }
 }

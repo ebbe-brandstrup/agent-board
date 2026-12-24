@@ -19,6 +19,7 @@ import { timingOf } from '../src/timing.mjs';
 import { timeText } from '../src/time-forms.mjs';
 import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/members.mjs';
 import { systemTiming } from './support/values/clock.mjs';
+import { memberRecordOf } from './support/places/nats/decided-records.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 
 /** The instant the case's wake is stamped with, taken from no clock. */
@@ -82,7 +83,8 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
     await critics.recordBaseline(critic, { kind: 'waiter-armed', session, at: RECORD_AT_MS, waiter: receiver, replaces: receiver, until: RECORD_AT_MS + RECORD_LEASE_MS });
     await critics.recordLayer(critic, { kind: 'turn-started', session, at: RECORD_AT_MS, turnLease: RECORD_LEASE_MS });
-    assert.deepEqual([(await builders.memberRecord(critic)).session, (await builders.memberRecord(critic)).turn], ['composition', 'in']);
+    const record = await memberRecordOf(board.server, critic);
+    assert.deepEqual([record.session, record.turn], ['composition', 'in']);
     assert.deepEqual(await builders.memberState(critic), { state: 'working', since: timeText(RECORD_AT_MS), means: meaningOfState('working') });
     const own = await critics.ownPresence(critic);
     assert.deepEqual([own.present, own.receiver?.toString(), own.session], [true, receiver.toString(), 'composition']);

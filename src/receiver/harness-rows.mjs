@@ -117,6 +117,12 @@ const TEXT = '{text}';
  * waits a minute less than that limit, the room renewing takes. pi's extension, a codex receiver and
  * an agy background command run for as long as they are left to, so their rows wait without a limit.
  *
+ * `readWithin` is the longest, in milliseconds, a read step at a door of the row waits on the board,
+ * a door's own `--timeout` ending it sooner. It is under what the harness lets the door run: Codex
+ * ends its prompt hook at 30 seconds and agy its model-call hook at 60, as the plugins' hooks files
+ * give them, and pi's extension gives `board-read` a minute. Claude Code lets its receiver's hook run,
+ * but the receiver arms only once its read step ends, so its row keeps the step as short as Codex's.
+ *
  * `events` maps the harness's own names of its turn's events to what each means for the member's
  * record: `turn-started`, `in-turn`, which renews the turn's claim, or `turn-ended`. An event the
  * map does not name means nothing to the record. A row's events are its harness's, as
@@ -153,6 +159,7 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: 50_000,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
+    readWithin: 20_000,
     hook: { waits: false, output: 'value' },
   }),
   pi: row({
@@ -169,10 +176,11 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
+    readWithin: 60_000,
     hook: { waits: false, output: 'value' },
   }),
   codex: row({
-    handOver: { by: 'command', argv: ['codex', 'queue', '--thread', '{session}', '--message', '{text}'] },
+    handOver: { by: 'command', argv: ['codex', 'queue', '--thread', SESSION, '--message', TEXT] },
     read: { by: 'json', field: 'prompt' },
     arms: { by: 'every' },
     session: { from: 'event', field: 'session_id' },
@@ -185,6 +193,7 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: 100_000,
     lineEndBytes: 1,
     longestWait: Infinity,
+    readWithin: 20_000,
     hook: { waits: true, output: 'nothing' },
   }),
   agy: row({
@@ -201,6 +210,7 @@ export const HARNESS_ROWS = Object.freeze({
     maxBytes: 9_500,
     lineEndBytes: 2,
     longestWait: Infinity,
+    readWithin: 45_000,
     hook: { waits: false, output: 'value' },
   }),
 });

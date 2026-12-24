@@ -40,6 +40,8 @@ var MAX_TEXT_BYTES = 1024 * 1024;
 
 // src/receiver/harness-rows.mjs
 var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
+var SESSION = "{session}";
+var TEXT = "{text}";
 var HARNESS_ROWS = Object.freeze({
   claude: row({
     handOver: { by: "exit", stream: "stderr", status: 2 },
@@ -55,6 +57,7 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 5e4,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
+    readWithin: 2e4,
     hook: { waits: false, output: "value" }
   }),
   pi: row({
@@ -71,10 +74,11 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
+    readWithin: 6e4,
     hook: { waits: false, output: "value" }
   }),
   codex: row({
-    handOver: { by: "command", argv: ["codex", "queue", "--thread", "{session}", "--message", "{text}"] },
+    handOver: { by: "command", argv: ["codex", "queue", "--thread", SESSION, "--message", TEXT] },
     read: { by: "json", field: "prompt" },
     arms: { by: "every" },
     session: { from: "event", field: "session_id" },
@@ -87,6 +91,7 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 1e5,
     lineEndBytes: 1,
     longestWait: Infinity,
+    readWithin: 2e4,
     hook: { waits: true, output: "nothing" }
   }),
   agy: row({
@@ -103,6 +108,7 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 9500,
     lineEndBytes: 2,
     longestWait: Infinity,
+    readWithin: 45e3,
     hook: { waits: false, output: "value" }
   })
 });
@@ -300,8 +306,7 @@ var STATE_MEANINGS = Object.freeze({
 });
 var QUEUED_MEANINGS = Object.freeze({
   "no-forwarder": "The request is on the board, and no forwarder was found to take it.",
-  unreachable: "The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives.",
-  "time-limit": "The request is on the board, and no forwarder had decided it by the command's time limit."
+  unreachable: "The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives."
 });
 var QUEUED_REQUESTS = Object.freeze({
   post: "The post is delivered once a forwarder takes it, unless it refuses it, and need not be posted again: posting it again makes a second message, unless --id gives its id. `board facts` shows it `delivered` once it is; where it stays undelivered, tell whoever runs the board.",
@@ -359,8 +364,8 @@ function afterRequestEvent(harness, reading, { name, input }) {
   const read = unansweredPart(harness.read, reading.asked, reading.answered);
   return { reading: { ...reading, asked: void 0 }, ...read === void 0 ? {} : { read } };
 }
-function afterReadAnswered(reading, { read, queued, refused }) {
-  return { ...reading, answered: /* @__PURE__ */ new Set([...reading.answered, ...read, ...queued, ...refused.map(({ id }) => id)]) };
+function afterReadAnswered(reading, { read, queued, refused, kept }) {
+  return { ...reading, answered: /* @__PURE__ */ new Set([...reading.answered, ...read, ...queued, ...refused.map(({ id }) => id), ...kept]) };
 }
 function unansweredPart({ field }, asked, answered) {
   const request = jsonObjectOrUndefined(asked);
@@ -422,8 +427,9 @@ function readEndMeans(ended) {
   if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
   const answer = jsonOf(ended.stdout) ?? {};
   if (answer.onBoard === false) return {};
-  const { read, queued, refused } = answer;
-  return [read, queued, refused].every(Array.isArray) ? { answer: { read, queued, refused } } : { tell: "agent-board: board-read answered with no read" };
+  const { read, queued, refused, kept, readFailed } = answer;
+  if (![read, queued, refused, kept].every(Array.isArray)) return { tell: "agent-board: board-read answered with no read" };
+  return { answer: { read, queued, refused, kept }, ...typeof readFailed === "string" ? { tell: `agent-board: board-read: ${readFailed}` } : {} };
 }
 function stateEndMeans(ended) {
   return ended.status === 0 ? {} : { tell: whyNotAnswered(ended) };

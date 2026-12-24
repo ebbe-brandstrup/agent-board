@@ -8,12 +8,14 @@ import { framed, RENEWAL_NOTE, wakeRoom, wakeText } from '../src/receiver/frame.
 import { handOverCommand, HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { endedUnheard } from '../src/receiver/unheard.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { GIVEN_UP } from '../src/receiver/read-step.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { finish } from '../src/process-io.mjs';
 import { otherWorkFirst, virtualClock } from './support/values/clock.mjs';
 import { askBound, eachCallCounted } from './support/values/receiver/walked.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { timeText } from '../src/time-forms.mjs';
+import { keptHeld } from './support/values/receiver/kept-reads.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 /** When the harness made the event a door is run for, as the door's process started. */
@@ -29,7 +31,8 @@ const SESSION = 'claude-session-1';
 /** The Codex process a detached receiver watches, as its hook read it. */
 const CODEX_PROCESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1765000000.000001' });
 const CLAUDE_PROCESS = Object.freeze({ host: 'the-host', pid: 4343, startedAt: '1765000000.000002' });
-const TIMING = timingOf(undefined, virtualClock());
+const CLOCK = virtualClock();
+const TIMING = timingOf(undefined, CLOCK);
 
 /**
  * What `board-receive` reaches, around a board in memory whose reads fail with an error that is not
@@ -41,9 +44,11 @@ const TIMING = timingOf(undefined, virtualClock());
  * order, `released` each release of hand-overs, as `[session, ids]`, and `turns` each turn event
  * recorded, which fails with `turnFailure` where it is given. A look that finds nothing moves the
  * time on by its wait, and the first such look moves it on to `firstEmptyLookEndsAt` at least, as a
- * receiver left waiting for days finds it.
+ * receiver left waiting for days finds it. `kept` are the ids kept by earlier read steps, `markRead`
+ * answers each ask of a read, `commitFailure`, where given, is what committing a wake throws, and
+ * `turnNeverAnswered` leaves every turn event's record waiting.
  */
-function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION }, wakeInterval = 1000, wokenAt, readByTheCritic = [], effects = {}, firstEmptyLookEndsAt = 0, turnFailure, env = {} }) {
+function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: SESSION }, wakeInterval = 1000, wokenAt, readByTheCritic = [], effects = {}, firstEmptyLookEndsAt = 0, turnFailure, env = {}, kept = [], markRead = async () => { throw new Error('disk on fire'); }, commitFailure, turnNeverAnswered = false }) {
   const armed = [];
   const turns = [];
   const wakes = [];
@@ -54,13 +59,14 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
   let time = 0;
   let emptyLooks = 0;
   const port = {
-    markRead: async () => { throw new Error('disk on fire'); },
+    markRead,
     facts: async (reader, id) => {
       const read = reader.equals(critic) && readByTheCritic.some((message) => message.id.equals(id));
       return read ? { delivered: timeText(time), read: timeText(time) } : { delivered: timeText(time) };
     },
     armedReceiver: async () => armed.at(-1),
     recordLayer: async (member, { kind, session, at, harness }) => {
+      if (turnNeverAnswered) await new Promise(() => {});
       if (turnFailure !== undefined) throw turnFailure;
       turns.push([member.toString(), kind, session.toString(), at, harness]);
     },
@@ -76,6 +82,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
       for (const key of [...recorded]) if (key.startsWith(`${session}/`)) recorded.delete(key);
     },
     commitWake: async (member, { session, ids, at }) => {
+      if (commitFailure !== undefined) throw commitFailure;
       if (ids.some((id) => recorded.has(`${session}/${id}`))) return false;
       for (const id of ids) recorded.add(`${session}/${id}`);
       wakes.push(at);
@@ -99,6 +106,8 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     env,
     board: async () => ({ port: counting, wakeInterval, timing: TIMING }),
     eventTime: async () => EVENT_MADE,
+    keptReads: async () => keptHeld(kept),
+    clock: CLOCK,
     port: async () => counting,
     readStdin: async () => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...event }),
     receiverEffects: () => eachCallCounted({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, process: () => ({ stopped: false, sessionEnded: false }), harnessProcess: async () => CLAUDE_PROCESS, run: async () => ({ status: 0 }), serving: () => {}, startedApart: false, starterReads: () => true, ...effects }, counted),
@@ -387,4 +396,33 @@ test("finish writes an answer's standard error text to standard error alone, and
   const to = recordingProcess();
   finish({ exitCode: 2, value: { ended: 'handed-over' }, stderr: 'the reason\n' }, to);
   assert.deepEqual([to.stdout.written, to.stderr.written, to.exitCode], [['{"ended":"handed-over"}\n'], ['the reason\n'], 2]);
+});
+
+test('a receiver that leaves the ask of a kept read waiting on the board says it gave up, so its process ends once it has handed over', async () => {
+  const waiting = messageSaying('waiting');
+  const neverAnswered = () => new Promise(() => {});
+  const { io } = ioWhoseReadsFail([waiting], { prompt: 'no frame here', kept: ['01JF0000000000000000000KPT'], markRead: neverAnswered });
+  const outcome = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
+  assert.deepEqual([outcome.exitCode, outcome.value.handedOver, outcome.value.kept, outcome.gaveUp], [2, [waiting.id.toString()], ['01JF0000000000000000000KPT'], true]);
+});
+
+test('a receiver that fails with the ask of a kept read still waiting says it gave up beside its refusal', async () => {
+  const waiting = messageSaying('waiting');
+  const { io } = ioWhoseReadsFail([waiting], { prompt: 'no frame here', kept: ['01JF0000000000000000000KPT'], markRead: () => new Promise(() => {}), commitFailure: new BoardRefusal('board-failed', 'the wake could not be committed') });
+  const outcome = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
+  assert.deepEqual([outcome.exitCode, outcome.value.refused, outcome.gaveUp], [1, 'board-failed', true]);
+});
+
+test('a receiver whose every ask was answered does not say it gave up', async () => {
+  const waiting = messageSaying('waiting');
+  const { io } = ioWhoseReadsFail([waiting], { prompt: 'no frame here', kept: ['01JF0000000000000000000KPT'], markRead: async () => ({ recorded: true }) });
+  const outcome = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
+  assert.deepEqual([outcome.exitCode, outcome.value.read, outcome.gaveUp], [2, ['01JF0000000000000000000KPT'], undefined]);
+});
+
+test("a receiver that leaves its turn's record waiting on the board says it gave up", async () => {
+  const waiting = messageSaying('waiting');
+  const { io } = ioWhoseReadsFail([waiting], { prompt: 'no frame here', turnNeverAnswered: true });
+  const outcome = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
+  assert.deepEqual([outcome.exitCode, outcome.value.handedOver, outcome.value.turnFailed, outcome.gaveUp], [2, [waiting.id.toString()], GIVEN_UP, true]);
 });

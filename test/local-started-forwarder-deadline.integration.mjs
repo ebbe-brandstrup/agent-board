@@ -99,7 +99,7 @@ describe('a receiver with a time limit whose event asks it to mark a message rea
       const prompt = frameShown(posted, { from: MEMBERS.builder, text: 'shown to the session', verifiedBy: 'grants-alone' });
       const { status, stdout } = await runCommand('board-receive', ['--as', MEMBERS.critic, '--harness', 'claude', '--timeout', '2000'], board.envOf(), { stdin: harnessEvent('claude', 'UserPromptSubmit', { prompt }) });
       const ended = JSON.parse(stdout);
-      assert.deepEqual([status, ended.ended, ended.queued, ended.handedOver], [0, 'timeout', [posted.id], []], stdout);
+      assert.deepEqual([status, ended.ended, ended.kept, ended.handedOver], [0, 'timeout', [posted.id], []], stdout);
       assert.equal(await board.port().armedReceiver(MemberId.parse(MEMBERS.critic)), undefined, 'the receiver never armed, so the member has no waiter');
       await letGo();
       letGo = undefined;

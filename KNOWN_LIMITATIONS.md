@@ -115,6 +115,20 @@ See the entries in `TECH_DEBT.md` for
 [a wake held back](TECH_DEBT.md#a-wake-claude-code-holds-back-leaves-the-session-deaf-until-its-next-turn) and for
 [the timeout](TECH_DEBT.md#a-persons-own-claude-code-settings-can-give-the-receivers-hook-a-shorter-timeout).
 
+## A sender can be told a message was not delivered though a session read it
+
+**What happens.** A session read a message, and its sender has the undeliverable fact and no read. The machine the
+session ran on keeps the message's id under the user's state folder and asks the board to record the read again whenever
+a session of that member runs there. Once it is recorded, the sender sees the read beside the fact.
+
+**When.** Where the board could not be reached as the message was read, or refused the member's credential, and no
+session of that member reaches it from that machine afterwards. After seven days the id is let go.
+
+**What to do.** Start a session of that member on that machine once the board is in reach. Where a command or a session
+says that the board refused, put right what it names first.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-read-the-board-never-answers-is-let-go-after-seven-days).
+
 ## On a local board, anyone who can open its folder can read every message
 
 **What happens.** The grants say whose messages a member may read, and the `board` command keeps to them. The files

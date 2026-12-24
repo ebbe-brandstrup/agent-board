@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { commandPath } from './commands.mjs';
 import { NO_CASE, eventually, settles } from '../values/watchdog.mjs';
 import { isAnEndedReader } from '../values/ended-reader.mjs';
@@ -144,6 +146,26 @@ export async function startWatched(command, args, { env, stdio, cwd, ownGroup = 
 }
 
 /**
+ * `env` with a state folder of the test run's own, `XDG_STATE_HOME`, where it would otherwise name
+ * the developer's: where it is unset or is the one this test process was given. So no command a test
+ * runs, a harness started for a flow and every door it runs included, keeps anything in the
+ * developer's state folder, as the reads a read step keeps. One that names a folder of its own keeps
+ * it. The folder is made at the first command and removed as the test process exits.
+ */
+function withTheTestsOwnState(env) {
+  if (env?.XDG_STATE_HOME !== process.env.XDG_STATE_HOME) return env;
+  return { ...env, XDG_STATE_HOME: (testsOwnState ??= madeForThisRun()) };
+}
+
+let testsOwnState;
+
+function madeForThisRun() {
+  const folder = mkdtempSync(path.join(tmpdir(), 'board-test-state-'));
+  process.once('exit', () => rmSync(folder, { recursive: true, force: true }));
+  return folder;
+}
+
+/**
  * Spawns `command` as `startWatched` describes, and returns at once, so a caller can take its
  * output before it can end: a stream nothing reads when its process exits is drained and lost.
  *
@@ -152,7 +174,7 @@ export async function startWatched(command, args, { env, stdio, cwd, ownGroup = 
  *   not within the watchdog or `/bin/sh` could not be started
  */
 function spawnWatched(command, args, { env, stdio, cwd, ownGroup = false }) {
-  const child = spawn('/bin/sh', ['-c', STARTS_THE_COMMAND, 'sh', WATCHER, command, ...args], { env, cwd, stdio: [...stdio, 'pipe'], detached: ownGroup });
+  const child = spawn('/bin/sh', ['-c', STARTS_THE_COMMAND, 'sh', WATCHER, command, ...args], { env: withTheTestsOwnState(env), cwd, stdio: [...stdio, 'pipe'], detached: ownGroup });
   const exited = once(child, 'exit');
   const lifeline = child.stdio[3];
   lifeline.on('error', ignoringAnEndedReader);

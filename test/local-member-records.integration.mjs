@@ -10,6 +10,7 @@ import { boardFolder } from '../src/local/board-folder.mjs';
 import { firstRecordFile, readOwnedRecord } from '../src/local/owned-record.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { memberRecordOf } from './support/places/local/decided-records.mjs';
 import { SessionId } from '../src/session-id.mjs';
 
 const critic = MemberId.parse(MEMBERS.critic);
@@ -58,7 +59,7 @@ describe("the local board's writes of a member's record and the member's outbox"
     await port.recordBaseline(critic, { kind: 'renewed', session, at: AT_MS + 1, waiter: retired, until: FAR_AHEAD_MS + 1 });
     await port.recordLayer(critic, { kind: 'turn-ended', session, at: AT_MS + 1 });
     assert.deepEqual(await readOwnedRecord(place), before);
-    assert.equal((await port.memberRecord(critic)).turn, 'in');
+    assert.equal((await memberRecordOf(board.folder, critic)).turn, 'in');
   });
 });
 

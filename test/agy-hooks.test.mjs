@@ -6,6 +6,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { framed } from '../src/receiver/frame.mjs';
+import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { memberRecordOperations } from '../src/member-records.mjs';
 import { armedWaiter, RECEIVER_WALK } from '../src/receiver/receiver-walk.mjs';
 import { receiverAnswers } from '../src/receiver/receiver.mjs';
@@ -13,6 +14,7 @@ import { answeredWalk } from '../src/walk.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
+import { keptHeld } from './support/values/receiver/kept-reads.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 
 const critic = MemberId.parse('run/critic');
@@ -28,6 +30,7 @@ const messageSaying = (text) => {
 
 /** The time the board's clock reads for the hooks, and its turn lease. */
 const START = msOfTime('2026-12-10T00:00:00.000Z');
+const CLOCK = virtualClock(START);
 /** When agy made the event a hook is run for, as the hook's process started: before the board's clock reads once the hook opens it. */
 const MADE = START - 120;
 const TURN_LEASE = 600_000;
@@ -41,14 +44,15 @@ const asRecorded = (arg) => (arg?.constructor === Object ? JSON.stringify(arg) :
  * `files`, a transcript of one typed prompt by default, which a hook's writes change in place unless
  * `unwritable` refuses them. Every operation a hook calls on the board is recorded in `calls`, one the
  * double gives no answer for included, so a case sees every read a hook makes. The board is not
- * thenable, as a port is not, so awaiting it gives the board itself.
+ * thenable, as a port is not, so awaiting it gives the board itself. `markRead` answers each ask of
+ * a read, where `refusal` does not refuse every call.
  */
-function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false } = {}) {
+function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false, markRead = () => ({ recorded: true }) } = {}) {
   const calls = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
   const answers = {
     ownPresence: () => ({ present, ...(present ? { session: presentFor, harness: presentIn } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
-    markRead: () => ({ recorded: true }),
+    markRead,
   };
   const operation = (name) => async (...args) => {
     calls.push([name, ...args.map(asRecorded)]);
@@ -60,6 +64,8 @@ function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_
   const io = {
     board: async () => { calls.push(['open']); return { port, timing: { clock: virtualClock(START), leases: { turn: TURN_LEASE } } }; },
     port: async () => { calls.push(['open']); return port; },
+    keptReads: async () => keptHeld(),
+    clock: CLOCK,
     readFile: async (file) => {
       if (files[file] !== undefined) return files[file];
       throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' });
@@ -103,6 +109,24 @@ test('with a board that refuses, each hook answers its event\'s valid shape and 
     assert.match(stderr, /there is no board here/, name);
     assert.ok(reaches.calls.some(([call]) => call !== 'open'), `${name} reached the board`);
   }
+});
+
+test('a model call whose read the board refuses, while its turn is recorded, reports the refusal in its words on standard error and answers {}', async () => {
+  const framedStep = JSON.stringify({ step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: framed(messageSaying('hi'), { reader: critic }) });
+  const reaches = reaching({ files: { '/transcript': `${framedStep}\n` }, markRead: () => { throw new BoardRefusal('not-granted', 'the credential is not run/critic\'s'); } });
+  const { stdout, stderr } = await run('post-invocation', eventOf('PostInvocation', { initialNumSteps: 1 }), reaches);
+  assert.ok(reaches.calls.some(([call]) => call === 'recordLayer'), 'the turn was recorded');
+  assert.deepEqual([stdout, /not-granted: the credential is not run\/critic's/.test(stderr)], ['{}', true], stderr);
+});
+
+test('a model call whose read the board never answers ends by its row\'s bound, says it gave up, and keeps the read', async () => {
+  const shown = messageSaying('hi');
+  const framedStep = JSON.stringify({ step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: framed(shown, { reader: critic }) });
+  const reaches = reaching({ files: { '/transcript': `${framedStep}\n` }, markRead: () => new Promise(() => {}) });
+  const startedAt = CLOCK.now();
+  const answered = await run('post-invocation', eventOf('PostInvocation', { initialNumSteps: 1 }), reaches);
+  assert.deepEqual([answered.stdout, answered.gaveUp, CLOCK.now() - startedAt], ['{}', true, HARNESS_ROWS.agy.readWithin]);
+  assert.match(answered.stderr, new RegExp(`${shown.id} kept on this machine`));
 });
 
 test('a hook whose event is not a JSON object with its conversation, or whose board fails with an error that is no refusal, still answers `{}`', async () => {
@@ -277,4 +301,11 @@ test("a Stop records the turn's end, then reads the member's presence and its ar
   await decisionOf(reaches);
   const turnEnded = JSON.stringify({ kind: 'turn-ended', session: CONVERSATION, at: MADE, turnLease: TURN_LEASE, harness: AGY_PROCESS });
   assert.deepEqual(reaches.calls, [['open'], ['recordLayer', critic.toString(), turnEnded], ['open'], ['ownPresence', critic.toString()]]);
+});
+
+test('a model call whose transcript cannot be read still records its turn, and reports why it read nothing', async () => {
+  const reaches = reaching({ files: {} });
+  const { stdout, stderr } = await run('post-invocation', eventOf('PostInvocation', { initialNumSteps: 1 }), reaches);
+  assert.ok(reaches.calls.some(([call]) => call === 'recordLayer'), 'the turn was recorded');
+  assert.deepEqual([stdout, /transcript/.test(stderr)], ['{}', true], stderr);
 });

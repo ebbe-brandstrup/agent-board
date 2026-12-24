@@ -2,6 +2,7 @@ import { boardFolder } from '../../../../src/local/board-folder.mjs';
 import { readOwnedRecord } from '../../../../src/local/owned-record.mjs';
 import { openRecordForWriting } from '../../../../src/local/record-store.mjs';
 import { appendUndeliverable } from '../../../../src/local/undeliverable.mjs';
+import { memberRecordAsTheForwarderReadsIt } from '../../../../src/local/member-records.mjs';
 import { wakeRecordAsRead } from '../../../../src/local/wake-records.mjs';
 import { systemTiming } from '../../values/clock.mjs';
 import { eventually, NO_CASE } from '../../values/watchdog.mjs';
@@ -63,4 +64,18 @@ export async function undeliverableAppended(board, facts) {
  */
 export function wakeRecordAsTheForwarderReadsIt(board, member) {
   return wakeRecordAsRead(boardFolder(board.folder), member);
+}
+
+/**
+ * The member's record as a local board's forwarder reads it (`memberRecordAsTheForwarderReadsIt`):
+ * undefined where none is held.
+ *
+ * @param {string} folder the board's folder
+ * @param {import('../../../../src/member-id.mjs').MemberId} member
+ * @throws {Error} where what is held cannot be read, saying why
+ */
+export async function memberRecordOf(folder, member) {
+  const read = await memberRecordAsTheForwarderReadsIt(boardFolder(folder), member);
+  if ('unreadable' in read) throw new Error(`${member}'s record cannot be read: ${read.unreadable}`);
+  return read.record;
 }

@@ -359,3 +359,14 @@ test('a receiver that does not arm, as where its session has already ended, neve
   const outcome = await walked({ harness: HARNESS_ROWS.codex, timeout: 1000 }, { process: () => ({ stopped: false, sessionEnded: true }) }, asks);
   assert.deepEqual([outcome.ended, asks.filter(({ ask }) => ask === ASKS.serving)], ['session-ended', []]);
 });
+
+test("a receiver asks for its member's kept reads once armed and after each renewal of its waiter lease, each ask ending by the lease's next renewal, and not as it ends", async () => {
+  const presence = 900;
+  const asks = [];
+  await walked({ harness: HARNESS_ROWS.codex, presence, timeout: presence }, {}, asks);
+  const writesAndAsks = asks.filter(({ ask }) => ask === ASKS.record || ask === ASKS.keptReads).map(({ ask, event, until, time }) => (ask === ASKS.record ? event.kind : { until: until - time }));
+  const renewals = writesAndAsks.filter((kind) => kind === 'renewed').length;
+  assert.ok(renewals > 0);
+  const askedUntilTheRenewal = { until: presence / RENEWALS_PER_LEASE };
+  assert.deepEqual(writesAndAsks, ['waiter-armed', askedUntilTheRenewal, ...Array(renewals).fill(['renewed', askedUntilTheRenewal]).flat(), 'waiter-ended']);
+});

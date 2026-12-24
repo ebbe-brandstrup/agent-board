@@ -17,6 +17,7 @@ import { boardFolder } from '../src/local/board-folder.mjs';
 import { processIdentity } from '../src/harness-process.mjs';
 import { makeOwnFolder, ownFoldersOf } from '../src/local/board-folders.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { memberRecordOf } from './support/places/local/decided-records.mjs';
 import { envOver } from './support/values/command-env.mjs';
 
 /*
@@ -98,7 +99,7 @@ describe('board-receive on a local board', () => {
     receivers.push({ pid, startedAt: (await processIdentity(pid))?.startedAt });
     return sessionProcess;
   };
-  const criticsRecord = () => board.port().memberRecord(MemberId.parse(critic));
+  const criticsRecord = () => memberRecordOf(board.folder, MemberId.parse(critic));
   /** The command line that runs an agy-row receiver on `session`, its outcome written to `out`. */
   const agyReceiverInto = (out, receiverSession) => `exec ${[process.execPath, RECEIVE, '--as', critic, '--harness', 'agy', '--session', receiverSession].map(quoted).join(' ')} > ${quoted(out)}`;
 
@@ -106,7 +107,7 @@ describe('board-receive on a local board', () => {
     const [first, second] = [await post('one'), await post('two')];
     const prompt = `Stop hook blocking error from command "SessionStart:startup": ${frameOf(first, 'one')}`;
     const { status, stdout, stderr } = await receive(['--harness', 'claude'], harnessEvent('claude', 'UserPromptSubmit', { prompt }));
-    assert.deepEqual([status, JSON.parse(stdout), stderr], [2, { read: [first.id], queued: [], refused: [], handedOver: [second.id], failed: [], ended: 'handed-over' }, frameOf(second, 'two')]);
+    assert.deepEqual([status, JSON.parse(stdout), stderr], [2, { read: [first.id], queued: [], refused: [], kept: [], handedOver: [second.id], failed: [], ended: 'handed-over' }, frameOf(second, 'two')]);
     assert.equal(typeof (await board.run(['facts', first.id, '--as', critic])).value.read, 'string');
   });
 
@@ -245,10 +246,32 @@ for (const [kind, { open, verifiedBy }] of Object.entries(BOARDS)) {
       await eventually(signal, isPresent, (present) => present, 'the earlier receiver makes its member present');
       const newer = await receiving('the-newer-session');
       const [earlierStatus] = await settles(signal, earlier.exited, 'the earlier receiver ends once a newer one is armed');
-      assert.deepEqual([earlierStatus, JSON.parse(await earlier.stdout)], [0, { read: [], queued: [], refused: [], handedOver: [], failed: [], ended: 'newer-receiver' }]);
+      assert.deepEqual([earlierStatus, JSON.parse(await earlier.stdout)], [0, { read: [], queued: [], refused: [], kept: [], handedOver: [], failed: [], ended: 'newer-receiver' }]);
       const { value: posted } = await board.run(['post', '--from', builder, '--to', critic, 'for the newer receiver']);
       const [newerStatus] = await settles(signal, newer.exited, 'the newer receiver ends once it has handed the message over');
       assert.deepEqual([newerStatus, await newer.stdout], [0, frameShown(posted, { from: builder, text: 'for the newer receiver', verifiedBy })]);
     });
   });
 }
+
+describe('a receiver that leaves the ask of a kept read waiting', () => {
+  test('ends once it has handed a message over, though the board has not decided the read', async () => {
+    const board = await newLocalBoard({ leases: { presence: 3000 } });
+    let letGo;
+    try {
+      await board.grant(GRANTS);
+      await board.start();
+      const shownBefore = (await board.run(['post', '--from', builder, '--to', critic, 'shown before'])).value;
+      const waiting = (await board.run(['post', '--from', builder, '--to', critic, 'waiting'])).value;
+      letGo = await board.holdDelivery();
+      const reading = await runCommand('board-read', ['--as', critic, '--harness', 'codex', '--timeout', '500'], board.envOf(critic), { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: frameOf(shownBefore, 'shown before') }) });
+      assert.equal(reading.status, 0, reading.stderr);
+      const ended = await runCommand('board-receive', ['--as', critic, '--harness', 'pi', '--session', 'the-session'], board.envOf(critic));
+      const outcome = JSON.parse(ended.stdout);
+      assert.deepEqual([ended.status, outcome.handedOver.includes(waiting.id), outcome.ended], [0, true, 'handed-over'], 'it ended while the forwarder was still held, within the watchdog');
+    } finally {
+      await letGo?.();
+      await board.close();
+    }
+  });
+});

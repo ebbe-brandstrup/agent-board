@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readdir, rm } from 'node:fs/promises';
 import { once } from 'node:events';
 import path from 'node:path';
-import { hostname } from 'node:os';
 import { readForwarderLease, takeForwarderLease } from '../src/local/forwarder-record.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { readOutbox } from '../src/local/outbox.mjs';
@@ -18,6 +17,7 @@ import { boardProcesses, signalAll } from './support/places/local/started-forwar
 import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
 import { CRITICS_POSTS, criticsUnread, fixtureIn, leasedPids, markedPid, postDelivered, postOn, successorOf, theOneForwarder } from './support/places/local/started-forwarder-cases.mjs';
 import { isRunning, isStopped, runBoard, runCommand, startWatched, valueOf } from './support/places/run-board.mjs';
+import { THIS_HOST } from '../src/harness-process.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
 const newScratch = scratchFolders('board-started-takeover-');
@@ -165,7 +165,7 @@ describe("a forwarder that finds the record held by a process its lapsed lease d
       outsider = await startWatched(process.execPath, ['-e', holding, folder.record], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] });
       await once(outsider.child.stdout, 'data');
       await board.allowForwarders();
-      const namesTheOutsiderAsAnotherProcess = { holder: 'names-the-outsider', length: 1, pid: String(outsider.pid), identity: { host: hostname(), startedAt: 'a start that is not its own' } };
+      const namesTheOutsiderAsAnotherProcess = { holder: 'names-the-outsider', length: 1, pid: String(outsider.pid), identity: { host: THIS_HOST.host, startedAt: 'a start that is not its own' } };
       await eventually(signal, () => takeForwarderLease(folder, namesTheOutsiderAsAnotherProcess, { clock: systemTiming.clock }).then(() => true, () => false), Boolean, 'a lease naming the outsider by its id and another start lands once the killed forwarder\'s lapses');
       const posting = postOn(board, 'waits for the outsider to let the record go');
       const untils = new Set();

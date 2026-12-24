@@ -14,4 +14,4 @@
  * tests that hold what each board stores, written by hand, fail naming this value when what is
  * stored changes.
  */
-export const BOARD_FORM = '3';
+export const BOARD_FORM = '4';

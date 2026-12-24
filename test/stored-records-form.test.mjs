@@ -13,11 +13,11 @@ const HARNESS = { host: 'the-host', pid: 4242, startedAt: 'Tue Dec  1 09:59:00 2
 
 /**
  * A member's record and wake record, each with every field the board stores, as a board of the form
- * `3` holds them on either board: written by hand, so no change to what writes them changes these.
+ * `4` holds them on either board: written by hand, so no change to what writes them changes these.
  */
 const HELD = {
-  form: '3',
-  armedInTurn: `{"session":"the-session","waiter":"01JF0000000000000000000000","until":"2026-12-01T10:30:00.000Z","waiterSince":"2026-12-01T10:00:00.000Z","harness":${JSON.stringify(HARNESS)},"turn":"in","turnSince":"2026-12-01T10:01:00.000Z","turnUntil":"2026-12-01T10:11:00.000Z","turnHarness":${JSON.stringify(HARNESS)},"layerChangedAt":"2026-12-01T10:01:00.000Z"}`,
+  form: '4',
+  armedInTurn: `{"session":"the-session","waiter":"01JF0000000000000000000000","until":"2026-12-01T10:30:00.000Z","waiterSince":"2026-12-01T10:00:00.000Z","renewedAt":"2026-12-01T10:00:00.000Z","harness":${JSON.stringify(HARNESS)},"turn":"in","turnSince":"2026-12-01T10:01:00.000Z","turnUntil":"2026-12-01T10:11:00.000Z","turnHarness":${JSON.stringify(HARNESS)},"layerChangedAt":"2026-12-01T10:01:00.000Z"}`,
   ended: `{"session":"the-session","waiter":"01JF0000000000000000000000","waiterEnded":"2026-12-01T10:02:00.000Z","harness":${JSON.stringify(HARNESS)},"ended":"2026-12-01T10:02:00.000Z","turn":"out"}`,
   wakeRecord: `{"last":"2026-12-01T10:03:00.000Z","runs":{"the-session":{"${POST_ID}":{"state":"handed","since":"2026-12-01T10:03:00.000Z"}}},"holders":{"the-session":${JSON.stringify(HARNESS)}}}`,
 };

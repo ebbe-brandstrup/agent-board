@@ -5,7 +5,7 @@ import { anthropicAnswer, anthropicTurn } from './support/values/scripted-model/
 import { responsesAnswer, responsesTurn } from './support/values/scripted-model/openai-responses.mjs';
 import { geminiAnswer, geminiTurn } from './support/values/scripted-model/gemini.mjs';
 import { answerTo, failTurn, heldToolRuns, holdUntil, leftUnanswered } from './support/values/scripted-model/script.mjs';
-import { handedPerRun, shownIn, timesHanded } from './support/values/scripted-model/hand-overs.mjs';
+import { handedPerRun, shownIn, timesHanded, whereShown } from './support/values/scripted-model/hand-overs.mjs';
 
 const POSTED = { id: '01JDQ0000000000000000R0001', thread: '01JDQ0000000000000000R0002' };
 const FRAME = frameShown(POSTED, { from: 'run/builder', text: 'your turn', verifiedBy: 'os-user' });
@@ -299,4 +299,14 @@ describe('how often the board handed a message to the model', () => {
     assert.deepEqual(shownIn(request), { offersTools: true, ids: [ID] });
     assert.deepEqual(shownIn({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }), { offersTools: false, ids: [] });
   });
+});
+
+test("where a message's frame stands in a request is each text holding it, by its path, with the text before each time it stands there", () => {
+  const request = { contents: [{ parts: [{ text: 'a prompt' }] }, { parts: [{ text: `tool said:\n${FRAME}` }, { text: `first\n${FRAME}then\n${FRAME}` }] }] };
+  assert.deepEqual(whereShown(request, POSTED.id), [
+    { path: 'contents.1.parts.0.text', before: 'tool said:\n' },
+    { path: 'contents.1.parts.1.text', before: 'first\n' },
+    { path: 'contents.1.parts.1.text', before: `first\n${FRAME}then\n`.slice(-200) },
+  ]);
+  assert.deepEqual(whereShown(request, '01JDQ0000000000000000R0009'), []);
 });

@@ -205,15 +205,13 @@ its entry behind, and every look and every commit reads the record whole. So the
 unread messages times the sessions they were handed to, not by its history. Revisit if a member's record is seen grow: an entry could go once its
 session's receiver has been retired for longer than any run lasts.
 
-## A receiver arms only once the reads its event asked for are answered
+## A receiver arms only once its read step ends
 
-A receiver armed by its session's events first marks read each message framed in the event's prompt, then arms. Each
-read waits for its outcome as `board read` does, with no time limit while a live forwarder has not decided it, which
-is intended: a read the board has the request for is recorded however long that takes. A receiver given `--timeout`
-waits no longer than that: a read not decided by then is left on the board for the forwarder, and the receiver ends
-without arming. A receiver with no time limit, as a harness runs one, is not armed until every read is answered, and a harness that ends its hook first, at the hook's timeout, ends the receiver unarmed, so the session hears nothing until its next event arms another. Its member reads `deaf`
-meanwhile, and a message to it gets its undeliverable fact and stays unread for that event. Revisit if a session is seen deaf this way: the read step would then answer as
-soon as each read's request is on the board, leaving its outcome to the forwarder.
+A receiver armed by its session's events first marks read each message the event showed and every other read its member
+keeps on that machine, then arms. With the board out of reach that step lasts until its harness's bound, 20 seconds on
+Claude Code, and what is not answered by then stays kept. Until the receiver arms, its member reads `deaf` where no turn
+runs. A receiver given `--timeout` whose step used all of it ends without arming. Revisit if a session is seen unarmed
+for that long while the board is in reach: the receiver would then arm first and ask for the reads beside its wait.
 
 ## A hand-over that fails is not retried in the same run
 
@@ -713,11 +711,54 @@ it. A code that no case meets, or that only a command a test starts in the backg
 refusal itself still says why, so its reader loses only the forewarning. Revisit when a command is found refusing with a
 code its help does not name.
 
-## Two unit fixtures stand in for the package's own store
+## Some unit fixtures stand in for the package's own store
 
 `forwarder-run.mjs`'s `doorOf` and `submission-door.mjs`'s `doorAnswering` answer as the board's store does, so the
-units of a forwarder's run and of a request's submission can be driven on a virtual clock. `TESTING.md` allows no
+units of a forwarder's run and of a request's submission can be driven on a virtual clock. `receiver/kept-reads.mjs`'s
+`keptHeld` answers as the folder of kept reads does, for the units of the receive door and of agy's hooks, and
+`undeliverable-pass.test.mjs`'s `boardOfMessages` as the store an undeliverable pass reads.
+`read-door.integration.mjs`'s `boardRefusing` answers or refuses each read in a board's place, beside the real folder of
+kept reads. `TESTING.md` allows no
 stand-in for a part the package owns, since one can agree with a wrong idea of the store. The port suite and the door
-files run the same paths on each real board, which bounds that. It is unlikely to matter. Revisit when either fixture
-is found answering as no board does: the run and the submission would then be steps that ask for values, as the
-receiver's walk is.
+files run the same paths on each real board and folder, which bounds that. It is unlikely to matter. Revisit when a
+fixture is found answering as no board does: the unit would then be steps that ask for values, as the receiver's walk
+and the read step are.
+
+## A read the board never answers is let go after seven days
+
+A read a session's model was shown is kept on the machine where it was shown, before anything waits on the board, and
+asked for again by a later read step of the same member there: a door's, or that member's receiver's once it is armed
+and after each renewal of its lease. Where no such step reaches the board within seven days, as for a member that never
+runs there again or a board out of reach all that time, the read is let go by the next read step of any
+member of the board there, after that step's own asks, and its sender's undeliverable fact says no session was in reach
+to read the message, though a model read it. A read step that cannot keep the reads still asks for them once. Why a
+read was not written is in what the step prints, but Claude Code and Codex show their user only a refusal of the
+board's, so a read neither kept nor answered there is lost unseen. A step that fails before it reads what was shown, as one whose
+configuration cannot be read, keeps nothing, and on Claude Code and Codex, whose prompt no later event shows again, that
+read is lost the same way. Revisit when something that outlives a member's sessions on a machine, such as the local
+forwarder or a door of its own, can carry a kept read to the board.
+
+## Two machines that share one machine id are one host to the board
+
+A process is recorded with its host, named by the machine's own id. Copies of a Linux image shipped with a filled-in
+`/etc/machine-id` share one, so a process recorded on one reads as gone to a reader on the other: a living member there
+reads `offline`, and its senders may be told a message was undeliverable while it could still read it. systemd's rule is
+that an image ships the file empty, so it is unlikely. A machine whose id cannot be read at a use gives that process no
+identity until a later use reads it, and never a second name. Revisit if the board is run on cloned machines that keep
+their image's id: name the host by an id each machine makes for itself at its first boot.
+
+## A forwarder that starts looks once at every message still unread
+
+A forwarder keeps the messages it follows for an undeliverable fact only in memory, so each start reads the facts of
+every unread message once, those that already have their fact included. The cost grows with messages to members who never
+return, and shows only in a forwarder's first pass. Revisit when unread messages grow into the thousands: keep with the
+lease the first position whose message has no outcome, and start there.
+
+## One run of agy was once counted a message twice, for a reason not established
+
+agy's flow failed once, with the machine under very heavy load: a session killed outright and taken up again was counted
+the same message twice in the run after the take-up, where the board promises at most once. It did not happen again in
+later runs at lower load. Either agy showed the killed run's saved output again beside the new hand-over, which is no
+second hand-over, or the board made two. The flow now prints where each copy of the message stood when it fails so.
+A reader who meets it sees a message a second time and loses nothing. Revisit when the flow fails this way again: what
+it prints tells the two apart.

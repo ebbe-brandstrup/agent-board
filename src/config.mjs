@@ -61,6 +61,8 @@ const PLATFORMS = {
  * Either board's `wakeInterval` is the shortest time, in milliseconds, between two wakes of a
  * member's session, `DEFAULT_WAKE_INTERVAL_MS` where it sets none. Either board's optional `leases`
  * sets the length in milliseconds of any of the leases `timingOf` names; it is returned as set.
+ * Either is returned with `stateFolder`, the user's state folder, where this user's commands keep
+ * what they keep on this machine.
  *
  * @param {object} input
  * @param {Record<string, string | undefined>} input.env the process environment
@@ -84,6 +86,7 @@ export function readConfig({ env, platform, readFile, homedir }) {
   const { leases } = configured;
   return Object.freeze({
     ...board,
+    stateFolder: folders.state,
     wakeInterval: configured.wakeInterval ?? DEFAULT_WAKE_INTERVAL_MS,
     ...(leases === undefined ? {} : { leases: Object.freeze(checkedLeases(leases)) }),
   });
@@ -109,6 +112,7 @@ function userFolders(env, platform, homedir) {
   return {
     isAbsolute: platform.isAbsolute,
     config: platform.paths.join(folder(platform.config), 'board', 'config.json'),
+    state: folder(platform.state),
     defaultFolder: platform.paths.join(folder(platform.state), 'board'),
   };
 }

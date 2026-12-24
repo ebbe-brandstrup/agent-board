@@ -4,7 +4,7 @@ import { requireRecordedSession } from './session-id.mjs';
 import { harnessProcessOf, mayBeSameProcess } from './process-identity.mjs';
 import { holding, kinded, parsedJson } from './shape.mjs';
 
-const BASELINE_FIELDS = { session: 'text', waiter: 'text?', until: 'time?', waiterSince: 'time?', waiterEnded: 'time?', harness: 'object?', ended: 'time?', layerChangedAt: 'time?' };
+const BASELINE_FIELDS = { session: 'text', waiter: 'text?', until: 'time?', waiterSince: 'time?', waiterEnded: 'time?', renewedAt: 'time?', harness: 'object?', ended: 'time?', layerChangedAt: 'time?' };
 const RECORD = {
   key: 'turn',
   kinds: {
@@ -28,11 +28,12 @@ const REFUSAL = { code: 'bad-record', what: "a member's record" };
  *
  * @typedef {import('./process-identity.mjs').HarnessProcess} HarnessProcess
  * @typedef {Readonly<{ session: string, waiter?: string, until?: string, waiterSince?: string,
- *   waiterEnded?: string, harness?: HarnessProcess, ended?: string, layerChangedAt?: string }>} Baseline
+ *   waiterEnded?: string, renewedAt?: string, harness?: HarnessProcess, ended?: string, layerChangedAt?: string }>} Baseline
  *   `session` is a session id's text, or `HEARTBEAT_SESSION` where `board heartbeat` keeps the
  *   record; `waiter` is the board id of the member's receiver, the one armed last, attached while
  *   its lease is live and kept once its lease ends; `until` when its lease lapses and `waiterSince`
- *   when it was last attached, where known; `waiterEnded` when it stopped being attached for good,
+ *   when it was last attached, where known; `renewedAt` when its lease was last taken, by its arming
+ *   or a renewal, so the record shows the waiter alive then; `waiterEnded` when it stopped being attached for good,
  *   after which only an arming attaches a waiter again. A record holds a waiter's
  *   end or a lease, never both, so nothing that reads a lease takes an ended waiter for an attached
  *   one; `layerChangedAt` where an event changed the layer

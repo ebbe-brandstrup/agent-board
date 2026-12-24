@@ -8,7 +8,6 @@ import { armedWaiter, leased, waiterEnded, waiterEndedQuietly } from './waiter.m
 export { ASKS, RECEIVER_WALK } from './receiver-asks.mjs';
 export { armedWaiter, RENEWALS_PER_LEASE } from './waiter.mjs';
 
-
 /**
  * The longest a receiver waits on the board at once. Between waits it learns whether a newer
  * receiver was armed, whether its session has ended and whether it is asked to stop, so this is
@@ -17,6 +16,9 @@ export { armedWaiter, RENEWALS_PER_LEASE } from './waiter.mjs';
 export const WAIT_SLICE_MS = 500;
 
 const NOW = Object.freeze({ ask: ASKS.time });
+
+/** Asks for the member's kept reads, asking no longer than `until`, when the waiter lease's next renewal is due. */
+const keptReadsUntil = (until) => ({ ask: ASKS.keptReads, until });
 
 /**
  * The rule of one receiver of a member's session, as the asks it makes of the board, its process
@@ -85,6 +87,12 @@ const NOW = Object.freeze({ ask: ASKS.time });
  * record's rules decide. A receiver that ends by a thrown error records its end the same way where
  * the board can still be reached, and throws its error: a write that fails too does not replace it.
  *
+ * **A receiver asks again for its member's kept reads** (`askedForKept`): once it is armed and after
+ * each renewal of its waiter lease, so a read the board did not answer when the session's model was
+ * shown it is asked for while the receiver serves. Each ask ends by the lease's next renewal, so
+ * asking never costs the member its lease; a receiver that is ending does not ask, as the time a
+ * stopped receiver has is for recording its end, and the member's next read step asks.
+ *
  * Each ask is of the walk's member, and is answered by the value passed back to `next`, as
  * `answeredWalk` runs it; an answer that fails is thrown into the walk at its ask:
  * - `{ ask: ASKS.process }`: `{ stopped, sessionEnded }`, whether the receiver is asked to stop and whether its session has ended.
@@ -98,6 +106,8 @@ const NOW = Object.freeze({ ask: ASKS.time });
  *   started, or kept where `keptForItsHolder` and the harness process `holder` holds it.
  * - `{ ask: ASKS.lastWake }`: the time of the member's last wake, undefined where it was never woken.
  * - `{ ask: ASKS.wait, ms }`: nothing, once `ms` milliseconds have passed.
+ * - `{ ask: ASKS.keptReads, until }`: anything, once the member's kept reads were asked for, whatever came of it,
+ *   by the time `until` at the latest.
  * - `{ ask: ASKS.next, session, holder, timeout, except }`: the oldest unread message to the member not
  *   handed to `session`'s run nor in `except`, waiting up to `timeout` milliseconds; undefined where none comes.
  * - `{ ask: ASKS.count, session, holder }`: how many unread messages wait for `session`'s run.
@@ -151,6 +161,7 @@ export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = 
   if (arming === undefined) return { ...outcome, ended: 'not-needed' };
   const { waiter, renewalDue } = arming;
   yield { ask: ASKS.serving };
+  yield keptReadsUntil(renewalDue);
   let ended;
   try {
     ended = yield* served({ member, harness, session, runStart, harnessProcess, startedAt, timeout, interval, receiver, waiter, renewalDue, outcome });
@@ -177,6 +188,7 @@ function* served({ member, harness, session, runStart, harnessProcess, startedAt
     if (now >= deadline) return { ...outcome, ...(renews ? yield* handOver.atLongestWait({ harness, session, holder, lastWake }) : { ended: 'timeout' }) };
     if (now >= renewalDue) {
       renewalDue = yield* leased(waiter, 'renewed');
+      yield keptReadsUntil(renewalDue);
       now = yield NOW;
     }
     const { sleep, look } = pauseBefore({ now, deadline, renewalDue, wakeFrom });
@@ -250,12 +262,13 @@ function nextWakeFrom(lastWake, interval, now) {
 
 /**
  * How the receiver waits next: it sleeps until the interval allows a wake, and looks otherwise, each
- * for no longer than a slice, nor past its deadline or its waiter lease's next renewal.
+ * for no longer than a slice, nor past its deadline or its waiter lease's next renewal, and for no
+ * time at all where one of those has already passed, as asks for kept reads can take it past one.
  *
  * @returns {{ sleep: number } | { look: number }} milliseconds
  */
 export function pauseBefore({ now, deadline, renewalDue, wakeFrom }) {
-  const wait = Math.min(WAIT_SLICE_MS, deadline - now, renewalDue - now);
+  const wait = Math.max(0, Math.min(WAIT_SLICE_MS, deadline - now, renewalDue - now));
   return now < wakeFrom ? { sleep: Math.min(wait, wakeFrom - now) } : { look: wait };
 }
 

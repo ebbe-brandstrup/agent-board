@@ -74,7 +74,7 @@ const readsAfter = (events) => {
     return step.read;
   });
 };
-const answered = (read, queued = [], refused = []) => ({ answer: { read: read.map(String), queued: queued.map(String), refused: refused.map((id) => ({ id: String(id), refused: 'unknown-message' })) } });
+const answered = (read, queued = [], refused = [], kept = []) => ({ answer: { read: read.map(String), queued: queued.map(String), refused: refused.map((id) => ({ id: String(id), refused: 'unknown-message' })), kept: kept.map(String) } });
 
 test("pi's request is read once its model answers it: an assistant message that ends stopped, at its length or calling a tool", () => {
   for (const reason of ['stop', 'length', 'toolUse']) assert.deepEqual(readsAfter([piRequest(one), piAnswer(reason)]), [undefined, piRequest(one).input], reason);
@@ -111,8 +111,12 @@ test("a request that holds no conversation is read as it is, so the read door re
   assert.deepEqual(readsAfter([{ name: 'context', input: '{"type":"context"}' }, piAnswer('stop')]), [undefined, '{"type":"context"}']);
 });
 
-test("a read the board did not answer moves nothing, so the next answer asks for it again", () => {
+test("a read whose door gave no answer moves nothing, so the next answer asks for it again", () => {
   assert.deepEqual(readsAfter([piRequest(one), piAnswer('toolUse'), piRequest(one), piAnswer('stop')]), [undefined, piRequest(one).input, undefined, piRequest(one).input]);
+});
+
+test("a read the door kept for the board to answer later is not asked for again by a later answer, as the kept reads ask for it", () => {
+  assert.deepEqual(readsAfter([piRequest(one), piAnswer('stop'), answered([], [], [], [one.id]), piRequest(one), piAnswer('stop')]).at(-1), undefined);
 });
 
 test('a row that reads on its prompt event keeps no request and reads nothing on its events', () => {
@@ -149,4 +153,53 @@ test('a prompt-side event whose input is not what its row reads is refused as a 
 test('an event that carries no prompt, such as a session starting, has nothing to read', async () => {
   assert.equal(await textOf(HARNESS_ROWS.claude, JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup' })), '');
   assert.equal(await textOf(HARNESS_ROWS.claude, ''), '', 'a receiver started by hand, with nothing on its input');
+});
+
+/** An agy model call's event, naming its transcript and conversation folder as `fields` give them. */
+const agyEvent = (fields) => JSON.stringify({ hookEventName: 'PostInvocation', conversationId: 'c', artifactDirectoryPath: '/conversations/c', ...fields });
+/** Where agy's row keeps how far the board was told of reads, in the conversation's folder. */
+const READ_THROUGH = '/conversations/c/scratch/agent-board-read-through.json';
+/** Files held by path, read and written as a door's file effects; a missing one reads as ENOENT. */
+const filesHeld = (files) => ({
+  readFile: async (path) => {
+    if (!Object.hasOwn(files, path)) throw Object.assign(new Error(`no such file ${path}`), { code: 'ENOENT' });
+    return files[path];
+  },
+  writeFile: async (path, text) => { files[path] = text; },
+});
+const stepsOf = (contents) => contents.map((content, step_index) => `${JSON.stringify({ step_index, type: 'SYSTEM_MESSAGE', content })}\n`).join('');
+
+test("agy's read is what the call showed since the board was last told of reads, and once kept it records the call's steps told", async () => {
+  const files = { '/t.jsonl': stepsOf(['seen before', 'ok', 'shown now', 'answer']), [READ_THROUGH]: JSON.stringify({ readThrough: 1 }) };
+  const reading = await readOf(HARNESS_ROWS.agy, agyEvent({ transcriptPath: '/t.jsonl', initialNumSteps: 3 }), filesHeld(files));
+  assert.equal(reading.text.includes('seen before'), false);
+  assert.equal(reading.text.includes('shown now'), true);
+  assert.deepEqual(JSON.parse(files[READ_THROUGH]), { readThrough: 1 }, 'nothing is recorded told before the reads are kept');
+  await reading.kept();
+  assert.deepEqual(JSON.parse(files[READ_THROUGH]), { readThrough: 3 });
+});
+
+test("agy's read whose record is missing or damaged reads from the first step, so a lost record costs only reads made again", async () => {
+  for (const record of [undefined, 'not json', JSON.stringify({ readThrough: 'two' })]) {
+    const files = { '/t.jsonl': stepsOf(['seen before', 'ok', 'shown now', 'answer']), ...(record === undefined ? {} : { [READ_THROUGH]: record }) };
+    const { text } = await readOf(HARNESS_ROWS.agy, agyEvent({ transcriptPath: '/t.jsonl', initialNumSteps: 3 }), filesHeld(files));
+    assert.equal(text.includes('seen before'), true, String(record));
+  }
+});
+
+test("agy's read refuses an event without a transcriptPath, an initialNumSteps or the conversation's folder, a transcript it cannot read, and one whose line is not a step", async () => {
+  const files = filesHeld({ '/t.jsonl': '', '/not-steps.jsonl': 'not a step\n' });
+  const events = [
+    agyEvent({ initialNumSteps: 1 }),
+    agyEvent({ transcriptPath: '/t.jsonl' }),
+    agyEvent({ transcriptPath: 3, initialNumSteps: 1 }),
+    agyEvent({ transcriptPath: '/missing.jsonl', initialNumSteps: 1 }),
+    agyEvent({ transcriptPath: '/not-steps.jsonl', initialNumSteps: 1 }),
+    agyEvent({ transcriptPath: '/t.jsonl', initialNumSteps: 1, artifactDirectoryPath: undefined }),
+    agyEvent({ transcriptPath: '/t.jsonl', initialNumSteps: 1, artifactDirectoryPath: '' }),
+    '[]',
+    'not json',
+    '',
+  ];
+  for (const input of events) await assert.rejects(readOf(HARNESS_ROWS.agy, input, files), refusedAs('bad-invocation'), input);
 });

@@ -19,25 +19,31 @@ export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
  */
 
 /**
- * @typedef {{ exitCode: number, value: unknown, stderr?: string, stdout?: string }} Outcome the exit status, the one
- *   JSON value to print, and any text for standard error or, in place of the value, for standard output alone
+ * @typedef {{ exitCode: number, value: unknown, stderr?: string, stdout?: string, gaveUp?: true }} Outcome the exit status, the one
+ *   JSON value to print, and any text for standard error or, in place of the value, for standard output alone; and
+ *   whether the run gave up on work still waiting, so its process ends once its outputs are written (`ended`)
  */
 
 /**
  * What a run answers when its outcome is more than a value to print with exit 0: the value, with
- * the exit status and the standard error or output a harness reads from the ended process.
+ * the exit status and the standard error or output a harness reads from the ended process; or a
+ * refusal it came to only once its work was done, said as a thrown one is; and whether it gave up on
+ * work still waiting.
  */
 export class Answer {
   /**
    * @param {unknown} value the one JSON value to print
-   * @param {{ exitCode?: number, stderr?: string, stdout?: string }} [how] `stdout` is text printed
-   *   alone on standard output in place of the value, for a harness that takes the output whole
+   * @param {{ exitCode?: number, stderr?: string, stdout?: string, refusal?: unknown, gaveUp?: boolean }} [how] `stdout` is text printed
+   *   alone on standard output in place of the value, for a harness that takes the output whole; `refusal` is said in
+   *   place of the value, as a thrown error is: a `BoardRefusal` as it is, anything else as `board-failed`
    */
-  constructor(value, { exitCode = EXIT.success, stderr, stdout } = {}) {
+  constructor(value, { exitCode = EXIT.success, stderr, stdout, refusal, gaveUp = false } = {}) {
     this.value = value;
     this.exitCode = exitCode;
     if (stderr !== undefined) this.stderr = stderr;
     if (stdout !== undefined) this.stdout = stdout;
+    if (refusal !== undefined) this.refusal = refusal;
+    if (gaveUp) this.gaveUp = true;
     Object.freeze(this);
   }
 }
@@ -85,15 +91,14 @@ export async function runSingleCommand(name, command, args, io) {
   if (asksForHelp(args)) return said({ exitCode: EXIT.success, value: contract, contract });
   if (args.length === 0 && command.needsArguments) return said({ exitCode: EXIT.badInvocation, value: contract, contract });
   try {
-    return answered(await command.run(argumentsFor(command.form, args), io));
+    const result = await command.run(argumentsFor(command.form, args), io);
+    if (!(result instanceof Answer)) return { exitCode: EXIT.success, value: result };
+    const { refusal, gaveUp, ...outcome } = result;
+    const answer = refusal === undefined ? outcome : said(refused(asRefusal(refusal), name, contract));
+    return gaveUp ? { ...answer, gaveUp } : answer;
   } catch (error) {
     return said(refused(asRefusal(error), name, contract));
   }
-}
-
-function answered(result) {
-  if (!(result instanceof Answer)) return { exitCode: EXIT.success, value: result };
-  return { ...result };
 }
 
 /**

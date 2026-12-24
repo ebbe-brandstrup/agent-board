@@ -292,3 +292,21 @@ test('provision with no server at its address is refused no-board, naming the ad
   const { credential } = await mintUser({ account: ACCOUNT.getPublicKey(), signingSeed: new TextDecoder().decode(ACCOUNT.getSeed()), name: 'installation', permissions: {} });
   await assert.rejects(provision({ server }, { input: credential }, systemTiming), (error) => error instanceof BoardRefusal && error.code === 'no-board' && error.message.includes(server));
 });
+
+test('board-read against a server that accepts and never answers ends by its --timeout, its output whole and the read kept', async (t) => {
+  const { env, keep, run, grants, server } = await installation(t);
+  const mute = createServer(() => {});
+  mute.listen(0, '127.0.0.1');
+  await once(mute, 'listening');
+  t.after(() => new Promise((closed) => mute.close(closed)));
+  const home = await mkdtemp(path.join(tmpdir(), 'board-nats-mute-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = path.join(home, 'config.json');
+  await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(env.BOARD_CONFIG, 'utf8')), server: `nats://127.0.0.1:${mute.address().port}`, leases: { connection: 10 * WATCHDOG_MS } }));
+  const kept = await keep(JSON.stringify((await run(['issue', '--as', critic, '--grants', grants], server.signingSeed)).value));
+  const shown = { id: BoardId.fresh(systemClock), from: builder, text: 'shown while the board is mute', verifiedBy: 'credential' };
+  const prompt = `woken by ${frameShown({ id: shown.id, thread: shown.id }, shown)}`;
+  const ended = await runCommand('board-read', ['--as', critic, '--harness', 'claude', '--timeout', '1500'], { ...env, BOARD_CONFIG: config, BOARD_KEEPER: kept.first.keeper, XDG_STATE_HOME: home }, { stdin: harnessEvent('claude', 'UserPromptSubmit', { prompt }) });
+  assert.equal(ended.status, 0, ended.stderr);
+  assert.deepEqual(JSON.parse(ended.stdout).kept, [shown.id.toString()], 'ended within the watchdog, its connection lease ten times longer');
+});

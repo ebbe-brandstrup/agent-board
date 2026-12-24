@@ -92,19 +92,21 @@ export function receiverEndMeans(ended, { sessionEnded }) {
 }
 
 /**
- * What `board-read`'s end means: the board's answer, `{ read, queued, refused }`, which moves the
- * session's reading; nothing, where the session is on no board; or why there is no answer, told to
- * the user as an error.
+ * What `board-read`'s end means: its answer, `{ read, queued, refused, kept }`, which moves the
+ * session's reading, with why a read was not answered or could not be kept, where the answer says,
+ * told to the user; nothing, where the session is on no board; or why there is no answer, its
+ * refusal included, told to the user as an error.
  *
  * @param {Ended} ended
- * @returns {{ answer: { read: string[], queued: string[], refused: object[] } } | { tell: string } | {}}
+ * @returns {{ answer: { read: string[], queued: string[], refused: object[], kept: string[] }, tell?: string } | { tell: string } | {}}
  */
 export function readEndMeans(ended) {
   if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
   const answer = jsonOf(ended.stdout) ?? {};
   if (answer.onBoard === false) return {};
-  const { read, queued, refused } = answer;
-  return [read, queued, refused].every(Array.isArray) ? { answer: { read, queued, refused } } : { tell: 'agent-board: board-read answered with no read' };
+  const { read, queued, refused, kept, readFailed } = answer;
+  if (![read, queued, refused, kept].every(Array.isArray)) return { tell: 'agent-board: board-read answered with no read' };
+  return { answer: { read, queued, refused, kept }, ...(typeof readFailed === 'string' ? { tell: `agent-board: board-read: ${readFailed}` } : {}) };
 }
 
 /**

@@ -86,9 +86,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   Only the member releases its hand-overs.
  * - `markRead(id, reader)` resolves to `{ recorded: true }` once the board holds a read of the
  *   message, or to `{ recorded: false, queued, why? }` once the board has the reader's request for it and
- *   will record it later, `queued` saying why it waits (`no-forwarder`, or `unreachable` where the
+ *   will record it later, `queued` saying why it waits (`no-forwarder`; `unreachable` where the
  *   board was lost, or answered and refused every check, before the outcome was seen, with the
- *   board's own reason as `why`); refuses `unknown-message` for a message
+ *   board's own reason as `why`; or `time-limit` where the port's time limit came
+ *   before the forwarder's decision); refuses `unknown-message` for a message
  *   the board does not hold or the reader may not read, the one answer for both, and `not-granted`
  *   for a reader that may read it and is not its recipient, whether or not it can record anything
  *   now. Those two are marked as of the one message (`ofOneMessage`), whether the board
@@ -112,8 +113,6 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   `applyBaseline` or `applyLayer` refuses, and `not-granted` for a caller other than the member:
  *   the local board writes the record only from a state folder that is the member's, and the
  *   networked board only with the member's credential.
- * - `memberRecord(member)` resolves to the member's record, or undefined where it has none, none
- *   that parses, or none the member wrote.
  * - `memberState(member)` resolves to `{ state, since?, means }`, the member's state now (`stateOf`) and
  *   what it means (`meaningOfState`), with the
  *   recorded harness process checked on this host; `since` is absent where it is unknown.
@@ -169,12 +168,12 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   order, so it holds where the clocks that wrote the posts' times disagree.
  *
  * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, releaseHandOver: Function, markRead: Function,
- *   heartbeat: Function, recordBaseline: Function, recordLayer: Function, memberRecord: Function,
+ *   heartbeat: Function, recordBaseline: Function, recordLayer: Function,
  *   memberState: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
  *   armedReceiver: Function, unreadCount: Function, lastWake: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberRecord', 'memberState', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

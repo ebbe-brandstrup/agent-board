@@ -66,6 +66,13 @@ test("an earlier holder on another host whose process id is the looking forwarde
   assert.equal(holderDecision(AT_THE_HOST, { host: 'another-host', pid: AT_THE_HOST.pid, observed: running(STARTED) }), 'elsewhere');
 });
 
+test('a holder whose lease names no host, or a looking forwarder that cannot name its own, is left carried as elsewhere: never ended, passed over or taken for the looking process', () => {
+  const unnamed = { pid: AT_THE_HOST.pid };
+  for (const [recorded, host] of [[unnamed, undefined], [unnamed, 'the-host'], [AT_THE_HOST, undefined]]) {
+    assert.equal(holderDecision(recorded, { host, pid: AT_THE_HOST.pid, observed: running(STARTED) }), 'elsewhere', JSON.stringify({ recorded, host }));
+  }
+});
+
 test('after a look, the earlier holders carried on are those not seen gone and not the looking process: one to end, one to look at again, one elsewhere', () => {
   const holders = [1, 2, 3, 4, 5].map((pid) => ({ ...AT_THE_HOST, pid }));
   assert.deepEqual(stillCarried(holders, ['end', 'gone', 'look-again', 'self', 'elsewhere']), [holders[0], holders[2], holders[4]]);

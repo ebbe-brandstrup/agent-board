@@ -82,6 +82,40 @@ export function handedPerRun(requests, id, starts) {
   return handed;
 }
 
+/**
+ * Where the message `id`'s frame stands in one request, each time it stands there: the path of the
+ * text holding it, such as `contents.3.parts.0.text`, and up to `CONTEXT` characters of that text
+ * before it, so a case that finds a message handed twice can tell a frame the board handed again from
+ * one the harness carried twice, such as a tool's output shown again.
+ *
+ * @param {object} request the request's body
+ * @param {string} id
+ * @returns {{ path: string, before: string }[]}
+ */
+export function whereShown(request, id) {
+  return textsWithPaths(request).flatMap(({ path, text }) => framesOf(text, id).map((at) => ({ path, before: text.slice(Math.max(0, at - CONTEXT), at) })));
+}
+
+/** How much of a text before a frame `whereShown` gives. */
+const CONTEXT = 200;
+
+/** Where in `text` each frame of `id` begins. */
+function framesOf(text, id) {
+  let at = 0;
+  return eachFrameApart(text).flatMap((piece) => {
+    const start = at;
+    at += piece.length;
+    return framedIds(piece).map(String).includes(id) ? [start + piece.indexOf(`Message ${id}`)] : [];
+  });
+}
+
+/** Every text a request holds, depth first, in its order, with the path of keys that reaches it. */
+function textsWithPaths(value, path = []) {
+  if (typeof value === 'string') return [{ path: path.join('.'), text: value }];
+  if (value !== null && typeof value === 'object') return Object.entries(value).flatMap(([key, each]) => textsWithPaths(each, [...path, key]));
+  return [];
+}
+
 /** Every text a request holds, depth first, in its order. */
 function textsOf(value) {
   if (typeof value === 'string') return [value];

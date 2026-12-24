@@ -7,7 +7,7 @@ import { undeliverableSuite } from './support/places/undeliverable-suite.mjs';
 import { recordsSuite } from './support/places/records-suite.mjs';
 import { damagesOnServer, damageFact, placeDamaged } from './support/places/nats/damaged-record.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
-import { recordedAsDecided, undeliverableAppended, wakeRecordAsTheForwarderReadsIt } from './support/places/nats/decided-records.mjs';
+import { memberRecordOf, recordedAsDecided, undeliverableAppended, wakeRecordAsTheForwarderReadsIt } from './support/places/nats/decided-records.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
 import { requestFileName } from '../src/forwarder/requests.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -37,6 +37,7 @@ async function openNatsBoard(options) {
     recordAsDecided: (records, between) => recordedAsDecided(board.server, records, between),
     appendUndeliverable: (facts, between) => undeliverableAppended(board.server, facts, between),
     wakeRecordAsTheForwarderReadsIt: (member) => wakeRecordAsTheForwarderReadsIt(board.server, member),
+    recordOf: (member) => memberRecordOf(board.server, member),
     close: () => board.close(),
   };
 }

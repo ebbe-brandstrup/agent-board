@@ -6,7 +6,7 @@ import { boardFolder } from '../src/local/board-folder.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
 import { publish } from '../src/local/publication.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
-import { writeInBoard } from '../src/local/board-folders.mjs';
+import { writeInBoard } from './support/places/local/board-writes.mjs';
 import { boardFolderInThisForm } from '../src/local/folder-opening.mjs';
 import { acknowledgeRequest, ASKS, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';

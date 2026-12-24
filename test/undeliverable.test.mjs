@@ -92,7 +92,14 @@ test('A24 a message read before the bound gets none', () => {
 test('A24 a waiter whose harness process is gone does not hold the fact back', () => {
   const live = attached({ until: text(59) });
   assert.equal(decidedAt(at(10), { record: live, harnessLives: 'alive' }), undefined);
-  assert.deepEqual(decidedAt(at(10), { record: live, harnessLives: 'gone' }), { state: 'offline' });
+  assert.deepEqual(decidedAt(at(10), { record: live, harnessLives: 'gone' }), { state: 'offline', since: text(0) });
+});
+
+test('A24 a session killed in a turn gets the fact only once the bound has passed since the turn\'s last event, which is its since', () => {
+  const killedInATurn = record({ waiterEnded: text(0), harness, turn: 'in', turnSince: text(0), turnUntil: text(30), layerChangedAt: text(20) });
+  const given = { message: message(0), record: killedInATurn, wakes: handed(0), harnessLives: 'gone' };
+  assert.equal(decidedAt(justBefore(25), given), undefined);
+  assert.deepEqual(decidedAt(at(25), given), { state: 'offline', since: text(20) });
 });
 
 test('a message to a member the grants do not define is out of reach, though a waiter of its own is attached', () => {

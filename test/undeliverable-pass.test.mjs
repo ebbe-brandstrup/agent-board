@@ -1,0 +1,59 @@
+import { test } from './support/values/watchdog.mjs';
+import assert from 'node:assert/strict';
+import { awaitedMessages, undeliverableDecided } from '../src/forwarder/undeliverable-pass.mjs';
+import { BoardId } from '../src/ids.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { EMPTY_WAKE_RECORD } from '../src/wake-record.mjs';
+import { at, text } from './support/values/member-records.mjs';
+
+const BOUND = 5 * 60_000;
+/** Grants that define no member, so every message the pass follows is out of reach. */
+const NO_GRANTS = Object.freeze({ members: new Map(), faults: [] });
+const NOWHERE = Object.freeze({ host: 'another-host', observe: async () => ({ unreadable: 'not asked' }), bootStat: async () => undefined, readsStartTimes: true });
+
+/**
+ * A board's answers to the pass, written as values: `count` messages to as many members, each delivered
+ * at ten o'clock with no outcome, every answer counted as one ask the pass makes of the board.
+ */
+function boardOfMessages(count) {
+  const asks = { sinceProgress: 0, most: 0 };
+  const asked = (answer) => {
+    asks.sinceProgress += 1;
+    asks.most = Math.max(asks.most, asks.sinceProgress);
+    return answer;
+  };
+  const messages = Array.from({ length: count }, (_, index) => ({ id: BoardId.parse(`01JF${String(index).padStart(22, '0')}`), to: MemberId.parse(`run/member-${index}`) }));
+  const store = {
+    postedSince: async (cursor, progressed) => {
+      const given = [];
+      for (const message of cursor === undefined ? messages : []) {
+        given.push(asked(message));
+        await progressed();
+      }
+      return { messages: given, cursor: count };
+    },
+    deliveryOf: async () => asked({ at: text(0) }),
+    outcomeFactsOf: async () => asked({}),
+    memberRecordOf: async () => asked({ record: undefined }),
+    wakeRecordOf: async () => asked({ record: EMPTY_WAKE_RECORD }),
+    append: async (decided, progressed) => {
+      for (const one of decided) {
+        asked(one);
+        await progressed();
+      }
+      return decided.length;
+    },
+  };
+  const progressed = async () => {
+    asks.sinceProgress = 0;
+  };
+  return { store, asks, progressed };
+}
+
+test('a pass over many followed messages reports progress after each message and each recipient, so no step of it grows with the board between two reports', async () => {
+  const { store, asks, progressed } = boardOfMessages(40);
+  const timing = { clock: { now: () => at(30) }, leases: { undeliverable: BOUND } };
+  const written = await undeliverableDecided(store, awaitedMessages(), { grants: NO_GRANTS, timing, here: NOWHERE, sayFault: () => {}, progressed });
+  assert.equal(written, 40);
+  assert.ok(asks.most <= 2, `at most two asks of the board between two reports of progress, and there were ${asks.most}`);
+});

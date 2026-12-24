@@ -38,21 +38,22 @@ const OUTRANKS_UNDELIVERABLE = onlyOne(outcomesOutranking('undeliverable'));
  */
 export function natsUndeliverableStore(client, sayFault) {
   return {
-    postedSince: (next = 1) => unreadSince(client, next, sayFault),
+    postedSince: (next, progressed) => unreadSince(client, next ?? 1, { sayFault, progressed }),
     deliveryOf: ({ address }) => deliveryOf(client, address),
     outcomeFactsOf: ({ address }) => outcomeFactsAt(client, address),
     memberRecordOf: (member) => memberRecordAsTheForwarderReadsIt(client, member),
     wakeRecordOf: (member) => wakeRecordAsRead(client, member),
-    append: (decided) => appendUndeliverable(client, decided.map(({ fact, message }) => ({ fact, address: message.address }))),
+    append: (decided, progressed) => appendUndeliverable(client, decided.map(({ fact, message }) => ({ fact, address: message.address })), progressed),
   };
 }
 
 /** The messages whose `unread` entries were added from the bucket's sequence `next` on, and the sequence after the last. */
-async function unreadSince(client, next, sayFault) {
+async function unreadSince(client, next, { sayFault, progressed }) {
   const messages = [];
   for (;;) {
     const entry = await client.first(`KV_${BUCKETS.unread}`, `${UNREAD_PREFIX}>`, next);
     if (entry === null) return { messages, cursor: next };
+    await progressed();
     next = entry.seq + 1;
     if (!isLive(entry)) continue;
     const address = addressOrUndefined(entry.subject.slice(UNREAD_PREFIX.length));
@@ -93,13 +94,15 @@ function onlyOne(kinds) {
  * @param {object} client a forwarder's client
  * @param {{ fact: import('../records.mjs').Fact, address: { to: object, id: object, from: object } }[]} decided
  *   each undeliverable fact with the address of its message
+ * @param {() => Promise<void>} [progressed] called after each fact's write is answered
  * @returns {Promise<number>} how many it wrote
- * @throws what the server or the connection raised
+ * @throws what the server or the connection raised, and what `progressed` throws
  */
-export async function appendUndeliverable(client, decided) {
+export async function appendUndeliverable(client, decided, progressed = async () => {}) {
   let written = 0;
   for (const { fact, address } of decided) {
     if (await writtenUnlessRead(client, fact, address)) written += 1;
+    await progressed();
   }
   return written;
 }

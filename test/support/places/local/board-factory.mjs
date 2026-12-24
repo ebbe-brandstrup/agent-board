@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { boardFolder } from '../../../../src/local/board-folder.mjs';
-import { ownFoldersOf, writeInBoard, writerInOwnFolders } from '../../../../src/local/board-folders.mjs';
+import { ownFoldersOf, writerInOwnFolders } from '../../../../src/local/board-folders.mjs';
+import { writeInBoard } from './board-writes.mjs';
 import { boardFolderInThisForm } from '../../../../src/local/folder-opening.mjs';
 import { openLocalBoard } from '../../../../src/local/adapter.mjs';
 import { FORWARDER_LOG } from '../../../../src/local/forwarder-starter.mjs';
@@ -21,6 +22,7 @@ import { commandPath } from '../commands.mjs';
 import { eventually } from '../../values/watchdog.mjs';
 import { systemTiming } from '../../values/clock.mjs';
 import { envOver } from '../../values/command-env.mjs';
+import { memberRecordOf } from './decided-records.mjs';
 import { allEnded, boardProcesses, endBoardProcesses, signalAll } from './started-forwarders.mjs';
 
 const { DatabaseSync } = await loadSqlite();
@@ -162,7 +164,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     afterAPass: (marker) => afterAPass(board, marker),
     port: (timing = systemTiming) => openLocalBoard(folder, timing, { running: commandPath('board'), env }),
     present: async (member) => (await (presencePort ??= board.port()).present(MemberId.parse(member))).present,
-    memberRecord: (member) => (presencePort ??= board.port()).memberRecord(MemberId.parse(member)),
+    memberRecord: (member) => memberRecordOf(folder, MemberId.parse(member)),
     handedTo: async (member, session) => {
       const read = await wakeRecordAsRead(boardFolder(folder), MemberId.parse(member));
       if ('unreadable' in read) throw new Error(`${member}'s wake record cannot be read: ${read.unreadable}`);

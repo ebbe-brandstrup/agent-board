@@ -21,6 +21,7 @@ import { SUBJECTS } from './subjects.mjs';
 import { awaitedMessages, undeliverableDecided } from '../forwarder/undeliverable-pass.mjs';
 import { natsUndeliverableStore } from './undeliverable.mjs';
 import { THIS_HOST } from '../harness-process.mjs';
+import { stepFaultComesTo } from '../forwarder/step-fault.mjs';
 
 /**
  * Runs the NATS board's forwarder, the only writer of the board's record, with the rule and the run
@@ -131,9 +132,37 @@ async function forwarderRecords(client) {
 async function forwardOnce(client, { grantsFolder, issued, awaited, sayFault, progressed, stopped }, timing) {
   const grants = await readGrants(grantsFolder);
   const decided = await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) });
-  const undeliverable = () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault });
-  if (!decided.stopped) decided.pass.recorded += await pastFaults(undeliverable, { at: 'the messages no session was in reach to read', sayFault, otherwise: () => 0 });
+  if (decided.stopped) return { ...decided, faults: grants.faults };
+  const reported = reportedSteps(progressed);
+  const undeliverable = () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed: reported.progressed });
+  try {
+    decided.pass.recorded += await undeliverable();
+  } catch (error) {
+    const comesTo = stepFaultComesTo({ stop: stopped(error), fromReportingProgress: reported.threw(error), ofTheBoard: isOfTheBoard(error) });
+    if (comesTo === 'stopped') return { ...decided, faults: grants.faults, stopped: true };
+    if (comesTo === 'ends-the-pass') throw error;
+    sayFault('the messages no session was in reach to read', error);
+  }
   return { ...decided, faults: grants.faults };
+}
+
+/**
+ * `progressed` as a step of the pass reports it, and whether an error is one it threw: a renewal that
+ * failed or the run's stop, which end the pass, as no fault the pass steps past does.
+ */
+function reportedSteps(progressed) {
+  const thrown = new Set();
+  return {
+    progressed: async () => {
+      try {
+        await progressed();
+      } catch (error) {
+        thrown.add(error);
+        throw error;
+      }
+    },
+    threw: (error) => thrown.has(error),
+  };
 }
 
 /**
@@ -180,8 +209,9 @@ async function settledPastFaults(client, request, owner, { grants, sayFault, now
 }
 
 /**
- * Does `work`, and where it meets a fault that does not end the pass, says it and does `otherwise`
- * instead, given the fault. What ends the pass is the run's stop, and what the server or the connection raised.
+ * Does `work`, one part of deciding a request, and where it meets a fault that is not the board's,
+ * says it and does `otherwise` instead, given the fault, so the request is still answered. A fault of
+ * the board is thrown to the step, where `stepFaultComesTo` decides what it comes to for the pass.
  *
  * @template T
  * @param {() => Promise<T>} work

@@ -154,10 +154,6 @@ export async function submitRead(door, asked, request, { timing, reachWithin }) 
 }
 
 /**
- * @returns {Promise<{ held: unknown } | { queued: string, why?: string } | { unconfirmed: BoardRefusal }>}
- * @throws {BoardRefusal} the one `clash` finds in what the board already holds, or the forwarder's refusal
- */
-/**
  * How a submission waits, all of it from the opened board's timing, so no adapter hands any of it
  * over and none can be left out: the clock it paces itself on; how often it asks whether the board
  * has a forwarder, a slice of the forwarder lease (`leaseSlice`), so a forwarder that stops cleanly
@@ -167,6 +163,10 @@ function paceOf(timing, reachWithin) {
   return { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin, deadline: timing.deadline ?? Infinity };
 }
 
+/**
+ * @returns {Promise<{ held: unknown } | { queued: string, why?: string } | { unconfirmed: BoardRefusal }>}
+ * @throws {BoardRefusal} the one `clash` finds in what the board already holds, or the forwarder's refusal
+ */
 async function submitted(door, asked, request, pace, clash) {
   const already = await (door.posted?.() ?? door.held());
   if (already !== undefined) {

@@ -83,6 +83,13 @@ test("a Linux /proc mounted to hide other users' processes is told from one that
   for (const showing of ['rw', 'rw,hidepid=0', 'rw,hidepid=1', 'rw,hidepid=noaccess']) assert.equal(hidesOtherUsersProcesses(`${other}\n${line(showing)}\n`), false, showing);
 });
 
+test('a host that cannot read its own name gives a process no identity, without reading the process, and reads no recorded process as its own', async () => {
+  const nameless = { host: undefined, observe: async () => { throw new Error('the process was read with no host to name it by'); } };
+  assert.equal(await processIdentity(4242, nameless), undefined);
+  assert.equal(await harnessLives(recorded, nameless), 'unknown');
+  assert.equal(await harnessLives({ ...recorded, host: undefined }, nameless), 'unknown');
+});
+
 test('a host that cannot read a process id gives it no identity, and a host other than the recorded one never reads the id', async () => {
   const cannotRead = { host: 'the-host', observe: async () => ({ unreadable: 'no way here' }) };
   assert.equal(await processIdentity(4242, cannotRead), undefined);

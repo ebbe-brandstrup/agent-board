@@ -1,4 +1,5 @@
 import { shaped } from './shape.mjs';
+import { isSameHost } from './host-identity.mjs';
 
 const HARNESS_PROCESS = { host: 'text', pid: 'positive-integer', startedAt: 'text' };
 const REFUSAL = { code: 'bad-record', what: 'a harness process' };
@@ -28,7 +29,7 @@ export function harnessProcessOf(value) {
  *   and start time
  */
 export function isSameProcess(one, another) {
-  return one !== undefined && another !== undefined && one.host === another.host && one.pid === another.pid && one.startedAt === another.startedAt;
+  return one !== undefined && another !== undefined && isSameHost(one.host, another.host) && one.pid === another.pid && one.startedAt === another.startedAt;
 }
 
 /**

@@ -1,6 +1,7 @@
 import { connectWith } from '../../../../src/nats/connect.mjs';
 import { mintUser } from '../../../../src/nats/credential.mjs';
 import { forwarderPermissions } from '../../../../src/nats/permissions.mjs';
+import { memberRecordAsTheForwarderReadsIt } from '../../../../src/nats/member-records.mjs';
 import { append } from '../../../../src/nats/record.mjs';
 import { appendUndeliverable, wakeRecordAsRead } from '../../../../src/nats/undeliverable.mjs';
 import { systemTiming } from '../../values/clock.mjs';
@@ -50,10 +51,7 @@ async function asAForwarder(server, work) {
  *   whom the message the facts are about is between
  */
 export function undeliverableAppended(server, facts, between) {
-  const sayFault = (subject, error) => {
-    throw new Error(`${subject}: ${error.message}`);
-  };
-  return asAForwarder(server, (client) => appendUndeliverable(client, facts.map((fact) => ({ fact, address: { ...between, id: fact.about } })), sayFault));
+  return asAForwarder(server, (client) => appendUndeliverable(client, facts.map((fact) => ({ fact, address: { ...between, id: fact.about } }))));
 }
 
 /**
@@ -65,4 +63,21 @@ export function undeliverableAppended(server, facts, between) {
  */
 export function wakeRecordAsTheForwarderReadsIt(server, member) {
   return asAForwarder(server, (client) => wakeRecordAsRead(client, member));
+}
+
+/**
+ * The member's record as a NATS board's forwarder reads it (`memberRecordAsTheForwarderReadsIt`),
+ * under a user minted with a forwarder's permissions: undefined where none is held.
+ *
+ * @param {{ url: string, ca?: string, account: string, signingSeed: string }} server
+ * @param {import('../../../../src/member-id.mjs').MemberId} member
+ * @throws {Error} where what is held cannot be read, saying why
+ */
+export async function memberRecordOf(server, member) {
+  return recordOrWhy(await asAForwarder(server, (client) => memberRecordAsTheForwarderReadsIt(client, member)), member);
+}
+
+function recordOrWhy(read, member) {
+  if ('unreadable' in read) throw new Error(`${member}'s record cannot be read: ${read.unreadable}`);
+  return read.record;
 }

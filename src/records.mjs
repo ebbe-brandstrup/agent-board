@@ -24,7 +24,6 @@ export const MEANING_OF_ABSENCE = "The member is neither in a turn nor listening
 const QUEUED_MEANINGS = Object.freeze({
   'no-forwarder': 'The request is on the board, and no forwarder was found to take it.',
   unreachable: 'The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives.',
-  'time-limit': "The request is on the board, and no forwarder had decided it by the command's time limit.",
 });
 
 /** What becomes of a queued request, and what to do, by what it asks for. */
@@ -197,7 +196,9 @@ export function meaningOfState(state) {
  * What it means that a request waits queued, and what to do.
  *
  * @param {'post' | 'read'} asked what the request asks for
- * @param {'no-forwarder' | 'unreachable' | 'time-limit'} queued why it waits
+ * @param {'no-forwarder' | 'unreachable'} queued why it waits, as a command with no time limit
+ *   answers it: a read the door of a harness waits on with a time limit, as `board-read`, is
+ *   answered queued `time-limit` to that door, which acts on no meaning, so none is written for it
  * @returns {string}
  */
 export function meaningOfQueued(asked, queued) {

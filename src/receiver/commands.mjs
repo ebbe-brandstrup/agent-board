@@ -1,9 +1,11 @@
 import { Answer } from '../command.mjs';
+import { BoardRefusal } from '../refusal.mjs';
 import { BoardId } from '../ids.mjs';
 import { Command } from '../contract.mjs';
 import { MEMBER_REFUSALS, REQUEST_REFUSALS } from '../subcommands.mjs';
 import { HARNESS_ROWS, harnessRow, receiverReadsEvent, requireEventName, runsInBackground, sessionOf, runStartOf, stateDoorReadsEvent } from './harness-rows.mjs';
-import { readForReceiver, readWhatWasShown } from './read-door.mjs';
+import { readWhatWasShown } from './read-door.mjs';
+import { whyNotRead } from './read-step.mjs';
 import { detaches, harnessToWatch, hookAnswer } from './detached.mjs';
 import { receive } from './receiver.mjs';
 import { starterHears, unheardNotice } from './unheard.mjs';
@@ -37,8 +39,9 @@ const handingOverOn = (stream) => harnessesWhere(({ handOver }) => handOver.stre
  * `readFailed`. In a session where its harness runs no receiver in the background
  * (`runsInBackground`), as Claude Code's print mode, it arms nothing and ends `not-armed` once
  * those steps are done. It wakes the session as `receive` says, at most once per the board's configured wake
- * interval. It prints one JSON value when it ends, `{ read, queued, refused, readFailed?,
- * turnFailed?, handedOver, failed, ended }`, the first four as `readForReceiver` answers. A row that hands over
+ * interval. It prints one JSON value when it ends, `{ read, queued, refused, kept, readFailed?,
+ * turnFailed?, handedOver, failed, ended }`, the first six as the read step answers (`readStep`), a refusal of
+ * the board's in its own words as `readFailed`, since a receiver arms whatever its read step came to. A row that hands over
  * by exiting exits with that row's status and puts the wake's text, or the note that renews the
  * receiver, where the row says: on standard error, or as `text` in the printed value. Where its
  * harness waits on its hooks, the hook starts the receiver apart from itself (`detaches`) and answers
@@ -56,7 +59,7 @@ export const RECEIVE = harnessDoor({
     `On ${harnessesWhere(({ hook }) => hook.waits)}, which waits for its hooks to end, the hook starts the receiver apart from itself, giving it --harness-process, and ends once that one listens.`,
   ].join(' '),
   prints: [
-    'One JSON value when it ends: { read, queued, refused, handedOver, failed, ended }, `ended` saying why, such as `handed-over`, `newer-receiver` or `timeout`, or for one that never listened `not-needed` (at the end of a turn, one already serves the session), `not-armed` (its harness runs none in the background here) or `harness-process-unknown` (it could not read which harness process it serves), with `turnFailed` or `readFailed` for a first step that failed.',
+    'One JSON value when it ends: { read, queued, refused, kept, handedOver, failed, ended }, `kept` the reads the board did not answer, which it asks for again while it serves, `ended` saying why, such as `handed-over`, `newer-receiver` or `timeout`, or for one that never listened `not-needed` (at the end of a turn, one already serves the session), `not-armed` (its harness runs none in the background here) or `harness-process-unknown` (it could not read which harness process it serves), with `turnFailed` or `readFailed` for a first step that failed.',
     `The messages it hands over are on standard error, exit 2, on ${handingOverOn('stderr')}; in the value's \`text\` on ${handingOverOn('stdout')}; and in place of the value on ${handingOverOn('stdout-alone')}.`,
   ].join(' '),
   refuses: { 'no-harness-process': 'the hook would start a receiver apart from itself and cannot read the harness process to have it watch, so none was started' },
@@ -69,23 +72,55 @@ export const RECEIVE = harnessDoor({
     const given = io.receiverEffects({ watching });
     let served = false;
     const effects = { ...given, serving: () => { served = true; return given.serving(); } };
+    const asking = new Set();
     try {
-      return await received({ member, harness, input, session, argument, event, runStart, atTurnEnd, timeout, effects }, io);
+      return leftAskingIf(asking, await received(asking, { member, harness, input, session, argument, event, runStart, atTurnEnd, timeout, effects }, io));
     } catch (error) {
       await toldIfUnheard({ harness, session, error, effects, served });
-      throw error;
+      if (asking.size === 0) throw error;
+      return new Answer(null, { refusal: error, gaveUp: true });
     }
   },
 });
 
-/** Reads, records the turn and runs the receiver, as `RECEIVE` says, answering what it did. */
-async function received({ member, harness, input, session, argument, event, runStart, atTurnEnd, timeout, effects }, io) {
-  const { port, wakeInterval, timing, deadline } = await io.board({ timeout });
-  const turnRecorded = atTurnEnd ? {} : await recordTurnBeside({ board: async () => ({ port, timing }), member, harness, given: { input, session: argument, event }, at: await io.eventTime(), process: await effects.harnessProcess() });
-  const reads = harness.armedByEvents ? await readForReceiver({ port, member, harness, input }) : NOTHING_READ;
-  if (!runsInBackground(harness, io.env)) return { ...reads, ...turnRecorded, ...NOT_ARMED };
-  const outcome = await receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeLeft(deadline, timing.clock, timeout), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), effects });
-  return answerFor({ ...reads, ...turnRecorded, ...outcome });
+/**
+ * Reads, records the turn and runs the receiver, as `RECEIVE` says, answering what it did; its read
+ * step's asks and its receiver's are held in `asking` while they wait on the board, so the door knows
+ * on every way it ends, a thrown error included, whether one is left waiting.
+ */
+async function received(asking, { member, harness, input, session, argument, event, runStart, atTurnEnd, timeout, effects }, io) {
+  const board = () => io.board({ timeout });
+  const turn = atTurnEnd ? undefined : async () => recordTurnBeside({ board, member, harness, given: { input, session: argument, event }, at: await io.eventTime(), process: await effects.harnessProcess() });
+  const kept = await io.keptReads(member);
+  const commandEnd = timeout === undefined ? undefined : io.clock.now() + timeout;
+  const timeLeft = () => (commandEnd === undefined ? undefined : Math.max(0, commandEnd - io.clock.now()));
+  const { refusal, gaveUp, ...reads } = await receiversReadStep({ board, member, harness, input, kept, clock: io.clock, timeout, turn, asking });
+  if (!runsInBackground(harness, io.env)) return new Answer({ ...reads, ...NOT_ARMED });
+  const { port, wakeInterval, timing } = await board();
+  const outcome = await receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeLeft(), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
+  return answerFor({ ...reads, ...outcome });
+}
+
+/** A door's answer, saying it gave up where an ask it made still waits on the board, so its process ends once its output is written (`ended`). */
+function leftAskingIf(asking, result) {
+  if (asking.size === 0) return result;
+  const answer = result instanceof Answer ? result : new Answer(result);
+  return new Answer(answer.value, { exitCode: answer.exitCode, stderr: answer.stderr, stdout: answer.stdout, refusal: answer.refusal, gaveUp: true });
+}
+
+/**
+ * The receive door's read step, which keeps the reads shown and records the turn before the
+ * receiver waits on the board (`readStep`), where its harness arms receivers from the session's
+ * events; elsewhere it records the turn alone. Reading and arming are independent, so input the
+ * row's event does not give is reported as `readFailed`, and the turn is still recorded.
+ */
+async function receiversReadStep({ board, member, harness, input, kept, clock, timeout, turn, asking }) {
+  if (!harness.armedByEvents) return { ...NOTHING_READ, ...(turn === undefined ? {} : await turn()) };
+  try {
+    return await readWhatWasShown({ reachPort: async () => (await board()).port, member, harness, input, kept, clock, timeout, turn, asking });
+  } catch (error) {
+    return { ...NOTHING_READ, readFailed: error.message };
+  }
 }
 
 /** Tells the receiver's session why it ended by `error`, where whoever started it no longer hears it (`starterHears`, `unheardNotice`). */
@@ -97,20 +132,27 @@ async function toldIfUnheard({ harness, session, error, effects, served }) {
 
 /**
  * `board-read`: the read door of an event that shows what a session's model was shown, for a harness
- * whose receiver runs on its own, a door the harness runs (`harnessDoor`). Where the harness's row maps that event, as Codex's prompt event starts a turn, it also
- * records the turn event (`recordTurnBeside`), so the event runs no second command; a turn event it
- * cannot record, refused or failed, is reported as `turnFailed` beside what it read, and stops no read.
+ * whose receiver runs on its own, a door the harness runs (`harnessDoor`). It runs the read step
+ * (`readStep`), which keeps the reads shown before anything waits on the board and, where the
+ * harness's row maps that event, as Codex's prompt event starts a turn, records the turn event
+ * (`recordTurnBeside`), so the event runs no second command; a turn event it cannot record, refused,
+ * failed or given up on at the deadline, is reported as `turnFailed` beside what it read, and stops
+ * no read. A refusal of the board's, rather than of one message, is the door's refusal, exit 1, the
+ * reads it concerned kept all the same; and where the step gave up on an ask at the deadline the
+ * process ends once its output is written (`ended`).
  */
 export const READ = harnessDoor({
   form: '[--timeout <ms>]',
-  does: "Marks read, as the member, each message shown in the harness's event on standard input, and records what the event means for the session's turn, where it means anything. It waits until the board's forwarder has recorded each read, or for --timeout milliseconds; a read not recorded by then stays on the board for the forwarder.",
-  prints: '{ read, queued, refused }: the ids recorded, those waiting for the forwarder, and { id, refused } for each the board would not mark; with `turnFailed`, saying why, where the turn was not recorded.',
+  does: "Marks read, as the member, each message shown in the harness's event on standard input, and records what the event means for the session's turn, where it means anything. It waits until the board's forwarder has recorded each read, or for --timeout milliseconds; a read not recorded by then stays on the board for the forwarder, and one not answered by then stays kept on this machine. A refusal of the board's, such as one of the member's credential, refuses the command, and the reads it concerned stay kept.",
+  prints: '{ read, queued, refused, kept }: the ids recorded, those waiting for the forwarder, { id, refused } for each the board would not mark, and those not answered by --timeout or at all, kept on this machine and asked for again at the member\'s next read step here, with `readFailed` saying why; with `turnFailed`, saying why, where the turn was not recorded.',
   refuses: { 'outbox-full': REQUEST_REFUSALS['outbox-full'] },
   run: async ({ member, harness, timeout }, io) => {
     const input = await io.readStdin();
     const board = () => io.board({ timeout });
-    const turnRecorded = await recordTurnBeside({ board, member, harness, given: { input }, at: await io.eventTime(), process: await io.harnessProcess() });
-    return { ...await readWhatWasShown({ port: (await board()).port, member, harness, input, readFile: io.readFile, writeFile: io.writeFile }), ...turnRecorded };
+    const turn = async () => recordTurnBeside({ board, member, harness, given: { input }, at: await io.eventTime(), process: await io.harnessProcess() });
+    const { refusal, gaveUp, ...outcome } = await readWhatWasShown({ reachPort: async () => (await board()).port, member, harness, input, kept: await io.keptReads(member), clock: io.clock, timeout, turn, readFile: io.readFile, writeFile: io.writeFile });
+    const why = whyNotRead(outcome);
+    return new Answer(outcome, { refusal: refusal && new BoardRefusal(refusal.code, refusal.message), gaveUp, ...(why === undefined ? {} : { stderr: `board-read: ${why}\n` }) });
   },
 });
 
@@ -161,27 +203,18 @@ function harnessDoor({ form, does, prints, refuses, run }) {
 /**
  * A door's answer as its harness takes a hook's output: unchanged, or with nothing on standard
  * output, whatever the answer carries for it, where the harness's row says its doors print nothing
- * there (`hook.output`), the exit status and standard error kept.
+ * there (`hook.output`), the exit status, standard error, a refusal and a give-up kept.
  */
 function inHarnessShape(harness, result) {
   if (harness.hook.output === 'value') return result;
   const answer = result instanceof Answer ? result : new Answer(result);
-  return new Answer(answer.value, { exitCode: answer.exitCode, stderr: answer.stderr, stdout: '' });
+  return new Answer(answer.value, { exitCode: answer.exitCode, stderr: answer.stderr, stdout: '', refusal: answer.refusal, gaveUp: answer.gaveUp });
 }
 
-const NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [] });
+const NOTHING_READ = Object.freeze({ read: [], queued: [], refused: [], kept: [] });
 
 /** What a receiver that arms nothing, where its harness runs none in the background, hands over and why it ends. */
 const NOT_ARMED = Object.freeze({ handedOver: [], failed: [], ended: 'not-armed' });
-
-/**
- * The time a receiver has once its read step is done: what is left before the command's deadline,
- * which the board holds from the moment the command opened it, so the read step spends from the
- * same time limit; the `timeout` given, where the board gives no deadline.
- */
-function timeLeft(deadline, clock, timeout) {
-  return Number.isFinite(deadline) ? Math.max(0, deadline - clock.now()) : timeout;
-}
 
 /** Where an exit row's framed text goes in the ended receiver's output. */
 const EXIT_STREAMS = {

@@ -98,7 +98,6 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     },
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
-    memberRecord: members.memberRecord,
     memberState: members.memberState,
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,

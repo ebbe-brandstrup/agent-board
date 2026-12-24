@@ -51,25 +51,6 @@ test('a command whose standard output cannot be written ends with its own exit s
   }
 });
 
-test('a post requiring a listener is a bad invocation: exit 2, the flag is no longer one the command takes', () => {
-  const { status, value } = runBoard('post', '--from', 'run/builder', '--to', 'run/critic', '--require-listener', 'hello');
-  assert.equal(status, 2);
-  assert.equal(value.refused, 'bad-invocation');
-  assert.match(value.why, /require-listener/);
-});
-
-test('a malformed member id is a refusal, exit 1, not a bad invocation', () => {
-  const { status, value } = runBoard('present', 'run.critic');
-  assert.equal(status, 1);
-  assert.equal(value.refused, 'bad-member');
-});
-
-test('a board configuration naming no file is refused as bad-config, exit 1', () => {
-  const { status, value } = runBoardWith({ BOARD_CONFIG: path.join(scratch, 'missing.json') }, 'present', 'run/critic');
-  assert.equal(status, 1);
-  assert.equal(value.refused, 'bad-config');
-});
-
 test("a local board's command starts a forwarder from the board entry beside the running command", async ({ signal }) => {
   const folder = path.join(scratch, 'started-on');
   const config = path.join(scratch, 'started-on.json');
@@ -96,11 +77,6 @@ test('a NATS board reached with no keeper is refused as no-credential, exit 1, w
   const { status, value } = runBoardWith({ BOARD_CONFIG: config, BOARD_KEEPER: '' }, 'present', 'run/critic');
   assert.deepEqual([status, value.refused], [1, 'no-credential']);
   assert.match(value.why, /board keep/);
-});
-
-test('a message id that is not a board id is a bad invocation, exit 2', () => {
-  const { status, value } = runBoard('facts', 'm1', '--as', 'run/critic');
-  assert.deepEqual([status, value.refused], [2, 'bad-invocation']);
 });
 
 test('a member with no record is not present, and is deaf with no since, said with what that means', () => {

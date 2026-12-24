@@ -8,6 +8,8 @@ import { isatty } from 'node:tty';
 import { text } from 'node:stream/consumers';
 import { configFoundFromAnyFolder, readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
+import { keptReadsIn } from './receiver/kept-reads-folder.mjs';
+import { boardName } from './receiver/kept-reads.mjs';
 import { harnessLives, processIdentity, readProcess, startOf } from './harness-process.mjs';
 import { STARTER_ENV, STARTER_FD, starterDescriptor } from './receiver/detached.mjs';
 import { RECEIVER_STOPS, processReading } from './receiver/harness-end.mjs';
@@ -52,12 +54,14 @@ const STOPPING = {
  * command's file and this process's environment, which a local board starts its forwarder from
  * (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
  *
- * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, closeBoard: () => Promise<void> }}
+ * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, keptReads: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, clock: import('./system-clock.mjs').Clock, closeBoard: () => Promise<void> }}
  */
 export function processIo() {
   makeTerminalOutputsNow();
   let opened;
-  const board = async ({ timeout } = {}) => (opened ??= openBoard(readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1], timeout }));
+  let configured;
+  const config = () => (configured ??= readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }));
+  const board = async ({ timeout } = {}) => (opened ??= openBoard(config(), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1], timeout }));
   let above;
   const harnessAboveThis = () => (above ??= harnessAbove(sessionProcessId(), readProcess));
   let identity;
@@ -77,6 +81,8 @@ export function processIo() {
     board,
     port: async (limit) => (await board(limit)).port,
     closeBoard: async () => { await opened?.close().catch(() => {}); },
+    clock: systemClock,
+    keptReads: async (member) => keptReadsIn({ stateFolder: config().stateFolder, board: boardName(config()), member }),
     readFile: (file) => readFile(file, 'utf8'),
     writeFile: async (file, text) => {
       await mkdir(path.dirname(file), { recursive: true });
@@ -154,7 +160,31 @@ const THIS_PROCESS = {
   get stdout() { return standardOutput('stdout'); },
   get stderr() { return standardOutput('stderr'); },
   set exitCode(code) { process.exitCode = code; },
+  exit: () => process.exit(),
 };
+
+/**
+ * Ends a command run as its outcome says. Where the run gave up on work still waiting (`gaveUp`),
+ * as a read step whose deadline came while the board had not answered, the process ends once both
+ * standard outputs are written, with the same exit status and outputs it would have ended with by
+ * itself, so a harness waiting for it is not held by a request nobody waits on. The board is not
+ * closed then: closing waits for a connection still being made. Every other run closes the board,
+ * then finishes.
+ *
+ * @param {import('./command.mjs').Outcome} outcome
+ * @param {{ closeBoard: () => Promise<void> }} io
+ * @param {typeof THIS_PROCESS} [to] where the command finishes, this process unless given
+ */
+export async function ended(outcome, io, to = THIS_PROCESS) {
+  if (outcome.gaveUp !== true) {
+    await io.closeBoard();
+    finish(outcome, to);
+    return;
+  }
+  finish(outcome, to);
+  await Promise.all([to.stdout, to.stderr].map((stream) => new Promise((resolve) => stream.write('', resolve))));
+  to.exit();
+}
 
 /**
  * Prints a command's outcome on `to`'s standard output as one JSON value on its own line, or the

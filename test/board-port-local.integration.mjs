@@ -6,7 +6,7 @@ import { recordsSuite } from './support/places/records-suite.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { damagesOnDisk, damageFact, placeDamaged } from './support/places/local/damaged-record.mjs';
 import { placeInOutbox } from './support/places/local/outbox-files.mjs';
-import { recordedAsDecided, undeliverableAppended, wakeRecordAsTheForwarderReadsIt } from './support/places/local/decided-records.mjs';
+import { memberRecordOf, recordedAsDecided, undeliverableAppended, wakeRecordAsTheForwarderReadsIt } from './support/places/local/decided-records.mjs';
 import { postTo } from './support/values/local/outbox-requests.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { MAX_OUTBOX_ENTRIES } from '../src/forwarder/requests.mjs';
@@ -32,6 +32,7 @@ async function openLocalBoard(options) {
     recordAsDecided: (records) => recordedAsDecided(board, records),
     appendUndeliverable: (facts) => undeliverableAppended(board, facts),
     wakeRecordAsTheForwarderReadsIt: (member) => wakeRecordAsTheForwarderReadsIt(board, member),
+    recordOf: (member) => memberRecordOf(board.folder, member),
     close: () => board.close(),
   };
 }

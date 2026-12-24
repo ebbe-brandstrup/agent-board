@@ -16,8 +16,9 @@
  *   no later answer asks again, and an answer that brings no new message starts nothing. It awaits
  *   the read, as pi awaits the extension, so a read is written before pi goes on, and before it
  *   quits, for `READ_TIMEOUT_MS` at most: a read the board's forwarder has not decided by then is
- *   left with the board, queued, and one that did not reach the board is asked for again at the next
- *   answer. A message enters the conversation before any request carries it, even in a turn an exit
+ *   left with the board, queued, and one that did not reach the board is kept on this machine and
+ *   asked for again at the member's next read step here; a read whose door gave no answer is
+ *   asked for again at the next answer. A message enters the conversation before any request carries it, even in a turn an exit
  *   cuts short, so its entering is not taken for a read.
  * - Each event pi's row maps to the session's turn, and its end event, is given to `board-state`,
  *   which the extension awaits, as pi awaits the extension, so the turn's events reach the record in

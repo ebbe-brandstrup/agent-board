@@ -122,7 +122,7 @@ export function harnessFlow(name) {
       await eventually(signal, () => unread.map(({ id, carried }) => harness.model.carrying(id) > carried), (asked) => asked.every(Boolean), 'the model is asked about each message unread at the take-up, with nobody typing');
       await eventually(signal, () => messages.map(({ id }) => harness.model.carrying(id)), (carried) => carried.every((requests) => requests > 0), 'the model is asked about each message read');
       await becomes(signal, 'listening');
-      for (const { id } of messages) assert.ok(harness.model.handOversPerRun(id, [takenAt]).every((handed) => handed <= 1), `message ${id} was handed ${JSON.stringify(harness.model.handOversPerRun(id, [takenAt]))} times by the run before the take-up and the run after it, at most once by each`);
+      for (const { id } of messages) assert.ok(harness.model.handOversPerRun(id, [takenAt]).every((handed) => handed <= 1), `message ${id} was handed ${JSON.stringify(harness.model.handOversPerRun(id, [takenAt]))} times by the run before the take-up and the run after it, at most once by each; where it stood from the request before the take-up on: ${JSON.stringify(harness.model.whereShown(id, Math.max(0, takenAt.at - 1)), null, 1)}`);
     };
 
     /**

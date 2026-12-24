@@ -17,14 +17,14 @@ const PRESENT = new Set(['working', 'listening']);
 /**
  * A member's state at `now`, from its record and whether the recorded harness process lives.
  *
- * - `offline` where the harness ended or is `gone`: since it ended, or else since the waiter ended or
- *   its lease lapsed, where either has.
+ * - `offline` where the harness ended or is `gone`: since it ended, or else since its last sign of life
+ *   (`lastSignOfLife`), as an end nobody recorded came no earlier than that.
  * - `working` where a turn claim of the harness process the record is armed for has not lapsed
  *   (`isTurnOfItsProcess`): since the turn started.
  * - `listening` where a waiter is attached: since the later of the last turn's end, or its claim's
  *   lapse, and the waiter's attaching.
- * - `deaf` otherwise: since the later of the waiter's end and the last turn's end or lapse, and with
- *   no since where the record holds neither, as for no record at all.
+ * - `deaf` otherwise: since the later of its last sign of life and the last turn's end or lapse, and
+ *   with no since where the record holds none of them, as for no record at all.
  *
  * A waiter is attached while its lease is live and its harness process is not known to have ended. A
  * waiter recorded as ended has no lease, so it is not attached whatever `now` is.
@@ -41,7 +41,7 @@ export function stateOf(record, { now, harnessLives }) {
   const waiterAttached = isLive(record.until, now);
   if (isInLiveTurn(record, now)) return stateAnswer('working', record.turnSince, waiterAttached);
   if (waiterAttached) return stateAnswer('listening', latest(lastTurnEnd(record), record.waiterSince), true);
-  return stateAnswer('deaf', latest(waiterEnd(record, now), lastTurnEnd(record)), false);
+  return stateAnswer('deaf', latest(lastSignOfLife(record, now), lastTurnEnd(record)), false);
 }
 
 /**
@@ -75,7 +75,17 @@ function isOffline(record, harnessLives) {
 }
 
 function offlineSince(record, now) {
-  return record.ended ?? waiterEnd(record, now);
+  return record.ended ?? lastSignOfLife(record, now);
+}
+
+/**
+ * The last moment the record shows its member alive: the latest of its waiter's arming, last renewal
+ * and end or lapse, its turn's start and its layer's last event. A state's since is never earlier, so a turn, a
+ * waiter or a hand-over that outlasts the moment the member left in reach does not shorten the bound
+ * a message's undeliverable fact counts from that since.
+ */
+function lastSignOfLife(record, now) {
+  return latest(waiterEnd(record, now), record.waiterSince, record.renewedAt, record.turnSince, record.layerChangedAt);
 }
 
 /** When the waiter ended, or when its lease lapsed, where it has by `now`. */

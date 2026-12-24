@@ -71,11 +71,12 @@ test("a receiver that ends after the session's end means nothing, whatever it pr
 });
 
 test("board-read's answer moves the reading; a refusal, a signal or an answer that is no read is told to the user, as what it is", () => {
-  assert.deepEqual(readEndMeans(ok('{"read":["a"],"queued":[],"refused":[]}')), { answer: { read: ['a'], queued: [], refused: [] } });
+  assert.deepEqual(readEndMeans(ok('{"read":["a"],"queued":[],"refused":[],"kept":["b"]}')), { answer: { read: ['a'], queued: [], refused: [], kept: ['b'] } });
+  assert.deepEqual(readEndMeans(ok('{"read":[],"queued":[],"refused":[],"kept":["b"],"readFailed":"the reads shown could not be kept: EACCES"}')), { answer: { read: [], queued: [], refused: [], kept: ['b'] }, tell: 'agent-board: board-read: the reads shown could not be kept: EACCES' });
   assert.deepEqual(readEndMeans(refused('board-read: no-board: no board here\n')), { tell: 'agent-board: board-read: no-board: no board here' });
   assert.deepEqual(readEndMeans(killedBy('SIGKILL')), { tell: 'agent-board: the command was ended by SIGKILL' });
-  for (const missing of ['read', 'queued', 'refused']) {
-    const { [missing]: _left, ...answer } = { read: ['a'], queued: [], refused: [] };
+  for (const missing of ['read', 'queued', 'refused', 'kept']) {
+    const { [missing]: _left, ...answer } = { read: ['a'], queued: [], refused: [], kept: [] };
     assert.deepEqual(readEndMeans(ok(JSON.stringify(answer))), { tell: 'agent-board: board-read answered with no read' }, missing);
   }
 });

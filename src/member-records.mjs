@@ -35,7 +35,6 @@ import { BoardRefusal } from './refusal.mjs';
  *   waiter's end found no record, refusing `bad-record` for an event those refuse and `not-granted`
  *   as the store does. An arming (`waiter-armed`) is let in or left out by the record its write
  *   commits on, so the store's compare-and-set decides which receiver is the member's.
- * - `memberRecord(member)` resolves to the record, or undefined.
  * - `armedReceiver(member)` resolves to the member's own record's waiter (`armedReceiverOf`), read
  *   by `readOwn`, so a read after an arming sees that arming or a later one; undefined where the
  *   record holds none or there is none the store reads as the member's, refusing as `readOwn`
@@ -73,7 +72,6 @@ export function memberRecordOperations(store, { clock, harnessLives }) {
   return {
     recordBaseline: (member, event) => store.change(member, (record) => applyBaseline(record, event)),
     recordLayer: (member, event) => store.change(member, (record) => applyLayer(record, event)),
-    memberRecord: (member) => store.read(member),
     armedReceiver: async (member) => armedReceiverOf(await store.readOwn(member)),
     memberState: async (member) => {
       const { state, since } = await stateNow(member);

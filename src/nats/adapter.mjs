@@ -85,7 +85,6 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     heartbeat: members.heartbeat,
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
-    memberRecord: members.memberRecord,
     memberState: members.memberState,
     facts: as(facts),
     present: members.present,

@@ -14,7 +14,7 @@ export const AGY_HOOK = new Command({
   refuses: { 'bad-invocation': 'no <name>, or one that is no hook of the plugin' },
   forHarness: true,
   run: async ({ name }, io) => {
-    const { stdout, stderr } = await agyHook(name, { env: io.env, input: await io.readStdin(), io: { board: io.board, port: io.port, readFile: io.readFile, writeFile: io.writeFile, harnessProcess: io.harnessProcess, eventTime: io.eventTime } });
-    return new Answer({}, { stdout, ...(stderr === '' ? {} : { stderr }) });
+    const { stdout, stderr, gaveUp } = await agyHook(name, { env: io.env, input: await io.readStdin(), io });
+    return new Answer({}, { stdout, ...(stderr === '' ? {} : { stderr }), gaveUp });
   },
 });

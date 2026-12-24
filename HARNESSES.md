@@ -25,7 +25,14 @@ Every harness meets the board through the same parts. Only the data differs.
   process may have ended with it.
 - **A read** is written from the session's own prompt-side event: the text the model is about to be shown, matched
   against what was handed over. The board never reads a transcript to decide a read except where the harness's event
-  names the part of it the model was just shown.
+  names the part of it the model was just shown. Each read a session's model was shown is kept on its machine before
+  anything waits on the board, the turn's record included, and asked for until the board answers about that message:
+  by the member's next read step there, a door's or its receiver's, which asks once armed and at each renewal. A read
+  step ends by one deadline, its harness's own bound or the door's time limit where that is sooner, and the receiver's
+  asks by its next renewal; what was not answered by then stays kept, and a door, or a receiver, that leaves an ask
+  waiting on the board ends its process once its answer is written. Why a read was not written, a refusal of the
+  board's included, is reported in the harness's own way. So a read the board could not take when it was
+  shown is not lost, on any harness.
 - **Turn events** tell the board whether the session is in a turn. They are a layer over the board's own view and only
   hold back a could-not-deliver fact while a turn runs; a harness release that breaks them makes a working session read
   as idle, never a message silent.
@@ -53,7 +60,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **Session and run:** `session_id` from the hook's input; `source` says whether a run starts. `compact` keeps the run,
   and its `SessionStart` arms a new receiver for it.
   `clear` gives a new id, and a wake pending across it is delivered into the new session, whose read is then true.
-- **Read:** the `prompt` field of `UserPromptSubmit`.
+- **Read:** the `prompt` field of `UserPromptSubmit`. No later event shows a prompt again, so a read the board did not
+  answer is asked for by the kept reads, through the receiver the same event armed.
 - **A turn's end:** needs no receiver of its own. A wake is run even where Escape interrupts its turn, and its
   `UserPromptSubmit` arms the next receiver.
 - **Harness process:** a hook command runs through `/bin/sh -c`. On macOS the shell runs the command in its own place,
@@ -114,7 +122,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
   the whole conversation, an answer reads only the messages the board has not yet answered a read for in this pi
   process, so most steps read nothing and start nothing. A read holds pi's step until the board answers, for a minute
   at most, as agy's read hook is bounded: a read not recorded by then stays queued on the board, and one that never
-  reached the board is asked for again at the next answer.
+  reached the board is kept, as every harness's is. Why a read was not answered, and a refusal of the board's, is
+  told to the user. A read whose `board-read` gave no answer, or refused, is asked for again at the next answer, beside
+  the reads kept.
 - **Harness process:** the extension's children have the pi process as their parent. pi never ends an extension's
   child, and in print mode exits only once nothing the extension holds keeps its process alive, where `/quit`, Ctrl+D
   and a hang-up end it whatever the extension holds. So at `session_shutdown` the extension first asks its receivers to
@@ -162,9 +172,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
   reads `deaf` until then. On a host whose process start times cannot be read at all, no agy receiver
   arms, so the member reads `deaf` and its senders get each message's undeliverable fact.
 - **Read:** the part of the conversation's transcript the model call showed the model, up to its own response, from
-  where the board was last told of reads. The door keeps that point in the conversation's folder and moves it only once
-  the board has answered each read, so a frame shown in a call whose `PostInvocation` never ran, as Escape or a failed
-  model call leaves one, is read by the next call's.
+  where the board was last told of reads. The door keeps that point in the conversation's folder and moves it once
+  it has kept each read the call showed, so a frame shown in a call whose `PostInvocation` never ran, as Escape or a
+  failed model call leaves one, or whose hook failed before keeping it, is read by the next call's.
 - **Harness process:** the background command's parent is the agy process. agy 1.6.3, exiting by `/exit` or a closed
   window, ends its background command and every process it started, one in a session of its own included, with no
   signal a process can catch first; a process whose parent had already exited, so that it no longer descends from agy,
@@ -218,7 +228,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **Session and run:** the thread id, the `session_id` of every hook's input, from which each door reads it; the
   receiver reads it from the `SessionStart` event that starts it. A thread is one run: a queued message waits on the
   thread until a process holding it runs it.
-- **Read:** the `prompt` field of `UserPromptSubmit`, which carries a queued message verbatim.
+- **Read:** the `prompt` field of `UserPromptSubmit`, which carries a queued message verbatim. `board-read` keeps each
+  read before it reaches the board, so one its 30-second hook limit cuts off is asked for by the session's receiver.
 - **A turn's end:** needs no receiver of its own. The receiver does not end at a hand-over, so a session whose turn
   is over keeps it.
 - **Harness process:** a Codex member runs embedded, started with `--no-daemon`, so the hook's parent is the session's
@@ -267,6 +278,7 @@ Each requirement fills a field of the harness's row in the harness table.
 | A way to run a receiver beside the session as a child of the harness process, from its events or at its start | `armedByEvents` |
 | The most text one hand-over carries whole, counted with its line ends | `maxBytes`, `lineEndBytes` |
 | How long the harness lets the receiver wait | `longestWait` |
+| How long the harness lets a door's read step wait on the board, under the time it gives the door | `readWithin` |
 | In which sessions it runs a receiver beside the session | `background` |
 | The event it runs as its process ends, if any, and the reasons of it measured to end the process | `ends` |
 | Events that mark a turn's start, its progress and its end | `events` |
