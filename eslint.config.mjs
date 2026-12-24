@@ -105,6 +105,9 @@ const TIME_BY_DESIGN = [
   'test/support/places/nats/delaying-proxy.mjs',
 ];
 
+/** The values fixtures that read the clock a unit case moves and hands them, so the rules of a unit file hold for them: the machine's clock is refused, and the case's is not. */
+const ON_A_CLOCK_OF_THE_CASE = ['test/support/values/submission-door.mjs'];
+
 
 const STAYS_IN_PROCESS_FILES = 'A unit test, and a fixture under `test/support/values/` that one imports,';
 const BUILT_IN = `${STAYS_IN_PROCESS_FILES} imports only the Node built-ins on the list in \`eslint.config.mjs\`, none of which offers a way to write a file, start a process or open a socket beyond the names allowed for it. Test a door in a \`*.integration.mjs\` file, or add a built-in to the list only if it offers none of these.`;
@@ -288,12 +291,12 @@ export default [
   },
   {
     files: ['test/**/*.mjs'],
-    ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', 'test/**/*.flow.mjs', ...TIME_BY_DESIGN, 'test/support/places/run-board.mjs', 'test/support/places/local/forwarder-liveness.mjs', ...STOPS_A_COMMAND],
+    ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', 'test/**/*.flow.mjs', ...TIME_BY_DESIGN, ...ON_A_CLOCK_OF_THE_CASE, 'test/support/places/run-board.mjs', 'test/support/places/local/forwarder-liveness.mjs', ...STOPS_A_COMMAND],
     rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
   {
     files: ['test/support/values/**/*.mjs'],
-    ignores: TIME_BY_DESIGN,
+    ignores: [...TIME_BY_DESIGN, ...ON_A_CLOCK_OF_THE_CASE],
     rules: testRules(IN_TESTS, importing(CASES), refusingSyntax(...CLOCK_METHODS_IN_TESTS), STAYS_IN_PROCESS_RULES),
   },
   {
@@ -301,7 +304,7 @@ export default [
     rules: testRules(WATCHDOG_STAYS_IN_PROCESS_RULES),
   },
   {
-    files: ['test/**/*.test.mjs'],
+    files: ['test/**/*.test.mjs', ...ON_A_CLOCK_OF_THE_CASE],
     rules: testRules(IN_TESTS, importing(CASES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS), STAYS_IN_PROCESS_RULES),
   },
   {

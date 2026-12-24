@@ -216,7 +216,7 @@ describe('board-receive on a local board', () => {
     await makeOwnFolder(own, own.state);
     await writeFile(own.wakes, 'a file where the record keeps its versions');
     const failed = await receive(['--harness', 'agy', '--session', 'a-session']);
-    assert.deepEqual([failed.status, JSON.parse(failed.stdout).refused], [1, 'board-failed']);
+    assert.deepEqual([failed.status, failed.stdout, failed.stderr.startsWith('board-receive: board-failed: ')], [1, '', true]);
     await rm(own.wakes);
     const next = await receive(['--harness', 'agy', '--session', 'a-session']);
     assert.deepEqual([next.status, next.stdout.startsWith(`Message ${posted.id} `)], [0, true]);

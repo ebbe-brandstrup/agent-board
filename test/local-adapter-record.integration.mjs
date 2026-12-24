@@ -14,7 +14,7 @@ import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { newFact, newPost } from '../src/records.mjs';
+import { meaningOfQueued, newFact, newPost } from '../src/records.mjs';
 import { ASKS, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { boardFolderInThisForm } from '../src/local/folder-opening.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
@@ -92,7 +92,7 @@ test("a post under an id the board holds for a post its sender may not read is n
   const id = BoardId.fresh(systemClock);
   await recordedAndPublished(folder, { id, from: builder, to: critic, text: 'private' });
   const answer = await openLocalBoard(root, timingOn(boundedClock(2 * ONE_MINUTE, START)), context).post({ from: outsider, to: critic, text: 'mine', id });
-  assert.deepEqual(answer, { id, queued: 'no-forwarder' });
+  assert.deepEqual(answer, { id, queued: 'no-forwarder', means: meaningOfQueued('post', 'no-forwarder') });
 });
 
 test("a taken message's acknowledgement is a request in its recipient's outbox, and the message is not taken again while it waits", async () => {

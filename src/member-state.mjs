@@ -1,5 +1,6 @@
 import { isLive } from './lease.mjs';
 import { isTurnOfItsProcess } from './member-record.mjs';
+import { MEANING_OF_ABSENCE } from './records.mjs';
 import { msOfTime } from './time-forms.mjs';
 
 /**
@@ -56,6 +57,17 @@ export function presenceOf(record, reading) {
   if (!PRESENT.has(stateOf(record, reading).state)) return { present: false };
   const leases = [record.until, isInLiveTurn(record, reading.now) ? record.turnUntil : undefined].filter((until) => isLive(until, reading.now));
   return { present: true, until: latest(...leases) };
+}
+
+/**
+ * What a command prints of a member's presence.
+ *
+ * @param {{ present: boolean, until?: string }} presence
+ * @returns {{ present: true, until?: string } | { present: false, means: string }} an absence with what
+ *   it means for a message posted to the member (`MEANING_OF_ABSENCE`)
+ */
+export function answerOfPresence(presence) {
+  return presence.present ? presence : { ...presence, means: MEANING_OF_ABSENCE };
 }
 
 function isOffline(record, harnessLives) {

@@ -6,7 +6,7 @@
  * rows. Prints each finding on standard error and exits 1 where there is one, 0 where the
  * documents hold.
  */
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,8 +40,10 @@ const findings = [
 for (const finding of findings) console.error(finding);
 process.exit(findings.length > 0 ? 1 : 0);
 
+/** A command's `--help` value, which a command a harness runs prints on standard error, its standard output being the harness's. */
 function helpOf(name) {
-  return JSON.parse(execFileSync(process.execPath, [path.join(PACKAGE, 'bin', `${name}.mjs`), '--help'], { encoding: 'utf8' }));
+  const { stdout, stderr } = spawnSync(process.execPath, [path.join(PACKAGE, 'bin', `${name}.mjs`), '--help'], { encoding: 'utf8' });
+  return JSON.parse(stdout === '' ? stderr : stdout);
 }
 
 function markdownFiles(folder) {

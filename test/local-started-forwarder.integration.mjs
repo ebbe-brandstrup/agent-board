@@ -1,5 +1,6 @@
 import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { MEANING_OF_ABSENCE } from '../src/records.mjs';
 import { chmod, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
@@ -201,7 +202,7 @@ describe('a command stopped while the forwarder it started claims the board', ()
       await eventually(signal, () => startOutputsLeft(board), (left) => left.length === 0, 'the forwarder has claimed the board, and its output is no longer under the name it started with');
       run.kill('SIGCONT');
       const [answer, status] = await Promise.all([firstLine(run.child.stdout), run.exited]);
-      assert.deepEqual([status, JSON.parse(answer || '{}')], [[0, null], { present: false }], answer);
+      assert.deepEqual([status, JSON.parse(answer || '{}')], [[0, null], { present: false, means: MEANING_OF_ABSENCE }], answer);
       const said = await eventually(signal, () => linesSaid(path.join(board.folder, FORWARDER_LOG)), (lines) => lines.length > 0, "the forwarder's first line in the board's output file");
       assert.deepEqual(said[0], { forwarding: board.folder });
     } finally {
@@ -333,7 +334,7 @@ describe('the command the board is run from', () => {
   test('the first command on a board folder that does not exist yet makes it and starts the forwarder there', async ({ signal }) => {
     await board.allowForwarders();
     await rm(board.folder, { recursive: true });
-    assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false } });
+    assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false, means: MEANING_OF_ABSENCE } });
     assert.equal((await stat(board.folder)).isDirectory(), true);
     await theOneForwarder(signal, board);
   });

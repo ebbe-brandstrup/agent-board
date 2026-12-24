@@ -109,7 +109,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
 test('a receiver whose read step fails with an error that is not a refusal still arms, hands over only what its session was not handed, and reports the error', async () => {
   const [inPrompt, after] = [messageSaying('in the prompt'), messageSaying('after it')];
   const { io, armed } = ioWhoseReadsFail([inPrompt, after], { prompt: `woken by ${framed(inPrompt, { reader: critic })}`, handed: [inPrompt] });
-  const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
   assert.equal(armed.length, 1);
   assert.deepEqual([exitCode, value.handedOver, value.ended], [2, [after.id.toString()], 'handed-over']);
   assert.deepEqual([value.read, value.queued, value.refused, value.readFailed], [[], [], [], 'disk on fire']);
@@ -118,7 +118,7 @@ test('a receiver whose read step fails with an error that is not a refusal still
 
 test("a receiver records the turn its prompt event starts, claimed by the harness process it serves, and one whose turn event the board fails to record still arms and hands over, reporting why as turnFailed", async () => {
   const waiting = messageSaying('waiting');
-  const run = (io) => runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  const run = (io) => runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
   const recorded = ioWhoseReadsFail([waiting], { prompt: '' });
   const { exitCode, value } = await run(recorded.io);
   assert.deepEqual([exitCode, value.handedOver, value.turnFailed, recorded.turns], [2, [waiting.id.toString()], undefined, [['run/critic', 'turn-started', SESSION, EVENT_MADE, CLAUDE_PROCESS]]]);
@@ -130,21 +130,21 @@ test("a receiver records the turn its prompt event starts, claimed by the harnes
 test("a receiver started for its session's turn end records no turn, which its harness's door has recorded before it, and arms where its session has no receiver", async () => {
   const waiting = messageSaying('waiting');
   const { io, armed, turns } = ioWhoseReadsFail([waiting], { prompt: '' });
-  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'pi', '--session', 'a-pi-session', '--event', 'agent_settled'], io, { forHarness: true });
+  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'pi', '--session', 'a-pi-session', '--event', 'agent_settled'], io);
   assert.deepEqual([exitCode, value.handedOver, armed.length, turns], [0, [waiting.id.toString()], 1, []]);
 });
 
 test("a receiver's wake leaves out a message the board shows its member read, and says how many more wait as the board counts them", async () => {
   const [readMeanwhile, next, tooLarge] = [messageSaying('read as the wake was committed'), messageSaying('next'), messageSaying('x'.repeat(60_000))];
   const { io } = ioWhoseReadsFail([readMeanwhile, next, tooLarge], { prompt: '', readByTheCritic: [readMeanwhile] });
-  const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
   assert.deepEqual([exitCode, value.handedOver, stderr], [2, [next.id.toString()], wakeText([framed(next, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.claude.maxBytes) })], 1)]);
 });
 
 test("a claude receiver in print mode records its prompt's turn and reads what the prompt carries, and arms and hands over nothing, exiting 0", async () => {
   const [inPrompt, waiting] = [messageSaying('in the prompt'), messageSaying('waiting')];
   const { io, armed, turns } = ioWhoseReadsFail([waiting], { prompt: `woken by ${framed(inPrompt, { reader: critic })}`, env: { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' } });
-  const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
   assert.deepEqual([exitCode, value.handedOver, value.ended, stderr, armed.length, turns], [0, [], 'not-armed', undefined, 0, [['run/critic', 'turn-started', SESSION, EVENT_MADE, CLAUDE_PROCESS]]]);
   assert.equal(value.readFailed, 'disk on fire', 'the read of the frame in its prompt was made, and failed as this board fails every read');
 });
@@ -152,14 +152,14 @@ test("a claude receiver in print mode records its prompt's turn and reads what t
 test('a receiver asked to stop, or whose session has ended, before it arms ends saying which, arming nothing', async () => {
   for (const [ending, ended] of [['stopped', 'stopped'], ['sessionEnded', 'session-ended']]) {
     const { io, armed } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '', effects: { process: () => ({ stopped: false, sessionEnded: false, [ending]: true }) } });
-    const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+    const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
     assert.deepEqual([exitCode, value.ended, armed.length], [0, ended, 0], ending);
   }
 });
 
 test("a receiver records its arming with a waiter lease of the board's presence lease before it looks, and its waiter ended as it ends", async () => {
   const { io, records } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '' });
-  const { exitCode } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  const { exitCode } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
   assert.deepEqual([exitCode, records.map(({ kind, at, until }) => [kind, until === undefined ? undefined : until - at])], [2, [['waiter-armed', TIMING.leases.presence], ['waiter-ended', undefined]]]);
 });
 
@@ -171,7 +171,7 @@ test('a codex receiver queues the wake on its session with codex queue, and repo
     return { status: 3 };
   };
   const { io, released } = ioWhoseReadsFail([waiting], { prompt: '', event: { hook_event_name: 'SessionStart', source: 'startup', session_id: 'codex-thread' }, effects: { run } });
-  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'codex', '--timeout', '1000', '--harness-process', JSON.stringify(CODEX_PROCESS)], io, { forHarness: true });
+  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'codex', '--timeout', '1000', '--harness-process', JSON.stringify(CODEX_PROCESS)], io);
   assert.deepEqual([exitCode, value.handedOver, value.failed, value.ended], [0, [], [{ id: waiting.id.toString(), status: 3 }], 'timeout']);
   assert.deepEqual(released, [['codex-thread', [waiting.id.toString()]]]);
   assert.deepEqual(ran, [['codex', 'queue', '--thread', 'codex-thread', '--message', wakeText([framed(waiting, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.codex.maxBytes) })], 0)]]);
@@ -180,7 +180,7 @@ test('a codex receiver queues the wake on its session with codex queue, and repo
 test("a claude receiver whose event carries no session id fails as a hook does, arming nothing", async () => {
   for (const event of [{}, { session_id: 'not/a/session' }]) {
     const { io, armed } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '', event });
-    const { exitCode, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+    const { exitCode, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
     assert.deepEqual([exitCode, armed.length], [1, 0], JSON.stringify(event));
     assert.match(stderr, /session/);
   }
@@ -190,7 +190,7 @@ test('a claude receiver armed by a SessionStart that takes the session up in a n
   const lost = messageSaying('lost with its process');
   const receiveAt = async (source) => {
     const { io } = ioWhoseReadsFail([lost], { prompt: '', handed: [lost], event: { session_id: SESSION, hook_event_name: 'SessionStart', source } });
-    return runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--timeout', '1000'], io, { forHarness: true });
+    return runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--timeout', '1000'], io);
   };
   const resumed = await receiveAt('resume');
   assert.deepEqual([resumed.exitCode, resumed.value.handedOver], [2, [lost.id.toString()]]);
@@ -202,7 +202,7 @@ test('a pi receiver given a session_start reason that starts a run is handed aga
   const lost = messageSaying('lost with its extension');
   const receiveAt = async (reason) => {
     const { io } = ioWhoseReadsFail([lost], { prompt: '', handed: [lost] });
-    return runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'pi', '--session', SESSION, '--session-start', reason, '--timeout', '1000'], io, { forHarness: true });
+    return runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'pi', '--session', SESSION, '--session-start', reason, '--timeout', '1000'], io);
   };
   const started = await receiveAt('startup');
   assert.deepEqual([started.exitCode, started.value.handedOver], [0, [lost.id.toString()]]);
@@ -212,7 +212,7 @@ test('a pi receiver given a session_start reason that starts a run is handed aga
 
 test('a receiver given --session-start where its row reads the run from its event fails as a hook does, arming nothing', async () => {
   const { io, armed } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '', event: { session_id: SESSION, hook_event_name: 'SessionStart', source: 'startup' } });
-  const { exitCode, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--session-start', 'startup'], io, { forHarness: true });
+  const { exitCode, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--session-start', 'startup'], io);
   assert.deepEqual([exitCode, armed.length], [1, 0]);
   assert.match(stderr, /takes no --session-start/);
 });
@@ -220,27 +220,27 @@ test('a receiver given --session-start where its row reads the run from its even
 test("a claude receiver left waiting to its row's longest wait renews itself then, and not before, exiting 2 with the note that needs no action on standard error", async () => {
   const { longestWait } = HARNESS_ROWS.claude;
   const { io, wakes } = ioWhoseReadsFail([], { prompt: '', event: { session_id: SESSION, hook_event_name: 'SessionStart', source: 'startup' }, firstEmptyLookEndsAt: longestWait - 1 });
-  const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  const { exitCode, value, stderr } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
   assert.deepEqual([exitCode, value.ended, value.handedOver, stderr, wakes], [2, 'renewed', [], RENEWAL_NOTE, [longestWait]]);
 });
 
 test("a receiver keeps the board's configured wake interval since the member's last wake before it wakes its session", async () => {
   const waiting = messageSaying('waiting');
   const { io, wakes } = ioWhoseReadsFail([waiting], { prompt: '', wakeInterval: 7000, wokenAt: 0 });
-  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io, { forHarness: true });
+  const { exitCode, value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
   assert.deepEqual([exitCode, value.handedOver, wakes], [2, [waiting.id.toString()], [7000]]);
 });
 
 test("an agy receiver's answer is the wake's text alone on standard output with exit 0, and the outcome stays the answer's value", async () => {
   const waiting = messageSaying('for the agy session');
   const { io } = ioWhoseReadsFail([waiting], { prompt: '' });
-  const answer = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'agy', '--session', SESSION], io, { forHarness: true });
+  const answer = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'agy', '--session', SESSION], io);
   assert.deepEqual([answer.exitCode, answer.value.handedOver, answer.value.ended, answer.stderr], [0, [waiting.id.toString()], 'handed-over', undefined]);
   assert.equal(answer.stdout, wakeText([framed(waiting, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.agy.maxBytes, 2), lineEndBytes: 2 })], 0));
 });
 
 const CODEX_START = { hook_event_name: 'SessionStart', source: 'startup', session_id: 'codex-thread' };
-const codexHook = (io, ...more) => runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'codex', ...more], io, { forHarness: true });
+const codexHook = (io, ...more) => runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'codex', ...more], io);
 
 /**
  * `io` whose detaching is recorded in `detached` and answered by `copyEnds`, and whose harness
@@ -302,13 +302,13 @@ test("a claude receiver, whose harness does not wait on its hooks, runs where it
   const watched = [];
   const { io } = ioWhoseReadsFail([], { prompt: '', event: { session_id: SESSION, hook_event_name: 'SessionStart', source: 'startup' } });
   const effectsOf = io.receiverEffects;
-  const { value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--timeout', '1000'], { ...io, receiverEffects: (how) => { watched.push(how); return effectsOf(); } }, { forHarness: true });
+  const { value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--timeout', '1000'], { ...io, receiverEffects: (how) => { watched.push(how); return effectsOf(); } });
   assert.deepEqual([value.ended, watched], ['timeout', [{ watching: undefined }]]);
 });
 
 test("a codex hook in a session no member's prints nothing on standard output, starting no receiver", async () => {
   const { io, detached } = ioOfACodexHook({ copyEnds: { serving: true }, harness: CODEX_PROCESS });
-  const { exitCode, stdout } = await runSingleCommand('board-receive', RECEIVE, ['--harness', 'codex'], { ...io, env: {} }, { forHarness: true });
+  const { exitCode, stdout } = await runSingleCommand('board-receive', RECEIVE, ['--harness', 'codex'], { ...io, env: {} });
   assert.deepEqual([exitCode, stdout, detached], [0, '', []]);
 });
 

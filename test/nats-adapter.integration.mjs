@@ -1,5 +1,6 @@
 import { describe, test, beforeEach, afterEach, eventually, WATCHDOG_MS } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { meaningOfQueued } from '../src/records.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
@@ -246,7 +247,7 @@ describe('A13 delivered and read are facts on the board', () => {
     const missing = await board.run(['read', absent, '--as', outsider]);
     assert.deepEqual([unreadable.status, unreadable.value.refused], [1, 'unknown-message']);
     assert.deepEqual(answerWithoutId(unreadable, id), answerWithoutId(missing, absent));
-    assert.deepEqual(await board.run(['read', id, '--as', critic]), { status: 0, value: { read: id, queued: 'no-forwarder' } });
+    assert.deepEqual(await board.run(['read', id, '--as', critic]), { status: 0, value: { read: id, queued: 'no-forwarder', means: meaningOfQueued('read', 'no-forwarder') } });
   });
 
   test('the facts of a message its reader may not read are answered exactly as those of a message the board does not hold', async () => {

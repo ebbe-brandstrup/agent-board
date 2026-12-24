@@ -16,7 +16,7 @@ import { BoardId } from '../src/ids.mjs';
 import { provision } from '../src/nats/installation.mjs';
 import { streams } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
-import { newPost, serialiseRecord } from '../src/records.mjs';
+import { MEANING_OF_ABSENCE, newPost, serialiseRecord } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { systemTiming } from './support/values/clock.mjs';
@@ -79,7 +79,7 @@ test("revoking a member refuses every credential issued to it until then, and on
     assert.deepEqual([post.status, post.value.refused, post.value.id], [1, 'not-granted', undefined]);
   }
   const after = await keep(JSON.stringify(await issue()));
-  assert.deepEqual(await run(['present', critic], '', { BOARD_KEEPER: after.first.keeper }), { status: 0, value: { present: false } });
+  assert.deepEqual(await run(['present', critic], '', { BOARD_KEEPER: after.first.keeper }), { status: 0, value: { present: false, means: MEANING_OF_ABSENCE } });
 });
 
 test('provision makes the streams and buckets on a bare installation, which issuing needs, and leaves them as they are when run again', async (t) => {
@@ -135,8 +135,8 @@ test("board-read whose credential is another member's, or was revoked, is refuse
   const message = BoardId.fresh(systemClock).toString();
   const shown = frameShown({ id: message, thread: message }, { from: builder, text: 'handed over', verifiedBy: 'credential' });
   for (const keeper of [another, revoked]) {
-    const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, BOARD_KEEPER: keeper }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown }) });
-    assert.deepEqual([status, JSON.parse(stdout).refused], [1, 'not-granted'], stdout);
+    const refused = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, BOARD_KEEPER: keeper }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown }) });
+    assert.deepEqual([refused.status, refused.stderr.startsWith('board-read: not-granted: ')], [1, true], refused.stderr);
   }
 });
 
@@ -153,8 +153,8 @@ test("board-read for a member dropped from the grants tables, its credential sti
   const { [critic]: dropped, ...members } = GRANTS.members;
   assert.ok(dropped);
   await writeFile(path.join(grants, 'members.json'), JSON.stringify({ ...GRANTS, members }));
-  const { status, stdout } = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, ...asCritic }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown.join('\n') }) });
-  assert.deepEqual([status, JSON.parse(stdout)], [1, { refused: 'not-granted', why: `${critic} is not a member the grants define` }]);
+  const refused = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, ...asCritic }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown.join('\n') }) });
+  assert.deepEqual([refused.status, refused.stderr], [1, `board-read: not-granted: ${critic} is not a member the grants define\n`]);
 });
 
 /** A connection as the board account's own user, for what a case writes or changes on the server itself. */

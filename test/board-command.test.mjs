@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { openBoard } from '../src/open-board.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { runCommand } from '../src/command.mjs';
+import { answerOfRead } from '../src/forwarder/submission.mjs';
+import { answerOfPresence } from '../src/member-state.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 
@@ -46,7 +48,22 @@ test("a heartbeat without --ttl keeps its member present for the board's presenc
 test('board heartbeat prints the presence the port answers, whatever it is, and nothing it asked for', async () => {
   for (const answered of [{ present: true, until: '2026-12-01T10:00:00.000Z' }, { present: false }]) {
     const io = { board: async () => ({ port: { heartbeat: async () => answered }, timing: timingOf({}, virtualClock()) }) };
-    assert.deepEqual(await runCommand(['heartbeat', '--as', 'run/critic'], io), { exitCode: 0, value: answered }, JSON.stringify(answered));
+    assert.deepEqual(await runCommand(['heartbeat', '--as', 'run/critic'], io), { exitCode: 0, value: answerOfPresence(answered) }, JSON.stringify(answered));
+  }
+});
+
+test('board present prints whether the member is present and what an absence means, and nothing of its receiver or session', async () => {
+  for (const present of [true, false]) {
+    const port = { present: async () => ({ present, receiver: 'r', session: 's', harness: {} }) };
+    assert.deepEqual(await runCommand(['present', 'run/critic'], { port: async () => port }), { exitCode: 0, value: answerOfPresence({ present }) });
+  }
+});
+
+test('board read prints a read that waits with why and what it means, and one the board holds alone', async () => {
+  const id = '01ARYZ6S41TSV4RRFFQ69G5FAV';
+  for (const marked of [{ recorded: true }, { recorded: false, queued: 'no-forwarder' }]) {
+    const { exitCode, value } = await runCommand(['read', id, '--as', 'run/critic'], { port: async () => ({ markRead: async () => marked }) });
+    assert.deepEqual([exitCode, { ...value, read: value.read.toString() }], [0, answerOfRead(id, marked)]);
   }
 });
 

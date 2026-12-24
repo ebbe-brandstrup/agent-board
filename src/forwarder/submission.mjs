@@ -1,4 +1,5 @@
 import { BoardRefusal, isOfOneMessage } from '../refusal.mjs';
+import { meaningOfQueued } from '../records.mjs';
 import { idReused, samePost } from './decisions.mjs';
 import { requestFileName } from './requests.mjs';
 import { forwarderAskDue, leaseSlice } from './liveness.mjs';
@@ -106,15 +107,27 @@ export async function submitPost(door, asked, request, { from, timing, reachWith
 
 /**
  * What a post prints: its id and thread once the board holds it, otherwise its id and why it waits
- * queued, with the board's own reason where `submitPost` gave one.
+ * queued, with the board's own reason where `submitPost` gave one, and what that means.
  *
  * @param {unknown} id the post's id, as the adapter gives it
  * @param {{ held: import('../records.mjs').Post } | { queued: string, why?: string }} settled what `submitPost` answered
- * @returns {{ id: unknown, thread: unknown } | { id: unknown, queued: string, why?: string }}
+ * @returns {{ id: unknown, thread: unknown } | { id: unknown, queued: string, why?: string, means: string }}
  */
 export function answerOfPost(id, settled) {
   const { held, ...waiting } = settled;
-  return held === undefined ? { id, ...waiting } : { id, thread: held.thread };
+  return held === undefined ? { id, ...waiting, means: meaningOfQueued('post', waiting.queued) } : { id, thread: held.thread };
+}
+
+/**
+ * What a read prints: the message it is of, with why it waits queued where the board does not hold it yet, and what that means.
+ *
+ * @param {unknown} id the message's id, as the caller gave it
+ * @param {{ recorded: boolean, queued?: string, why?: string }} marked what `submitRead` answered
+ * @returns {{ read: unknown } | { read: unknown, queued: string, why?: string, means: string }}
+ */
+export function answerOfRead(id, marked) {
+  const { recorded, ...waiting } = marked;
+  return recorded ? { read: id } : { read: id, ...waiting, means: meaningOfQueued('read', waiting.queued) };
 }
 
 /**

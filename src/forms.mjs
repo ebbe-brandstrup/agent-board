@@ -64,6 +64,27 @@ export function argumentsFor(form, args) {
   return Object.fromEntries([...options, ...flagsLeftOut, ...named]);
 }
 
+/**
+ * @param {Form} form
+ * @returns {boolean} whether an invocation with no arguments lacks something the form requires
+ */
+export function requiresSomething(form) {
+  return form.positionals.length > 0 || form.options.some(({ required }) => required);
+}
+
+/**
+ * Whether an invocation asks for its command's contract: `--help` anywhere before a `--`, after which
+ * an argument is text whatever it looks like. No form takes `--help`, as an option or as another
+ * option's value, so this takes no invocation a form would have.
+ *
+ * @param {string[]} args
+ * @returns {boolean}
+ */
+export function asksForHelp(args) {
+  const textFrom = args.indexOf('--');
+  return (textFrom === -1 ? args : args.slice(0, textFrom)).includes('--help');
+}
+
 function unitOf({ optionalName, optionalKind, requiredName, requiredKind, positionalKind }) {
   if (requiredName !== undefined) return { name: requiredName, kind: requiredKind, required: true };
   if (optionalName !== undefined) return { name: optionalName, kind: optionalKind, required: false };

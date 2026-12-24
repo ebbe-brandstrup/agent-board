@@ -8,7 +8,7 @@ import { boardFiles } from './support/places/local/board-files.mjs';
 import { MAX_REQUEST_BYTES, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { meaningOfState } from '../src/records.mjs';
+import { MEANING_OF_ABSENCE, meaningOfState } from '../src/records.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { takeForwarderLease } from '../src/local/forwarder-record.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
@@ -76,7 +76,7 @@ describe("a member's file that the forwarder or another member cannot read", () 
     assert.equal((await board.run(['heartbeat', '--as', MEMBERS.critic])).status, 0);
     assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: true } });
     await lock(files.folder.memberRecord(critic));
-    assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false } });
+    assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false, means: MEANING_OF_ABSENCE } });
     assert.deepEqual(await board.run(['state', MEMBERS.critic]), { status: 0, value: { state: 'deaf', means: meaningOfState('deaf') } });
   });
 

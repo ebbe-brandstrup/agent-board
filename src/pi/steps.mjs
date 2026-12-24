@@ -117,7 +117,7 @@ export function stateEndMeans(ended) {
   return ended.status === 0 ? {} : { tell: whyNotAnswered(ended) };
 }
 
-/** Why a command did not answer, as the user is told: its reason on standard error, or the signal that ended it. */
+/** Why a command did not answer, as the user is told: what it printed on standard error, or the signal that ended it. */
 function whyNotAnswered({ stderr, signal }) {
   return `agent-board: ${stderr.trim() || `the command was ended by ${signal ?? 'an unknown cause'}`}`;
 }

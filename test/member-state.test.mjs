@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { armedReceiverOf } from '../src/member-record.mjs';
-import { presenceOf, stateOf } from '../src/member-state.mjs';
+import { answerOfPresence, presenceOf, stateOf } from '../src/member-state.mjs';
 import { waiter, harness, text, at, record, attached, alive } from './support/values/member-records.mjs';
 
 test('a harness that ended is offline from its end', () => {
@@ -84,4 +84,12 @@ test("a member is present until the later of its live waiter lease and its live 
   assert.deepEqual(presenceOf(attached({ until: text(5) }), alive(10)), { present: false });
   assert.deepEqual(presenceOf(attached(), { now: at(10), harnessLives: 'gone' }), { present: false });
   assert.deepEqual(presenceOf(undefined, alive(10)), { present: false });
+});
+
+test('a presence is answered as it is, and an absence with what it means for a message posted to the member and how the member becomes present', () => {
+  const present = { present: true, until: text(30) };
+  assert.deepEqual(answerOfPresence(present), present);
+  const { present: absent, means } = answerOfPresence({ present: false });
+  assert.equal(absent, false);
+  for (const part of [/neither in a turn nor listening/, /waits on the board unread/, /need not be posted again/, /`board heartbeat`/, /`board state`/]) assert.match(means ?? '', part);
 });

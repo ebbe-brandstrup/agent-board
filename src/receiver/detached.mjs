@@ -1,4 +1,4 @@
-import { Answer, EXIT } from '../command.mjs';
+import { Answer } from '../command.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 
 /**
@@ -32,16 +32,16 @@ export function harnessToWatch(harnessProcess) {
  * What a hook answers once the receiver it started apart from itself has served or ended: once it
  * serves, exit 0 and nothing printed, the hook's work being done; where it ended first, what that
  * receiver answered, its exit status and both its outputs, so its harness shows a refusal where it
- * shows the hook's; where it was ended by a signal first, a failure saying so.
+ * shows the hook's.
  *
  * @param {{ serving: true } | { status: number | null, signal: string | null, stdout: string, stderr: string }} end
  * @returns {Answer}
+ * @throws {BoardRefusal} `board-failed` where a signal ended that receiver before it served
  */
 export function hookAnswer(end) {
   if (end.serving) return new Answer(SERVING, { stdout: '' });
   if (end.status !== null) return new Answer({ serving: false, status: end.status }, { exitCode: end.status, stdout: end.stdout, stderr: end.stderr });
-  const why = `the receiver was ended by ${end.signal} before it was armed`;
-  return new Answer({ refused: 'board-failed', why }, { exitCode: EXIT.refusal, stdout: '', stderr: `board-receive: ${why}\n` });
+  throw new BoardRefusal('board-failed', `the receiver was ended by ${end.signal} before it was armed`);
 }
 
 const SERVING = Object.freeze({ serving: true });

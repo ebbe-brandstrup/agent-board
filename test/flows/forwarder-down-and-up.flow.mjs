@@ -24,7 +24,7 @@ for (const [kind, openBoard] of Object.entries(boards)) {
       assert.deepEqual([heard.value.id, heard.value.text], [posted.value.id, 'while the forwarder is down']);
       await board.stop();
       const read = await board.run(['read', posted.value.id, '--as', critic]);
-      assert.deepEqual(read, { status: 0, value: { read: posted.value.id, queued: 'no-forwarder' } });
+      assert.deepEqual([read.status, read.value.read, read.value.queued], [0, posted.value.id, 'no-forwarder'], JSON.stringify(read.value));
       await board.start();
       await board.afterAPass(MARKER);
       const facts = await board.run(['facts', posted.value.id, '--as', critic]);

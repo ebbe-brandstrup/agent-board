@@ -5,7 +5,7 @@ import { NOT_ON_THE_BOARD } from '../src/receiver/session-member.mjs';
 import { recordingOf } from './support/values/harness-events.mjs';
 
 const ok = (stdout) => ({ status: 0, signal: null, stdout, stderr: '' });
-const refused = (stderr) => ({ status: 1, signal: null, stdout: '{"refused":"no-board"}', stderr });
+const refused = (stderr) => ({ status: 1, signal: null, stdout: '', stderr });
 const killedBy = (signal) => ({ status: null, signal, stdout: '', stderr: '' });
 const userMessage = { message: { role: 'user', content: 'a prompt' } };
 
@@ -58,17 +58,21 @@ test("a receiver that ends with a wake has it sent to the session; one that ends
 });
 
 test("a receiver that refuses is told to the user with its reason, and one ended by a signal the extension did not send with that signal", () => {
-  assert.deepEqual(receiverEndMeans(refused('board-receive: no board here\n'), { sessionEnded: false }), { tell: 'agent-board: board-receive: no board here' });
+  assert.deepEqual(receiverEndMeans(refused('board-receive: no-board: no board here\n'), { sessionEnded: false }), { tell: 'agent-board: board-receive: no-board: no board here' });
   assert.deepEqual(receiverEndMeans(killedBy('SIGKILL'), { sessionEnded: false }), { tell: 'agent-board: the command was ended by SIGKILL' });
 });
 
+test("a refusal is told to the user as the door printed it on standard error, every line of it", () => {
+  assert.deepEqual(stateEndMeans(refused('board-state: no-board: one line\nand another\n')), { tell: 'agent-board: board-state: no-board: one line\nand another' });
+});
+
 test("a receiver that ends after the session's end means nothing, whatever it printed or however it ended", () => {
-  for (const ended of [ok('{"text":"a wake"}'), refused('no board'), killedBy('SIGTERM')]) assert.deepEqual(receiverEndMeans(ended, { sessionEnded: true }), {});
+  for (const ended of [ok('{"text":"a wake"}'), refused('board-receive: no-board: no board here\n'), killedBy('SIGTERM')]) assert.deepEqual(receiverEndMeans(ended, { sessionEnded: true }), {});
 });
 
 test("board-read's answer moves the reading; a refusal, a signal or an answer that is no read is told to the user, as what it is", () => {
   assert.deepEqual(readEndMeans(ok('{"read":["a"],"queued":[],"refused":[]}')), { answer: { read: ['a'], queued: [], refused: [] } });
-  assert.deepEqual(readEndMeans(refused('board-read: no board here\n')), { tell: 'agent-board: board-read: no board here' });
+  assert.deepEqual(readEndMeans(refused('board-read: no-board: no board here\n')), { tell: 'agent-board: board-read: no-board: no board here' });
   assert.deepEqual(readEndMeans(killedBy('SIGKILL')), { tell: 'agent-board: the command was ended by SIGKILL' });
   for (const missing of ['read', 'queued', 'refused']) {
     const { [missing]: _left, ...answer } = { read: ['a'], queued: [], refused: [] };
@@ -78,5 +82,5 @@ test("board-read's answer moves the reading; a refusal, a signal or an answer th
 
 test("board-state's success means nothing, and its refusal is told to the user", () => {
   assert.deepEqual(stateEndMeans(ok('{"state":"working"}')), {});
-  assert.deepEqual(stateEndMeans(refused('board-state: no board here\n')), { tell: 'agent-board: board-state: no board here' });
+  assert.deepEqual(stateEndMeans(refused('board-state: no-board: no board here\n')), { tell: 'agent-board: board-state: no-board: no board here' });
 });

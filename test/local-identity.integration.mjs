@@ -1,5 +1,6 @@
 import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { MEANING_OF_ABSENCE } from '../src/records.mjs';
 import { access, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
@@ -109,7 +110,7 @@ describe('the local board, whose records carry the identities they were given', 
         [files.folder.outbox(critic), requestFileName({ message: BoardId.parse(value.id), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) }), serialiseRequest(acknowledgeRequest())],
         [path.dirname(firstRecordFile(files.folder.memberRecord(critic))), path.basename(firstRecordFile(files.folder.memberRecord(critic))), serialiseMemberRecord({ session: 'the-session', until: timeText(FAR_AHEAD_MS), turn: 'out' })],
       ]);
-      assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false } });
+      assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false, means: MEANING_OF_ABSENCE } });
       await board.afterAPass({ from: MEMBERS.builder, to: MEMBERS.orchestrator });
       assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
       assert.equal((await listen(300)).value.refused, 'not-granted');

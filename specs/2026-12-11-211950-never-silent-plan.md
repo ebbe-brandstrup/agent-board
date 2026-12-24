@@ -494,21 +494,21 @@ Dropped by the owner's ruling on M5's result; the journal holds the measurement 
       the receiver's arming and see its baseline case fail; restore each.
 - [x] **Commit** each step on its own.
 
-### T12: Every command explains itself (P-SELF-EXPLAINING, A33)
+### [x] T12: Every command explains itself (P-SELF-EXPLAINING, A33)
 
 **Files:** Modify `src/subcommands.mjs` and `src/command.mjs` (the one contract table, `--help` per subcommand, a bad
 invocation's answer), `src/receiver/commands.mjs`, `src/recorder/command.mjs`, `src/agy/commands.mjs` and T5's
 `board-state` door to answer from the same table. Test: `test/self-explaining.test.mjs`, `test/forms.test.mjs`.
 
 **Interfaces:**
-- Produces: `contractOf(command, subcommand?) -> { usage, does, prints, refuses }` from the one table every command's
-  help is printed from; a `bad-invocation` answer `{ refused, why, contract }`.
+- Produces: a command declared with what it does, prints and refuses, from which its contract `{ usage, does, prints,
+  refuses }` is printed, so none can be declared without one; a `bad-invocation` answer `{ refused, why, contract }`.
 
-- [ ] **Write the failing case** that walks every command and subcommand in the table: `--help` prints its contract, so does
+- [x] **Write the failing case** that walks every command and subcommand in the table: `--help` prints its contract, so does
       running it with no arguments, and an invocation missing a required argument is refused `bad-invocation` with that contract; `a table entry with
       no contract fails`; `a door's --help and bad invocation print the contract on standard error, its standard output
       left to its harness`.
-- [ ] **Run**; see it fail for `board post --help` and the terse refusals. **Implement**; run green with
+- [x] **Run**; see it fail for `board post --help` and the terse refusals. **Implement**; run green with
       `node --run check:docs`. **Commit.**
 
 ### T13: The documents

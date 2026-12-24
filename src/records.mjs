@@ -17,6 +17,22 @@ const STATE_MEANINGS = Object.freeze({
   offline: "The member's harness has ended, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again.",
 });
 
+/** What a member that is not present, neither working nor listening, means for a message posted to it, and what to do. */
+export const MEANING_OF_ABSENCE = "The member is neither in a turn nor listening, so a message posted to it waits on the board unread until its next session, run or listen takes it, and need not be posted again; `board state` says which state it is in and since when, and `board heartbeat` makes a member that no harness runs present.";
+
+/** What is known of a request that waits queued, by why it waits (`forwarder/submission.mjs`). */
+const QUEUED_MEANINGS = Object.freeze({
+  'no-forwarder': 'The request is on the board, and no forwarder was found to take it.',
+  unreachable: 'The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives.',
+  'time-limit': "The request is on the board, and no forwarder had decided it by the command's time limit.",
+});
+
+/** What becomes of a queued request, and what to do, by what it asks for. */
+const QUEUED_REQUESTS = Object.freeze({
+  post: 'The post is delivered once a forwarder takes it, unless it refuses it, and need not be posted again: posting it again makes a second message, unless --id gives its id. `board facts` shows it `delivered` once it is; where it stays undelivered, tell whoever runs the board.',
+  read: 'The read is recorded once a forwarder takes it, unless it refuses it, and need not be asked for again. `board facts` shows the message `read` once it is; where it stays unread, tell whoever runs the board.',
+});
+
 /**
  * The kinds of fact the board records about a post, each with the fields its record carries beside
  * those every fact carries, and, for a kind its sender must act on, what it means. A fact that carries
@@ -175,6 +191,17 @@ export function outcomesOutranking(kind) {
  */
 export function meaningOfState(state) {
   return STATE_MEANINGS[state];
+}
+
+/**
+ * What it means that a request waits queued, and what to do.
+ *
+ * @param {'post' | 'read'} asked what the request asks for
+ * @param {'no-forwarder' | 'unreachable' | 'time-limit'} queued why it waits
+ * @returns {string}
+ */
+export function meaningOfQueued(asked, queued) {
+  return `${QUEUED_MEANINGS[queued]} ${QUEUED_REQUESTS[asked]}`;
 }
 
 /**

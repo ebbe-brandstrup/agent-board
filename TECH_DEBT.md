@@ -714,3 +714,11 @@ ask whether the message was read or answered. A member that listens beside a har
 found with `board posts`, can therefore be printed one it has already dealt with, once. Nothing recorded changes by it.
 It is likely only where one member uses both ways of receiving. Revisit when a member is seen acting twice on one
 message: a listen would then pass over what is read.
+
+## A refusal no test meets can be missing from a command's help
+
+Each command's help names the refusals it can answer, written beside the command and not where each is thrown. A test
+that runs a command and is refused with a code its help does not name fails, so an omission shows once any case meets
+it. A code that no case meets, or that only a command a test starts in the background meets, can be missing unseen. The
+refusal itself still says why, so its reader loses only the forewarning. Revisit when a command is found refusing with a
+code its help does not name.

@@ -1,6 +1,6 @@
-import { argumentsFor } from './forms.mjs';
+import { argumentsFor, asksForHelp } from './forms.mjs';
 import { BoardRefusal } from './refusal.mjs';
-import { SUBCOMMANDS } from './subcommands.mjs';
+import { BOARD, SUBCOMMANDS } from './subcommands.mjs';
 
 /** The exit status of each outcome of a `board` invocation. */
 export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
@@ -43,53 +43,74 @@ export class Answer {
 }
 
 /**
- * Answers one invocation of the `board` command.
+ * Answers one invocation of the `board` command, whose own contract also names its subcommands.
  *
  * @param {string[]} args the arguments after the command's name
  * @param {CommandIo} io
- * @returns {Promise<Outcome>} the subcommand's answer, or `{ refused, why }` for a refusal (exit 1) or
- *   a bad invocation (exit 2); any other error is a refusal `board-failed` with the error's message
+ * @returns {Promise<Outcome>} as `runSingleCommand` answers for the subcommand; for `board` itself,
+ *   its contract on `--help` (exit 0) and with no arguments (exit 2), and a bad invocation for a
+ *   subcommand it does not have
  */
 export async function runCommand(args, io) {
   const [name, ...rest] = args;
-  if (name === '--help') return { exitCode: EXIT.success, value: help() };
-  if (name === undefined) return badInvocation('board needs a subcommand; see board --help');
-  if (!Object.hasOwn(SUBCOMMANDS, name)) return badInvocation(`board has no subcommand ${JSON.stringify(name)}; see board --help`);
-  const { reason, ...outcome } = await answer(`board ${name}`, SUBCOMMANDS[name], rest, io);
-  return outcome;
+  if (name === undefined) return { exitCode: EXIT.badInvocation, value: boardContract() };
+  if (name === '--help') return { exitCode: EXIT.success, value: boardContract() };
+  if (Object.hasOwn(SUBCOMMANDS, name)) return runSingleCommand(`board ${name}`, SUBCOMMANDS[name], rest, io);
+  return { exitCode: EXIT.badInvocation, value: badInvocation(`board has no subcommand ${JSON.stringify(name)}`, boardContract()) };
 }
 
 /**
- * Answers one invocation of a command that has a single form, such as `board-receive`, with
- * `--help` printing its form and what it does.
+ * Answers one invocation of a command that has a single form, such as `board-receive` or one of
+ * `board`'s subcommands.
  *
- * A command a harness runs as one of its hooks is `forHarness`: since a harness reads an exit 2 from
- * a hook as its own signal, such as Claude Code blocking the prompt, a refusal and a bad invocation
- * alike exit 1, and their reason goes on standard error too, where the harness shows it.
+ * What the command says of itself, its contract or a refusal, is one JSON value on standard output.
+ * A command a harness runs (`forHarness`) says it on standard error instead, since standard output is
+ * the harness's to read, and as the harness's user is shown it: a refusal is its reason, naming the
+ * command and the code, and only `--help`, a bare run and a bad invocation print the contract, as one
+ * line of JSON, after the reason where there is one. Such a command never exits 2 for it: a harness
+ * reads that from a hook as its own signal, as Claude Code blocks the prompt.
  *
- * @param {string} name the command's name
- * @param {{ arguments: string, does: string, form: object, run: Function }} command as `subcommand` makes it
+ * @param {string} name the command as its caller writes it
+ * @param {import('./contract.mjs').Command} command
  * @param {string[]} args the arguments after the command's name
  * @param {object} io what its run may reach
- * @param {{ forHarness?: boolean }} [how]
- * @returns {Promise<Outcome>} as `runCommand` answers, but for a harness's command as above
+ * @returns {Promise<Outcome>} the command's answer; its contract for `--help` (exit 0) and, where its
+ *   form requires something, for no arguments (exit 2); `{ refused, why }` for a refusal (exit 1), and
+ *   `{ refused: 'bad-invocation', why, contract }` for a bad invocation (exit 2). Any error that is
+ *   not a refusal is a refusal `board-failed` with the error's message
  */
-export async function runSingleCommand(name, command, args, io, { forHarness = false } = {}) {
-  if (args[0] === '--help') return { exitCode: EXIT.success, value: { usage: `${name} ${command.arguments}`, does: command.does } };
-  const { reason, ...outcome } = await answer(name, command, args, io);
-  if (!forHarness || reason === undefined) return outcome;
-  return { exitCode: EXIT.refusal, value: outcome.value, stderr: `${reason}\n` };
+export async function runSingleCommand(name, command, args, io) {
+  const said = command.forHarness ? saidBesideItsHarness : saidToItsCaller;
+  const contract = command.contract(name);
+  if (asksForHelp(args)) return said({ exitCode: EXIT.success, value: contract, contract });
+  if (args.length === 0 && command.needsArguments) return said({ exitCode: EXIT.badInvocation, value: contract, contract });
+  try {
+    return answered(await command.run(argumentsFor(command.form, args), io));
+  } catch (error) {
+    return said(refused(asRefusal(error), name, contract));
+  }
 }
 
-/** @returns {Promise<Outcome & { reason?: string }>} with the refusal's reason, named by `label`, where it is one */
-async function answer(label, { form, run }, args, io) {
-  try {
-    const result = await run(argumentsFor(form, args), io);
-    if (!(result instanceof Answer)) return { exitCode: EXIT.success, value: result };
-    return { exitCode: result.exitCode, value: result.value, ...(result.stderr === undefined ? {} : { stderr: result.stderr }), ...(result.stdout === undefined ? {} : { stdout: result.stdout }) };
-  } catch (error) {
-    return refused(asRefusal(error), label);
-  }
+function answered(result) {
+  if (!(result instanceof Answer)) return { exitCode: EXIT.success, value: result };
+  return { ...result };
+}
+
+/**
+ * @typedef {{ exitCode: number, value: object, reason?: string, contract?: import('./contract.mjs').Contract }} Said what a
+ *   command says of itself: the value that says all of it, and its parts, a refusal's reason, naming
+ *   the command and the code, and the contract where it is told
+ */
+
+/** @param {Said} said @returns {Outcome} */
+function saidToItsCaller({ exitCode, value }) {
+  return { exitCode, value };
+}
+
+/** @param {Said} said @returns {Outcome} */
+function saidBesideItsHarness({ exitCode, value, reason, contract }) {
+  const lines = [reason, contract && JSON.stringify(contract)].filter((line) => line !== undefined);
+  return { exitCode: exitCode === EXIT.success ? EXIT.success : EXIT.refusal, value, stdout: '', stderr: `${lines.join('\n')}\n` };
 }
 
 /** Keeps every outcome inside the contract: an error that is not a refusal is refused as `board-failed`. */
@@ -97,17 +118,31 @@ function asRefusal(error) {
   return error instanceof BoardRefusal ? error : new BoardRefusal('board-failed', error?.message ?? String(error));
 }
 
-function help() {
-  const subcommands = Object.fromEntries(Object.entries(SUBCOMMANDS).map(([name, row]) => [name, { arguments: row.arguments, does: row.does }]));
-  return { usage: 'board <subcommand> [arguments]', subcommands };
+/**
+ * A refusal as a command a harness runs says it on standard error, on a line of its own.
+ *
+ * @param {string} name the command
+ * @param {string} code the refusal's code
+ * @param {string} why
+ * @returns {string}
+ */
+export function reasonOfRefusal(name, code, why) {
+  return `${name}: ${code}: ${why}`;
 }
 
-function refused({ code, message, details }, label) {
-  const reason = `${label}: ${message}`;
-  if (code === 'bad-invocation') return { ...badInvocation(reason), reason };
+/** @returns {Said} */
+function refused({ code, message, details }, name, contract) {
+  const reason = reasonOfRefusal(name, code, message);
+  if (code === 'bad-invocation') return { exitCode: EXIT.badInvocation, value: badInvocation(`${name}: ${message}`, contract), reason, contract };
   return { exitCode: EXIT.refusal, value: { refused: code, why: message, ...details }, reason };
 }
 
-function badInvocation(why) {
-  return { exitCode: EXIT.badInvocation, value: { refused: 'bad-invocation', why } };
+function badInvocation(why, contract) {
+  return { refused: 'bad-invocation', why, contract };
+}
+
+/** @returns {import('./contract.mjs').Contract & { subcommands: Record<string, { arguments: string, does: string }> }} */
+function boardContract() {
+  const subcommands = Object.fromEntries(Object.entries(SUBCOMMANDS).map(([name, row]) => [name, { arguments: row.arguments, does: row.does }]));
+  return { usage: 'board <subcommand> [arguments]', ...BOARD, subcommands };
 }

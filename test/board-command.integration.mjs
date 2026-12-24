@@ -5,7 +5,7 @@ import { endBoardProcesses } from './support/places/local/started-forwarders.mjs
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
 import { linesSaid } from './support/places/local/forwarder-output.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
-import { meaningOfState } from '../src/records.mjs';
+import { MEANING_OF_ABSENCE, meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
@@ -51,70 +51,12 @@ test('a command whose standard output cannot be written ends with its own exit s
   }
 });
 
-test('board --help prints one JSON value listing every subcommand with its arguments, and exits 0', () => {
-  const { status, value } = runBoard('--help');
-  assert.equal(status, 0);
-  const forms = Object.fromEntries(Object.entries(value.subcommands).map(([name, { arguments: args }]) => [name, args]));
-  assert.deepEqual(forms, {
-    post: '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>',
-    listen: '--as <id> [--timeout <ms>]',
-    read: '<msg> --as <id>',
-    heartbeat: '--as <id> [--ttl <ms>]',
-    facts: '<msg> --as <id>',
-    present: '<id>',
-    state: '<id>',
-    posts: '--as <id> --from <id>',
-    show: '<msg> --as <id>',
-    forward: '[--watch <ms>] [--idle <ms>] [--grants <name>]',
-    keep: '',
-    issue: '--as <id> --grants <name>',
-    revoke: '--as <id>',
-    provision: '',
-  });
-  assert.deepEqual(Object.keys(forms), ['post', 'listen', 'read', 'heartbeat', 'facts', 'present', 'state', 'posts', 'show', 'forward', 'keep', 'issue', 'revoke', 'provision']);
-  for (const [name, { does }] of Object.entries(value.subcommands)) assert.ok(does.length > 0, name);
-  assert.match(value.subcommands.post.does, /`-`.*standard input/);
-});
-
 test('a post requiring a listener is a bad invocation: exit 2, the flag is no longer one the command takes', () => {
   const { status, value } = runBoard('post', '--from', 'run/builder', '--to', 'run/critic', '--require-listener', 'hello');
   assert.equal(status, 2);
   assert.equal(value.refused, 'bad-invocation');
   assert.match(value.why, /require-listener/);
 });
-
-for (const name of ['shout', 'constructor']) {
-  test(`an unknown subcommand is a bad invocation: exit 2 with the reason as one JSON value: ${name}`, () => {
-    const { status, value } = runBoard(name, 'run/critic');
-    assert.equal(status, 2);
-    assert.equal(value.refused, 'bad-invocation');
-    assert.equal(value.why, `board has no subcommand "${name}"; see board --help`);
-  });
-}
-
-test('no subcommand at all is a bad invocation', () => {
-  const { status, value } = runBoard();
-  assert.equal(status, 2);
-  assert.equal(value.refused, 'bad-invocation');
-  assert.match(value.why, /needs a subcommand/);
-});
-
-for (const [args, missing] of [
-  [['post', '--to', 'run/critic', 'hello'], '--from'],
-  [['listen'], '--as'],
-  [['read', '--as', 'run/critic'], '<msg>'],
-  [['present'], '<id>'],
-  [['state'], '<id>'],
-  [['posts', '--as', 'run/critic'], '--from'],
-]) {
-  test(`a subcommand missing an argument is a bad invocation naming it: ${args.join(' ')}`, () => {
-    const { status, value } = runBoard(...args);
-    assert.equal(status, 2);
-    assert.equal(value.refused, 'bad-invocation');
-    assert.ok(value.why.startsWith(`board ${args[0]}: `), value.why);
-    assert.ok(value.why.includes(missing), value.why);
-  });
-}
 
 test('a malformed member id is a refusal, exit 1, not a bad invocation', () => {
   const { status, value } = runBoard('present', 'run.critic');
@@ -162,7 +104,7 @@ test('a message id that is not a board id is a bad invocation, exit 2', () => {
 });
 
 test('a member with no record is not present, and is deaf with no since, said with what that means', () => {
-  assert.deepEqual(runBoard('present', 'run/critic'), { status: 0, value: { present: false } });
+  assert.deepEqual(runBoard('present', 'run/critic'), { status: 0, value: { present: false, means: MEANING_OF_ABSENCE } });
   assert.deepEqual(runBoard('state', 'run/critic'), { status: 0, value: { state: 'deaf', means: meaningOfState('deaf') } });
 });
 

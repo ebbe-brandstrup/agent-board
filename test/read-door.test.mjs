@@ -198,7 +198,7 @@ function readDoorReaching(stdin, { turnFailure } = {}) {
 test("board-read records the turn its prompt event starts beside its read, claimed by the harness process it runs under, and a turn event it cannot record, refused or failed, is reported as turnFailed with its read still made", async () => {
   const shown = messageSaying('shown');
   const prompt = framed(shown, { reader: critic });
-  const run = (reaches) => runSingleCommand('board-read', READ, ['--as', 'run/critic', '--harness', 'codex'], reaches.io, { forHarness: true });
+  const run = (reaches) => runSingleCommand('board-read', READ, ['--as', 'run/critic', '--harness', 'codex'], reaches.io);
   const recorded = readDoorReaching(harnessEvent('codex', 'UserPromptSubmit', { prompt }));
   const { exitCode, value } = await run(recorded);
   assert.deepEqual([exitCode, value, recorded.turns], [0, { read: [shown.id.toString()], queued: [], refused: [] }, [['run/critic', 'turn-started', recordingOf('codex', 'UserPromptSubmit').event.session_id, EVENT_MADE, READING_PROCESS]]]);

@@ -5,6 +5,7 @@ import { commandPath } from './commands.mjs';
 import { NO_CASE, eventually, settles } from '../values/watchdog.mjs';
 import { isAnEndedReader } from '../values/ended-reader.mjs';
 import { stoppedInEveryThread } from '../values/process-states.mjs';
+import { helpArgsFor, isAccountedFor } from '../values/named-refusals.mjs';
 import { processIdentity, THIS_HOST } from '../../../src/harness-process.mjs';
 
 /**
@@ -20,9 +21,22 @@ export async function runBoard(args, env, input) {
  * Runs the package's command `name` with `args` in `env`, with `stdin` on its standard input.
  *
  * @returns {Promise<{ status: number, stdout: string, stderr: string }>}
+ * @throws {Error} where the command fails in a way its contract does not tell of (`isAccountedFor`): a refusal
+ *   whose code the contract leaves out, or an end that is not recognised, such as a crash
  */
 export async function runCommand(name, args, env, { stdin } = {}) {
-  return runProcess(process.execPath, [commandPath(name), ...args], { env, stdin });
+  const ended = await runProcess(process.execPath, [commandPath(name), ...args], { env, stdin });
+  if (ended.status === 0 || isAccountedFor(name, ended, await helpOf(name, helpArgsFor(name, args)))) return ended;
+  throw new Error(`${[name, ...args].join(' ')} exited ${ended.status} with no refusal its contract names, nor any other end recognised: ${ended.stdout}${ended.stderr}`);
+}
+
+const helps = new Map();
+
+/** What `name` prints for `args`, which ask for its contract; run once in a file, as the contract is the same at every run. */
+function helpOf(name, args) {
+  const asked = [name, ...args].join(' ');
+  if (!helps.has(asked)) helps.set(asked, runProcess(process.execPath, [commandPath(name), ...args], { env: {} }));
+  return helps.get(asked);
 }
 
 /**

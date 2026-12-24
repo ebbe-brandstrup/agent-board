@@ -1,104 +1,166 @@
 import { listenOnce, postMessage } from './adapter.mjs';
-import { formOf } from './forms.mjs';
+import { commandTable, contractStated } from './contract.mjs';
+import { answerOfRead } from './forwarder/submission.mjs';
+import { answerOfPresence } from './member-state.mjs';
 import { BoardRefusal } from './refusal.mjs';
 
+/** What any command that opens the board may be refused for. */
+export const BOARD_REFUSALS = Object.freeze({
+  'bad-config': "the board's configuration cannot be read, or is not one",
+  'no-board': 'the board cannot be reached, or its folder is not there and this user may not make it',
+  'no-credential': 'NATS board: no keeper answers at the socket BOARD_KEEPER names; start one with `board keep`',
+  'not-granted': 'the grants do not allow it, this operating-system user is not the one they name for the member, or the NATS server refuses the credential',
+  'bad-record': 'the board holds something the command needs and cannot read, or was made by another build',
+});
+
+/** What a command that acts as a member may be refused for besides. */
+export const MEMBER_REFUSALS = Object.freeze({
+  ...BOARD_REFUSALS,
+  'bad-grants': 'local board: the grants name an operating-system user for the member that this machine does not have',
+});
+
+/** What a command that leaves a request for the forwarder may be refused for besides. */
+export const REQUEST_REFUSALS = Object.freeze({
+  ...MEMBER_REFUSALS,
+  'outbox-full': 'the member has as many requests waiting for the forwarder as it may; wait for it to take them',
+});
+
+/** What the doors of a NATS board's installation may be refused for. */
+const INSTALLATION_REFUSALS = Object.freeze({
+  'not-supported': 'the configured board is not a NATS board',
+  'bad-credential': 'a key or a credential on standard input is not what the command takes',
+  'bad-config': BOARD_REFUSALS['bad-config'],
+  'no-board': 'the server cannot be reached',
+});
+
+/** What `board` itself says beside its subcommands. */
+export const BOARD = contractStated({
+  does: 'Posts messages to other agents, listens for and reads those sent to you, and shows what became of each. Run `board <subcommand> --help` for the whole contract of one subcommand.',
+  prints: 'One JSON value on standard output, exit 0; `forward` and `keep` print one a line while they run. A refusal prints { "refused": "<code>", "why" }, exit 1. A bad invocation prints { "refused": "bad-invocation", "why", "contract" }, exit 2. A subcommand that needs arguments, run with none, prints its contract, exit 2.',
+  refuses: { 'bad-invocation': 'no subcommand, or one it does not have', 'board-failed': 'a fault no other code names; `why` says what' },
+});
+
 /**
- * The `board` command's subcommands as rows: the form each takes, what it does, and how it answers
- * the values read from that form. Each `run` takes those values and the command's `io`, and returns
- * the one JSON value to print.
+ * The `board` command's subcommands: the form each takes, its contract, and how it answers the
+ * values read from that form. Each `run` takes those values and the command's `io`, and returns the
+ * one JSON value to print.
  */
-export const SUBCOMMANDS = Object.freeze({
-  post: subcommand(
-    '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>',
-    'Posts a message (a <text> of `-` reads it from standard input) and prints its id and thread once the board has delivered it, waiting for that with no time limit while a forwarder runs, or its id and `queued` with why where it waits for a forwarder, which delivers it once one runs (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board\'s own reason as `why`, where the request was written and the board then could not be reached, or answered and refused every check of it, or the board\'s forwarder ended failing); once an id is printed the message is delivered however long that takes. Where the board could not be reached and the request may or may not be on it, the post is refused `unconfirmed` with its id, to post again with `--id`. `--id` is the id to post under: posting again under it, with the same sender, recipient, parent and text, is the same post, and with any of them different is refused `id-reused`. A post with `--reply-to` records, with its delivery, the message it replies to answered, where that message is not yet, and read, where the sender is that message\'s recipient and it is not yet read, since its recipient replies only to what it was shown.',
-    async ({ from, to, id, replyTo, text }, io) => {
+export const SUBCOMMANDS = commandTable({
+  post: {
+    form: '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>',
+    does: 'Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. --id is the id to post under: posting again under it with the same sender, recipient, parent and text is the same post, never a second one.',
+    prints: "{ id, thread } once delivered. { id, queued, means } where the request waits on the board: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.",
+    refuses: { ...REQUEST_REFUSALS, 'too-large': "the text is over the board's limit; `why` gives it", 'unknown-parent': '--reply-to names a message the board does not hold or the sender may not read', 'id-reused': 'the board holds a different post under --id', unconfirmed: 'the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries' },
+    run: async ({ from, to, id, replyTo, text }, io) => {
       const message = { from, to, id, replyTo, text: text === '-' ? await io.readStdin() : text };
       return postMessage(await io.port(), message);
     },
-  ),
-  listen: subcommand(
-    '--as <id> [--timeout <ms>]',
-    'Waits for the next message to <id> and prints it, or { "none": true } at the timeout. A message the board holds and cannot read is printed in its turn as { "id", "unreadable" }, saying why, and the next listen goes on past it: ask its sender to post it again. It looks at least once, so a message already waiting is printed whatever --timeout is, 0 included. It waits on what the board has published, so it goes on waiting while a local board\'s forwarder cannot serve the board\'s record, as where the record is damaged, and prints a message posted once the record is put right. On a NATS board the wait may run past --timeout, until the server has answered the look under way: by up to a quarter of a second with a server that answers at once, and by 10.25 seconds at most with a slow one or one that does not answer. Both --timeout and that limit are counted once the server is reached; reaching it has a limit of its own, the board\'s connection lease, 60 seconds unless the configuration sets it, after which the command exits refused `no-board`.',
-    async ({ as, timeout }, io) => listenOnce(await io.port({ timeout }), as, { timeout }),
-  ),
-  read: subcommand(
-    '<msg> --as <id>',
-    'Records that the message <msg> is in the session of its recipient <id>; `queued` with why (`no-forwarder`, where no forwarder could be had, or `unreachable`, with the board\'s own reason as `why`, where the board was lost, or answered and refused every check, while waiting for its outcome, or the board\'s forwarder ended failing) where the board has the request and records it once a forwarder takes it.',
-    async ({ msg, as }, io) => {
-      const { recorded, ...waiting } = await (await io.port()).markRead(msg, as);
-      return recorded ? { read: msg } : { read: msg, ...waiting };
-    },
-  ),
-  heartbeat: subcommand(
-    '--as <id> [--ttl <ms>]',
-    'Keeps <id> listening for the time to live, the board\'s presence lease where --ttl is not given, as a member with no harness listens: it takes the member\'s record where the member is not present, and leaves a record whose receiver is listening or whose session is working to it. Prints whether the member is then present, and until when.',
-    async ({ as, ttl }, io) => {
+  },
+  listen: {
+    form: '--as <id> [--timeout <ms>]',
+    does: 'Waits for the next message to <id> that no listen has taken yet, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. On a NATS board the wait may run up to 10.25 seconds past --timeout, and the time to reach the server is not counted in it.',
+    prints: '{ id, from, thread, text, verifiedBy }; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.',
+    refuses: MEMBER_REFUSALS,
+    run: async ({ as, timeout }, io) => listenOnce(await io.port({ timeout }), as, { timeout }),
+  },
+  read: {
+    form: '<msg> --as <id>',
+    does: 'Records that the message <msg> has been read by its recipient <id>. Reading it twice changes nothing.',
+    prints: "{ read } once recorded, naming the message. { read, queued, means } where the request waits on the board: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.",
+    refuses: { ...REQUEST_REFUSALS, 'unknown-message': 'the board holds no such message, or <id> may not read it', 'not-granted': "<id> may read the message and is not its recipient, or this operating-system user or the credential is not the member's" },
+    run: async ({ msg, as }, io) => answerOfRead(msg, await (await io.port()).markRead(msg, as)),
+  },
+  heartbeat: {
+    form: '--as <id> [--ttl <ms>]',
+    does: "Keeps a member that no harness runs listening for --ttl milliseconds, or for the board's presence lease without it. A member whose receiver is listening or whose session is working is left as it is.",
+    prints: '{ present: true, until }, or { present: false, means } where the member is not present after it, as with a --ttl of 0; `means` says what to do.',
+    refuses: MEMBER_REFUSALS,
+    run: async ({ as, ttl }, io) => {
       const { port, timing } = await io.board();
-      return port.heartbeat(as, ttl ?? timing.leases.presence);
+      return answerOfPresence(await port.heartbeat(as, ttl ?? timing.leases.presence));
     },
-  ),
-  facts: subcommand(
-    '<msg> --as <id>',
-    'Prints when the message <msg> was delivered, read and answered, when <id> is its recipient or may read its sender’s posts, and, where the board holds that no session of its recipient was in reach to read it, `undeliverable`: { at, state, since, means }, the recipient’s state then and since when, and what that means and what to do; nothing otherwise, as for a message the board does not hold. Refused `bad-record` where one of those facts is held and cannot be read.',
-    async ({ msg, as }, io) => (await io.port()).facts(as, msg),
-  ),
-  present: subcommand(
-    '<id>',
-    'Prints whether the member <id> is present.',
-    async ({ id }, io) => ({ present: (await (await io.port()).present(id)).present }),
-  ),
-  state: subcommand(
-    '<id>',
-    'Prints the state of the member <id>, since when, and what it means for a message posted to the member and what to do, { state, since, means }: `working` in a turn, `listening` with a waiter attached, `deaf` with neither, `offline` once its harness has ended; `since` is left out where it is unknown.',
-    async ({ id }, io) => (await io.port()).memberState(id),
-  ),
-  posts: subcommand(
-    '--as <id> --from <id>',
-    'Prints the posts the member --from sent, when --as is granted to read them, one the board holds and cannot read as { "id", "unreadable" } in its place, saying why.',
-    async ({ as, from }, io) => ({ posts: await (await io.port()).posts(as, from) }),
-  ),
-  show: subcommand(
-    '<msg> --as <id>',
-    'Prints the message <msg> whole, when <id> is its recipient or may read its sender’s posts. Refused `bad-record` where the board holds it and cannot read it: ask its sender to post it again, under another id.',
-    async ({ msg, as }, io) => (await io.port()).show(as, msg),
-  ),
-  forward: subcommand(
-    '[--watch <ms>] [--idle <ms>] [--grants <name>]',
-    'Runs the board’s forwarder, the only writer of its record, printing a line for each pass that changed something, and { "grants": { "faults" } } whenever what the grants tables leave out changes, until it is stopped with SIGTERM or SIGINT. With --idle (local board only, and only with --watch) it stops by itself, once its passes have taken no request, and left no delivered message on the board waiting for its read or its undeliverable fact, for that many milliseconds, printing its start line, its grants lines and its stop line, and no line for each pass. On a NATS board it reads the grants tables in the folder --grants and the account signing key from standard input, and with --watch it keeps running while it cannot reach the server, printing { "refused": "no-board", "why" } when that starts and whenever the reason changes, and { "forwarding" } again once it reaches the server: while it cannot, posts wait, so put right what the reason names. It ends, refused `not-granted`, where the server refuses its credential, and does not start, refused `bad-record`, on a board whose records do not name the form this build reads: run `board provision`, which finishes a board not yet provisioned whole and says how to start a new one where another build made it. It also prints, once each, { "unreadable": { "record", "why" } } for what the board holds and it cannot read, and { "failed": { "at", "why" } } for what a fault of its own stopped it doing: either refuses at most the request that met it, and it goes on.',
-    async ({ watch, idle, grants }, io) => (await io.board()).forward({ watch, idle, grants, readInput: io.readStdin, emit: io.emit, signal: io.stopSignal?.() }),
-  ),
-  keep: subcommand(
-    '',
-    'Keeps the credential `board issue` printed, read from standard input, for one member’s commands, which reach it through BOARD_KEEPER, printing { "keeping", "keeper" } with its socket first and { "stopped" } once SIGTERM or SIGINT stops it (NATS board only).',
-    async (_, io) => {
+  },
+  facts: {
+    form: '<msg> --as <id>',
+    does: "Shows what became of the message <msg>, to its recipient or to a member that may read its sender's posts.",
+    prints: 'Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it: `means` says what to do. { } for a message the board does not hold or <id> may not read.',
+    refuses: { ...BOARD_REFUSALS, 'bad-record': 'a fact of the message is held and cannot be read, or the board was made by another build' },
+    run: async ({ msg, as }, io) => (await io.port()).facts(as, msg),
+  },
+  present: {
+    form: '<id>',
+    does: 'Looks whether the member <id> is present: in a turn, or listening.',
+    prints: '{ present: true }, or { present: false, means }, `means` saying what that means for a message posted to the member and what to do.',
+    refuses: BOARD_REFUSALS,
+    run: async ({ id }, io) => {
+      const { present } = await (await io.port()).present(id);
+      return answerOfPresence({ present });
+    },
+  },
+  state: {
+    form: '<id>',
+    does: 'Looks up what the member <id> is doing, to judge what becomes of a message posted to it.',
+    prints: '{ state, since, means }: `working` in a turn, `listening` for messages, `deaf` with neither, or `offline` once its harness has ended; `since` is left out where it is unknown; `means` says what the state means for a message posted now, and what to do.',
+    refuses: BOARD_REFUSALS,
+    run: async ({ id }, io) => (await io.port()).memberState(id),
+  },
+  posts: {
+    form: '--as <id> --from <id>',
+    does: 'Lists the posts the member --from sent, to a member --as that may read them.',
+    prints: '{ posts }, oldest first, with { id, unreadable } in the place of one the board holds and cannot read.',
+    refuses: MEMBER_REFUSALS,
+    run: async ({ as, from }, io) => ({ posts: await (await io.port()).posts(as, from) }),
+  },
+  show: {
+    form: '<msg> --as <id>',
+    does: "Shows the message <msg> whole, to its recipient or to a member that may read its sender's posts.",
+    prints: 'The post, as `board posts` lists it.',
+    refuses: { ...BOARD_REFUSALS, 'unknown-message': 'the board holds no such message, or <id> may not read it', 'bad-record': 'the message is held and cannot be read: ask its sender to post it again, under another id; or the board was made by another build' },
+    run: async ({ msg, as }, io) => (await io.port()).show(as, msg),
+  },
+  forward: {
+    form: '[--watch <ms>] [--idle <ms>] [--grants <name>]',
+    does: "Runs the board's forwarder, which alone delivers posts and records facts. A local board's commands start one by themselves; a NATS board's is kept running by its installation, and takes --grants, the folder of the grants tables, and an account signing key on standard input. Without --watch it makes one pass and ends; with it, a pass every --watch milliseconds until SIGTERM or SIGINT. --idle (local board, with --watch) also ends it once it has had nothing to do for that many milliseconds. With --watch on a NATS board it goes on while the server is out of reach.",
+    prints: '{ forwarding } first, then a line whenever there is something to say: { pass } for a pass that changed something (not with --idle), { grants: { faults } } when what the grants tables leave out changes, { unreadable } for a record it cannot read, { failed } for work a fault stopped, { refused: "no-board", why } while the server is out of reach; last { stopped }, or the one pass.',
+    refuses: { 'bad-invocation': 'an argument is missing, malformed or not one the command takes: --idle needs --watch, a local board takes no --grants, and a NATS board needs --grants and takes no --idle', 'bad-config': BOARD_REFUSALS['bad-config'], 'no-board': BOARD_REFUSALS['no-board'], 'forwarder-running': 'another forwarder runs for this board', 'bad-credential': 'NATS board: standard input is not an account signing key', 'bad-record': 'the board was made by another build, or is not provisioned whole; `why` says what to run', 'not-granted': "the NATS server refuses the forwarder's credential" },
+    run: async ({ watch, idle, grants }, io) => (await io.board()).forward({ watch, idle, grants, readInput: io.readStdin, emit: io.emit, signal: io.stopSignal?.() }),
+  },
+  keep: {
+    form: '',
+    does: "Keeps a member's credential for that member's commands, until SIGTERM or SIGINT (NATS board only). It reads on standard input what `board issue` printed. Start the member's session with BOARD_KEEPER set to the socket it prints.",
+    prints: '{ keeping, keeper }, the member and the socket, then { stopped }.',
+    refuses: { 'not-supported': INSTALLATION_REFUSALS['not-supported'], 'bad-credential': 'standard input is not what `board issue` printed for this board', 'bad-config': BOARD_REFUSALS['bad-config'] },
+    run: async (_, io) => {
       const { keep } = await io.board();
       if (keep === undefined) throw new BoardRefusal('not-supported', 'a keeper runs on the NATS board only');
       return keep({ input: await io.readStdin(), emit: io.emit, signal: io.stopSignal?.() });
     },
-  ),
-  issue: subcommand(
-    '--as <id> --grants <name>',
-    'Mints the credential of the member <id> under the grants tables in the folder --grants, signed by the account signing key read from standard input, and prints it for `board keep` (NATS board only).',
-    async ({ as, grants }, io) => (await installationOf(io)).issue({ member: as, grants, input: await io.readStdin() }),
-  ),
-  revoke: subcommand(
-    '--as <id>',
-    'Revokes every credential issued to the member <id> until now, with { "signingKey", "operatorKey", "system" } read from standard input: the signing key that minted them, the operator key and a credential of a system-account user that may publish to `$SYS.REQ.>`, a permission that also lets it close any connection on the server. Refused `not-granted`, the reason naming the user and what it may not do, where it may not. A refusal that says a credential may still be accepted means the revocation is not known to be made: put right what it names and run it again, until it answers `revoked` (NATS board only).',
-    async ({ as }, io) => (await installationOf(io)).revoke({ member: as, input: await io.readStdin() }),
-  ),
-  provision: subcommand(
-    '',
-    'Makes the streams and buckets the board writes, where they are not made already, as the user whose credential is read from standard input; run again, it finishes a board it was stopped in making, which no forwarder serves until then, and changes nothing on a whole one; refused `bad-record`, with nothing changed, for a board that holds another build’s records, which this build does not read, its reason giving the steps that start a new one (NATS board only).',
-    async (_, io) => (await installationOf(io)).provision({ input: await io.readStdin() }),
-  ),
+  },
+  issue: {
+    form: '--as <id> --grants <name>',
+    does: 'Makes a credential for the member --as, under the grants tables in the folder --grants (NATS board only). It reads the account signing key from standard input.',
+    prints: '{ member, credential }, a secret: give it to `board keep` on standard input.',
+    refuses: { ...INSTALLATION_REFUSALS, 'not-granted': 'the grants tables do not define the member', 'bad-grants': 'a grants table cannot be read as one', 'too-large': "the member's grants make a credential longer than a server takes; grant it fewer members" },
+    run: async ({ as, grants }, io) => (await installationOf(io)).issue({ member: as, grants, input: await io.readStdin() }),
+  },
+  revoke: {
+    form: '--as <id>',
+    does: 'Revokes every credential issued to the member --as until now (NATS board only). It reads { signingKey, operatorKey, system } from standard input: an account signing key, the operator key, and a credential of a system-account user that may publish to `$SYS.REQ.>`, which also lets that user close any connection on the server. Until it answers `revoked`, a credential may still be accepted: put right what a refusal names and run it again.',
+    prints: '{ revoked, users } once the server refuses them.',
+    refuses: { ...INSTALLATION_REFUSALS, 'not-granted': 'the system-account user may not do what a revocation takes; `why` names it' },
+    run: async ({ as }, io) => (await installationOf(io)).revoke({ member: as, input: await io.readStdin() }),
+  },
+  provision: {
+    form: '',
+    does: 'Makes the streams and buckets a NATS board is kept in, as the user whose credential it reads from standard input. Run again, it finishes a board it was stopped in making, and changes nothing on a whole one.',
+    prints: '{ provisioned }, naming the server.',
+    refuses: { ...INSTALLATION_REFUSALS, 'not-granted': 'the user may not make streams and buckets', 'bad-record': "the board holds another build's records; nothing was changed, and `why` gives the steps that start a new one" },
+    run: async (_, io) => (await installationOf(io)).provision({ input: await io.readStdin() }),
+  },
 });
 
 async function installationOf(io) {
   const { installation } = await io.board();
   if (installation === undefined) throw new BoardRefusal('not-supported', 'credentials and the stream are for a NATS board only');
   return installation;
-}
-
-export function subcommand(form, does, run) {
-  return Object.freeze({ arguments: form, does, form: formOf(form), run });
 }

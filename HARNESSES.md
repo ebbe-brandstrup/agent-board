@@ -150,7 +150,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
 | `Stop` | turn-ended; starts a receiver where none is attached for this conversation |
 
 - **Hand-over:** the receiver runs as a background command and exits 0 having printed the message alone on standard
-  output; agy shows the model what its background command printed.
+  output; agy shows the model what its background command printed, on standard output and standard error alike, so a
+  receiver that ends refused tells the agent why.
 - **Session and run:** the conversation id, given as `--session`. A run is the agy process holding the conversation:
   agy says nothing at a take-up, and writes a wake into the transcript only after the receiver that handed it has
   exited, so a process killed in between took the wake with it. Every receiver records the process it runs under with
