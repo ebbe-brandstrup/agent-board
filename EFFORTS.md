@@ -6,6 +6,28 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### never-silent — 2026-12-24
+
+**Every message ends in a fact its sender can read: it was read, or it could not be delivered.** That holds whether
+the recipient's session is in a turn, idle, compacted, killed, closed or taken up again, and the same way in Claude
+Code, pi, agy and Codex. What a member is doing is one current record its harness's events overwrite, and its state is
+computed from that record: working, listening, deaf or offline, and since when. The forwarder writes the
+undeliverable fact once no session has been in reach for a while, and a later read is still recorded beside it. pi
+ships as an extension, Claude Code as a plugin. A read shown to a model is kept on its machine until the board answers
+about it, and a session's user is told what the board could not do. On a local board, commands read published views
+and only the forwarder opens the record. Every command explains itself. `HARNESSES.md` is the contract a harness meets,
+and `KNOWN_LIMITATIONS.md` says what a user may still run into.
+
+It learned that a stand-in for a harness agrees with whatever its author believed. Real sessions, run against a scripted
+model in every full gate, overturned the design several times: which events fire, what a closed window leaves behind,
+what a hook may show its user. It learned too that a finding fixed where it was found comes back next door. Reads were
+patched harness by harness until one read step owned their order, deadline and outcome for all, and the limit on how
+long a hook waits was added hook by hook until every hook was listed against it. The last review, over the whole
+effort, found faults no review of a part could see, since each part was right on its own. Where a harness gives the
+board no means, the gap is the owner's to accept and is told to users, never settled by the agent that met it.
+
+[design](specs/done/2026-12-11-211950-never-silent-design.md) · [plan](specs/done/2026-12-11-211950-never-silent-plan.md) · [journal](.journals/2026-12-11-211950-never-silent.md)
+
 ### test-strategy — 2026-12-14
 
 **agent-board's testing strategy is written down in `TESTING.md`, and the full gate runs in about a minute where it

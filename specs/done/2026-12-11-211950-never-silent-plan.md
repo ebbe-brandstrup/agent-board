@@ -19,7 +19,7 @@ built door in `dist/`, one section of `HARNESSES.md` and one real-harness flow.
 its section 5, criteria A21–A33 in section 7, facts F1–F5 and measurements M1–M6 in section 3, the parity rule in
 section 2. This plan restates none of them.
 
-**Journal:** [`.journals/2026-12-11-211950-never-silent.md`](../.journals/2026-12-11-211950-never-silent.md).
+**Journal:** [`.journals/2026-12-11-211950-never-silent.md`](../../.journals/2026-12-11-211950-never-silent.md).
 
 ## Implementation handoff
 
@@ -95,17 +95,17 @@ agent-board-2026-12-13-9. Where a task below names a test file or a board suite,
 **Files:** Create `HARNESSES.md`, `AGENTS.md`, and `CLAUDE.md` as a symlink to `AGENTS.md`. Raw runs stay under
 `~/.cache/agent-board-never-silent/`; each result goes into the journal under a dated entry.
 
-- [ ] **M1–M6** as design §3 states them, each in a scratch folder with a door that dumps each event. M6 also records
+- [x] **M1–M6** as design §3 states them, each in a scratch folder with a door that dumps each event. M6 also records
       how a process's start time is read on macOS and on Linux.
-- [ ] **Record** each result in the journal with the design choice it confirms or contradicts. A contradiction stops
+- [x] **Record** each result in the journal with the design choice it confirms or contradicts. A contradiction stops
       here and goes to the owner with the choice it changes.
-- [ ] **Write `HARNESSES.md`** from the results, in the shape P-CONTRACT names: per harness, events and their meanings,
+- [x] **Write `HARNESSES.md`** from the results, in the shape P-CONTRACT names: per harness, events and their meanings,
       hand-over, session and run, read, door, mechanisms not offered; then what a new harness must offer, each
       requirement naming its row field.
-- [ ] **Write `AGENTS.md`**: what the repository is in two sentences, the parity rule of design §2 in its own words,
+- [x] **Write `AGENTS.md`**: what the repository is in two sentences, the parity rule of design §2 in its own words,
       the principle that every command and answer explains itself (P-SELF-EXPLAINING), a pointer to `HARNESSES.md`, and pointers to `TESTING.md`, `ROADMAP.md`, `EFFORTS.md` and `TECH_DEBT.md`. Then
       `ln -s AGENTS.md CLAUDE.md`; confirm `readlink CLAUDE.md` prints `AGENTS.md`.
-- [ ] **Run** `node --run check:docs`; expect exit 0. **Commit.**
+- [x] **Run** `node --run check:docs`; expect exit 0. **Commit.**
 
 ### [x] T2: The state core (P-STATE, A21, A22)
 
@@ -121,13 +121,13 @@ agent-board-2026-12-13-9. Where a task below names a test file or a board suite,
   'listening' | 'deaf' | 'offline', since?: string, waiterAttached: boolean }`.
 - Produces: `parseMemberRecord(text)`, `serialiseMemberRecord(record)`, refusing `bad-record`.
 
-- [ ] **Write the failing cases**, each over a record written by hand: one per row of the design's state table; `a
+- [x] **Write the failing cases**, each over a record written by hand: one per row of the design's state table; `a
       lapsed waiter is deaf from its lapse`; `a gone harness is offline whatever the leases say`; `a turn claim from a
       gone harness counts for nothing`; `a lapsed turn claim falls back to the baseline`; `a waiter whose harness is gone
       is not attached`; `an old session's layer event leaves a newer session's record`; `a waiter armed for a new
       session takes the record`; `no record is deaf with no since`; `text that is not a record is refused bad-record`.
-- [ ] **Run** `node --test test/member-state.test.mjs`; see each fail for the missing module. **Implement**; run green.
-- [ ] **Commit.**
+- [x] **Run** `node --test test/member-state.test.mjs`; see each fail for the missing module. **Implement**; run green.
+- [x] **Commit.**
 
 ### [x] T3: The record on both boards (P-STATE, A22, A23)
 
@@ -145,11 +145,11 @@ extended, a new `test/contract/a22-state.mjs` run by both boards' suites, `test/
   `heartbeat(member, ttl)` becomes `recordBaseline(member, { kind: 'renewed', until })`.
 - Produces: `board state <id>` printing `{ "state", "since" }`.
 
-- [ ] **Write the failing cases:** `a process with the recorded id but another start time is gone`; `a process on
+- [x] **Write the failing cases:** `a process with the recorded id but another start time is gone`; `a process on
       another host is unknown`; and, on both boards, `a renewal and a turn's end written at once both land`; `another
       member's process writing the record is refused not-granted`; `present follows the state`; `board heartbeat alone
       keeps a member listening and never offline`; `a board with no records reads deaf`.
-- [ ] **Run** them; see them fail. **Implement**; run both boards' suites and the quick gate green. **Commit.**
+- [x] **Run** them; see them fail. **Implement**; run both boards' suites and the quick gate green. **Commit.**
 
 ### [x] T4: The receiver writes the baseline (P-STATE, P-DECIDE, A31)
 
@@ -531,14 +531,14 @@ invocation's answer), `src/receiver/commands.mjs`, `src/recorder/command.mjs`, `
 - [x] **HARNESSES.md** brought to what T9 and T11 built.
 - [x] **Run** `node --run check:docs`; expect exit 0. **Commit.**
 
-### T14: The record, last
+### [x] T14: The record, last
 
 Follows the record half of the ship procedure the effort's brief names.
 
-- [ ] **Merge `main`** into the branch; resolve conflicts on the branch.
-- [ ] **Move** this design and plan to `specs/done/` (`git add specs`), and fix their links and the journal's.
-- [ ] **Remove** ROADMAP.md's "A session the board cannot wake is never silent" and "pi as a shipped harness".
-- [ ] **Write** EFFORTS.md's `### never-silent — <date>` entry: prose on what the effort delivered and what it learned,
+- [x] **Merge `main`** into the branch; resolve conflicts on the branch.
+- [x] **Move** this design and plan to `specs/done/` (`git add specs`), and fix their links and the journal's.
+- [x] **Remove** ROADMAP.md's "A session the board cannot wake is never silent" and "pi as a shipped harness".
+- [x] **Write** EFFORTS.md's `### never-silent — <date>` entry: prose on what the effort delivered and what it learned,
       linking design, plan and journal.
-- [ ] **Review** CHART.md for `never-silent` (`reviewed_for`, and its bullets where the build changed them).
-- [ ] **Run** the quick gate; expect exit 0. **Commit**, and leave the branch ready to merge.
+- [x] **Review** CHART.md for `never-silent` (`reviewed_for`, and its bullets where the build changed them).
+- [x] **Run** the quick gate; expect exit 0. **Commit**, and leave the branch ready to merge.

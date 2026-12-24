@@ -1,6 +1,6 @@
 # Never silent: every post ends read or could-not-deliver, in every harness
 
-**Journal:** [`.journals/2026-12-11-211950-never-silent.md`](../.journals/2026-12-11-211950-never-silent.md), which holds
+**Journal:** [`.journals/2026-12-11-211950-never-silent.md`](../../.journals/2026-12-11-211950-never-silent.md), which holds
 the reasons for each choice below and the alternatives that lost.
 
 ## 1. The problem
@@ -133,8 +133,8 @@ kind of writer:
 | Layer | Field | Written by | Meaning |
 | --- | --- | --- | --- |
 | baseline | `session` | the receiver as it arms | the session the record is about |
-| baseline | `waiter`, `until` | the receiver: armed, each renewal, ended | the member's one receiver, kept once its lease ends, and when that lease lapses; an end leaves the waiter an end and no lease, so no reader's clock can take it for attached; a renewal attaches a lapsed lease again, and only an arming attaches an ended waiter again |
-| baseline | `harness` | the receiver as it arms | the harness process: the receiver's parent, by host, process id and start time |
+| baseline | `waiter`, `until`, `renewedAt` | the receiver: armed, each renewal, ended | the member's one receiver, kept once its lease ends, and when that lease lapses; an end leaves the waiter an end and no lease, so no reader's clock can take it for attached; a renewal attaches a lapsed lease again, and only an arming attaches an ended waiter again |
+| baseline | `harness` | the receiver as it arms | the harness process: the receiver's parent, by host, process id and start time; the host is named by a hash of the machine's own id, since macOS changes a machine's name with the network |
 | baseline | `ended` | the receiver, seeing its harness process go by its identity, or watching it for a bound after a signal to stop; or the board command a door runs on its harness's end event, for the harness process it runs in | when the harness process ended |
 | layer | `turn`, `turnSince`, `turnUntil` | the harness's events through its door | in a turn or not, since when, and the time the turn claim lapses unless an event within the turn renews it |
 
@@ -148,10 +148,10 @@ its start time; a reader elsewhere answers `unknown`.
 
 | State | When | Since |
 | --- | --- | --- |
-| `offline` | `ended` is set, or the harness process is `gone` | `ended`, or the waiter's end where `gone` is found by a check |
+| `offline` | `ended` is set, or the harness process is `gone` | `ended`, or the last sign of life the record holds where `gone` is found by a check: the latest of the waiter's renewal or end, the turn's start and the layer's last event |
 | `working` | not offline, and a turn claim not lapsed (`turnUntil` ahead) | `turnSince` |
 | `listening` | not offline or working, and a waiter attached (`until` ahead) | the later of the turn's end and the waiter's arming |
-| `deaf` | otherwise | the waiter's end, the turn claim's lapse, or unknown where the record holds neither |
+| `deaf` | otherwise | the last sign of life, a lapse included, or unknown where the record holds none |
 
 A turn claim from a harness process known to be gone does not count. `present` is `working` or `listening`. A new
 read, `board state <id>`, prints `{ state, since }`.
@@ -351,11 +351,18 @@ splits the conversation. The part is dropped: the undeliverable fact already tel
 ### P-DOORS: one built door per harness
 
 Each door is built into `dist/` beside the commands, checked by `check:dist`, and is what the real-harness flow
-installs. A door translates and does nothing else, and fails open: a board refusal is reported on standard error, and
-the session goes on.
+installs. A door translates and does nothing else, and fails open: whatever the board could not do is told to the
+session's user by the harness's own means, and the session goes on. No hook waits on the board past one short bound, but
+for Codex's `SessionStart`, which waits for its receiver to arm.
 
-- **Claude Code:** a plugin folder whose hooks run the receiver on `SessionStart` and `UserPromptSubmit`, as the
-  README's settings do today, and `board-state` on the row's other mapped events. In print mode (`claude -p`) the
+**A shown read is kept until the board answers about it.** Some harnesses show a prompt to a hook once, so a read that
+failed once would be lost for good. Every door runs one read step, which keeps each id on the machine before anything
+waits on the board, asks for every id kept, and lets go those the board answered about. The member's receiver asks for
+the rest again as it renews. Its order, its deadline and its outcome are one rule for every harness.
+
+- **Claude Code:** a plugin folder whose hooks run the receiver on `SessionStart` and `UserPromptSubmit`, `board-read` on
+  `UserPromptSubmit` as a hook the prompt waits on, since Claude Code shows its user nothing a background hook says, and
+  `board-state` on the row's other mapped events. In print mode (`claude -p`) the
   harness ignores a background wake and the hook would block the run, so the door arms no receiver there; such a
   run's messages wait for the member's next session, and the undeliverable fact covers the gap.
 - **pi:** an extension file. On `session_start` it runs the receiver with `--session-start <reason>` as its child; when a
@@ -441,7 +448,7 @@ Ids continue the agy effort's. Each is a case in the package's suites; A29 is th
 | A25 | No message ends in neither fact while the board is in use. | A local forwarder that would end its idle spell with an unread message to a deaf member keeps forwarding until the fact is written. |
 | A26 | Each row's events mean what its map says. | For each row, each mapped event through its door writes its meaning, and an unmapped one writes nothing. |
 | A27 | Each door is built and fails open. | `check:dist` fails where a door is stale; each door without `BOARD_MEMBER` touches no board; with a board refusal each answers its harness's valid shape. |
-| A28 | pi's shipped extension keeps the `pi` row's contract. | A host replaying pi's recorded events loads the built extension, and it is woken, marks read and writes its turn events through it. |
+| A28 | pi's shipped extension keeps the `pi` row's contract. | A real pi session with the built extension is woken, marks read and writes its turn events through it (P-REAL). |
 | A29 | Each supported harness does what its row says, against real sessions, in every full gate. | Each harness's flow (P-REAL), run in `full-gate` on the installed version; a case a harness cannot pass is fixed or the harness declared unsupported (§2). |
 | A30 | The parity rule and the contract are the repository's instructions. | `AGENTS.md` states the rule and points to `HARNESSES.md`, `CLAUDE.md` is a symlink to it, and neither names another project; `check:docs` fails where `HARNESSES.md` and a row's map disagree. |
 | A32 | An answer carrying an undeliverable fact or a state says what it means and what to do. | `board facts` for an undeliverable message carries `means`, which names the state, says the message stays waiting for the member's next session, that a plain re-post is a second message and the same `--id` is the same message, and that a later read means it was read; `board state` carries `means` for each state. |

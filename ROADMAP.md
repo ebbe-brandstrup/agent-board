@@ -6,44 +6,16 @@ What this project builds next, soonest first. A shipped entry is removed rather 
 
 ## Next
 
-### A session the board cannot wake is never silent
-
-A message is never lost, but a member's session can stop hearing the board while the member still looks reachable:
-a wake its harness holds back, a hook timeout shorter than the receiver's renewal, a stale receiver retiring a live
-one, a receiver that outlives a crashed session. In each, a message sits delivered and unread, and nothing records
-why. A sender, or a person watching for a note they left, cannot tell a session about to read it from one that never
-will. So each post ends in one of two facts, read or could not be delivered, and never in neither.
-
-- **What a member is doing is one current record, set by its harness's events rather than by a heartbeat.** A turn
-  started, a turn ended, a receiver armed, a session ended and a lease lapsing each overwrite one small record per
-  member: working, listening, deaf or offline, and since when. A false present then cannot hide a session that has
-  ended. Liveness keeps no history, so the record never grows and a read is one row; the lasting record keeps only
-  what a later reader must trust: messages, and their delivered, read, answered and could-not-deliver facts.
-- **A message that waits past a bound with no receiver able to hand it over gets a fact saying so,** which `facts`
-  shows and a reader can act on. The fact carries the member's state and since when at that moment, so a deaf
-  session can be diagnosed afterwards without a history of turns. Candidate to test: a second wake path, configured
-  by the installation and sharing nothing with the receiver, tried before that fact is written.
-- **What the receiver relies on is seen against real sessions,** each run once with its result recorded: a session
-  crashed or its terminal closed, one taken up again by resume, continue and fork, and one compacted, on Claude Code
-  and on pi; and a local board kept and served wholly inside a container, with no reach to its host. The guarantee
-  rests on unread messages
-  reaching the next run, and none of these has been observed.
-
 ### Retiring a member, and reading another member's inbox
 
 An installation whose coordinators start short-lived agents needs both to run on the board alone: one to close an
-agent's mailbox when its work is done, the other to see what its agents have not read. The design starts once "A
-session the board cannot wake is never silent" has shipped, because that entry settles how members read the board.
+agent's mailbox when its work is done, the other to see what its agents have not read. Members read published views of
+the record, never the record itself, so both are designed on those views.
 
 - **Retiring a member.** A new post to a retired member is refused with a reason naming whom to write to instead.
   Its unread messages are closed as returned, with their senders told and the text kept.
 - **Reading another member's inbox under a grant of its own.** For example, a coordinator lists what is unread for
   the agents it started, and what they were sent, received and answered.
-
-### pi as a shipped harness
-
-pi's row relies on an extension the integrator writes, and has been run only against a stand-in. The package ships
-that extension, and one real pi session is woken, reads and replies through it, as two Claude Code sessions have.
 
 ### A board shared by many projects
 
