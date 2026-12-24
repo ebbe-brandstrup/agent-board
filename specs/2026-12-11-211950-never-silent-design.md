@@ -51,8 +51,9 @@ real-harness flow that grows into a second copy of the unit tests.
 real session of that harness in every full gate.** A harness is one row of data and one built door; the core has no branch
 per harness. A mechanism a harness does not offer (a harness with no fork has no fork to test) is recorded in the
 contract document as not offered, which is not a gap. A guarantee a harness cannot be brought to is met in this effort
-or the harness is declared unsupported, its row and door removed and the README saying why; it is never left supported
-with a caveat. The rule is stated in a new `AGENTS.md` at the repository's root, with `CLAUDE.md` a symlink to it,
+or the harness is declared unsupported, its row and door removed and the README saying why. That no message ends in
+silence holds without exception; any other gap stands only where the harness itself causes it, the owner has accepted it,
+and `KNOWN_LIMITATIONS.md` tells the board's users. The rule is stated in a new `AGENTS.md` at the repository's root, with `CLAUDE.md` a symlink to it,
 which points to the contract document and names no other project.
 
 ## 3. What the harnesses offer
@@ -326,8 +327,9 @@ the package ships is brought to it:
 - **`--help` on every command and every subcommand** prints that command's whole contract: its usage, what it does,
   what it prints, and what it refuses. `board post --help` answers as `board --help` already does for the whole
   command, rather than being refused.
-- **A command or subcommand run with no arguments at all** prints its contract, as `--help` does, whatever level it
-  sits at, exiting as a bad invocation does, so a script that forgot its arguments is not told it succeeded.
+- **A command or subcommand that needs arguments, run with none,** prints its contract, as `--help` does, whatever level
+  it sits at, exiting as a bad invocation does, so a script that forgot its arguments is not told it succeeded. One that
+  needs none, as `board keep`, runs.
 - **An invocation missing what it needs** is refused as today, `bad-invocation`, and its answer carries the same
   contract beside its `why`, so the first wrong try teaches the right one.
 - **An answer that carries a state or a fact the caller must act on** says what it means and what to do (`means`,
@@ -442,7 +444,7 @@ Ids continue the agy effort's. Each is a case in the package's suites; A29 is th
 | A29 | Each supported harness does what its row says, against real sessions, in every full gate. | Each harness's flow (P-REAL), run in `full-gate` on the installed version; a case a harness cannot pass is fixed or the harness declared unsupported (§2). |
 | A30 | The parity rule and the contract are the repository's instructions. | `AGENTS.md` states the rule and points to `HARNESSES.md`, `CLAUDE.md` is a symlink to it, and neither names another project; `check:docs` fails where `HARNESSES.md` and a row's map disagree. |
 | A32 | An answer carrying an undeliverable fact or a state says what it means and what to do. | `board facts` for an undeliverable message carries `means`, which names the state, says the message stays waiting for the member's next session, that a plain re-post is a second message and the same `--id` is the same message, and that a later read means it was read; `board state` carries `means` for each state. |
-| A33 | Every command explains itself. | For every command and subcommand in the table the commands print their help from: `--help` prints its usage, what it does, prints and refuses; run with no arguments it prints the same; an invocation missing a required argument is refused `bad-invocation` with the same contract beside `why`; a command added to the table with no contract fails the case. |
+| A33 | Every command explains itself. | For every command and subcommand in the table the commands print their help from: `--help` prints its usage, what it does, prints and refuses; run with no arguments, where it needs some, it prints the same; an invocation missing a required argument is refused `bad-invocation` with the same contract beside `why`; a command added to the table with no contract fails the case. |
 | A31 | A command row's failed hand-over is handed again, and its clock keeps running. | A receiver of the codex row whose hand-over command fails once hands the message again at the next look; a message whose hand-over keeps failing is undeliverable once the bound has passed since its first hand-over. |
 
 ## 8. Left to the builder

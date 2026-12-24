@@ -12,8 +12,11 @@ working against a real session of that harness at every ship, not only against a
   harness it serves.
 - **What a harness does not offer is recorded, not missing.** A harness with no fork has no fork to test, and the
   contract says so.
-- **A harness that cannot reach a guarantee is brought to it or declared unsupported.** Declaring it unsupported removes
-  its row and its door, and the README says why. A harness is never left supported with a caveat.
+- **No harness may let a message end in silence.** One that cannot reach that is brought to it or declared unsupported:
+  its row and its door are removed, and the README says why.
+- **Any other gap is allowed only where the harness itself causes it, the owner has accepted it, and
+  [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md) tells the board's users.** An agent working here never accepts one: it
+  closes the gap or asks.
 
 [`HARNESSES.md`](HARNESSES.md) is the contract: what each supported harness offers, how the board uses it, and what a
 new harness must offer to be added.
@@ -23,7 +26,8 @@ new harness must offer to be added.
 Agents learn the board by using it, not by reading its documents, so the commands carry their own contract.
 
 - `--help` on any command or subcommand prints its whole contract: usage, what it does, what it prints, what it refuses.
-- A command or subcommand run with no arguments prints the same contract and exits as a bad invocation does.
+- A command or subcommand that needs arguments, run with none, prints the same contract and exits as a bad invocation does.
+  One that needs none runs.
 - A bad invocation's refusal carries that contract beside its `why`.
 - An answer carrying a state or a fact the caller must act on says what it means in this system and what to do about
   it.
