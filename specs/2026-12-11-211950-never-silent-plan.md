@@ -472,7 +472,7 @@ stand-ins in `test/harness/` are not extended: T11 removes them. Tests: `test/bu
 
 Dropped by the owner's ruling on M5's result; the journal holds the measurement and the ruling.
 
-### T11: Each harness run for real, in every full gate (P-REAL, A29)
+### [x] T11: Each harness run for real, in every full gate (P-REAL, A29)
 
 **Files:** Create one flow per harness, `test/flows/<harness>.flow.mjs`, and the driver as fixtures under
 `test/support/`. Modify `TESTING.md` (its harness layer, gate table and fixture tables), `HARNESSES.md`, `AGENTS.md` and
@@ -490,9 +490,9 @@ Dropped by the owner's ruling on M5's result; the journal holds the measurement 
 - [x] **Remove the stand-ins.** Audit each file that uses one: a rule it varies moves to a unit case of its core, what
       the flows prove is deleted, and what neither can hold is named in `TESTING.md` as a real-system or stand-in case
       with its reason.
-- [ ] **Break pass:** for each harness, remove one mapped event from its door and see its layer case fail, and stop
+- [x] **Break pass:** for each harness, remove one mapped event from its door and see its layer case fail, and stop
       the receiver's arming and see its baseline case fail; restore each.
-- [ ] **Commit** each step on its own.
+- [x] **Commit** each step on its own.
 
 ### T12: Every command explains itself (P-SELF-EXPLAINING, A33)
 
