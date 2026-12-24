@@ -7,7 +7,7 @@ import { framed } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { askedForKept, readWhatWasShown } from '../src/receiver/read-door.mjs';
 import { keptReadsIn } from '../src/receiver/kept-reads-folder.mjs';
-import { GIVEN_UP } from '../src/receiver/step-wait.mjs';
+import { GIVEN_UP, stepDeadline } from '../src/receiver/step-wait.mjs';
 import { READ } from '../src/receiver/commands.mjs';
 import { runSingleCommand } from '../src/command.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -85,7 +85,7 @@ test('an ask the board has not answered by the deadline is given up on and kept,
   const shown = messageSaying('the board never answers');
   const kept = await keptHere();
   const late = answeredLater();
-  const outcome = await readWhatWasShown({ reachPort: async () => ({ markRead: () => late.promise }), member: critic, kept, clock, timeout: 300, harness: HARNESS_ROWS.claude, input: shownTo(shown) });
+  const outcome = await readWhatWasShown({ reachPort: async () => ({ markRead: () => late.promise }), member: critic, kept, clock, until: stepDeadline(clock, 300), harness: HARNESS_ROWS.claude, input: shownTo(shown) });
   assert.deepEqual([outcome.kept, outcome.readFailed, outcome.gaveUp, await kept.held()], [[shown.id.toString()], GIVEN_UP, true, [shown.id.toString()]]);
   late.reject(new Error('the connection closed long after'));
   await new Promise((resolve) => setImmediate(resolve));

@@ -127,7 +127,7 @@ export const READ = harnessDoor({
     const input = await io.readStdin();
     const board = () => io.board({ timeout });
     const turn = async () => recordTurnBeside({ board, member, harness, given: { input }, at: await io.eventTime(), process: await io.harnessProcess() });
-    const { refusal, gaveUp, ...outcome } = await readWhatWasShown({ reachPort: async () => (await board()).port, member, harness, input, kept: await io.keptReads(member), clock: io.clock, timeout, turn, readFile: io.readFile, writeFile: io.writeFile });
+    const { refusal, gaveUp, ...outcome } = await readWhatWasShown({ reachPort: async () => (await board()).port, member, harness, input, kept: await io.keptReads(member), clock: io.clock, until: stepDeadline(io.clock, timeout), turn, readFile: io.readFile, writeFile: io.writeFile });
     return new Answer(outcome, { refusal: refusal && new BoardRefusal(refusal.code, refusal.message), gaveUp, told: stepTells({ ...outcome, refusal }, meaningOf(harness, eventNameOf(harness, { input }))) });
   },
 });

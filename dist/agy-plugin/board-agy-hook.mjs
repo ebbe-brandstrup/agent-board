@@ -4425,8 +4425,7 @@ async function turnRecordedBy(turn, until, clock) {
 }
 
 // src/receiver/read-door.mjs
-async function readWhatWasShown({ reachPort, member, harness, input, kept, clock, timeout: timeout2, turn, asking, readFile: readFile6, writeFile: writeFile3 }) {
-  const until = stepDeadline(clock, timeout2);
+async function readWhatWasShown({ reachPort, member, harness, input, kept, clock, until = stepDeadline(clock), turn, asking, readFile: readFile6, writeFile: writeFile3 }) {
   const walkOf = (shown, told) => answeredWalk(readStep({ shown, until, recordsTurn: turn !== void 0 }), readStepAnswers({ reachPort, member, kept, clock, told, turn, asking }), "the read step");
   let reading;
   try {
@@ -4610,18 +4609,16 @@ async function agyHook(name, { env, input, io: io2 }) {
     const turn = async () => recordTurnBeside({ board: io2.board, member, harness: harnessRow("agy"), given: { input, event: eventName, session: event.conversationId }, at: await io2.eventTime(), process: await io2.harnessProcess() });
     const until = stepDeadline(io2.clock);
     const turnRecorded = recordsTurnInItsReadStep ? {} : await turnRecordedBy(turn, until, io2.clock);
-    const answered3 = await answeredOrNothing(name, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2, turn, until }), recordsTurnInItsReadStep ? Infinity : until, io2.clock);
+    const answered3 = await answeredOrNothing(name, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2, turn, until }));
     const gaveUp = turnRecorded.gaveUp === true || answered3.gaveUp === true;
     return { stdout: answered3.stdout, stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow("agy"), eventName))) + answered3.stderr, ...gaveUp ? { gaveUp: true } : {} };
   } catch (error) {
     return { stdout: NOTHING, stderr: failureLine(name, error.message) };
   }
 }
-async function answeredOrNothing(name, answer, until, clock) {
+async function answeredOrNothing(name, answer) {
   try {
-    const done = await byDeadline(answer(), until, clock);
-    if (done.late) return { stdout: NOTHING, stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
-    const answered3 = done.value;
+    const answered3 = await answer();
     return typeof answered3 === "string" ? { stdout: answered3, stderr: "" } : { stderr: "", ...answered3 };
   } catch (error) {
     return { stdout: NOTHING, stderr: failureLine(name, error.message) };
@@ -4642,13 +4639,14 @@ function eventOf(input) {
   return event;
 }
 async function markFramedMessagesRead({ name, input, member, io: io2, turn, until }) {
-  const step = await readWhatWasShown({ reachPort: io2.port, member, harness: harnessRow("agy"), input, kept: await io2.keptReads(member), clock: io2.clock, timeout: until - io2.clock.now(), turn, readFile: io2.readFile, writeFile: io2.writeFile });
+  const step = await readWhatWasShown({ reachPort: io2.port, member, harness: harnessRow("agy"), input, kept: await io2.keptReads(member), clock: io2.clock, until, turn, readFile: io2.readFile, writeFile: io2.writeFile });
   return { stdout: NOTHING, stderr: toldLine(name, stepTells(step, meaningOf(harnessRow("agy"), "PostInvocation"))), ...step.gaveUp ? { gaveUp: true } : {} };
 }
-async function sendBackToStartReceiver({ event, member, pluginRoot, io: io2 }) {
+async function sendBackToStartReceiver({ name, event, member, pluginRoot, io: io2, until }) {
   const record = sendBackRecordOf(event);
-  const port = await io2.port();
-  const presence = await port.ownPresence(member);
+  const read2 = await byDeadline(io2.port().then((port) => port.ownPresence(member)), until, io2.clock);
+  if (read2.late) return { stdout: NOTHING, stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
+  const presence = read2.value;
   const here = { conversation: event.conversationId, harness: await io2.harnessProcess() };
   const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io2.readFile(event.transcriptPath)) };
   if (stopDecision({ presence, here, now, last: await lastSendBack(io2, record) }) === "nothing") return NOTHING;

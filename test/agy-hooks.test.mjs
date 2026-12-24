@@ -136,7 +136,7 @@ test("a pre-invocation hook whose board never answers its turn's record ends by 
   assert.deepEqual([answered, CLOCK.now() - startedAt], [{ stdout: '{}', stderr: "board-agy-hook pre-invocation: the start of your turn was not recorded, as the board did not answer by the deadline; the turn's next event that the board records starts it\n", gaveUp: true }, STEP_WAIT_MS]);
 });
 
-test("a stop hook whose board never answers, its turn's record nor its presence, ends by one deadline for the whole hook, prints {} and reports the lost end", async () => {
+test("a stop hook whose board never answers, its turn's record nor its presence, ends both waits by the hook's one deadline, prints {} and reports the lost end", async () => {
   const { io } = reaching();
   const neverAnswers = () => new Promise(() => {});
   const startedAt = CLOCK.now();
@@ -175,6 +175,14 @@ test('Stop sends the agent back with the instruction naming the receiver command
   const reaches = reaching({ present: false });
   const { stdout, stderr } = await run('stop', EVENTS.stop, reaches);
   assert.deepEqual([JSON.parse(stdout), stderr], [{ decision: 'continue', reason: stopInstruction(COMMAND) }, '']);
+});
+
+test('Stop that has decided to send the agent back answers continue though its deadline passes while it writes the record of it', async () => {
+  const reaches = reaching({ present: false });
+  const write = reaches.io.writeFile;
+  const slowWrite = async (file, text) => { CLOCK.advance(STEP_WAIT_MS * 2); await write(file, text); };
+  const { stdout, stderr, gaveUp } = await endedOrStillWaiting(agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: { ...reaches.io, writeFile: slowWrite } }));
+  assert.deepEqual([JSON.parse(stdout), stderr, gaveUp], [{ decision: 'continue', reason: stopInstruction(COMMAND) }, '', undefined]);
 });
 
 test('Stop answers {} where the member is present for its conversation', async () => {

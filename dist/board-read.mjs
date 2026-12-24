@@ -21159,8 +21159,7 @@ async function turnRecordedBy(turn, until, clock) {
 }
 
 // src/receiver/read-door.mjs
-async function readWhatWasShown({ reachPort, member, harness, input, kept, clock, timeout: timeout2, turn, asking, readFile: readFile6, writeFile: writeFile3 }) {
-  const until = stepDeadline(clock, timeout2);
+async function readWhatWasShown({ reachPort, member, harness, input, kept, clock, until = stepDeadline(clock), turn, asking, readFile: readFile6, writeFile: writeFile3 }) {
   const walkOf = (shown, told) => answeredWalk(readStep({ shown, until, recordsTurn: turn !== void 0 }), readStepAnswers({ reachPort, member, kept, clock, told, turn, asking }), "the read step");
   let reading;
   try {
@@ -21621,7 +21620,7 @@ var READ = harnessDoor({
     const input = await io2.readStdin();
     const board = () => io2.board({ timeout: timeout2 });
     const turn = async () => recordTurnBeside({ board, member, harness, given: { input }, at: await io2.eventTime(), process: await io2.harnessProcess() });
-    const { refusal, gaveUp, ...outcome2 } = await readWhatWasShown({ reachPort: async () => (await board()).port, member, harness, input, kept: await io2.keptReads(member), clock: io2.clock, timeout: timeout2, turn, readFile: io2.readFile, writeFile: io2.writeFile });
+    const { refusal, gaveUp, ...outcome2 } = await readWhatWasShown({ reachPort: async () => (await board()).port, member, harness, input, kept: await io2.keptReads(member), clock: io2.clock, until: stepDeadline(io2.clock, timeout2), turn, readFile: io2.readFile, writeFile: io2.writeFile });
     return new Answer(outcome2, { refusal: refusal && new BoardRefusal(refusal.code, refusal.message), gaveUp, told: stepTells({ ...outcome2, refusal }, meaningOf(harness, eventNameOf(harness, { input }))) });
   }
 });

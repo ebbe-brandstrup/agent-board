@@ -20,7 +20,7 @@ import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from './step-wait.
  * Runs the read step (`readStep`) for the messages a session shows it has: each message framed in
  * what the session's model was shown, read from the event as the harness's row says (`readOf`).
  * Nothing else writes read, so a hand-over that never reached a session leaves it unwritten. The
- * step ends by `STEP_WAIT_MS`, or by `timeout` where that comes first. Where what was shown
+ * step ends by `until`, `STEP_WAIT_MS` on where it is not given. Where what was shown
  * cannot be read, the step still records the turn and asks for the reads kept before, then throws.
  *
  * @param {object} input
@@ -31,7 +31,7 @@ import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from './step-wait.
  * @param {string} input.input what the event gave on standard input
  * @param {KeptReads} input.kept the member's kept reads on this board
  * @param {import('../system-clock.mjs').Clock} input.clock the clock the deadline is kept by
- * @param {number} [input.timeout] the door's own time limit, in milliseconds, where it has one
+ * @param {number} [input.until] when the step ends, in milliseconds since the epoch, as `stepDeadline` gives it
  * @param {() => Promise<{ turnFailed?: string }>} [input.turn] records the turn the event means, where the door records one
  * @param {Set<string>} [input.asking] the ids whose ask is still waiting on the board, which the
  *   door gives where it goes on after the step and must know whether it left an ask behind
@@ -40,8 +40,7 @@ import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from './step-wait.
  * @returns {Promise<ReturnType<typeof import('./read-step.mjs').readStepOutcome>>}
  * @throws {BoardRefusal} `bad-invocation` for input the row's event does not give, once the turn is recorded
  */
-export async function readWhatWasShown({ reachPort, member, harness, input, kept, clock, timeout, turn, asking, readFile, writeFile }) {
-  const until = stepDeadline(clock, timeout);
+export async function readWhatWasShown({ reachPort, member, harness, input, kept, clock, until = stepDeadline(clock), turn, asking, readFile, writeFile }) {
   const walkOf = (shown, told) => answeredWalk(readStep({ shown, until, recordsTurn: turn !== undefined }), readStepAnswers({ reachPort, member, kept, clock, told, turn, asking }), 'the read step');
   let reading;
   try {

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { readWhatWasShown } from '../src/receiver/read-door.mjs';
-import { STEP_WAIT_MS, byDeadline } from '../src/receiver/step-wait.mjs';
+import { STEP_WAIT_MS, byDeadline, stepDeadline } from '../src/receiver/step-wait.mjs';
 import { framed } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { virtualClock } from './support/values/clock.mjs';
@@ -54,7 +54,7 @@ async function neverAnsweredWithin(timeout) {
   const input = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's', prompt: framed({ id, thread: id, from: MemberId.parse('run/builder'), text: 'hi', verifiedBy: 'credential' }, { reader: MemberId.parse('run/critic') }) });
   const port = { markRead: () => new Promise(() => {}) };
   const startedAt = clock.now();
-  const outcome = await readWhatWasShown({ reachPort: async () => port, member: MemberId.parse('run/critic'), harness: HARNESS_ROWS.codex, input, kept, clock, timeout });
+  const outcome = await readWhatWasShown({ reachPort: async () => port, member: MemberId.parse('run/critic'), harness: HARNESS_ROWS.codex, input, kept, clock, until: stepDeadline(clock, timeout) });
   return { took: clock.now() - startedAt, kept: outcome.kept, ids: [id.toString()] };
 }
 

@@ -46,8 +46,8 @@ const HOOKS = {
  *   transcript, and the records `stop` and `post-invocation` keep, whose folder `writeFile` makes where it is missing; and
  *   the agy process the hook runs in, its parent, undefined where it cannot be read; and when the
  *   event was made, as the hook's process started
- * @returns {Promise<{ stdout: string, stderr: string, gaveUp?: true }>} what the hook prints and reports, and whether its read
- *   step gave up on an ask at its deadline
+ * @returns {Promise<{ stdout: string, stderr: string, gaveUp?: true }>} what the hook prints and reports, and whether it
+ *   gave up on a wait on the board at its deadline
  * @throws {BoardRefusal} `bad-invocation` for a name that is no hook of the plugin
  */
 export async function agyHook(name, { env, input, io }) {
@@ -61,7 +61,7 @@ export async function agyHook(name, { env, input, io }) {
     const turn = async () => recordTurnBeside({ board: io.board, member, harness: harnessRow('agy'), given: { input, event: eventName, session: event.conversationId }, at: await io.eventTime(), process: await io.harnessProcess() });
     const until = stepDeadline(io.clock);
     const turnRecorded = recordsTurnInItsReadStep ? {} : await turnRecordedBy(turn, until, io.clock);
-    const answered = await answeredOrNothing(name, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, until }), recordsTurnInItsReadStep ? Infinity : until, io.clock);
+    const answered = await answeredOrNothing(name, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, until }));
     const gaveUp = turnRecorded.gaveUp === true || answered.gaveUp === true;
     return { stdout: answered.stdout, stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow('agy'), eventName))) + answered.stderr, ...(gaveUp ? { gaveUp: true } : {}) };
   } catch (error) {
@@ -70,16 +70,13 @@ export async function agyHook(name, { env, input, io }) {
 }
 
 /**
- * The hook's answer, or `{}` with the failure reported where answering failed or `until` came first,
- * which it then gives up at; a read step ends by the hook's deadline itself, and tells what it gave up
- * on, so its hook is given `Infinity`. An answer is what the hook prints, or that with what it
- * reports and whether it gave up on an ask at its deadline.
+ * The hook's answer, or `{}` with the failure reported where answering failed. An answer is what the
+ * hook prints, or that with what it reports and whether it gave up on a wait at the hook's deadline,
+ * by which each answer ends every wait it makes on the board.
  */
-async function answeredOrNothing(name, answer, until, clock) {
+async function answeredOrNothing(name, answer) {
   try {
-    const done = await byDeadline(answer(), until, clock);
-    if (done.late) return { stdout: NOTHING, stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
-    const answered = done.value;
+    const answered = await answer();
     return typeof answered === 'string' ? { stdout: answered, stderr: '' } : { stderr: '', ...answered };
   } catch (error) {
     return { stdout: NOTHING, stderr: failureLine(name, error.message) };
@@ -109,24 +106,27 @@ function eventOf(input) {
  * reported on standard error, which agy logs, and the hook prints `{}` whatever came of it.
  */
 async function markFramedMessagesRead({ name, input, member, io, turn, until }) {
-  const step = await readWhatWasShown({ reachPort: io.port, member, harness: harnessRow('agy'), input, kept: await io.keptReads(member), clock: io.clock, timeout: until - io.clock.now(), turn, readFile: io.readFile, writeFile: io.writeFile });
+  const step = await readWhatWasShown({ reachPort: io.port, member, harness: harnessRow('agy'), input, kept: await io.keptReads(member), clock: io.clock, until, turn, readFile: io.readFile, writeFile: io.writeFile });
   return { stdout: NOTHING, stderr: toldLine(name, stepTells(step, meaningOf(harnessRow('agy'), 'PostInvocation'))), ...(step.gaveUp ? { gaveUp: true } : {}) };
 }
 
 /**
  * Sends the agent back to start a receiver as `stopDecision` says, remembering in the conversation's
  * own folder, which agy gives its hooks for their state, what stood when it did. The record is
- * written before the answer, so a send-back it could not record is never made.
+ * written before the answer, so a send-back it could not record is never made. Only the read of the
+ * board ends by the hook's deadline: once the hook has decided, the local write and the answer go on,
+ * so no send-back is remembered that was not made.
  *
  * The armed receiver, presence and the session and harness process they are for are read from one
  * state of the member's own record as its last write left it (`ownPresence`), so a receiver's arming
  * is never read as armed and not yet present, which would send the agent back a second time, and an
  * arming a lagging read has not seen is never missed, which would leave the session without one.
  */
-async function sendBackToStartReceiver({ event, member, pluginRoot, io }) {
+async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, until }) {
   const record = sendBackRecordOf(event);
-  const port = await io.port();
-  const presence = await port.ownPresence(member);
+  const read = await byDeadline(io.port().then((port) => port.ownPresence(member)), until, io.clock);
+  if (read.late) return { stdout: NOTHING, stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
+  const presence = read.value;
   const here = { conversation: event.conversationId, harness: await io.harnessProcess() };
   const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
   if (stopDecision({ presence, here, now, last: await lastSendBack(io, record) }) === 'nothing') return NOTHING;
