@@ -487,7 +487,7 @@ Dropped by the owner's ruling on M5's result; the journal holds the measurement 
       states: Claude Code first, then Codex, pi and agy. A harness not installed is left out, with that reason. A case
       that fails is fixed (a unit case first, as for any defect) or goes to the owner as the decision to declare that
       harness unsupported.
-- [ ] **Remove the stand-ins.** Audit each file that uses one: a rule it varies moves to a unit case of its core, what
+- [x] **Remove the stand-ins.** Audit each file that uses one: a rule it varies moves to a unit case of its core, what
       the flows prove is deleted, and what neither can hold is named in `TESTING.md` as a real-system or stand-in case
       with its reason.
 - [ ] **Break pass:** for each harness, remove one mapped event from its door and see its layer case fail, and stop
