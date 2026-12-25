@@ -76,7 +76,7 @@ one kind of fact, one step to the forwarder's pass, and one command.
 ### P-REFUSED: a post to a retired member
 
 The forwarder refuses it `retired`, naming the successor in the reason. It is judged after whether the sender may
-address the member, so a sender that may not learns nothing of the retirement. A post the board already
+address the member, so the refusal tells a sender that may not nothing of the retirement. A post the board already
 holds is judged as it is for any recipient, whether or not that one has been retired since: the retirement is asked about
 only where the board holds nothing under the post's id.
 
@@ -104,10 +104,12 @@ as an undeliverable fact is, and carries the successor's id and what it means fo
 **A returned message leaves the member's mailbox.** A message is unread while it has neither a read nor a return, and
 that one rule answers every place that asks: what a receiver is handed and what it leaves out as it commits a wake, how
 many messages wait, which hand-overs a wake record still keeps, and what an inbox lists as unread. So a message returned
-between a receiver's look and its wake is left out of the wake, as one read then is. One returned after the wake is
-committed has been handed over, and may still be read. `listen` passes over a returned message and still
-gives a later one that waits, even with a timeout of 0. On NATS each one passed over may lengthen that wait by one look,
-once, since it is then taken off the member's listening for good; the command says so. The message stays in the record, whole, to be shown to whoever may read it.
+between a receiver's look and its wake is left out of the wake, as one read then is. One returned after that has been handed over, and may still be
+read. The message stays in the record, whole, to be shown to whoever may read it.
+
+**`listen` is as it was.** It gives each message once, settled by being listened to and by nothing that became of the
+message, so one already read is still listened to, and so is one returned. Its caller learns what became of a message by
+asking for its facts, and the command says so.
 
 **The forwarder returns messages in every pass,** after it has decided the pass's requests and before it looks for
 undeliverable messages. It asks for the unread messages of each retired member, rather than for what changed since it
@@ -127,8 +129,7 @@ retired member that is false, so each also gives `retiredTo`, the successor, and
 session is doing is still given, since it can be running as its member is retired.
 
 On the local board a command reads the tables. On NATS a member does not hold them, so the forwarder publishes each
-retired member with its successor, and every member may look one up by its id, as it may a member's presence. The
-forwarder makes what is published equal to the tables at the start of each pass. An undone retirement is published as
+retired member with its successor, and every member may look one up by its id, as it may a member's presence. The forwarder makes what is published equal to the tables in each pass, once it has decided the pass's requests. An undone retirement is published as
 naming nobody rather than removed, so a second forwarder that was not looking still sees the change. A failure to publish
 is said and holds up no request.
 
@@ -173,7 +174,7 @@ every change of form.
 | Existing flow | What it assumed | What holds now |
 | --- | --- | --- |
 | A receiver's hand-over, and the wake record's dropping of messages no longer unread | a message leaves the unread list by being read | it leaves by a read or a return, and both are dropped alike |
-| `listen` | every post to the member is given once, and on NATS the wait passes its timeout by a stated bound | a returned one is passed over, and on NATS each may add as much again, once |
+| `listen` | every post to the member is given once, whatever became of it | unchanged, a returned one included |
 | `board facts` on an undeliverable message with a later read | the undeliverable fact always carries its advice | the advice is given with the outcome alone |
 | A kept read asked for again after a return | the message is unread until its read is held | the read is recorded beside the return |
 | The undeliverable step, and a local forwarder's idle ending | a message waits until it is read or undeliverable | a returned message waits for nothing |
@@ -196,7 +197,7 @@ root, and by the full gate afterwards. At `e15bc0d` a table with `retiredTo` or 
 | A51 | A post to a retired member is refused `retired`, naming the successor, only to a sender that may address the member; a recorded post asked for again is judged as before the retirement; the advice holds for the successor as its reader | the reason lacks the successor, it tells the successor to write to itself, an ungranted sender is told of the retirement, or a retry is refused |
 | A52 | The outcome is read, then returned, then undeliverable; neither fact of the forwarder's is written once a read is held; only the outcome carries a `means` | a return stands over a read, or is written after one, or an outranked fact still gives its advice |
 | A53 | A pass returns every unread message of a retired member, an undeliverable one among them, and no other; a second pass writes nothing | one is left, a read one is returned, or a fact is written twice |
-| A54 | On both boards a returned message is not handed over, to a session of any supported harness, nor counted as waiting, nor listened to; its text is still shown and its fact names the successor | any of them gives it, or the text is gone |
+| A54 | On both boards a returned message is not handed over, to a session of any supported harness, nor counted as waiting; its text is still shown and its fact names the successor | any of them gives it, or the text is gone |
 | A55 | `state`, `present` and `heartbeat` give `retiredTo` and what it means, and stop once the table no longer retires the member | any of them still says to wait, or a retirement undone is still told |
 | A56 | `inbox` lists a member's own messages without a grant and another's under one, and is refused `not-granted` otherwise; `show` and `facts` follow the same grant, and marking read does not | a reader without the grant is shown a message, or one with it marks it read |
 | A57 | `--unread` lists the messages with neither a read nor a return, an undeliverable one included; every item carries its facts, and one that cannot be read keeps its place | a read or returned message is listed as unread, or a damaged one ends the list |
@@ -212,5 +213,4 @@ entries.
 
 ## 6. Left to the builder
 
-The wording of each `means` and reason beyond what is stated here, how each board keeps a returned message out of its
-unread and listening lists, and the names of modules and tests.
+The wording of each `means` and reason beyond what is stated here, how each board keeps a returned message out of its unread list, and the names of modules and tests.

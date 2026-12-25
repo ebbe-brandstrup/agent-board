@@ -115,3 +115,14 @@ tasks, rules first. Whichever of this effort and owner-threads reaches `main` se
   a recorded post whose text is damaged.
 - Intended changes to the NATS permission cases and to A24's flow were unnamed, so a builder would have taken them for
   regressions. One case in the flow every harness shares was added, as `CLAUDE.md` asks for each guarantee.
+
+## 2026-12-25: review round 3, one finding, closed by taking a mechanism out
+
+- **`listen` no longer looks at returns.** Skipping returned messages had drawn a finding in every round: it spent the
+  wait, then broke the published bound, then needed a request for every message pulled, whose failure held the member's
+  later messages back. What they shared was that listening was made to depend on a message's outcome, which it does not:
+  a message already read is still listened to on both boards. It is left as it was, a returned message included. What is
+  given up is that a member which only listens may be given a message whose sender was told to write elsewhere; its facts
+  say so, and a read then recorded is the outcome.
+- Retirements are published after a pass's requests, so a slow write holds none up. Cases that undo a retirement wait for
+  a whole pass, since a pass under way may still hold the older tables. The outcomes move to a module of their own.
