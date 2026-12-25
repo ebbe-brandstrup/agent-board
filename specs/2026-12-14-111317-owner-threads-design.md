@@ -271,7 +271,8 @@ reply (F4). This is a pure rule over those values, `filing(turn)`:
    wake that only renews the board's receiver carries nothing to reply to, and its turn is not filed.
 
 Every post the door makes has an id minted in the turn record, so a retried hook posts the same posts. A door fails
-open as never-silent's doors do: a board refusal is reported on standard error and the session goes on.
+open as every door does: the session goes on, and its user is told by the harness's own means of showing a message,
+which agy has none of. What the board did not take stays in the turn record, and the next turn's end posts it.
 
 **A turn has ended when its harness's own record says so, not when a turn-end event fires.** Another hook can refuse
 the end, and the agent then ends the same turn again with another reply; hooks run side by side, so none of them knows.
@@ -342,7 +343,7 @@ The recorder's view gains the fields, the given thread and the new facts, so a v
 
 ## 5. What this effort needs from the others
 
-**From never-silent** (implementing):
+**From never-silent** (on `main`):
 
 - The member state record and `board state`, shown beside each thread's agent. Used as built.
 - The `undeliverable` fact, on the owner's messages sent from a reader to a session that cannot be reached. Used as
@@ -352,20 +353,24 @@ The recorder's view gains the fields, the given thread and the new facts, so a v
   While it runs nothing to him is judged undeliverable; while none runs, a post to him becomes undeliverable after the
   bound, which is true, and a later read through the reader is still recorded. Rejected, at never-silent's objection:
   exempting the member, which would leave posts to him in silence whenever no reader runs. If a reader of a person
-  needs a longer clock than a session, that is a per-member bound read by the same rule, added once never-silent is on
-  `main`.
-- The built door per harness, the harness contract document and the real-harness suite, which this effort extends with
+  needs a longer clock than a session, that is a per-member bound read by the same rule.
+- The built door per harness, the harness contract document and each harness's flow, which this effort extends with
   the prompt and turn-end doors, the contract's new entries (where prompt origin, the closing reply and per-turn
-  context come from) and one real-harness case per harness (§6).
+  context come from) and one case in each harness's flow (§6).
 
 **From the shared-board entry** (not started): structured fields on a post, and addressing by prefix. Both are on
 this effort's path, so this effort builds them, in the shape that entry describes, as its first steps, and removes
 them from that entry. It builds only addressing by prefix: reading by prefix and read-grant changes without a new NATS
 credential stay with that entry. The owner's threads do not need them, but a reader that shows an effort's agents
-talking to each other does, and is their consumer. Its other parts (retiring members,
-letting a finished group go, one read of what changed) are not needed. Letting a finished group go, when built, must
+talking to each other does, and is their consumer. Its other parts (letting a finished group go, one read of what
+changed) are not needed. Letting a finished group go, when built, must
 keep a thread the owner is in until he has finished it or the installation's rule removes it: a recorded constraint on
 that entry.
+
+**From the entry on retiring a member and reading another member's inbox** (being planned): nothing. A retired member's
+threads stay listed with the stamps their posts were made with, as a member's no longer defined do, and a post to it is
+refused by that entry's rule on whatever thread it is made. Both efforts change the grants, the decisions and the
+published views, so whichever reaches `main` second merges the other's.
 
 **Order.** The rules, as pure cores over values, depend only on `main`: records, grants, decisions, threads and
 filing. What stores and reads them follows never-silent, which replaces how a local board's members read the record,
@@ -373,7 +378,8 @@ and so do the doors, which extend its own.
 
 ## 6. Acceptance criteria
 
-Ids continue never-silent's. Each is a case in the package's suites; A44 is the real-harness suite.
+Ids continue never-silent's. Each is a case in the package's suites; A44 is a case in each harness's flow, which runs the
+installed harness against a scripted model.
 
 | Id | Claim | Scenario |
 | --- | --- | --- |
@@ -384,10 +390,10 @@ Ids continue never-silent's. Each is a case in the package's suites; A44 is the 
 | A38 | Where a post is filed is its latest `filed` fact. | A move changes the post's thread and keeps its read and answered facts; a move to `new` makes the post head a thread with its id; an agent moving a post it neither posted nor recorded is refused. |
 | A39 | Finished is derived from facts and reopened by any later post or filing. | Finished, then a post: open; finished, then a move in: open; finished, then a move out: finished; a thread emptied by moves is not listed. |
 | A40 | `filing(turn)` files each turn as ruled. | Hand-written turns: one prompt; three prompts in one turn; the agent naming an ask, two asks, and `new` for one message; a reader's message in the turn; messages from a reader on two threads in one turn, answered by the agent's own posts and not; a turn with no message of the owner's silent (unfiled), and said to be for no ask (nothing); the same turn spending a declared text, or holding another member's message (an aside, carrying the declarations' references), and with both a declared text and a typed prompt of his (his prompt and the reply filed as usual); an interrupted turn; a retried turn posting the same ids. |
-| A41 | Each harness's turn-end door reads the turn as its row says. | Each door fed the recorded events and transcripts of every case the probes measured (typed, typed while busy, wake, background completion, slash command, an end another hook refused) files the owner's messages and the reply as `filing` decides. |
+| A41 | Each harness's turn-end door reads the turn as its row says. | Each harness's reader of a turn, a pure core, given the recorded events and transcripts of every case the probes measured (typed, typed while busy, wake, background completion, slash command, an end another hook refused) files the owner's messages and the reply as `filing` decides. |
 | A42 | The prompt door tells the agent its ids, and posts nothing. | For each harness's recorded prompt events, the door's answer carries the minted id and the open asks in that harness's context shape, and no post is made; the Claude Code `Stop` door prints nothing. |
 | A43 | One read gives a reader every thread the owner is in, across efforts. | Threads with agents of several efforts under the owner's member alone, no other grant: `threads` lists each with fields, last writer, unread, finished and each agent's state; limited by kind it lists that kind alone, page by page, and with no such limit it lists conversations and unfiled threads and no aside; an aside he writes in, files into, or the agent posts to him in, is then listed. Limited to one effort's unfinished conversations, it lists those alone, and its first page counts them and those with an unread post; a finish, a read and a placing each change the count. |
-| A44 | Each harness posts the owner's ask and the agent's reply into one thread, against a real session, at every ship. | One case per harness in the real-harness suite: a typed prompt and its reply land in one new thread with the member's project and effort; a second prompt the agent files into the first ask with `board ask` joins it. |
+| A44 | Each harness posts the owner's ask and the agent's reply into one thread, against a real session, in every full gate. | One case, written once, in every harness's flow: a typed prompt and its reply land in one new thread with the member's project and effort; a second prompt the agent files into the first ask with `board ask` joins it. |
 | A45 | A member's entry says who it is, and every post is stamped from it. | `members` lists only whom the member may address, with fields and state, on both boards; a post by `board post` and one from the owner both carry the agent's project and effort; changing the entry changes no earlier post; two tables giving a member different fields are a fault; a member and a thread with no fields are listed. |
 | A46 | What a thread is about is its latest `placed` fact. | A thread with no effort, placed in one, is listed under it; placed again, under the other; its posts keep their stamps; a member with no post in it is refused. |
 | A47 | An attachment is readable by its recipient or the post is refused. | A file attached for a member whose entry maps two paths is read by the path the post names; with no folder, or one not there, the post is refused `no-attachments` and nothing is posted. |

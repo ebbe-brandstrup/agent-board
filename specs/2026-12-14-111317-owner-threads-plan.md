@@ -19,11 +19,11 @@ its section 4, criteria A34 to A47 in section 6, what is left to the builder in 
 
 ## Implementation handoff
 
-- **Branch:** `implement/owner-threads`, merging into `main`; `main` at `4e1e6e3` is merged in.
+- **Branch:** `implement/owner-threads`, merging into `main`; `main` at `e15bc0d`, never-silent included, is merged in.
 - **Phase one, now:** T1 to T5, pure cores and one measurement. They touch no adapter, receiver or harness door.
-- **Phase two, once never-silent is on `main`:** merge `main` first, then T6 to T15. Built earlier, T6 to T8 would be
-  written against local reads never-silent removes, and T10 to T13 against doors that do not exist. Re-read the files a
-  task names after that merge: the paths below are never-silent's as of its branch at `fee380f`.
+- **Phase two, now that never-silent is on `main`:** T6 to T15, checked against it.
+- **Beside it:** retiring a member and reading another member's inbox is being planned as an effort of its own, over the
+  same grants, decisions and views. Whichever reaches `main` second merges the other's.
 - **Order:** T1, T2, then T3 and T4 in either order; T5 any time. T6, T7, T8, then T9. T10, then T11 and T12; T13 to
   T15 last.
 - **Gates:** the brief's quick gate on each task; the files `TESTING.md`, "Integration tests by change", names for what
@@ -37,6 +37,9 @@ its section 4, criteria A34 to A47 in section 6, what is left to the builder in 
 - Every rule is a pure core with unit cases. A board port case proves storage or order only, on both boards.
 - A posted record is never changed. The forwarder alone writes the record and what is published from it.
 - A harness is a row of data and one built door; no core branches on a harness. All four reach the same guarantees.
+- A harness is run for real, with its model scripted, in every full gate (`harnessFlow`, `TESTING.md`). No case replays
+  a harness's events into a door: a recording is a value for a unit case of the reader that interprets it.
+- What an accepted harness gap in `KNOWN_LIMITATIONS.md` leaves out is filed at the member's next turn's end, never lost.
 - A door fails open, and prints only what its harness's event takes. The Claude Code `Stop` door prints nothing.
 - A member learns nothing of a message its grants do not show it, its id included.
 - Every command explains itself (never-silent's P-SELF-EXPLAINING): its contract is in the table `--help` prints.
@@ -284,7 +287,8 @@ as it was for a second run of the same turn's end but `answered`: `latest` is ke
 ### T12: The doors for pi and agy (P-DOORS, A41, A42)
 
 **Files, both:** modify `src/receiver/harness-rows.mjs` and each harness's built door; create `src/turn-door.mjs` (T11)
-and one reader per harness under `src/turns/`; tests `test/turns-<harness>.test.mjs`, `test/turn-door.integration.mjs`.
+and one reader per harness under `src/turns/`; tests
+`test/turns-<harness>.test.mjs`, `test/turn-door.test.mjs`, and `harnessFlow` for what only the real harness shows.
 
 **Produces:** a row's `turn` gives `promptOf(event)`, `turnOf({ event, record })` (T4's `turn`, less what the turn
 record holds) and `tell(text)`, the answer in that harness's shape. One turn door, shared by all four, reads them, runs
@@ -298,11 +302,19 @@ record holds) and `tell(text)`, the answer in that harness's shape. One turn doo
   end and when the turn then ends; for Claude Code, that `turn_duration` is written under every setting, and how the
   door can wait for it without holding the turn open. A harness that records no end goes to the owner before its door
   is built.
+- [ ] **A turn whose end no hook tells** is read from the harness's own record at the next turn's end and filed as a turn
+  of its own, with no reply: Escape in Claude Code and agy, and a model error in Codex. Claude Code's `StopFailure`
+  ends a turn with no reply. Codex ends an `Interrupt` hook after about three seconds, so what that door has not posted
+  by then stays in the turn record for the next end.
+- [ ] **pi's editor after Escape** holds the board's own frame above what he types. Sent, it is a typed prompt holding a
+  frame: the frame is the board's message and only the words beside it are his; with none, the prompt is not his.
+- [ ] **What agy's doors cannot say.** agy shows its user nothing a hook prints, so a filing the board refused is told to
+  nobody. It stays in the turn record as above; `KNOWN_LIMITATIONS.md`'s entry on agy gains it.
 - [ ] **Recordings:** copy each probe's events, and the transcript entries a reader needs, into `test/recordings/`,
   with personal paths, names and ids replaced. They include a refused end followed by a real one, a Claude Code prompt
   typed during the final text, a Codex interrupt, a Claude Code interrupt followed by a turn that ends, and agy's
   `/compact`, which its transcript marks as typed and which is no message of the owner's.
-- [ ] **Failing cases:** A41 for each recording, the expected filing written by hand; `an end another hook refused posts
+- [ ] **Failing cases:** A41 for each recording, over the harness's reader, the expected filing written by hand; `an end another hook refused posts
   nothing, and the end that follows posts its own reply once`; A42 for each harness; `a second
   run of the turn's end posts nothing twice`; `a board refusal leaves the harness's answer valid`; `without
   BOARD_MEMBER the door touches no board`.
@@ -313,7 +325,8 @@ record holds) and `tell(text)`, the answer in that harness's shape. One turn doo
 - [ ] **A flow,** `test/flows/owner-threads.flow.mjs`, on both boards and through the commands alone: the owner finds an
   agent with `members`, starts two asks, one wake hands both over, the agent answers each, one answer is moved, one
   thread finished and reopened by a later message, and `threads` shows each step.
-- [ ] **A case per harness** in the real-harness suite, as A44 states. One a harness cannot pass is fixed here or goes
+- [ ] **One case in `harnessFlow`,** run by every harness's flow in the full gate, as A44 states, with its model scripted
+  to run `board ask`. One a harness cannot pass is fixed here or goes
   to the owner; it is never a residual.
 - [ ] **Run** both, see each fail against a deliberate break, then green. **Commit.**
 
