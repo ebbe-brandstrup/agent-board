@@ -157,3 +157,22 @@ credential no longer grows with the lengths of the ids a member addresses. The a
 again after the merge. Its `mayPostUnder`, as committed there, takes a member that lists the posts to it for one that may
 not post, which T7 would make true of every member; that effort is changing it to look at the member's own facts by
 sender, which T7 does not list for a member that posts. The plan holds the case that proves the two meet.
+
+## 2026-12-25: the captain asked for the longer credential in this effort; the plan is still not approved
+
+The design's P-ROOM and the plan's T7 hold it; the tasks after it moved up by one, so the owner-threads note above means
+the plan's T8.
+
+- **The line is 1 MiB and the credential 4 KiB less,** the most a server can be made to take, so there is no next raise.
+  At 64 KiB the measurement gave the design's earlier table again, so its figures at 1 MiB compare with it.
+- **Inboxes are listed under every view name after all.** One name had been chosen for the room alone. With the room
+  there, it was a special case at every listing that bought nothing needed: 214 agents fit in the costliest case, against
+  338 under one name.
+- **A server left at 64 KiB was seen to fail badly.** Its member was refused `no-board`, sometimes with "maximum control
+  line exceeded" and more often with a bare connection reset, so the cause cannot be told from the error. Issuing
+  therefore connects once with the credential. Having `board provision` try a long line was the alternative: it asks the
+  question once, long before a credential needs it, and would refuse installations whose credentials all fit.
+- **The exposure before login was measured,** with 200 clients that send an unfinished line and wait: about 500 MiB at
+  1 MiB against 70 MiB at 64 KiB, held for the server's 2 seconds. `max_connections` counts such clients. The setting is
+  the whole server's, which matters where the board shares one.
+- An open connection costs the server about nine times its credential's length in memory.

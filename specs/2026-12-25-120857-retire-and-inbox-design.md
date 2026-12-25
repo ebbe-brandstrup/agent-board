@@ -17,9 +17,11 @@ was sent, not even to that member.
   not read ends in a fact that says it was returned and names the same successor. Its text stays.
 - A member lists what it was sent, all or only what is unread, with what became of each. A coordinator does the same
   for each member whose inbox it is granted.
+- On NATS, a coordinator holds the grants of some two hundred agents or more in one credential, and a credential the
+  server's settings do not take is refused to whoever issues it, with what to change.
 
-Both hold alike on the local board and on NATS, and in every harness: no harness's door changes, and the one place a
-session meets a returned message, being handed none, is in the part every receiver shares.
+The first two hold alike on the local board and on NATS, and in every harness: no harness's door changes, and the one
+place a session meets a returned message, being handed none, is in the part every receiver shares.
 
 **Non-goals.** Pushing anything to a sender: it learns of a returned message as it learns of an undeliverable one, by
 asking for its facts. Sending a returned message on to the successor. Retiring by prefix, removing a retired member's
@@ -45,7 +47,7 @@ grant already given, and what a member says and what it is told are different th
 
 The board's shape stands: tables that say who a member is and what it may do, one record of posts and facts that the
 forwarder alone writes, and commands that read what is published from it. This effort adds two words to a table's entry,
-one kind of fact, one step to the forwarder's pass, and one command.
+one kind of fact, one step to the forwarder's pass, and one command, and it raises how long a NATS credential may be.
 
 ### P-ENTRY: what a member's entry says
 
@@ -151,17 +153,53 @@ recorder granted an inbox records it, and a coordinator may reply in such a thre
 recipient's alone.
 
 **On NATS a grant is part of the credential,** so a coordinator is issued a new one when an agent is added, as `read`
-grants require now. Listing under each of a member's four view names would leave room for about
-half as many agents as listing under one. An inbox is therefore listed under one name. Reads that need that name at once take turns. How many agents a
-coordinator's credential then holds, measured by issuing it against the 61,440 bytes one may take:
+grants require now. An inbox is listed under every view name its reader has, as everything else it lists is, so nothing
+that lists asks which name it may use. Listing under one name alone would make a credential about half as long, and was
+rejected: it is a rule of its own at every listing, and makes reads that need that name take turns.
+
+### P-ROOM: how long a NATS credential may be
+
+A credential carries all of a member's grants, and a client sends it to the server on one protocol line as it connects.
+Two limits bound it. The server takes a line up to its `max_control_line`, which the installation sets. And the server
+refuses any credential over 1 MiB, which no setting changes.
+
+**The board asks an installation for a line of 1 MiB, and issues a credential up to 4 KiB short of that,** which leaves
+room for the rest of the line and stays under the server's own bound. It is the most a server can be made to take, so
+the limit is not raised again; a member that needs more needs grants that name a group, which the roadmap holds. The
+agents a coordinator's credential then holds, measured by issuing it:
 
 | Ids of the coordinator and its agents | Inbox and posts read, agents addressing ids of one length | The same, of two lengths | Inbox alone read |
 | --- | --- | --- | --- |
-| 28 and 47 characters | 22 | 14 | 46 |
-| 9 and 15 characters | 30 | 19 | 64 |
+| 28 and 47 characters | 274 | 214 | 381 |
+| 9 and 15 characters | 363 | 283 | 501 |
 
 A length is an id's number of segments: a `read` grant takes room for each length its member may address, as it does
 without this effort.
+
+**An installation changes its server before it issues longer credentials.** It sets `max_control_line` to 1 MiB and
+restarts the server. A server left at the 64 KiB the board asked for before still takes every credential that fits in
+that, and ends the connection of a longer one, often with nothing said, so a member would be told only that the board
+cannot be reached.
+
+**So issuing proves the credential.** Once a credential is recorded as issued, so that it can be revoked, `board issue`
+connects with it once, asks for nothing, and answers only if the server took it. Otherwise it gives no credential, and
+its refusal names the credential's length and the setting. It asks the server rather than the installation's word for
+the setting, which a server does not tell its clients. A setting lowered after a credential was issued is not seen
+until its member connects.
+
+**What a longer line costs,** measured on nats-server 2.15.3:
+
+- **Whoever can reach the server can make it hold more, before it has logged in.** The server keeps an unfinished first
+  line until the client completes it or its time to log in, 2 seconds by default, is up. 200 such clients took the
+  server from 20 MiB to about 500 MiB of memory with a line of 1 MiB, and to about 70 MiB with one of 64 KiB. The
+  setting is the server's, so it holds for every account on it. The server's `max_connections`, 65,536 by default, counts these
+  clients: at 50, the same 200 took it to about 140 MiB. So the board's instructions ask an installation to set
+  `max_connections` to what its members and its memory allow, and to let only networks it trusts reach the server. A
+  full server also turns members away, so the limit bounds the memory and does not end the exposure.
+- **A connected member's memory follows its credential.** 100 connections with credentials of about 320 KiB took about
+  290 MiB, and with 22 KiB about 25 MiB.
+- **Every connection sends the whole credential,** and each command makes one. The longest connected in under 40 ms on
+  one machine, over TCP, TLS and WebSocket. To send 1 MiB within the server's 2 seconds takes about 4 Mbit/s.
 
 ### P-FORM: what is stored changes
 
@@ -180,7 +218,10 @@ every change of form.
 | The undeliverable step, and a local forwarder's idle ending | a message waits until it is read or undeliverable | a returned message waits for nothing |
 | A post retried under its id | the recorded post answers | unchanged, whoever has been retired since |
 | A reply to a message from a member retired since | the reply also marks its parent read and answered | the reply is refused and marks nothing; the recipient's own read still does |
-| A NATS member's credential | a member that posts lists what it sent and not what it was sent | it lists its own inbox as well, under one view name, whatever words its tables use |
+| A NATS member's credential | a member that posts lists what it sent and not what it was sent | it lists its own inbox as well, as one that posts to nobody does already, whatever words its tables use |
+| `board issue` | a credential within the board's limit is one the server takes | the server has taken it once, or it is not given |
+| A server set up for the board, and every other account on it | a client that has not logged in can have it hold 64 KiB | 1 MiB, once the installation raises the line |
+| An installation that keeps its 64 KiB line | every credential the board issues connects | those that fit still do, and a longer one is refused as it is issued |
 | The recorder | a reader's records are what it sent, was sent, and what those it reads sent | and what was sent to those whose inbox it reads |
 | Faults in the tables | a fault leaves a member without grants | a retirement's fault takes only the retirement |
 
@@ -188,8 +229,9 @@ every change of form.
 
 Rules are proven by unit tests of the cores, what each board stores by the board port suite on both boards, and the main
 flow by one flow on both. Each is checked with `node --test` on the file its plan task names, from the repository's
-root, and by the full gate afterwards. At `e15bc0d` a table with `retiredTo` or `inbox` is refused whole, and there is no
-`inbox` command, so each new behaviour fails before its code.
+root, and by the full gate afterwards. At `e15bc0d` a table with `retiredTo` or `inbox` is refused whole, there is no
+`inbox` command, a credential over 61,440 bytes is refused, and `board issue` prints one the server does not take, so
+each new behaviour fails before its code.
 
 | Id | Behaviour | Fails when |
 | --- | --- | --- |
@@ -201,15 +243,17 @@ root, and by the full gate afterwards. At `e15bc0d` a table with `retiredTo` or 
 | A55 | `state`, `present` and `heartbeat` give `retiredTo` and what it means, and stop once the table no longer retires the member | any of them still says to wait, or a retirement undone is still told |
 | A56 | `inbox` lists a member's own messages without a grant and another's under one, and is refused `not-granted` otherwise; `show` and `facts` follow the same grant, and marking read does not | a reader without the grant is shown a message, or one with it marks it read |
 | A57 | `--unread` lists the messages with neither a read nor a return, an undeliverable one included; every item carries its facts, and one that cannot be read keeps its place | a read or returned message is listed as unread, or a damaged one ends the list |
-| A58 | On NATS the server lets a member list and get exactly the inboxes it is granted, under one view name | the server refuses a granted read or allows another |
+| A58 | On NATS the server lets a member list and get exactly the inboxes it is granted, and a coordinator of 200 agents, inbox and posts read, has a credential the issuer mints | the server refuses a granted read or allows another, or the credential is `too-large` |
 | A59 | A recorder granted an inbox records it, and the view holds a returned fact's successor | the message or the successor is missing |
 | A60 | A board and a view of the earlier form are refused | either is read |
+| A62 | A server set up as the board asks takes the longest credential the issuer mints; a longer one is refused `too-large` | the server refuses one the issuer mints |
+| A63 | `board issue` gives a credential only once the server has taken it; one longer than the server's line is refused, naming its length and `max_control_line` | a credential the server ends the connection of is printed, or the refusal says only that the server cannot be reached |
 | A61 | Main flow, both boards: a coordinator sees its agent's unread message, retires the agent, the sender reads `returned` with the successor, a new post is refused `retired`, and the inbox shows nothing unread | any step differs |
 
 **Preserved:** a board whose tables use neither word behaves as before. The existing suites hold that, unchanged but
 for these, each intended: the form; the order of outcomes; what lists the kinds of fact; where an outranked fact's advice
-is asserted; and on NATS what a credential lists, since a member lists its own inbox and the forwarder removes unread
-entries.
+is asserted; how many members make a credential too long; and on NATS what a credential lists, since a member
+lists its own inbox and the forwarder removes unread entries.
 
 ## 6. Left to the builder
 

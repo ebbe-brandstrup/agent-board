@@ -4,23 +4,25 @@
 > superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** a member is retired by naming its successor in its grants entry, which refuses posts to it and returns what it
-had not read, and a member lists its own inbox, or another's under a grant.
+had not read, and a member lists its own inbox, or another's under a grant, with room on NATS for some two hundred.
 
 **Architecture:** the grants core reads two new words of an entry. The forwarder's pass gains one step that writes a
 `returned` fact for each unread message of a retired member, through a store each board provides, as the undeliverable
-step does. An inbox is one new port operation over what both boards already publish.
+step does. An inbox is one new port operation over what both boards already publish. A NATS credential may be as long as a server
+can be made to take, and issuing one proves that the server takes it.
 
 **Tech stack:** Node 24 ESM, `node --test`, SQLite and NATS JetStream as they are used now. No new dependency.
 
 **Spec:** [`2026-12-25-120857-retire-and-inbox-design.md`](2026-12-25-120857-retire-and-inbox-design.md). Its parts
-(P-…) and criteria (A50 to A61) are named here and not restated.
+(P-…) and criteria (A50 to A63) are named here and not restated.
 
 **Journal:** [`journal.md`](../efforts/2026-12-25-retire-and-inbox/journal.md).
 
 ## Implementation handoff
 
 - **Branch:** `implement/retire-and-inbox`, merging into `main`.
-- **Order:** T1, T2, T3, T4, T5, T6, T7, T8, T9, T10. T6 needs T1 and, for its NATS part, T5; T7 needs only T1.
+- **Order:** T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11. T6 needs T1 and, for its NATS part, T5; T7 needs none; T8 needs T1
+  and T7.
 - **Gates:** `node --run quick-gate` on each task, and the integration files the task names. The full gate runs once, at
   the final commit.
 - **Shared files.** The owner-threads effort changes `src/grants.mjs`, `src/records.mjs`, `src/forwarder/decisions.mjs`,
@@ -28,10 +30,12 @@ step does. An inbox is one new port operation over what both boards already publ
   a task that touches one; what conflicts is merge work. Two efforts that raise a form to the same number do not
   conflict, and a board of one would then be read by the other, so T2 names the board's form in words, and each merge of
   `main` checks both forms against what `main` holds.
-- **What owner-threads changes under T7, once `main` holds it.** A NATS address names its recipient in one token, so one
+- **Where the user's documentation goes is open.** The `README.md` steps below say what a reader must be told; where it
+  is told waits for the captain's answer.
+- **What owner-threads changes under T8, once `main` holds it.** A NATS address names its recipient in one token, so one
   sender's posts are one filter whoever they are to. The design's table then has one size where it has two, and A58's
   case one kind of recipient: measure both again. `mayPostUnder` reads back from a credential whether its member may
-  post. It must not take a member's listing of its own inbox for a sign that it may not: T7 adds a case that a poster
+  post. It must not take a member's listing of its own inbox for a sign that it may not: T8 adds a case that a poster
   which lists its own inbox is still read as one that may post.
 
 ## Global constraints
@@ -58,7 +62,9 @@ step does. An inbox is one new port operation over what both boards already publ
 6. **A coordinator that retired its agent to itself, and posts to it or reads what became of its message:** it is told
    it is the successor, not to write to itself. T1.
 7. **An inbox read by a coordinator whose credential predates the grant (NATS):** refused `not-granted` in the board's
-   words, never an empty list. T8.
+   words, never an empty list. T9.
+8. **A server still set to the 64 KiB line (NATS):** its members' credentials that fit go on connecting, and issuing a
+   longer one says which setting to change. T7.
 
 ---
 
@@ -278,36 +284,80 @@ bucket and write none; the forwarder may write them all.
 - [ ] **Run** those files and `test/board-port-local.integration.mjs`, `test/board-port-nats.integration.mjs`,
   `test/nats-provision.integration.mjs`; fail, implement, green; `node --run check:docs`. **Build. Commit.**
 
-### T7: A NATS credential carries its inbox grants (P-INBOX, A58)
+### T7: A credential as long as a server can take, proven as it is issued (P-ROOM, A62, A63)
 
-**Files:** modify `src/nats/permissions.mjs`, `src/nats/connect.mjs`, `src/nats/board-client.mjs`,
-`src/nats/stream-views.mjs`, `src/nats/subjects.mjs`; tests `test/nats-permissions.test.mjs`,
+**Files:** modify `src/nats/layout.mjs`, `src/nats/credential.mjs`, `src/nats/installation.mjs`, `src/subcommands.mjs`
+(what `issue` does and refuses), `README.md` (setting up a NATS server), `TESTING.md` (its real-system cases and the
+server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; tests `test/nats-credential.test.mjs`,
+`test/nats-connection.integration.mjs`, `test/nats-doors.integration.mjs`.
+
+**Produces:**
+
+- `MAX_CONTROL_LINE_BYTES` is `1024 * 1024`. `MAX_CREDENTIAL_BYTES` stays 4 KiB below it, and its contract gains the
+  second bound: a server refuses a credential over 1 MiB whatever its line.
+- `mintCredential` also gives `bytes`, its JWT's length.
+- `refusalOfAnIssued(error, { member: MemberId, bytes: number }) -> unknown` in `src/nats/credential.mjs`: a `no-board`
+  refusal becomes one of the same code that says the server was reached and then did not take the member's credential of
+  `bytes` bytes, that a server whose `max_control_line` is under `MAX_CONTROL_LINE_BYTES` takes none this long, that the
+  installation sets it and restarts the server, then issues again, and what the server said. Any other error is given
+  back as it is.
+- `issue` mints, records the user key, connects once with the credential through `connectWith`, closes, and only then
+  answers. Recording comes first, so whatever was ever usable can be revoked, and so a server out of reach is
+  refused before the credential is tried.
+- `natsServerPerFile({ line })` and `startedServer({ line })`: the server's `max_control_line`,
+  `MAX_CONTROL_LINE_BYTES` by default.
+
+- [ ] **Failing cases,** in `test/nats-credential.test.mjs`: `A63 a credential the server did not take is refused with its
+  length and the setting that bounds it`, over a `no-board` refusal, with `max_control_line` and the length in the reason;
+  `a refusal of an issued credential for any other cause is given back as it is`, over `not-granted` and an error that is
+  no refusal.
+- [ ] **Update** the case that a credential longer than a server's line is refused `too-large`: its reader reads and
+  addresses 1,400 members where it had 600, which now fit.
+- [ ] **Failing real-system cases.** In `test/nats-connection.integration.mjs`: `A62 the server takes a credential as long
+  as the issuer mints`: `mintUser` with subjects added until the credential is within 1 KiB of `MAX_CREDENTIAL_BYTES`,
+  which then connects. In `test/nats-doors.integration.mjs`, on a server with a line of 16 KiB: `A63 issuing a credential
+  longer than the server's line prints none, and says which setting to raise`, for a member with ten to read, while one
+  with none is issued. The server's end of the connection arrives as its own words or as a reset, so the case asserts the
+  code, the setting and the length, never the server's text.
+- [ ] **README,** in setting up a NATS server: `max_control_line` of 1 MiB; that an installation with a shorter line sets
+  it and restarts the server before it issues credentials, which upgrading asks of it anyway, since the board's form
+  changes; what the line lets a client that has not logged in hold, for every account on the server; and so to set
+  `max_connections` to what the members and the server's memory allow, and to let only trusted networks reach it.
+- [ ] **TECH_DEBT:** "On NATS, a recorder's credential reads at most about thirty members" is rewritten to what then holds.
+  A credential is bounded at 1 MiB by the server itself: a recorder reads at most 732 members with 14-character ids, and
+  a member that may post 1,313, measured as the entry says. What stays owed is the design's cost of a long line, before
+  login and for each connection. It is revisited with grants by prefix or group, which shorten the credential and let the
+  line come down. The entry after it, on a watching recorder's consumers, says "The member limit above bounds N", which
+  now bounds little: it says so.
+- [ ] **Run** `node --test test/nats-credential.test.mjs test/nats-connection.integration.mjs
+  test/nats-doors.integration.mjs`; fail, implement, green; `node --run check:docs`. **Build. Commit.**
+
+### T8: A NATS credential carries its inbox grants (P-INBOX, A58)
+
+**Files:** modify `src/nats/permissions.mjs`; tests `test/nats-permissions.test.mjs`,
 `test/nats-server-permissions.integration.mjs`.
 
-**Consumes:** T1's `mayReadInbox`. **Produces:**
+**Consumes:** T1's `mayReadInbox`, T7's limit. **Produces:**
 
 - For each other member whose inbox it may read, a credential gets that member's posts and facts by recipient, and lists
-  those two filters and its unread entries, under the first of the member's view names alone. A member lists its own
-  posts and facts by recipient under that name too; one that posts to nobody keeps listing them under all four.
-  The existing case that a reader that may post lists no facts and no posts to it changes: it lists its own, under one
-  name, and still no facts of those it reads.
-- `viewsAdmitted(permissions, stream, filter) -> string[]`: the view names a credential may list the filter under, which
-  `listing` and `following` choose from in place of all four, so no caller names a view.
+  those two filters and its unread entries. Every member lists its own posts and facts by recipient, as one that posts to
+  nobody does now. Each is listed under all of the member's view names, as every listing is, so `listing` and `following`
+  do not change. The existing case that a reader that may post lists no facts and no posts to it changes: it lists its
+  own, and still no facts of those it reads.
 - `inboxFilters(permissions, whose) -> { posts, facts, unread } | undefined`, undefined where the credential does not
   carry them.
 - `postFiltersUnder` gains the same posts, so the forwarder's look-up of a message follows the grant.
 
 - [ ] **Failing cases,** in `test/nats-permissions.test.mjs`: `A58 an inbox grant lets a member get and list one member's
-  messages, facts and unread entries, under one view name, and nothing of another's`; `a filter is listed only under the
-  names the credential admits`; `A58 a coordinator of a 28-character id with 12 agents of 47-character ids, each addressing
-  ids of two lengths, read and inbox both, has a credential the issuer mints`, two below the measured limit so that a
-  later permission has room.
+  messages, facts and unread entries, and nothing of another's`; `A58 a coordinator of a 28-character id with 200 agents of
+  47-character ids, each addressing ids of two lengths, read and inbox both, has a credential the issuer mints`, below the
+  214 measured so that a later permission has room.
 - [ ] **Failing case,** in `test/nats-server-permissions.integration.mjs`: `A58 the server lets a member list an inbox it
   is granted, and refuses one it is not`.
 - [ ] **Run** both files; fail, implement, green; then `test/board-port-nats.integration.mjs` and
   `test/recorder.integration.mjs`. **Build. Commit.**
 
-### T8: `board inbox` (P-INBOX, A56, A57, A59)
+### T9: `board inbox` (P-INBOX, A56, A57, A59)
 
 **Files:** create `src/inbox.mjs`, `src/local/inbox.mjs`, `src/nats/inbox.mjs`; modify `src/adapter.mjs`, both adapters,
 `src/listing.mjs`, `src/local/history.mjs` (a recorder's sources), `src/subcommands.mjs` (`inbox`, and in `show` and
@@ -315,7 +365,7 @@ bucket and write none; the forwarder may write them all.
 `test/inbox.test.mjs`, `test/listing.test.mjs`, the port suite, `test/board-command.integration.mjs`,
 `test/nats-member-operations.integration.mjs`.
 
-**Consumes:** T1, T2's `isUnread`, T7's `inboxFilters`. **Produces:**
+**Consumes:** T1, T2's `isUnread`, T8's `inboxFilters`. **Produces:**
 
 - The port operation `inbox(reader, whose, { unread: boolean }) -> Promise<InboxItem[]>`, oldest first in the board's
   order, `InboxItem` being a post with `facts`, or `{ id, unreadable }`.
@@ -345,7 +395,7 @@ member whose inbox it may read.
   issued is refused not-granted until a new one is`.
 - [ ] **Run** those files on both boards; fail, implement, green; `node --run check:docs`. **Build. Commit.**
 
-### T9: The flow and the documents (A61)
+### T10: The flow and the documents (A61)
 
 **Files:** create `test/flows/retired-member.flow.mjs`; modify `test/support/places/real-harness/harness-flow.mjs`, `README.md`, `TESTING.md` (the flow's row),
 `TECH_DEBT.md`.
@@ -366,13 +416,13 @@ member whose inbox it may read.
   and that on a local board a retirement takes effect once a forwarder runs, which any board
   command of the user who owns the board folder starts. The example
   table is `json`. The upgrade paragraph already tells a user of a changed form what to do; confirm it holds.
-- [ ] **TECH_DEBT:** in "On NATS, a recorder's credential reads at most about thirty members", what an inbox grant adds
+- [ ] **TECH_DEBT:** in the entry T7 rewrote on the length of a NATS credential, what an inbox grant adds
   and the design's table of agents, with what it depends on.
 - [ ] **Run** `BOARD_COMMANDS_FROM=dist node --test test/flows/retired-member.flow.mjs`, the same for each installed harness's
   flow file, and `node --run check:docs`.
   **Commit.**
 
-### T10: The record, last
+### T11: The record, last
 
 - [ ] **Merge `main`.** Where it changed `BOARD_FORM` or `VIEW_FORM`, give each a value neither side has used. Remove "Retiring a member, and reading another member's inbox" from `ROADMAP.md`, whole. The
   shared-board entry beside it mentions it as shipped or not at all.
