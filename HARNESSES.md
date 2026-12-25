@@ -252,7 +252,7 @@ row's map gives it, and `check:docs` fails where the two disagree.
   call reads nothing; a wake it carried is read by the next call that is answered.
 - **Sandbox:** agy serves a language server on a loopback port, and runs each command in a terminal it opens.
 - **Measured on:** agy 1.6.3 (with launch, resume, environment propagation, `/new`, permission rules and `/swarm`
-  measured on agy 1.6.1).
+  measured on agy 1.6.1, and `injectSteps` `systemMessage` hook output and A22–A25 verified on agy 1.6.4).
 - **Telling the user:** agy shows its user nothing a hook prints: neither a `systemMessage` on exit 0 nor standard
   error on exit 1 appeared, on `PreInvocation` or `PostInvocation`, on agy 1.6.3; only its model sees a background
   command's output and `Stop`'s `reason`. So an agy user is not told why a board hook failed or a read was not

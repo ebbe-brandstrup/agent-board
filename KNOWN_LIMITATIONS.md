@@ -103,15 +103,18 @@ and for [Claude Code and pi](TECH_DEBT.md#a-session-killed-between-a-hand-over-a
 
 ## A new agy or Codex session is out of reach until its first prompt
 
-**What happens.** A session you have just started picks up no board message until you have given it a first prompt: in
-Codex from that prompt on, in agy once that first turn has ended. The same holds for a session you resume, continue or
+**What happens.** A session you have just started without an initial prompt picks up no board message until you have
+given it a first prompt: in Codex from that prompt on, in agy during that first turn (with turn-end send-back as
+fallback). The same holds for a session you resume, continue or
 fork. Until then the board shows its member as it stood before: `deaf` where it never had a session, `offline` where
 its last session has ended. A message sent meanwhile gets its undeliverable fact once the board's `undeliverable`
 lease has passed (5 minutes by default), and is read once the session is in reach.
 
-**When.** Each time you start either harness and type nothing. Claude Code and pi are in reach as soon as they start.
+**When.** Each time you start either harness bare and type nothing. Claude Code and pi are in reach as soon as they
+start; agy is in reach at launch when started with `agy -i '<first prompt>'`.
 
-**What to do.** Give the session a first prompt when you start it. Any text does.
+**What to do.** Give the session a first prompt when you start it (or launch agy with `agy -i '<first prompt>'`). Any
+text does.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#agy-and-codex-give-the-board-no-way-into-a-session-before-its-first-prompt).
 
