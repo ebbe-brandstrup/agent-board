@@ -128,6 +128,11 @@ import { requireWithinLimit } from './text-limit.mjs';
  * - `memberState(member)` resolves to `{ state, since?, means }`, the member's state now (`stateOf`) and
  *   what it means (`meaningOfState`), with the
  *   recorded harness process checked on this host; `since` is absent where it is unknown.
+ * - `members(reader)` resolves to whom `reader` may address, in the order of their ids as text, each
+ *   `{ id, project?, effort?, role?, files?, state, since? }`: what its entry in the grants says of it
+ *   and its state now. It follows the grants tables as they change, on the networked board once the
+ *   forwarder has published them. It refuses `not-granted` for a reader the grants do not define, and
+ *   on the networked board for one no forwarder has published a list for.
  * - `heartbeat(member, ttl)` renews a waiter lease for a member with no harness, `ttl` milliseconds
  *   from now, as a `heartbeat` event (`applyBaseline`): it takes the member's record where the
  *   member is not present, and leaves it where it is, as a receiver armed and still listening. It
@@ -181,11 +186,11 @@ import { requireWithinLimit } from './text-limit.mjs';
  *
  * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function,
- *   memberState: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
+ *   memberState: Function, members: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
  *   armedReceiver: Function, unreadCount: Function, lastWake: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'members', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

@@ -2816,7 +2816,7 @@ function requireWithinLimit(text2) {
 }
 
 // src/adapter.mjs
-var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "releaseHandOver", "markRead", "recordInTheLog", "heartbeat", "recordBaseline", "recordLayer", "memberState", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "records", "mayPost"]);
+var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "releaseHandOver", "markRead", "recordInTheLog", "heartbeat", "recordBaseline", "recordLayer", "memberState", "members", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "records", "mayPost"]);
 function asPort(implementation) {
   const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== "function");
   if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(", ")}`);
@@ -3617,6 +3617,215 @@ function unconfirmed(id, failure) {
   return new BoardRefusal("unconfirmed", why, { id: id.toString() });
 }
 
+// src/grants.mjs
+var TABLE = { members: "object" };
+var GRANT_LISTS = { address: "mayAddress", read: "mayRead", record: "mayRecord" };
+var PREFIXED_LIST = "address";
+var DESCRIPTION = { user: "text?", project: "line?", effort: "line?", role: "line?", files: "object?" };
+var ENTRY = { ...Object.fromEntries(Object.keys(GRANT_LISTS).map((list) => [list, "list?"])), ...DESCRIPTION };
+var FILES = { at: "path", seen: "path?" };
+function grantsFromTables(tables) {
+  const faults = [];
+  const accepted = tables.flatMap((table) => {
+    const read2 = readTable(table);
+    if (read2.fault === void 0) return [read2];
+    faults.push(read2.fault);
+    return [];
+  });
+  const { merged, conflicts } = mergedEntries(accepted);
+  faults.push(...conflicts);
+  const defined = new Set(merged.keys());
+  for (const { name, members: members2 } of accepted) faults.push(...danglingGrants(name, members2, defined));
+  const members = new Map([...merged].map(([id, entry]) => [id, permissionsFromEntry(entry, defined)]));
+  return Object.freeze({ members, faults: Object.freeze(faults.map(Object.freeze)) });
+}
+function mayPost(grants, from, to) {
+  const target = requireMemberId(to).toString();
+  return permissionsOfMember(grants, from)?.mayAddress.has(target) ?? false;
+}
+function mayPostAny(grants, member) {
+  return permissionsOfMember(grants, member)?.isPoster ?? false;
+}
+function mayRead(grants, reader, whose) {
+  const target = requireMemberId(whose);
+  const permissions = permissionsOfMember(grants, reader);
+  if (permissions === void 0) return false;
+  return target.equals(reader) || permissions.mayRead.has(target.toString());
+}
+function mayRecord(grants, recorder, from) {
+  const target = requireMemberId(from).toString();
+  return permissionsOfMember(grants, recorder)?.mayRecord.has(target) ?? false;
+}
+function addressable(grants, member) {
+  return [...permissionsOfMember(grants, member)?.mayAddress ?? []].sort().map((id) => MemberId.parse(id));
+}
+function memberFields(grants, member) {
+  return given(permissionsOfMember(grants, member), ["project", "effort", "role"]);
+}
+function stampFor(grants, from, to) {
+  const [sender, recipient] = [from, to].map((member) => given(permissionsOfMember(grants, member), ["project", "effort"]));
+  return Object.keys(sender).length > 0 ? sender : recipient;
+}
+function filesOf(grants, member) {
+  return permissionsOfMember(grants, member)?.files;
+}
+function isDefined(grants, member) {
+  return permissionsOfMember(grants, member) !== void 0;
+}
+function refuseUnlessDefined(grants, member) {
+  if (isDefined(grants, member)) return;
+  const text2 = member.toString();
+  const causes = grants.faults.filter(({ members }) => members === void 0 || members.includes(text2)).map(({ why }) => `; ${why}`);
+  throw new BoardRefusal("not-granted", `${member} is not a member the grants define${causes.join("")}`);
+}
+function requesters(grants) {
+  const left = grants.faults.flatMap(({ members }) => members ?? []);
+  return [.../* @__PURE__ */ new Set([...grants.members.keys(), ...left])].map((id) => MemberId.parse(id));
+}
+function userOf(grants, member) {
+  return permissionsOfMember(grants, member)?.user;
+}
+function given(permissions, fields) {
+  return Object.fromEntries(fields.filter((field) => permissions?.[field] !== void 0).map((field) => [field, permissions[field]]));
+}
+function permissionsOfMember(grants, member) {
+  return grants.members.get(requireMemberId(member).toString());
+}
+function readTable({ name, text: text2 }) {
+  let table;
+  try {
+    table = JSON.parse(text2);
+  } catch (error) {
+    return { fault: refusedTable(name, `it is not JSON: ${error.message}`, void 0) };
+  }
+  try {
+    const { members } = shaped(table, TABLE, { code: "bad-grants", what: "a grants table" });
+    const entries = Object.entries(members).map(([id, entry]) => [parsedMemberText(id), checkedEntry(id, entry)]);
+    return { name, members: new Map(entries) };
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return { fault: refusedTable(name, error.message, namedMembers(table)) };
+  }
+}
+function checkedEntry(id, entry) {
+  const checked = shaped(entry, ENTRY, { code: "bad-grants", what: `the grants of ${id}` });
+  for (const list of Object.keys(GRANT_LISTS)) checked[list] = (checked[list] ?? []).map((granted) => parsedGrant(list, granted));
+  if (checked.files !== void 0) checked.files = checkedFiles(id, checked.files);
+  return checked;
+}
+function parsedGrant(list, granted) {
+  return list === PREFIXED_LIST && MemberPrefix.isWritten(granted) ? parsedText(MemberPrefix, granted) : parsedMemberText(granted);
+}
+function checkedFiles(id, files) {
+  const { at, seen = at } = shaped(files, FILES, { code: "bad-grants", what: `the files folder of ${id}` });
+  return Object.freeze({ at, seen });
+}
+function refusedTable(name, why, members) {
+  return { table: name, why: `the board refused the grants table ${name}, so it grants nothing: ${why}`, members };
+}
+function namedMembers(table) {
+  const members = table?.members;
+  if (members === null || typeof members !== "object" || Array.isArray(members)) return void 0;
+  return Object.keys(members).flatMap((id) => {
+    try {
+      return [parsedMemberText(id)];
+    } catch {
+      return [];
+    }
+  });
+}
+function mergedEntries(accepted) {
+  const byMember = /* @__PURE__ */ new Map();
+  for (const { name, members } of accepted) {
+    for (const [id, entry] of members) byMember.set(id, [...byMember.get(id) ?? [], { name, entry }]);
+  }
+  const merged = /* @__PURE__ */ new Map();
+  const conflicts = [];
+  for (const [id, entries] of byMember) {
+    const contradictions = Object.keys(DESCRIPTION).flatMap((field) => contradictionIn(id, field, entries));
+    if (contradictions.length === 0) merged.set(id, unitedEntry(entries.map(({ entry }) => entry)));
+    conflicts.push(...contradictions);
+  }
+  return { merged, conflicts };
+}
+function unitedEntry(entries) {
+  const lists = Object.keys(GRANT_LISTS).map((list) => [list, [...new Set(entries.flatMap((entry) => entry[list]))]]);
+  return Object.assign({}, ...entries, Object.fromEntries(lists));
+}
+function contradictionIn(id, field, entries) {
+  const giving = entries.filter(({ entry }) => entry[field] !== void 0).map(({ name, entry }) => ({ name, value: JSON.stringify(entry[field]) }));
+  if (new Set(giving.map(({ value }) => value)).size <= 1) return [];
+  const named = giving.map(({ name, value }) => `${name} the ${field} ${value}`).join(" and ");
+  return [{ table: giving.map(({ name }) => name).join(", "), why: `the grants tables contradict each other on the ${field} of ${id}, ${named}, so no table grants ${id} anything`, members: [id] }];
+}
+function danglingGrants(name, members, defined) {
+  return [...members].flatMap(([id, entry]) => Object.keys(GRANT_LISTS).flatMap((list) => entry[list].filter((granted) => !MemberPrefix.isWritten(granted) && !defined.has(granted)).map((granted) => ({
+    table: name,
+    why: `the ${list} grants of ${id} in ${name} name ${granted}, which no grants table defines, so that grant grants nothing`,
+    members: []
+  }))));
+}
+function permissionsFromEntry(entry, defined) {
+  const permissions = Object.fromEntries(Object.entries(GRANT_LISTS).map(([list, permission]) => [permission, new Set(entry[list].flatMap((granted) => definedBy(granted, defined)))]));
+  const isPoster = permissions.mayAddress.size > 0 || entry[PREFIXED_LIST].some((granted) => MemberPrefix.isWritten(granted));
+  return { ...permissions, isPoster, ...given(entry, Object.keys(DESCRIPTION)) };
+}
+function definedBy(granted, defined) {
+  if (!MemberPrefix.isWritten(granted)) return defined.has(granted) ? [granted] : [];
+  const prefix = MemberPrefix.parse(granted);
+  return [...defined].filter((id) => prefix.covers(MemberId.parse(id)));
+}
+function parsedMemberText(text2) {
+  return parsedText(MemberId, text2);
+}
+function parsedText(kind, text2) {
+  try {
+    return kind.parse(text2).toString();
+  } catch (error) {
+    throw new BoardRefusal("bad-grants", `the grants table names an invalid member id: ${error.message}`);
+  }
+}
+function mayShow(grants, reader, message) {
+  if (permissionsOfMember(grants, reader) === void 0) return false;
+  const { from, to } = message;
+  return to !== void 0 && requireMemberId(to).equals(reader) || from !== void 0 && mayRead(grants, reader, from);
+}
+
+// src/member-list.mjs
+var LIST = { members: "list" };
+var LISTED = { id: "text", project: "line?", effort: "line?", role: "line?", files: "object?" };
+var FILES2 = { at: "path", seen: "path" };
+var REFUSAL6 = { code: "bad-record", what: "a member's list of whom it may address" };
+function memberListOf(grants, reader) {
+  refuseUnlessDefined(grants, reader);
+  return addressable(grants, reader).map((id) => {
+    const files = filesOf(grants, id);
+    return Object.freeze({ id, ...memberFields(grants, id), ...files === void 0 ? {} : { files } });
+  });
+}
+function serialiseMemberList(list) {
+  return JSON.stringify({ members: list });
+}
+function parseMemberList(text2) {
+  return shaped(parsedJson(text2, REFUSAL6), LIST, REFUSAL6).members.map((entry) => {
+    const { id, files, ...fields } = shaped(entry, LISTED, REFUSAL6);
+    return Object.freeze({
+      id: holding(REFUSAL6, () => MemberId.parse(id)),
+      ...fields,
+      ...files === void 0 ? {} : { files: Object.freeze(shaped(files, FILES2, REFUSAL6)) }
+    });
+  });
+}
+async function withStates(list, memberState) {
+  return Promise.all(list.map(async (member) => {
+    const { state, since } = await memberState(member.id);
+    return { ...member, state, ...since === void 0 ? {} : { since } };
+  }));
+}
+function statesSaid(listed2) {
+  return Object.fromEntries(listed2.map(({ state }) => [state, meaningOfState(state)]));
+}
+
 // src/session-id.mjs
 var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 var CONSTRUCTION3 = /* @__PURE__ */ Symbol("SessionId construction");
@@ -3676,25 +3885,25 @@ var RECORD2 = {
     out: { ...BASELINE_FIELDS, turnSince: "time?" }
   }
 };
-var REFUSAL6 = { code: "bad-record", what: "a member's record" };
+var REFUSAL7 = { code: "bad-record", what: "a member's record" };
 function serialiseMemberRecord(record) {
   return JSON.stringify(record);
 }
 function parseMemberRecord(text2) {
-  return recordOf(parsedJson(text2, REFUSAL6));
+  return recordOf(parsedJson(text2, REFUSAL7));
 }
 function recordOf(plain) {
-  const fields = kinded(plain, RECORD2, REFUSAL6);
+  const fields = kinded(plain, RECORD2, REFUSAL7);
   refuseHalfALease(fields);
-  holding(REFUSAL6, () => requireRecordedSession(fields.session));
-  if (fields.waiter !== void 0) holding(REFUSAL6, () => BoardId.parse(fields.waiter));
+  holding(REFUSAL7, () => requireRecordedSession(fields.session));
+  if (fields.waiter !== void 0) holding(REFUSAL7, () => BoardId.parse(fields.waiter));
   const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
   const turnHarness = fields.turnHarness === void 0 ? {} : { turnHarness: harnessProcessOf(fields.turnHarness) };
   return Object.freeze({ ...fields, ...harness, ...turnHarness });
 }
 function refuseHalfALease({ waiter, waiterEnded: waiterEnded2, until, waiterSince }) {
   if (waiterEnded2 === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
-  throw new BoardRefusal(REFUSAL6.code, `${REFUSAL6.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
+  throw new BoardRefusal(REFUSAL7.code, `${REFUSAL7.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
 }
 function isTurnOfItsProcess(record) {
   return mayBeSameProcess(record.harness, record.turnHarness);
@@ -3871,6 +4080,16 @@ var SUBCOMMANDS = commandTable({
     refuses: BOARD_REFUSALS,
     run: async ({ id }, io2) => (await io2.port()).memberState(id)
   },
+  members: {
+    form: "--as <id>",
+    does: "Lists the members that <id> may post to, to choose a recipient by who it is and by whether it is there to read. A grant of a prefix covers every member under it, one defined later and <id> itself included.",
+    prints: "{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, state, since }, where a field its grants entry does not give is left out, as is `since` where it is unknown; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `state` is as `board state` gives it, and `means` says once, for each state among them, what it means for a message posted now, and what to do.",
+    refuses: { ...BOARD_REFUSALS, "not-granted": "the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential" },
+    run: async ({ as }, io2) => {
+      const members = await (await io2.port()).members(as);
+      return { members, means: statesSaid(members) };
+    }
+  },
   posts: {
     form: "--as <id> --from <id>",
     does: "Lists the posts the member --from sent, to a member --as that may read them.",
@@ -4039,12 +4258,12 @@ var DEFAULT_LEASES = Object.freeze({
 });
 var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
-var REFUSAL7 = { code: "bad-config", what: "the board's leases" };
+var REFUSAL8 = { code: "bad-config", what: "the board's leases" };
 function timingOf(settings, clock, { deadline: deadline2 = Infinity } = {}) {
   return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2 });
 }
 function checkedLeases(settings) {
-  return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL7);
+  return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL8);
 }
 
 // src/config.mjs
@@ -4055,7 +4274,7 @@ var ADAPTERS = {
 };
 var DEFAULT_WAKE_INTERVAL_MS = 1e4;
 var DEFAULT_KEPT_READS_FOR_MS = 365 * 24 * 60 * 6e4;
-var REFUSAL8 = { code: "bad-config", what: "the board configuration" };
+var REFUSAL9 = { code: "bad-config", what: "the board configuration" };
 var PLATFORMS = {
   win32: {
     paths: path.win32,
@@ -4075,7 +4294,7 @@ function readConfig({ env, platform, readFile: readFile6, homedir: homedir2 }) {
   refuseStateWithoutBoard(env);
   const rules = PLATFORMS[platform === "win32" ? "win32" : "other"];
   const place = env.BOARD_CONFIG ? namedPlace(env, rules) : usersPlace(env, rules, homedir2);
-  const configured = kinded(loadFile(readFile6, place.location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL8);
+  const configured = kinded(loadFile(readFile6, place.location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL9);
   const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, place) } : natsBoard(configured);
   const { leases } = configured;
   return Object.freeze({
@@ -4225,170 +4444,6 @@ function modeOf(parts) {
 import { chmod, mkdir, stat } from "node:fs/promises";
 import { userInfo as userInfo2 } from "node:os";
 import path5 from "node:path";
-
-// src/grants.mjs
-var TABLE = { members: "object" };
-var GRANT_LISTS = { address: "mayAddress", read: "mayRead", record: "mayRecord" };
-var PREFIXED_LIST = "address";
-var DESCRIPTION = { user: "text?", project: "line?", effort: "line?", role: "line?", files: "object?" };
-var ENTRY = { ...Object.fromEntries(Object.keys(GRANT_LISTS).map((list) => [list, "list?"])), ...DESCRIPTION };
-var FILES = { at: "path", seen: "path?" };
-function grantsFromTables(tables) {
-  const faults = [];
-  const accepted = tables.flatMap((table) => {
-    const read2 = readTable(table);
-    if (read2.fault === void 0) return [read2];
-    faults.push(read2.fault);
-    return [];
-  });
-  const { merged, conflicts } = mergedEntries(accepted);
-  faults.push(...conflicts);
-  const defined = new Set(merged.keys());
-  for (const { name, members: members2 } of accepted) faults.push(...danglingGrants(name, members2, defined));
-  const members = new Map([...merged].map(([id, entry]) => [id, permissionsFromEntry(entry, defined)]));
-  return Object.freeze({ members, faults: Object.freeze(faults.map(Object.freeze)) });
-}
-function mayPost(grants, from, to) {
-  const target = requireMemberId(to).toString();
-  return permissionsOfMember(grants, from)?.mayAddress.has(target) ?? false;
-}
-function mayPostAny(grants, member) {
-  return (permissionsOfMember(grants, member)?.mayAddress.size ?? 0) > 0;
-}
-function mayRead(grants, reader, whose) {
-  const target = requireMemberId(whose);
-  const permissions = permissionsOfMember(grants, reader);
-  if (permissions === void 0) return false;
-  return target.equals(reader) || permissions.mayRead.has(target.toString());
-}
-function mayRecord(grants, recorder, from) {
-  const target = requireMemberId(from).toString();
-  return permissionsOfMember(grants, recorder)?.mayRecord.has(target) ?? false;
-}
-function stampFor(grants, from, to) {
-  const [sender, recipient] = [from, to].map((member) => given(permissionsOfMember(grants, member), ["project", "effort"]));
-  return Object.keys(sender).length > 0 ? sender : recipient;
-}
-function isDefined(grants, member) {
-  return permissionsOfMember(grants, member) !== void 0;
-}
-function refuseUnlessDefined(grants, member) {
-  if (isDefined(grants, member)) return;
-  const text2 = member.toString();
-  const causes = grants.faults.filter(({ members }) => members === void 0 || members.includes(text2)).map(({ why }) => `; ${why}`);
-  throw new BoardRefusal("not-granted", `${member} is not a member the grants define${causes.join("")}`);
-}
-function requesters(grants) {
-  const left = grants.faults.flatMap(({ members }) => members ?? []);
-  return [.../* @__PURE__ */ new Set([...grants.members.keys(), ...left])].map((id) => MemberId.parse(id));
-}
-function userOf(grants, member) {
-  return permissionsOfMember(grants, member)?.user;
-}
-function given(permissions, fields) {
-  return Object.fromEntries(fields.filter((field) => permissions?.[field] !== void 0).map((field) => [field, permissions[field]]));
-}
-function permissionsOfMember(grants, member) {
-  return grants.members.get(requireMemberId(member).toString());
-}
-function readTable({ name, text: text2 }) {
-  let table;
-  try {
-    table = JSON.parse(text2);
-  } catch (error) {
-    return { fault: refusedTable(name, `it is not JSON: ${error.message}`, void 0) };
-  }
-  try {
-    const { members } = shaped(table, TABLE, { code: "bad-grants", what: "a grants table" });
-    const entries = Object.entries(members).map(([id, entry]) => [parsedMemberText(id), checkedEntry(id, entry)]);
-    return { name, members: new Map(entries) };
-  } catch (error) {
-    if (!(error instanceof BoardRefusal)) throw error;
-    return { fault: refusedTable(name, error.message, namedMembers(table)) };
-  }
-}
-function checkedEntry(id, entry) {
-  const checked = shaped(entry, ENTRY, { code: "bad-grants", what: `the grants of ${id}` });
-  for (const list of Object.keys(GRANT_LISTS)) checked[list] = (checked[list] ?? []).map((granted) => parsedGrant(list, granted));
-  if (checked.files !== void 0) checked.files = checkedFiles(id, checked.files);
-  return checked;
-}
-function parsedGrant(list, granted) {
-  return list === PREFIXED_LIST && MemberPrefix.isWritten(granted) ? parsedText(MemberPrefix, granted) : parsedMemberText(granted);
-}
-function checkedFiles(id, files) {
-  const { at, seen = at } = shaped(files, FILES, { code: "bad-grants", what: `the files folder of ${id}` });
-  return Object.freeze({ at, seen });
-}
-function refusedTable(name, why, members) {
-  return { table: name, why: `the board refused the grants table ${name}, so it grants nothing: ${why}`, members };
-}
-function namedMembers(table) {
-  const members = table?.members;
-  if (members === null || typeof members !== "object" || Array.isArray(members)) return void 0;
-  return Object.keys(members).flatMap((id) => {
-    try {
-      return [parsedMemberText(id)];
-    } catch {
-      return [];
-    }
-  });
-}
-function mergedEntries(accepted) {
-  const byMember = /* @__PURE__ */ new Map();
-  for (const { name, members } of accepted) {
-    for (const [id, entry] of members) byMember.set(id, [...byMember.get(id) ?? [], { name, entry }]);
-  }
-  const merged = /* @__PURE__ */ new Map();
-  const conflicts = [];
-  for (const [id, entries] of byMember) {
-    const contradictions = Object.keys(DESCRIPTION).flatMap((field) => contradictionIn(id, field, entries));
-    if (contradictions.length === 0) merged.set(id, unitedEntry(entries.map(({ entry }) => entry)));
-    conflicts.push(...contradictions);
-  }
-  return { merged, conflicts };
-}
-function unitedEntry(entries) {
-  const lists = Object.keys(GRANT_LISTS).map((list) => [list, [...new Set(entries.flatMap((entry) => entry[list]))]]);
-  return Object.assign({}, ...entries, Object.fromEntries(lists));
-}
-function contradictionIn(id, field, entries) {
-  const giving = entries.filter(({ entry }) => entry[field] !== void 0).map(({ name, entry }) => ({ name, value: JSON.stringify(entry[field]) }));
-  if (new Set(giving.map(({ value }) => value)).size <= 1) return [];
-  const named = giving.map(({ name, value }) => `${name} the ${field} ${value}`).join(" and ");
-  return [{ table: giving.map(({ name }) => name).join(", "), why: `the grants tables contradict each other on the ${field} of ${id}, ${named}, so no table grants ${id} anything`, members: [id] }];
-}
-function danglingGrants(name, members, defined) {
-  return [...members].flatMap(([id, entry]) => Object.keys(GRANT_LISTS).flatMap((list) => entry[list].filter((granted) => !MemberPrefix.isWritten(granted) && !defined.has(granted)).map((granted) => ({
-    table: name,
-    why: `the ${list} grants of ${id} in ${name} name ${granted}, which no grants table defines, so that grant grants nothing`,
-    members: []
-  }))));
-}
-function permissionsFromEntry(entry, defined) {
-  const permissions = Object.entries(GRANT_LISTS).map(([list, permission]) => [permission, new Set(entry[list].flatMap((granted) => definedBy(granted, defined)))]);
-  return { ...Object.fromEntries(permissions), ...given(entry, Object.keys(DESCRIPTION)) };
-}
-function definedBy(granted, defined) {
-  if (!MemberPrefix.isWritten(granted)) return defined.has(granted) ? [granted] : [];
-  const prefix = MemberPrefix.parse(granted);
-  return [...defined].filter((id) => prefix.covers(MemberId.parse(id)));
-}
-function parsedMemberText(text2) {
-  return parsedText(MemberId, text2);
-}
-function parsedText(kind, text2) {
-  try {
-    return kind.parse(text2).toString();
-  } catch (error) {
-    throw new BoardRefusal("bad-grants", `the grants table names an invalid member id: ${error.message}`);
-  }
-}
-function mayShow(grants, reader, message) {
-  if (permissionsOfMember(grants, reader) === void 0) return false;
-  const { from, to } = message;
-  return to !== void 0 && requireMemberId(to).equals(reader) || from !== void 0 && mayRead(grants, reader, from);
-}
 
 // src/local/folder-owner.mjs
 function membersFolderRefusal({ grants, userIds, member, uid, what }) {
@@ -5939,7 +5994,7 @@ function deepFrozen(value) {
 var RECORD3 = { last: "time?", runs: "object", holders: "object?" };
 var HAND_OVER = { state: "text", since: "time" };
 var HAND_OVER_STATES = /* @__PURE__ */ new Set(["handed", "released"]);
-var REFUSAL9 = { code: "bad-record", what: "a member's wake record" };
+var REFUSAL10 = { code: "bad-record", what: "a member's wake record" };
 var EMPTY_WAKE_RECORD = Object.freeze({ last: void 0, runs: Object.freeze({}), holders: Object.freeze({}) });
 function lastWakeOf(record) {
   return record.last;
@@ -5986,24 +6041,24 @@ function serialiseWakeRecord(record) {
   return JSON.stringify({ ...record.last === void 0 ? {} : { last: timeText(record.last) }, runs, ...holders });
 }
 function parseWakeRecord(text2) {
-  const { last, runs, holders = {} } = shaped(parsedJson(text2, REFUSAL9), RECORD3, REFUSAL9);
+  const { last, runs, holders = {} } = shaped(parsedJson(text2, REFUSAL10), RECORD3, REFUSAL10);
   const lastMs = last === void 0 ? void 0 : msOfTime(last);
   const parsedRuns = Object.entries(runs).map(([session, run2]) => [sessionKey(session), parsedRun(run2)]);
   const parsedHolders = Object.entries(holders).map(([session, holder]) => [sessionKey(session), harnessProcessOf(holder)]);
   return frozenRecord(lastMs, Object.fromEntries(parsedRuns), Object.fromEntries(parsedHolders));
 }
-var sessionKey = (session) => holding(REFUSAL9, () => SessionId.parse(session)).toString();
+var sessionKey = (session) => holding(REFUSAL10, () => SessionId.parse(session)).toString();
 function parsedRun(run2) {
   if (run2 === null || typeof run2 !== "object" || Array.isArray(run2)) throw new BoardRefusal("bad-record", "a run in a member's wake record must map message ids to their hand-overs");
   return Object.fromEntries(Object.entries(run2).map(([id, handOver]) => [messageId(id), parsedHandOver(handOver)]));
 }
 function parsedHandOver(handOver) {
-  const { state, since } = shaped(handOver, HAND_OVER, REFUSAL9);
+  const { state, since } = shaped(handOver, HAND_OVER, REFUSAL10);
   if (!HAND_OVER_STATES.has(state)) throw new BoardRefusal("bad-record", `a hand-over in a member's wake record is handed or released, not ${JSON.stringify(state)}`);
   return { state, since: msOfTime(since) };
 }
 function messageId(id) {
-  return holding(REFUSAL9, () => BoardId.parse(id)).toString();
+  return holding(REFUSAL10, () => BoardId.parse(id)).toString();
 }
 function checkedHandOver({ session, ids, ...rest }) {
   return { ...rest, session: requireSessionId(session), ...ids === void 0 ? {} : { ids: ids.map((id) => BoardId.parse(String(id)).toString()) } };
@@ -6702,6 +6757,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
     memberState: members.memberState,
+    members: async (reader) => withStates(memberListOf(await readGrants(folder.grants), reader), members.memberState),
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
     ownPresence: members.ownPresence,
@@ -18768,7 +18824,7 @@ function withCalls(nc, calls) {
 // src/nats/layout.mjs
 var STREAM = "BOARD";
 var REQUESTS2 = "REQUESTS";
-var BUCKETS = Object.freeze({ presence: "presence", unread: "unread", wakes: "wakes", forwarders: "forwarders", issued: "issued" });
+var BUCKETS = Object.freeze({ presence: "presence", unread: "unread", wakes: "wakes", addressable: "addressable", forwarders: "forwarders", issued: "issued" });
 var MARKER_TTL = "1s";
 var REQUEST_NAME_HEADER = "Board-Request";
 var SLOTS = MAX_OUTBOX_ENTRIES;
@@ -18789,6 +18845,7 @@ function bucketOptions() {
     [BUCKETS.presence]: { history: 1, allow_direct: true },
     [BUCKETS.unread]: { history: 1, allow_direct: true, markerTTL: 1e3 },
     [BUCKETS.wakes]: { history: 1, allow_direct: false },
+    [BUCKETS.addressable]: { history: 1, allow_direct: true },
     [BUCKETS.forwarders]: { history: 1, allow_direct: true, markerTTL: 1e3 },
     [BUCKETS.issued]: { history: 1, allow_direct: true }
   };
@@ -19489,7 +19546,7 @@ var REVOKING = `${END}.revoking`;
 var tokens = (member) => member.toSubjectTokens();
 var digest = (member) => createHash2("sha256").update(member.toString()).digest("hex").slice(0, 40);
 var VIEWS = 4;
-var stars = (length) => "*.".repeat(length);
+var ID_TOKEN = { post: 3, fact: 4 };
 var SUBJECTS = Object.freeze({
   form: "board.form",
   post: (address) => `board.post.${addressText(address)}`,
@@ -19509,16 +19566,20 @@ var SUBJECTS = Object.freeze({
     return { key, ...parseAddress(address, "fact subject") };
   },
   parseAddress: (text2) => parseAddress(text2, "message address"),
-  postsTo: (member) => `board.post.${tokens(member)}.${END}.>`,
-  factsTo: (member) => `board.fact.*.${tokens(member)}.${END}.>`,
-  postsFrom: (from, length) => `board.post.${stars(length)}${END}.*.${tokens(from)}`,
-  factsFrom: (from, length) => `board.fact.*.${stars(length)}${END}.*.${tokens(from)}`,
-  withId: (filter, id) => filter.endsWith(`.${END}.>`) ? `${filter.slice(0, -1)}${id}.>` : filter.replace(`.${END}.*.`, `.${END}.${id}.`),
+  postsTo: (member) => `board.post.${member}.>`,
+  factsTo: (member) => `board.fact.*.${member}.>`,
+  postsFrom: (from) => `board.post.*.*.${tokens(from)}`,
+  factsFrom: (from) => `board.fact.*.*.*.${tokens(from)}`,
+  withId: (filter, id) => {
+    const parts = filter.split(".");
+    const at = ID_TOKEN[parts[1]];
+    return [...parts.slice(0, at), id, ...parts[at] === ">" ? [">"] : parts.slice(at + 1)].join(".");
+  },
   requestsOf: (member) => `req.${digest(member)}.*`,
   refusalsOf: (member) => `board.refused.${tokens(member)}.${END}.>`,
   doneOf: (member) => `board.done.${tokens(member)}.${END}.>`,
   memberKey: (member) => tokens(member),
-  unreadOf: (member) => `${tokens(member)}.${END}.>`,
+  unreadOf: (member) => `${member}.>`,
   issued: (member, user) => `${tokens(member)}.${END}.${user}`,
   issuedTo: (member) => `${tokens(member)}.${END}.*`,
   revoking: REVOKING,
@@ -19528,16 +19589,15 @@ var SUBJECTS = Object.freeze({
   inboxPrefix: (member) => `_INBOX.${tokens(member)}.${END}`
 });
 function addressText({ to, id, from }) {
-  return `${tokens(to)}.${END}.${id}.${tokens(from)}`;
+  return `${to}.${id}.${tokens(from)}`;
 }
 function parseAddress(text2, what) {
-  const parts = typeof text2 === "string" ? text2.split(".") : [];
-  const end = parts.indexOf(END);
+  const [to, id, ...from] = typeof text2 === "string" ? text2.split(".") : [];
   try {
     return Object.freeze({
-      to: MemberId.fromSubjectTokens(parts.slice(0, end).join(".")),
-      id: BoardId.parse(parts[end + 1]),
-      from: MemberId.fromSubjectTokens(parts.slice(end + 2).join("."))
+      to: MemberId.parse(to),
+      id: BoardId.parse(id),
+      from: MemberId.fromSubjectTokens(from.join("."))
     });
   } catch (error) {
     if (error instanceof BoardRefusal) throw notA(what, text2);
@@ -19625,16 +19685,16 @@ function permissionsFor(grants, member) {
   refuseUnlessDefined(grants, member);
   const key = SUBJECTS.memberKey(member);
   const sources = sourcesRead(grants, member);
-  const postsFrom = sources.map(({ from, length }) => SUBJECTS.postsFrom(from, length));
-  const factsFrom = sources.map(({ from, length }) => SUBJECTS.factsFrom(from, length));
+  const postsFrom = sources.map(SUBJECTS.postsFrom);
+  const factsFrom = sources.map(SUBJECTS.factsFrom);
   const listener = SUBJECTS.listener(member);
   const views = SUBJECTS.views(member);
-  const ownKeys = (bucket) => `$KV.${bucket}.${key}.=.>`;
+  const ownUnread = `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`;
   const records2 = [SUBJECTS.postsTo(member), SUBJECTS.factsTo(member), ...postsFrom, ...factsFrom];
   const listed2 = mayPostAny(grants, member) ? postsFrom : records2;
   const listings = [
     ...listed2.map((filter) => [STREAM, filter]),
-    [`KV_${BUCKETS.unread}`, ownKeys(BUCKETS.unread)],
+    [`KV_${BUCKETS.unread}`, ownUnread],
     [`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`],
     [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`]
   ];
@@ -19642,7 +19702,7 @@ function permissionsFor(grants, member) {
     ...Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(member, slot)),
     `$KV.${BUCKETS.presence}.${key}`,
     `$KV.${BUCKETS.wakes}.${key}`,
-    `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`,
+    ownUnread,
     ...[...records2, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member)].map((filter) => `${DIRECT}${filter}`),
     ...listings.flatMap(([stream, filter]) => views.map((view) => `${API}.CONSUMER.CREATE.${stream}.${view}.${filter}`)),
     ...[...new Set(listings.map(([stream]) => stream))].flatMap((stream) => views.flatMap((view) => [`${API}.CONSUMER.INFO.${stream}.${view}`, `${API}.CONSUMER.DELETE.${stream}.${view}`])),
@@ -19652,17 +19712,16 @@ function permissionsFor(grants, member) {
     `${API}.DIRECT.GET.${REQUESTS2}.${SUBJECTS.requestsOf(member)}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
-    `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownKeys(BUCKETS.unread)}`
+    `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownUnread}`,
+    `${API}.DIRECT.GET.KV_${BUCKETS.addressable}.$KV.${BUCKETS.addressable}.${key}`
   ];
   return { pub: { allow }, sub: { allow: [`${SUBJECTS.inboxPrefix(member)}.>`] } };
 }
 function sourcesRead(grants, member) {
-  const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
-  const lengths = (members) => [...new Set(members.map((one) => one.segments.length))].sort((a, b) => a - b);
-  return defined.filter((from) => mayRead(grants, member, from)).flatMap((from) => lengths(defined.filter((to) => mayPost(grants, from, to) || mayRecord(grants, to, from))).map((length) => ({ from, length })));
+  return [...grants.members.keys()].map((id) => MemberId.parse(id)).filter((from) => mayRead(grants, member, from));
 }
 function postFiltersUnder(grants, member) {
-  return [SUBJECTS.postsTo(member), ...sourcesRead(grants, member).map(({ from, length }) => SUBJECTS.postsFrom(from, length))];
+  return [SUBJECTS.postsTo(member), ...sourcesRead(grants, member).map(SUBJECTS.postsFrom)];
 }
 function forwarderPermissions() {
   return {
@@ -19670,11 +19729,12 @@ function forwarderPermissions() {
       allow: [
         "board.>",
         `$KV.${BUCKETS.forwarders}.>`,
+        `$KV.${BUCKETS.addressable}.>`,
         `${API}.STREAM.INFO.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}.>`,
         `${API}.STREAM.MSG.DELETE.${REQUESTS2}`,
-        ...[STREAM, REQUESTS2, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
+        ...[STREAM, REQUESTS2, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`, `KV_${BUCKETS.addressable}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
         `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}.>`
@@ -19691,9 +19751,8 @@ function installationPermissions() {
     sub: { allow: ["_INBOX.>"] }
   };
 }
-function readableFilters(permissions, from) {
-  const suffix = `.=.*.${SUBJECTS.memberKey(from)}`;
-  return postFilters(permissions).filter((filter) => filter.endsWith(suffix));
+function mayPostUnder(permissions, member) {
+  return !SUBJECTS.views(member).some((view) => permissions.pub.allow.includes(`${API}.CONSUMER.CREATE.${STREAM}.${view}.${SUBJECTS.postsTo(member)}`));
 }
 function postFilters(permissions) {
   return gettable(permissions, "board.post.");
@@ -19789,7 +19848,7 @@ function listedItem(stored2) {
   return item === void 0 ? [] : [listedRecord(item, stored2.seq)];
 }
 function grantedToPost2(client) {
-  return readableFilters(client.permissions, client.member).length > 0;
+  return mayPostUnder(client.permissions, client.member);
 }
 
 // src/nats/forwarding.mjs
@@ -19870,6 +19929,65 @@ function anotherForm(server, { form }, advice) {
   return new BoardRefusal("bad-record", `the board at ${server} ${says}: ${advice}`);
 }
 
+// src/nats/key-revisions.mjs
+async function writtenOnRevision(client, { bucket, key, revision, text: text2 }, readBack) {
+  try {
+    await (await client.bucket(bucket)).put(key, text2, { previousSeq: revision });
+    return true;
+  } catch (error) {
+    if (isWrongLastSequence(error)) return false;
+    if (!isUnansweredInTime(error)) throw error;
+    const now = await readBack();
+    return now.revision > revision && now.text === text2;
+  }
+}
+async function lastEntryOf(client, { bucket, key }) {
+  const entry = await client.get(`KV_${bucket}`, `$KV.${bucket}.${key}`);
+  if (entry === null) return void 0;
+  return entry.seq === void 0 ? listedEntryOf(client, { bucket, key }) : entry;
+}
+async function listedEntryOf(client, { bucket, key }) {
+  const [entry] = await client.list(`KV_${bucket}`, `$KV.${bucket}.${key}`, { lastPerSubject: true });
+  return entry;
+}
+
+// src/nats/member-lists.mjs
+var PREFIX = `$KV.${BUCKETS.addressable}.`;
+var NO_LIST = "";
+var unknown = async () => ({ text: void 0, revision: 0 });
+function listsToWrite(grants, held) {
+  const given3 = new Map([...grants.members.keys()].map((id) => MemberId.parse(id)).map((member) => [SUBJECTS.memberKey(member), serialiseMemberList(memberListOf(grants, member))]));
+  const dropped = [...held.keys()].filter((key) => !given3.has(key)).map((key) => [key, NO_LIST]);
+  return [...given3, ...dropped].filter(([key, text2]) => held.get(key)?.text !== text2).map(([key, text2]) => ({ key, text: text2, revision: held.get(key)?.revision ?? 0 }));
+}
+function publishedLists() {
+  const held = /* @__PURE__ */ new Map();
+  let next = 1;
+  return {
+    follow: async (client) => {
+      for (; ; ) {
+        const entry = await client.first(`KV_${BUCKETS.addressable}`, `${PREFIX}>`, next);
+        if (entry === null) return;
+        next = entry.seq + 1;
+        held.set(entry.subject.slice(PREFIX.length), { text: textOf(entry), revision: entry.seq });
+      }
+    },
+    publish: async (client, grants, progressed) => {
+      for (const write of listsToWrite(grants, held)) {
+        await writtenOnRevision(client, { bucket: BUCKETS.addressable, ...write }, unknown);
+        await progressed();
+      }
+    }
+  };
+}
+async function publishedListFor(client) {
+  const entry = await client.get(`KV_${BUCKETS.addressable}`, `${PREFIX}${SUBJECTS.memberKey(client.member)}`);
+  const text2 = entry === null ? NO_LIST : textOf(entry);
+  if (text2 === NO_LIST) throw new BoardRefusal("not-granted", `the board's forwarder has published no list for ${client.member}: the grants do not define it, or no forwarder has run since they did`);
+  if (text2 === void 0) throw new BoardRefusal("bad-record", `the list published for ${client.member} cannot be read`);
+  return parseMemberList(text2);
+}
+
 // src/nats/record.mjs
 async function recordFor(client, entry, { filters, sayFault }) {
   const messages = /* @__PURE__ */ new Map();
@@ -19948,11 +20066,11 @@ async function refusalOf(client, owner, name) {
   const stored2 = await client.get(STREAM, SUBJECTS.refused(owner, name));
   return stored2 === null ? void 0 : readRefusal(stored2, { owner, name });
 }
-var REFUSAL10 = { code: "text", why: "string", ofOneMessage: "boolean" };
+var REFUSAL11 = { code: "text", why: "string", ofOneMessage: "boolean" };
 function readRefusal(stored2, { owner, name }) {
   const unreadable = { code: "bad-record", what: "the recorded refusal" };
   try {
-    return recordedRefusal(shaped(parsedJson(stored2.string(), unreadable), REFUSAL10, unreadable));
+    return recordedRefusal(shaped(parsedJson(stored2.string(), unreadable), REFUSAL11, unreadable));
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
     return unreadableRefusal({ owner, name });
@@ -20023,28 +20141,6 @@ function postRecords(record, post3, records2) {
     ...facts3,
     { subject: SUBJECTS.post(address), payload: serialiseRecord(post3) }
   ];
-}
-
-// src/nats/key-revisions.mjs
-async function writtenOnRevision(client, { bucket, key, revision, text: text2 }, readBack) {
-  try {
-    await (await client.bucket(bucket)).put(key, text2, { previousSeq: revision });
-    return true;
-  } catch (error) {
-    if (isWrongLastSequence(error)) return false;
-    if (!isUnansweredInTime(error)) throw error;
-    const now = await readBack();
-    return now.revision > revision && now.text === text2;
-  }
-}
-async function lastEntryOf(client, { bucket, key }) {
-  const entry = await client.get(`KV_${bucket}`, `$KV.${bucket}.${key}`);
-  if (entry === null) return void 0;
-  return entry.seq === void 0 ? listedEntryOf(client, { bucket, key }) : entry;
-}
-async function listedEntryOf(client, { bucket, key }) {
-  const [entry] = await client.list(`KV_${bucket}`, `$KV.${bucket}.${key}`, { lastPerSubject: true });
-  return entry;
 }
 
 // src/nats/member-records.mjs
@@ -20207,6 +20303,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
   const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server);
   const issued = issuedMembers();
   const awaited = awaitedMessages();
+  const lists = publishedLists();
   const sayFault = sayingOnce(emit2);
   const putRecord = () => connection.whileOpen(async (client) => {
     const records2 = await client.bucket(BUCKETS.forwarders);
@@ -20222,7 +20319,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
     },
     open: async () => {
     },
-    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsFolder: grants, issued, awaited, sayFault, progressed, stopped }, timing)),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsFolder: grants, issued, awaited, lists, sayFault, progressed, stopped }, timing)),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
@@ -20250,21 +20347,31 @@ async function forwarderRecords(client) {
   }
   return found;
 }
-async function forwardOnce2(client, { grantsFolder, issued, awaited, sayFault, progressed, stopped }, timing) {
-  const grants = await readGrants(grantsFolder);
-  const decided2 = await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) });
-  if (decided2.stopped) return { ...decided2, faults: grants.faults };
+async function forwardOnce2(client, { grantsFolder, issued, awaited, lists, sayFault, progressed, stopped }, timing) {
   const reported = reportedSteps(progressed);
-  const undeliverable = () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed: reported.progressed });
+  const step = (at, work) => steppedPast(work, { at, sayFault, stopped, reported });
+  const theLists = "the lists of whom each member may address";
+  const followed = await step(theLists, () => lists.follow(client));
+  const grants = await readGrants(grantsFolder);
+  const nothing = { pass: { recorded: 0, acknowledged: 0, refused: 0 }, faults: grants.faults };
+  if (followed.stopped || (await step(theLists, () => lists.publish(client, grants, reported.progressed))).stopped) return { ...nothing, stopped: true };
+  const decided2 = { ...await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) }), faults: grants.faults };
+  if (decided2.stopped) return decided2;
+  const undeliverable = await step("the messages no session was in reach to read", () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed: reported.progressed }));
+  if (undeliverable.stopped) return { ...decided2, stopped: true };
+  decided2.pass.recorded += undeliverable.value ?? 0;
+  return decided2;
+}
+async function steppedPast(work, { at, sayFault, stopped, reported }) {
   try {
-    decided2.pass.recorded += await undeliverable();
+    return { value: await work() };
   } catch (error) {
     const comesTo = stepFaultComesTo({ stop: stopped(error), fromReportingProgress: reported.threw(error), ofTheBoard: isOfTheBoard(error) });
-    if (comesTo === "stopped") return { ...decided2, faults: grants.faults, stopped: true };
+    if (comesTo === "stopped") return { stopped: true };
     if (comesTo === "ends-the-pass") throw error;
-    sayFault("the messages no session was in reach to read", error);
+    sayFault(at, error);
+    return {};
   }
-  return { ...decided2, faults: grants.faults };
 }
 function reportedSteps(progressed) {
   const thrown = /* @__PURE__ */ new Set();
@@ -20561,6 +20668,7 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
     memberState: members.memberState,
+    members: as(async (client, reader) => withStates(await listFor(client, reader), members.memberState)),
     facts: as(facts2),
     present: members.present,
     ownPresence: members.ownPresence,
@@ -20595,19 +20703,12 @@ async function post2(client, connection, { from, to, text: text2, id, recordedBy
   const request = postRequest({ to, text: text2, ...given3, recordFrom: recordedBy === void 0 ? void 0 : from });
   const asked = { message: id ?? BoardId.fresh(timing.clock) };
   const address = { to: request.to, id: asked.message, from };
-  if (recordedBy === void 0) refuseUnlessAddressable(client, address);
   const door = requestsOf3(connection, timing.clock, {
     held: (now) => postAt(now, address),
     posted: async (now) => (await readableMessage(now, asked.message))?.post()
   });
   const settled = await submitPost(door, asked, request, { from: writer, timing, reachWithin: timing.leases.connection });
   return answerOfPost(asked.message.toString(), settled);
-}
-function refuseUnlessAddressable(client, address) {
-  const from = requireMemberId(address.from);
-  const to = requireMemberId(address.to);
-  const filter = SUBJECTS.postsFrom(from, to.segments.length);
-  refuseUnlessMayAddress(from, to, readableFilters(client.permissions, from).includes(filter));
 }
 async function markRead2(client, connection, id, reader, timing) {
   requireCaller(client, reader);
@@ -20625,6 +20726,10 @@ async function recordInTheLog2(client, connection, member, { about, request }, t
   const door = requestsOf3(connection, timing.clock, { held: async (now) => await isHeldAt(now, outcome2) || void 0 });
   return submitRead(door, asked, request, { timing, reachWithin: timing.leases.connection });
 }
+async function listFor(client, reader) {
+  requireCaller(client, reader);
+  return publishedListFor(client);
+}
 async function facts2(client, reader, id) {
   requireCaller(client, reader);
   const found = await readableMessage(client, BoardId.parse(String(id)));
@@ -20638,10 +20743,9 @@ async function show2(client, reader, id) {
 }
 async function posts2(client, reader, from) {
   requireCaller(client, reader);
-  const filters = readableFilters(client.permissions, requireMemberId(from));
-  refuseUnlessMayListPosts(reader, from, filters.length > 0);
-  const stored2 = (await Promise.all(filters.map((filter) => client.list(STREAM, filter)))).flat().sort((a, b) => a.seq - b.seq);
-  return stored2.map(itemOf).filter((item) => item !== void 0);
+  const filter = SUBJECTS.postsFrom(requireMemberId(from));
+  refuseUnlessMayListPosts(reader, from, postFilters(client.permissions).includes(filter));
+  return (await client.list(STREAM, filter)).map(itemOf).filter((item) => item !== void 0);
 }
 async function take2(client, member, { timeout: timeout2 } = {}, { leases }) {
   requireCaller(client, member);
@@ -20766,7 +20870,7 @@ function accountClaimsOf(jwt) {
 
 // src/nats/revocation-turn.mjs
 var HOLDER = { server: "text", client: "positive-integer" };
-var REFUSAL11 = { code: "bad-record", what: "the turn to revoke" };
+var REFUSAL12 = { code: "bad-record", what: "the turn to revoke" };
 var LOOK_MS2 = 50;
 var NO_CLIENT = Number.MAX_SAFE_INTEGER;
 async function turnTaken(client, nc, timing) {
@@ -20811,7 +20915,7 @@ async function heldTurn(client) {
 function holderOf(text2) {
   if (text2 === void 0) return void 0;
   try {
-    return shaped(parsedJson(text2, REFUSAL11), HOLDER, REFUSAL11);
+    return shaped(parsedJson(text2, REFUSAL12), HOLDER, REFUSAL12);
   } catch (error) {
     if (error instanceof BoardRefusal) return void 0;
     throw error;

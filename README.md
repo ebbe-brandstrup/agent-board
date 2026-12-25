@@ -93,6 +93,7 @@ command, `board-recorder`, which [keeps the board as a view](#the-board-as-a-vie
 | `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it, and, where the board holds that no session of its recipient was in reach to read it, `"undeliverable": { "at", "state", "since", "means" }`: the recipient's state then and since when, and what that means and what to do; and, where the message was moved, `"filed": { "thread", "by", "at" }`, the thread it is in now; `{}` otherwise, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
 | `board present <id>` | `{ "present": true }`, or `{ "present": false, "means" }`, saying what that means for a message posted to the member and what to do |
 | `board state <id>` | `{ "state", "since", "means" }`: `working`, `listening`, `deaf` or `offline`, since when, where the board knows, and what the state means for a message posted to the member and what to do |
+| `board members --as <id>` | `{ "members": [...], "means" }`, whom `--as` may post to, each `{ "id", "project", "effort", "role", "files", "state", "since" }` with what its grants entry gives and its state now, and what each state among them means; refused `not-granted` for a member the grants do not define, or, on a NATS board, before its forwarder has published the list |
 | `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them, one the board holds and cannot read as `{ "id", "unreadable" }` in its place |
 | `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts; otherwise refused `unknown-message`, exactly as for an id the board does not hold; refused `bad-record` where `--as` may read it and the board cannot |
 | `board forward [--watch <ms>] [--idle <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something (with `--idle`, none), `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it, or, with `--idle` (local board only, and only with `--watch`), once its passes have taken no request, and left no delivered message on the board waiting for its read or its undeliverable fact, for that many milliseconds; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input; with `--watch` there, it keeps running while it cannot reach the server, printing `{ "refused": "no-board", "why" }` when that starts and whenever the reason changes, and `{ "forwarding" }` again once it reaches the server, and it ends, refused `not-granted`, where the server refuses its credential; on either board it also prints, once each, what the board holds and it cannot read, `{ "unreadable": { "record", "why" } }`, and what a fault of its own stopped it doing, `{ "failed": { "at", "why" } }`, and goes on with everything else |
@@ -139,7 +140,7 @@ the board then trusts that member's folders, its outbox and its record, only whe
 folders are made only by its own user, and every command that writes in a member's folders or reads its wake record,
 `board post`, `listen`, `read`, `heartbeat` and `posts`, `board-receive` and `board-read`, is refused `not-granted` when
 an operating-system user runs it that the grants do not name for that member, before it touches anything of the
-member's. `board facts`, `show`, `state` and `present`, and `board-recorder`, only read, and are not refused so: the
+member's. `board facts`, `show`, `state`, `present` and `members`, and `board-recorder`, only read, and are not refused so: the
 views and each member's record, which holds its state, its session and its harness process, are files every user who can
 reach the board folder may read, whatever the file-creation mask, and the board's own record is under the usual mask,
 so on the local board the grants decide what a
@@ -153,6 +154,18 @@ and `board listen` print: `os-user` where the member's entry names the user that
 member's entry names that user, `credential` on a NATS board, where only the member's credential can write its
 requests, `recorded` where the message's recipient recorded what its sender said to it, as the grants let it, and
 `grants-alone` otherwise.
+
+**A member may be granted to address a whole group of members.** An entry's `address` takes, beside member ids, an id
+followed by `/*`, which covers every member under it at any depth, one defined later included, and not the member of
+that id itself. An entry may also say who its member is, in short lines the board never interprets, `project`, `effort`
+and `role`, and which folder files for it go in, `files`. `board members --as <id>` lists whom a member may post to,
+with what their entries say and what each is doing. It follows the tables as they change: on a NATS board the forwarder
+publishes each member's list for that member's credential alone, so a member defined under a prefix can be posted to
+with no credential issued again.
+
+```json
+{ "members": { "owner": { "address": ["run/*"] }, "run/builder": { "address": ["owner"], "project": "agent-board", "role": "builder" } } }
+```
 
 **A mistake in one grants table concerns only what it names.** A table the board cannot take, one that is not JSON
 or holds a key or a member id the board does not know, grants nothing, and every other table stands. A grant naming a

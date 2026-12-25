@@ -17,15 +17,18 @@ const digest = (member) => createHash('sha256').update(member.toString()).digest
 
 /** How many listings a member may have open at once on one stream, such as a receiver's follow and a listing of its unread entries. */
 export const VIEWS = 4;
-const stars = (length) => '*.'.repeat(length);
+/** Where the message id stands among the tokens of an address's subject, by the kind of record at it. */
+const ID_TOKEN = { post: 3, fact: 4 };
 
 /**
- * The NATS board's subjects and keys, the one place their form is written. Members are written as
- * subject tokens, one per segment.
+ * The NATS board's subjects and keys, the one place their form is written. A member is written as
+ * subject tokens, one per segment, except where it is an address's recipient.
  *
  * The board's records are written by its forwarder alone, each at the **address** of the message it
- * concerns, `<to>.=.<id>.<from>`: `board.post.<address>` the post, and `board.fact.<key>.<address>`
- * each fact, under its key (`factKey`). A reader's grants are therefore a few filters over addresses (`permissions.mjs`): the
+ * concerns, `<to>.<id>.<from>`: `board.post.<address>` the post, and `board.fact.<key>.<address>`
+ * each fact, under its key (`factKey`). The recipient is one token, its id as written with `/`, so the
+ * records of one sender's messages are one filter whoever they are to, however many segments the
+ * recipient's id has and whether or not it is defined yet. A reader's grants are therefore a few filters over addresses (`permissions.mjs`): the
  * records of messages to it, and of messages from each member it may read. Beside them the
  * forwarder keeps, by id, `board.id.<id>`, the message's address, for itself alone, so a member
  * learns nothing of a message it may not read, not even that its id is on the board; and, by the
@@ -42,14 +45,13 @@ const stars = (length) => '*.'.repeat(length);
  *   single subjects.
  * - `form`: the one subject that names the form of the board's records.
  * - `parsePost(subject)`, `parseFact(subject)`, `parseAddress(text)`: what they name, read back, a fact's with its `key`.
- * - `postsTo`, `factsTo`, `postsFrom(from, length)`, `factsFrom(from, length)`: the filters of the
- *   records of messages to one member, and of one sender's messages to every recipient whose id has
- *   `length` segments; `=` is never a segment or an id, so another length never matches.
+ * - `postsTo`, `factsTo`, `postsFrom`, `factsFrom`: the filter of the records of messages to one
+ *   member, and of those of one sender's messages.
  *   `withId(filter, id)` narrows one of those post or fact filters to one message id.
  * - `ofMemberInThread(thread, member)`: the filters of the posts to it and from it that were ever in the thread.
  * - `requestsOf(member)`, `refusalsOf(member)`, `doneOf(member)`: a member's slots, the refusals of its
  *   requests, and those of its requests that were recorded and leave their outcome there.
- * - `memberKey(member)`: a member's key in the `presence` and `wakes` buckets.
+ * - `memberKey(member)`: a member's key in the `presence`, `wakes` and `addressable` buckets.
  * - `unreadOf(member)`: a member's entries in the `unread` bucket, keyed by their message's address.
  * - `issued(member, user)`, `issuedTo(member)`: the installation's record of the user keys issued to
  *   a member, in the `issued` bucket; `issuedMember(key)` reads the member back from such a key, and
@@ -80,16 +82,20 @@ export const SUBJECTS = Object.freeze({
     return { key, ...parseAddress(address, 'fact subject') };
   },
   parseAddress: (text) => parseAddress(text, 'message address'),
-  postsTo: (member) => `board.post.${tokens(member)}.${END}.>`,
-  factsTo: (member) => `board.fact.*.${tokens(member)}.${END}.>`,
-  postsFrom: (from, length) => `board.post.${stars(length)}${END}.*.${tokens(from)}`,
-  factsFrom: (from, length) => `board.fact.*.${stars(length)}${END}.*.${tokens(from)}`,
-  withId: (filter, id) => (filter.endsWith(`.${END}.>`) ? `${filter.slice(0, -1)}${id}.>` : filter.replace(`.${END}.*.`, `.${END}.${id}.`)),
+  postsTo: (member) => `board.post.${member}.>`,
+  factsTo: (member) => `board.fact.*.${member}.>`,
+  postsFrom: (from) => `board.post.*.*.${tokens(from)}`,
+  factsFrom: (from) => `board.fact.*.*.*.${tokens(from)}`,
+  withId: (filter, id) => {
+    const parts = filter.split('.');
+    const at = ID_TOKEN[parts[1]];
+    return [...parts.slice(0, at), id, ...(parts[at] === '>' ? ['>'] : parts.slice(at + 1))].join('.');
+  },
   requestsOf: (member) => `req.${digest(member)}.*`,
   refusalsOf: (member) => `board.refused.${tokens(member)}.${END}.>`,
   doneOf: (member) => `board.done.${tokens(member)}.${END}.>`,
   memberKey: (member) => tokens(member),
-  unreadOf: (member) => `${tokens(member)}.${END}.>`,
+  unreadOf: (member) => `${member}.>`,
   issued: (member, user) => `${tokens(member)}.${END}.${user}`,
   issuedTo: (member) => `${tokens(member)}.${END}.*`,
   revoking: REVOKING,
@@ -101,18 +107,17 @@ export const SUBJECTS = Object.freeze({
 
 /** @param {{ to: MemberId, id: BoardId | string, from: MemberId }} address */
 function addressText({ to, id, from }) {
-  return `${tokens(to)}.${END}.${id}.${tokens(from)}`;
+  return `${to}.${id}.${tokens(from)}`;
 }
 
-/** Reads `<to>.=.<id>.<from>`. */
+/** Reads `<to>.<id>.<from>`. */
 function parseAddress(text, what) {
-  const parts = typeof text === 'string' ? text.split('.') : [];
-  const end = parts.indexOf(END);
+  const [to, id, ...from] = typeof text === 'string' ? text.split('.') : [];
   try {
     return Object.freeze({
-      to: MemberId.fromSubjectTokens(parts.slice(0, end).join('.')),
-      id: BoardId.parse(parts[end + 1]),
-      from: MemberId.fromSubjectTokens(parts.slice(end + 2).join('.')),
+      to: MemberId.parse(to),
+      id: BoardId.parse(id),
+      from: MemberId.fromSubjectTokens(from.join('.')),
     });
   } catch (error) {
     if (error instanceof BoardRefusal) throw notA(what, text);

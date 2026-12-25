@@ -64,12 +64,12 @@ test('a member not in the table reads nothing, its own traffic included', () => 
 
 test("each member's permissions are listed by its member id's text", () => {
   assert.deepEqual([...grants.members.keys()].sort(), ['run/builder', 'run/critic', 'run/orchestrator']);
-  assert.deepEqual(grants.members.get('run/critic'), { mayAddress: new Set(['run/builder', 'run/orchestrator']), mayRead: new Set(['run/builder']), mayRecord: new Set() });
+  assert.deepEqual(grants.members.get('run/critic'), { mayAddress: new Set(['run/builder', 'run/orchestrator']), mayRead: new Set(['run/builder']), mayRecord: new Set(), isPoster: true });
 });
 
 test('a member may leave out address or read, and is then granted none of it', () => {
   const sparse = grantsFrom({ members: { 'run/a': {}, 'run/b': { address: ['run/a'] } } });
-  assert.deepEqual(sparse.members.get('run/a'), { mayAddress: new Set(), mayRead: new Set(), mayRecord: new Set() });
+  assert.deepEqual(sparse.members.get('run/a'), { mayAddress: new Set(), mayRead: new Set(), mayRecord: new Set(), isPoster: false });
   assert.equal(mayPost(sparse, id('run/b'), id('run/a')), true);
 });
 
@@ -208,6 +208,11 @@ test('a member granted to address anyone may post, and one granted only to read,
   const grants = grantsFrom({ members: { 'run/builder': { address: ['run/recorder'] }, 'run/recorder': { read: ['run/builder'] } } });
   const [builder, recorder, stranger] = ['run/builder', 'run/recorder', 'run/stranger'].map((id) => MemberId.parse(id));
   assert.deepEqual([mayPostAny(grants, builder), mayPostAny(grants, recorder), mayPostAny(grants, stranger)], [true, false, false]);
+});
+
+test('a member granted a prefix that covers no member yet may post, so it is never taken for one that only reads', () => {
+  const grants = grantsFrom({ members: { owner: { address: ['run/*'] } } });
+  assert.equal(mayPostAny(grants, id('owner')), true);
 });
 
 test('A36: a member granted a prefix may address every defined member under it, at any depth, and none outside it', () => {

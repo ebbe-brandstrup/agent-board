@@ -2,7 +2,7 @@ import { Position } from '../position.mjs';
 import { listedRecord, refuseRecordsToAPoster } from '../listing.mjs';
 import { STREAM } from './layout.mjs';
 import { itemOf } from './messages.mjs';
-import { factFilters, postFilters, readableFilters } from './permissions.mjs';
+import { factFilters, mayPostUnder, postFilters } from './permissions.mjs';
 
 /** The most records one read gives from each source, so a read's cost is bounded whatever the board's history. */
 export const RECORDS_PER_SOURCE = 500;
@@ -43,7 +43,7 @@ function listedItem(stored) {
   return item === undefined ? [] : [listedRecord(item, stored.seq)];
 }
 
-/** @returns {boolean} whether the member's credential lets it post to any member: it may see a post from itself recorded */
+/** @returns {boolean} whether the member's credential was issued under grants that let it post to any member */
 export function grantedToPost(client) {
-  return readableFilters(client.permissions, client.member).length > 0;
+  return mayPostUnder(client.permissions, client.member);
 }

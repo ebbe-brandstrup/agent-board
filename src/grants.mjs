@@ -15,9 +15,10 @@ const FILES = { at: 'path', seen: 'path?' };
 /**
  * @typedef {Readonly<{ at: string, seen: string }>} FilesFolder the folder files for a member are put
  *   in: where its senders reach it, and where the member sees it
- * @typedef {{ mayAddress: Set<string>, mayRead: Set<string>, mayRecord: Set<string>, user?: string,
+ * @typedef {{ mayAddress: Set<string>, mayRead: Set<string>, mayRecord: Set<string>, isPoster: boolean, user?: string,
  *   project?: string, effort?: string, role?: string, files?: FilesFolder }} Permissions member
- *   ids as text, a prefix taken as each defined member it covers; and, where the member's entry gives
+ *   ids as text, a prefix taken as each defined member it covers; whether it is granted to address
+ *   anyone, a prefix that covers no member yet included; and, where the member's entry gives
  *   them, the operating-system user it runs as, its project, effort and role, and its files folder
  * @typedef {{ table: string, why: string, members: string[] | undefined }} GrantsFault what the board
  *   left out of the grants and why: a table it refused whole, a member two tables describe
@@ -94,11 +95,12 @@ export function mayPost(grants, from, to) {
 /**
  * @param {Grants} grants
  * @param {MemberId} member
- * @returns {boolean} whether `member` is defined and may address any member at all
+ * @returns {boolean} whether `member` is defined and may address any member at all, now or, under a
+ *   prefix it is granted, once one is defined
  * @throws {BoardRefusal} `bad-member` for an argument that is not a `MemberId`
  */
 export function mayPostAny(grants, member) {
-  return (permissionsOfMember(grants, member)?.mayAddress.size ?? 0) > 0;
+  return permissionsOfMember(grants, member)?.isPoster ?? false;
 }
 
 /**
@@ -326,8 +328,9 @@ function danglingGrants(name, members, defined) {
 }
 
 function permissionsFromEntry(entry, defined) {
-  const permissions = Object.entries(GRANT_LISTS).map(([list, permission]) => [permission, new Set(entry[list].flatMap((granted) => definedBy(granted, defined)))]);
-  return { ...Object.fromEntries(permissions), ...given(entry, Object.keys(DESCRIPTION)) };
+  const permissions = Object.fromEntries(Object.entries(GRANT_LISTS).map(([list, permission]) => [permission, new Set(entry[list].flatMap((granted) => definedBy(granted, defined)))]));
+  const isPoster = permissions.mayAddress.size > 0 || entry[PREFIXED_LIST].some((granted) => MemberPrefix.isWritten(granted));
+  return { ...permissions, isPoster, ...given(entry, Object.keys(DESCRIPTION)) };
 }
 
 /** The defined members one grant names: itself, or, for a prefix, each one it covers. */

@@ -1,7 +1,7 @@
 import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 
 /**
- * What a NATS installation of the board holds: two streams and five key-value buckets.
+ * What a NATS installation of the board holds: two streams and six key-value buckets.
  *
  * - `BOARD`, over `board.>`: the board's record, which only forwarders write (`subjects.mjs` names
  *   its subjects). It keeps every record with no age limit and takes one message per subject,
@@ -21,6 +21,8 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  * - `wakes`: each member's wake record (`wake-record.mjs`) under its key, committed whole against
  *   the revision it was changed from, so a change made on an older revision is refused; read through
  *   the stream's leader, never a replica, so a read after a commit sees it.
+ * - `addressable`: under each member's key, whom it may address (`member-list.mjs`), which the forwarder
+ *   publishes from the grants and only that member reads, as members do not hold the grants tables.
  * - `forwarders`: each running forwarder's record, `{ holder, until }`, under its holder.
  * - `issued`: the user keys the installation issued to each member, which the installation reads and
  *   writes, and a forwarder reads to learn whom credentials were issued to; and, under a key no member
@@ -31,7 +33,7 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  */
 export const STREAM = 'BOARD';
 export const REQUESTS = 'REQUESTS';
-export const BUCKETS = Object.freeze({ presence: 'presence', unread: 'unread', wakes: 'wakes', forwarders: 'forwarders', issued: 'issued' });
+export const BUCKETS = Object.freeze({ presence: 'presence', unread: 'unread', wakes: 'wakes', addressable: 'addressable', forwarders: 'forwarders', issued: 'issued' });
 export const MARKER_TTL = '1s';
 /** The header a request's message carries its name in, as the local board names a request's file. */
 export const REQUEST_NAME_HEADER = 'Board-Request';
@@ -70,6 +72,7 @@ export function bucketOptions() {
     [BUCKETS.presence]: { history: 1, allow_direct: true },
     [BUCKETS.unread]: { history: 1, allow_direct: true, markerTTL: 1000 },
     [BUCKETS.wakes]: { history: 1, allow_direct: false },
+    [BUCKETS.addressable]: { history: 1, allow_direct: true },
     [BUCKETS.forwarders]: { history: 1, allow_direct: true, markerTTL: 1000 },
     [BUCKETS.issued]: { history: 1, allow_direct: true },
   };

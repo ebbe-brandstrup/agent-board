@@ -291,8 +291,8 @@ the facts about them. Its credential therefore grows by about 1.4 KiB for each m
 refuses one longer than one protocol line takes (`too-large`), 61,440 bytes. Measured by encoding the credential the
 issuer mints for a reader of every member, each member granted to address all the others: with ids of 14 characters such as
 `team/member-07` such a reader reads at most 32 members, and with ids of 6 or 7 characters such as `run/07` or
-`a/b-007`, 34; most of each permission is the subject around the id, so shorter ids gain little. A member that may
-post lists only posts, and reads up to 58 with the 14-character ids. An installation with more members than that
+`a/b-007`, 34 or 35; most of each permission is the subject around the id, so shorter ids gain little. A member that may
+post lists only posts, and reads up to 60 with the 14-character ids. An installation with more members than that
 cannot record them all from one credential. Listing under one consumer name rather than
 under each view would shrink the growth, at the cost of two recorders of one member contending for that name;
 wildcarding the name would let a member take another's. Revisit with grants by prefix or group, when a reader's

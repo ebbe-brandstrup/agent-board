@@ -4,6 +4,7 @@ import { damagedRecordsSuite, damagedUndeliverableSuite } from './support/places
 import { undeliverableSuite } from './support/places/undeliverable-suite.mjs';
 import { recordsSuite } from './support/places/records-suite.mjs';
 import { threadsSuite } from './support/places/threads-suite.mjs';
+import { membersSuite } from './support/places/members-suite.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { damagesOnDisk, damageFact, placeDamaged } from './support/places/local/damaged-record.mjs';
 import { placeInOutbox } from './support/places/local/outbox-files.mjs';
@@ -23,6 +24,7 @@ async function openLocalBoard(options) {
     portAs: (_member, command) => board.port(timingFor(command)),
     holdDelivery: () => board.holdDelivery(),
     grant: (table, name) => board.grant(table, name),
+    writeTable: (name, table) => board.writeGrantsText(name, JSON.stringify(table)),
     start: () => board.start(),
     stop: () => board.stop(),
     fillOutbox: (member) => placeInOutbox(boardFolder(board.folder), member, Array.from({ length: MAX_OUTBOX_ENTRIES }, () => postTo(MemberId.parse(MEMBERS.critic), 'waiting'))),
@@ -42,6 +44,7 @@ boardPortSuite(openLocalBoard, { capabilities: newLocalBoard.capabilities, verif
 a22State(openLocalBoard);
 recordsSuite(openLocalBoard);
 threadsSuite(openLocalBoard);
+membersSuite(openLocalBoard);
 undeliverableSuite(openLocalBoard);
 damagedRecordsSuite(openLocalBoard, damagesOnDisk);
 damagedUndeliverableSuite(openLocalBoard, damagesOnDisk);

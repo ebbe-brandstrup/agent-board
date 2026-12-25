@@ -90,6 +90,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     const own = await critics.ownPresence(critic);
     assert.deepEqual([own.present, own.receiver?.toString(), own.session], [true, receiver.toString(), 'composition']);
 
+    assert.ok((await builders.members(builder)).some((member) => member.id.equals(critic) && member.state === 'working'));
     assert.deepEqual(await critics.markRead(first.id, critic), { recorded: true });
     assert.deepEqual(await critics.recordInTheLog(critic, { about: BoardId.parse(first.id), request: finishRequest() }), { recorded: true });
     assert.deepEqual(Object.keys(await critics.facts(critic, first.id)).sort(), ['delivered', 'read']);

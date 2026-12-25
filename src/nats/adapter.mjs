@@ -1,5 +1,4 @@
 import { asPort } from '../adapter.mjs';
-import { refuseUnlessMayAddress } from '../addressing.mjs';
 import { refuseUnlessRecipient } from '../forwarder/message-shown.mjs';
 import { ASKS, postRequest, readRequest, requestFileName } from '../forwarder/requests.mjs';
 import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
@@ -15,7 +14,9 @@ import { STREAM } from './layout.mjs';
 import { requestsOf } from './request-slots.mjs';
 import { factsAnswered, handedItem } from '../unreadable.mjs';
 import { isHeldAt, itemOf, postAt, readableMessage, shownMessage } from './messages.mjs';
-import { readableFilters } from './permissions.mjs';
+import { postFilters } from './permissions.mjs';
+import { publishedListFor } from './member-lists.mjs';
+import { withStates } from '../member-list.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { unreadOf } from './unread.mjs';
 import { lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
@@ -87,6 +88,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
     memberState: members.memberState,
+    members: as(async (client, reader) => withStates(await listFor(client, reader), members.memberState)),
     facts: as(facts),
     present: members.present,
     ownPresence: members.ownPresence,
@@ -126,27 +128,12 @@ async function post(client, connection, { from, to, text, id, recordedBy, ...giv
   const request = postRequest({ to, text, ...given, recordFrom: recordedBy === undefined ? undefined : from });
   const asked = { message: id ?? BoardId.fresh(timing.clock) };
   const address = { to: request.to, id: asked.message, from };
-  if (recordedBy === undefined) refuseUnlessAddressable(client, address);
   const door = requestsOf(connection, timing.clock, {
     held: (now) => postAt(now, address),
     posted: async (now) => (await readableMessage(now, asked.message))?.post(),
   });
   const settled = await submitPost(door, asked, request, { from: writer, timing, reachWithin: timing.leases.connection });
   return answerOfPost(asked.message.toString(), settled);
-}
-
-/**
- * Refuses a post the member's credential could never see recorded, in the board's own words: one to
- * a member whose id has a length the member addresses no one of, as where it may address no one.
- * The forwarder refuses every other post its grants do not allow, with the same reason.
- *
- * @throws {BoardRefusal} `not-granted`
- */
-function refuseUnlessAddressable(client, address) {
-  const from = requireMemberId(address.from);
-  const to = requireMemberId(address.to);
-  const filter = SUBJECTS.postsFrom(from, to.segments.length);
-  refuseUnlessMayAddress(from, to, readableFilters(client.permissions, from).includes(filter));
 }
 
 async function markRead(client, connection, id, reader, timing) {
@@ -167,6 +154,11 @@ async function recordInTheLog(client, connection, member, { about, request }, ti
   return submitRead(door, asked, request, { timing, reachWithin: timing.leases.connection });
 }
 
+async function listFor(client, reader) {
+  requireCaller(client, reader);
+  return publishedListFor(client);
+}
+
 async function facts(client, reader, id) {
   requireCaller(client, reader);
   const found = await readableMessage(client, BoardId.parse(String(id)));
@@ -182,10 +174,9 @@ async function show(client, reader, id) {
 
 async function posts(client, reader, from) {
   requireCaller(client, reader);
-  const filters = readableFilters(client.permissions, requireMemberId(from));
-  refuseUnlessMayListPosts(reader, from, filters.length > 0);
-  const stored = (await Promise.all(filters.map((filter) => client.list(STREAM, filter)))).flat().sort((a, b) => a.seq - b.seq);
-  return stored.map(itemOf).filter((item) => item !== undefined);
+  const filter = SUBJECTS.postsFrom(requireMemberId(from));
+  refuseUnlessMayListPosts(reader, from, postFilters(client.permissions).includes(filter));
+  return (await client.list(STREAM, filter)).map(itemOf).filter((item) => item !== undefined);
 }
 
 /**

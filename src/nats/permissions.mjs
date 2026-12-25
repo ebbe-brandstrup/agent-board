@@ -1,4 +1,4 @@
-import { mayPost, mayPostAny, mayRead, mayRecord, refuseUnlessDefined } from '../grants.mjs';
+import { mayPostAny, mayRead, refuseUnlessDefined } from '../grants.mjs';
 import { MemberId } from '../member-id.mjs';
 import { BUCKETS, REQUESTS, SLOTS, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -13,8 +13,8 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  * - **It writes only requests**, to its own slots, each named, and its own keys: its record, wake
  *   record and unread entries. Every record of the board is the forwarder's to write.
  * - **It reads under its grants**, by direct get by subject: the records of messages to it, and of
- *   messages from itself and from each member it may read; the refusals of its own requests; and the
- *   forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
+ *   messages from itself and from each member it may read; the refusals of its own requests; the list
+ *   of whom it may address, published for it alone; and the forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
  *   consumers', so it learns no subject, id or entry beyond those. The
  *   stream sequences the server reports with what it reads and writes still show how much the board
  *   holds and when it grew, which the owner accepts (TECH_DEBT).
@@ -39,16 +39,16 @@ export function permissionsFor(grants, member) {
   refuseUnlessDefined(grants, member);
   const key = SUBJECTS.memberKey(member);
   const sources = sourcesRead(grants, member);
-  const postsFrom = sources.map(({ from, length }) => SUBJECTS.postsFrom(from, length));
-  const factsFrom = sources.map(({ from, length }) => SUBJECTS.factsFrom(from, length));
+  const postsFrom = sources.map(SUBJECTS.postsFrom);
+  const factsFrom = sources.map(SUBJECTS.factsFrom);
   const listener = SUBJECTS.listener(member);
   const views = SUBJECTS.views(member);
-  const ownKeys = (bucket) => `$KV.${bucket}.${key}.=.>`;
+  const ownUnread = `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`;
   const records = [SUBJECTS.postsTo(member), SUBJECTS.factsTo(member), ...postsFrom, ...factsFrom];
   const listed = mayPostAny(grants, member) ? postsFrom : records;
   const listings = [
     ...listed.map((filter) => [STREAM, filter]),
-    [`KV_${BUCKETS.unread}`, ownKeys(BUCKETS.unread)],
+    [`KV_${BUCKETS.unread}`, ownUnread],
     [`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`],
     [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`],
   ];
@@ -56,7 +56,7 @@ export function permissionsFor(grants, member) {
     ...Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(member, slot)),
     `$KV.${BUCKETS.presence}.${key}`,
     `$KV.${BUCKETS.wakes}.${key}`,
-    `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`,
+    ownUnread,
     ...[...records, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member)].map((filter) => `${DIRECT}${filter}`),
     ...listings.flatMap(([stream, filter]) => views.map((view) => `${API}.CONSUMER.CREATE.${stream}.${view}.${filter}`)),
     ...[...new Set(listings.map(([stream]) => stream))].flatMap((stream) => views.flatMap((view) => [`${API}.CONSUMER.INFO.${stream}.${view}`, `${API}.CONSUMER.DELETE.${stream}.${view}`])),
@@ -66,17 +66,15 @@ export function permissionsFor(grants, member) {
     `${API}.DIRECT.GET.${REQUESTS}.${SUBJECTS.requestsOf(member)}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
-    `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownKeys(BUCKETS.unread)}`,
+    `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownUnread}`,
+    `${API}.DIRECT.GET.KV_${BUCKETS.addressable}.$KV.${BUCKETS.addressable}.${key}`,
   ];
   return { pub: { allow }, sub: { allow: [`${SUBJECTS.inboxPrefix(member)}.>`] } };
 }
 
-/** Whose messages a member may read, besides those to it: each such sender, with each length of the ids it may address, or that may record what it says. */
+/** Whose messages a member may read, besides those to it, itself among them. */
 function sourcesRead(grants, member) {
-  const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
-  const lengths = (members) => [...new Set(members.map((one) => one.segments.length))].sort((a, b) => a - b);
-  return defined.filter((from) => mayRead(grants, member, from))
-    .flatMap((from) => lengths(defined.filter((to) => mayPost(grants, from, to) || mayRecord(grants, to, from))).map((length) => ({ from, length })));
+  return [...grants.members.keys()].map((id) => MemberId.parse(id)).filter((from) => mayRead(grants, member, from));
 }
 
 /**
@@ -88,14 +86,14 @@ function sourcesRead(grants, member) {
  * @returns {string[]} the posts to it alone, for a member the grants do not define
  */
 export function postFiltersUnder(grants, member) {
-  return [SUBJECTS.postsTo(member), ...sourcesRead(grants, member).map(({ from, length }) => SUBJECTS.postsFrom(from, length))];
+  return [SUBJECTS.postsTo(member), ...sourcesRead(grants, member).map(SUBJECTS.postsFrom)];
 }
 
 /**
  * The permissions of a forwarder, the installation's writer of the board: it reads every request and
  * removes each once decided, reads and writes the board's record, from its leader where a message's
  * place or a write just refused is asked about, keeps its own record in
- * `forwarders`, and reads which members the installation issued credentials to in `issued`. To
+ * `forwarders`, publishes in `addressable` whom each member may address, and reads which members the installation issued credentials to in `issued`. To
  * decide which messages no session was in reach to read, it reads the posts not yet read in `unread`, and
  * each member's record in `presence` and wake record in `wakes`. It makes no stream, and writes no
  * member's keys.
@@ -108,11 +106,12 @@ export function forwarderPermissions() {
       allow: [
         'board.>',
         `$KV.${BUCKETS.forwarders}.>`,
+        `$KV.${BUCKETS.addressable}.>`,
         `${API}.STREAM.INFO.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}.>`,
         `${API}.STREAM.MSG.DELETE.${REQUESTS}`,
-        ...[STREAM, REQUESTS, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
+        ...[STREAM, REQUESTS, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`, `KV_${BUCKETS.addressable}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
         `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}.>`,
@@ -138,17 +137,15 @@ export function installationPermissions() {
 }
 
 /**
- * The filters of the posts `from` sent that a credential with these permissions may list, read back
- * from what `permissionsFor` wrote: one for each length of the ids `from` may address, so a reader's
- * permissions grow with the members it may read rather than with whom they address.
+ * Whether the grants a credential was issued under let its member post to any member, read back from
+ * what `permissionsFor` wrote: only a member that posts nothing may list what is posted to it.
  *
  * @param {{ pub: { allow: string[] } }} permissions
- * @param {MemberId} from
- * @returns {string[]} none where the credential may not read `from`
+ * @param {MemberId} member
+ * @returns {boolean}
  */
-export function readableFilters(permissions, from) {
-  const suffix = `.=.*.${SUBJECTS.memberKey(from)}`;
-  return postFilters(permissions).filter((filter) => filter.endsWith(suffix));
+export function mayPostUnder(permissions, member) {
+  return !SUBJECTS.views(member).some((view) => permissions.pub.allow.includes(`${API}.CONSUMER.CREATE.${STREAM}.${view}.${SUBJECTS.postsTo(member)}`));
 }
 
 /**

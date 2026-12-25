@@ -2,6 +2,7 @@ import { listenOnce, postMessage } from './adapter.mjs';
 import { commandTable, contractStated } from './contract.mjs';
 import { fileRequest, finishRequest, placeRequest, reopenRequest } from './forwarder/requests.mjs';
 import { answerOfFact, answerOfRead } from './forwarder/submission.mjs';
+import { statesSaid } from './member-list.mjs';
 import { answerOfPresence } from './member-state.mjs';
 import { fieldsGiven } from './post-fields.mjs';
 import { BoardRefusal } from './refusal.mjs';
@@ -143,6 +144,16 @@ export const SUBCOMMANDS = commandTable({
     prints: '{ state, since, means }: `working` in a turn, `listening` for messages, `deaf` with neither, or `offline` once its harness has ended; `since` is left out where it is unknown; `means` says what the state means for a message posted now, and what to do.',
     refuses: BOARD_REFUSALS,
     run: async ({ id }, io) => (await io.port()).memberState(id),
+  },
+  members: {
+    form: '--as <id>',
+    does: 'Lists the members that <id> may post to, to choose a recipient by who it is and by whether it is there to read. A grant of a prefix covers every member under it, one defined later and <id> itself included.',
+    prints: '{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, state, since }, where a field its grants entry does not give is left out, as is `since` where it is unknown; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `state` is as `board state` gives it, and `means` says once, for each state among them, what it means for a message posted now, and what to do.',
+    refuses: { ...BOARD_REFUSALS, 'not-granted': 'the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential' },
+    run: async ({ as }, io) => {
+      const members = await (await io.port()).members(as);
+      return { members, means: statesSaid(members) };
+    },
   },
   posts: {
     form: '--as <id> --from <id>',

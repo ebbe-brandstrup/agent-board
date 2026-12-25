@@ -11,6 +11,7 @@ import { connectWith } from './connect.mjs';
 import { reconnecting } from './reconnecting.mjs';
 import { mintUser } from './credential.mjs';
 import { refuseToServeAnotherForm } from './form.mjs';
+import { publishedLists } from './member-lists.mjs';
 import { BUCKETS, REQUEST_NAME_HEADER, REQUESTS, SLOTS } from './layout.mjs';
 import { forwarderPermissions, postFiltersUnder } from './permissions.mjs';
 import { isOfTheBoard } from './failures.mjs';
@@ -31,7 +32,8 @@ import { stepFaultComesTo } from '../forwarder/step-fault.mjs';
  * forwarder's permissions, so it holds no credential anywhere else. Each pass reads the grants tables in the
  * folder `grants`, and decides, for each member they define, the requests in that member's slots,
  * one at a time: each is decided against what the record holds about it, read just before, and its
- * outcome appended; a request is removed once the record holds its outcome. Each pass then writes
+ * outcome appended; a request is removed once the record holds its outcome. Before them each pass publishes, for
+ * each member the tables define, whom it may address, where that changed (`publishedLists`). Each pass then writes
  * the undeliverable fact of each message no session of its recipient was in reach to read for the board's
  * bound (`undeliverableDecided`). Records are written once
  * at the subjects their identities give them, so a forwarder stopped at any point and started again,
@@ -66,6 +68,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
   const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server);
   const issued = issuedMembers();
   const awaited = awaitedMessages();
+  const lists = publishedLists();
   const sayFault = sayingOnce(emit);
   const putRecord = () => connection.whileOpen(async (client) => {
     const records = await client.bucket(BUCKETS.forwarders);
@@ -80,7 +83,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
       await putRecord();
     },
     open: async () => {},
-    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, awaited, sayFault, progressed, stopped }, timing)),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, awaited, lists, sayFault, progressed, stopped }, timing)),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
@@ -120,7 +123,8 @@ async function forwarderRecords(client) {
 }
 
 /**
- * One pass: decides every request in the slots of each member the grants define or a fault in them
+ * One pass: publishes the members' lists the grants tables changed (`publishedLists`), decides every
+ * request in the slots of each member the grants define or a fault in them
  * left out (`requesters`), and of each member the installation issued a credential to, then writes
  * the undeliverable facts that are due (`undeliverableDecided`), counted among what it recorded, and
  * says what the grants left out. A member issued a credential and since dropped from the tables can still
@@ -129,21 +133,42 @@ async function forwarderRecords(client) {
  * what it decided, and the next pass goes on from there; each record is written once, so a
  * decision cut short is made again whole.
  */
-async function forwardOnce(client, { grantsFolder, issued, awaited, sayFault, progressed, stopped }, timing) {
-  const grants = await readGrants(grantsFolder);
-  const decided = await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) });
-  if (decided.stopped) return { ...decided, faults: grants.faults };
+async function forwardOnce(client, { grantsFolder, issued, awaited, lists, sayFault, progressed, stopped }, timing) {
   const reported = reportedSteps(progressed);
-  const undeliverable = () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed: reported.progressed });
+  const step = (at, work) => steppedPast(work, { at, sayFault, stopped, reported });
+  const theLists = 'the lists of whom each member may address';
+  const followed = await step(theLists, () => lists.follow(client));
+  const grants = await readGrants(grantsFolder);
+  const nothing = { pass: { recorded: 0, acknowledged: 0, refused: 0 }, faults: grants.faults };
+  if (followed.stopped || (await step(theLists, () => lists.publish(client, grants, reported.progressed))).stopped) return { ...nothing, stopped: true };
+  const decided = { ...await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) }), faults: grants.faults };
+  if (decided.stopped) return decided;
+  const undeliverable = await step('the messages no session was in reach to read', () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed: reported.progressed }));
+  if (undeliverable.stopped) return { ...decided, stopped: true };
+  decided.pass.recorded += undeliverable.value ?? 0;
+  return decided;
+}
+
+/**
+ * Does one step of a pass and steps past a fault of its own work, which it says, as `stepFaultComesTo`
+ * decides.
+ *
+ * @template T
+ * @param {() => Promise<T>} work
+ * @param {{ at: string, sayFault: import('../forwarder/faults-said.mjs').SayFault, stopped: (error: unknown) => boolean, reported: { threw: (error: unknown) => boolean } }} met
+ * @returns {Promise<{ value?: T, stopped?: true }>} what the step gave, nothing where it was stepped past, or `stopped`
+ * @throws what ends the pass
+ */
+async function steppedPast(work, { at, sayFault, stopped, reported }) {
   try {
-    decided.pass.recorded += await undeliverable();
+    return { value: await work() };
   } catch (error) {
     const comesTo = stepFaultComesTo({ stop: stopped(error), fromReportingProgress: reported.threw(error), ofTheBoard: isOfTheBoard(error) });
-    if (comesTo === 'stopped') return { ...decided, faults: grants.faults, stopped: true };
+    if (comesTo === 'stopped') return { stopped: true };
     if (comesTo === 'ends-the-pass') throw error;
-    sayFault('the messages no session was in reach to read', error);
+    sayFault(at, error);
+    return {};
   }
-  return { ...decided, faults: grants.faults };
 }
 
 /**
