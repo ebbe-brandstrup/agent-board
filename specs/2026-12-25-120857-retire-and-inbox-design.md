@@ -72,7 +72,8 @@ one kind of fact, one step to the forwarder's pass, and one command, and it rais
   member is open again: posts to it are taken and wait, nothing more is returned, and the forwarder says why. Once the
   successor is put right, what waited is returned.
 - **Only a member the tables define is retired.** One they leave undefined, as where two tables give it different users,
-  has nothing returned. A table refused whole states nothing, a retirement included, and the other tables stand.
+  has nothing returned. A table refused whole states nothing, a retirement included, and the other tables stand;
+  where it held a later part of a chain, messages returned meanwhile name the last successor the others give.
 - **A retired member is cleared away in two steps.** Once the board says it is retired and its inbox shows nothing
   unread, everything it had is returned,
   and other members' `read` and `inbox` lists may drop it, once they need its messages no more: a coordinator's credential
@@ -124,18 +125,17 @@ read. The message stays in the record, whole, to be shown to whoever may read it
 message, so one already read is still listened to, and so is one returned. Its caller learns what became of a message by
 asking for its facts, and the command says so.
 
-**The forwarder returns messages in every pass,** after it has decided the pass's requests and before it looks for
-undeliverable messages. It asks for the unread messages of each retired member, rather than for what changed since it
-last looked, so it needs no memory of whom it has closed. A forwarder stopped part way is completed by the next one,
-and a post another forwarder recorded under older tables is returned at a later pass. A pass asks once,
-for all retired members together, where their unread messages are, and never for the messages themselves, so many members
-retired long ago cost one look between them, a few milliseconds of the server's for some hundreds, and a large message
-costs none. It reports its progress as it writes, so a
-long mailbox does not cost the forwarder its lease.
+**The forwarder returns a member's messages once it finds the member retired,** in the step after a pass's requests and
+before it looks for undeliverable messages. A forwarder's run holds which retirements it has settled, each a member and
+its successor. A member it finds retired and not settled has its unread messages listed, by address and without their
+text, and returned, and is then settled. A message to the member that the run sees posted afterwards, as one another
+forwarder recorded under older tables is, unsettles it again. So a member retired long ago costs a pass nothing. A run
+that starts has settled nothing, so what a stopped forwarder left is completed by the next. The step reports its progress
+as it writes, so a long mailbox does not cost the forwarder its lease.
 
-**A forwarder that ends idle looks once more, for requests and for a changed retirement:** whether the tables retire the
-same members to the same successors as when it last returned messages. It asks about the tables and not about what is
-unread, so a message whose return cannot be recorded, in a damaged record, does not keep it from ending.
+**A forwarder that ends idle looks once more, for requests and for a member retired and not settled.** A message whose
+return cannot be recorded, in a damaged record, is said and does not leave its member unsettled, so it does not keep a
+forwarder from ending.
 
 **Retiring is undone** by removing `retiredTo`. Posts are taken again, and what was returned stays
 returned. A post refused meanwhile stays refused under its id, as every refused post does, and is posted under a new one.
@@ -149,7 +149,8 @@ successor, and a `means` that says to write to it. What the member's session is 
 On the local board a command reads the tables. On NATS a member does not hold them, so the forwarder publishes each
 retired member with its successor, and every member may look one up by its id, as it may a member's presence. The forwarder makes what is published equal to the tables in each pass, once it has decided the pass's requests. An undone retirement is published as
 naming nobody rather than removed, so a second forwarder that was not looking still sees the change. A failure to publish
-is said and holds up no request.
+holds up no request, since they are decided by then; it is met as a failure of any
+later step is.
 
 ### P-INBOX: reading an inbox
 
@@ -252,13 +253,13 @@ every change of form.
 | A post retried under its id | the recorded post answers | unchanged, whoever has been retired since |
 | A reply to a message from a member retired since | the reply also marks its parent read and answered | the reply is refused and marks nothing; the recipient's own read still does |
 | A NATS member's credential | a member that posts lists what it sent and not what it was sent | it lists its own inbox as well, as one that posts to nobody does already, whatever words its tables use |
-| A NATS forwarder's look for requests | it asks each member's slots in turn, which few members kept short | it asks once whose slots hold any, so members that send nothing, a retired one among them, cost a pass nothing |
+| A NATS forwarder's look for requests | it asks each member's slots in turn, which few members kept short | it walks the waiting requests, oldest first, so a member that sends nothing, a retired one among them, costs a pass nothing |
 | A receiver's look at its unread entries on NATS | they come with their messages' text, which a session past 64 MiB of them never gets through | they come without it |
 | A message `answered` | by its recipient, or by a member that may read its sender | by one that may read its recipient's inbox too |
 | `board issue` | a credential within the board's limit is one the server takes | the server has taken it once, or it is not given |
 | A server set up for the board, and every other account on it | a client that has not logged in can have it hold 64 KiB | 1 MiB, once the installation raises the line |
 | Finding a message by its id on NATS, for `show`, `facts` and a reply | a member reads few enough others to ask one after another | they are asked together |
-| A local board whose forwarder a system starts on a request | only a request gives the forwarder work | a change to the grants tables starts it too, and a forwarder about to end idle looks whether they retire other members than at its last pass |
+| A local board whose forwarder a system starts on a request | only a request gives the forwarder work | a change to the grants tables starts it too, and a forwarder about to end idle looks for a member they retire that it has not settled |
 | An installation that keeps its 64 KiB line | every credential the board issues connects | those that fit still do, and a longer one is refused as it is issued |
 | The recorder | a reader's records are what it sent, was sent, and what those it reads sent | and what was sent to those whose inbox it reads |
 | Faults in the tables | a fault leaves a member without grants | a retirement's fault takes only the retirement |
@@ -278,7 +279,8 @@ each new behaviour fails before its code.
 | A52 | The outcome is read, then returned, then undeliverable; neither fact of the forwarder's is written once a read is held; only the outcome carries a `means` | a return stands over a read, or is written after one, or an outranked fact still gives its advice |
 | A53 | A pass returns every unread message of a retired member, an undeliverable one among them, and no other; a second pass writes nothing | one is left, a read one is returned, or a fact is written twice |
 | A65 | On NATS an inbox larger than the server keeps waiting for one connection is listed whole, and returning messages asks for no message's text | the server closes the connection |
-| A66 | A NATS forwarder's pass asks once for the members whose slots hold requests, and then those members' slots alone | a member with none is asked about |
+| A66 | A NATS forwarder's pass asks the server once where no request waits, and once more for each that does, whatever the number of members | a member with none is asked about |
+| A68 | A run lists a retired member's unread once for each retirement, and again only after a message to it is posted | a settled member is listed at every pass, or a late post is never returned |
 | A67 | On NATS a member with more unread than the server keeps waiting for one connection is handed its oldest message | the server closes the connection |
 | A54 | On both boards a returned message is not handed over, to a session of any supported harness, nor counted as waiting; its text is still shown and its fact names the successor | any of them gives it, or the text is gone |
 | A55 | `state`, `present` and `heartbeat` give `retiredTo` and what it means, and stop once the table no longer retires the member | any of them still says to wait, or a retirement undone is still told |

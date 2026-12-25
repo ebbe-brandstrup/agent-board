@@ -14,7 +14,7 @@ can be made to take, and issuing one proves that the server takes it.
 **Tech stack:** Node 24 ESM, `node --test`, SQLite and NATS JetStream as they are used now. No new dependency.
 
 **Spec:** [`2026-12-25-120857-retire-and-inbox-design.md`](2026-12-25-120857-retire-and-inbox-design.md). Its parts
-(P-…) and criteria (A50 to A67) are named here and not restated.
+(P-…) and criteria (A50 to A68) are named here and not restated.
 
 **Journal:** [`journal.md`](../efforts/2026-12-25-retire-and-inbox/journal.md).
 
@@ -137,7 +137,7 @@ recorder's list of kinds and of what a span carries); tests `test/records.test.m
   subject of `RECIPIENTS_OUTCOME` empty, and its guard throws where the recipient writes more than one kind.
 - `factAnswer(fact, { isOutcome: boolean })` gives `means` only for the outcome, and `heldFacts` in `src/unreadable.mjs`
   says which that is from the kinds held, reading none.
-- `CARRIED_FIELDS` gains `successor`, which the recorder's row and the span attribute `board.fact.successor` follow. The
+- `CARRIED_FIELDS` gains `successor`, given as text as the others are, which the recorder's row and the span attribute `board.fact.successor` follow. The
   view names a fact's columns by hand, in its schema, its insert and what applies a row, so each gains it.
   `VIEW_FORM` is `3`, or the first number above what `main` holds, and `BOARD_FORM` is `'5-returned'`.
 
@@ -179,7 +179,7 @@ T1's `whereToWriteInstead`. `checkPost` asks it only where the board holds nothi
 - [ ] **Run** `node --test test/forwarder.test.mjs test/addressing.test.mjs`; fail, implement, green; `node --run
   check:docs`. **Build. Commit.**
 
-### T4: The forwarder returns a retired member's messages, on the local board (P-RETURNED, A53, A54)
+### T4: The forwarder returns a retired member's messages, on the local board (P-RETURNED, A53, A54, A68)
 
 **Files:** create `src/forwarder/returning.mjs`, `src/local/returning.mjs`, `test/support/places/returned-suite.mjs`;
 modify `src/local/forwarding.mjs`, `src/local/undeliverable.mjs`, `src/local/record-schema.mjs`,
@@ -188,20 +188,21 @@ modify `src/local/forwarding.mjs`, `src/local/undeliverable.mjs`, `src/local/rec
 included, and one it gave stays unread until its caller marks it read), `TESTING.md` (its
 fixture table); tests `test/returning.test.mjs`, `test/receiver-wakes.test.mjs`,
 `test/support/places/local/decided-records.mjs`, `test/board-port-local.integration.mjs`,
-`test/retirement.test.mjs`, `test/local-forwarder-idle.integration.mjs`; and `src/retirement.mjs`,
-`src/forwarder/run.mjs`.
+`test/local-forwarder-idle.integration.mjs`; and `src/forwarder/run.mjs`, `src/forwarder/undeliverable-pass.mjs`.
 
 **Consumes:** T1's `retiredMembers`; T2's records. **Produces:**
 
 - In `src/forwarder/returning.mjs`: `returnedFacts({ unread: { id: BoardId, to: MemberId }[], successor: MemberId, now:
-  string }) -> Fact[]`, and `returnedToSenders(store, { grants, now: string, progressed }) -> Promise<number>`, how many
-  it wrote, which asks the store once for the unread messages of all retired members, and not at all where none is
-  retired, then appends each member's returns in turn and calls `progressed` after it. `now` is the pass's time.
-- `retireTheSame(one: Grants, other: Grants) -> boolean` in `src/retirement.mjs`: whether both retire the same members to
-  the same successors. A run keeps the grants of the last pass whose return step ended, and its last look
-  (`lookForRequests` in `src/local/forwarding.mjs`, renamed for what it then looks for, with the contract of `look()` in
-  `src/forwarder/run.mjs`) also answers true where the tables it reads retire otherwise. The window between the look and the exit stays, as for
-  requests, and its `TECH_DEBT.md` entry says it holds for a table's change too.
+  string }) -> Fact[]`, and `returnedToSenders(store, { grants, settled, now: string, progressed }) -> Promise<number>`, how many
+  it wrote: it asks the store once for the unread messages of the members `settled` says are to be looked at, and not at
+  all where there are none, appends each member's returns in turn, and settles the member. `now` is the pass's time.
+- `settledRetirements()` in the same module, held for the run beside the awaited messages: `toLookAt(retired: { member,
+  successor }[])`, those not settled with that successor, forgetting any member no longer retired; `settle({ member,
+  successor })`; and `posted(to: MemberId)`, which unsettles one. `awaitedMessages` in
+  `src/forwarder/undeliverable-pass.mjs` calls `posted` for each message `postedSince` gives it.
+- The last look (`lookForRequests` in `src/local/forwarding.mjs`, renamed for what it then looks for, with the contract
+  of `look()` in `src/forwarder/run.mjs`) also answers true where `toLookAt` gives any member. The window between the look
+  and the exit stays, as for requests, and its `TECH_DEBT.md` entry says it holds for a table's change too.
 - `ReturnStore`: `unreadOf(members: MemberId[], progressed) -> Promise<{ id, to, ... }[]>`, which calls `progressed` after each ask of
   the board that the messages' number makes grow, and `append(decided: { fact, message }[], progressed)
   -> Promise<number>`, which writes a fact only where no read of its message is held, and
@@ -219,8 +220,9 @@ the message left the unread, in the tests that read the column too. The step run
 step, and the pass publishes again where either wrote.
 
 - [ ] **Failing cases,** in `test/returning.test.mjs`: `A53 each unread message of a retired member is returned, by the
-  member, to its successor`, over `returnedFacts`; `no message gives no fact`; in `test/retirement.test.mjs`: `tables retire the same where members
-  and successors are the same`, with a retirement added, undone and given another successor each told apart.
+  member, to its successor`, over `returnedFacts`; `no message gives no fact`; `A68 a settled retirement is not looked at again,
+  until its successor changes, a message to its member is posted, or it is undone and made again`, over
+  `settledRetirements`.
 - [ ] **Failing case,** in `test/local-forwarder-idle.integration.mjs`: `a forwarder ending idle whose last look finds a
   member retired since its last pass takes its record again and returns its messages`, the table changed as the look
   begins.
@@ -239,14 +241,13 @@ step, and the pass publishes again where either wrote.
   - `a message is listened to once, whether it was returned or not`: `take` gives a returned message, then the next.
   - `A54 a wake record drops a returned message`: handed to a run, then returned, then gone after the next change.
   - `A54 a returned message is shown whole to its sender's reader and to its recipient`.
-- [ ] **Run** `node --test test/retirement.test.mjs test/returning.test.mjs test/receiver-wakes.test.mjs test/board-port-local.integration.mjs`; fail, implement, green; then
+- [ ] **Run** `node --test test/returning.test.mjs test/receiver-wakes.test.mjs test/board-port-local.integration.mjs`; fail, implement, green; then
   `node --test "test/local-*.integration.mjs"`. **Build. Commit.**
 
 ### T5: The same on NATS (P-RETURNED, A53, A54, A65, A66, A67)
 
 **Files:** create `src/nats/returning.mjs`; modify `src/nats/undeliverable.mjs`, `src/nats/forwarding.mjs`,
-`src/nats/permissions.mjs` (the forwarder may remove unread entries, and list them and the
-waiting requests),
+`src/nats/permissions.mjs` (the forwarder may remove unread entries and list them),
 `src/nats/unread-walk.mjs`, `src/nats/unread.mjs`, `src/nats/stream-views.mjs`, `src/nats/board-client.mjs`,
 `TECH_DEBT.md`, `TESTING.md` (its real-system cases),
 `src/nats/layout.mjs`'s contract; tests `test/nats-returning.test.mjs`,
@@ -261,34 +262,40 @@ message's address and its size, from the `Nats-Msg-Size` header, and not its tex
 `headersOnly` too, and the member's look at its unread entries and `liveAddresses` ask with it, since they use an entry's
 key and place alone.
 
-`decidedUnder` first lists `req.>` with `headersOnly`, and then reads the slots of only those members, in the order it has
-them now, whose digest a waiting request names (`SUBJECTS.requestOwner(subject) -> string`, the digest). A listing that
-fails is said or ends the pass as a member's slots that cannot be read do now.
+`decidedUnder` walks the waiting requests of the whole stream, as `issuedMembers` walks its bucket: `client.first(REQUESTS,
+'req.>', seq)` from the start until none is left, which gives each once, oldest first. A request's owner is the member
+whose digest its subject names (`SUBJECTS.requestOwner(subject) -> string`, the digest), among those `membersToDecide`
+gives; one of no such member is passed over, as it is not looked at now. A pass decides at most 500 and leaves the rest
+to the next, so members that go on writing do not keep it from ending. `requestsOf` goes. The existing cases on one
+member's slots that cannot be read become cases on the walk: a request that cannot be read holds up no other.
 
 `append` writes the fact, then removes the message's unread entry whether or not the write was taken, since either way a
 read or a return is held. An entry whose key names no message is said and passed. `take` does not change. The unread walk settles, and the count leaves out, an entry whose read or return is held, so an entry
 left behind is never handed over, whether or not its member is still retired. In `forwardOnce` each of the two steps meets a fault as the undeliverable step does
-now, so a fault in one does not keep the other from running. Whether an entry's message is read or returned is asked in
+now (`stepFaultComesTo`): one of the board's own work is said, and the other step still runs; one the server or the
+connection raised ends the pass, and the forwarder's supervisor starts it again. Whether an entry's message is read or returned is asked in
 two requests made together; `TECH_DEBT.md`'s "On NATS, counting a member's waiting messages costs one request per unread
 entry" is corrected to two. The store's `unreadOf` is one such listing of the retired members' entries, through
-one consumer over all their filters. A forwarder's connection has one name for such consumers, made as it connects, so
-two forwarders never share one, and each is removed once read, which the forwarder's permissions admit on
-the `unread` bucket and the requests. `TECH_DEBT.md`'s "On NATS, an idle board still asks the server a few times a
-second" is corrected: a forwarder asks once a pass for waiting requests, whatever the members, and once for the unread of
-retired members where there are any, which took the server about 4 ms for 200 of them, 65 ms for 1,000 and 650
-ms for 3,000.
+one consumer over the filters of those to be looked at, under the name of its own the client gives each listing where its
+user has none, which the forwarder's permissions admit on the `unread` bucket. `TECH_DEBT.md`'s "On NATS, an idle board
+still asks the server a few times a second" is corrected: a forwarder asks once a pass for waiting requests, whatever
+the members. A run that starts lists all retired members at once, which took the server about 4 ms for 200 of them and
+65 ms for 1,000.
 
 - [ ] **Failing cases,** in `test/nats-returning.test.mjs`, over the wire's stand-in: `returning a member's messages
   reports progress after each, however many there are`; `A65 the unread entries of all retired members
-  are one listing, which asks for no message's text, and none is made where no member is retired`; `a fault in returning is said, and the undeliverable step
+  are one listing, which asks for no message's text, and none is made where every one is settled`; `a fault of the board's own work in returning is said, and the undeliverable step
   still runs`, over the pass's steps after its requests, which `src/nats/forwarding.mjs` exports for it as it does
   `decidedUnder`. In `test/nats-unread.test.mjs`: `A54 a returned message's entry is settled by the walk, and handed to
-  nobody`. In `test/nats-forwarding.test.mjs`: `A66 a pass asks once whose slots hold requests, and reads no others`.
+  nobody`. In `test/nats-forwarding.test.mjs`: `A66 a pass asks the server once where no request
+  waits, however many the members`; `requests are decided oldest first, whoever's they are, and a pass leaves those past
+  its bound to the next`.
 - [ ] **Failing real-system case,** in `test/nats-member-operations.integration.mjs`: `A67 a member with more unread than
   the server keeps waiting for a connection is handed its oldest message`: eighty posts of 1 MiB, in a fixture A65 shares.
 - [ ] **Failing cases,** in `test/board-port-nats.integration.mjs`, the return recorded as `recordedAsDecided` does, which
   leaves the entry: `A54 a returned message whose entry was left behind is neither counted nor handed over, its member not
-  retired`; `A53 the next pass of a retired member's forwarder takes a left entry off the list`.
+  retired`; `A53 the next forwarder's first pass takes a retired member's left entry off the list`; `A68 a message another forwarder
+  recorded for a member after its retirement was settled is returned`.
 - [ ] **Failing case,** in `test/nats-permissions.test.mjs`: `the forwarder removes unread entries, and writes no other
   key of a member's`. The existing case that a forwarder holds no `$KV.unread` subject changes with it.
 - [ ] **Run** `node --test test/nats-returning.test.mjs test/nats-unread.test.mjs test/nats-permissions.test.mjs test/nats-undeliverable.test.mjs
@@ -301,7 +308,8 @@ ms for 3,000.
 `src/nats/layout.mjs` (bucket `retired`), `src/nats/permissions.mjs`, `src/nats/forwarding.mjs`, `src/records.mjs`,
 `src/member-state.mjs`, `src/subcommands.mjs`, `src/receiver/commands.mjs` (the `board-state` door, which answers as
 `board state` does, through the same function), `README.md`; tests `test/member-state.test.mjs`,
-`test/nats-retirements.test.mjs`, `test/nats-permissions.test.mjs`, `test/support/places/board-port-suite.mjs`.
+`test/nats-retirements.test.mjs`, `test/nats-permissions.test.mjs`, T4's `test/support/places/returned-suite.mjs`,
+`test/nats-member-operations.integration.mjs` (which holds that every port operation is exercised).
 
 **Consumes:** T1's `successorOf` and `retiredMembers`. **Produces:**
 
@@ -315,16 +323,17 @@ ms for 3,000.
 
 The key is the member's, as in `presence`, and the value the successor's id, or empty. No key is removed, since a removal's
 marker lapses and a forwarder reading on from its place would miss it. The pass publishes once its requests are decided and before it returns messages, so a slow or failing write holds up no
-request; a fault in it is said, and the pass goes on. A member's credential may get any key of the
+request. A fault in it is met as one in returning is. A member's credential may get any key of the
 bucket and write none; the forwarder may write them all.
 
 - [ ] **Failing cases:** in `test/member-state.test.mjs`, `A55 a retired member's state, presence and heartbeat name its
   successor and say to write to it, whatever its session is doing`, over a working, a deaf and an absent one; in
   `test/nats-retirements.test.mjs`, `what is published is made equal to the tables`: a new, a changed, an undone and an
-  unchanged retirement, and one another forwarder undid; `a fault in publishing is said, and the messages are returned`; in `test/nats-permissions.test.mjs`, `a member looks up any retirement and writes none`; in the
-  port suite, `A55 a member's successor is given to any member while the table names it, and not once it does not`.
+  unchanged retirement, and one another forwarder undid; `a fault of the board's own work in publishing is said, and the messages are returned`; in `test/nats-permissions.test.mjs`, `a member looks up any retirement and writes none`; in the
+  returned suite, since the port suite is at its 400 lines, `A55 a member's successor is given to any member while the table names it, and not once it does not`.
 - [ ] **Run** those files and `test/board-port-local.integration.mjs`, `test/board-port-nats.integration.mjs`,
-  `test/nats-provision.integration.mjs`; fail, implement, green; `node --run check:docs`. **Build. Commit.**
+  `test/nats-provision.integration.mjs`, `test/nats-member-operations.integration.mjs`; fail, implement, green; `node --run
+  check:docs`. **Build. Commit.**
 
 ### T7: A credential as long as a server can take, proven as it is issued (P-ROOM, A62, A63, A64)
 

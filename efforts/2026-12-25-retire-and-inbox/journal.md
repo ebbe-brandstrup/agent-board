@@ -253,3 +253,14 @@ the plan's T8.
   recorder's `records` list whole messages, which the plan records as debt; a recorder lists once for each member it
   reads, recorded already; and a forwarder that starts reads the unread entries one at a time, reporting progress after
   each, so its lease holds and only its start is slower.
+
+## 2026-12-25: review round 11: the return step's look is redesigned, and the look for requests is an existing call
+
+- **The step without memory was the mistake.** It drew findings in rounds 6, 7, 9 and 11: a member retired once was asked
+  about for ever, each answer made the asking cheaper, and the idle ending needed a question of its own beside it. A run
+  now holds which retirements it has settled, and a later post unsettles one. The reason memory was refused at first, a
+  post another forwarder recorded under older tables, is what the run already sees as it follows new posts. The last look
+  asks the same thing, so its own comparison of tables is gone.
+- **The look for waiting requests** was planned on a consumer in round 10. The stream can be walked with the call the
+  forwarder already makes, which needs no permission, no second read and no consumer that a server may refuse.
+- **What a fault in a step comes to** was said two ways. It is what the code does today for the undeliverable step.
