@@ -16,6 +16,7 @@ import { take } from './listening.mjs';
 import { markRead, post, recordInTheLog } from './member-requests.mjs';
 import { tidyOutbox } from './outbox-requests.mjs';
 import { facts, posts, show } from './shown-messages.mjs';
+import { threadGiven, threads } from './threads.mjs';
 import { nextUnread, unreadCount } from './unread.mjs';
 
 /**
@@ -119,6 +120,8 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     armedReceiver: members.armedReceiver,
     unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder }),
     lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
+    threads: (reader, asked) => threads(folder, reader, asked, members.memberState),
+    thread: (reader, id) => threadGiven(folder, reader, id),
     records: (reader, { after } = {}) => readRecords(folder, reader, after),
     mayPost: (member) => grantedToPost(folder, member),
   }));

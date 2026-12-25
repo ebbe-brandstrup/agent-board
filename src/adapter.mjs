@@ -170,6 +170,19 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   position's text. A member the reader stops reading, for a while or for good, keeps its place in
  *   the position, and is read on from there once the reader may read it again; what was given
  *   before stays the reader's.
+ * - `threads(reader, { open?, kinds?, project?, effort?, after?, limit? })` resolves to
+ *   `{ threads, next?, total? }`, one page of the threads the reader has a post in, sent or received,
+ *   the one with the latest post first: each as the reader has it (`threadFor`), with `participants` the
+ *   others in it, each `{ id, project?, effort?, role?, state, since? }`, its fields those `members` lists
+ *   it with. What it is asked for is read as `listingAsked` says, and refuses `bad-position` so; `next` is what
+ *   the next page is asked for as `after`, absent on the last. `total`, on the first page of a listing
+ *   of `open` threads alone, is `{ threads, unread }`: how many threads match and how many of those
+ *   hold a post the reader has not read. A thread whose entry cannot be read is given as
+ *   `{ id, unreadable }`. It refuses `not-granted` as `members` does.
+ * - `thread(reader, id)` resolves to the posts from and to the reader that are in the thread `id`
+ *   now, in the board's order, each whole with its `facts` as `facts` gives them, and `{ id, unreadable }` in the place of one that cannot
+ *   be read. It refuses `unknown-thread` where there is none, the same answer for a thread between
+ *   others as for one the board does not hold.
  * - `mayPost(member)` resolves to whether the board takes a post from `member` to any member at all,
  *   as its grants say.
  * - `armedReceiver(member)` resolves to the board id of the member's armed receiver, the one its
@@ -187,10 +200,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function,
  *   memberState: Function, members: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
- *   armedReceiver: Function, unreadCount: Function, lastWake: Function, records: Function,
+ *   armedReceiver: Function, unreadCount: Function, lastWake: Function, threads: Function, thread: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'members', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'members', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'threads', 'thread', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

@@ -82,6 +82,8 @@ const FACT_LINE = `{"seq":2,"record":{"kind":"fact","id":"${POST_ID}.delivered",
 const UNDELIVERABLE_LINE = `{"seq":3,"record":{"kind":"fact","id":"${POST_ID}.undeliverable","fact":"undeliverable","about":"${POST_ID}","by":"run/critic","at":"${AT}","state":"deaf"}}\n`;
 const FACTS_PAGE = PAGE(ENTRY('delivered', 226, 185, 2), ENTRY('undeliverable', 412, 207, 3));
 
+const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","first":"${POST_ID}","last":"${POST_ID}","lastFrom":"run/builder","unread":${unread},"finished":false,"filings":{"agent":0,"default":0,"unfiled":0,"aside":0},"kind":"conversation","participants":["run/builder","run/critic"]}`;
+
 /**
  * Every file a local board of the form `5` holds once a forwarder claims its lease, a post from the
  * builder to the critic is requested, recorded with its delivered and undeliverable facts and
@@ -130,6 +132,8 @@ const HELD_FOLDER = {
     'views/members/run/builder/.posts-sender/1/0/0.json': PAGE(ENTRY('post', 0, 225)),
     'views/members/run/builder/.refusals': 'folder',
     [`views/members/run/builder/.refusals/${REFUSED_ID}.json`]: '{"commit":1,"code":"not-granted","why":"run/builder may not post to run/other","ofOneMessage":true}',
+    'views/members/run/builder/.threads': 'folder',
+    [`views/members/run/builder/.threads/1.open.read.conversation.=.=.1.${POST_ID}`]: THREAD_ENTRY(0),
     'views/members/run/critic': 'folder',
     'views/members/run/critic/.facts-recipient': 'folder',
     'views/members/run/critic/.facts-recipient/2': 'folder',
@@ -141,6 +145,8 @@ const HELD_FOLDER = {
     'views/members/run/critic/.posts-recipient/1': 'folder',
     'views/members/run/critic/.posts-recipient/1/0': 'folder',
     'views/members/run/critic/.posts-recipient/1/0/0.json': PAGE(ENTRY('post', 0, 225)),
+    'views/members/run/critic/.threads': 'folder',
+    [`views/members/run/critic/.threads/1.open.unread.conversation.=.=.1.${POST_ID}`]: THREAD_ENTRY(1),
     'views/messages': 'folder',
     [`views/messages/${POST_ID}.delivered`]: '-> 1.226.185:run/builder:run/critic',
     [`views/messages/${POST_ID}.post`]: '-> 1.0.225:run/builder:run/critic',
@@ -148,6 +154,9 @@ const HELD_FOLDER = {
     'views/published': 'folder',
     'views/published/0': 'folder',
     'views/published/0/0.json': '{"commit":1,"token":"<32 hex digits>"}',
+    'views/threads': 'folder',
+    [`views/threads/${POST_ID}`]: 'folder',
+    [`views/threads/${POST_ID}/1.${POST_ID}`]: '',
   },
 };
 

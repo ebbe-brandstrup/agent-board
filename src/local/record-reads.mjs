@@ -7,6 +7,7 @@ import { heldFacts, heldLog, unreadableMessage } from '../unreadable.mjs';
 import { orUnavailable } from './record-hold.mjs';
 import { commitIn, isCommit, isNumbered, isOrdinal, lastCommitIn, ofCommit, ofCommitOrNone, ordinalIn } from './record-numbers.mjs';
 import { countedCommits, factRow, isNamed, placesOf, postRow, refusalRow, sayUnknownMarks } from './record-rows.mjs';
+import { threadsIn } from './record-threads.mjs';
 import { PAGE_SIZE } from './views.mjs';
 
 /** What is read of a post's row, and of a fact's, wherever its record is: whether its numbers are ones a record is kept under, beside who its message is between. */
@@ -113,6 +114,9 @@ const COUNT = 'SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM t
  * @property {{ member: MemberId, unread: string[], unacknowledged: string[] }[]} heads the head, as of
  *   the commit, of each member the commit recorded a post to, or a read or acknowledgement of a post
  *   to: the ids of its unread and of its unacknowledged posts, oldest first
+ * @property {{ member: MemberId, label: string, text: string }[]} threads the entries, as of `headsAsOf`, of each
+ *   thread the commit changed that no later commit up to it did (`threadsIn`)
+ * @property {{ thread: import('../ids.mjs').BoardId, id: import('../ids.mjs').BoardId, place: number }[]} joined each post the commit put in a thread
  */
 
 /**
@@ -141,6 +145,7 @@ export function readerOf(database, sayFault) {
     postedBetween: prepared(POSTED_BETWEEN),
     hadPostIn: prepared(HAD_POST_IN),
   };
+  const threads = threadsIn(prepared, sayFault);
   const headCommit = (member, commit) => orUnavailable(() => statements.lastTouch.get(member.toString(), commit)).commit ?? 0;
   const rowOf = (statement, id) => orUnavailable(() => statement.get(id.toString()));
   const post = (id) => {
@@ -166,7 +171,11 @@ export function readerOf(database, sayFault) {
     sourcePage: ({ records, of, member }, page, commit) => orUnavailable(() => statements.pages[`${records} ${of}`].all(member.toString(), page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1, commit))
       .filter(({ id, kind }) => isNamed(id, kind, sayFault)),
     headCommit,
-    publication: (commit, { headsAsOf = commit } = {}) => orUnavailable(() => publicationRows(statements, commit, sayFault, (member) => headsAsOf === commit || headCommit(member, headsAsOf) === commit)),
+    publication: (commit, { headsAsOf = commit } = {}) => orUnavailable(() => ({
+      ...publicationRows(statements, commit, sayFault, (member) => headsAsOf === commit || headCommit(member, headsAsOf) === commit),
+      threads: headsAsOf < commit ? [] : threads.entries(commit, headsAsOf),
+      joined: threads.joined(commit),
+    })),
     addressed: (id) => {
       const row = rowOf(statements.addressed, id);
       if (row === undefined) return undefined;

@@ -3,6 +3,9 @@ import { FILED_BY } from './records.mjs';
 /** The marks of replies a door filed for a turn no ask claimed, each naming the kind of a thread of them alone. */
 const UNCLAIMED = ['unfiled', 'aside'];
 
+/** The kinds a thread is of (`Thread`'s `kind`). */
+export const THREAD_KINDS = Object.freeze(['conversation', ...UNCLAIMED]);
+
 /**
  * @typedef {import('./ids.mjs').BoardId} BoardId
  * @typedef {import('./member-id.mjs').MemberId} MemberId

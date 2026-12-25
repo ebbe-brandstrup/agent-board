@@ -6,7 +6,8 @@ import { writerInBoard } from './board-folders.mjs';
 import { regularTextIfPresent, temporaryNameFor } from './files.mjs';
 import { commitOwnedRecord, MAX_COMMIT_TRIES, readOwnedRecord, writeOnce, writeOver } from './owned-record.mjs';
 import { makeRecordWhereThereIsNone } from './record-store.mjs';
-import { headNames, readMark } from './view-reads.mjs';
+import { entriesReplaced } from './thread-views.mjs';
+import { headNames, readMark, threadEntryNames } from './view-reads.mjs';
 import { markText, pageOf, publicationOf } from './view-publication.mjs';
 import { badView, headsBefore, isReplacedBy, linkName, nextToCheck, parseMark, parsePage, unreadableView, describesTheRecord } from './views.mjs';
 
@@ -37,11 +38,11 @@ import { badView, headsBefore, isReplacedBy, linkName, nextToCheck, parseMark, p
  * Publishes each commit the publication mark does not cover, oldest first. Before it writes any view
  * of a commit it says in the mark which commit it is publishing, with that commit's token; then it
  * writes the commit's file, synced, the links saying where each of its records sits, the pages that
- * hold its records, the heads of the members it touched and its refusals; and then it moves the mark
+ * hold its records, the heads of the members it touched, their entries of the threads it changed and its refusals; and then it moves the mark
  * to the commit. So a view names only a record whose commit file is in place, the mark covers a commit
  * only once every view of it is written, and every view past the mark is one of the commit the mark
  * says is being published. Once the mark covers a commit, each member's heads older than its head at
- * that commit are removed, as no reader through that mark reads them.
+ * that commit are removed, as are its entries of a thread older than the one that counts there, as no reader through that mark reads them.
  *
  * The mark vouches, by the record's tokens, for every view there is (`describesTheRecord`), and the
  * views are trusted only under a mark that does. Under any other mark (one of another record, as where
@@ -82,7 +83,7 @@ async function publishedWhileHeld(folder, record, { now, progressed = async () =
   }
   await views.setAside();
   const touched = [];
-  for (let commit = 1; commit <= last; commit += 1) touched.push(...(await views.commitMadeEqual(commit, last)).heads);
+  for (let commit = 1; commit <= last; commit += 1) touched.push(...(await views.commitMadeEqual(commit, last)).touched);
   await views.markMoved(last, touched);
   return markOf(record, last);
 }
@@ -149,12 +150,13 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
   };
   const markMoved = async (commit, touched) => {
     await made(() => ownedViewWritten(writer, folder.views.mark, { commit, text: markText(commit, markOf(record, commit).token) }, now));
-    for (const member of touched) await made(() => olderHeadsRemoved(folder, member, commit));
+    for (const member of touched) await made(() => olderViewsRemoved(folder, member, commit));
   };
   /**
    * Makes the views of `commit` equal to what the record gives as of `asOf`: its file, its links, the
    * pages holding its records, as of `asOf`, the heads it wrote that are still their members' at
-   * `asOf`, and its refusals. Resolves to the members whose heads it holds.
+   * `asOf`, the entries of the threads it changed last by `asOf`, the posts it put in a thread, and its
+   * refusals. Resolves to the members whose heads or threads it wrote.
    */
   const commitMadeEqual = async (commit, asOf) => {
     const rows = await record.publication(commit, { headsAsOf: asOf });
@@ -169,8 +171,10 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
     }
     for (const { source, page } of plan.pages) await made(() => pageMadeEqual(source, page, asOf, plan.pointers));
     for (const { member, text } of plan.heads) await made(() => fileWrittenAs(writer, path.join(folder.views.heads(member), String(commit)), text, now));
+    for (const { thread, name } of plan.joined) await made(() => fileWrittenAs(writer, path.join(folder.views.thread(thread), name), '', now));
+    for (const { member, name, text } of plan.threads) await made(() => fileWrittenAs(writer, path.join(folder.views.threads(member), name), text, now));
     for (const { owner, request, text } of plan.refusals) await made(() => fileWrittenAs(writer, folder.views.refusal(owner, request), text, now));
-    return { heads: plan.heads.map(({ member }) => member) };
+    return { touched: membersOf([...plan.heads, ...plan.threads]) };
   };
   /**
    * Makes page `page` of `source` equal to what the record gives as of `asOf`. Each record's pointer
@@ -221,8 +225,8 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
     },
     commitPublished: async (commit) => {
       await made(() => ownedViewWritten(writer, folder.views.mark, { commit: commit - 1, text: markText(commit - 1, markOf(record, commit - 1).token, markOf(record, commit)) }, now));
-      const { heads } = await commitMadeEqual(commit, commit);
-      await markMoved(commit, heads);
+      const { touched } = await commitMadeEqual(commit, commit);
+      await markMoved(commit, touched);
     },
   };
 }
@@ -354,9 +358,15 @@ async function linkTarget(link) {
   }
 }
 
-/** @returns {Promise<boolean>} whether it removed a head */
-async function olderHeadsRemoved(folder, member, commit) {
-  const older = headsBefore(await headNames(folder, member), commit);
-  for (const name of older) await rm(path.join(folder.views.heads(member), name), { force: true });
+/** Each member among `views`, once. */
+const membersOf = (views) => [...new Map(views.map(({ member }) => [member.toString(), member])).values()];
+
+/** Removes the member's heads and its entries of threads that no reader as of `commit` or later reads. @returns {Promise<boolean>} whether it removed any */
+async function olderViewsRemoved(folder, member, commit) {
+  const older = [
+    ...headsBefore(await headNames(folder, member), commit).map((name) => path.join(folder.views.heads(member), name)),
+    ...entriesReplaced(await threadEntryNames(folder, member), commit).map((name) => path.join(folder.views.threads(member), name)),
+  ];
+  for (const view of older) await rm(view, { force: true });
   return older.length > 0;
 }

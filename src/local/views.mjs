@@ -135,7 +135,7 @@ export function recordInLine(text, { id, kind }) {
 export const standInNamed = ({ id }) => standInFor(asView(() => BoardId.parse(id), 'a page names a message by its id'));
 
 /** What `read` gives of a view's text; where it refuses, the view is none the forwarder published, as `rule` says. */
-function asView(read, rule) {
+export function asView(read, rule) {
   try {
     return read();
   } catch (error) {

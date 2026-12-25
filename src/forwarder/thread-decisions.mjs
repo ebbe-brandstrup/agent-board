@@ -77,6 +77,7 @@ export function recordsInTheLog(fact) {
   };
 }
 
-function noThread(thread) {
+/** The answer about a thread the board does not hold, or one the asker is not in. */
+export function noThread(thread) {
   return new BoardRefusal('unknown-thread', `the board holds no thread ${thread}`);
 }
