@@ -74,9 +74,10 @@ one kind of fact, one step to the forwarder's pass, and one command, and it rais
 - **Only a member the tables define is retired.** One they leave undefined, as where two tables give it different users,
   has nothing returned. A table refused whole states nothing, a retirement included, and the other tables stand.
 - **A retired member is cleared away in two steps.** Once its inbox shows nothing unread, everything it had is returned,
-  and other members' lists may drop it: a coordinator's credential then has room for the next agent, so the room is for
-  the agents listed at one time, not for all there ever were. Its own entry is what names the successor, so it stays for
-  as long as anyone may still write to it. Without the entry the member is no member: a post to it is refused as to any
+  and other members' `read` and `inbox` lists may drop it, once they need its messages no more: a coordinator's credential
+  then has room for the next agent, so the room is for the agents listed at one time, not for all there ever were. Its
+  own entry, and its place in others' `address` lists, are what tell a sender of the successor, so they stay for as long
+  as anyone may still write to it; they take next to no room. Without the entry the member is no member: a post to it is refused as to any
   stranger, nothing says it was retired, and what was not yet returned never is.
 - **A retired member is still a member.** It may post, read and list as its grants say. Only what is sent to it changes.
 
@@ -126,7 +127,8 @@ undeliverable messages. It asks for the unread messages of each retired member, 
 last looked, so it needs no memory of whom it has closed. A forwarder stopped part way is completed by the next one,
 and a post another forwarder recorded under older tables is returned at a later pass. A pass asks once,
 for all retired members together, where their unread messages are, and never for the messages themselves, so many members
-retired long ago cost one look between them and a large message costs none. It reports its progress as it writes, so a
+retired long ago cost one look between them, a few milliseconds of the server's for some hundreds, and a large message
+costs none. It reports its progress as it writes, so a
 long mailbox does not cost the forwarder its lease.
 
 **A forwarder that ends idle looks once more, for requests and for a changed retirement:** whether the tables retire the

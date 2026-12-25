@@ -230,3 +230,11 @@ the plan's T8.
 - **"Before it read the message" claimed too much.** A member that only listens marks nothing read, so what it did would
   come back as undone. The fact says the board holds no read. Not returning what was listened to was considered: on NATS
   only the listener's consumer knows it, and a message taken by an agent that then died would end in silence.
+
+## 2026-12-25: review round 9: nothing in the way, two corrections of the text, both taken
+
+- Clearing a retired member from others' `address` lists would have cost senders the successor's name and gained no room;
+  only the `read` and `inbox` lists take room.
+- The listing without text is made in the plan's T5, its first user, rather than in T9.
+- Not taken: having the forwarder look a damaged message up by its recipient's id length rather than under the member's
+  filters. It is a tidier look-up on a path only damage reaches, and changes nothing a member sees.
