@@ -28,6 +28,11 @@ step does. An inbox is one new port operation over what both boards already publ
   a task that touches one; what conflicts is merge work. Two efforts that raise a form to the same number do not
   conflict, and a board of one would then be read by the other, so T2 names the board's form in words, and each merge of
   `main` checks both forms against what `main` holds.
+- **What owner-threads changes under T7, once `main` holds it.** A NATS address names its recipient in one token, so one
+  sender's posts are one filter whoever they are to. The design's table then has one size where it has two, and A58's
+  case one kind of recipient: measure both again. `mayPostUnder` reads back from a credential whether its member may
+  post. It must not take a member's listing of its own inbox for a sign that it may not: T7 adds a case that a poster
+  which lists its own inbox is still read as one that may post.
 
 ## Global constraints
 

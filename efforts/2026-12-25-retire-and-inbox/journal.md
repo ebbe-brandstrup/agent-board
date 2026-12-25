@@ -149,3 +149,11 @@ when it was taken out rather than when it was handled better.
   authenticated send that much.
 - **Where the documentation goes is open.** The README is being rewritten in another session, so the plan's README steps
   wait for the answer on placement. `check:docs` ties the command forms to `README.md`.
+
+## 2026-12-25: owner-threads changes the NATS address that T7 builds on
+
+Told by that effort and checked on its branch, which is not on `main`: the recipient is one token of an address, so the
+credential no longer grows with the lengths of the ids a member addresses. The agents a credential holds are measured
+again after the merge. Its `mayPostUnder`, as committed there, takes a member that lists the posts to it for one that may
+not post, which T7 would make true of every member; that effort is changing it to look at the member's own facts by
+sender, which T7 does not list for a member that posts. The plan holds the case that proves the two meet.
