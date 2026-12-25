@@ -115,7 +115,7 @@ var HARNESS_ROWS = Object.freeze({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
     read: { by: "transcript" },
     arms: { by: "every" },
-    session: { from: "argument" },
+    session: { from: "environment", name: "ANTIGRAVITY_SOURCE_METADATA", field: "conversationId" },
     run: { from: "process" },
     armedByEvents: false,
     background: { by: "always" },

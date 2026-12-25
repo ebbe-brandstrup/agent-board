@@ -4109,7 +4109,7 @@ var HARNESS_ROWS = Object.freeze({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
     read: { by: "transcript" },
     arms: { by: "every" },
-    session: { from: "argument" },
+    session: { from: "environment", name: "ANTIGRAVITY_SOURCE_METADATA", field: "conversationId" },
     run: { from: "process" },
     armedByEvents: false,
     background: { by: "always" },
@@ -4144,10 +4144,24 @@ var SESSION_SOURCES = {
   argument: (source, { argument }) => {
     if (argument === void 0) throw new BoardRefusal("bad-invocation", "this harness gives its session as --session, and none was given");
     return argument;
+  },
+  environment: ({ name, field }, { argument, env }) => {
+    if (argument !== void 0) throw new BoardRefusal("bad-invocation", `this harness gives its session in ${name}'s ${JSON.stringify(field)}, so the door takes no --session`);
+    const raw = env?.[name];
+    if (typeof raw !== "string" || raw === "") throw new BoardRefusal("bad-invocation", `this harness gives its session in ${name}'s ${JSON.stringify(field)}, and ${name} is not set`);
+    const parsed = jsonObjectOrUndefined(raw);
+    if (parsed === void 0) throw new BoardRefusal("bad-invocation", `this harness gives its session in ${name}'s ${JSON.stringify(field)}, and ${name} is not a JSON object`);
+    const session = parsed[field];
+    if (typeof session !== "string") throw new BoardRefusal("bad-invocation", `this harness gives its session in ${name}'s ${JSON.stringify(field)}, and it has no string ${JSON.stringify(field)}`);
+    return session;
   }
 };
 function sessionOf(harness, given2) {
-  return SessionId.parse(SESSION_SOURCES[harness.session.from](harness.session, given2));
+  const from = harness?.session?.from;
+  if (!Object.hasOwn(SESSION_SOURCES, from)) {
+    throw new BoardRefusal("bad-invocation", `unknown session source ${JSON.stringify(from)}`);
+  }
+  return SessionId.parse(SESSION_SOURCES[from](harness.session, given2));
 }
 var NEW_RUN = Object.freeze({ keptForItsHolder: false });
 var RUN_OF_ITS_PROCESS = Object.freeze({ keptForItsHolder: true });
@@ -4520,18 +4534,20 @@ function sessionMember({ as, env }) {
 function turnOf(harness, given2) {
   return turnOfNamed(harness, eventNameOf(harness, { input: given2.input, argument: given2.event }), given2);
 }
-function turnOfNamed(harness, name, { input, session }) {
+function turnOfNamed(harness, name, { input, session, env }) {
   const kind = meaningOf(harness, name);
-  return kind === void 0 ? void 0 : { kind, session: sessionOf(harness, { input, argument: session }) };
+  return kind === void 0 ? void 0 : { kind, session: sessionOf(harness, { input, argument: session, env }) };
 }
 async function recordTurn({ board, member, turn, at, process: process2 }) {
   if (turn === void 0) return;
   const { port, timing } = await board();
   await port.recordLayer(member, { ...turn, at, turnLease: timing.leases.turn, ...process2 === void 0 ? {} : { harness: process2 } });
 }
-async function recordTurnBeside({ board, member, harness, given: given2, at, process: process2 }) {
+async function recordTurnBeside(input) {
+  const { board, member, harness, given: given2, turn, at, process: process2 } = input;
   try {
-    await recordTurn({ board, member, turn: turnOf(harness, given2), at, process: process2 });
+    const resolved = Object.hasOwn(input, "turn") ? typeof turn === "function" ? turn() : turn : turnOf(harness, given2);
+    await recordTurn({ board, member, turn: resolved, at, process: process2 });
     return {};
   } catch (error) {
     return { turnFailed: error.message };
@@ -4633,8 +4649,8 @@ function serialiseAgyAnswer(eventName, composed) {
 // src/agy/receiver-command.mjs
 import path2 from "node:path";
 var RECEIVER_FILE = "board-receive.mjs";
-function receiverCommand({ pluginRoot, member, conversationId }) {
-  const parts = ["--as", member, "--harness", "agy", "--session", conversationId];
+function receiverCommand({ pluginRoot, member }) {
+  const parts = ["--as", member, "--harness", "agy"];
   return ["node", singleQuoted(path2.join(pluginRoot, RECEIVER_FILE)), ...parts.map(shellWord)].join(" ");
 }
 function stopInstruction(command) {
@@ -4701,7 +4717,16 @@ async function agyHook(name, { env, input, io: io2 }) {
     if (member === void 0) return { stdout: emptyStdout, stderr: "" };
     const event = eventOf(input);
     if (event.conversationId !== event.rootConversationId) return { stdout: emptyStdout, stderr: "" };
-    const turn = async () => recordTurnBeside({ board: io2.board, member, harness: harnessRow("agy"), given: { input, event: eventName, session: event.conversationId }, at: await io2.eventTime(), process: await io2.harnessProcess() });
+    const turn = async () => recordTurnBeside({
+      board: io2.board,
+      member,
+      turn: () => {
+        const kind = meaningOf(harnessRow("agy"), eventName);
+        return kind === void 0 ? void 0 : { kind, session: SessionId.parse(event.conversationId) };
+      },
+      at: await io2.eventTime(),
+      process: await io2.harnessProcess()
+    });
     const until = stepDeadline(io2.clock);
     const turnRecorded = recordsTurnInItsReadStep ? {} : await turnRecordedBy(turn, until, io2.clock);
     const turnContribution = recordsTurnInItsReadStep ? void 0 : {
@@ -4755,7 +4780,7 @@ async function sendBackToStartReceiver({ name, event, member, pluginRoot, io: io
   const here = { conversation: event.conversationId, harness: await io2.harnessProcess() };
   const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io2.readFile(event.transcriptPath)) };
   if (stopDecision({ presence, here, now, last: await lastSendBack(io2, record) }) === "nothing") return void 0;
-  const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
+  const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString() });
   await io2.writeFile(record, JSON.stringify(now));
   return { part: "receiver", decision: "continue", text: stopInstruction(command) };
 }

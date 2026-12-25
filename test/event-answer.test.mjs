@@ -170,7 +170,7 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
   assert.deepEqual(markedRead, [[id.toString(), 'run/critic']]);
 
   const stop = await agyHook('stop', { env, input: JSON.stringify({ ...baseEvent, hookEventName: 'Stop', continuationActive: false, fullyIdle: true }), io });
-  const command = receiverCommand({ pluginRoot, member: critic.toString(), conversationId });
+  const command = receiverCommand({ pluginRoot, member: critic.toString() });
   assert.deepEqual([JSON.parse(stop.stdout), stop.stderr], [{ decision: 'continue', reason: stopInstruction(command) }, '']);
 
   const fault = async () => { throw new Error('board down'); };

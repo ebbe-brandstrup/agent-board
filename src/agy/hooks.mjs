@@ -1,4 +1,5 @@
 import { BoardRefusal } from '../refusal.mjs';
+import { SessionId } from '../session-id.mjs';
 import { jsonObjectOrUndefined } from '../receiver/json-object.mjs';
 import { harnessRow, meaningOf } from '../receiver/harness-rows.mjs';
 import { readWhatWasShown } from '../receiver/read-door.mjs';
@@ -58,7 +59,16 @@ export async function agyHook(name, { env, input, io }) {
     if (member === undefined) return { stdout: emptyStdout, stderr: '' };
     const event = eventOf(input);
     if (event.conversationId !== event.rootConversationId) return { stdout: emptyStdout, stderr: '' };
-    const turn = async () => recordTurnBeside({ board: io.board, member, harness: harnessRow('agy'), given: { input, event: eventName, session: event.conversationId }, at: await io.eventTime(), process: await io.harnessProcess() });
+    const turn = async () => recordTurnBeside({
+      board: io.board,
+      member,
+      turn: () => {
+        const kind = meaningOf(harnessRow('agy'), eventName);
+        return kind === undefined ? undefined : { kind, session: SessionId.parse(event.conversationId) };
+      },
+      at: await io.eventTime(),
+      process: await io.harnessProcess(),
+    });
     const until = stepDeadline(io.clock);
     const turnRecorded = recordsTurnInItsReadStep ? {} : await turnRecordedBy(turn, until, io.clock);
     const turnContribution = recordsTurnInItsReadStep
@@ -140,7 +150,7 @@ async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, un
   const here = { conversation: event.conversationId, harness: await io.harnessProcess() };
   const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
   if (stopDecision({ presence, here, now, last: await lastSendBack(io, record) }) === 'nothing') return undefined;
-  const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
+  const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString() });
   await io.writeFile(record, JSON.stringify(now));
   return { part: 'receiver', decision: 'continue', text: stopInstruction(command) };
 }

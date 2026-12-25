@@ -224,8 +224,8 @@ test("a receiver keeps the board's configured wake interval since the member's l
 
 test("an agy receiver's answer is the wake's text alone on standard output with exit 0, and the outcome stays the answer's value", async () => {
   const waiting = messageSaying('for the agy session');
-  const { io } = ioWhoseReadsFail([waiting], { prompt: '' });
-  const answer = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'agy', '--session', SESSION], io);
+  const { io } = ioWhoseReadsFail([waiting], { prompt: '', env: { ANTIGRAVITY_SOURCE_METADATA: JSON.stringify({ conversationId: SESSION }) } });
+  const answer = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'agy'], io);
   assert.deepEqual([answer.exitCode, answer.value.handedOver, answer.value.ended, answer.stderr], [0, [waiting.id.toString()], 'handed-over', undefined]);
   assert.equal(answer.stdout, wakeText([framed(waiting, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.agy.maxBytes, 2), lineEndBytes: 2 })], 0));
 });

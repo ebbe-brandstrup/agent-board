@@ -81,7 +81,7 @@ function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_
 }
 
 const run = (name, event, reaches, environment = env) => agyHook(name, { env: environment, input: JSON.stringify(event), io: reaches.io });
-const COMMAND = receiverCommand({ pluginRoot: PLUGIN_ROOT, member: critic.toString(), conversationId: CONVERSATION });
+const COMMAND = receiverCommand({ pluginRoot: PLUGIN_ROOT, member: critic.toString() });
 
 const EVENTS = {
   'pre-invocation': eventOf('PreInvocation', { initialNumSteps: 0, invocationNum: 0 }),

@@ -195,7 +195,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **Hand-over:** the receiver runs as a background command and exits 0 having printed the message alone on standard
   output; agy shows the model what its background command printed, on standard output and standard error alike, so a
   receiver that ends refused tells the agent why.
-- **Session and run:** the conversation id, given as `--session`. A run is the agy process holding the conversation:
+- **Session and run:** the conversation id, read from `ANTIGRAVITY_SOURCE_METADATA`'s `conversationId` in the
+  command's environment, so the receiver command takes no `--session` and is identical across conversations. A run is
+  the agy process holding the conversation:
   agy says nothing at a take-up, and writes a wake into the transcript only after the receiver that handed it has
   exited, so a process killed in between took the wake with it. Every receiver records the process it runs under with
   the run, and one under another process starts the run anew, handed nothing yet. A receiver that cannot read its

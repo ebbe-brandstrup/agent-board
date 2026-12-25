@@ -55,9 +55,11 @@ const TEXT = '{text}';
  * `session` is where a door learns its session, which the receiver records each hand-over under:
  * `{ from: 'event', field }` for the field of the JSON event on standard input, as Claude Code and
  * Codex give their hooks `session_id`, Codex's being the thread a message is queued on, so a Codex
- * thread is one session; and `{ from: 'argument' }` for `--session`, which a pi extension gives
- * from its context's session manager (`ctx.sessionManager.getSessionId()`) and the agy plugin as
- * the conversation's id.
+ * thread is one session; `{ from: 'argument' }` for `--session`, which a pi extension gives from
+ * its context's session manager (`ctx.sessionManager.getSessionId()`); and
+ * `{ from: 'environment', name, field }` for a JSON object in the environment variable `name` whose
+ * string `field` names the session, as agy sets `ANTIGRAVITY_SOURCE_METADATA` with `conversationId`
+ * on every command its agent runs, so the receiver command is identical across conversations.
  *
  * `run` is where the receiver learns that its session starts a new run, one process of the harness
  * holding the session. A hand-over is recorded for one run, and a new run starts with none for what
@@ -219,7 +221,7 @@ export const HARNESS_ROWS = Object.freeze({
     handOver: { by: 'exit', stream: 'stdout-alone', status: 0 },
     read: { by: 'transcript' },
     arms: { by: 'every' },
-    session: { from: 'argument' },
+    session: { from: 'environment', name: 'ANTIGRAVITY_SOURCE_METADATA', field: 'conversationId' },
     run: { from: 'process' },
     armedByEvents: false,
     background: { by: 'always' },
@@ -272,17 +274,33 @@ const SESSION_SOURCES = {
     if (argument === undefined) throw new BoardRefusal('bad-invocation', 'this harness gives its session as --session, and none was given');
     return argument;
   },
+  environment: ({ name, field }, { argument, env }) => {
+    if (argument !== undefined) throw new BoardRefusal('bad-invocation', `this harness gives its session in ${name}'s ${JSON.stringify(field)}, so the door takes no --session`);
+    const raw = env?.[name];
+    if (typeof raw !== 'string' || raw === '') throw new BoardRefusal('bad-invocation', `this harness gives its session in ${name}'s ${JSON.stringify(field)}, and ${name} is not set`);
+    const parsed = jsonObjectOrUndefined(raw);
+    if (parsed === undefined) throw new BoardRefusal('bad-invocation', `this harness gives its session in ${name}'s ${JSON.stringify(field)}, and ${name} is not a JSON object`);
+    const session = parsed[field];
+    if (typeof session !== 'string') throw new BoardRefusal('bad-invocation', `this harness gives its session in ${name}'s ${JSON.stringify(field)}, and it has no string ${JSON.stringify(field)}`);
+    return session;
+  },
 };
 
 /**
  * @param {object} harness
- * @param {{ input: string, argument?: string }} given what the event gave on standard input, and `--session`
+ * @param {{ input: string, argument?: string, env?: Record<string, string | undefined> }} given
+ *   what the event gave on standard input, `--session`, and the command's environment
  * @returns {SessionId} the session the event is of, from where the row says it comes
- * @throws {BoardRefusal} `bad-invocation` where that place gives none, or no session id, or where
- *   `--session` is given to a row whose session comes from its event
+ * @throws {BoardRefusal} `bad-invocation` where the row's session source is unknown, where that
+ *   place gives none or no session id, or where `--session` is given to a row whose session comes
+ *   from its event or environment
  */
 export function sessionOf(harness, given) {
-  return SessionId.parse(SESSION_SOURCES[harness.session.from](harness.session, given));
+  const from = harness?.session?.from;
+  if (!Object.hasOwn(SESSION_SOURCES, from)) {
+    throw new BoardRefusal('bad-invocation', `unknown session source ${JSON.stringify(from)}`);
+  }
+  return SessionId.parse(SESSION_SOURCES[from](harness.session, given));
 }
 
 const NEW_RUN = Object.freeze({ keptForItsHolder: false });
@@ -365,9 +383,10 @@ export function receiverReadsEvent(harness) {
 
 /**
  * Whether a state door is given its event on standard input: where its row takes the event's name,
- * its session or its end's reason from there. A row whose door gives all of them as arguments, as
- * the agy plugin does, gives nothing there, and a door that waited on standard input would wait on
- * a process that may never close it.
+ * its session or its end's reason from there. A row whose door takes none of them from standard
+ * input, as agy takes its event from `--event` and its session from the environment
+ * (`ANTIGRAVITY_SOURCE_METADATA`), gives nothing there, and a door that waited on standard input
+ * would wait on a process that may never close it.
  *
  * @param {object} harness
  * @returns {boolean}
