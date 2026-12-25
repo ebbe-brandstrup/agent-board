@@ -205,3 +205,16 @@ the plan's T8.
   the exposure before login. 1 MiB stays what the board asks for.
 - Rounds 5 and 6 share one cause: a request for each item, awaited in turn, which the short credential had hidden. The
   design's other reads were looked over for it; what is left is a recorder's listing, already recorded.
+
+## 2026-12-25: review round 7: four findings, all taken
+
+- **Nothing said how a retired member is cleared away,** though agents are short-lived and a coordinator's room is
+  finite. Its place in others' lists goes once its inbox shows nothing unread; its own entry stays while anyone may write.
+- **A pass asked about each retired member in turn,** a round trip each on NATS, for good. It asks about all at once.
+  Remembering whom it had closed was suggested again; asking together keeps the step without memory at the same cost.
+- **Round 6's last look asked what was unread,** so one damaged message would have kept an idle forwarder from ever
+  ending. It asks whether the tables retire otherwise than at the last pass, which is what it was for.
+- **`max_connections` lowered by a reload closes connections,** seen by the reviewer; the README text says what to count.
+  A login over a slow link is named as a cause too.
+- An unread inbox is read seven messages at a time: 300 messages of 1 MiB asked at once had the server close the
+  connection. `board posts` meets the same bound today, which this effort leaves as it is.

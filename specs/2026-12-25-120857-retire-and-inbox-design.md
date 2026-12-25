@@ -73,6 +73,11 @@ one kind of fact, one step to the forwarder's pass, and one command, and it rais
   successor is put right, what waited is returned.
 - **Only a member the tables define is retired.** One they leave undefined, as where two tables give it different users,
   has nothing returned. A table refused whole states nothing, a retirement included, and the other tables stand.
+- **A retired member is cleared away in two steps.** Once its inbox shows nothing unread, everything it had is returned,
+  and other members' lists may drop it: a coordinator's credential then has room for the next agent, so the room is for
+  the agents listed at one time, not for all there ever were. Its own entry is what names the successor, so it stays for
+  as long as anyone may still write to it. Without the entry the member is no member: a post to it is refused as to any
+  stranger, nothing says it was retired, and what was not yet returned never is.
 - **A retired member is still a member.** It may post, read and list as its grants say. Only what is sent to it changes.
 
 ### P-REFUSED: a post to a retired member
@@ -116,10 +121,14 @@ asking for its facts, and the command says so.
 **The forwarder returns messages in every pass,** after it has decided the pass's requests and before it looks for
 undeliverable messages. It asks for the unread messages of each retired member, rather than for what changed since it
 last looked, so it needs no memory of whom it has closed. A forwarder stopped part way is completed by the next one,
-and a post another forwarder recorded under older tables is returned at a later pass. Its cost in a pass is one look for
-each retired member, in the same order as the look a pass already makes at each member's requests. It reports its progress
-as it goes, after each member and each ask that a mailbox's length makes grow, so neither many retired members nor a long
-mailbox costs the forwarder its lease.
+and a post another forwarder recorded under older tables is returned at a later pass. A pass first asks which
+retired members have anything unread, for all of them together, and then works through those that do, so many members
+retired long ago cost one look between them. It reports its progress after each such member and each ask that a mailbox's
+length makes grow, so a long mailbox does not cost the forwarder its lease.
+
+**A forwarder that ends idle looks once more, for requests and for a changed retirement:** whether the tables retire the
+same members to the same successors as when it last returned messages. It asks about the tables and not about what is
+unread, so a message whose return cannot be recorded, in a damaged record, does not keep it from ending.
 
 **Retiring is undone** by removing `retiredTo`. Posts are taken again, and what was returned stays
 returned. A post refused meanwhile stays refused under its id, as every refused post does, and is posted under a new one.
@@ -200,13 +209,17 @@ together. So all are asked together, and finding a message takes one round trip 
   line until the client completes it or its time to log in, 2 seconds by default, is up. 200 such clients took the
   server from 20 MiB to about 500 MiB of memory with a line of 1 MiB, and to about 70 MiB with one of 64 KiB. The
   setting is the server's, so it holds for every account on it. The server's `max_connections`, 65,536 by default, counts these
-  clients: at 50, the same 200 took it to about 140 MiB. So the board's instructions ask an installation to set
-  `max_connections` to what its members and its memory allow, and to let only networks it trusts reach the server. A
+  clients: at 50, the same 200 took it to about 140 MiB. So the board's instructions ask an installation to bound
+  `max_connections` by its memory, and to let only networks it trusts reach the server. The bound must leave room for
+  every connection there is: a member has one for its receiver and one for each command under way, and the forwarder,
+  recorders and the server's other accounts have theirs. Lowered below what is open, it closes the rest. A
   full server also turns members away, so the limit bounds the memory and does not end the exposure.
 - **A connected member's memory follows its credential.** 100 connections with credentials of about 320 KiB took about
   290 MiB, and with 22 KiB about 25 MiB.
 - **Every connection sends the whole credential,** and each command makes one. The longest connected in under 40 ms on
-  one machine, over TCP, TLS and WebSocket. To send 1 MiB within the server's 2 seconds takes about 4 Mbit/s.
+  one machine, over TCP, TLS and WebSocket. To send 1 MiB within the server's 2 seconds takes about 4 Mbit/s. A
+  member on a slower link is not let in, whatever the issuer's own link proved, so an installation with one raises the
+  server's `authorization` timeout, which also lengthens how long an unfinished login is held.
 
 ### P-FORM: what is stored changes
 
@@ -229,7 +242,7 @@ every change of form.
 | `board issue` | a credential within the board's limit is one the server takes | the server has taken it once, or it is not given |
 | A server set up for the board, and every other account on it | a client that has not logged in can have it hold 64 KiB | 1 MiB, once the installation raises the line |
 | Finding a message by its id on NATS, for `show`, `facts` and a reply | a member reads few enough others to ask one after another | they are asked together |
-| A local board whose forwarder a system starts on a request | only a request gives the forwarder work | a change to the grants tables starts it too, and a forwarder about to end idle looks for messages to return as it looks for requests |
+| A local board whose forwarder a system starts on a request | only a request gives the forwarder work | a change to the grants tables starts it too, and a forwarder about to end idle looks whether they retire other members than at its last pass |
 | An installation that keeps its 64 KiB line | every credential the board issues connects | those that fit still do, and a longer one is refused as it is issued |
 | The recorder | a reader's records are what it sent, was sent, and what those it reads sent | and what was sent to those whose inbox it reads |
 | Faults in the tables | a fault leaves a member without grants | a retirement's fault takes only the retirement |
