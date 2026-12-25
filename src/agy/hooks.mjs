@@ -7,21 +7,20 @@ import { recordTurnBeside } from '../receiver/state-door.mjs';
 import { stepTells } from '../receiver/step-told.mjs';
 import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from '../receiver/step-wait.mjs';
 import { typedPrompts } from '../receiver/transcript.mjs';
+import { composeEventAnswer, serialiseAgyAnswer } from './event-answer.mjs';
 import { receiverCommand, stopInstruction } from './receiver-command.mjs';
 import { stopDecision } from './stop.mjs';
 
-/** What a hook prints where it has nothing to say: agy reads a hook's standard output strictly, as the one result shape of its event and nothing else. */
-const NOTHING = '{}';
-
 /**
  * Each hook agy runs, by the name `board-agy-hook` is given: the agy event it is run for, how it
- * answers an event of its session's member, and whether it records the turn in its own read step
- * (`readStep`), which keeps the reads shown before the turn waits on the board.
+ * answers an event of its session's member as contribution(s) to `composeEventAnswer`, the part
+ * credited if answering throws, and whether it records the turn in its own read step (`readStep`),
+ * which keeps the reads shown before the turn waits on the board.
  */
 const HOOKS = {
-  'pre-invocation': { event: 'PreInvocation', answer: async () => NOTHING },
-  'post-invocation': { event: 'PostInvocation', answer: markFramedMessagesRead, recordsTurnInItsReadStep: true },
-  stop: { event: 'Stop', answer: sendBackToStartReceiver },
+  'pre-invocation': { event: 'PreInvocation', errorPart: 'receiver', answer: async () => [] },
+  'post-invocation': { event: 'PostInvocation', errorPart: 'turn', answer: markFramedMessagesRead, recordsTurnInItsReadStep: true },
+  stop: { event: 'Stop', errorPart: 'receiver', answer: sendBackToStartReceiver },
 };
 
 /**
@@ -52,34 +51,45 @@ const HOOKS = {
  */
 export async function agyHook(name, { env, input, io }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal('bad-invocation', `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(', ')}`);
-  const { event: eventName, answer, recordsTurnInItsReadStep = false } = HOOKS[name];
+  const { event: eventName, errorPart, answer, recordsTurnInItsReadStep = false } = HOOKS[name];
+  const emptyStdout = serialiseAgyAnswer(eventName, composeEventAnswer([]));
   try {
     const member = sessionMember({ env });
-    if (member === undefined) return { stdout: NOTHING, stderr: '' };
+    if (member === undefined) return { stdout: emptyStdout, stderr: '' };
     const event = eventOf(input);
-    if (event.conversationId !== event.rootConversationId) return { stdout: NOTHING, stderr: '' };
+    if (event.conversationId !== event.rootConversationId) return { stdout: emptyStdout, stderr: '' };
     const turn = async () => recordTurnBeside({ board: io.board, member, harness: harnessRow('agy'), given: { input, event: eventName, session: event.conversationId }, at: await io.eventTime(), process: await io.harnessProcess() });
     const until = stepDeadline(io.clock);
     const turnRecorded = recordsTurnInItsReadStep ? {} : await turnRecordedBy(turn, until, io.clock);
-    const answered = await answeredOrNothing(name, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, until }));
-    const gaveUp = turnRecorded.gaveUp === true || answered.gaveUp === true;
-    return { stdout: answered.stdout, stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow('agy'), eventName))) + answered.stderr, ...(gaveUp ? { gaveUp: true } : {}) };
+    const turnContribution = recordsTurnInItsReadStep
+      ? undefined
+      : {
+          part: 'turn',
+          stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow('agy'), eventName))),
+          ...(turnRecorded.gaveUp === true ? { gaveUp: true } : {}),
+        };
+    const contributions = await answeredOrFailure(name, errorPart, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, until }));
+    const composed = composeEventAnswer([turnContribution, ...contributions]);
+    return {
+      stdout: serialiseAgyAnswer(eventName, composed),
+      stderr: composed.stderr,
+      ...(composed.gaveUp ? { gaveUp: true } : {}),
+    };
   } catch (error) {
-    return { stdout: NOTHING, stderr: failureLine(name, error.message) };
+    return { stdout: emptyStdout, stderr: failureLine(name, error.message) };
   }
 }
 
 /**
- * The hook's answer, or `{}` with the failure reported where answering failed. An answer is what the
- * hook prints, or that with what it reports and whether it gave up on a wait at the hook's deadline,
- * by which each answer ends every wait it makes on the board.
+ * The hook's contribution(s), or a failure contribution where answering threw.
  */
-async function answeredOrNothing(name, answer) {
+async function answeredOrFailure(name, errorPart, answer) {
   try {
     const answered = await answer();
-    return typeof answered === 'string' ? { stdout: answered, stderr: '' } : { stderr: '', ...answered };
+    if (answered === undefined) return [];
+    return Array.isArray(answered) ? answered : [answered];
   } catch (error) {
-    return { stdout: NOTHING, stderr: failureLine(name, error.message) };
+    return [{ part: errorPart, stderr: failureLine(name, error.message) }];
   }
 }
 
@@ -107,7 +117,7 @@ function eventOf(input) {
  */
 async function markFramedMessagesRead({ name, input, member, io, turn, until }) {
   const step = await readWhatWasShown({ reachPort: io.port, member, harness: harnessRow('agy'), input, kept: await io.keptReads(member), clock: io.clock, until, turn, readFile: io.readFile, writeFile: io.writeFile });
-  return { stdout: NOTHING, stderr: toldLine(name, stepTells(step, meaningOf(harnessRow('agy'), 'PostInvocation'))), ...(step.gaveUp ? { gaveUp: true } : {}) };
+  return { part: 'turn', stderr: toldLine(name, stepTells(step, meaningOf(harnessRow('agy'), 'PostInvocation'))), ...(step.gaveUp ? { gaveUp: true } : {}) };
 }
 
 /**
@@ -125,14 +135,14 @@ async function markFramedMessagesRead({ name, input, member, io, turn, until }) 
 async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, until }) {
   const record = sendBackRecordOf(event);
   const read = await byDeadline(io.port().then((port) => port.ownPresence(member)), until, io.clock);
-  if (read.late) return { stdout: NOTHING, stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
+  if (read.late) return { part: 'receiver', stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
   const presence = read.value;
   const here = { conversation: event.conversationId, harness: await io.harnessProcess() };
   const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
-  if (stopDecision({ presence, here, now, last: await lastSendBack(io, record) }) === 'nothing') return NOTHING;
+  if (stopDecision({ presence, here, now, last: await lastSendBack(io, record) }) === 'nothing') return undefined;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
   await io.writeFile(record, JSON.stringify(now));
-  return JSON.stringify({ decision: 'continue', reason: stopInstruction(command) });
+  return { part: 'receiver', decision: 'continue', text: stopInstruction(command) };
 }
 
 /** @throws {BoardRefusal} `bad-invocation` for an event without the conversation's own folder */

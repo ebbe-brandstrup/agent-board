@@ -40,7 +40,7 @@ var MAX_TEXT_BYTES = 1024 * 1024;
 
 // src/receiver/harness-rows.mjs
 var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
-var CAPABILITIES = Object.freeze(["woken-idle", "woken-busy", "read-settled"]);
+var CAPABILITIES = Object.freeze(["woken-idle", "woken-busy", "read-settled", "event-answer-composed"]);
 var MECHANISM_KINDS = Object.freeze(["events", "instructed", "stated", "launch-rules"]);
 var SESSION = "{session}";
 var TEXT = "{text}";
@@ -63,7 +63,8 @@ var HARNESS_ROWS = Object.freeze({
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
-      "read-settled": { kind: "events", proofs: ["CAP3"] }
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" }
     }
   }),
   pi: row({
@@ -84,7 +85,8 @@ var HARNESS_ROWS = Object.freeze({
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
-      "read-settled": { kind: "events", proofs: ["CAP3"] }
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" }
     }
   }),
   codex: row({
@@ -105,7 +107,8 @@ var HARNESS_ROWS = Object.freeze({
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
-      "read-settled": { kind: "events", proofs: ["CAP3"] }
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" }
     }
   }),
   agy: row({
@@ -126,7 +129,8 @@ var HARNESS_ROWS = Object.freeze({
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
-      "read-settled": { kind: "events", proofs: ["CAP3"] }
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { kind: "stated", proofs: ["A6", "A7"] }
     }
   })
 });

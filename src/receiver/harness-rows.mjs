@@ -8,7 +8,7 @@ import { MAX_TEXT_BYTES } from '../text-limit.mjs';
 export const CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2_147_483;
 
 /** The capabilities every supported harness row must state. */
-export const CAPABILITIES = Object.freeze(['woken-idle', 'woken-busy', 'read-settled']);
+export const CAPABILITIES = Object.freeze(['woken-idle', 'woken-busy', 'read-settled', 'event-answer-composed']);
 
 /** The distinct mechanism kinds an offered capability may name. */
 export const MECHANISM_KINDS = Object.freeze(['events', 'instructed', 'stated', 'launch-rules']);
@@ -168,6 +168,7 @@ export const HARNESS_ROWS = Object.freeze({
       'woken-idle': { kind: 'events', proofs: ['CAP1'] },
       'woken-busy': { kind: 'events', proofs: ['CAP2'] },
       'read-settled': { kind: 'events', proofs: ['CAP3'] },
+      'event-answer-composed': { offered: false, reason: 'each hook runs a dedicated door command rather than sharing one composed event answer' },
     },
   }),
   pi: row({
@@ -189,6 +190,7 @@ export const HARNESS_ROWS = Object.freeze({
       'woken-idle': { kind: 'events', proofs: ['CAP1'] },
       'woken-busy': { kind: 'events', proofs: ['CAP2'] },
       'read-settled': { kind: 'events', proofs: ['CAP3'] },
+      'event-answer-composed': { offered: false, reason: 'each hook runs a dedicated door command rather than sharing one composed event answer' },
     },
   }),
   codex: row({
@@ -210,6 +212,7 @@ export const HARNESS_ROWS = Object.freeze({
       'woken-idle': { kind: 'events', proofs: ['CAP1'] },
       'woken-busy': { kind: 'events', proofs: ['CAP2'] },
       'read-settled': { kind: 'events', proofs: ['CAP3'] },
+      'event-answer-composed': { offered: false, reason: 'each hook runs a dedicated door command rather than sharing one composed event answer' },
     },
   }),
   agy: row({
@@ -231,6 +234,7 @@ export const HARNESS_ROWS = Object.freeze({
       'woken-idle': { kind: 'events', proofs: ['CAP1'] },
       'woken-busy': { kind: 'events', proofs: ['CAP2'] },
       'read-settled': { kind: 'events', proofs: ['CAP3'] },
+      'event-answer-composed': { kind: 'stated', proofs: ['A6', 'A7'] },
     },
   }),
 });

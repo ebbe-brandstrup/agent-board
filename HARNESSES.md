@@ -326,6 +326,7 @@ Each supported harness states, for each capability a member relies on, the mecha
 | `woken-idle` | `events` | `events` | `events` | `events` |
 | `woken-busy` | `events` | `events` | `events` | `events` |
 | `read-settled` | `events` | `events` | `events` | `events` |
+| `event-answer-composed` | `not offered` — each hook runs a dedicated door command rather than sharing one composed event answer | `not offered` — each hook runs a dedicated door command rather than sharing one composed event answer | `not offered` — each hook runs a dedicated door command rather than sharing one composed event answer | `stated` |
 
 ## What a new harness must offer
 

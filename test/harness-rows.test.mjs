@@ -196,7 +196,7 @@ test("a harness that waits on its hooks hands over by a command, the one way a r
 
 test('A2 A3 every harness row states every capability in CAPABILITIES with a mechanism kind in MECHANISM_KINDS and proofs, or not offered with a reason', () => {
   assert.deepEqual(MECHANISM_KINDS, ['events', 'instructed', 'stated', 'launch-rules']);
-  assert.deepEqual(CAPABILITIES, ['woken-idle', 'woken-busy', 'read-settled']);
+  assert.deepEqual(CAPABILITIES, ['woken-idle', 'woken-busy', 'read-settled', 'event-answer-composed']);
   for (const [name, row] of Object.entries(HARNESS_ROWS)) {
     for (const cap of CAPABILITIES) {
       const entry = row.capabilities?.[cap];

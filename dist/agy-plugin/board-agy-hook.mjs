@@ -4034,7 +4034,7 @@ function deepFrozen(value) {
 
 // src/receiver/harness-rows.mjs
 var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
-var CAPABILITIES = Object.freeze(["woken-idle", "woken-busy", "read-settled"]);
+var CAPABILITIES = Object.freeze(["woken-idle", "woken-busy", "read-settled", "event-answer-composed"]);
 var MECHANISM_KINDS = Object.freeze(["events", "instructed", "stated", "launch-rules"]);
 var SESSION = "{session}";
 var TEXT = "{text}";
@@ -4057,7 +4057,8 @@ var HARNESS_ROWS = Object.freeze({
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
-      "read-settled": { kind: "events", proofs: ["CAP3"] }
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" }
     }
   }),
   pi: row({
@@ -4078,7 +4079,8 @@ var HARNESS_ROWS = Object.freeze({
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
-      "read-settled": { kind: "events", proofs: ["CAP3"] }
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" }
     }
   }),
   codex: row({
@@ -4099,7 +4101,8 @@ var HARNESS_ROWS = Object.freeze({
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
-      "read-settled": { kind: "events", proofs: ["CAP3"] }
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" }
     }
   }),
   agy: row({
@@ -4120,7 +4123,8 @@ var HARNESS_ROWS = Object.freeze({
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
-      "read-settled": { kind: "events", proofs: ["CAP3"] }
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { kind: "stated", proofs: ["A6", "A7"] }
     }
   })
 });
@@ -4560,6 +4564,72 @@ var TURN_EVENTS = Object.freeze({
   "harness-ended": { subject: "the end of your session", means: "others see you offline once the board finds its process gone, and deaf where it cannot look" }
 });
 
+// src/agy/event-answer.mjs
+var CONTRIBUTION_ORDER = Object.freeze(["turn", "brief", "receiver", "declared-text"]);
+var NOTHING = "{}";
+function composeEventAnswer(contributions) {
+  if (!Array.isArray(contributions)) {
+    throw new BoardRefusal("bad-invocation", "event answer contributions must be an array");
+  }
+  const byPart = /* @__PURE__ */ new Map();
+  for (const contribution of contributions) {
+    if (contribution === void 0 || contribution === null) continue;
+    if (typeof contribution !== "object") {
+      throw new BoardRefusal("bad-invocation", "each event answer contribution must be an object naming its part");
+    }
+    const { part } = contribution;
+    if (typeof part !== "string" || !CONTRIBUTION_ORDER.includes(part)) {
+      throw new BoardRefusal("bad-invocation", `unknown event answer contribution part ${JSON.stringify(part)}; the parts are ${CONTRIBUTION_ORDER.join(", ")}`);
+    }
+    if (byPart.has(part)) {
+      throw new BoardRefusal("bad-invocation", `duplicate event answer contribution for part ${JSON.stringify(part)}`);
+    }
+    byPart.set(part, contribution);
+  }
+  const texts = [];
+  const stderrParts = [];
+  let decision;
+  let decisionPart;
+  let gaveUp = false;
+  for (const part of CONTRIBUTION_ORDER) {
+    const entry = byPart.get(part);
+    if (entry === void 0) continue;
+    if (typeof entry.text === "string" && entry.text.length > 0) texts.push(entry.text);
+    if (typeof entry.decision === "string" && entry.decision.length > 0) {
+      if (decision !== void 0) {
+        throw new BoardRefusal("bad-invocation", `multiple event answer contributions set a decision (${JSON.stringify(decisionPart)} and ${JSON.stringify(part)})`);
+      }
+      decision = entry.decision;
+      decisionPart = part;
+    }
+    if (typeof entry.stderr === "string" && entry.stderr.length > 0) {
+      stderrParts.push(entry.stderr.endsWith("\n") ? entry.stderr : `${entry.stderr}
+`);
+    }
+    if (entry.gaveUp === true) gaveUp = true;
+  }
+  return {
+    text: texts.length > 0 ? texts.join("\n\n") : void 0,
+    decision,
+    stderr: stderrParts.join(""),
+    gaveUp
+  };
+}
+function serialiseAgyAnswer(eventName, composed) {
+  const { text: text2, decision } = composed ?? {};
+  const hasText = typeof text2 === "string" && text2.length > 0;
+  const hasDecision = typeof decision === "string" && decision.length > 0;
+  if (eventName === "Stop") {
+    if (hasDecision) return JSON.stringify(hasText ? { decision, reason: text2 } : { decision });
+    if (hasText) throw new BoardRefusal("bad-invocation", "Stop event answer text requires a decision to carry reason");
+    return NOTHING;
+  }
+  if (hasDecision) {
+    throw new BoardRefusal("bad-invocation", `event ${JSON.stringify(eventName)} does not take a decision; only Stop does`);
+  }
+  return hasText ? JSON.stringify({ systemMessage: text2 }) : NOTHING;
+}
+
 // src/agy/receiver-command.mjs
 import path2 from "node:path";
 var RECEIVER_FILE = "board-receive.mjs";
@@ -4617,36 +4687,46 @@ function stopDecision({ presence, here, now, last }) {
 }
 
 // src/agy/hooks.mjs
-var NOTHING = "{}";
 var HOOKS = {
-  "pre-invocation": { event: "PreInvocation", answer: async () => NOTHING },
-  "post-invocation": { event: "PostInvocation", answer: markFramedMessagesRead, recordsTurnInItsReadStep: true },
-  stop: { event: "Stop", answer: sendBackToStartReceiver }
+  "pre-invocation": { event: "PreInvocation", errorPart: "receiver", answer: async () => [] },
+  "post-invocation": { event: "PostInvocation", errorPart: "turn", answer: markFramedMessagesRead, recordsTurnInItsReadStep: true },
+  stop: { event: "Stop", errorPart: "receiver", answer: sendBackToStartReceiver }
 };
 async function agyHook(name, { env, input, io: io2 }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal("bad-invocation", `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(", ")}`);
-  const { event: eventName, answer, recordsTurnInItsReadStep = false } = HOOKS[name];
+  const { event: eventName, errorPart, answer, recordsTurnInItsReadStep = false } = HOOKS[name];
+  const emptyStdout = serialiseAgyAnswer(eventName, composeEventAnswer([]));
   try {
     const member = sessionMember({ env });
-    if (member === void 0) return { stdout: NOTHING, stderr: "" };
+    if (member === void 0) return { stdout: emptyStdout, stderr: "" };
     const event = eventOf(input);
-    if (event.conversationId !== event.rootConversationId) return { stdout: NOTHING, stderr: "" };
+    if (event.conversationId !== event.rootConversationId) return { stdout: emptyStdout, stderr: "" };
     const turn = async () => recordTurnBeside({ board: io2.board, member, harness: harnessRow("agy"), given: { input, event: eventName, session: event.conversationId }, at: await io2.eventTime(), process: await io2.harnessProcess() });
     const until = stepDeadline(io2.clock);
     const turnRecorded = recordsTurnInItsReadStep ? {} : await turnRecordedBy(turn, until, io2.clock);
-    const answered3 = await answeredOrNothing(name, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2, turn, until }));
-    const gaveUp = turnRecorded.gaveUp === true || answered3.gaveUp === true;
-    return { stdout: answered3.stdout, stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow("agy"), eventName))) + answered3.stderr, ...gaveUp ? { gaveUp: true } : {} };
+    const turnContribution = recordsTurnInItsReadStep ? void 0 : {
+      part: "turn",
+      stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow("agy"), eventName))),
+      ...turnRecorded.gaveUp === true ? { gaveUp: true } : {}
+    };
+    const contributions = await answeredOrFailure(name, errorPart, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2, turn, until }));
+    const composed = composeEventAnswer([turnContribution, ...contributions]);
+    return {
+      stdout: serialiseAgyAnswer(eventName, composed),
+      stderr: composed.stderr,
+      ...composed.gaveUp ? { gaveUp: true } : {}
+    };
   } catch (error) {
-    return { stdout: NOTHING, stderr: failureLine(name, error.message) };
+    return { stdout: emptyStdout, stderr: failureLine(name, error.message) };
   }
 }
-async function answeredOrNothing(name, answer) {
+async function answeredOrFailure(name, errorPart, answer) {
   try {
     const answered3 = await answer();
-    return typeof answered3 === "string" ? { stdout: answered3, stderr: "" } : { stderr: "", ...answered3 };
+    if (answered3 === void 0) return [];
+    return Array.isArray(answered3) ? answered3 : [answered3];
   } catch (error) {
-    return { stdout: NOTHING, stderr: failureLine(name, error.message) };
+    return [{ part: errorPart, stderr: failureLine(name, error.message) }];
   }
 }
 function toldLine(name, told) {
@@ -4665,19 +4745,19 @@ function eventOf(input) {
 }
 async function markFramedMessagesRead({ name, input, member, io: io2, turn, until }) {
   const step = await readWhatWasShown({ reachPort: io2.port, member, harness: harnessRow("agy"), input, kept: await io2.keptReads(member), clock: io2.clock, until, turn, readFile: io2.readFile, writeFile: io2.writeFile });
-  return { stdout: NOTHING, stderr: toldLine(name, stepTells(step, meaningOf(harnessRow("agy"), "PostInvocation"))), ...step.gaveUp ? { gaveUp: true } : {} };
+  return { part: "turn", stderr: toldLine(name, stepTells(step, meaningOf(harnessRow("agy"), "PostInvocation"))), ...step.gaveUp ? { gaveUp: true } : {} };
 }
 async function sendBackToStartReceiver({ name, event, member, pluginRoot, io: io2, until }) {
   const record = sendBackRecordOf(event);
   const read2 = await byDeadline(io2.port().then((port) => port.ownPresence(member)), until, io2.clock);
-  if (read2.late) return { stdout: NOTHING, stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
+  if (read2.late) return { part: "receiver", stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
   const presence = read2.value;
   const here = { conversation: event.conversationId, harness: await io2.harnessProcess() };
   const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io2.readFile(event.transcriptPath)) };
-  if (stopDecision({ presence, here, now, last: await lastSendBack(io2, record) }) === "nothing") return NOTHING;
+  if (stopDecision({ presence, here, now, last: await lastSendBack(io2, record) }) === "nothing") return void 0;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
   await io2.writeFile(record, JSON.stringify(now));
-  return JSON.stringify({ decision: "continue", reason: stopInstruction(command) });
+  return { part: "receiver", decision: "continue", text: stopInstruction(command) };
 }
 function sendBackRecordOf({ artifactDirectoryPath }) {
   if (typeof artifactDirectoryPath !== "string" || artifactDirectoryPath === "") {
