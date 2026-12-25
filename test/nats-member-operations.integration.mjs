@@ -16,6 +16,7 @@ import { meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { withPrompt } from '../src/turn-record.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { timeText } from '../src/time-forms.mjs';
 import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/members.mjs';
@@ -80,6 +81,8 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
     assert.equal(await critics.commitWake(critic, { session, ids: [first.id], at: AT_MS, follows: undefined }), true);
     assert.equal(await critics.lastWake(critic), AT_MS);
+    const turn = await critics.changeTurn(critic, (record) => withPrompt(record, { othersHandedOver: true }));
+    assert.deepEqual(await critics.turn(critic), turn);
     await critics.releaseHandOver(critic, { session, ids: [first.id] });
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
     await critics.recordBaseline(critic, { kind: 'waiter-armed', session, at: RECORD_AT_MS, waiter: receiver, replaces: receiver, until: RECORD_AT_MS + RECORD_LEASE_MS });
