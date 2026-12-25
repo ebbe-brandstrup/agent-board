@@ -41,6 +41,22 @@ var MAX_TEXT_BYTES = 1024 * 1024;
 
 // src/receiver/harness-rows.mjs
 var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
+var CAPABILITIES = Object.freeze([
+  "woken-idle",
+  "woken-busy",
+  "read-settled",
+  "event-answer-composed",
+  "reachable-at-start",
+  "reachable-on-resume",
+  "bare-idle-launch",
+  "bare-idle-resume",
+  "told-identity",
+  "replying-without-approval",
+  "run-known",
+  "session-end-known",
+  "owners-conversation-kept"
+]);
+var MECHANISM_KINDS = Object.freeze(["events", "instructed", "stated", "launch-rules"]);
 var SESSION = "{session}";
 var TEXT = "{text}";
 var HARNESS_ROWS = Object.freeze({
@@ -59,7 +75,22 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
     hook: { waits: false, output: "systemMessage" },
-    turns: { kept: "claude", prompted: ["UserPromptSubmit"] }
+    turns: { kept: "claude", prompted: ["UserPromptSubmit"] },
+    capabilities: {
+      "woken-idle": { kind: "events", proofs: ["CAP1"] },
+      "woken-busy": { kind: "events", proofs: ["CAP2"] },
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" },
+      "reachable-at-start": { kind: "events", proofs: ["CAP1"] },
+      "reachable-on-resume": { kind: "events", proofs: ["CAP1"] },
+      "bare-idle-launch": { kind: "events", proofs: ["CAP1"] },
+      "bare-idle-resume": { kind: "events", proofs: ["CAP1"] },
+      "told-identity": { kind: "stated", proofs: ["A9"] },
+      "replying-without-approval": { kind: "stated", proofs: ["A19"] },
+      "run-known": { kind: "events", proofs: ["A15"] },
+      "session-end-known": { kind: "events", proofs: ["CAP1"] },
+      "owners-conversation-kept": { kind: "events", proofs: ["A41"] }
+    }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -76,7 +107,22 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: false, output: "value" },
-    turns: { kept: "pi", prompted: ["before_agent_start", "input"] }
+    turns: { kept: "pi", prompted: ["before_agent_start", "input"] },
+    capabilities: {
+      "woken-idle": { kind: "events", proofs: ["CAP1"] },
+      "woken-busy": { kind: "events", proofs: ["CAP2"] },
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" },
+      "reachable-at-start": { kind: "events", proofs: ["CAP1"] },
+      "reachable-on-resume": { kind: "events", proofs: ["CAP1"] },
+      "bare-idle-launch": { kind: "events", proofs: ["CAP1"] },
+      "bare-idle-resume": { kind: "events", proofs: ["CAP1"] },
+      "told-identity": { kind: "stated", proofs: ["A9"] },
+      "replying-without-approval": { kind: "stated", proofs: ["A19"] },
+      "run-known": { kind: "events", proofs: ["A15"] },
+      "session-end-known": { kind: "events", proofs: ["CAP1"] },
+      "owners-conversation-kept": { kind: "events", proofs: ["A41"] }
+    }
   }),
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", SESSION, "--message", TEXT] },
@@ -93,13 +139,28 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: true, output: "systemMessage" },
-    turns: { kept: "codex", prompted: ["UserPromptSubmit"] }
+    turns: { kept: "codex", prompted: ["UserPromptSubmit"] },
+    capabilities: {
+      "woken-idle": { kind: "events", proofs: ["CAP1"] },
+      "woken-busy": { kind: "events", proofs: ["CAP2"] },
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" },
+      "reachable-at-start": { offered: false, reason: "Codex runs SessionStart only at the first prompt, not at launch" },
+      "reachable-on-resume": { kind: "events", proofs: ["CAP1"] },
+      "bare-idle-launch": { offered: false, reason: "Codex fires no hook on a bare launch until the first prompt" },
+      "bare-idle-resume": { offered: false, reason: "Codex fires no hook on a bare resume until the first prompt" },
+      "told-identity": { kind: "stated", proofs: ["A9"] },
+      "replying-without-approval": { kind: "stated", proofs: ["A19"] },
+      "run-known": { kind: "stated", proofs: ["A15"] },
+      "session-end-known": { kind: "events", proofs: ["CAP1"] },
+      "owners-conversation-kept": { kind: "events", proofs: ["A41"] }
+    }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
     read: { by: "transcript" },
     arms: { by: "every" },
-    session: { from: "argument" },
+    session: { from: "environment", name: "ANTIGRAVITY_SOURCE_METADATA", field: "conversationId" },
     run: { from: "process" },
     armedByEvents: false,
     background: { by: "always" },
@@ -110,7 +171,22 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 2,
     longestWait: Infinity,
     hook: { waits: false, output: "value" },
-    turns: { kept: "agy", prompted: ["PreInvocation"] }
+    turns: { kept: "agy", prompted: ["PreInvocation"] },
+    capabilities: {
+      "woken-idle": { kind: "events", proofs: ["CAP1"] },
+      "woken-busy": { kind: "events", proofs: ["CAP2"] },
+      "read-settled": { kind: "events", proofs: ["CAP3"] },
+      "event-answer-composed": { kind: "stated", proofs: ["A6", "A7"] },
+      "reachable-at-start": { kind: "instructed", proofs: ["A8", "A22"] },
+      "reachable-on-resume": { kind: "instructed", proofs: ["A8", "A23"] },
+      "bare-idle-launch": { offered: false, reason: "agy fires no hook on a bare launch until the first prompt (R1)" },
+      "bare-idle-resume": { offered: false, reason: "agy fires no hook on a bare resume until the first prompt (R2)" },
+      "told-identity": { kind: "instructed", proofs: ["A9"] },
+      "replying-without-approval": { kind: "launch-rules", proofs: ["A19", "A19a", "A19b", "A20", "A21", "A24"] },
+      "run-known": { kind: "events", proofs: ["A15", "A16", "A17", "A17b", "A17c", "A25"] },
+      "session-end-known": { offered: false, reason: "agy runs no SessionEnd hook and ends its background commands with itself on /exit or closed window; kill -9 is caught by the receiver parent watch (KNOWN_LIMITATIONS.md)" },
+      "owners-conversation-kept": { kind: "events", proofs: ["A41"] }
+    }
   })
 });
 var NEW_RUN = Object.freeze({ keptForItsHolder: false });

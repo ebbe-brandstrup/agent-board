@@ -9,19 +9,24 @@
  * the model beside a tool's response, such as a background command's end, into that response's
  * output or error, so a response's text is those; a canceled tool's response can carry such a notice
  * into the turn its user's next prompt starts. A prompt the user typed is its text alone, without the
- * context agy adds after it, and what a hook has agy tell the model beside a prompt is left out.
+ * context agy adds after it, and what a hook has agy tell the model beside it, in a content of its own or
+ * in the prompt's, is `added`, apart from the text.
  *
  * @param {{ contents: { role?: string, parts?: object[] }[] }} request the request's body
- * @returns {{ carriesToolResult: boolean, text: string }}
+ * @returns {{ carriesToolResult: boolean, text: string, added?: string }} `added` where a hook had agy tell the model something
  * @throws {Error} where the request holds no content
  */
 export function geminiTurn(request) {
-  const contents = request.contents.filter((content) => !isAddedContext(content));
-  if (contents.length === 0) throw new Error('a Gemini request holds a content');
-  const turn = contents.slice(contents.findLastIndex(isModelAnswer) + 1);
-  const parts = turn.flatMap(({ parts: held = [] }) => held);
-  return { carriesToolResult: (contents.at(-1).parts ?? []).some(isResponse), text: parts.map(partText).filter((text) => text !== '').join('\n') };
+  const turn = request.contents.slice(request.contents.findLastIndex(isModelAnswer) + 1);
+  const given = turn.filter((content) => !isAddedContext(content));
+  if (given.length === 0) throw new Error('a Gemini request holds a content');
+  const added = joined([...turn.filter(isAddedContext).flatMap(partsOf).map(({ text }) => text), ...given.flatMap(partsOf).flatMap(addedBeside)]);
+  return { carriesToolResult: partsOf(given.at(-1)).some(isResponse), text: joined(given.flatMap(partsOf).map(partText)), ...(added === '' ? {} : { added }) };
 }
+
+const partsOf = ({ parts = [] }) => parts;
+
+const joined = (texts) => texts.filter((text) => text !== '').join('\n');
 
 /** Whether a content is a message a hook had agy add for its model. */
 const isAddedContext = ({ parts = [] }) => parts.length === 1 && /^The following system message was injected by a PreInvocation hook:$/m.test(parts[0].text ?? '');
@@ -36,13 +41,21 @@ function partText(part) {
   return typeof part.text === 'string' ? typedOrWhole(part.text) : '';
 }
 
-/** How agy wraps a prompt its user typed, beside the context it adds after it. */
+/** How agy wraps a prompt its user typed, and hook system messages placed beside it. */
 const USER_REQUEST = /<USER_REQUEST>\n?(?<typed>[\s\S]*?)\n?<\/USER_REQUEST>/g;
+const SYSTEM_MESSAGE = /<SYSTEM_MESSAGE>\n?(?<message>[\s\S]*?)\n?<\/SYSTEM_MESSAGE>/g;
 
-/** What the user typed where `text` holds agy's wrapping of it, and `text` whole otherwise, as a system message is. */
+/** What the user typed, where `text` holds agy's wrapping of a request, and `text` whole otherwise. */
 function typedOrWhole(text) {
-  const requests = [...text.matchAll(USER_REQUEST)].map(({ groups }) => groups.typed);
+  const requests = requestsIn(text);
   return requests.length === 0 ? text : requests.join('\n');
+}
+
+const requestsIn = (text) => [...text.matchAll(USER_REQUEST)].map(({ groups }) => groups.typed);
+
+/** The system messages agy placed in the part that holds what the user typed. */
+function addedBeside({ text = '' }) {
+  return requestsIn(text).length === 0 ? [] : [...text.matchAll(SYSTEM_MESSAGE)].map(({ groups }) => groups.message);
 }
 
 const responseText = (response) => [response?.output, response?.error].filter((said) => typeof said === 'string').join('\n');

@@ -1,6 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { agyHook } from '../src/agy/hooks.mjs';
+import { memberIdentity } from '../src/agy/member-brief.mjs';
 import { receiverCommand, stopInstruction } from '../src/agy/receiver-command.mjs';
 import { EMPTY_TURN_RECORD } from '../src/turn-record.mjs';
 import { entrySplitter } from '../src/turns/appended-entries.mjs';
@@ -38,6 +39,7 @@ const MADE = START - 120;
 const TURN_LEASE = 600_000;
 /** The agy process the hooks run in, as its process identity reads. */
 const AGY_PROCESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
+const AGY_PROCESS_2 = Object.freeze({ host: 'the-host', pid: 5353, startedAt: '1797064999.123456' });
 /** An argument of a call on the board as a case reads it: an event as its JSON, anything else as its text. */
 const asRecorded = (arg) => (arg?.constructor === Object ? JSON.stringify(arg) : String(arg));
 
@@ -49,7 +51,7 @@ const asRecorded = (arg) => (arg?.constructor === Object ? JSON.stringify(arg) :
  * thenable, as a port is not, so awaiting it gives the board itself. `markRead` answers each ask of
  * a read, where `refusal` does not refuse every call.
  */
-function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false, markRead = () => ({ recorded: true }), members = [] } = {}) {
+function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, harnessProcess = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false, markRead = () => ({ recorded: true }), members = [] } = {}) {
   const calls = [];
   const startedApart = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
@@ -79,9 +81,9 @@ function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_
       if (unwritable) throw Object.assign(new Error(`EACCES: ${file}`), { code: 'EACCES' });
       files[file] = text;
     },
-    harnessProcess: async () => AGY_PROCESS,
+    harnessProcess: async () => harnessProcess,
     eventTime: async () => MADE,
-    entriesOf: (file) => async () => entrySplitter()(Buffer.from(files[file])),
+    entriesOf: (file) => async () => entrySplitter()(Buffer.from(files[file] ?? '')),
     agyIdle: () => async () => [],
     detach: async (given) => { startedApart.push(given); return { serving: true }; },
   };
@@ -89,15 +91,17 @@ function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_
 }
 
 const run = (name, event, reaches, environment = env) => agyHook(name, { env: environment, input: JSON.stringify(event), io: reaches.io });
-const COMMAND = receiverCommand({ pluginRoot: PLUGIN_ROOT, member: critic.toString(), conversationId: CONVERSATION });
+const COMMAND = receiverCommand({ pluginRoot: PLUGIN_ROOT, member: critic.toString() });
+const BRIEF = memberIdentity({ member: critic, boardCommand: `${PLUGIN_ROOT}/board.mjs` });
 
 const EVENTS = {
+  'session-start': eventOf('SessionStart'),
   'pre-invocation': eventOf('PreInvocation', { initialNumSteps: 0, invocationNum: 0 }),
   'post-invocation': eventOf('PostInvocation', { initialNumSteps: 0 }),
   stop: eventOf('Stop', { continuationActive: false, fullyIdle: true }),
 };
 
-test('without BOARD_MEMBER each hook answers `{}`, opens no board and reports nothing', async () => {
+test('A12 without BOARD_MEMBER each hook answers `{}`, opens no board and reports nothing', async () => {
   for (const [name, event] of Object.entries(EVENTS)) {
     for (const environment of [{ PLUGIN_ROOT }, { PLUGIN_ROOT, BOARD_MEMBER: '' }]) {
       const reaches = reaching();
@@ -107,9 +111,14 @@ test('without BOARD_MEMBER each hook answers `{}`, opens no board and reports no
   }
 });
 
-test('with a board that refuses, each hook answers its event\'s valid shape and reports the refusal on standard error', async () => {
+test('A13 with a board that refuses, each hook answers its event\'s valid shape and reports the refusal on standard error', async () => {
   const framedStep = JSON.stringify({ step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: framed(messageSaying('hi'), { reader: critic }) });
-  const events = { 'post-invocation': eventOf('PostInvocation', { initialNumSteps: 1 }), stop: EVENTS.stop };
+  const events = {
+    'session-start': EVENTS['session-start'],
+    'pre-invocation': EVENTS['pre-invocation'],
+    'post-invocation': eventOf('PostInvocation', { initialNumSteps: 1 }),
+    stop: EVENTS.stop,
+  };
   for (const [name, event] of Object.entries(events)) {
     const reaches = reaching({ refusal: new BoardRefusal('no-board', 'there is no board here'), files: { '/transcript': `${framedStep}\n` } });
     const { stdout, stderr } = await run(name, event, reaches);
@@ -141,7 +150,8 @@ test("a pre-invocation hook whose board never answers its turn's record ends by 
   const neverAnswers = () => new Promise(() => {});
   const startedAt = CLOCK.now();
   const answered = await endedOrStillWaiting(agyHook('pre-invocation', { env, input: JSON.stringify(EVENTS['pre-invocation']), io: { ...io, board: neverAnswers, port: neverAnswers } }));
-  assert.deepEqual([answered, CLOCK.now() - startedAt], [{ stdout: '{}', stderr: "board-agy-hook pre-invocation: the start of your turn was not recorded, as the board did not answer by the deadline; the turn's next event that the board records starts it\n", gaveUp: true }, STEP_WAIT_MS]);
+  assert.deepEqual([answered.stdout, answered.gaveUp, CLOCK.now() - startedAt], ['{}', true, STEP_WAIT_MS]);
+  assert.match(answered.stderr, /^board-agy-hook pre-invocation: the start of your turn was not recorded, as the board did not answer by the deadline; .*\nboard-agy-hook pre-invocation: its event was not answered, as the board did not answer by the deadline\n$/);
 });
 
 test("a stop hook whose board never answers, its turn's record nor its presence, ends both waits by the hook's one deadline, prints {} and reports the lost end", async () => {
@@ -187,14 +197,26 @@ test("A42: Stop has board-turn started apart from the hook with the event, to fi
   assert.deepEqual(await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: failing }), { stdout: '{}', stderr: 'board-turn: why\n' });
 });
 
-test("A42: before the model is first asked in a turn, the agent is told its prompt's message id in a step agy adds, and nothing where the member records nobody", async () => {
+test("A42: before the model is first asked in a turn, the agent is told its prompt's message id between its brief and the receiver's instruction, and no id where the member records nobody", async () => {
   const prompt = JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\nbump node\n</USER_REQUEST>' });
   const files = { '/transcript': `${prompt}\n` };
   const { stdout, stderr } = await run('pre-invocation', EVENTS['pre-invocation'], reaching({ files, members: [{ id: MemberId.parse('owner'), recorded: true }] }));
-  const [{ systemMessage }] = JSON.parse(stdout).injectSteps;
-  assert.match(systemMessage.systemMessage, /its message id is \w{26}\./);
+  const [{ systemMessage: { systemMessage: text } }] = JSON.parse(stdout).injectSteps;
+  const [beside, between] = [`${BRIEF}\n\n`, `\n\n${stopInstruction(COMMAND)}`];
+  assert.ok(text.startsWith(beside) && text.endsWith(between), text);
+  assert.match(text.slice(beside.length, -between.length), /^agent-board keeps owner's conversations .*its message id is \w{26}\..*: node '\/.*\/board\.mjs' ask --as run\/critic /s);
   assert.equal(stderr, '');
-  assert.deepEqual(await run('pre-invocation', EVENTS['pre-invocation'], reaching({ files })), { stdout: '{}', stderr: '' });
+  const unrecorded = await run('pre-invocation', EVENTS['pre-invocation'], reaching({ files: { '/transcript': files['/transcript'] } }));
+  assert.deepEqual(JSON.parse(unrecorded.stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
+});
+
+test('Stop has the turn filed though the board cannot say whether a receiver serves, and sends the agent back though the filing could not start', async () => {
+  const unanswered = reaching({ refusal: new BoardRefusal('no-board', 'there is no board here') });
+  await run('stop', EVENTS.stop, unanswered);
+  assert.equal(unanswered.startedApart.length, 1);
+  const unfiled = reaching({ present: false });
+  const { stdout, stderr } = await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: { ...unfiled.io, detach: async () => { throw new Error('no process'); } } });
+  assert.deepEqual([JSON.parse(stdout), stderr], [{ decision: 'continue', reason: stopInstruction(COMMAND) }, 'board-agy-hook stop: no process\n']);
 });
 
 test('Stop sends the agent back with the instruction naming the receiver command where the member is not present', async () => {
@@ -296,7 +318,8 @@ test("each hook records the turn event of the hook it is run as, whether or not 
   for (const [name, kind] of Object.entries(meanings)) {
     const reaches = reaching();
     await run(name, { ...EVENTS[name], hookEventName: undefined }, reaches);
-    assert.deepEqual(reaches.calls.slice(0, 2), [['open'], ['recordLayer', 'run/critic', JSON.stringify({ kind, session: CONVERSATION, at: MADE, turnLease: TURN_LEASE, harness: AGY_PROCESS })]], name);
+    const expected = ['recordLayer', 'run/critic', JSON.stringify({ kind, session: CONVERSATION, at: MADE, turnLease: TURN_LEASE, harness: AGY_PROCESS })];
+    assert.ok(reaches.calls.some((call) => JSON.stringify(call) === JSON.stringify(expected)), name);
   }
 });
 
@@ -368,4 +391,103 @@ test('a model call whose transcript cannot be read still records its turn, and r
   const { stdout, stderr } = await run('post-invocation', eventOf('PostInvocation', { initialNumSteps: 1 }), reaches);
   assert.ok(reaches.calls.some(([call]) => call === 'recordLayer'), 'the turn was recorded');
   assert.deepEqual([stdout, /transcript/.test(stderr)], ['{}', true], stderr);
+});
+
+const injected = (text) => ({ injectSteps: [{ systemMessage: { systemMessage: text } }] });
+
+test('A11 session-start, first pre-invocation, and stop emit brief once per run and receiver instruction when needed, and {} when already present and told or on later invocations', async () => {
+  // Fresh conversation at session-start (transcript not created yet -> ENOENT -> prompts 0)
+  const fresh = reaching({ present: false, files: {} });
+  const started = await run('session-start', EVENTS['session-start'], fresh);
+  assert.deepEqual([JSON.parse(started.stdout), started.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
+  assert.equal(JSON.parse(fresh.files['/artifacts/scratch/agent-board-send-back.json']).startTold?.trigger, 'session-start');
+  assert.ok(fresh.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true })));
+
+  // Already present and already told for this run -> {}
+  const alreadyPresent = reaching({ present: true, files: fresh.files });
+  assert.deepEqual(await run('session-start', EVENTS['session-start'], alreadyPresent), { stdout: '{}', stderr: '' });
+  assert.deepEqual(await run('pre-invocation', EVENTS['pre-invocation'], alreadyPresent), { stdout: '{}', stderr: '' });
+
+  // Resumed conversation with no SessionStart: first pre-invocation (invocationNum: 0) emits brief + receiver and calls startRun
+  const resumed = reaching({ present: false, files: { '/transcript': typed(1) } });
+  const firstCall = await run('pre-invocation', EVENTS['pre-invocation'], resumed);
+  assert.deepEqual([JSON.parse(firstCall.stdout), firstCall.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
+  assert.equal(JSON.parse(resumed.files['/artifacts/scratch/agent-board-send-back.json']).startTold?.trigger, 'first-model-call');
+  assert.ok(resumed.calls.some(([call, member, session]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION));
+
+  // Subsequent model call (invocationNum > 0) emits {} and does not check ownPresence or startRun
+  const secondCall = reaching({ present: false, files: resumed.files });
+  assert.deepEqual(await run('pre-invocation', eventOf('PreInvocation', { initialNumSteps: 2, invocationNum: 1 }), secondCall), { stdout: '{}', stderr: '' });
+  assert.equal(secondCall.calls.some(([call]) => call === 'ownPresence' || call === 'startRun'), false);
+
+  // Stop after pre-invocation told the agent, when no receiver armed during the turn, still fires its fallback once, and never loops
+  const stopFallback = await run('stop', EVENTS.stop, reaching({ present: false, files: resumed.files }));
+  assert.deepEqual([JSON.parse(stopFallback.stdout), stopFallback.stderr], [{ decision: 'continue', reason: stopInstruction(COMMAND) }, '']);
+  assert.deepEqual(await run('stop', EVENTS.stop, reaching({ present: false, files: resumed.files })), { stdout: '{}', stderr: '' });
+
+  // PreInvocation does not repeat SessionStart's telling on the same turn
+  const startThenPre = reaching({ present: false, files: { '/transcript': typed(1) } });
+  const fromStart = await run('session-start', EVENTS['session-start'], startThenPre);
+  assert.deepEqual([JSON.parse(fromStart.stdout), fromStart.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
+  assert.deepEqual(await run('pre-invocation', EVENTS['pre-invocation'], reaching({ present: false, files: startThenPre.files })), { stdout: '{}', stderr: '' });
+  // And Stop still fires its fallback once if no receiver armed after SessionStart told the agent
+  const fallbackAfterStart = await run('stop', EVENTS.stop, reaching({ present: false, files: startThenPre.files }));
+  assert.deepEqual([JSON.parse(fallbackAfterStart.stdout), fallbackAfterStart.stderr], [{ decision: 'continue', reason: stopInstruction(COMMAND) }, '']);
+  assert.deepEqual(await run('stop', EVENTS.stop, reaching({ present: false, files: startThenPre.files })), { stdout: '{}', stderr: '' });
+
+  // Present for this conversation at session-start, but never told brief for this run -> brief only, then {}
+  const presentUntold = reaching({ present: true, files: {} });
+  const briefOnly = await run('session-start', EVENTS['session-start'], presentUntold);
+  assert.deepEqual([JSON.parse(briefOnly.stdout), briefOnly.stderr], [injected(BRIEF), '']);
+  assert.deepEqual(await run('session-start', EVENTS['session-start'], presentUntold), { stdout: '{}', stderr: '' });
+});
+
+test('emitting only brief at session-start or pre-invocation does not suppress Stop when the receiver later becomes absent with unchanged armed and prompts', async () => {
+  const files = { '/transcript': typed(1) };
+  const atStart = reaching({ present: true, armed: RECEIVER_A, files });
+  const started = await run('session-start', EVENTS['session-start'], atStart);
+  assert.deepEqual([JSON.parse(started.stdout), started.stderr], [injected(BRIEF), '']);
+
+  // Receiver becomes absent with the same armed id and prompt count: Stop must still ask to start it
+  const atStop = reaching({ present: false, armed: RECEIVER_A, files });
+  const stopped = await run('stop', EVENTS.stop, atStop);
+  assert.deepEqual([JSON.parse(stopped.stdout), stopped.stderr], [{ decision: 'continue', reason: stopInstruction(COMMAND) }, '']);
+
+  // Brief was already recorded and preserved by Stop, so a subsequent pre-invocation does not repeat it
+  const nextPre = reaching({ present: true, armed: RECEIVER_A, files });
+  assert.deepEqual(await run('pre-invocation', EVENTS['pre-invocation'], nextPre), { stdout: '{}', stderr: '' });
+});
+
+test('pre-invocation at invocationNum 0 checks ownPresence before recording turn-started so turn-started does not mask a missing receiver', async () => {
+  const reaches = reaching({ present: false, files: { '/transcript': typed(1) } });
+  await run('pre-invocation', EVENTS['pre-invocation'], reaches);
+  const ownPresenceAt = reaches.calls.findIndex(([call]) => call === 'ownPresence');
+  const recordLayerAt = reaches.calls.findIndex(([call]) => call === 'recordLayer');
+  assert.ok(ownPresenceAt >= 0 && recordLayerAt >= 0 && ownPresenceAt < recordLayerAt, `expected ownPresence before recordLayer, got ${JSON.stringify(reaches.calls)}`);
+});
+
+test('A14 a new conversation id in the same process is told again with brief and receiver, and calls startRun with the new conversation id and same process holder', async () => {
+  const reaches = reaching({ present: false, files: {} });
+  const first = await run('session-start', EVENTS['session-start'], reaches);
+  assert.deepEqual(JSON.parse(first.stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
+
+  const nextConversation = 'conversation-2';
+  const nextReaches = reaching({ present: true, presentFor: CONVERSATION, presentIn: AGY_PROCESS, files: {} });
+  const nextEvent = eventOf('SessionStart', { conversationId: nextConversation, rootConversationId: nextConversation });
+  const second = await run('session-start', nextEvent, nextReaches);
+  assert.deepEqual([JSON.parse(second.stdout), second.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
+  assert.ok(nextReaches.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === nextConversation && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true })));
+});
+
+test('A14b the same conversation id under a new process is told again even when the told-record from the previous process exists in the conversation folder', async () => {
+  const sharedFiles = { '/transcript': typed(1) };
+  const firstRun = reaching({ present: false, harnessProcess: AGY_PROCESS, files: sharedFiles });
+  const first = await run('pre-invocation', EVENTS['pre-invocation'], firstRun);
+  assert.deepEqual(JSON.parse(first.stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
+
+  // Same conversation, same folder (with told-record from AGY_PROCESS), new process AGY_PROCESS_2
+  const secondRun = reaching({ present: false, harnessProcess: AGY_PROCESS_2, files: sharedFiles });
+  const second = await run('pre-invocation', EVENTS['pre-invocation'], secondRun);
+  assert.deepEqual([JSON.parse(second.stdout), second.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
+  assert.ok(secondRun.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS_2, keptForItsHolder: true })));
 });

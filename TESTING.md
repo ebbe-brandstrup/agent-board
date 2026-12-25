@@ -290,7 +290,7 @@ fixture that holds state across a file or a run says so.
 | `named-refusals.mjs` | `isAccountedFor`: whether a failed run of a command is one its contract, as its `--help` prints it, tells of; `helpArgsFor`, the arguments that print it | free |
 | `forwarder-run.mjs` | `doorOf`: a stand-in for the store a forwarder's run drives, recording what the run asks of it, with the run's options and lease length on a virtual clock | free |
 | `ended-reader.mjs` | `isAnEndedReader`: whether a write to a command's standard input failed only because the command closed its end first, which a run takes as input left unread | free |
-| `scripted-model/script.mjs` | `answerTo`: what the scripted model answers a turn, from whether it carries a tool's result, whether its command still runs, and its text; `holdUntil`, the text that holds a turn open until a file exists | free |
+| `scripted-model/script.mjs` | `answerTo`: what the scripted model answers a turn, from whether it carries a tool's result, whether its command still runs, and its text; `holdUntil`, the text that holds a turn open until a file exists; `runCommand`, the text that has the model run an exact shell command | free |
 | `scripted-model/anthropic.mjs` | `anthropicTurn` and `anthropicAnswer`: a Messages request read as a turn, and an answer written as a message or a stream of its events | free |
 | `scripted-model/openai-responses.mjs` | `responsesTurn` and `responsesAnswer`: a Responses request read as a turn, and an answer written as a stream of its events, a shell call or a wait on a command still running among them | free |
 | `scripted-model/gemini.mjs` | `geminiTurn` and `geminiAnswer`: a Gemini request read as a turn, and an answer written as a stream of its events | free |

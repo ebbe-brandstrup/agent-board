@@ -9,12 +9,12 @@ const [member, owner] = ['run/critic', 'owner'].map(MemberId.parse);
 const [id, second] = ['M1', 'M2'].map((letters) => letters.padStart(26, '0'));
 const ask = { thread: 'A'.padStart(26, '0'), line: 'the "old" ask' };
 const wake = framed({ id: BoardId.parse(ask.thread), thread: BoardId.parse(ask.thread), from: owner, text: 'hi', verifiedBy: 'os-user' }, { reader: member });
-const note = (asks, ...texts) => noteBesidePrompt({ asks }, { prompts: texts.map((text, index) => ({ id: [id, second][index], text })), member, owner });
+const note = (asks, ...texts) => noteBesidePrompt({ asks }, { prompts: texts.map((text, index) => ({ id: [id, second][index], text })), member, owner, board: "node '/plugin/board.mjs'" });
 
-test('beside a prompt the owner may have typed, the agent is told its message id and the command that files it, as this member', () => {
+test('beside a prompt the owner may have typed, the agent is told its message id and the command that files it, as a shell line of its own runs the board and as this member', () => {
   const told = note([], 'bump node');
   assert.ok(told.includes(`its message id is ${id}`), told);
-  assert.ok(told.includes(`board ask <thread|new|none> --as run/critic [--message ${id}]`), told);
+  assert.ok(told.includes(`node '/plugin/board.mjs' ask --as run/critic <thread|new|none> [--message ${id}]`), told);
   assert.ok(!told.includes('latest asks'), told);
 });
 

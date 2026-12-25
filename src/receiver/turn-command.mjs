@@ -58,14 +58,14 @@ export async function fileApart({ input, harness, name }, io) {
 /**
  * Keeps what a prompt event shows the session was given, and answers what its agent is told beside it.
  *
- * @param {{ member: import('../member-id.mjs').MemberId, harness: object, event: object, name: string, until: number }} given `until` when the wait on the board ends
+ * @param {{ member: import('../member-id.mjs').MemberId, harness: object, event: object, name: string, until: number, boardCommand?: string }} given `until` when the wait on the board ends, and `boardCommand` how a shell line of the agent's runs `board`
  * @param {object} io
  * @returns {Promise<Answer>} `context` where its agent is told something, `told` where its user is, and `gaveUp` where the board did not answer by `until`
  * @throws {import('../refusal.mjs').BoardRefusal} what the board refused for good (`refusedForGood`)
  */
-export async function promptKept({ member, harness, event, name, until }, io) {
+export async function promptKept({ member, harness, event, name, until, boardCommand = 'board' }, io) {
   try {
-    const done = await byDeadline(besideThePrompt({ member, harness, event, name }, io), until, io.clock);
+    const done = await byDeadline(besideThePrompt({ member, harness, event, name, boardCommand }, io), until, io.clock);
     return done.late ? new Answer({ kept: false, why: GIVEN_UP }, { gaveUp: true }) : done.value;
   } catch (error) {
     if (refusedForGood(error) !== undefined) throw error;
@@ -73,7 +73,7 @@ export async function promptKept({ member, harness, event, name, until }, io) {
   }
 }
 
-async function besideThePrompt({ member, harness, event, name }, io) {
+async function besideThePrompt({ member, harness, event, name, boardCommand }, io) {
   const { port } = await io.board();
   const owner = ownerAmong(await port.members(member));
   if (owner === undefined) return new Answer(NOTHING_KEPT);
@@ -89,7 +89,7 @@ async function besideThePrompt({ member, harness, event, name }, io) {
     given = source.prompts(event, turns, filed).filter(holdsWords).map((text) => ({ id: BoardId.fresh(io.clock).toString(), text }));
     return given.reduce((held, { id, text }) => withPrompt(held, { id, turn: current, text }), withAllTold(filed));
   });
-  const context = given.length > 0 || source.begins(event) ? noteBesidePrompt(record, { prompts: given, member, owner }) : undefined;
+  const context = given.length > 0 || source.begins(event) ? noteBesidePrompt(record, { prompts: given, member, owner, board: boardCommand }) : undefined;
   return new Answer({ kept: true, ids: given.map(({ id }) => id), ...(context === undefined ? {} : { context }) }, {
     ...(context === undefined ? {} : { context: { event: name, text: context } }),
     ...(untold.length === 0 ? {} : { told: untold.join('; ') }),

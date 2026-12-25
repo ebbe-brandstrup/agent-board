@@ -79,6 +79,9 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   message whose read the board does not hold. Where `keptForItsHolder` and the run is held by the
  *   harness process `holder` already, the run goes on as it was. What other sessions' runs were
  *   handed is left as it is.
+ * - `runSuperseded(member, session, holder)` resolves to whether a newer conversation has started
+ *   under the harness process `holder` since `session` (`isRunSuperseded`), or `false` where
+ *   `holder` is undefined.
  * - `commitWake(member, { session, ids, at, follows, holder })` commits one wake of the member's session
  *   whole: the messages `ids` are handed to the current run of `session`, and `at`, milliseconds
  *   since the epoch, is the member's last wake. `follows` is the member's last wake as the caller
@@ -206,13 +209,13 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   parent's, since the board stores no reply to a post it does not hold. It is the board's own
  *   order, so it holds where the clocks that wrote the posts' times disagree.
  *
- * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
+ * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, runSuperseded: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function,
  *   memberState: Function, members: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
  *   armedReceiver: Function, unreadCount: Function, lastWake: Function, turn: Function, changeTurn: Function, threads: Function, thread: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'members', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'runSuperseded', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'members', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

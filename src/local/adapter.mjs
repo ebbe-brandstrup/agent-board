@@ -9,7 +9,7 @@ import { memberListOf, withStates } from '../member-list.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
 import { forwarderStarter } from './forwarder-starter.mjs';
-import { lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
+import { isRunSuperseded, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
 import { TURN_RECORDS } from './turn-records.mjs';
 import { changeWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
@@ -35,7 +35,7 @@ import { nextUnread, unreadCount } from './unread.mjs';
  *
  * Every operation that makes, writes or removes anything in a member's folders, or reads its wake
  * record or turn record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`,
- * `startRun`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount`, `lastWake`, `turn` and `changeTurn`, first asks the board's rule for them (`ownFoldersOf`)
+ * `startRun`, `runSuperseded`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount`, `lastWake`, `turn` and `changeTurn`, first asks the board's rule for them (`ownFoldersOf`)
  * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
  * does not allow. What hands over the messages posted to a member, `take`, `nextUnread` and
  * `unreadCount`, also refuses `not-granted` for a member the grants do not define, as the forwarder
@@ -113,6 +113,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     startRun: async (member, session, { holder, keptForItsHolder } = {}) => {
       await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session, holder, keptForItsHolder }, read), timing);
     },
+    runSuperseded: async (member, session, holder) => isRunSuperseded((await readWakeRecord(await ownFoldersOf(folder, member))).record, requireSessionId(session), holder),
     commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session, ids, at, follows, holder }, read), timing),
     releaseHandOver: async (member, { session, ids, holder }) => {
       await changeWakeRecord(folder, member, (record, read) => withHandOverReleased(record, { session, ids, holder }, read), timing);

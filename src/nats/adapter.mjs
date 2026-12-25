@@ -21,7 +21,7 @@ import { withStates } from '../member-list.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { thread, threads } from './threads.mjs';
 import { unreadOf } from './unread.mjs';
-import { lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
+import { isRunSuperseded, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
 import { EMPTY_TURN_RECORD, parseTurnRecord, serialiseTurnRecord } from '../turn-record.mjs';
 import { ownRecordOf } from './own-records.mjs';
 import { wakeRecordsOf } from './wake-records.mjs';
@@ -102,6 +102,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     show: as(show),
     nextUnread: as(nextUnread),
     startRun: as(startRun),
+    runSuperseded: as(runSuperseded),
     commitWake: as(commitWake),
     releaseHandOver: as(releaseHandOver),
     armedReceiver: members.armedReceiver,
@@ -297,6 +298,11 @@ async function changeTurn(client, member, change) {
 async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
   requireCaller(client, member);
   await client.wakes.change((record, read) => withRunStarted(record, { session, holder, keptForItsHolder }, read));
+}
+
+async function runSuperseded(client, member, session, holder) {
+  requireCaller(client, member);
+  return isRunSuperseded((await client.wakes.read()).record, requireSessionId(session), holder);
 }
 
 async function records(client, reader, { after } = {}) {

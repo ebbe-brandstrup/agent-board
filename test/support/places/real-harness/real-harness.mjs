@@ -56,14 +56,14 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
   };
   const terminal = newTerminal(root);
   let windows = 0;
-  /** Types the row's first prompt, and waits until the session has asked the model about it, so a case that holds the model's next answer does not hold this one. */
-  const firstPromptAsked = async (window) => {
+  /** Types `prompt`, and waits until the session has asked the model about it, so a case that holds the model's next answer does not hold this one. */
+  const firstPromptAsked = async (window, prompt = setup.firstPrompt) => {
     const asked = model.sessionRequestsSoFar();
-    await window.type(setup.firstPrompt);
+    await window.type(prompt);
     await eventually(NO_CASE, () => model.sessionRequestsSoFar(), (now) => now > asked, `${name} asks the model about its first prompt`);
   };
-  /** Opens a window running the harness with `args`, and once it is ready types `typed` where given, waiting until the window shows `shown`, then the row's first prompt. */
-  const open = async (args, { typed, shown } = {}) => {
+  /** Opens a window running the harness with `args`, and once it is ready types `typed` where given, waiting until the window shows `shown`, then the row's first prompt (unless overridden by `firstPrompt`). */
+  const open = async (args, { typed, shown, firstPrompt = setup.firstPrompt } = {}) => {
     windows += 1;
     const window = await terminal.open(`w${windows}`, { program, args: [...args, ...setup.start(door, folders)], environment, confinement }, folders.workspace);
     if (!reviewed) await trusted(window);
@@ -73,13 +73,15 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
       await window.type(typed);
       await eventually(NO_CASE, () => readiness(window), ({ shown: now }) => shown.test(now), `${name} shows what ${typed} does`);
     }
-    if (setup.firstPrompt !== null) await firstPromptAsked(window);
+    if (firstPrompt !== null) await firstPromptAsked(window, firstPrompt);
     return window;
   };
   return {
+    door,
+    folders,
     model,
     proxy,
-    start: () => open([]),
+    start: (args = [], options) => open(args, options),
     resume: (session) => open(setup.resume(session)),
     continue: () => open(setup.continue()),
     fork: (session) => {
@@ -105,11 +107,13 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
 
 /**
  * @typedef {object} RealHarness
+ * @property {string} door the folder the harness loads its board door from
+ * @property {{ home: string, workspace: string, tmp: string, programs: string }} folders the state folders under `root`
  * @property {{ url: string, turns: object[], handOvers: (id: string) => number, requestsSoFar: () => number, sessionRequestsSoFar: () => number, handOversPerRun: (id: string, starts: { at: number, savedUnsent: boolean }[]) => number[], whereShown: (id: string, from?: number) => object[], carrying: (id: string) => number, pause: (holds?: (carried: { offersTools: boolean, ids: string[] }) => boolean) => { held: object[], resume: () => void } }} model the
  *   scripted model, with each turn it answered, how many of them carried a given message framed, and
  *   a pause of its answers
  * @property {{ url: string, refused: string[] }} proxy the proxy, with each host it refused
- * @property {() => Promise<import('./terminal.mjs').Window>} start a new session, in a window of its own
+ * @property {(args?: string[], options?: { firstPrompt?: string | null }) => Promise<import('./terminal.mjs').Window>} start a new session, in a window of its own, with optional extra CLI arguments and `firstPrompt` override
  * @property {(session: string) => Promise<import('./terminal.mjs').Window>} resume the session `session`, taken up
  * @property {() => Promise<import('./terminal.mjs').Window>} continue the workspace's last session, taken up
  * @property {(session: string) => Promise<import('./terminal.mjs').Window>} fork a new session forked from `session`, as
