@@ -55,7 +55,7 @@ test("a thread with more facts than the server gives in one answer is listed as 
     return js.publish(SUBJECTS.fact(String(fact.number), { to: owner, id, from: builder }), serialiseRecord(fact));
   })));
   await board.start();
-  await listedAs(([thread]) => thread.effort === `effort ${PLACINGS}`, 'the last placing is listed');
+  await listedAs(([thread]) => thread?.effort === `effort ${PLACINGS}`, 'the last placing is listed');
   await asAForwarder(board.server, async (client) => {
     const of = SUBJECTS.threadEntryOf(owner, id);
     const { subject, seq, string } = await client.get(THREADS, of);
