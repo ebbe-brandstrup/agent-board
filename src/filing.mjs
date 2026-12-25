@@ -86,8 +86,8 @@ function typedByTheOwner(prompts, declared) {
   return { typed, spent, unspent };
 }
 
-/** A text without what a terminal changes of it on the way: its line ends, and the white space around it. */
-function asCompared(text) {
+/** @param {string} text @returns {string} the text without what a terminal changes of it on the way: its line ends, and the white space around it */
+export function asCompared(text) {
   return text.replaceAll('\r\n', '\n').trim();
 }
 

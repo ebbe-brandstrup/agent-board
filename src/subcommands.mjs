@@ -213,7 +213,7 @@ export const SUBCOMMANDS = commandTable({
   members: {
     form: '--as <id>',
     does: 'Lists the members that <id> may post to, to choose a recipient by who it is and by whether it is there to read. A grant of a prefix covers every member under it, one defined later and <id> itself included.',
-    prints: '{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, state, since }, where a field its grants entry does not give is left out, as is `since` where it is unknown; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `state` is as `board state` gives it, and `means` says once, for each state among them, what it means for a message posted now, and what to do.',
+    prints: '{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, recorded, state, since }, where a field its grants entry does not give is left out, as is `since` where it is unknown; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `recorded` is true where the grants let you record its messages, as a session does what its owner types; `state` is as `board state` gives it, and `means` says once, for each state among them, what it means for a message posted now, and what to do.',
     refuses: { ...BOARD_REFUSALS, 'not-granted': 'the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential' },
     run: async ({ as }, io) => {
       const members = await (await io.port()).members(as);

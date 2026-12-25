@@ -135,7 +135,7 @@ while a receiver does not stop, which holds pi open unless the extension lets go
 
 **A harness's flow is the sunshine case of what is installed into it,** its plugin, hooks file or extension, which it runs
 built, as the harness runs it. No other case replays a harness's session. The commands a harness's hooks run are doors
-of their own: `board-receive`, `board-read` and `board-state` each keep one sunshine case, fed one recorded event as
+of their own: `board-receive`, `board-read`, `board-state` and `board-turn` each keep one sunshine case, fed one recorded event as
 any caller feeds it, so a break in a command shows without a harness installed. That every command prints its contract
 where it may is one case over the commands `package.json` names, in `command-help.integration.mjs`. Three facts of a harness are held otherwise, or not at all:
 
@@ -242,7 +242,7 @@ A change runs the tests at the layer it touches, one file at a time while iterat
 - A change to an adapter (`src/local/`, `src/nats/`) runs the board port suite on that board and the adapter's door
   file.
 - A change to a harness row, a hook, a plugin or an extension runs that harness's flow, and the door file of each hook
-  command it touches, named for the command (`board-receive`, `board-read`, `board-state`). A change to an event a door
+  command it touches, named for the command (`board-receive`, `board-read`, `board-state`, `board-turn`). A change to an event a door
   reads also runs every door file that feeds it one.
 - A change that alters what a flow observes runs that flow, from the table below.
 - A change to a fixture runs every file that imports it.
@@ -275,7 +275,7 @@ fixture that holds state across a file or a run says so.
 | `watchdog.mjs` | `test`, `describe` and the hooks with the case limit; `eventually` and `settles`, the waits bounded by the watchdog; ending a file's process, failing, when something still holds it one watchdog after its cases have ended | free; a wait that probes through a command run pays that run on every probe; a file that holds its process fails after one watchdog |
 | `clock.mjs` | `virtualClock`, `boundedClock` and `steppedClock`, clocks a case moves; `systemTiming`, the machine's clock with default leases | free |
 | `member-records.mjs` | the values a member record's cases share: its session and a newer one, its waiters, the harness process it names, the turn lease, times by the minute, and records written by hand | free |
-| `members.mjs` | `MEMBERS` and `GRANTS`, the members the cases run with and who works with whom among them; `RECORDER` and `RECORDER_GRANTS`, the recorder's member and its grants | free |
+| `members.mjs` | `MEMBERS` and `GRANTS`, the members the cases run with and who works with whom among them; `OWNER` and `OWNER_GRANTS`, the person who types to one of them, whom it may record; `RECORDER` and `RECORDER_GRANTS`, the recorder's member and its grants | free |
 | `local/outbox-requests.mjs` | post and acknowledgement requests as a member's command writes them | free |
 | `local/without-board-entry.mjs` | what a board opened in a case's own process is given so that it starts no forwarder: a running command with no `board` entry beside it | free |
 | `process-states.mjs` | `stoppedInEveryThread`: whether a process is stopped, given the state of each of its threads | free |

@@ -137,8 +137,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   what it means (`meaningOfState`), with the
  *   recorded harness process checked on this host; `since` is absent where it is unknown.
  * - `members(reader)` resolves to whom `reader` may address, in the order of their ids as text, each
- *   `{ id, project?, effort?, role?, files?, state, since? }`: what its entry in the grants says of it
- *   and its state now. It follows the grants tables as they change, on the networked board once the
+ *   `{ id, project?, effort?, role?, files?, recorded?, state, since? }`: what its entry in the grants says of it,
+ *   `recorded` where `reader` may record its messages, and its state now. It follows the grants tables as they change, on the networked board once the
  *   forwarder has published them. It refuses `not-granted` for a reader the grants do not define, and
  *   on the networked board for one no forwarder has published a list for.
  * - `heartbeat(member, ttl)` renews a waiter lease for a member with no harness, `ttl` milliseconds

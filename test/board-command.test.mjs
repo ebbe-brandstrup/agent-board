@@ -168,7 +168,7 @@ test("board thread prints the posts the port gives of the thread, for the member
 
 /** A port that holds one member's turn record, whose turn has the typed message `POST`, and the thread `THREAD` alone. */
 function turnPort() {
-  const held = { record: withPrompt(EMPTY_TURN_RECORD, { asked: [{ id: POST, text: 'one' }] }) };
+  const held = { record: withPrompt(EMPTY_TURN_RECORD, { id: POST, turn: 't1', text: 'one' }) };
   return { held, port: {
     changeTurn: async (member, change) => { held.member = String(member); held.record = await change(held.record); return held.record; },
     thread: async (_, id) => { if (String(id) !== THREAD) throw new BoardRefusal('unknown-thread', 'why'); return []; },

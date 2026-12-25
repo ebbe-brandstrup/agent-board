@@ -18,6 +18,11 @@
             "type": "command",
             "command": "node \"/path/to/agent-board/dist/codex-hooks/board-read.mjs\" --harness codex",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node \"/path/to/agent-board/dist/codex-hooks/board-turn.mjs\" --harness codex",
+            "timeout": 30
           }
         ]
       }
@@ -51,6 +56,11 @@
             "type": "command",
             "command": "node \"/path/to/agent-board/dist/codex-hooks/board-state.mjs\" --harness codex",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node \"/path/to/agent-board/dist/codex-hooks/board-turn.mjs\" --harness codex",
+            "timeout": 30
           }
         ]
       }
@@ -61,6 +71,11 @@
           {
             "type": "command",
             "command": "node \"/path/to/agent-board/dist/codex-hooks/board-state.mjs\" --harness codex --timeout 2000",
+            "timeout": 3
+          },
+          {
+            "type": "command",
+            "command": "node \"/path/to/agent-board/dist/codex-hooks/board-turn.mjs\" --harness codex",
             "timeout": 3
           }
         ]

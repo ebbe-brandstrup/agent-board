@@ -115,7 +115,7 @@ const HELD_FOLDER = {
     'members/run/critic/.state/member/0/0.json': `{"turn":"out","session":"_board-heartbeat","until":"2026-12-08T10:01:00.000Z","waiterSince":"${AT}","renewedAt":"${AT}"}`,
     'members/run/critic/.state/turn': 'folder',
     'members/run/critic/.state/turn/0': 'folder',
-    'members/run/critic/.state/turn/0/0.json': `{"asked":[],"othersHandedOver":true,"said":{"reply":[],"messages":{}},"declared":[],"posts":[],"asks":[],"filed":[]}`,
+    'members/run/critic/.state/turn/0/0.json': `{"prompts":[{"id":"${POST_ID}","turn":"t1","text":"dpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z_0Me0"}],"said":{"reply":[],"messages":{}},"declared":[],"posts":[],"asks":[],"filed":[],"untold":[]}`,
     'members/run/critic/.state/wakes': 'folder',
     'members/run/critic/.state/wakes/0': 'folder',
     'members/run/critic/.state/wakes/0/0.json': `{"last":"${AT}","runs":{"s1":{"${POST_ID}":{"state":"handed","since":"${AT}"}}}}`,
@@ -202,6 +202,6 @@ test("what a local board keeps in its folder for one post, its facts and one ref
   await takeForwarderLease(folder, { holder: 'the-forwarder', length: 60_000, pid: '1' }, { clock });
   await memberRecordOperations(localMemberRecords(folder, timing), { clock, harnessLives: async () => 'unknown' }).heartbeat(critic, 60_000);
   await changeWakeRecord(folder, critic, (wakes, read) => withWake(wakes, { session: SessionId.parse('s1'), ids: [id], at: clock.now(), follows: undefined }, read), timing);
-  await TURN_RECORDS.change(folder, critic, (turn) => withPrompt(turn, { othersHandedOver: true }), timing);
+  await TURN_RECORDS.change(folder, critic, (turn) => withPrompt(turn, { id: POST_ID, turn: 't1', text: 'one' }), timing);
   assert.deepEqual({ form: BOARD_FORM, files: await heldUnder(root) }, HELD_FOLDER, CHANGE_THE_FORM);
 });

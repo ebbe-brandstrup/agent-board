@@ -139,6 +139,11 @@ describe('the Responses interface', () => {
     assert.deepEqual(responsesTurn(request), { carriesToolResult: false, text: 'hello' });
   });
 
+  test("the context a hook adds after a prompt, a developer message, is no turn's text", () => {
+    const added = { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'the id of your prompt' }] };
+    assert.deepEqual(responsesTurn({ input: [said('hello'), added] }), { carriesToolResult: false, text: 'hello' });
+  });
+
   test("a turn whose last input is a tool's output carries a tool result, its text the output's, and names the command it says still runs", () => {
     assert.deepEqual(responsesTurn({ input: [said('hold'), result('Chunk ID: a\nProcess exited with code 0\n')] }), { carriesToolResult: true, text: 'Chunk ID: a\nProcess exited with code 0\n' });
     assert.deepEqual(responsesTurn({ input: [said('hold'), result('Wall time: 30.0 seconds\nProcess running with session ID 66488\n')] }), { carriesToolResult: true, running: 66488, text: 'Wall time: 30.0 seconds\nProcess running with session ID 66488\n' });

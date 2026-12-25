@@ -7,7 +7,7 @@
 const STILL_RUNNING = /Process running with session ID (?<id>\d+)/;
 
 /**
- * The turn a Responses request carries: its last input item, read as whether it is a tool's
+ * The turn a Responses request carries: its last input item but for the context Codex adds after a prompt for a hook, read as whether it is a tool's
  * result, the id of the command that result says is still running, and its text: a tool result's
  * output, or the text of a message of the user's side, so a wake is read wherever it is shown.
  *
@@ -17,7 +17,7 @@ const STILL_RUNNING = /Process running with session ID (?<id>\d+)/;
  */
 export function responsesTurn(request) {
   const input = typeof request.input === 'string' ? [{ type: 'message', role: 'user', content: request.input }] : request.input;
-  const last = input.at(-1);
+  const last = input.findLast((item) => !isAddedContext(item));
   if (last === undefined) throw new Error('a Responses request holds an input');
   if (/_output$/.test(last.type)) {
     const output = outputText(last.output);
@@ -26,6 +26,9 @@ export function responsesTurn(request) {
   }
   return { carriesToolResult: false, text: last.type === 'message' && last.role === 'user' ? textOf(last.content) : '' };
 }
+
+/** Whether an input item is a developer message, which is how Codex gives its model what a prompt's hook adds. */
+const isAddedContext = ({ type, role }) => type === 'message' && role === 'developer';
 
 /**
  * The answer to a Responses request, streamed as server-sent events: `decision` as an assistant

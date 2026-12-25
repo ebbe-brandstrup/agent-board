@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { deepFrozen } from './deep-frozen.mjs';
-import { filing, NEW_ASK, NO_ASK } from './filing.mjs';
+import { asCompared, filing, NEW_ASK, NO_ASK } from './filing.mjs';
 import { BoardId } from './ids.mjs';
 import { postFields } from './post-fields.mjs';
 import { FILED_BY } from './records.mjs';
@@ -12,22 +13,22 @@ import { MAX_TEXT_BYTES, requireWithinLimit } from './text-limit.mjs';
 export const MAX_KEPT = 64;
 
 /**
- * The most UTF-8 bytes of prompts a record keeps, and of declared texts: with the posts of a turn and its
- * reply beside them, a record of ordinary text is then still one message of a networked board.
+ * The most UTF-8 bytes of declared texts a record keeps: with the posts of a turn and its reply beside
+ * them, a record of ordinary text is then still one message of a networked board.
  */
 export const MAX_KEPT_BYTES = 2 * MAX_TEXT_BYTES;
 
 /** The most asks a record keeps, the latest, which is how many a prompt's door has to tell its agent of. */
 export const MAX_ASKS = 8;
 
-const RECORD = { asked: 'list', othersHandedOver: 'boolean', said: 'object', declared: 'list', posts: 'list', asks: 'list', filed: 'list' };
-const PROMPT = { id: 'text', text: 'string' };
-const HANDED = { id: 'text', thread: 'text', line: 'line' };
+const RECORD = { prompts: 'list', said: 'object', declared: 'list', posts: 'list', asks: 'list', filed: 'list', untold: 'list' };
+const PROMPT = { id: 'text', turn: 'text', text: 'text' };
 const SAID = { reply: 'list', messages: 'object' };
 const DECLARED = { id: 'text', text: 'string', ref: 'object?' };
 const POST = { id: 'text', from: 'text', thread: 'text', replyTo: 'text?', text: 'string', filedBy: 'text', fields: 'object?' };
 const ASK = { thread: 'text', line: 'line' };
 const FILED = { turn: 'text' };
+const UNTOLD = { text: 'text' };
 const REFUSAL = { code: 'bad-record', what: "a member's turn record" };
 
 /**
@@ -39,42 +40,47 @@ const REFUSAL = { code: 'bad-record', what: "a member's turn record" };
  * A turn's end is decided once. `withTurnFiled` takes what the turn used out of the record and puts
  * the posts it makes in, each with its id, in one change, and keeps the turn's id, so an end told
  * again, or late, changes nothing of the turn that follows. Posting is then only making those posts and
- * taking each out once the board has it (`withoutPosted`), so an end that is run twice, or one
+ * taking each out once the board has it (`withoutPosts`), so an end that is run twice, or one
  * another process finishes after a crash, makes the same posts.
  *
  * A record is a value: every change gives a new one and leaves the one it was given as it was.
  *
- * @typedef {{ id: string, text: string }} Prompt a prompt the session was given, with the id its post takes if the owner typed it
- * @typedef {{ id: string, thread: string, line: string }} Handed a message from the owner a receiver handed over, and the start of its text
+ * @typedef {{ id: string, turn: string, text: string }} Prompt a prompt the session was given: the id its post takes if the
+ *   owner typed it, the turn its harness named with it, and what its text is matched by (`textKey`), never the text
  * @typedef {import('./filing.mjs').Declared & { id: string }} Declared a text a program said it typed, or was about to
  * @typedef {{ thread: string, line: string }} Ask a thread the owner wrote in, and the start of the first message of the owner's this record saw in it
  * @typedef {object} TurnRecord every id in it as text
- * @property {readonly (Prompt | Handed)[]} asked what the session was given since the last turn that was filed, oldest first
- * @property {boolean} othersHandedOver whether a receiver handed over a message from another member than the owner since then
+ * @property {readonly Prompt[]} prompts what the session was given that no filed turn took, oldest first
  * @property {{ reply: readonly string[], messages: Readonly<Record<string, string>> }} said what the agent said of the turn, as `filing` takes it
  * @property {readonly Declared[]} declared the texts no prompt has matched yet, oldest first; one may be declared before its session starts
  * @property {readonly import('./filing.mjs').Filed[]} posts the posts of filed turns the board is not known to have, in the order to make them
  * @property {readonly Ask[]} asks the latest threads the owner wrote in, the latest first, so there is one exactly where the owner has ever written
+ * @property {readonly string[]} untold what the session's user has yet to be told, each a sentence: a post the board will never take
  * @property {readonly string[]} filed the ids of the latest turns whose end is decided, as the harness names its turns
  */
 
 /** @type {TurnRecord} the record of a member nothing has been said of */
-export const EMPTY_TURN_RECORD = deepFrozen({ asked: [], othersHandedOver: false, said: { reply: [], messages: {} }, declared: [], posts: [], asks: [], filed: [] });
+export const EMPTY_TURN_RECORD = deepFrozen({ prompts: [], said: { reply: [], messages: {} }, declared: [], posts: [], asks: [], filed: [], untold: [] });
 
 /**
- * The record once the session was given a prompt: the prompt itself, or, where a receiver wrote it,
- * the messages from the owner it handed over. One the record holds already, by its id, is not added again.
+ * The record once the session was given a prompt, whoever wrote it.
  *
  * @param {TurnRecord} record
- * @param {{ asked?: (Prompt | Handed)[], othersHandedOver?: boolean }} given
+ * @param {{ id: string, turn: string, text: string }} prompt `turn` as its harness names the turn, and the prompt's whole text
  * @returns {TurnRecord}
- * @throws {BoardRefusal} `too-large` for a prompt over the board's limit, which no post could carry
  */
-export function withPrompt(record, { asked = [], othersHandedOver = false }) {
-  asked.filter(isPrompt).forEach(({ text }) => requireWithinLimit(text));
-  const held = new Set(record.asked.map(({ id }) => id));
-  const kept = latestKept([...record.asked, ...asked.filter(({ id }) => !held.has(id))]);
-  return deepFrozen({ ...record, asked: kept, othersHandedOver: record.othersHandedOver || othersHandedOver });
+export function withPrompt(record, { id, turn, text }) {
+  return deepFrozen({ ...record, prompts: [...record.prompts, { id, turn, text: textKey(text) }].slice(-MAX_KEPT) });
+}
+
+/**
+ * What a text is matched by: the same for two texts alike but for what a terminal changes of one on its way (`asCompared`).
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function textKey(text) {
+  return createHash('sha256').update(asCompared(text)).digest('base64url');
 }
 
 /**
@@ -118,41 +124,32 @@ export function withDeclared(record, declared) {
 }
 
 /**
- * How many ids the reply of a turn that ends now may need, so its door can mint them.
- *
- * @param {TurnRecord} record
- * @returns {number}
- */
-export function replyIdsNeeded({ asked, said }) {
-  return asked.length + said.reply.length + 1;
-}
-
-/**
  * The record once a turn's end is decided: the posts it makes (`filing`) are added to those still to
- * make, and what it used is gone. What the session was given that the turn does not name stays for a
- * later turn; what the agent said was said of this one. The end of a turn filed already changes nothing.
+ * make, and what it used is gone. A prompt the turn did not take stays for a later turn; what the agent
+ * said was said of this one. The end of a turn filed already changes nothing.
  *
  * @param {TurnRecord} record
  * @param {object} ended
  * @param {string} ended.turn the turn's id, as its harness names it
- * @param {string[]} ended.asked the ids of the prompts the harness records as typed in the turn, and of the messages handed over in it
- * @param {string[]} ended.notTyped the ids of the prompts it records as typed by no person
- * @param {string[]} ended.answered the ids of the messages handed over that the board holds an answer to
+ * @param {string[]} ended.taken the ids of the record's prompts the turn took, whoever wrote them
+ * @param {({ id: string, text: string } | { id: string, thread: string, line: string, answered: boolean })[]} ended.asked the
+ *   owner's messages of the turn as `filing` takes them, each one from a reader with the start of its text
+ * @param {boolean} ended.othersHandedOver as `filing` takes it
  * @param {Record<string, string>} ended.latest as `filing` takes it
- * @param {{ text: string, ids: string[] } | undefined} ended.reply as `filing` takes it, with `replyIdsNeeded` ids
+ * @param {{ text: string, ids: string[] } | undefined} ended.reply as `filing` takes it
  * @returns {TurnRecord}
  */
-export function withTurnFiled(record, { turn, asked: ofTheTurn, notTyped, answered, latest, reply }) {
+export function withTurnFiled(record, { turn, taken, asked, othersHandedOver, latest, reply }) {
   if (record.filed.includes(turn)) return record;
-  const asked = record.asked.filter(({ id }) => ofTheTurn.includes(id));
   const { posts, declared } = filing({
-    asked: asked.map((message) => (isPrompt(message) ? message : { id: message.id, thread: message.thread, answered: answered.includes(message.id) })),
-    declared: [...record.declared], othersHandedOver: record.othersHandedOver, said: record.said, latest, reply, ownerKnown: record.asks.length > 0,
+    asked: asked.map((message) => (isPrompt(message) ? message : { id: message.id, thread: message.thread, answered: message.answered })),
+    declared: [...record.declared], othersHandedOver, said: record.said, latest, reply, ownerKnown: record.asks.length > 0,
   });
   const written = [...asked.filter((message) => !isPrompt(message)), ...posts.filter(({ from }) => from === 'owner').map(({ thread, text }) => ({ thread, line: startOf(text) }))];
   return deepFrozen({
-    ...EMPTY_TURN_RECORD,
-    asked: record.asked.filter(({ id }) => !ofTheTurn.includes(id) && !notTyped.includes(id)),
+    ...record,
+    said: EMPTY_TURN_RECORD.said,
+    prompts: record.prompts.filter(({ id }) => !taken.includes(id)),
     declared,
     posts: [...record.posts, ...posts],
     asks: withAsks(record.asks, written),
@@ -161,12 +158,21 @@ export function withTurnFiled(record, { turn, asked: ofTheTurn, notTyped, answer
 }
 
 /**
+ * The record once the board took some of the posts it holds, or refused them for good.
+ *
  * @param {TurnRecord} record
- * @param {string[]} ids of the posts the board has, or will never take
- * @returns {TurnRecord} the record without them
+ * @param {{ id: string, refused?: string }[]} posts each with the reason the board gave where it will never take it, which the user is then to be told
+ * @returns {TurnRecord} the record without those posts
  */
-export function withoutPosted(record, ids) {
-  return deepFrozen({ ...record, posts: record.posts.filter(({ id }) => !ids.includes(id)) });
+export function withoutPosts(record, posts) {
+  const gone = new Map(posts.map(({ id, refused }) => [id, refused]));
+  const untold = record.posts.filter(({ id }) => gone.get(id) !== undefined).map(({ id, from, text }) => `the board refused ${from === 'owner' ? 'your message' : "the agent's reply"} "${startOf(text)}", so no reader has it: ${gone.get(id)}`);
+  return deepFrozen({ ...record, posts: record.posts.filter(({ id }) => !gone.has(id)), untold: [...record.untold, ...untold].slice(-MAX_KEPT) });
+}
+
+/** @param {TurnRecord} record @returns {TurnRecord} the record once its user was told all of `untold` */
+export function withAllTold(record) {
+  return record.untold.length === 0 ? record : deepFrozen({ ...record, untold: [] });
 }
 
 /**
@@ -195,12 +201,13 @@ export function parseTurnRecord(text) {
   const { reply, messages } = shaped(said, SAID, REFUSAL);
   return deepFrozen({
     ...record,
-    asked: record.asked.map((message) => withIds(shaped(message, isPrompt(message ?? {}) ? PROMPT : HANDED, REFUSAL), ['id', 'thread'])),
+    prompts: record.prompts.map((prompt) => withIds(shaped(prompt, PROMPT, REFUSAL), ['id'])),
     said: { reply: reply.map(askNamed), messages: Object.fromEntries(Object.entries(messages).map(([id, ask]) => [boardId(id), askNamed(ask)])) },
     declared: record.declared.map((declared) => withIds(shaped(declared, DECLARED, REFUSAL), ['id'])),
     posts: record.posts.map(filedPost),
     asks: record.asks.map((ask) => withIds(shaped(ask, ASK, REFUSAL), ['thread'])),
     filed: record.filed.map((turn) => shaped({ turn }, FILED, REFUSAL).turn),
+    untold: record.untold.map((text) => shaped({ text }, UNTOLD, REFUSAL).text),
   });
 }
 
@@ -240,8 +247,8 @@ function latestKept(items) {
   return items.slice(first);
 }
 
-function isPromptOf({ asked }, id) {
-  return asked.some((message) => message.id === id && isPrompt(message));
+function isPromptOf({ prompts }, id) {
+  return prompts.some((prompt) => prompt.id === id);
 }
 
 function isPrompt(message) {

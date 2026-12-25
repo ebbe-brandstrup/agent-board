@@ -27,6 +27,13 @@ test('A45: a member is listed whom it may address and nobody else, each with the
   assert.deepEqual(plain(memberListOf(grants, MemberId.parse('run/b'))), []);
 });
 
+test("a member whose messages the reader may record is listed as recorded, so a session's door learns who types to it", () => {
+  const grants = grantsFrom({ members: { 'run/a': { address: ['owner', 'run/b'], record: ['owner'] }, owner: {}, 'run/b': {} } });
+  const list = memberListOf(grants, MemberId.parse('run/a'));
+  assert.deepEqual(plain(list), [{ id: 'owner', recorded: true }, { id: 'run/b' }]);
+  assert.deepEqual(parseMemberList(serialiseMemberList(list)), list);
+});
+
 test('a member its own prefix covers is listed among those it may address', () => {
   const grants = grantsFrom({ members: { 'run/lead': { address: ['run/*'] }, 'run/a': {} } });
   assert.deepEqual(plain(memberListOf(grants, MemberId.parse('run/lead'))), [{ id: 'run/a' }, { id: 'run/lead' }]);

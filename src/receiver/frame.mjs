@@ -23,7 +23,7 @@ const JSON_FIELDS = '\\{"[a-z][^\\n]*\\}';
 const JSON_LIST = '\\["[^\\n]*"\\]';
 const CARRIED = `(?:, project ${JSON_STRING})?(?:, effort ${JSON_STRING})?(?:, its sender's fields ${JSON_FIELDS})?(?:, attachments ${JSON_LIST})?`;
 
-const HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join('|')})${CARRIED}, \\d+ characters follow|${UNREADABLE}):\\n`, 'g');
+const HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread (?<thread>${ULID_SOURCE}) from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join('|')})${CARRIED}, \\d+ characters follow|${UNREADABLE}):\\n`, 'g');
 
 /** The most digits a body's length is written with, for sizing a bounded frame before its body is known. */
 const LENGTH_DIGITS = 7;
@@ -130,6 +130,9 @@ function waitingLine(waiting) {
     : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;
 }
 
+/** The line of a wake saying how many more wait, as `waitingLine` writes it. */
+const WAITING = /\[(?:1 more message is waiting on the board; it comes in a wake that follows|\d+ more messages are waiting on the board; they come in the wakes that follow)\.\]/g;
+
 /** The longest line saying how many more wait, with what stands between it and the last frame. */
 const WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
 
@@ -143,16 +146,46 @@ const WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
  * as writing its line ends as `\r\n` or changing its length; the stated length is for the reader.
  *
  * @param {string} prompt
- * @returns {{ id: BoardId, from?: MemberId }[]} each message in the prompt, in the order they first
- *   appear, each once, with its sender where its header names one, as a message the board cannot
- *   read names none
+ * @returns {{ id: BoardId, thread?: BoardId, from?: MemberId }[]} each message in the prompt, in the order they first
+ *   appear, each once, with its thread and sender where its header names them, as a message the board cannot
+ *   read names neither
  */
 export function framedMessages(prompt) {
-  const text = prompt.replaceAll('\r\n', '\n');
-  const closed = [...text.matchAll(HEADER)].filter((match) => text.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
   const first = new Map();
-  for (const { groups } of closed) if (!first.has(groups.id)) first.set(groups.id, groups.from);
-  return [...first].map(([id, from]) => (from === undefined ? { id: BoardId.parse(id) } : { id: BoardId.parse(id), from: MemberId.parse(from) }));
+  for (const { groups } of framesIn(withLineFeeds(prompt))) if (!first.has(groups.id)) first.set(groups.id, groups);
+  return [...first.values()].map(({ id, thread, from }) => (from === undefined ? { id: BoardId.parse(id) } : { id: BoardId.parse(id), thread: BoardId.parse(thread), from: MemberId.parse(from) }));
+}
+
+/**
+ * What stands beside the board's messages in a prompt, such as the words a person wrote below a wake their
+ * harness gave them back to edit.
+ *
+ * @param {string} prompt
+ * @returns {string} the prompt as it is where it holds no message; otherwise without each message's frame and the
+ *   board's own lines of a wake, and without the white space around what is left
+ */
+export function withoutFrames(prompt) {
+  const text = withLineFeeds(prompt);
+  const frames = framesIn(text);
+  if (frames.length === 0) return prompt;
+  let from = 0;
+  const beside = [];
+  for (const { start, end } of [...frames, { start: text.length, end: text.length }]) {
+    beside.push(text.slice(from, start));
+    from = Math.max(from, end);
+  }
+  return beside.join('').replace(WAITING, '').trim();
+}
+
+const withLineFeeds = (text) => text.replaceAll('\r\n', '\n');
+
+/** Each header in `text` whose message's closing line follows it, in order, with where that line ends. */
+function framesIn(text) {
+  return [...text.matchAll(HEADER)].flatMap(({ index, groups, 0: header }) => {
+    const closing = closingLine(groups.id);
+    const at = text.indexOf(closing, index + header.length - 1);
+    return at === -1 ? [] : [{ groups, start: index, end: at + closing.length }];
+  });
 }
 
 /**

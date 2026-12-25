@@ -42,6 +42,10 @@ Every harness meets the board through the same parts. Only the data differs.
   to the user. A lost start is made good by the turn's next event; a lost end leaves the member `working` until its
   turn claim lapses, and a message to it meanwhile still ends in a fact. Whatever a door's step left undone, a read and
   the turn's event, it tells in one sentence, the read first, a cause they share said once.
+- **The owner's conversation** is read from the harness's own record of its turns, which says what a person typed, what
+  the agent ended with and which turns ended. A turn is posted once that record holds its end, so an end another hook
+  refused posts nothing, and one no event tells of is posted at the session's next turn's end. The wait for the record
+  is made apart from the hook, since a harness ends a turn only once every hook of its end has ended.
 - **A door** is the built file the harness loads, from the package's `dist/` folder. It translates the harness's
   events into board commands and fails open: a board refusal is told to the user by the harness's own means of
   showing a message, and the session goes on.
@@ -78,6 +82,11 @@ row's map gives it, and `check:docs` fails where the two disagree.
   records the turn's start. No later event shows a prompt again, so a read the board did not answer is asked for by
   the kept reads, through the receiver the same event armed, which arms while the read is made: a message the prompt
   carries was handed to this run, so the receiver does not hand it again.
+- **Owner's conversation:** the transcript the event names. A prompt a person typed says so in its entry; `turn_duration`
+  is written only once a turn has ended, 1 to 3 ms after its last `Stop` hook on Claude Code 2.1.358, also where the
+  user hides it, and a refused end writes none. Escape and a model error each leave an entry of their own. Print mode
+  marks its prompt as no person's, so nothing of it is posted. The agent is told of its prompt as the
+  `additionalContext` of `UserPromptSubmit`.
 - **A turn's end:** needs no receiver of its own. A wake is run even where Escape interrupts its turn, and its
   `UserPromptSubmit` arms the next receiver.
 - **Harness process:** a hook command runs through `/bin/sh -c`. On macOS the shell runs the command in its own place,
@@ -268,6 +277,10 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **Read:** the `prompt` field of `UserPromptSubmit`, which carries a queued message verbatim. `board-read` keeps each
   read before it reaches the board, so one the board did not answer within the read step's bound is asked for by the
   session's receiver.
+- **Owner's conversation:** the rollout file the event names as its transcript. A prompt a person typed is a user
+  message there, as is a queued wake, whose frame tells them apart. `task_complete` or `turn_aborted` is written only
+  once a turn has ended, `task_complete` with the error where the model's answer failed; a refused end writes neither.
+  The agent is told of its prompt as the `additionalContext` of `UserPromptSubmit`.
 - **A turn's end:** needs no receiver of its own. The receiver does not end at a hand-over, so a session whose turn
   is over keeps it.
 - **Harness process:** a Codex member runs embedded, started with `--no-daemon`, so the hook's parent is the session's
@@ -325,6 +338,7 @@ Each requirement fills a field of the harness's row in the harness table.
 | The event it runs as its process ends, if any, and the reasons of it measured to end the process | `ends` |
 | Events that mark a turn's start, its progress and its end | `events` |
 | A way for a door to learn which event it was run for: a field of the event, or the hook or handler it runs in | `eventName` |
+| The harness's own record of a session's turns, which says what a person typed, what the agent ended with, and which turns ended and how | `turns` |
 | Whether the harness waits for a door to end before its session goes on, what it takes from the door's output, how it shows its user a door's message, and whether it shows the receiver's | `hook` |
 
 A harness that cannot offer one of these is not supported. One that offers them all gets a row, a door, a section here

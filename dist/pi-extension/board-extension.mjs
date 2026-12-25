@@ -57,7 +57,8 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 5e4,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
-    hook: { waits: false, output: "systemMessage" }
+    hook: { waits: false, output: "systemMessage" },
+    turns: { kept: "claude", transcript: "transcript_path", turn: "prompt_id", prompt: "prompt" }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -89,7 +90,8 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 1e5,
     lineEndBytes: 1,
     longestWait: Infinity,
-    hook: { waits: true, output: "systemMessage" }
+    hook: { waits: true, output: "systemMessage" },
+    turns: { kept: "codex", transcript: "transcript_path", turn: "turn_id", prompt: "prompt" }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
@@ -408,7 +410,7 @@ var JSON_STRING = '"(?:[^"\\\\]|\\\\.)*"';
 var JSON_FIELDS = '\\{"[a-z][^\\n]*\\}';
 var JSON_LIST = '\\["[^\\n]*"\\]';
 var CARRIED = `(?:, project ${JSON_STRING})?(?:, effort ${JSON_STRING})?(?:, its sender's fields ${JSON_FIELDS})?(?:, attachments ${JSON_LIST})?`;
-var HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join("|")})${CARRIED}, \\d+ characters follow|${UNREADABLE}):\\n`, "g");
+var HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread (?<thread>${ULID_SOURCE}) from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join("|")})${CARRIED}, \\d+ characters follow|${UNREADABLE}):\\n`, "g");
 var LEFT_OUT_IN_PART = Object.freeze({ fields: "its sender's fields", attachments: "its attachments" });
 var BETWEEN_FRAMES = "\n\n";
 function waitingLine(waiting) {
@@ -416,11 +418,17 @@ function waitingLine(waiting) {
 }
 var WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
 function framedMessages(prompt) {
-  const text = prompt.replaceAll("\r\n", "\n");
-  const closed = [...text.matchAll(HEADER)].filter((match) => text.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
   const first = /* @__PURE__ */ new Map();
-  for (const { groups } of closed) if (!first.has(groups.id)) first.set(groups.id, groups.from);
-  return [...first].map(([id, from]) => from === void 0 ? { id: BoardId.parse(id) } : { id: BoardId.parse(id), from: MemberId.parse(from) });
+  for (const { groups } of framesIn(withLineFeeds(prompt))) if (!first.has(groups.id)) first.set(groups.id, groups);
+  return [...first.values()].map(({ id, thread, from }) => from === void 0 ? { id: BoardId.parse(id) } : { id: BoardId.parse(id), thread: BoardId.parse(thread), from: MemberId.parse(from) });
+}
+var withLineFeeds = (text) => text.replaceAll("\r\n", "\n");
+function framesIn(text) {
+  return [...text.matchAll(HEADER)].flatMap(({ index, groups, 0: header }) => {
+    const closing = closingLine(groups.id);
+    const at = text.indexOf(closing, index + header.length - 1);
+    return at === -1 ? [] : [{ groups, start: index, end: at + closing.length }];
+  });
 }
 function framedIds(prompt) {
   return framedMessages(prompt).map(({ id }) => id);

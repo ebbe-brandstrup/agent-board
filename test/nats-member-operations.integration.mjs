@@ -81,7 +81,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
     assert.equal(await critics.commitWake(critic, { session, ids: [first.id], at: AT_MS, follows: undefined }), true);
     assert.equal(await critics.lastWake(critic), AT_MS);
-    const turn = await critics.changeTurn(critic, (record) => withPrompt(record, { othersHandedOver: true }));
+    const turn = await critics.changeTurn(critic, (record) => withPrompt(record, { id: first.id, turn: 't1', text: 'one' }));
     assert.deepEqual(await critics.turn(critic), turn);
     await critics.releaseHandOver(critic, { session, ids: [first.id] });
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);

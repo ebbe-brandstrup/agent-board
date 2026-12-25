@@ -97,7 +97,7 @@ command, `board-recorder`, which [keeps the board as a view](#the-board-as-a-vie
 | `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it, and, where the board holds that no session of its recipient was in reach to read it, `"undeliverable": { "at", "state", "since", "means" }`: the recipient's state then and since when, and what that means and what to do; and, where the message was moved, `"filed": { "thread", "by", "at" }`, the thread it is in now; `{}` otherwise, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
 | `board present <id>` | `{ "present": true }`, or `{ "present": false, "means" }`, saying what that means for a message posted to the member and what to do |
 | `board state <id>` | `{ "state", "since", "means" }`: `working`, `listening`, `deaf` or `offline`, since when, where the board knows, and what the state means for a message posted to the member and what to do |
-| `board members --as <id>` | `{ "members": [...], "means" }`, whom `--as` may post to, each `{ "id", "project", "effort", "role", "files", "state", "since" }` with what its grants entry gives and its state now, and what each state among them means; refused `not-granted` for a member the grants do not define, or, on a NATS board, before its forwarder has published the list |
+| `board members --as <id>` | `{ "members": [...], "means" }`, whom `--as` may post to, each `{ "id", "project", "effort", "role", "files", "recorded", "state", "since" }` with what its grants entry gives, whether `--as` may record its messages, and its state now, and what each state among them means; refused `not-granted` for a member the grants do not define, or, on a NATS board, before its forwarder has published the list |
 | `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them, one the board holds and cannot read as `{ "id", "unreadable" }` in its place |
 | `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts; otherwise refused `unknown-message`, exactly as for an id the board does not hold; refused `bad-record` where `--as` may read it and the board cannot |
 | `board forward [--watch <ms>] [--idle <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something (with `--idle`, none), `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it, or, with `--idle` (local board only, and only with `--watch`), once its passes have taken no request, and left no delivered message on the board waiting for its read or its undeliverable fact, for that many milliseconds; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input; with `--watch` there, it keeps running while it cannot reach the server, printing `{ "refused": "no-board", "why" }` when that starts and whenever the reason changes, and `{ "forwarding" }` again once it reaches the server, and it ends, refused `not-granted`, where the server refuses its credential; on either board it also prints, once each, what the board holds and it cannot read, `{ "unreadable": { "record", "why" } }`, and what a fault of its own stopped it doing, `{ "failed": { "at", "why" } }`, and goes on with everything else |
@@ -524,16 +524,17 @@ renews a receiver is a line of the board's and holds no frame, so it marks nothi
 board-receive [--as <id>] --harness <name> [--session <name>] [--session-start <name>] [--event <name>] [--timeout <ms>] [--harness-process <process>]
 board-read [--as <id>] --harness <name> [--timeout <ms>]
 board-state [--as <id>] --harness <name> [--session <name>] [--event <name>] [--timeout <ms>] [--hand-again <msgs>]
+board-turn [--as <id>] --harness <name> [--event <name>] [--timeout <ms>] [--harness-process <process>]
 board-agy-hook <name>
 board show <msg> --as <id>
 ```
 
 Each takes its member from `--as`, or from `BOARD_MEMBER` where `--as` is not given, so a door loaded for every
 session of a harness puts on the board only the sessions started with it; in a session neither names a member of,
-`board-receive`, `board-read` and `board-state` open no board and answer `{ "onBoard": false, "means" }`. Each prints
+`board-receive`, `board-read`, `board-state` and `board-turn` open no board and answer `{ "onBoard": false, "means" }`. Each prints
 its answer as one JSON value, but for the `agy` row's hand-over, which is the wake's text alone, `board-agy-hook`,
 which prints only what the agy event it answers takes, and the doors of Claude Code and Codex, which print only what
-their user is to be told.
+their user or, at a prompt, their agent is to be told.
 
 `board-receive --timeout` ends the receiver quietly after that many milliseconds, waking nothing, where that comes
 before its row's longest wait. The time counts from when the command opens the board. It is never needed for a
@@ -548,10 +549,17 @@ means, so each event is recorded once; one that cannot be recorded stops nothing
 waits on the board as long as `board-read` does, and prints `{ "unrecorded" }`, saying why, where the board did not
 answer by then.
 
-`board-receive`, `board-read`, `board-state` and `board-agy-hook` run as a harness's hooks, so they never exit 2 on a
+`board-turn` keeps what a member's owner types to its session, and the agent's closing replies, as threads on the
+board. The owner is the one member whose messages the grants let the member record; where they name none, it does
+nothing. At a prompt it tells the agent the id the prompt takes on the board, the owner's latest asks and the `board
+ask` command that says which of them the turn is for. At a turn's end it waits, apart from the harness, until the
+harness's own record says the turn ended, and then posts the turn. An end another hook refuses posts nothing, and a
+turn its user interrupted is posted at the session's next turn's end, without a reply.
+
+`board-receive`, `board-read`, `board-state`, `board-turn` and `board-agy-hook` run as a harness's hooks, so they never exit 2 on a
 failure, which a harness reads as its own signal (Claude Code blocks the prompt), and their standard output is the
 harness's. On Claude Code and Codex a door prints nothing there or, where its user is to be told something, such as
-why the board refused it or why a read was not written, `{ "systemMessage" }` alone, and exits 0: both show a waiting
+why the board refused it or why a read was not written, `{ "systemMessage" }`, and exits 0: both show a waiting
 hook's message, and Codex shows nothing of a hook that exits 1 but that it failed. On pi and agy a refusal exits 1 and
 prints its reason alone, `<command>: <code>: <why>`, on standard error, which pi shows its user and agy only its
 model, for a background command; that of an event within a turn is `board-state`'s value instead, exit 0. A bad

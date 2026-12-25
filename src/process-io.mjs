@@ -16,6 +16,7 @@ import { RECEIVER_STOPS, processReading } from './receiver/harness-end.mjs';
 import { harnessAbove, startedByTheHarness } from './receiver/harness-parent.mjs';
 import { sessionEnded, sessionProcessId } from './receiver/session-parent.mjs';
 import { systemClock } from './system-clock.mjs';
+import { appendedEntries } from './turns/appended-entries.mjs';
 
 /**
  * The two ways a command takes the signals that ask it to stop. A receiver takes `RECEIVER_STOPS` as `finishing`.
@@ -92,6 +93,7 @@ export function processIo() {
     },
     absolutePath: (file) => path.resolve(file),
     copyFiles: copyAttachments,
+    entriesOf: appendedEntries,
     readStdin: async () => (isatty(0) ? '' : text(process.stdin)),
     emit,
     env: process.env,

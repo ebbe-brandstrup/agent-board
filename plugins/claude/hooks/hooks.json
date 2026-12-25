@@ -25,6 +25,11 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/board-receive.mjs\" --harness claude",
             "asyncRewake": true,
             "timeout": 2147483
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/board-turn.mjs\" --harness claude",
+            "timeout": 30
           }
         ]
       }
@@ -58,6 +63,11 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/board-state.mjs\" --harness claude",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/board-turn.mjs\" --harness claude",
+            "timeout": 30
           }
         ]
       }
@@ -68,6 +78,11 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/board-state.mjs\" --harness claude",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/board-turn.mjs\" --harness claude",
             "timeout": 30
           }
         ]

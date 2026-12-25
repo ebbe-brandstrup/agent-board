@@ -7,7 +7,7 @@ import { scratchFolders } from '../scratch.mjs';
 import { allInTurn } from '../run-board.mjs';
 import { HARNESS_SETUPS } from '../../values/harness-setups.mjs';
 import { leftOutUnlessOffered, leftOutWhereOffered } from '../../values/harness-offers.mjs';
-import { GRANTS, MEMBERS } from '../../values/members.mjs';
+import { MEMBERS, OWNER, OWNER_GRANTS } from '../../values/members.mjs';
 import { failTurn, heldToolRuns, holdUntil, leftUnanswered } from '../../values/scripted-model/script.mjs';
 import { installedHarness, startRealHarness } from './real-harness.mjs';
 import { whatStood } from './what-stood.mjs';
@@ -43,7 +43,7 @@ export function harnessFlow(name) {
     let handedBeforeTheAbort;
     before(async () => {
       board = await newLocalBoard({ leases: { undeliverable: UNDELIVERABLE_MS } });
-      await board.grant(GRANTS);
+      await board.grant(OWNER_GRANTS);
       await board.start();
       root = await newScratch();
       harness = await startRealHarness(name, { program: installed.program, root, member: critic, boardEnvironment: board.envOf(), boardFolder: board.folder });
@@ -193,6 +193,27 @@ export function harnessFlow(name) {
       await readBy(signal, posted);
       await becomes(signal, 'listening');
       assert.equal((await factsOf(posted)).answered, undefined, 'the session did not reply, so its own read is what recorded it');
+    });
+
+    test('what its owner types is a thread on the board with the closing reply in it, and what they typed in a turn they aborted is one with no reply, once the next turn ends', { skip: leftOutUnlessOffered(setup, 'ownerThreads') }, async ({ signal }) => {
+      const saidInThreadOf = async (text) => {
+        const { threads } = (await board.run(['threads', '--as', OWNER])).value;
+        const all = await Promise.all(threads.map(async ({ id }) => (await board.run(['thread', id, '--as', OWNER])).value.posts));
+        return all.filter(([first]) => first.text === text).map((posts) => posts.map(({ from, text: said }) => [from, said]));
+      };
+      const kept = (text, replies) => eventually(signal, () => saidInThreadOf(text), ([posts = []]) => posts.length === 1 + replies.length, `the thread that ${JSON.stringify(text)} starts holds what was said`)
+        .then((threads) => assert.deepEqual(threads, [[[OWNER, text], ...replies.map((reply) => [critic, reply])]]));
+      await window.type('an ask of the owner');
+      await kept('an ask of the owner', ['OK']);
+      const asked = harness.model.pause();
+      await window.type('an ask cut short');
+      await eventually(signal, () => asked.held, (held) => held.some(({ text }) => text.includes('an ask cut short')), 'the model is asked for its answer to the prompt');
+      await harness.abort(window);
+      await asked.resume();
+      await window.type('the ask after it');
+      await kept('the ask after it', ['OK']);
+      await kept('an ask cut short', []);
+      await becomes(signal, 'listening');
     });
 
     test('a turn that ends on a model error ends, and its member listens; the next post is read', { skip: leftOutUnlessOffered(setup, 'endOnModelError') }, async ({ signal }) => {

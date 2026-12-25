@@ -3928,14 +3928,14 @@ function mayShow(grants, reader, message) {
 
 // src/member-list.mjs
 var LIST = { members: "list" };
-var LISTED = { id: "text", project: "line?", effort: "line?", role: "line?", files: "object?" };
+var LISTED = { id: "text", project: "line?", effort: "line?", role: "line?", files: "object?", recorded: "boolean?" };
 var FILES2 = { at: "path", seen: "path" };
 var REFUSAL6 = { code: "bad-record", what: "a member's list of whom it may address" };
 function memberListOf(grants, reader) {
   refuseUnlessDefined(grants, reader);
   return addressable(grants, reader).map((id) => {
     const files = filesOf(grants, id);
-    return Object.freeze({ id, ...memberFields(grants, id), ...files === void 0 ? {} : { files } });
+    return Object.freeze({ id, ...memberFields(grants, id), ...files === void 0 ? {} : { files }, ...mayRecord(grants, reader, id) ? { recorded: true } : {} });
   });
 }
 function serialiseMemberList(list) {
@@ -4106,16 +4106,16 @@ var NO_ASK = "none";
 // src/turn-record.mjs
 var MAX_KEPT = 64;
 var MAX_KEPT_BYTES = 2 * MAX_TEXT_BYTES;
-var RECORD3 = { asked: "list", othersHandedOver: "boolean", said: "object", declared: "list", posts: "list", asks: "list", filed: "list" };
-var PROMPT = { id: "text", text: "string" };
-var HANDED = { id: "text", thread: "text", line: "line" };
+var RECORD3 = { prompts: "list", said: "object", declared: "list", posts: "list", asks: "list", filed: "list", untold: "list" };
+var PROMPT = { id: "text", turn: "text", text: "text" };
 var SAID = { reply: "list", messages: "object" };
 var DECLARED = { id: "text", text: "string", ref: "object?" };
 var POST2 = { id: "text", from: "text", thread: "text", replyTo: "text?", text: "string", filedBy: "text", fields: "object?" };
 var ASK = { thread: "text", line: "line" };
 var FILED = { turn: "text" };
+var UNTOLD = { text: "text" };
 var REFUSAL8 = { code: "bad-record", what: "a member's turn record" };
-var EMPTY_TURN_RECORD = deepFrozen({ asked: [], othersHandedOver: false, said: { reply: [], messages: {} }, declared: [], posts: [], asks: [], filed: [] });
+var EMPTY_TURN_RECORD = deepFrozen({ prompts: [], said: { reply: [], messages: {} }, declared: [], posts: [], asks: [], filed: [], untold: [] });
 function isAThreadOfTheBoard(record, ask) {
   return ask !== NEW_ASK && ask !== NO_ASK && !isPromptOf(record, ask) && !record.asks.some(({ thread: thread2 }) => thread2 === ask);
 }
@@ -4138,12 +4138,13 @@ function parseTurnRecord(text2) {
   const { reply, messages } = shaped(said2, SAID, REFUSAL8);
   return deepFrozen({
     ...record,
-    asked: record.asked.map((message) => withIds(shaped(message, isPrompt(message ?? {}) ? PROMPT : HANDED, REFUSAL8), ["id", "thread"])),
+    prompts: record.prompts.map((prompt) => withIds(shaped(prompt, PROMPT, REFUSAL8), ["id"])),
     said: { reply: reply.map(askNamed), messages: Object.fromEntries(Object.entries(messages).map(([id, ask]) => [boardId(id), askNamed(ask)])) },
     declared: record.declared.map((declared) => withIds(shaped(declared, DECLARED, REFUSAL8), ["id"])),
     posts: record.posts.map(filedPost),
     asks: record.asks.map((ask) => withIds(shaped(ask, ASK, REFUSAL8), ["thread"])),
-    filed: record.filed.map((turn2) => shaped({ turn: turn2 }, FILED, REFUSAL8).turn)
+    filed: record.filed.map((turn2) => shaped({ turn: turn2 }, FILED, REFUSAL8).turn),
+    untold: record.untold.map((text3) => shaped({ text: text3 }, UNTOLD, REFUSAL8).text)
   });
 }
 function filedPost(plain) {
@@ -4167,11 +4168,8 @@ function latestKept(items) {
   while (bytesFrom(first) > MAX_KEPT_BYTES) first += 1;
   return items.slice(first);
 }
-function isPromptOf({ asked }, id) {
-  return asked.some((message) => message.id === id && isPrompt(message));
-}
-function isPrompt(message) {
-  return "text" in message;
+function isPromptOf({ prompts }, id) {
+  return prompts.some((prompt) => prompt.id === id);
 }
 
 // src/thread-listing.mjs
@@ -4244,15 +4242,15 @@ function parseThread(text2) {
     participants: participants.map((member) => MemberId.parse(member))
   }));
 }
-function listingAsked({ open: open7 = false, kinds = [], project, effort, after, limit = DEFAULT_THREADS } = {}) {
+function listingAsked({ open: open8 = false, kinds = [], project, effort, after, limit = DEFAULT_THREADS } = {}) {
   return Object.freeze({
-    ...open7 ? { state: "open" } : {},
+    ...open8 ? { state: "open" } : {},
     kinds: kinds.length === 0 ? LISTED_KINDS : [...new Set(kinds)],
     ...project === void 0 ? {} : { project: tokenOf(project) },
     ...effort === void 0 ? {} : { effort: tokenOf(effort) },
     before: after === void 0 ? Infinity : placeIn(after),
     limit: Math.min(limit, MAX_THREADS),
-    counted: open7 && after === void 0
+    counted: open8 && after === void 0
   });
 }
 function pageOf(labels, asked) {
@@ -4410,8 +4408,8 @@ var SUBCOMMANDS = commandTable({
     does: `Lists the threads the member <id> has a message in, sent or received, the one with the latest message first. Every limit given applies together: --open, those not finished for <id>; --kind, as often as needed, those of a kind, \`conversation\`, \`unfiled\` (replies nobody has filed yet) or \`aside\` (replies an agent marked as no part of a conversation), the first two without it; --project and --effort, those of the project and effort they were placed in, or started from. --limit is how many to give, ${DEFAULT_THREADS} without it and ${MAX_THREADS} at most; 0 with --open gives the total alone. --after takes the \`next\` of the page before.`,
     prints: "{ threads, next, total, means }: each thread { id, project, effort, first, last, lastFrom, unread, finished, filings, kind, participants }, `unread` being how many of its messages to <id> were not read, `finished` whether it is for <id>, `filings` how many of its messages were filed which way, and `participants` the others in it, each as `board members` lists one, with { id, unreadable } in the place of a thread the listing cannot be read of; `next` where more follow; `total`, { threads, unread }, on the first page with --open: how many threads match, and how many hold a message <id> has not read; `means` as `board members` gives it. On a NATS board what was just recorded shows a moment later.",
     refuses: { ...BOARD_REFUSALS, "not-granted": "the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential", "bad-position": "--after is not the `next` of a page" },
-    run: async ({ as, open: open7, kind: kinds, project, effort, after, limit }, io2) => {
-      const page = await (await io2.port()).threads(as, { open: open7, kinds, project, effort, after, limit });
+    run: async ({ as, open: open8, kind: kinds, project, effort, after, limit }, io2) => {
+      const page = await (await io2.port()).threads(as, { open: open8, kinds, project, effort, after, limit });
       return { ...page, means: statesSaid(page.threads.flatMap(({ participants = [] }) => participants)) };
     }
   },
@@ -4459,7 +4457,7 @@ var SUBCOMMANDS = commandTable({
   members: {
     form: "--as <id>",
     does: "Lists the members that <id> may post to, to choose a recipient by who it is and by whether it is there to read. A grant of a prefix covers every member under it, one defined later and <id> itself included.",
-    prints: "{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, state, since }, where a field its grants entry does not give is left out, as is `since` where it is unknown; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `state` is as `board state` gives it, and `means` says once, for each state among them, what it means for a message posted now, and what to do.",
+    prints: "{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, recorded, state, since }, where a field its grants entry does not give is left out, as is `since` where it is unknown; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `recorded` is true where the grants let you record its messages, as a session does what its owner types; `state` is as `board state` gives it, and `means` says once, for each state among them, what it means for a message posted now, and what to do.",
     refuses: { ...BOARD_REFUSALS, "not-granted": "the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential" },
     run: async ({ as }, io2) => {
       const members = await (await io2.port()).members(as);
@@ -4534,13 +4532,13 @@ var EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 var Answer = class {
   /**
    * @param {unknown} value the one JSON value to print
-   * @param {{ exitCode?: number, stderr?: string, stdout?: string, refusal?: unknown, gaveUp?: boolean, told?: string }} [how] `stdout` is text printed
+   * @param {{ exitCode?: number, stderr?: string, stdout?: string, refusal?: unknown, gaveUp?: boolean, told?: string, context?: { event: string, text: string } }} [how] `stdout` is text printed
    *   alone on standard output in place of the value, for a harness that takes the output whole; `refusal` is said in
    *   place of the value, as a thrown error is: a `BoardRefusal` as it is, anything else as `board-failed`; `told` is
    *   one sentence the user of the harness that runs the command must be told, which a harness's door puts in its
-   *   harness's shape
+   *   harness's shape, as it does `context`, what the session's agent is told beside the prompt of `event`
    */
-  constructor(value, { exitCode = EXIT.success, stderr, stdout, refusal, gaveUp = false, told } = {}) {
+  constructor(value, { exitCode = EXIT.success, stderr, stdout, refusal, gaveUp = false, told, context } = {}) {
     this.value = value;
     this.exitCode = exitCode;
     if (stderr !== void 0) this.stderr = stderr;
@@ -4548,6 +4546,7 @@ var Answer = class {
     if (refusal !== void 0) this.refusal = refusal;
     if (gaveUp) this.gaveUp = true;
     if (told !== void 0) this.told = told;
+    if (context !== void 0) this.context = Object.freeze({ ...context });
     Object.freeze(this);
   }
 };
@@ -6218,16 +6217,16 @@ function byTheDeadline(starter, { clock, deadline: deadline2 }) {
 }
 function afterOpening(root, starter, now, operations) {
   let opening;
-  const open7 = async () => {
+  const open8 = async () => {
     await boardFolderInThisForm(root, now);
     await starter.ensure().catch(unlessTheForwarderFailed);
   };
-  const opened = () => opening ??= open7().catch((error) => {
+  const opened2 = () => opening ??= open8().catch((error) => {
     opening = void 0;
     throw error;
   });
   return Object.fromEntries(Object.entries(operations).map(([name, operation]) => [name, async (...args) => {
-    await opened();
+    await opened2();
     return operation(...args);
   }]));
 }
@@ -20285,7 +20284,7 @@ function reconnecting(connect2, where) {
   let made;
   let current;
   let closed = false;
-  const open7 = () => {
+  const open8 = () => {
     if (closed) return Promise.reject(new BoardRefusal("no-board", `the connection to ${where} was closed by its process`));
     if (current?.isClosed()) [made, current] = [void 0, void 0];
     made ??= connect2().then(
@@ -20298,9 +20297,9 @@ function reconnecting(connect2, where) {
     return made;
   };
   return {
-    open: open7,
+    open: open8,
     whileOpen: async (work) => {
-      const client = await open7();
+      const client = await open8();
       return client.whileOpen(work(client));
     },
     close: async () => {
@@ -21483,7 +21482,7 @@ var LEAST_PULL_MS = 250;
 var LOOK_PACE_MS = 500;
 function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harnessLives } = {}) {
   const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server);
-  const as = (operation) => (...args) => connection.whileOpen((opened) => operation(opened, ...args));
+  const as = (operation) => (...args) => connection.whileOpen((opened2) => operation(opened2, ...args));
   const submitting = (operation) => async (...args) => operation(await connection.open(), ...args);
   const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives: harnessLives2 });
   const port = asPort({
@@ -22068,6 +22067,58 @@ var systemClock = Object.freeze({
   sleep: (ms, { signal } = {}) => wait(ms, void 0, { signal })
 });
 
+// src/turns/appended-entries.mjs
+import { open as open7 } from "node:fs/promises";
+
+// src/receiver/json-object.mjs
+function jsonObjectOrUndefined(text2) {
+  try {
+    const value = JSON.parse(text2);
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+
+// src/turns/appended-entries.mjs
+var LINE_FEED = 10;
+function entrySplitter() {
+  let started = Buffer.alloc(0);
+  return (chunk) => {
+    const held = Buffer.concat([started, chunk]);
+    const end = held.lastIndexOf(LINE_FEED) + 1;
+    started = held.subarray(end);
+    return held.subarray(0, end).toString("utf8").split("\n").map(jsonObjectOrUndefined).filter((entry) => entry !== void 0);
+  };
+}
+function appendedEntries(file) {
+  const entriesOf4 = entrySplitter();
+  let read2 = 0;
+  return async () => {
+    const handle = await opened(file);
+    if (handle === void 0) return [];
+    try {
+      const { size } = await handle.stat();
+      if (size <= read2) return [];
+      const chunk = Buffer.alloc(size - read2);
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, read2);
+      read2 += bytesRead;
+      return entriesOf4(chunk.subarray(0, bytesRead));
+    } finally {
+      await handle.close();
+    }
+  };
+}
+async function opened(file) {
+  if (typeof file !== "string") return void 0;
+  try {
+    return await open7(file, "r");
+  } catch (error) {
+    if (error.code === "ENOENT") return void 0;
+    throw error;
+  }
+}
+
 // src/process-io.mjs
 var STOPPING = {
   finishing: (signal, stop) => process.on(signal, stop),
@@ -22075,12 +22126,12 @@ var STOPPING = {
 };
 function processIo() {
   makeTerminalOutputsNow();
-  let opened;
+  let opened2;
   let configured;
   let resolved;
   const boardEnv = () => resolved ??= configFoundFromAnyFolder(process.env, () => process.cwd());
   const config = () => configured ??= readConfig({ env: boardEnv(), platform: process.platform, readFile: readFileSync2, homedir: homedir() });
-  const board = async ({ timeout: timeout2 } = {}) => opened ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout: timeout2 });
+  const board = async ({ timeout: timeout2 } = {}) => opened2 ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout: timeout2 });
   let above;
   const harnessAboveThis = () => above ??= harnessAbove(sessionProcessId(), readProcess);
   let identity;
@@ -22100,7 +22151,7 @@ function processIo() {
     board,
     port: async (limit) => (await board(limit)).port,
     closeBoard: async () => {
-      await opened?.close().catch(() => {
+      await opened2?.close().catch(() => {
       });
     },
     clock: systemClock,
@@ -22112,6 +22163,7 @@ function processIo() {
     },
     absolutePath: (file) => path21.resolve(file),
     copyFiles: copyAttachments,
+    entriesOf: appendedEntries,
     readStdin: async () => isatty(0) ? "" : text(process.stdin),
     emit,
     env: process.env,
@@ -22636,29 +22688,29 @@ function inTransaction2(database, work) {
 
 // src/recorder/recording.mjs
 async function recordBoard({ port, member, file, where, send: send2, watch, emit: emit2, signal, clock }) {
-  const opened = {};
+  const opened2 = {};
   try {
     return await answeredWalk(recorderWalk({ member, where, file, watching: watch !== void 0, sending: send2 !== void 0 }), {
       [ASKS3.mayPost]: () => port.mayPost(member),
       [ASKS3.open]: async () => {
-        opened.view = await openView(file, { clock, signal });
+        opened2.view = await openView(file, { clock, signal });
       },
-      [ASKS3.newest]: () => opened.view.newestOfEachSender(),
+      [ASKS3.newest]: () => opened2.view.newestOfEachSender(),
       [ASKS3.show]: ({ id }) => port.show(member, BoardId.parse(id)),
       [ASKS3.say]: ({ line }) => emit2(line),
-      [ASKS3.position]: () => opened.view.position(),
+      [ASKS3.position]: () => opened2.view.position(),
       [ASKS3.records]: ({ after }) => port.records(member, { after }),
-      [ASKS3.apply]: ({ rows, position }) => opened.view.apply(rows, position),
-      [ASKS3.unsent]: ({ most }) => opened.view.unsent(most),
+      [ASKS3.apply]: ({ rows, position }) => opened2.view.apply(rows, position),
+      [ASKS3.unsent]: ({ most }) => opened2.view.unsent(most),
       [ASKS3.send]: ({ body }) => send2(body),
-      [ASKS3.sent]: ({ ids }) => opened.view.sent(ids),
+      [ASKS3.sent]: ({ ids }) => opened2.view.sent(ids),
       [ASKS3.sleep]: () => sleptUnlessStopped(watch, signal, clock)
     }, "the recorder's walk");
   } catch (error) {
-    if (opened.view !== void 0 && signal?.aborted && error?.name === "AbortError") return { stopped: where };
+    if (opened2.view !== void 0 && signal?.aborted && error?.name === "AbortError") return { stopped: where };
     throw error;
   } finally {
-    opened.view?.close();
+    opened2.view?.close();
   }
 }
 

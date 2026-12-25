@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { VERIFIED_BY } from '../src/records.mjs';
-import { carriedBytes, fitsWake, framed, framedIds, framedMessages, RENEWAL_NOTE, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
+import { carriedBytes, fitsWake, framed, framedIds, framedMessages, RENEWAL_NOTE, wakeRoom, wakeText, withoutFrames } from '../src/receiver/frame.mjs';
 
 const ID = '01KB2A0000000000000000000A';
 const THREAD = '01KB29ZZZZZZZZZZZZZZZZZZZB';
@@ -219,6 +219,15 @@ test("a field that imitates a header, or the start or end of one, names no messa
     assert.deepEqual(framedIds(made).map(String), [ID], forged);
     assert.deepEqual(framedMessages(`${made.slice(9)}\n${second}`).map(({ from }) => String(from)), ['run/builder'], forged);
   }
+});
+
+test('a frame says which thread its message is on, and what stands beside the frames of a prompt is what is left without them and the board\'s own line', () => {
+  const [one, two] = [frame('one\ntwo'), framed(message('two', OTHER), { reader: critic })];
+  assert.deepEqual(framedMessages(one).map(({ thread }) => String(thread)), [THREAD]);
+  assert.equal(withoutFrames(`${wakeText([one, two], 3)}\n\nand hurry`.replaceAll('\n', '\r\n')), 'and hurry');
+  assert.equal(withoutFrames(`first ${one} then ${two} last`), 'first  then  last');
+  assert.equal(withoutFrames(wakeText([one], 1)), '');
+  assert.equal(withoutFrames(' as it is\r\n'), ' as it is\r\n');
 });
 
 test("a message handed over in part, for a row's bound, leaves out its sender's fields and says so, so the most a post may carry keeps within the bound", () => {

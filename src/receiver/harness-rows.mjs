@@ -135,7 +135,11 @@ const TEXT = '{text}';
  * standard error and a refusal exiting 1; or `systemMessage`, nothing, or `{ systemMessage }` alone,
  * exit 0, which Claude Code and Codex show from a hook they wait on. Codex shows of a hook that exits
  * 1 only that it failed, and fails one whose output holds a key it does not know; Claude Code gives a
- * prompt hook's other output to its model.
+ * prompt hook's other output to its model, and both give it what a prompt hook prints as `additionalContext`.
+ *
+ * `turns` is where the harness's own record of its turns is, which says what a person typed and which
+ * turns ended: `kept` the kind of transcript (`TURN_READERS`), and the fields of its prompt and turn-end events that
+ * hold the transcript's path, the name of the event's turn, and, for a prompt, its text.
  */
 export const HARNESS_ROWS = Object.freeze({
   claude: row({
@@ -153,6 +157,7 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
     hook: { waits: false, output: 'systemMessage' },
+    turns: { kept: 'claude', transcript: 'transcript_path', turn: 'prompt_id', prompt: 'prompt' },
   }),
   pi: row({
     handOver: { by: 'exit', stream: 'stdout', status: 0 },
@@ -185,6 +190,7 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: true, output: 'systemMessage' },
+    turns: { kept: 'codex', transcript: 'transcript_path', turn: 'turn_id', prompt: 'prompt' },
   }),
   agy: row({
     handOver: { by: 'exit', stream: 'stdout-alone', status: 0 },
