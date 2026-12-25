@@ -3893,13 +3893,106 @@ function unconfirmed(id, failure) {
   return new BoardRefusal("unconfirmed", why, { id: id.toString() });
 }
 
-// src/grants.mjs
+// src/grants-table.mjs
 var TABLE = { members: "object" };
-var GRANT_LISTS = { address: "mayAddress", read: "mayRead", record: "mayRecord" };
+var GRANT_LISTS = { address: "mayAddress", read: "mayRead", record: "mayRecord", inbox: "mayReadInbox" };
 var PREFIXED_LIST = "address";
 var DESCRIPTION = { user: "text?", project: "line?", effort: "line?", role: "line?", files: "object?" };
-var ENTRY = { ...Object.fromEntries(Object.keys(GRANT_LISTS).map((list) => [list, "list?"])), ...DESCRIPTION };
+var ENTRY = { ...Object.fromEntries(Object.keys(GRANT_LISTS).map((list) => [list, "list?"])), ...DESCRIPTION, retiredTo: "text?" };
 var FILES = { at: "path", seen: "path?" };
+function readTable({ name, text: text2 }) {
+  let table;
+  try {
+    table = JSON.parse(text2);
+  } catch (error) {
+    return { fault: refusedTable(name, `it is not JSON: ${error.message}`, void 0) };
+  }
+  try {
+    const { members } = shaped(table, TABLE, { code: "bad-grants", what: "a grants table" });
+    const entries = Object.entries(members).map(([id, entry]) => [parsedMemberText(id), checkedEntry(id, entry)]);
+    return { name, members: new Map(entries) };
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return { fault: refusedTable(name, error.message, namedMembers(table)) };
+  }
+}
+function checkedEntry(id, entry) {
+  const checked = shaped(entry, ENTRY, { code: "bad-grants", what: `the grants of ${id}` });
+  for (const list of Object.keys(GRANT_LISTS)) checked[list] = (checked[list] ?? []).map((granted) => parsedGrant(list, granted));
+  if (checked.retiredTo !== void 0) checked.retiredTo = parsedMemberText(checked.retiredTo);
+  if (checked.files !== void 0) checked.files = checkedFiles(id, checked.files);
+  return checked;
+}
+function parsedGrant(list, granted) {
+  return list === PREFIXED_LIST && MemberPrefix.isWritten(granted) ? parsedText(MemberPrefix, granted) : parsedMemberText(granted);
+}
+function checkedFiles(id, files) {
+  const { at, seen = at } = shaped(files, FILES, { code: "bad-grants", what: `the files folder of ${id}` });
+  return Object.freeze({ at, seen });
+}
+function refusedTable(name, why, members) {
+  return { table: name, why: `the board refused the grants table ${name}, so it grants nothing: ${why}`, members };
+}
+function namedMembers(table) {
+  const members = table?.members;
+  if (members === null || typeof members !== "object" || Array.isArray(members)) return void 0;
+  return Object.keys(members).flatMap((id) => {
+    try {
+      return [parsedMemberText(id)];
+    } catch {
+      return [];
+    }
+  });
+}
+function parsedMemberText(text2) {
+  return parsedText(MemberId, text2);
+}
+function parsedText(kind, text2) {
+  try {
+    return kind.parse(text2).toString();
+  } catch (error) {
+    throw new BoardRefusal("bad-grants", `the grants table names an invalid member id: ${error.message}`);
+  }
+}
+
+// src/retirement.mjs
+function retirementsOf(stated, defined) {
+  const statements = Map.groupBy(stated.filter(({ member }) => defined.has(member)), ({ member }) => member);
+  const successors = /* @__PURE__ */ new Map();
+  const faults = [];
+  for (const member of statements.keys()) {
+    const { last, broken } = endOfChain(member, statements, defined);
+    if (broken === void 0) successors.set(member, last);
+    else faults.push(unfollowedFault(member, broken, statements));
+  }
+  return { successors, faults };
+}
+function endOfChain(member, statements, defined) {
+  const met = /* @__PURE__ */ new Set();
+  let current = member;
+  while (statements.has(current)) {
+    met.add(current);
+    const [next, ...others] = new Set(statements.get(current).map(({ successor }) => successor));
+    if (others.length > 0) return { broken: { at: current, why: "the tables do not agree on one" } };
+    if (!defined.has(next)) return { broken: { at: current, why: `the grants do not define ${next}` } };
+    if (met.has(next)) return { broken: { at: current, why: `the successors of ${next} lead back to it` } };
+    current = next;
+  }
+  return { last: current };
+}
+function unfollowedFault(member, { at, why }, statements) {
+  const chain = [.../* @__PURE__ */ new Set([member, at])].map((each) => inWords(statements.get(each))).join(", and ");
+  return {
+    table: statements.get(member).map(({ table }) => table).join(", "),
+    why: `${chain}, but ${why}, so ${member} is not retired and its other grants stand`,
+    members: []
+  };
+}
+function inWords(statements) {
+  return statements.map(({ table, member, successor }) => `${table} names ${successor} as the successor of ${member}`).join(" and ");
+}
+
+// src/grants.mjs
 function grantsFromTables(tables) {
   const faults = [];
   const accepted = tables.flatMap((table) => {
@@ -3913,7 +4006,10 @@ function grantsFromTables(tables) {
   const defined = new Set(merged.keys());
   for (const { name, members: members2 } of accepted) faults.push(...danglingGrants(name, members2, defined));
   const members = new Map([...merged].map(([id, entry]) => [id, permissionsFromEntry(entry, defined)]));
-  return Object.freeze({ members, faults: Object.freeze(faults.map(Object.freeze)) });
+  const { successors, faults: unfollowed } = retirementsOf(statedRetirements(accepted), defined);
+  faults.push(...unfollowed);
+  const retired = new Map([...successors].map(([id, successor]) => [id, MemberId.parse(successor)]));
+  return Object.freeze({ members, retired, faults: Object.freeze(faults.map(Object.freeze)) });
 }
 function mayPost(grants, from, to) {
   const target = requireMemberId(to).toString();
@@ -3923,10 +4019,16 @@ function mayPostAny(grants, member) {
   return permissionsOfMember(grants, member)?.isPoster ?? false;
 }
 function mayRead(grants, reader, whose) {
+  return isOwnOrGranted(grants, reader, whose, "mayRead");
+}
+function mayReadInbox(grants, reader, whose) {
+  return isOwnOrGranted(grants, reader, whose, "mayReadInbox");
+}
+function isOwnOrGranted(grants, reader, whose, permission) {
   const target = requireMemberId(whose);
   const permissions = permissionsOfMember(grants, reader);
   if (permissions === void 0) return false;
-  return target.equals(reader) || permissions.mayRead.has(target.toString());
+  return target.equals(reader) || permissions[permission].has(target.toString());
 }
 function mayRecord(grants, recorder, from) {
   const target = requireMemberId(from).toString();
@@ -3967,49 +4069,6 @@ function given(permissions, fields) {
 function permissionsOfMember(grants, member) {
   return grants.members.get(requireMemberId(member).toString());
 }
-function readTable({ name, text: text2 }) {
-  let table;
-  try {
-    table = JSON.parse(text2);
-  } catch (error) {
-    return { fault: refusedTable(name, `it is not JSON: ${error.message}`, void 0) };
-  }
-  try {
-    const { members } = shaped(table, TABLE, { code: "bad-grants", what: "a grants table" });
-    const entries = Object.entries(members).map(([id, entry]) => [parsedMemberText(id), checkedEntry(id, entry)]);
-    return { name, members: new Map(entries) };
-  } catch (error) {
-    if (!(error instanceof BoardRefusal)) throw error;
-    return { fault: refusedTable(name, error.message, namedMembers(table)) };
-  }
-}
-function checkedEntry(id, entry) {
-  const checked = shaped(entry, ENTRY, { code: "bad-grants", what: `the grants of ${id}` });
-  for (const list of Object.keys(GRANT_LISTS)) checked[list] = (checked[list] ?? []).map((granted) => parsedGrant(list, granted));
-  if (checked.files !== void 0) checked.files = checkedFiles(id, checked.files);
-  return checked;
-}
-function parsedGrant(list, granted) {
-  return list === PREFIXED_LIST && MemberPrefix.isWritten(granted) ? parsedText(MemberPrefix, granted) : parsedMemberText(granted);
-}
-function checkedFiles(id, files) {
-  const { at, seen = at } = shaped(files, FILES, { code: "bad-grants", what: `the files folder of ${id}` });
-  return Object.freeze({ at, seen });
-}
-function refusedTable(name, why, members) {
-  return { table: name, why: `the board refused the grants table ${name}, so it grants nothing: ${why}`, members };
-}
-function namedMembers(table) {
-  const members = table?.members;
-  if (members === null || typeof members !== "object" || Array.isArray(members)) return void 0;
-  return Object.keys(members).flatMap((id) => {
-    try {
-      return [parsedMemberText(id)];
-    } catch {
-      return [];
-    }
-  });
-}
 function mergedEntries(accepted) {
   const byMember = /* @__PURE__ */ new Map();
   for (const { name, members } of accepted) {
@@ -4027,6 +4086,9 @@ function mergedEntries(accepted) {
 function unitedEntry(entries) {
   const lists = Object.keys(GRANT_LISTS).map((list) => [list, [...new Set(entries.flatMap((entry) => entry[list]))]]);
   return Object.assign({}, ...entries, Object.fromEntries(lists));
+}
+function statedRetirements(accepted) {
+  return accepted.flatMap(({ name, members }) => [...members].filter(([, { retiredTo }]) => retiredTo !== void 0).map(([member, { retiredTo }]) => ({ table: name, member, successor: retiredTo })));
 }
 function contradictionIn(id, field, entries) {
   const giving = entries.filter(({ entry }) => entry[field] !== void 0).map(({ name, entry }) => ({ name, value: JSON.stringify(entry[field]) }));
@@ -4051,20 +4113,9 @@ function definedBy(granted, defined) {
   const prefix = MemberPrefix.parse(granted);
   return [...defined].filter((id) => prefix.covers(MemberId.parse(id)));
 }
-function parsedMemberText(text2) {
-  return parsedText(MemberId, text2);
-}
-function parsedText(kind, text2) {
-  try {
-    return kind.parse(text2).toString();
-  } catch (error) {
-    throw new BoardRefusal("bad-grants", `the grants table names an invalid member id: ${error.message}`);
-  }
-}
 function mayShow(grants, reader, message) {
-  if (permissionsOfMember(grants, reader) === void 0) return false;
   const { from, to } = message;
-  return to !== void 0 && requireMemberId(to).equals(reader) || from !== void 0 && mayRead(grants, reader, from);
+  return to !== void 0 && mayReadInbox(grants, reader, to) || from !== void 0 && mayRead(grants, reader, from);
 }
 
 // src/member-list.mjs

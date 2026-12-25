@@ -91,7 +91,7 @@ can be made to take, and issuing one proves that the server takes it.
   undefined`; `retiredMembers(grants) -> { member: MemberId, successor: MemberId }[]`; `mayReadInbox(grants, reader,
   whose) -> boolean`, true for a defined member's own; and `mayShow` true also where `mayReadInbox(grants, reader, to)`.
 
-- [ ] **Failing cases,** in `test/retirement.test.mjs`, over `a`, `b`, `c` defined:
+- [x] **Failing cases,** in `test/retirement.test.mjs`, over `a`, `b`, `c` defined:
   - `A50 a member is retired to the successor its entry names, and a chain to the last one`: `a→b, b→c` gives
     `{ a: 'c', b: 'c' }` and no fault.
   - `A50 a successor no table defines retires nobody whose chain meets it`: `a→b, b→x` gives no successors, and faults
@@ -103,14 +103,14 @@ can be made to take, and issuing one proves that the server takes it.
     successor in two tables is no fault.
   - `A50 a member no table defines is not retired, whatever a table says of its successor`.
   - `A51 the advice names the successor's place, and sends only other members to write to it`.
-- [ ] **Failing cases,** in `test/grants.test.mjs`: `A50 a faulty retirement leaves the member's address, read and inbox
+- [x] **Failing cases,** in `test/grants.test.mjs`: `A50 a faulty retirement leaves the member's address, read and inbox
   as they were`; `a member several tables define has the union of its inbox lists`; `an inbox grant naming a member no
   table defines is a fault`; `A56 a member reads its own inbox without a grant, another's only under one, and an
   undefined member reads none`; `a retiredTo that is not a member id refuses its table`; `A50 a member
   whose tables give it different users is not retired`; `A50 a table refused whole states no retirement, and another's stands`.
-- [ ] **Failing case,** in `test/message-shown.test.mjs`: `A56 an inbox grant shows a message to its recipient's reader,
+- [x] **Failing case,** in `test/message-shown.test.mjs`: `A56 an inbox grant shows a message to its recipient's reader,
   and does not let that reader mark it read`: `isShownTo` is true and `refuseMarkUnlessRecipient` throws `not-granted`.
-- [ ] **Run** `node --test test/retirement.test.mjs test/grants.test.mjs test/message-shown.test.mjs`; see them fail;
+- [x] **Run** `node --test test/retirement.test.mjs test/grants.test.mjs test/message-shown.test.mjs`; see them fail;
   implement; run green, then the quick gate. **Commit.**
 
 ### T2: A returned fact, and the order of outcomes (P-RETURNED, P-FORM, A52, A59, A60)

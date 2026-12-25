@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { addressable, filesOf, grantsFrom, grantsFromTables, mayPost, mayPostAny, mayRead, mayRecord, mayShow, memberFields, refuseUnlessDefined, requesters, stampFor, userOf } from '../src/grants.mjs';
+import { addressable, filesOf, grantsFrom, grantsFromTables, mayPost, mayPostAny, mayRead, mayReadInbox, mayRecord, mayShow, memberFields, refuseUnlessDefined, requesters, retiredMembers, stampFor, successorOf, userOf } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
@@ -64,12 +64,12 @@ test('a member not in the table reads nothing, its own traffic included', () => 
 
 test("each member's permissions are listed by its member id's text", () => {
   assert.deepEqual([...grants.members.keys()].sort(), ['run/builder', 'run/critic', 'run/orchestrator']);
-  assert.deepEqual(grants.members.get('run/critic'), { mayAddress: new Set(['run/builder', 'run/orchestrator']), mayRead: new Set(['run/builder']), mayRecord: new Set(), isPoster: true });
+  assert.deepEqual(grants.members.get('run/critic'), { mayAddress: new Set(['run/builder', 'run/orchestrator']), mayRead: new Set(['run/builder']), mayRecord: new Set(), mayReadInbox: new Set(), isPoster: true });
 });
 
 test('a member may leave out address or read, and is then granted none of it', () => {
   const sparse = grantsFrom({ members: { 'run/a': {}, 'run/b': { address: ['run/a'] } } });
-  assert.deepEqual(sparse.members.get('run/a'), { mayAddress: new Set(), mayRead: new Set(), mayRecord: new Set(), isPoster: false });
+  assert.deepEqual(sparse.members.get('run/a'), { mayAddress: new Set(), mayRead: new Set(), mayRecord: new Set(), mayReadInbox: new Set(), isPoster: false });
   assert.equal(mayPost(sparse, id('run/b'), id('run/a')), true);
 });
 
@@ -96,6 +96,7 @@ const malformed = {
   'a grant id that is not one': { members: { 'run/a': { address: ['run a'] } } },
   'a prefix in read': { members: { 'run/a': { read: ['run/*'] } } },
   'a prefix in record': { members: { 'run/a': { record: ['run/*'] } } },
+  'a prefix in inbox': { members: { 'run/a': { inbox: ['run/*'] } } },
   'a prefix with nothing before its star': { members: { 'run/a': { address: ['*'] } } },
   'a project that is empty': { members: { 'run/a': { project: '' } } },
   'an effort of two lines': { members: { 'run/a': { effort: 'a\nb' } } },
@@ -284,4 +285,65 @@ test('A45: addressable lists defined members alone, in id order, those a prefix 
   assert.deepEqual(addressable(grants, id('owner')).map(String), ['lead', 'run/a', 'run/b']);
   assert.deepEqual(addressable(grants, id('run/b')), []);
   assert.deepEqual(addressable(grants, id('run/stranger')), []);
+});
+
+/** A table of a name, defining the members given. */
+const tableOf = (name, members) => ({ name, text: JSON.stringify({ members }) });
+/** Each retired member and its successor, as text. */
+const retiredIn = (grants) => retiredMembers(grants).map(({ member, successor }) => [member.toString(), successor.toString()]);
+
+test('A50 a retired member is listed with its last successor, and one that is not retired or not defined has none', () => {
+  const grants = grantsFrom({ members: { 'run/a': { retiredTo: 'run/b' }, 'run/b': { retiredTo: 'run/lead' }, 'run/lead': {} } });
+  assert.deepEqual(retiredIn(grants), [['run/a', 'run/lead'], ['run/b', 'run/lead']]);
+  assert.deepEqual(['run/a', 'run/b', 'run/lead', 'run/stranger'].map((member) => successorOf(grants, id(member))?.toString()), ['run/lead', 'run/lead', undefined, undefined]);
+  assert.throws(() => successorOf(grants, 'run/a'), refusedAs('bad-member'));
+});
+
+test("A50 a faulty retirement leaves the member's address, read and inbox as they were", () => {
+  const lists = { address: ['run/b'], read: ['run/b'], inbox: ['run/b'] };
+  const [faulty, before] = [{ ...lists, retiredTo: 'run/ghost' }, lists].map((entry) => grantsFrom({ members: { 'run/a': entry, 'run/b': {} } }));
+  assert.deepEqual(faulty.members, before.members);
+  assert.deepEqual(['run/a', 'run/b'].map((member) => mayPost(faulty, id('run/a'), id(member))), [false, true]);
+  assert.deepEqual(retiredIn(faulty), []);
+  assert.equal(faulty.faults.length, 1);
+  assert.match(faulty.faults[0].why, /run\/ghost/);
+});
+
+test('a member several tables define has the union of its inbox lists', () => {
+  const grants = grantsFromTables([tableOf('a.json', { 'run/lead': { inbox: ['run/a'] }, 'run/a': {} }), tableOf('b.json', { 'run/lead': { inbox: ['run/b'] }, 'run/b': {}, 'run/c': {} })]);
+  assert.deepEqual(['run/a', 'run/b', 'run/c'].map((whose) => mayReadInbox(grants, id('run/lead'), id(whose))), [true, true, false]);
+});
+
+test('an inbox grant naming a member no table defines is a fault', () => {
+  const grants = grantsFrom({ members: { 'run/lead': { inbox: ['run/ghost'] } } }, 'team.json');
+  assert.equal(mayReadInbox(grants, id('run/lead'), id('run/ghost')), false);
+  assert.deepEqual(grants.faults.map(({ why }) => why), ['the inbox grants of run/lead in team.json name run/ghost, which no grants table defines, so that grant grants nothing']);
+});
+
+test('A56 a member reads its own inbox without a grant, another\'s only under one, and an undefined member reads none', () => {
+  const grants = grantsFrom({ members: { 'run/lead': { inbox: ['run/a'] }, 'run/a': { read: ['run/lead'] } } });
+  const asked = [['run/a', 'run/a'], ['run/lead', 'run/a'], ['run/a', 'run/lead'], ['run/stranger', 'run/stranger'], ['run/stranger', 'run/a']];
+  assert.deepEqual(asked.map(([reader, whose]) => mayReadInbox(grants, id(reader), id(whose))), [true, true, false, false, false]);
+  assert.throws(() => mayReadInbox(grants, 'run/a', id('run/a')), refusedAs('bad-member'));
+  assert.throws(() => mayReadInbox(grants, id('run/a'), 'run/a'), refusedAs('bad-member'));
+});
+
+for (const retiredTo of ['run lead', 'run/*']) {
+  test(`a retiredTo that is not a member id refuses its table: ${JSON.stringify(retiredTo)}`, () => {
+    const grants = grantsFromTables([team, tableOf('broken.json', { 'run/a': { retiredTo } })]);
+    assert.deepEqual([...grants.members.keys()], ['run/builder', 'run/critic']);
+    assert.deepEqual(grants.faults.map(({ table, members }) => [table, members]), [['broken.json', ['run/a']]]);
+  });
+}
+
+test('A50 a member whose tables give it different users is not retired', () => {
+  const grants = grantsFromTables([tableOf('a.json', { 'run/a': { user: 'alice', retiredTo: 'run/lead' }, 'run/lead': {} }), tableOf('b.json', { 'run/a': { user: 'bob' } })]);
+  assert.deepEqual(retiredIn(grants), []);
+  assert.deepEqual(grants.faults.map(({ members }) => members), [['run/a']]);
+});
+
+test("A50 a table refused whole states no retirement, and another's stands", () => {
+  const grants = grantsFromTables([tableOf('a.json', { 'run/a': { retiredTo: 'run/b' }, 'run/b': {}, 'run/lead': {} }), tableOf('broken.json', { 'run/b': { retiredTo: 'run/lead', write: [] } })]);
+  assert.deepEqual(retiredIn(grants), [['run/a', 'run/b']]);
+  assert.deepEqual(grants.faults.map(({ table }) => table), ['broken.json']);
 });

@@ -28,9 +28,8 @@ export function messageShownTo(grants, reader, post, id) {
 
 /**
  * Whether the board holds a message and the reader may read it: its recipient or sender, or
- * granted its sender's traffic; one the board cannot say who it is between is shown to no one.
- * Every answer about a message by its id, a reply's parent
- * included, is given as for no message where this is false.
+ * granted its recipient's inbox or its sender's traffic; one the board cannot say
+ * who it is between is shown to no one. Every answer about a message by its id, a reply's parent included, is given as for no message where this is false.
  *
  * @param {Map<string, object>} grants
  * @param {MemberId} reader
