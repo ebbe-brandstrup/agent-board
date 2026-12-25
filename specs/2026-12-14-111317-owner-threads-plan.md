@@ -264,10 +264,10 @@ Before T10, whose doors record what a session already had. A `take` chooses by a
 it hands a post recorded by its recipient to that recipient, observed at `193c575`. P-RECORDED settles such a post as it
 is recorded. An ordinary post that was read and not acknowledged is still taken, as the port's contract says.
 
-- [ ] **Failing cases:** in the threads suite, on both boards, the case whose title says a recorded post `is never handed
+- [x] **Failing cases:** in the threads suite, on both boards, the case whose title says a recorded post `is never handed
   over` also takes with a listen and is given none; an ordinary post after it is the one taken. The rule itself, which
   posts are settled for a listen as they are recorded, is a unit case of a pure core that both boards ask.
-- [ ] **Contract:** the port's `take` and `board listen --help` say that a post its recipient recorded is not given.
+- [x] **Contract:** the port's `take` and `board listen --help` say that a post its recipient recorded is not given.
 
 ### T9: Attachments, and the recorder's view (P-THREAD, A47)
 

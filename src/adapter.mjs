@@ -56,7 +56,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   It resolves as `markRead` does. Refused `unknown-message` for a post the member may not read,
  *   `not-granted` for one it may read and not move, and `unknown-thread` for a thread the board does not
  *   hold, the post may not join, or the member never had a post in.
- * - `take(member, { timeout? })` resolves to the member's next message not yet acknowledged, as
+ * - `take(member, { timeout? })` resolves to the member's next message not yet acknowledged, which one it
+ *   recorded itself never is, as
  *   `{ message: { id, from, thread, text, verifiedBy, project?, effort?, fields? }, ack() }`, `verifiedBy` being what the
  *   board verified the sender by (`VERIFIED_BY`), waiting at most `timeout` milliseconds where
  *   given, and on NATS past it by as long as the server takes to answer the look under way, 10.25 s

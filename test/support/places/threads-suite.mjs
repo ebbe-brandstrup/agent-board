@@ -49,7 +49,7 @@ export function threadsSuite(openBoard) {
     const logged = (member, about, request) => board.portAs(member).recordInTheLog(member, { about, request });
     const RECORDED = { recorded: true };
 
-    test('a post its recipient recorded, into a thread and with fields of its own, is read back with all it was given and what its recorder was granted for, and is delivered and read, so it is never handed over', async () => {
+    test('a post its recipient recorded, into a thread and with fields of its own, is read back with all it was given and what its recorder was granted for, and is delivered and read, so it is handed over to no receiver and no listen', async () => {
       const head = await post('which of the two?');
       const fields = { status: 'approved', question: { source: 'tracker', id: '7' } };
       const said = await post('the first one', { from: owner, to: agent, recordedBy: agent, thread: head.id, fields, filedBy: 'agent' });
@@ -62,6 +62,10 @@ export function threadsSuite(openBoard) {
       });
       assert.deepEqual(Object.keys(await board.portAs(agent).facts(agent, said.id)).sort(), ['delivered', 'read']);
       assert.equal(await board.portAs(agent).nextUnread(agent, { session, timeout: NONE_WITHIN_MS }), undefined);
+      const typed = await post('and then?', { from: owner, to: agent });
+      const { message, ack } = await board.portAs(agent).take(agent, { timeout: 0 });
+      await ack();
+      assert.deepEqual([String(message.id), await board.portAs(agent).take(agent, { timeout: NONE_WITHIN_MS })], [`${typed.id}`, undefined]);
     });
 
     test('a post moved twice, the second time back to where it was, is in the thread it was moved to last, and every move stays on the board in the order made', async () => {

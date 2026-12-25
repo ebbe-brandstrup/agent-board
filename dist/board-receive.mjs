@@ -2846,6 +2846,9 @@ function meaningOfQueued(asked, queued) {
 function meaningOfUndeliverable(state) {
   return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
 }
+function isSettledAsRecorded({ to, recordedBy }) {
+  return recordedBy?.equals(to) === true;
+}
 function handedMessage({ id, from, thread: thread2, text: text2, verifiedBy, ...rest }) {
   return { id, from, thread: thread2, text: text2, verifiedBy, ...Object.fromEntries(CARRIED_BY_A_POST.filter((name) => rest[name] !== void 0).map((name) => [name, rest[name]])) };
 }
@@ -4191,7 +4194,7 @@ var SUBCOMMANDS = commandTable({
   },
   listen: {
     form: "--as <id> [--timeout <ms>]",
-    does: "Waits for the next message to <id> that no listen has taken yet, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. On a NATS board the wait may run up to 10.25 seconds past --timeout, and the time to reach the server is not counted in it.",
+    does: "Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. On a NATS board the wait may run up to 10.25 seconds past --timeout, and the time to reach the server is not counted in it.",
     prints: "{ id, from, thread, text, verifiedBy }, with the `project` and `effort` the grants place it under and the `fields` its sender gave it, where it has them; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.",
     refuses: MEMBER_REFUSALS,
     run: async ({ as, timeout: timeout2 }, io2) => listenOnce(await io2.port({ timeout: timeout2 }), as, { timeout: timeout2 })
@@ -7659,9 +7662,9 @@ var THIS_COMMIT = "(SELECT number FROM commits WHERE only = 1)";
 var COUNTING_CHANGES = 1;
 var ROWS = {
   post: {
-    sql: `INSERT INTO posts (seq, id, sender, recipient, reply_to, thread, record, recorded_in, sent_ordinal, received_ordinal)
-      VALUES (${NEXT_SEQ}, ?1, ?2, ?3, ?4, ?5, ?6, ${THIS_COMMIT}, ${nextOrdinal("posts", "sent_ordinal", "sender", "?2")}, ${nextOrdinal("posts", "received_ordinal", "recipient", "?3")})`,
-    values: (post3) => [post3.id.toString(), post3.from.toString(), post3.to.toString(), post3.replyTo?.toString() ?? null, post3.thread.toString(), serialiseRecord(post3)],
+    sql: `INSERT INTO posts (seq, id, sender, recipient, reply_to, thread, record, recorded_in, acknowledged_in, sent_ordinal, received_ordinal)
+      VALUES (${NEXT_SEQ}, ?1, ?2, ?3, ?4, ?5, ?6, ${THIS_COMMIT}, CASE WHEN ?7 THEN ${THIS_COMMIT} END, ${nextOrdinal("posts", "sent_ordinal", "sender", "?2")}, ${nextOrdinal("posts", "received_ordinal", "recipient", "?3")})`,
+    values: (post3) => [post3.id.toString(), post3.from.toString(), post3.to.toString(), post3.replyTo?.toString() ?? null, post3.thread.toString(), serialiseRecord(post3), isSettledAsRecorded(post3) ? 1 : 0],
     placed: true
   },
   fact: {
@@ -21341,8 +21344,11 @@ async function take2(client, member, { timeout: timeout2 } = {}, { leases }) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline2);
     const pulled = await lookedOnce(client, member, deadline2, leases.redelivery);
     const message = pulled === void 0 ? void 0 : itemOf(pulled);
-    if (message !== void 0) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
-    if (pulled !== void 0) await client.acknowledge(pulled.reply);
+    if (message !== void 0 && !isSettledAsRecorded(message)) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
+    if (pulled !== void 0) {
+      await client.acknowledge(pulled.reply);
+      continue;
+    }
     if (clock.now() < paced) await clock.sleep(paced - clock.now());
     if (clock.now() >= deadline2) return void 0;
   }

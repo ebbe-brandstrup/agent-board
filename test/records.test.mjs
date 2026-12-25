@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { FACT_KINDS, factAnswer, factKey, isFactKey, meaningOfState, meaningOfUndeliverable, newFact, newPost, newRecurringFact, outcomeOf, outcomesOutranking, parseFactOf, parseRecord, serialiseRecord } from '../src/records.mjs';
+import { FACT_KINDS, factAnswer, factKey, isFactKey, isSettledAsRecorded, meaningOfState, meaningOfUndeliverable, newFact, newPost, newRecurringFact, outcomeOf, outcomesOutranking, parseFactOf, parseRecord, serialiseRecord } from '../src/records.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -363,4 +363,10 @@ test('an undeliverable fact is outranked by a read alone, and a kind that is no 
   assert.deepEqual(outcomesOutranking('undeliverable'), ['read']);
   assert.deepEqual(outcomesOutranking('read'), []);
   assert.throws(() => outcomesOutranking('delivered'), RangeError);
+});
+
+test('a post its own recipient recorded is settled as it is recorded, and one posted to it by another is not, whoever that is', () => {
+  const given = { id: m1, from: builder, to: critic, text: 'typed to the critic', at: '2026-11-27T10:00:00.000Z', threadOf: noThreads };
+  assert.equal(isSettledAsRecorded(newPost({ ...given, verifiedBy: 'recorded', recordedBy: critic })), true);
+  assert.deepEqual([first, reply].map(isSettledAsRecorded), [false, false]);
 });

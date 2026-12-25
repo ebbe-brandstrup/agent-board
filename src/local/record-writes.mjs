@@ -1,5 +1,5 @@
 import { whileBusy } from '../busy.mjs';
-import { factKey, serialiseRecord } from '../records.mjs';
+import { factKey, isSettledAsRecorded, serialiseRecord } from '../records.mjs';
 import { isOfOneMessage } from '../refusal.mjs';
 import { isHeld, orUnavailable, whileHeld } from './record-hold.mjs';
 import { isPlaceRead, NEXT_SEQ, nextOrdinal } from './record-numbers.mjs';
@@ -23,9 +23,9 @@ const COUNTING_CHANGES = 1;
  */
 const ROWS = {
   post: {
-    sql: `INSERT INTO posts (seq, id, sender, recipient, reply_to, thread, record, recorded_in, sent_ordinal, received_ordinal)
-      VALUES (${NEXT_SEQ}, ?1, ?2, ?3, ?4, ?5, ?6, ${THIS_COMMIT}, ${nextOrdinal('posts', 'sent_ordinal', 'sender', '?2')}, ${nextOrdinal('posts', 'received_ordinal', 'recipient', '?3')})`,
-    values: (post) => [post.id.toString(), post.from.toString(), post.to.toString(), post.replyTo?.toString() ?? null, post.thread.toString(), serialiseRecord(post)],
+    sql: `INSERT INTO posts (seq, id, sender, recipient, reply_to, thread, record, recorded_in, acknowledged_in, sent_ordinal, received_ordinal)
+      VALUES (${NEXT_SEQ}, ?1, ?2, ?3, ?4, ?5, ?6, ${THIS_COMMIT}, CASE WHEN ?7 THEN ${THIS_COMMIT} END, ${nextOrdinal('posts', 'sent_ordinal', 'sender', '?2')}, ${nextOrdinal('posts', 'received_ordinal', 'recipient', '?3')})`,
+    values: (post) => [post.id.toString(), post.from.toString(), post.to.toString(), post.replyTo?.toString() ?? null, post.thread.toString(), serialiseRecord(post), isSettledAsRecorded(post) ? 1 : 0],
     placed: true,
   },
   fact: {

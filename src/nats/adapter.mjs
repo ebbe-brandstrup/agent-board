@@ -11,6 +11,7 @@ import { reconnecting } from './reconnecting.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { STREAM } from './layout.mjs';
+import { isSettledAsRecorded } from '../records.mjs';
 import { requestsOf } from './request-slots.mjs';
 import { factsAnswered, handedItem } from '../unreadable.mjs';
 import { isHeldAt, itemOf, postAt, readableMessage, shownMessage } from './messages.mjs';
@@ -195,8 +196,9 @@ async function posts(client, reader, from) {
  *
  * A message taken is the taker's whatever becomes of its acknowledgement, which is published and
  * flushed to the server rather than asked for and waited on, since the server hands the message again
- * where it did not arrive. What the server hands over that is at no message's subject is acknowledged
- * and passed over, so it holds back none of the member's messages.
+ * where it did not arrive. What the server hands over that is at no message's subject, or is
+ * settled as it was recorded (`isSettledAsRecorded`), is acknowledged and passed over, and the next
+ * is looked for at once, whatever is left of the wait, so it holds back none of the member's messages.
  *
  * @param {object} client a member's client
  * @param {import('../member-id.mjs').MemberId} member
@@ -213,8 +215,11 @@ export async function take(client, member, { timeout } = {}, { leases }) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline);
     const pulled = await lookedOnce(client, member, deadline, leases.redelivery);
     const message = pulled === undefined ? undefined : itemOf(pulled);
-    if (message !== undefined) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
-    if (pulled !== undefined) await client.acknowledge(pulled.reply);
+    if (message !== undefined && !isSettledAsRecorded(message)) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
+    if (pulled !== undefined) {
+      await client.acknowledge(pulled.reply);
+      continue;
+    }
     if (clock.now() < paced) await clock.sleep(paced - clock.now());
     if (clock.now() >= deadline) return undefined;
   }

@@ -321,6 +321,17 @@ export function meaningOfUndeliverable(state) {
 }
 
 /**
+ * Whether a post is settled for its recipient as it is recorded, so neither a receiver nor a listen
+ * hands it over: its recipient recorded it, having had it already.
+ *
+ * @param {Post} post
+ * @returns {boolean}
+ */
+export function isSettledAsRecorded({ to, recordedBy }) {
+  return recordedBy?.equals(to) === true;
+}
+
+/**
  * A post as the board hands it to its recipient: its id, sender, thread and text, and what the board
  * verified its sender by, with whatever of `CARRIED_BY_A_POST` it has.
  *
