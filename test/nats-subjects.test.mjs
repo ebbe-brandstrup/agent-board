@@ -15,6 +15,7 @@ test("a message's post and facts live at its address", () => {
   assert.equal(SUBJECTS.post(address), 'board.post.studio/agent-board/critic.01ARYZ6S41TSV4RRFFQ69G5FAV.run.critic');
   assert.equal(SUBJECTS.fact('read', address), 'board.fact.read.studio/agent-board/critic.01ARYZ6S41TSV4RRFFQ69G5FAV.run.critic');
   assert.equal(SUBJECTS.id(id), `board.id.${id}`);
+  assert.equal(SUBJECTS.address(address), 'studio/agent-board/critic.01ARYZ6S41TSV4RRFFQ69G5FAV.run.critic');
 });
 
 test('a post subject reads back to its address, the longest member ids included', () => {

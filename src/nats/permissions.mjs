@@ -121,12 +121,13 @@ export function postFiltersUnder(grants, member) {
 /**
  * The permissions of a forwarder, the installation's writer of the board: it reads every request and
  * removes each once decided, reads and writes the board's record, from its leader where a message's
- * place or a write just refused is asked about, keeps its own record in
- * `forwarders`, publishes in `addressable` whom each member may address, in `retired` each retired member's successor and in `THREADS` each member's entries of threads, and reads which members the installation issued credentials to in `issued`. To
- * decide which messages no session was in reach to read, it reads the entries of messages not yet read in `unread`, and
- * each member's record in `presence` and wake record in `wakes`. To return a retired member's messages it
- * lists the entries of several members at once in `unread`, and removes each once its return or a read is
- * held. It makes no stream, and writes no other key of a member's.
+ * place or a write just refused is asked about, keeps its own record in `forwarders`, publishes in
+ * `addressable` whom each member may address, in `retired` each retired member's successor and in `THREADS`
+ * each member's entries of threads, and reads which members the installation issued credentials to in
+ * `issued`. To decide which messages no session was in reach to read, it reads the entries in `unread`, those left behind by a message no longer unread among
+ * them, and each member's record in `presence` and wake record in `wakes`. To return a retired member's
+ * messages it lists the entries of several members at once in `unread`, and removes each once its return or
+ * a read is held. It makes no stream, and writes no other key of a member's.
  *
  * @returns {{ pub: { allow: string[] }, sub: { allow: string[] } }}
  */

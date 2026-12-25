@@ -23,7 +23,10 @@ import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/mem
 import { systemTiming } from './support/values/clock.mjs';
 import { memberRecordOf } from './support/places/nats/decided-records.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
-import { largeMailbox } from './support/places/nats/large-mailbox.mjs';
+import { KEPT_WAITING_BYTES, largeMailbox } from './support/places/nats/large-mailbox.mjs';
+import { natsServerPerFile } from './support/places/nats/server.mjs';
+
+const natsServer = natsServerPerFile({ pending: KEPT_WAITING_BYTES });
 
 /** The instant the case's wake is stamped with, taken from no clock. */
 const AT_MS = 1_700_000_000_000;
@@ -47,7 +50,7 @@ const [builder, critic, studioCritic, recorder] = [MEMBERS.builder, MEMBERS.crit
 describe("the NATS board's operations under each member's issued credential", () => {
   let board;
   before(async () => {
-    board = await newNatsBoard();
+    board = await newNatsBoard({ account: await natsServer.account() });
     await board.grant(GRANTS);
     await board.grant(RECORDER_GRANTS, 'recorder');
     await board.start();

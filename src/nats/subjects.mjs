@@ -50,6 +50,7 @@ const ID_TOKEN = { post: 3, fact: 4 };
  * - `post`, `fact(key, address)`, `id`, `refused(owner, name)`, `done(owner, name)`, `request(owner, slot)`, `inThread(thread, address)`:
  *   single subjects.
  * - `form`: the one subject that names the form of the board's records.
+ * - `address(address)`: an address's text, which is also its message's key in the `unread` bucket.
  * - `parsePost(subject)`, `parseFact(subject)`, `parseAddress(text)`: what they name, read back, a fact's with its `key`.
  * - `postsTo`, `factsTo`, `postsFrom`, `factsFrom`: the filter of the records of messages to one
  *   member, and of those of one sender's messages.
@@ -108,6 +109,7 @@ export const SUBJECTS = Object.freeze({
     const [, key, address] = /^board\.fact\.([^.]+)\.(.*)$/.exec(subject) ?? [];
     return { key, ...parseAddress(address, 'fact subject') };
   },
+  address: (address) => addressText(address),
   parseAddress: (text) => parseAddress(text, 'message address'),
   postsTo: (member) => `board.post.${member}.>`,
   factsTo: (member) => `board.fact.*.${member}.>`,

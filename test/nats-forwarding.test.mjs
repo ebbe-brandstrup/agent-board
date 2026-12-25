@@ -6,21 +6,26 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { forwarderRecord, serialiseForwarderRecord } from '../src/forwarder/liveness.mjs';
 import { sayingOnce } from '../src/forwarder/faults-said.mjs';
-import { decidedUnder, hasForwarder, stepsAfterRequests } from '../src/nats/forwarding.mjs';
+import { decidedAndFollowed, decidedUnder, hasForwarder, stepsAfterRequests } from '../src/nats/forwarding.mjs';
 import { askedAgain, NeverAnswered } from '../src/nats/asking-again.mjs';
+import { clientOver } from '../src/nats/board-client.mjs';
 import { BUCKETS, REQUEST_NAME_HEADER, REQUESTS } from '../src/nats/layout.mjs';
 import { publishedKeys } from '../src/nats/published-keys.mjs';
+import { settlingEveryRequest } from '../src/nats/settled-requests.mjs';
 import { storedMessage } from '../src/nats/stored-messages.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
+import { OUTCOME_KINDS } from '../src/outcomes.mjs';
+import { newFact, serialiseRecord } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { JetStreamApiError } from '@nats-io/jetstream';
 import { TimeoutError } from '@nats-io/nats-core';
 import { systemClock } from '../src/system-clock.mjs';
-import { msOfTime } from '../src/time-forms.mjs';
+import { msOfTime, timeText } from '../src/time-forms.mjs';
 import { awaitedMessages } from '../src/forwarder/undeliverable-pass.mjs';
 import { settledRetirements } from '../src/forwarder/returning.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { virtualClock } from './support/values/clock.mjs';
+import { answeringWhatIsPublished, connectionToUnreadBucket } from './support/values/nats/stub-connection.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const grants = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'] } } });
@@ -28,7 +33,10 @@ const noneIssued = { since: async () => [] };
 const sayFault = (at, error) => { throw error; };
 const NOW = '2026-12-08T10:00:00.000Z';
 
-/** A post request in one of `owner`'s slots, the builder's by default, to the other of the two, as the stream gives it: its name in a header, its text, and its place `seq`. */
+/**
+ * A post request in one of `owner`'s slots, the builder's by default, to the other of the two, as the stream
+ * gives it: its name in a header, its text, and its place `seq`.
+ */
 const requested = (seq, text, { id = BoardId.fresh(systemClock), replyTo, owner = builder } = {}) => ({
   seq,
   subject: SUBJECTS.request(owner, seq),
@@ -99,7 +107,12 @@ test('a pass with no request to decide reports no progress', async () => {
   assert.deepEqual(events, []);
 });
 
-/** A client whose builder has asked for a reply to each message `replies` names, for a post under each id `under` names, and after them for one post, over `records`, which gives what a get of each subject gives; `readingSlots` is told each place the waiting requests are read from; `refused` and `whys` collect the code and the reason of each refusal it records. */
+/**
+ * A client whose builder has asked for a reply to each message `replies` names, for a post under each id
+ * `under` names, and after them for one post, over `records`, which gives what a get of each subject gives;
+ * `readingSlots` is told each place the waiting requests are read from; `refused` and `whys` collect the code
+ * and the reason of each refusal it records.
+ */
 function clientAskedToReply(replies, records, { under = [], readingSlots = () => {} } = {}) {
   const events = [];
   const [refused, whys] = [[], []];
@@ -125,7 +138,7 @@ const failingAsNobodyForesaw = () => { throw new RangeError('a kind nobody liste
 function heldBeyondReading({ from, to }, gettingPost) {
   const id = BoardId.fresh(systemClock);
   const address = SUBJECTS.post({ to, id, from });
-  return { id, address, records: [[SUBJECTS.id(id), text(address.slice('board.post.'.length))], [address, gettingPost]] };
+  return { id, address, records: [[SUBJECTS.id(id), text(SUBJECTS.address({ to, id, from }))], [address, gettingPost]] };
 }
 
 const deciding = (client, lines, issued = noneIssued) => decidedUnder(client, { grants, issued, now: NOW, progressed: async () => {}, stopped: () => false, sayFault: sayingOnce((line) => lines.push(line)) });
@@ -211,11 +224,12 @@ test('A66 a pass asks once for waiting requests where there are none, however ma
 test('A66 a pass decides every request that waited as it began, oldest first, past any that stay in their slots, and none written since', async () => {
   const id = BoardId.fresh(systemClock);
   const staysInItsSlot = { ...requested(1, ''), headers: { get: () => requestFileName({ message: id, fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) }) }, string: () => serialiseRequest(acknowledgeRequest()) };
-  const slots = [staysInItsSlot, requested(3, "the critic's", { owner: critic }), requested(4, "the builder's"), requested(9, "the critic's last", { owner: critic })];
+  const waiting = [staysInItsSlot, requested(3, "the critic's", { owner: critic }), requested(4, "the builder's"), requested(9, "the critic's last", { owner: critic })];
+  const slots = [...waiting];
   const recorded = [];
   const client = { ...clientHolding(slots, []), batch: async (records) => {
     recorded.push(JSON.parse(records.at(-1).payload).text);
-    slots.push(requested(slots.at(-1).seq + 1, 'written since'));
+    if (recorded.length < waiting.length) slots.push(requested(slots.at(-1).seq + 1, 'written since'));
   }, jsm: { streams: { deleteMessage: async (_, seq) => { slots.splice(slots.findIndex((request) => request.seq === seq), 1); } } } };
   const { pass } = await decidedUnder(client, { grants, issued: noneIssued, now: NOW, progressed: async () => {}, stopped: () => false, sayFault });
   assert.deepEqual([recorded, pass.recorded, slots[0]], [["the critic's", "the builder's", "the critic's last"], 3, staysInItsSlot]);
@@ -228,21 +242,49 @@ test('a request in a slot of no member the grants name and no credential was iss
   assert.deepEqual([pass, events], [{ recorded: 1, acknowledged: 0, refused: 0 }, ['recorded', 'removed']]);
 });
 
-test("a fault of the board's own work in returning is said, and the undeliverable step still runs", async () => {
-  const looked = [];
-  const client = {
-    bucket: async () => ({ put: async () => {} }),
-    list: async () => failingAsNobodyForesaw(),
-    first: async (stream) => { looked.push(stream); return null; },
-    get: async () => null,
-    page: async () => [],
-  };
-  const retired = grantsFrom({ members: { 'run/builder': {}, 'run/critic': { retiredTo: 'run/builder' } } });
+/**
+ * A forwarder's pass that finds no request, over the wire's stand-in, on a board whose one message, from the
+ * builder to the critic, a member retired to the builder, is unread and past the undeliverable bound.
+ * `failing(subject)` fails each request it throws for; `outcomes()` gives the forwarder's facts the board then holds of it.
+ */
+async function passWithAnOverdueMessageToARetiredMember({ failing = () => {} } = {}) {
+  const timing = timingOf(undefined, virtualClock(msOfTime(NOW)));
+  const address = { to: critic, id: BoardId.fresh(systemClock), from: builder };
+  const delivered = newFact({ fact: 'delivered', about: address.id, by: builder, at: timeText(msOfTime(NOW) - 2 * timing.leases.undeliverable) });
+  const stored = new Map([[SUBJECTS.fact('delivered', address), serialiseRecord(delivered)]]);
+  const connection = connectionToUnreadBucket({ entries: [{ subject: `$KV.unread.${SUBJECTS.address(address)}`, seq: 1 }], stored });
+  const wire = settlingEveryRequest(answeringWhatIsPublished({ ...connection, request: async (subject, ...asking) => {
+    failing(subject);
+    return connection.request(subject, ...asking);
+  } }), '_INBOX');
   const lines = [];
   const settled = settledRetirements();
-  const steps = { grants: retired, settled, awaited: awaitedMessages(settled), retirements: publishedKeys(BUCKETS.retired), sayFault: sayingOnce((line) => lines.push(line)), progressed: async () => {}, stopped: () => false };
-  assert.deepEqual(await stepsAfterRequests(client, steps, timingOf(undefined, virtualClock())), { recorded: 0 });
-  assert.deepEqual([lines.map(({ failed }) => failed?.at), looked], [['the messages of retired members'], [`KV_${BUCKETS.unread}`]]);
+  const retired = grantsFrom({ members: { 'run/builder': {}, 'run/critic': { retiredTo: 'run/builder' } } });
+  return {
+    client: await clientOver(wire, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timing),
+    pass: { grants: retired, issued: noneIssued, settled, awaited: awaitedMessages(settled), retirements: publishedKeys(BUCKETS.retired), sayFault: sayingOnce((line) => lines.push(line)), progressed: async () => {}, stopped: () => false },
+    timing,
+    lines,
+    outcomes: () => OUTCOME_KINDS.filter((kind) => stored.has(SUBJECTS.fact(kind, address))),
+  };
+}
+
+test('a message to a retired member that is due its undeliverable fact too is returned, and has no undeliverable fact', async () => {
+  const { client, pass, timing, lines, outcomes } = await passWithAnOverdueMessageToARetiredMember();
+  assert.deepEqual(await stepsAfterRequests(client, pass, timing), { recorded: 1 });
+  assert.deepEqual([outcomes(), lines], [['returned'], []]);
+});
+
+test("a fault of the board's own work in returning is said, and the undeliverable step still runs", async () => {
+  const failing = (subject) => { if (subject.startsWith('$JS.API.CONSUMER.CREATE.')) failingAsNobodyForesaw(); };
+  const { client, pass, timing, lines, outcomes } = await passWithAnOverdueMessageToARetiredMember({ failing });
+  assert.deepEqual(await stepsAfterRequests(client, pass, timing), { recorded: 1 });
+  assert.deepEqual([outcomes(), lines.map(({ failed }) => failed?.at)], [['undeliverable'], ['the messages of retired members']]);
+});
+
+test('a pass counts a message it returned among what it recorded', async () => {
+  const { client, pass, timing } = await passWithAnOverdueMessageToARetiredMember();
+  assert.deepEqual(await decidedAndFollowed(client, pass, timing), { pass: { recorded: 1, acknowledged: 0, refused: 0 } });
 });
 
 test('a write the server never answers ends the pass, as it may have landed', async () => {

@@ -251,14 +251,14 @@ function joinsForTheFirstTime(record, { fact, about, thread }) {
   return fact === 'filed' && !record.post(about).thread.equals(thread) && !record.log(about).some((earlier) => earlier.fact === 'filed' && earlier.thread.equals(thread));
 }
 
-const inThread = (thread, address) => ({ subject: SUBJECTS.inThread(thread, address), payload: SUBJECTS.post(address).slice('board.post.'.length) });
+const inThread = (thread, address) => ({ subject: SUBJECTS.inThread(thread, address), payload: SUBJECTS.address(address) });
 
 function postRecords(record, post, records) {
   const address = { to: post.to, id: post.id, from: post.from };
   const subjectOf = (fact) => (fact.about.equals(post.id) ? SUBJECTS.fact(factKey(fact), address) : factSubject(record, fact));
   const facts = records.filter((one) => one.kind === 'fact').map((fact) => ({ subject: subjectOf(fact), payload: serialiseRecord(fact) }));
   return [
-    { subject: SUBJECTS.id(post.id), payload: SUBJECTS.post(address).slice('board.post.'.length) },
+    { subject: SUBJECTS.id(post.id), payload: SUBJECTS.address(address) },
     inThread(post.thread, address),
     ...facts,
     { subject: SUBJECTS.post(address), payload: serialiseRecord(post) },

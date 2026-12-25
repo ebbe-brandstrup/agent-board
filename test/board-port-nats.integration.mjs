@@ -1,5 +1,6 @@
 import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { connect, credsAuthenticator, headers } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { a22State } from './support/places/a22-state.mjs';
@@ -25,7 +26,6 @@ import { systemTiming } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { newFact, newPost } from '../src/records.mjs';
-import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const natsServer = natsServerPerFile();
@@ -48,7 +48,7 @@ async function openNatsBoard(options) {
     recordAsDecided: (records, between) => recordedAsDecided(board.server, records, between),
     appendUndeliverable: (facts, between) => undeliverableAppended(board.server, facts, between),
     appendReturned: (facts, between) => returnedAppended(board.server, facts, between),
-    unreadKeysOf: (member) => unreadKeysOf(board.server, member),
+    unreadKeys: () => unreadKeys(board.server),
     wakeRecordAsTheForwarderReadsIt: (member) => wakeRecordAsTheForwarderReadsIt(board.server, member),
     recordOf: (member) => memberRecordOf(board.server, member),
     close: () => board.close(),
@@ -66,11 +66,14 @@ function fillSlots(server, member) {
   });
 }
 
-/** The keys the `unread` bucket's stream holds a message on for the member, one removed among them until its marker lapses, as the server gives them in one answer to the account's own user. */
-function unreadKeysOf(server, member) {
+/**
+ * Every key the `unread` bucket's stream holds a message on, one removed among them until its marker lapses, as
+ * the server gives them in one answer to the account's own user.
+ */
+function unreadKeys(server) {
   const prefix = `$KV.${BUCKETS.unread}.`;
   return asTheAccount(server, async (nc) => {
-    const { state } = await (await jetstreamManager(nc)).streams.info(`KV_${BUCKETS.unread}`, { subjects_filter: `${prefix}${SUBJECTS.unreadOf(member)}` });
+    const { state } = await (await jetstreamManager(nc)).streams.info(`KV_${BUCKETS.unread}`, { subjects_filter: `${prefix}>` });
     return Object.keys(state.subjects ?? {}).map((subject) => subject.slice(prefix.length));
   });
 }
@@ -106,7 +109,6 @@ describe("a retired member's messages on NATS, returned by a forwarder that ende
   const [orchestrator, builder, critic] = [MEMBERS.orchestrator, MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
   const RETIRED = { members: { ...GRANTS.members, [critic]: { ...GRANTS.members[critic], retiredTo: orchestrator.toString() } } };
   const AT = '2026-12-01T10:05:00.000Z';
-  const session = SessionId.parse('session-one');
   let board;
   beforeEach(async () => {
     board = await openNatsBoard();
@@ -115,31 +117,21 @@ describe("a retired member's messages on NATS, returned by a forwarder that ende
   });
   afterEach(() => board.close());
 
-  const post = async (text) => BoardId.parse(String((await board.portAs(builder).post({ from: builder, to: critic, text })).id));
+  const post = async (text, to = critic) => BoardId.parse(String((await board.portAs(builder).post({ from: builder, to, text })).id));
   const factsOf = (id) => board.portAs(builder).facts(builder, id);
   const isReturned = (signal, id) => eventually(signal, () => factsOf(id), (facts) => 'returned' in facts, `the message ${id} is returned`);
-  /** Records a return of the message as a forwarder that ended before it took the message off the unread list leaves it. */
-  const returnedWithItsEntryLeft = async (signal, id) => {
-    await board.recordAsDecided([newFact({ fact: 'returned', about: id, by: critic, at: AT, successor: orchestrator })], { from: builder, to: critic });
-    await eventually(signal, () => board.unreadKeysOf(critic), (keys) => keys.length === 1, 'its entry is left');
-  };
-
-  test('A54 a returned message whose entry was left behind is neither counted nor handed over, its member not retired', async ({ signal }) => {
-    await returnedWithItsEntryLeft(signal, await post('returned'));
-    const critics = board.portAs(critic);
-    assert.equal(await critics.unreadCount(critic, session), 0);
-    const later = await post('posted after it');
-    assert.equal(String((await critics.nextUnread(critic, { session })).id), String(later));
-  });
-
-  test("A53 the next forwarder's first pass takes a retired member's left entry off the list", async ({ signal }) => {
-    const id = await post('returned');
+  test("A53 the next forwarder takes a retired member's left entry off the list, and no other member's", async ({ signal }) => {
+    const [returned, waiting] = [{ from: builder, to: critic }, { from: builder, to: orchestrator }];
+    returned.id = await post('returned');
+    waiting.id = await post('waiting', orchestrator);
     await board.stop();
-    await returnedWithItsEntryLeft(signal, id);
+    await board.recordAsDecided([newFact({ fact: 'returned', about: returned.id, by: critic, at: AT, successor: orchestrator })], returned);
+    const areTheKeysOf = (messages) => (keys) => isDeepStrictEqual(keys.toSorted(), messages.map(SUBJECTS.address).sort());
+    await eventually(signal, board.unreadKeys, areTheKeysOf([returned, waiting]), 'both entries are in the bucket, the returned one left there');
     await board.grant(RETIRED);
     await board.start();
-    await eventually(signal, () => board.unreadKeysOf(critic), (keys) => keys.length === 0, 'the entry is taken off the list');
-    assert.equal((await factsOf(id)).returned.at, AT, 'the return stays as it was written');
+    await eventually(signal, board.unreadKeys, areTheKeysOf([waiting]), 'the entry is taken off the list');
+    assert.equal((await factsOf(returned.id)).returned.at, AT, 'the return stays as it was written');
   });
 
   test('A68 a message another forwarder recorded for a member after its retirement was settled is returned', async ({ signal }) => {

@@ -10,9 +10,7 @@ import { textOf } from './stored-messages.mjs';
 import { isLive } from './stream-views.mjs';
 import { isWrongLastSequence } from './stream-writes.mjs';
 import { SUBJECTS } from './subjects.mjs';
-import { addressOrUndefined } from './unread-walk.mjs';
-
-const UNREAD_PREFIX = `$KV.${BUCKETS.unread}.`;
+import { messageOfEntry, UNREAD_PREFIX } from './unread-entries.mjs';
 
 /**
  * What the NATS board answers of the messages its forwarder follows until each has an outcome, and
@@ -48,9 +46,8 @@ async function unreadSince(client, next, { sayFault, progressed }) {
     await progressed();
     next = entry.seq + 1;
     if (!isLive(entry)) continue;
-    const address = addressOrUndefined(entry.subject.slice(UNREAD_PREFIX.length));
-    if (address === undefined) sayFault(entry.subject, new BoardRefusal('bad-record', 'its key names no message'));
-    else messages.push({ id: address.id, to: address.to, address });
+    const message = messageOfEntry(entry, sayFault);
+    if (message !== undefined) messages.push(message);
   }
 }
 

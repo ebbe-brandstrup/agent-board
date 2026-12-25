@@ -6,8 +6,9 @@ const [STORED_ON, STORED_AT] = ['Nats-Subject', 'Nats-Sequence'];
 
 /**
  * A stream's or a bucket's stored messages as every read of the board's gives them, and the reads that
- * ask for them by their place: the last on a subject, the last on a filter, the first on a filter from a sequence, those
- * that follow it a page at a time, and the last on each subject a filter matches. Whether a message's headers can be read is judged here alone.
+ * ask for them by their place: the last on a subject, the last on a filter, the first on a filter from a
+ * sequence, those that follow it a page at a time, and the last on each subject a filter matches. Whether a
+ * message's headers can be read is judged here alone.
  *
  * @typedef {object} StoredMessage a message a stream holds, given whatever it holds: a read fails
  *   only for the server's or the connection's sake, and what cannot be read is refused where it is read
@@ -15,7 +16,8 @@ const [STORED_ON, STORED_AT] = ['Nats-Subject', 'Nats-Sequence'];
  * @property {number | undefined} seq its place in the stream; undefined where only its headers say it and they cannot be read
  * @property {Date} [time] when it was stored, where the read gives it
  * @property {string} [reply] the subject that acknowledges it, where it was pulled
- * @property {number} [size] the size of its text in bytes, where the read asked for it in place of the text (`headersOnly` of `stream-views.mjs`)
+ * @property {number} [size] the size of its text in bytes, where the read asked for it in place of the text
+ *   (`headersOnly` of `stream-views.mjs`)
  * @property {Uint8Array} data its bytes, judged by nothing, none where the read asked for its size
  * @property {object | undefined} headers refused `bad-record` where they cannot be read, or are the server's own words, as no writer of the board's leaves them
  * @property {() => string} string its text, refused as its headers are
@@ -23,7 +25,8 @@ const [STORED_ON, STORED_AT] = ['Nats-Subject', 'Nats-Sequence'];
 
 /**
  * @param {object} message as a client library gives it
- * @param {{ subject?: string, seq?: number, time?: Date, size?: number }} place what the read knows of it beside its headers; its subject is the message's own where `place` names none
+ * @param {{ subject?: string, seq?: number, time?: Date, size?: number }} place what the read knows of it
+ *   beside its headers; its subject is the message's own where `place` names none
  * @returns {Readonly<StoredMessage>}
  */
 export function storedMessage(message, place = {}) {
@@ -114,7 +117,10 @@ export async function firstFrom(jsm, stream, filter, seq) {
   return askedOfTheLeader(jsm, stream, { next_by_subj: filter, seq });
 }
 
-/** @returns {Promise<Readonly<StoredMessage> | null>} the last message on `filter` in `stream`, asked of the stream's leader as `firstFrom` asks; null where it holds none */
+/**
+ * @returns {Promise<Readonly<StoredMessage> | null>} the last message on `filter` in `stream`, asked of the
+ *   stream's leader as `firstFrom` asks; null where it holds none
+ */
 export async function lastOf(jsm, stream, filter) {
   return askedOfTheLeader(jsm, stream, { last_by_subj: filter });
 }

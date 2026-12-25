@@ -22,7 +22,10 @@ export function recordedAsDecided(server, records, between) {
   return asAForwarder(server, (client) => appendedAsDecided(client, records, between));
 }
 
-/** Records `records` as `recordedAsDecided` does, with a forwarder's client, for a case that records many decisions over one connection. */
+/**
+ * Records `records` as `recordedAsDecided` does, with a forwarder's client, for a case that records many
+ * decisions over one connection.
+ */
 export function appendedAsDecided(client, records, between) {
   const sayFault = (subject, error) => {
     throw new Error(`${subject}: ${error.message}`);

@@ -23,7 +23,7 @@ const at = '2026-12-08T10:00:00.000Z';
 const idsOf = (count) => Array.from({ length: count }, (_, index) => BoardId.parse(`01JDQ000000000000000${String(index).padStart(6, '0')}`));
 const addressOf = (id) => ({ to: critic, id, from: builder });
 /** A message's key in the critic's entries of the `unread` bucket. */
-const keyOf = (id) => SUBJECTS.post(addressOf(id)).slice('board.post.'.length);
+const keyOf = (id) => SUBJECTS.address(addressOf(id));
 
 /**
  * The board a walk is answered from: the critic's entries, each key with its sequence in the bucket,
@@ -180,7 +180,10 @@ test('a walk whose ask has no answer is refused, naming the ask', async () => {
 const postOf = (id) => serialiseRecord(newPost({ id, from: builder, to: critic, text: 'backlog', verifiedBy: 'credential', at, threadOf: () => undefined }));
 const readOf = (id) => serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at }));
 const returnedOf = (id) => serialiseRecord(newFact({ fact: 'returned', about: id, by: critic, at, successor: builder }));
-/** The board's records: the posts of `posted`, the reads of `read` and the returns of `returned`, each under its subject. */
+/**
+ * The board's records: the posts of `posted`, the reads of `read` and the returns of `returned`, each under
+ * its subject.
+ */
 const recordsOf = ({ posted = [], read = [], returned = [] }) => new Map([...returned.map((id) => [SUBJECTS.fact('returned', addressOf(id)), returnedOf(id)]), ...posted.map((id) => [SUBJECTS.post(addressOf(id)), postOf(id)]), ...read.map((id) => [SUBJECTS.fact('read', addressOf(id)), readOf(id)])]);
 
 test('a look given no time past a backlog of read messages works one entry, removing it, and asks the server nothing more of the backlog', async () => {

@@ -6136,17 +6136,17 @@ function publishedMessage(files, mark) {
   };
 }
 function lookUpOf({ member, head, messages, refusals }) {
-  const messageOf2 = (id) => messages.get(id.toString()) ?? NOT_SHOWN;
+  const messageOf = (id) => messages.get(id.toString()) ?? NOT_SHOWN;
   const addressed = (id) => {
-    const { address } = messageOf2(id);
+    const { address } = messageOf(id);
     if (address === void 0) return void 0;
     return { ...address, acknowledged: address.to?.equals(member) === true && !head.unacknowledged.includes(id.toString()) };
   };
   return {
-    post: (id) => messageOf2(id).post(),
+    post: (id) => messageOf(id).post(),
     addressed,
-    facts: (id) => messageOf2(id).facts(),
-    log: (id) => messageOf2(id).log(),
+    facts: (id) => messageOf(id).facts(),
+    log: (id) => messageOf(id).log(),
     refusal: (owner, name) => owner.equals(member) ? refusals.get(name) : void 0
   };
 }
@@ -20604,6 +20604,7 @@ var SUBJECTS = Object.freeze({
     const [, key, address] = /^board\.fact\.([^.]+)\.(.*)$/.exec(subject) ?? [];
     return { key, ...parseAddress(address, "fact subject") };
   },
+  address: (address) => addressText(address),
   parseAddress: (text2) => parseAddress(text2, "message address"),
   postsTo: (member) => `board.post.${member}.>`,
   factsTo: (member) => `board.fact.*.${member}.>`,
@@ -21380,13 +21381,13 @@ function logRecords(record, fact) {
 function joinsForTheFirstTime(record, { fact, about, thread: thread2 }) {
   return fact === "filed" && !record.post(about).thread.equals(thread2) && !record.log(about).some((earlier) => earlier.fact === "filed" && earlier.thread.equals(thread2));
 }
-var inThread = (thread2, address) => ({ subject: SUBJECTS.inThread(thread2, address), payload: SUBJECTS.post(address).slice("board.post.".length) });
+var inThread = (thread2, address) => ({ subject: SUBJECTS.inThread(thread2, address), payload: SUBJECTS.address(address) });
 function postRecords(record, post3, records2) {
   const address = { to: post3.to, id: post3.id, from: post3.from };
   const subjectOf2 = (fact) => fact.about.equals(post3.id) ? SUBJECTS.fact(factKey(fact), address) : factSubject(record, fact);
   const facts3 = records2.filter((one) => one.kind === "fact").map((fact) => ({ subject: subjectOf2(fact), payload: serialiseRecord(fact) }));
   return [
-    { subject: SUBJECTS.id(post3.id), payload: SUBJECTS.post(address).slice("board.post.".length) },
+    { subject: SUBJECTS.id(post3.id), payload: SUBJECTS.address(address) },
     inThread(post3.thread, address),
     ...facts3,
     { subject: SUBJECTS.post(address), payload: serialiseRecord(post3) }
@@ -21464,8 +21465,16 @@ function addressOrUndefined(key) {
   }
 }
 
-// src/nats/undeliverable.mjs
+// src/nats/unread-entries.mjs
 var UNREAD_PREFIX = `$KV.${BUCKETS.unread}.`;
+function messageOfEntry({ subject }, sayFault) {
+  const address = addressOrUndefined(subject.slice(UNREAD_PREFIX.length));
+  if (address !== void 0) return { id: address.id, to: address.to, address };
+  sayFault(subject, new BoardRefusal("bad-record", "its key names no message"));
+  return void 0;
+}
+
+// src/nats/undeliverable.mjs
 function natsUndeliverableStore(client, sayFault) {
   return {
     postedSince: (next, progressed) => unreadSince(client, next ?? 1, { sayFault, progressed }),
@@ -21484,9 +21493,8 @@ async function unreadSince(client, next, { sayFault, progressed }) {
     await progressed();
     next = entry.seq + 1;
     if (!isLive3(entry)) continue;
-    const address = addressOrUndefined(entry.subject.slice(UNREAD_PREFIX.length));
-    if (address === void 0) sayFault(entry.subject, new BoardRefusal("bad-record", "its key names no message"));
-    else messages.push({ id: address.id, to: address.to, address });
+    const message = messageOfEntry(entry, sayFault);
+    if (message !== void 0) messages.push(message);
   }
 }
 async function deliveryOf2(client, address) {
@@ -21534,32 +21542,24 @@ async function wakeRecordAsRead2(client, member) {
 }
 
 // src/nats/returning.mjs
-var UNREAD_PREFIX2 = `$KV.${BUCKETS.unread}.`;
 function natsReturnStore(client, sayFault) {
   return {
     unreadOf: async (members, progressed) => {
-      const entries = await client.list(`KV_${BUCKETS.unread}`, members.map((member) => `${UNREAD_PREFIX2}${SUBJECTS.unreadOf(member)}`), { lastPerSubject: true, headersOnly: true });
+      const entries = await client.list(`KV_${BUCKETS.unread}`, members.map((member) => `${UNREAD_PREFIX}${SUBJECTS.unreadOf(member)}`), { lastPerSubject: true, headersOnly: true });
       await progressed();
-      return entries.filter(isLive3).map((entry) => messageOf(entry, sayFault)).filter((message) => message !== void 0);
+      return entries.filter(isLive3).map((entry) => messageOfEntry(entry, sayFault)).filter((message) => message !== void 0);
     },
     append: async (decided2, progressed) => {
       let written = 0;
       for (const { fact, message: { address } } of decided2) {
         if (await appendOutcome(client, { fact, address })) written += 1;
-        await client.removeKey(BUCKETS.unread, keyOf2(address));
+        await client.removeKey(BUCKETS.unread, SUBJECTS.address(address));
         await progressed();
       }
       return written;
     }
   };
 }
-function messageOf({ subject }, sayFault) {
-  const address = addressOrUndefined(subject.slice(UNREAD_PREFIX2.length));
-  if (address !== void 0) return { id: address.id, to: address.to, address };
-  sayFault(subject, new BoardRefusal("bad-record", "its key names no message"));
-  return void 0;
-}
-var keyOf2 = (address) => SUBJECTS.post(address).slice("board.post.".length);
 
 // src/forwarder/step-fault.mjs
 function stepFaultComesTo({ stop, fromReportingProgress, ofTheBoard }) {
@@ -21633,11 +21633,13 @@ async function forwardOnce2(client, { grantsFolder, issued, settled, awaited, li
   const grants = await readGrants(grantsFolder);
   const nothing = { pass: { recorded: 0, acknowledged: 0, refused: 0 }, faults: grants.faults };
   if (followed.stopped || (await madeInTurn([[THE_LISTS, () => lists.publish(client, listsGiven(grants), reported.progressed)]], met)).stopped) return { ...nothing, stopped: true };
-  const decided2 = { ...await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) }), faults: grants.faults };
+  return { ...await decidedAndFollowed(client, { grants, issued, settled, awaited, retirements, sayFault, progressed, stopped }, timing), faults: grants.faults };
+}
+async function decidedAndFollowed(client, { grants, issued, settled, awaited, retirements, sayFault, progressed, stopped }, timing) {
+  const decided2 = await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) });
   if (decided2.stopped) return decided2;
   const { recorded, ...ended2 } = await stepsAfterRequests(client, { grants, settled, awaited, retirements, sayFault, progressed, stopped }, timing);
-  decided2.pass.recorded += recorded;
-  return { ...decided2, ...ended2 };
+  return { pass: { ...decided2.pass, recorded: decided2.pass.recorded + recorded }, ...ended2 };
 }
 async function stepsAfterRequests(client, { grants, settled, awaited, retirements, sayFault, progressed, stopped }, timing) {
   const reported = reportedSteps(progressed);

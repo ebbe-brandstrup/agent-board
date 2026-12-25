@@ -16,8 +16,8 @@ const SIZE = 'Nats-Msg-Size';
 
 /**
  * A consumer delivering to an inbox of the connection's own, so its permissions need name only the
- * filter it may read (`filteredBy`): from the start, or each subject's last, and on from there. Its name is one of
- * the member's few (`views`), held from when it is made until `stop()` resolves, so it is held no
+ * filter it may read (`filteredBy`): from the start, or each subject's last, and on from there. Its name
+ * is one of the member's few (`views`), held from when it is made until `stop()` resolves, so it is held no
  * longer than the operation that made it; one whose maker went away without stopping it lapses on
  * the server after `LAPSE_MS`.
  *
@@ -106,11 +106,11 @@ function isHeld(error) {
 }
 
 /**
- * Every message on `filter` in `stream`, or on any of several (`filteredBy`), oldest first; with `lastPerSubject`, only each subject's
- * last, as a bucket's current entries; with `after`, only those after that sequence, and with
- * `most`, the oldest `most` of them; with `headersOnly`, each without its text and with its `size`. It waits for a view as long as every one of the member's is
- * held, since a view is held no longer than the operation that made it, or until the server lapses
- * the one a gone maker left.
+ * Every message on `filter` in `stream`, or on any of several (`filteredBy`), oldest first; with
+ * `lastPerSubject`, only each subject's last, as a bucket's current entries; with `after`, only those after
+ * that sequence, and with `most`, the oldest `most` of them; with `headersOnly`, each without its text and
+ * with its `size`. It waits for a view as long as every one of the member's is held, since a view is held no
+ * longer than the operation that made it, or until the server lapses the one a gone maker left.
  *
  * @param {object} connection
  * @param {string} stream
@@ -155,7 +155,8 @@ export async function following(connection, stream, filter, onEntry, deadline, {
 /**
  * A delivered message with its place in its stream, read from its acknowledgement subject:
  * `$JS.ACK.<stream>.<consumer>.<delivered>.<stream seq>.<consumer seq>.<time>.<pending>`, with a
- * domain and an account hash after `$JS.ACK.` in the longer form. One delivered without its text also has its `size`.
+ * domain and an account hash after `$JS.ACK.` in the longer form. One delivered without its text also has
+ * its `size`.
  */
 function stored(message, { headersOnly }) {
   const tokens = message.reply.split('.');
@@ -164,7 +165,10 @@ function stored(message, { headersOnly }) {
   return storedMessage(message, headersOnly ? { ...place, size: sizeSaid(message) } : place);
 }
 
-/** The size of the text a message was delivered without, as its header says it, and the most a message holds where that is not there or cannot be read. */
+/**
+ * The size of the text a message was delivered without, as its header says it, and the most a message holds
+ * where that is not there or cannot be read.
+ */
 function sizeSaid(message) {
   const said = headerOf(storedMessage(message), SIZE);
   return /^\d+$/.test(said ?? '') ? Number(said) : MAX_PAYLOAD_BYTES;
