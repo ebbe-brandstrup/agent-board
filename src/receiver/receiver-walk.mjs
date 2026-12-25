@@ -2,18 +2,11 @@ import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { fitsWake, framed, RENEWAL_NOTE, wakeRoom, wakeText } from './frame.mjs';
 import { handOverCommand } from './harness-rows.mjs';
+import { ASKS } from './receiver-asks.mjs';
+import { armedWaiter, leased, waiterEnded, waiterEndedQuietly } from './waiter.mjs';
 
-/** The kinds of ask a receiver's walk makes, each answered as `receiverWalk` says. */
-export const ASKS = Object.freeze({
-  process: 'process', time: 'time', arm: 'arm', armed: 'armed', startRun: 'start-run', lastWake: 'last-wake',
-  heartbeat: 'heartbeat', wait: 'wait', next: 'next', count: 'count', commit: 'commit', facts: 'facts', run: 'run',
-});
-
-/** A receiver's walk, as an ask nothing answers names it (`answeredWalk`). */
-export const RECEIVER_WALK = "a receiver's walk";
-
-/** How many times a waiting receiver renews its heartbeat within the presence lease it writes. */
-export const HEARTBEATS_PER_LEASE = 3;
+export { ASKS, RECEIVER_WALK } from './receiver-asks.mjs';
+export { armedWaiter, RENEWALS_PER_LEASE } from './waiter.mjs';
 
 /**
  * The longest a receiver waits on the board at once. Between waits it learns whether a newer
@@ -24,10 +17,14 @@ export const WAIT_SLICE_MS = 500;
 
 const NOW = Object.freeze({ ask: ASKS.time });
 
+/** Asks for the member's kept reads, asking no longer than `until`, when the waiter lease's next renewal is due. */
+const keptReadsUntil = (until) => ({ ask: ASKS.keptReads, until });
+
 /**
  * The rule of one receiver of a member's session, as the asks it makes of the board, its process
- * and the time: it arms itself as the member's receiver, keeps the member's heartbeat, and wakes the
- * session through the harness's row with the member's unread messages.
+ * and the time: it arms itself as the member's receiver, keeps the member's record of it as its
+ * waiter (`armedWaiter`), and wakes the session through the harness's row with the member's unread
+ * messages.
  *
  * **A wake** carries the oldest unread messages not yet handed to the session's run, as many as fit
  * within the row's `maxBytes` (`wakeText`), framed by `framed`, and says how many more wait. What
@@ -49,130 +46,164 @@ const NOW = Object.freeze({ ask: ASKS.time });
  * it.
  *
  * **A receiver settles nothing**: a message stays unread until a session's own prompt-side event
- * marks it read. A receiver that starts a new run of its session starts it once it is armed and
- * before it waits for anything. A wake whose command fails is reported for each message it held,
- * which reach only a later run.
+ * marks it read. A run of a session is handed each message at most once, whether or not its read is
+ * ever recorded, apart from the run's start, which is not ordered against the run's other
+ * receivers. A receiver that starts a new run of its session starts it once it is armed and before
+ * it waits for anything, handed nothing, so a message handed to an earlier run and never read, as
+ * one whose process ended before it showed the message, is handed to the new run, as it is to the
+ * member's next session. A command hand-over that fails is reported for each message it held, and
+ * those messages are released from the run's hand-overs, so the run is handed them again at the next
+ * look the interval allows.
  *
- * **A receiver renews itself at its row's longest wait**, `longestWait`, so its harness never ends
- * it first: a receiver whose row hands over by exiting commits a wake of no message and hands over
- * `RENEWAL_NOTE`, whose turn arms the session's next receiver. The interval does not hold a renewal
+ * **A receiver renews itself at its row's longest wait**, `longestWait`, counted from the walk's
+ * first ask of the time, before it reads its harness process and arms, as its harness counts a
+ * hook's time from the hook's start; what the door does before running the walk is not counted, and
+ * the row's longest wait leaves room for it. So its harness never ends it first: a receiver whose row
+ * hands over by exiting commits a wake of no message and hands over `RENEWAL_NOTE`, whose turn arms
+ * the session's next receiver, so an idle session stays reachable however long it is idle. The interval does not hold a renewal
  * back, since the session would hear nothing after it. A renewal the board refuses, because another
  * receiver woke the session since this one's last known wake, ends the receiver as displaced by a
- * newer one, waking nothing. A row with no longest wait never renews. A `timeout` before the row's
- * longest wait ends the receiver quietly, waking nothing, so no setting wakes the session more often
+ * newer one, waking nothing. A row with no longest wait never renews. A `timeout`, counted from the
+ * arming, before the row's longest wait ends the receiver quietly, waking nothing, so no setting wakes the session more often
  * than the interval allows.
  *
- * The receiver does not arm where its session has already ended or it is asked to stop. It ends,
+ * The receiver does not arm where its session has already ended, it is asked to stop, it is
+ * given no time left (a `timeout` of 0 or less), which ends it at its timeout, or its row keeps its
+ * run for its harness process and that process cannot be read, since a wake of such a run must name
+ * the process holding it; where the process is gone nobody is there to wake, and the messages go to
+ * the next run. It ends,
  * handing nothing more over, once a newer receiver is armed for the member or none is, once its
  * session has ended, once it is asked to stop, at its timeout or at its row's longest wait; it
  * checks each before every look and again before committing a wake. A row that hands over by
- * exiting ends the receiver at its first wake. While it waits it renews the member's presence for
- * `presence` milliseconds, a `HEARTBEATS_PER_LEASE`th of that apart.
+ * exiting ends the receiver at its first wake.
  *
- * **A receiver that ends while it is still the member's armed one withdraws the member's presence**
- * as the last thing it does, before its walk returns, so before an exit hand-over's process ends,
- * whatever ended it: the member is not present once nothing of its session is waiting for a
- * message, rather than for the rest of the lease its last heartbeat wrote.
- * A receiver a newer one retired leaves presence to the newer one. A receiver that ends by a thrown
- * error withdraws the same way where the board can still be reached, and throws its error: a
- * withdrawal that fails too does not replace it. Presence is withdrawn by a heartbeat of no lease. A
- * newer receiver armed between the check and the withdrawal has its presence withdrawn for at most
- * a third of the lease, until its next heartbeat.
+ * **A receiver keeps its member's record** (`armedWaiter`): it arms by recording its arming, with its
+ * waiter lease of `presence` and its harness process, and renews that waiter lease a
+ * `RENEWALS_PER_LEASE`th of it apart while it waits. Before its walk returns, so before an exit
+ * hand-over's process ends, whatever ended it, it records its waiter ended: the member's waiter is not
+ * attached once nothing of its session is waiting for a message, rather than for the rest of the
+ * lease. Where its session has ended by then, whatever it saw first, it records first that its
+ * harness process ended. A receiver retired by a newer arming changes nothing of the record, as the
+ * record's rules decide. A receiver that ends by a thrown error records its end the same way where
+ * the board can still be reached, and throws its error: a write that fails too does not replace it.
+ *
+ * **A receiver asks again for its member's kept reads** (`askedForKept`): once it is armed and after
+ * each renewal of its waiter lease, so a read the board did not answer when the session's model was
+ * shown it is asked for while the receiver serves. Each ask ends by the lease's next renewal, so
+ * asking never costs the member its lease; a receiver that is ending does not ask, as the time a
+ * stopped receiver has is for recording its end, and the member's next read step asks.
  *
  * Each ask is of the walk's member, and is answered by the value passed back to `next`, as
  * `answeredWalk` runs it; an answer that fails is thrown into the walk at its ask:
  * - `{ ask: ASKS.process }`: `{ stopped, sessionEnded }`, whether the receiver is asked to stop and whether its session has ended.
  * - `{ ask: ASKS.time }`: the time, in milliseconds.
- * - `{ ask: ASKS.arm, receiver }`: nothing, once `receiver` is the member's armed receiver.
+ * - `{ ask: ASKS.harnessProcess }`: the harness process the session runs in, undefined where it cannot be read.
  * - `{ ask: ASKS.armed }`: the member's armed receiver, undefined where none is armed.
- * - `{ ask: ASKS.startRun, session }`: nothing, once a new run of `session` is started.
+ * - `{ ask: ASKS.presence }`: the member's presence, `{ present, receiver?, session?, harness? }`, from its own record as
+ *   its last write left it, as the board's `ownPresence` reads it.
+ * - `{ ask: ASKS.record, event }`: anything, once `event` (`member-events.mjs`) is recorded on the member's record.
+ * - `{ ask: ASKS.startRun, session, holder, keptForItsHolder }`: nothing, once a run of `session` is
+ *   started, or kept where `keptForItsHolder` and the harness process `holder` holds it.
  * - `{ ask: ASKS.lastWake }`: the time of the member's last wake, undefined where it was never woken.
- * - `{ ask: ASKS.heartbeat, lease }`: anything, once the member is present for `lease` milliseconds from now; 0 withdraws it.
  * - `{ ask: ASKS.wait, ms }`: nothing, once `ms` milliseconds have passed.
- * - `{ ask: ASKS.next, session, timeout, except }`: the oldest unread message to the member not handed
- *   to `session`'s run nor in `except`, waiting up to `timeout` milliseconds; undefined where none comes.
- * - `{ ask: ASKS.count, session }`: how many unread messages wait for `session`'s run.
- * - `{ ask: ASKS.commit, session, ids, at, follows }`: whether the board committed the wake.
+ * - `{ ask: ASKS.keptReads, until }`: anything, once the member's kept reads were asked for, whatever came of it,
+ *   by the time `until` at the latest.
+ * - `{ ask: ASKS.next, session, holder, timeout, except }`: the oldest unread message to the member not
+ *   handed to `session`'s run nor in `except`, waiting up to `timeout` milliseconds; undefined where none comes.
+ * - `{ ask: ASKS.count, session, holder }`: how many unread messages wait for `session`'s run.
+ * - `{ ask: ASKS.commit, session, ids, at, follows, holder }`: whether the board committed the wake.
+ *
+ * Every ask of `session`'s run names `holder`, the harness process the run is kept for where the row
+ * keeps it for one, and undefined otherwise: the board reads and changes the run as that process
+ * holds it, so a run another process holds was handed nothing this receiver passes over.
  * - `{ ask: ASKS.facts, reader, id }`: the message's facts as `reader` is shown them.
+ * - `{ ask: ASKS.release, session, holder, ids }`: nothing, once the messages `ids` are no longer handed to `session`'s run.
  * - `{ ask: ASKS.run, argv }`: `{ status }` once the command has run, 0 where it succeeded.
+ * - `{ ask: ASKS.serving }`: nothing, once whoever started the receiver is told that it is armed and
+ *   serves its session; asked once, after the arming and before the first look, and never by a
+ *   receiver that does not arm.
  *
  * @param {object} input
  * @param {MemberId} input.member
  * @param {object} input.harness the harness's row
  * @param {SessionId} input.session the harness's session, whose run each wake hands messages to
- * @param {boolean} [input.newRun] whether this receiver starts a new run of its session
+ * @param {{ keptForItsHolder: boolean }} [input.runStart] the run of its session this receiver starts,
+ *   as its row says (`runStartOf`); undefined where the session's run goes on
+ * @param {boolean} [input.atTurnEnd] whether it is started for its session's turn end, so it arms only
+ *   where the session needs a receiver of its own (`armingGrounds`)
  * @param {number} [input.timeout] milliseconds after which the receiver ends, where that comes before its row's `longestWait`
- * @param {number} input.presence the board's presence lease
+ * @param {number} input.harnessEnd the board's harness-end lease, as `harnessEnded` watches for it
+ * @param {number} input.presence the board's presence lease: the milliseconds each arming and renewal
+ *   of the receiver's waiter lease keeps the member present
  * @param {number} input.interval the board's wake interval: the fewest milliseconds between two
  *   wakes, above 0, as the board's configuration holds it
  * @param {BoardId} input.receiver this receiver's own id
  * @returns {Generator<object, { handedOver: string[], failed: { id: string, status: unknown }[], ended: string,
  *   exit?: { stream: string, status: number, text: string } }, unknown>} whose result is the ids handed
  *   over, the hand-overs that failed, and why it ended: `handed-over` or `renewed` (with the `exit` its
- *   row makes), `newer-receiver`, `not-armed`, `session-ended`, `stopped` or `timeout`
+ *   row makes), `newer-receiver`, `not-armed`, `not-needed`, `session-ended`, `stopped`, `timeout`, or
+ *   `harness-process-unknown` where the row keeps its run for its harness process and that process
+ *   cannot be read, as when it is quitting or was killed: such a receiver arms nothing and commits no
+ *   wake, so every run a row keeps for its process names the process holding it
  * @throws {BoardRefusal} `bad-record`, before any ask, for a session that is not a `SessionId`; any
  *   failed answer it does not take as the board's answer, a failure to commit a wake included
  */
-export function* receiverWalk({ member, harness, session, newRun = false, timeout = Infinity, interval, presence, receiver }) {
+export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = false, timeout = Infinity, interval, presence, harnessEnd, receiver }) {
   requireSessionId(session);
+  const startedAt = yield NOW;
   const outcome = { handedOver: [], failed: [] };
   const endedFirst = endedInItsProcess(yield { ask: ASKS.process });
   if (endedFirst !== undefined) return { ...outcome, ended: endedFirst };
-  yield { ask: ASKS.arm, receiver };
+  if (timeout <= 0) return { ...outcome, ended: 'timeout' };
+  const harnessProcess = yield { ask: ASKS.harnessProcess };
+  if (runStart?.keptForItsHolder && harnessProcess === undefined) return { ...outcome, ended: 'harness-process-unknown' };
+  const arming = yield* armedWaiter({ session, receiver, presence, harness: harnessProcess, atTurnEnd });
+  if (arming === undefined) return { ...outcome, ended: 'not-needed' };
+  const { waiter, renewalDue } = arming;
+  yield { ask: ASKS.serving };
+  yield keptReadsUntil(renewalDue);
   let ended;
   try {
-    ended = yield* served({ member, harness, session, newRun, timeout, interval, presence, receiver, outcome });
+    ended = yield* served({ member, harness, session, runStart, harnessProcess, startedAt, timeout, interval, receiver, waiter, renewalDue, outcome });
   } catch (error) {
-    yield* withdrawnQuietly(receiver);
+    yield* waiterEndedQuietly(waiter, harnessEnd);
     throw error;
   }
-  yield* withdrawnWhileArmed(receiver);
+  yield* waiterEnded(waiter, harnessEnd);
   return ended;
 }
 
-function* withdrawnWhileArmed(receiver) {
-  if (receiver.equals(yield { ask: ASKS.armed })) yield { ask: ASKS.heartbeat, lease: 0 };
-}
-
-/** Where the withdrawal fails too, the error being thrown stays the one the caller learns of; presence lapses with its lease. */
-function* withdrawnQuietly(receiver) {
-  try {
-    yield* withdrawnWhileArmed(receiver);
-  } catch {
-    // reported by the error that ended the receiver
-  }
-}
-
 /** Serves the session as the member's armed receiver until the receiver must end; `receiverWalk` says how. */
-function* served({ member, harness, session, newRun, timeout, interval, presence, receiver, outcome }) {
-  if (newRun) yield { ask: ASKS.startRun, session };
+function* served({ member, harness, session, runStart, harnessProcess, startedAt, timeout, interval, receiver, waiter, renewalDue: firstRenewalDue, outcome }) {
+  const holder = yield* startedRun(session, runStart, harnessProcess);
   const handOver = HAND_OVERS[harness.handOver.by];
-  const { deadline, renews } = endOf(harness.longestWait, yield NOW, timeout);
+  const { deadline, renews } = endOf({ longestWait: harness.longestWait, startedAt, now: yield NOW, timeout });
   let lastWake = yield { ask: ASKS.lastWake };
   let wakeFrom = nextWakeFrom(lastWake, interval, yield NOW);
-  let heartbeatDue = -Infinity;
+  let renewalDue = firstRenewalDue;
   for (;;) {
     const ended = yield* whyItMustEnd(receiver);
     if (ended !== undefined) return { ...outcome, ended };
     let now = yield NOW;
-    if (now >= deadline) return { ...outcome, ...(renews ? yield* handOver.atLongestWait({ harness, session, lastWake }) : { ended: 'timeout' }) };
-    if (now >= heartbeatDue) {
-      heartbeatDue = yield* keptHeartbeat(now, presence);
+    if (now >= deadline) return { ...outcome, ...(renews ? yield* handOver.atLongestWait({ harness, session, holder, lastWake }) : { ended: 'timeout' }) };
+    if (now >= renewalDue) {
+      renewalDue = yield* leased(waiter, 'renewed');
+      yield keptReadsUntil(renewalDue);
       now = yield NOW;
     }
-    const { sleep, look } = pauseBefore({ now, deadline, heartbeatDue, wakeFrom });
+    const { sleep, look } = pauseBefore({ now, deadline, renewalDue, wakeFrom });
     if (sleep !== undefined) {
       yield { ask: ASKS.wait, ms: sleep };
       continue;
     }
-    const first = yield { ask: ASKS.next, session, timeout: look };
+    const first = yield { ask: ASKS.next, session, holder, timeout: look };
     if (first === undefined) continue;
-    const gathered = yield* gatheredWake({ member, harness, session, first });
+    const gathered = yield* gatheredWake({ member, harness, session, holder, first });
     const endedWhileGathering = yield* whyItMustEnd(receiver);
     if (endedWhileGathering !== undefined) return { ...outcome, ended: endedWhileGathering };
-    const waitingAfter = Math.max(0, (yield { ask: ASKS.count, session }) - gathered.length);
+    const waitingAfter = Math.max(0, (yield { ask: ASKS.count, session, holder }) - gathered.length);
     const at = yield NOW;
-    if (!(yield { ask: ASKS.commit, session, ids: gathered.map(({ id }) => id.toString()), at, follows: lastWake })) {
+    if (!(yield { ask: ASKS.commit, session, ids: gathered.map(({ id }) => id.toString()), at, follows: lastWake, holder })) {
       ({ lastWake, wakeFrom } = yield* afterRefusedCommit({ followed: lastWake, at, interval }));
       continue;
     }
@@ -180,15 +211,22 @@ function* served({ member, harness, session, newRun, timeout, interval, presence
     wakeFrom = at + interval;
     const wake = yield* committedWake({ member, gathered, waitingAfter });
     if (wake.ids.length === 0) continue;
-    const handedOver = yield* handOver.wake({ harness, session, wake, outcome });
+    const handedOver = yield* handOver.wake({ harness, session, holder, wake, outcome });
     if (handedOver !== undefined) return { ...outcome, ...handedOver };
   }
 }
 
-/** Renews the member's presence for `presence` milliseconds, and says when the next heartbeat is due. */
-function* keptHeartbeat(now, presence) {
-  yield { ask: ASKS.heartbeat, lease: presence };
-  return now + presence / HEARTBEATS_PER_LEASE;
+/**
+ * Starts the run its row says the receiver starts, if any.
+ *
+ * @returns {Generator<object, import('../process-identity.mjs').HarnessProcess | undefined, unknown>} the
+ *   harness process each wake names as the run's holder, where the row keeps the run for it, which
+ *   the walk has read before it gets here; undefined otherwise
+ */
+function* startedRun(session, runStart, holder) {
+  if (runStart === undefined) return undefined;
+  yield { ask: ASKS.startRun, session, holder, keptForItsHolder: runStart.keptForItsHolder };
+  return runStart.keptForItsHolder ? holder : undefined;
 }
 
 /**
@@ -204,13 +242,14 @@ function* afterRefusedCommit({ followed, at, interval }) {
 }
 
 /**
- * When the receiver stops waiting, and whether it renews then: at its row's longest wait it renews,
- * as its row does; at a `timeout` before that it ends quietly.
+ * When the receiver stops waiting, and whether it renews then: at its row's longest wait from
+ * `startedAt` it renews, as its row does; at a `timeout` from `now` before that it ends quietly.
  */
-function endOf(longestWait, now, timeout) {
-  const renewsAt = now + longestWait;
-  if (renewsAt <= now + timeout) return { deadline: renewsAt, renews: true };
-  return { deadline: now + timeout, renews: false };
+function endOf({ longestWait, startedAt, now, timeout }) {
+  const renewsAt = startedAt + longestWait;
+  const endsAt = now + timeout;
+  if (renewsAt <= endsAt) return { deadline: renewsAt, renews: true };
+  return { deadline: endsAt, renews: false };
 }
 
 /**
@@ -223,12 +262,13 @@ function nextWakeFrom(lastWake, interval, now) {
 
 /**
  * How the receiver waits next: it sleeps until the interval allows a wake, and looks otherwise, each
- * for no longer than a slice, nor past its deadline or its next heartbeat.
+ * for no longer than a slice, nor past its deadline or its waiter lease's next renewal, and for no
+ * time at all where one of those has already passed, as asks for kept reads can take it past one.
  *
  * @returns {{ sleep: number } | { look: number }} milliseconds
  */
-export function pauseBefore({ now, deadline, heartbeatDue, wakeFrom }) {
-  const wait = Math.min(WAIT_SLICE_MS, deadline - now, heartbeatDue - now);
+export function pauseBefore({ now, deadline, renewalDue, wakeFrom }) {
+  const wait = Math.max(0, Math.min(WAIT_SLICE_MS, deadline - now, renewalDue - now));
   return now < wakeFrom ? { sleep: Math.min(wait, wakeFrom - now) } : { look: wait };
 }
 
@@ -239,10 +279,10 @@ export function pauseBefore({ now, deadline, heartbeatDue, wakeFrom }) {
  *
  * @returns {Generator<object, { id: BoardId, frame: string }[], unknown>}
  */
-function* gatheredWake({ member, harness, session, first }) {
+function* gatheredWake({ member, harness, session, holder, first }) {
   const gathered = [];
   const { maxBytes, lineEndBytes } = harness;
-  for (let message = first; message !== undefined; message = yield { ask: ASKS.next, session, timeout: 0, except: gathered.map(({ id }) => id) }) {
+  for (let message = first; message !== undefined; message = yield { ask: ASKS.next, session, holder, timeout: 0, except: gathered.map(({ id }) => id) }) {
     const frame = framed(message, { reader: member, maxBytes: wakeRoom(maxBytes, lineEndBytes), lineEndBytes });
     if (!fitsWake([...gathered.map((each) => each.frame), frame], maxBytes, lineEndBytes)) break;
     gathered.push({ id: message.id, frame });
@@ -276,17 +316,17 @@ const HAND_OVERS = {
       outcome.handedOver.push(...wake.ids);
       return { ended: 'handed-over', exit: exitOf(harness, wake.text) };
     },
-    *atLongestWait({ harness, session, lastWake }) {
+    *atLongestWait({ harness, session, holder, lastWake }) {
       const at = yield NOW;
-      if (!(yield { ask: ASKS.commit, session, ids: [], at, follows: lastWake })) return { ended: 'newer-receiver' };
+      if (!(yield { ask: ASKS.commit, session, ids: [], at, follows: lastWake, holder })) return { ended: 'newer-receiver' };
       return { ended: 'renewed', exit: exitOf(harness, RENEWAL_NOTE) };
     },
   },
   command: {
-    *wake({ harness, session, wake, outcome }) {
+    *wake({ harness, session, holder, wake, outcome }) {
       const { status } = yield { ask: ASKS.run, argv: handOverCommand(harness, { session, text: wake.text }) };
       if (status === 0) outcome.handedOver.push(...wake.ids);
-      else outcome.failed.push(...wake.ids.map((id) => ({ id, status })));
+      else yield* failedHandOver({ session, holder, wake, status, outcome });
       return undefined;
     },
     *atLongestWait() {
@@ -294,6 +334,12 @@ const HAND_OVERS = {
     },
   },
 };
+
+/** Reports a command hand-over that failed for each message it held, and releases them, so the run is handed them again. */
+function* failedHandOver({ session, holder, wake, status, outcome }) {
+  outcome.failed.push(...wake.ids.map((id) => ({ id, status })));
+  yield { ask: ASKS.release, session, holder, ids: wake.ids };
+}
 
 function exitOf(harness, text) {
   return { stream: harness.handOver.stream, status: harness.handOver.status, text };

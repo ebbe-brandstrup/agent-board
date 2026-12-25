@@ -1,5 +1,6 @@
-import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually, WATCHDOG_MS } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { meaningOfQueued } from '../src/records.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { connect, credsAuthenticator } from '@nats-io/transport-node';
@@ -22,6 +23,9 @@ const natsServer = natsServerPerFile();
 
 /** How long a request of the pause case waits for its answer before it is asked again. */
 const SHORT_REQUEST_WAIT_MS = 250;
+
+/** A listen's `--timeout` past the watchdog, which fails the case where the listen's process stays for its own timeout rather than ending with its connection. */
+const LONGER_THAN_A_CASE_WAITS = String(10 * WATCHDOG_MS);
 
 /** A command's answer with the message id it names written as `<id>`, so answers about two ids compare. */
 const answerWithoutId = ({ status, value }, id) => ({ status, value: JSON.parse(JSON.stringify(value).replaceAll(id, '<id>')) });
@@ -73,10 +77,10 @@ describe('the NATS adapter', () => {
   const inAnAccount = async () => opened({ account: await natsServer.account() });
   afterEach(() => board?.close());
 
-  test('a listen waiting on the board settles as no-board, exit 1, once its server goes', async (t) => {
+  test('a listen waiting on the board settles as no-board, exit 1, once its server goes, its process ending long before its own timeout', async (t) => {
     const on = await opened();
     const { waits } = await listenWaiting(t, on.server, critic);
-    const listening = runBoard(['listen', '--as', critic, '--timeout', '60000'], on.envOf(critic));
+    const listening = runBoard(['listen', '--as', critic, '--timeout', LONGER_THAN_A_CASE_WAITS], on.envOf(critic));
     await waits(listening);
     await on.server.stop();
     const { status, value } = valueOf(await listening);
@@ -243,7 +247,7 @@ describe('A13 delivered and read are facts on the board', () => {
     const missing = await board.run(['read', absent, '--as', outsider]);
     assert.deepEqual([unreadable.status, unreadable.value.refused], [1, 'unknown-message']);
     assert.deepEqual(answerWithoutId(unreadable, id), answerWithoutId(missing, absent));
-    assert.deepEqual(await board.run(['read', id, '--as', critic]), { status: 0, value: { read: id, queued: 'no-forwarder' } });
+    assert.deepEqual(await board.run(['read', id, '--as', critic]), { status: 0, value: { read: id, queued: 'no-forwarder', means: meaningOfQueued('read', 'no-forwarder') } });
   });
 
   test('the facts of a message its reader may not read are answered exactly as those of a message the board does not hold', async () => {

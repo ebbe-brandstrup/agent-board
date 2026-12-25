@@ -1,11 +1,13 @@
 import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { chmod, mkdir } from 'node:fs/promises';
+import { chmod } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
+import { publish } from '../src/local/publication.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
-import { writeInBoard } from '../src/local/board-folders.mjs';
+import { writeInBoard } from './support/places/local/board-writes.mjs';
+import { boardFolderInThisForm } from '../src/local/folder-opening.mjs';
 import { acknowledgeRequest, ASKS, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { BoardId } from '../src/ids.mjs';
@@ -22,8 +24,9 @@ const newScratch = scratchFolders('board-backlog-');
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
 const { DatabaseSync } = await loadSqlite();
-/** The instant the backlog's posts are stamped with, taken from no clock. */
+/** The instant the backlog's posts and its publication's temporaries are stamped with, taken from no clock, as text and in milliseconds. */
 const AT = '2026-12-08T10:00:00.000Z';
+const AT_MS = 1_796_724_000_000;
 
 describe("a member's acknowledgement, a request in its outbox like any other", () => {
   let board;
@@ -58,20 +61,15 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
     assert.equal(typeof (await board.run(['facts', id, '--as', MEMBERS.critic])).value.delivered, 'string', 'the board still holds the message');
   });
 
-  for (const [hold, how] of [['BEGIN IMMEDIATE', 'for writing'], ['BEGIN EXCLUSIVE', 'for reading and writing']]) {
+  for (const [against, how] of [['IMMEDIATE', 'for writing'], ['EXCLUSIVE', 'for reading and writing']]) {
     test(`made while another connection holds the record ${how}, is written to the record once the record is let go, by the same forwarder`, async () => {
       await board.start();
       const id = await post('held');
       const taken = await board.port().take(critic);
       assert.equal(taken.message.id.toString(), id);
-      const holder = new DatabaseSync(files.folder.record);
-      holder.exec(hold);
-      try {
-        await taken.ack();
-      } finally {
-        holder.exec('ROLLBACK');
-        holder.close();
-      }
+      const release = await board.holdDelivery({ against });
+      await taken.ack();
+      await release();
       assert.deepEqual(await recordedAcknowledged(id), []);
     });
   }
@@ -93,16 +91,17 @@ describe("a member's acknowledgement, a request in its outbox like any other", (
 /** A post between members the grants let, neither the critic whose acknowledgements the cases watch. */
 const MARKER = { from: MEMBERS.builder, to: MEMBERS.orchestrator };
 
-/** A board whose record holds a backlog of posts to the critic, none acknowledged in the record, decided in one transaction. */
+/** A board named this build's form, whose record holds a backlog of posts to the critic, none acknowledged in the record, decided in one transaction, and whose views show it, as a forwarder's pass leaves them. */
 async function boardWithBacklog(count) {
   const folder = boardFolder(path.join(await newScratch(), 'board'));
-  await mkdir(folder.root);
+  await boardFolderInThisForm(folder.root, systemTiming.clock.now);
   await writeInBoard(folder.root, path.join(folder.grants, 'members.json'), JSON.stringify(GRANTS), systemTiming.clock.now);
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   const ids = Array.from({ length: count }, () => BoardId.fresh(systemClock));
   const at = AT;
   try {
     await record.decideAll(ids.map((id) => () => ({ outcome: 'recorded', records: [newPost({ id, from: builder, to: critic, text: 'waiting', verifiedBy: 'grants-alone', at, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: builder, at })] })));
+    await publish(folder, record, { now: () => AT_MS });
   } finally {
     record.close();
   }

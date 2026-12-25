@@ -1,0 +1,57 @@
+import { BoardId } from '../ids.mjs';
+import { handedItem, readOrStandIn } from '../unreadable.mjs';
+import { handedTo } from '../wake-record.mjs';
+import { definedMembersFolders } from './board-folders.mjs';
+import { firstFound } from './board-waits.mjs';
+import { readViews } from './view-reads.mjs';
+import { readWakeRecord } from './wake-records.mjs';
+
+/**
+ * Waits for the oldest post to the member whose read its head does not show, that was not handed
+ * to `run`, a session's current run as the harness process `holder` holds it (`{ session, holder }`),
+ * and is not in `except`. The head is read before the wake record,
+ * so a message read and dropped from the wake record between the two can be given here; the
+ * receiver's check of the read once its wake is committed is what keeps it from a run that has read
+ * it. One the board holds and cannot read is given as its stand-in, in its turn. Refused
+ * `not-granted` for a member the grants do not define, as `unreadCount` is (`definedMembersFolders`).
+ *
+ * @param {import('./board-waits.mjs').Waiting} waiting
+ * @returns {Promise<object | undefined>} undefined where none came by `timeout` or the command's deadline
+ */
+export async function nextUnread(folder, member, run, timeout, except, waiting) {
+  const own = await definedMembersFolders(folder, member);
+  const post = await firstFound(() => firstWaiting(folder, own, run, except), timeout, waiting);
+  return post === undefined ? undefined : handedItem(post);
+}
+
+/** @returns {Promise<number>} how many unread messages `nextUnread` would give the run now, one after another */
+export async function unreadCount(folder, member, run) {
+  const own = await definedMembersFolders(folder, member);
+  return readViews(folder, async (views) => (await waitingFor(views, own, run, new Set())).length);
+}
+
+/** The oldest unread post to the member that the run was not handed and `except` does not name; undefined for none. */
+async function firstWaiting(folder, own, run, except) {
+  return readViews(folder, async (views) => {
+    const [next] = await waitingFor(views, own, run, except);
+    return next === undefined ? undefined : postOrStandIn(views, BoardId.parse(next));
+  });
+}
+
+/** The post `id` of the member's, or its stand-in where the record holds it and cannot be read; undefined where the views link none. */
+export async function postOrStandIn(views, id) {
+  const message = await views.message(id, ['post']);
+  return readOrStandIn(id, message.post);
+}
+
+/**
+ * The ids of the unread posts to the member, as of the views' mark, oldest first, that the run was not
+ * handed and `except` does not name.
+ *
+ * @param {{ session: import('../session-id.mjs').SessionId, holder?: object }} run the session's run, as the harness process `holder` holds it
+ */
+async function waitingFor(views, own, { session, holder }, except) {
+  const { unread } = await views.head(own.member);
+  const handed = handedTo((await readWakeRecord(own)).record, session, holder);
+  return unread.filter((id) => !handed.has(id) && !except.has(id));
+}

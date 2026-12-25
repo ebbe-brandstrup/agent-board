@@ -1,0 +1,17 @@
+{
+  "recorded": "pi 1.10.0, T9's recording probe: the message_start of `pi -p`'s prompt as it enters the conversation, whole, from ~/.cache/agent-board-never-silent/probe/pi/t9/dumps/p1/008-message_start.json; the session id is the extension context's",
+  "sessionId": "01a29b44-ab64-72e9-bfb9-056d195f0646",
+  "event": {
+    "type": "message_start",
+    "message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Reply with just: one"
+        }
+      ],
+      "timestamp": 1797901298595
+    }
+  }
+}

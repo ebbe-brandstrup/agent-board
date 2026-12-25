@@ -1,7 +1,8 @@
 import { decideRequest as decideByTheRule, isDeferred as isDeferredByTheRule, kindAsking, requestOrUndefined } from '../forwarder/decisions.mjs';
 import { membersFolderRefusal, outboxOrigin } from './folder-owner.mjs';
 
-export { factsShownTo, isDecided, isSettled, isShownTo, messageShownTo, refuseMarkUnlessRecipient, requestOrUndefined } from '../forwarder/decisions.mjs';
+export { isDecided, isSettled, requestOrUndefined } from '../forwarder/decisions.mjs';
+export { factsShownTo, isShownTo, messageShownTo, refuseMarkUnlessRecipient } from '../forwarder/message-shown.mjs';
 
 /**
  * Decides one request from a local outbox by the board's one rule (`decideRequest` in

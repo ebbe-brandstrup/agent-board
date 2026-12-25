@@ -1,0 +1,4 @@
+{
+  "name": "agent-board",
+  "description": "Puts a Claude Code session on the agent board as the member BOARD_MEMBER names: a message posted to it wakes the session, idle or busy, and the board records what the session reads and whether it is in a turn."
+}

@@ -8,6 +8,10 @@ import { credentialFrom } from '../../../../src/nats/credential.mjs';
 import { issue } from '../../../../src/nats/installation.mjs';
 import { keep } from '../../../../src/nats/keeper.mjs';
 import { openNatsBoard } from '../../../../src/nats/adapter.mjs';
+import { BUCKETS } from '../../../../src/nats/layout.mjs';
+import { SUBJECTS } from '../../../../src/nats/subjects.mjs';
+import { connect, credsAuthenticator } from '@nats-io/transport-node';
+import { Kvm } from '@nats-io/kv';
 import { systemTiming } from '../../values/clock.mjs';
 import { afterAPass } from '../pass-marker.mjs';
 import { beganWith, CASE_WAKE_INTERVAL_MS } from '../case-boards.mjs';
@@ -33,12 +37,14 @@ import { startNatsServer } from './server.mjs';
  *   minted with other permissions, in place of the member's. `openPort(member, timing, keeper?)` opens
  *   one the same way and returns `{ port, close }` at once, for a case that closes a port of its own
  *   before the board.
- * - `present(member)` resolves to whether `member` is present, as the board's port answers it: a
- *   port the board opens in this process as that member, once for each member asked about, under
+ * - `present(member)` resolves to whether `member` is present, as the board's port answers `present`:
+ *   a port the board opens in this process as that member, once for each member asked about, under
  *   the credential its keeper holds then.
  *   A case waits for a member's presence by asking this again, since the board signals no change of
  *   presence, and a watch on the folder the local board holds it in, on macOS's FSEvents, starts
  *   late enough to miss the write; each ask goes through the port in this process, so it starts no process.
+ * - `placeRecordText(member, text)` puts `text` under the member's key in the `presence` bucket,
+ *   as the installation's administrator, as a board written by an earlier version holds it there.
  * - `server` is the server's keys, or the account's where the board is made in one it is given.
  * - `grant(table, name?)` writes a table into the grants folder its forwarders read, and issues every
  *   member's credential again under the tables together; `writeGrantsText(name, text)` writes a
@@ -71,7 +77,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
   let forwarders = [];
   let first;
   const keeperOf = (member) => keepers.get(member) ?? keepers.get(first);
-  const envOf = (member) => ({ ...process.env, BOARD_CONFIG: config, BOARD_KEEPER: keeperOf(member)?.socket ?? '' });
+  const envOf = (member) => ({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state'), BOARD_KEEPER: keeperOf(member)?.socket ?? '' });
   const runAs = async (member, args, input) => valueOf(await runBoard(args, envOf(member), input));
   const named = (args) => args[args.findIndex((arg) => arg === '--from' || arg === '--as') + 1];
   const pauseForwarders = async () => {
@@ -94,11 +100,19 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     port: (member, timing, keeper) => board.openPort(member, timing, keeper).port,
     present: (member) => {
       if (!presencePorts.has(member)) presencePorts.set(member, board.port(member));
-      return presencePorts.get(member).present(MemberId.parse(member));
+      return presencePorts.get(member).present(MemberId.parse(member)).then(({ present }) => present);
     },
     run: (args, input) => runAs(named(args), args, input),
     runText: (args, input) => runBoard(args, envOf(named(args)), input),
     as: (member) => ({ run: (args, input) => runAs(member, args, input) }),
+    placeRecordText: async (member, text) => {
+      const admin = await connect({ servers: server.url, authenticator: credsAuthenticator(new TextEncoder().encode(server.admin)) });
+      try {
+        await (await new Kvm(admin).open(BUCKETS.presence)).put(SUBJECTS.memberKey(MemberId.parse(member)), text);
+      } finally {
+        await admin.close();
+      }
+    },
     grant: async (table, name = 'members') => {
       tables.set(name, table);
       await writeFile(path.join(grantsFolder, `${name}.json`), JSON.stringify(table));
@@ -122,7 +136,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     removeGrantsTable: (name) => rm(path.join(grantsFolder, `${name}.json`)),
     afterAPass: (marker) => afterAPass(board, marker),
     start: async () => {
-      forwarders.push(await startForwarder({ ...process.env, BOARD_CONFIG: config }, home, { grantsFolder, signingSeed: server.signingSeed, url: server.url }));
+      forwarders.push(await startForwarder({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state') }, home, { grantsFolder, signingSeed: server.signingSeed, url: server.url }));
     },
     forwarderPids: () => forwarders.map(({ pid }) => pid),
     forwarderLines: async () => (await readFile(forwarders[0].output, 'utf8')).split('\n').filter((line) => line !== '').map((line) => JSON.parse(line)),
@@ -151,7 +165,10 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
   return board;
 }
 
-newNatsBoard.capabilities = Object.freeze({ refusesImpersonation: true });
+/** Why a NATS member dropped from the grants is not refused a listen by them. */
+const CREDENTIAL_CARRIES_GRANTS = "a NATS member listens under the credential it was issued, which carries the grants it was issued under and is refused once revoked, as the board's revocation cases show; the grants tables are the forwarder's alone, so no member's listen reads them";
+
+newNatsBoard.capabilities = Object.freeze({ refusesImpersonation: true, refusesListenOutsideGrants: CREDENTIAL_CARRIES_GRANTS });
 
 /** What this board verifies a sender by, where its grants entry names an operating-system user and where it does not. */
 newNatsBoard.verifiesSenders = Object.freeze({ withUser: 'credential', withoutUser: 'credential' });

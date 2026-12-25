@@ -1,0 +1,32 @@
+{
+  "recorded": "Claude Code 2.1.346, T1's probe: the PostToolUse hook's standard input in ~/.cache/agent-board-never-silent/probe/claude/dumps/20261212T092137.734-PostToolUse-71097.json, the home folder written as /home/someone",
+  "event": {
+    "session_id": "4b60c94c-fe3a-439a-9049-532f3d1a314b",
+    "transcript_path": "/home/someone/.claude/projects/-home-someone--cache-agent-board-never-silent-probe-claude-work/4b60c94c-fe3a-439a-9049-532f3d1a314b.jsonl",
+    "cwd": "/home/someone/.cache/agent-board-never-silent/probe/claude/work",
+    "prompt_id": "a864a38a-6e9a-4ab5-9473-b96c74d2b463",
+    "permission_mode": "bypassPermissions",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "echo hi",
+      "description": "Print hi to stdout"
+    },
+    "tool_response": {
+      "stdout": "hi",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false
+    },
+    "tool_use_id": "toolu_01T4M1RiaqkBTY2rb3XtEYJd",
+    "duration_ms": 989
+  }
+}

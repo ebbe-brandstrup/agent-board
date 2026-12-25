@@ -1,13 +1,13 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { isMembersFolder, makingRefusal, membersFolderRefusal } from '../src/local/folder-owner.mjs';
+import { makingRefusal, membersFolderRefusal } from '../src/local/folder-owner.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const grants = grantsFrom({ members: { 'run/builder': { user: 'alice' }, 'run/critic': {} } });
 const userIds = new Map([['alice', 501]]);
-const owned = (member, uid, given = { grants, userIds }) => isMembersFolder({ ...given, member, uid });
+const owned = (member, uid, given = { grants, userIds }) => membersFolderRefusal({ ...given, member, uid, what: 'the folder' }) === undefined;
 
 test("a member's folder is its own when the user its grants entry names owns it", () => {
   assert.equal(owned(builder, 501), true);

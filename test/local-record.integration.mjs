@@ -8,9 +8,14 @@ import { BoardId } from '../src/ids.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { isRunning, runProcess } from './support/places/run-board.mjs';
 
-/** A forwarder lease short enough to lapse while a case's forwarder is stopped. */
-const SHORT_FORWARDER_LEASE_MS = 1000;
+/**
+ * A forwarder lease short enough to lapse while a case's forwarder is stopped, and long enough for a
+ * running forwarder to keep on a loaded machine while a command runs: a command that finds the lease
+ * lapsed starts another forwarder, which takes the board over.
+ */
+const SHORT_FORWARDER_LEASE_MS = 5000;
 const STORE = new URL('../src/local/record-store.mjs', import.meta.url).href;
+const HOLD = new URL('../src/local/record-hold.mjs', import.meta.url).href;
 const RECORDS = new URL('../src/records.mjs', import.meta.url).href;
 const IDS = new URL('../src/ids.mjs', import.meta.url).href;
 const MEMBER_IDS = new URL('../src/member-id.mjs', import.meta.url).href;
@@ -24,7 +29,8 @@ function decidedInOwnProcess(file, id) {
     const { mkdirSync } = await import('node:fs');
     const path = await import('node:path');
     mkdirSync(path.dirname(${JSON.stringify(file)}), { recursive: true });
-    const { openRecordForWriting, RecordUnavailable } = await import(${JSON.stringify(STORE)});
+    const { openRecordForWriting } = await import(${JSON.stringify(STORE)});
+    const { RecordUnavailable } = await import(${JSON.stringify(HOLD)});
     const { newFact, newPost } = await import(${JSON.stringify(RECORDS)});
     const { BoardId } = await import(${JSON.stringify(IDS)});
     const { MemberId } = await import(${JSON.stringify(MEMBER_IDS)});
@@ -58,13 +64,11 @@ describe("the local board's record, which only forwarders write", () => {
   afterEach(() => board.close());
 
   const post = (text) => board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text]);
-  const listenAll = async () => {
+  /** The ids of the next `count` messages the critic is handed, each waited for, and then what a listen with a time limit answers. */
+  const heardThenNone = async (count) => {
     const heard = [];
-    for (;;) {
-      const { value } = await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '1500']);
-      if (value.none) return heard;
-      heard.push(value);
-    }
+    while (heard.length < count) heard.push((await board.run(['listen', '--as', MEMBERS.critic])).value.id);
+    return { heard, then: (await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '1500'])).value };
   };
   /** The number of live forwarder records, once it is `count`. */
   const liveRecords = (count) => eventually(signal, async () => (await liveForwarderRecords(files.folder.forwarders)).length, (live) => live === count, `${count} forwarder records are live`);
@@ -86,9 +90,10 @@ describe("the local board's record, which only forwarders write", () => {
     });
   }
 
+  const delivered = (id) => eventually(signal, async () => (await board.run(['facts', id, '--as', MEMBERS.critic])).value.delivered, (at) => typeof at === 'string', `${id} is delivered`);
   const hasEnded = (pid) => eventually(signal, () => isRunning(pid), (running) => !running, `forwarder ${pid} has ended`);
 
-  test("a forwarder resumed after another took over ends, leaving the successor's record, and the successor hands a post over; killed, its record lapses and a forwarder started then does too", async () => {
+  test("a forwarder resumed after another took over ends, leaving the successor's record, and the successor hands a post over; killed, its record lapses and a forwarder started after that does too", async () => {
     await replaceBoardWithShortLeases();
     await board.start();
     const resumeFirst = await board.pauseForwarders();
@@ -100,12 +105,13 @@ describe("the local board's record, which only forwarders write", () => {
     assert.equal(await liveRecords(1), 1, "the successor's record is live and the first's is gone");
     const posted = await post('after the first ended');
     assert.equal(posted.status, 0, JSON.stringify(posted.value));
-    assert.equal(isRunning(second), true);
+    assert.equal(await isRunning(second), true);
+    await delivered(posted.value.id);
     process.kill(second, 'SIGKILL');
-    await recordExpired();
-    await board.start();
-    const postedAgain = await post('after the successor was killed');
+    await eventually(signal, () => liveForwarderRecords(files.folder.forwarders), (live) => live.every(({ pid }) => pid !== String(second)), "the killed successor's record is not live");
+    const postedAgain = await post('after the successor was killed, by a command that starts a forwarder where none is live');
     assert.equal(postedAgain.status, 0, JSON.stringify(postedAgain.value));
-    assert.deepEqual((await listenAll()).map(({ id }) => id), [posted.value.id, postedAgain.value.id]);
+    await delivered(postedAgain.value.id);
+    assert.deepEqual(await heardThenNone(2), { heard: [posted.value.id, postedAgain.value.id], then: { none: true } });
   });
 });

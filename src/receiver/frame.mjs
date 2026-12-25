@@ -1,5 +1,6 @@
 import { BoardId, ULID_SOURCE } from '../ids.mjs';
-import { MEMBER_ID_SOURCE } from '../member-id.mjs';
+import { MEMBER_ID_SOURCE, MemberId } from '../member-id.mjs';
+import { isStandIn } from '../unreadable.mjs';
 
 /**
  * What a header says of its sender for each way the board verifies one (`VERIFIED_BY`), so a frame
@@ -12,7 +13,10 @@ const VOUCHED = Object.freeze({
   'grants-alone': 'not verified, taken by the board on the grants alone',
 });
 
-const HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) on thread ${ULID_SOURCE} from ${MEMBER_ID_SOURCE}, (?:${Object.values(VOUCHED).join('|')}), \\d+ characters follow:\\n`, 'g');
+/** What a header says after the message's id where the message cannot be read. */
+const UNREADABLE = 'cannot be read';
+
+const HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join('|')}), \\d+ characters follow|${UNREADABLE}):\\n`, 'g');
 
 /** The most digits a body's length is written with, for sizing a bounded frame before its body is known. */
 const LENGTH_DIGITS = 7;
@@ -38,13 +42,17 @@ const LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
  * Every line of the sender's text is marked, wherever a reader may break it, so none of it stands
  * where a header or a closing line stands, for a reader of the session as for `framedIds`.
  *
- * @param {{ id: BoardId, thread: BoardId, from: MemberId, text: string, verifiedBy: string }} message as the board gives it
+ * A message the board cannot read is framed with the board's own words on why, unmarked, so the
+ * session is told which message it was and marks it read as any other.
+ *
+ * @param {{ id: BoardId, thread: BoardId, from: MemberId, text: string, verifiedBy: string } | { id: BoardId, unreadable: string }} message as the board gives it
  * @param {{ reader: MemberId, maxBytes?: number, lineEndBytes?: number }} handOver the member it is
  *   handed to, the most its harness row's mechanism carries and how many bytes the harness carries a
  *   line end in, as `carriedBytes` counts
  * @returns {string}
  */
 export function framed(message, { reader, maxBytes = Infinity, lineEndBytes = 1 }) {
+  if (isStandIn(message)) return `Message ${message.id} ${UNREADABLE}:\n${message.unreadable}${closingLine(message.id)}`;
   const whole = frameOf(message, sendersLines(message.text));
   if (carriedBytes(whole, lineEndBytes) <= maxBytes) return whole;
   const pointer = `\n[The message goes on: its whole text is ${message.text.length} characters; read it with: board show ${message.id} --as ${reader}]`;
@@ -120,12 +128,24 @@ const WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
  * as writing its line ends as `\r\n` or changing its length; the stated length is for the reader.
  *
  * @param {string} prompt
- * @returns {BoardId[]} the id of each frame in the prompt, in the order they appear, each once
+ * @returns {{ id: BoardId, from?: MemberId }[]} each message in the prompt, in the order they first
+ *   appear, each once, with its sender where its header names one, as a message the board cannot
+ *   read names none
  */
-export function framedIds(prompt) {
+export function framedMessages(prompt) {
   const text = prompt.replaceAll('\r\n', '\n');
   const closed = [...text.matchAll(HEADER)].filter((match) => text.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
-  return [...new Set(closed.map((match) => match.groups.id))].map((id) => BoardId.parse(id));
+  const first = new Map();
+  for (const { groups } of closed) if (!first.has(groups.id)) first.set(groups.id, groups.from);
+  return [...first].map(([id, from]) => (from === undefined ? { id: BoardId.parse(id) } : { id: BoardId.parse(id), from: MemberId.parse(from) }));
+}
+
+/**
+ * @param {string} prompt
+ * @returns {BoardId[]} the id of each message in the prompt (`framedMessages`)
+ */
+export function framedIds(prompt) {
+  return framedMessages(prompt).map(({ id }) => id);
 }
 
 function sendersLines(text) {

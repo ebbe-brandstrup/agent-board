@@ -1,7 +1,8 @@
-import { handedMessage, parseRecord } from '../records.mjs';
+import { handedItem, standInWhereUnreadable } from '../unreadable.mjs';
 import { handedTo } from '../wake-record.mjs';
-import { isLive } from './board-client.mjs';
-import { BUCKETS, STREAM } from './layout.mjs';
+import { isLive } from './stream-views.mjs';
+import { BUCKETS } from './layout.mjs';
+import { isHeldAt, postAt } from './messages.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { addressOrUndefined, ASKS, LOOK_WALK, lookWalk } from './unread-walk.mjs';
 import { answeredWalk } from '../walk.mjs';
@@ -16,23 +17,26 @@ import { answeredWalk } from '../walk.mjs';
  * looks once the server has nothing more of the member's entries pending for the follow. What a
  * session's run was handed is read from the member's wake record (`wake-records.mjs`) at each look.
  *
- * @param {object} client a member's client
+ * @param {object} client a member's client, on whose `clock` a look's deadline is read and its waits
+ *   are slept, so they end with its connection
  * @param {import('../member-id.mjs').MemberId} member
  * @param {{ read: () => Promise<{ record: object }> }} wakes the member's wake record
- * @param {import('../system-clock.mjs').Clock} clock what a look's deadline is read on, and what it waits on
  */
-export function unreadOf(client, member, wakes, clock) {
-  const handedToRun = async (session) => handedTo((await wakes.read()).record, session);
+export function unreadOf(client, member, wakes) {
+  const { clock } = client;
+  /** Whether the board holds the read of the message at `address`. */
+  const isRead = (address) => isHeldAt(client, SUBJECTS.fact('read', address));
+  const handedToRun = async ({ session, holder }) => handedTo((await wakes.read()).record, session, holder);
 
   /**
-   * The oldest unread message to the member not handed to `session`'s current run nor named in
-   * `except`, waiting until `deadline` for one; undefined at the deadline, including where the
+   * The oldest unread message to the member not handed to `run`, a session's current run as the
+   * harness process `holder` holds it, `{ session, holder }`, nor named in `except`, waiting until `deadline` for one; undefined at the deadline, including where the
    * member's views stay in use by its other looks until then. How long it runs past `deadline` does
    * not grow with the backlog of entries whose read the board holds: past it, a walk begins no
    * entry's work but its first. It removes every such entry it passes, so the next look starts past
    * them.
    */
-  async function next(session, deadline, except) {
+  async function next(run, deadline, except) {
     const entries = new Map();
     let changed = () => {};
     const prefix = `$KV.${BUCKETS.unread}.`;
@@ -47,7 +51,7 @@ export function unreadOf(client, member, wakes, clock) {
       await view.caughtUp();
       for (;;) {
         const wake = new Promise((resolve) => { changed = resolve; });
-        const passing = new Set([...(await handedToRun(session)), ...except]);
+        const passing = new Set([...(await handedToRun(run)), ...except]);
         const found = await firstNotIn(passing, entries, deadline);
         if (found !== undefined) return found;
         const left = deadline - clock.now();
@@ -74,28 +78,28 @@ export function unreadOf(client, member, wakes, clock) {
   function firstNotIn(passing, entries, deadline) {
     return answeredWalk(lookWalk(entries, passing), {
       [ASKS.timeLeft]: () => clock.now() < deadline,
-      [ASKS.read]: async ({ address }) => (await client.get(STREAM, SUBJECTS.fact('read', address))) !== null,
+      [ASKS.read]: ({ address }) => isRead(address),
       [ASKS.settle]: async ({ key }) => {
         await client.removeKey(BUCKETS.unread, key);
         entries.delete(key);
       },
       [ASKS.post]: async ({ address }) => {
-        const stored = await client.get(STREAM, SUBJECTS.post(address));
-        return stored === null ? undefined : handedMessage(parseRecord(stored.string()));
+        const post = await postAt(client, address).catch(standInWhereUnreadable(address.id));
+        return post === undefined ? undefined : handedItem(post);
       },
     }, LOOK_WALK);
   }
 
   /**
-   * How many unread messages `next` would give `session`'s run now, one after another: the entries
-   * not handed to the run whose read the board does not hold, from one listing and one request each.
+   * How many unread messages `next` would give `run` now, one after another: the entries not handed
+   * to the run whose read the board does not hold, from one listing and one request each.
    */
-  async function count(session) {
-    const known = await handedToRun(session);
+  async function count(run) {
+    const known = await handedToRun(run);
     let waiting = 0;
     for (const address of await liveAddresses()) {
       if (known.has(address.id.toString())) continue;
-      if ((await client.get(STREAM, SUBJECTS.fact('read', address))) === null) waiting += 1;
+      if (!(await isRead(address))) waiting += 1;
     }
     return waiting;
   }
@@ -110,7 +114,7 @@ export function unreadOf(client, member, wakes, clock) {
     const read = new Set();
     for (const id of ids) {
       const address = live.get(id);
-      if (address === undefined || (await client.get(STREAM, SUBJECTS.fact('read', address))) !== null) read.add(id);
+      if (address === undefined || await isRead(address)) read.add(id);
     }
     return read;
   }

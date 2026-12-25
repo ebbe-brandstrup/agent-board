@@ -1,0 +1,18 @@
+{
+  "recorded": "Codex 0.170.0, embedded (--no-daemon), T1's probe: the PostToolUse hook's standard input in ~/.cache/agent-board-never-silent/probe/codex/dumps/embedded-busy/1797064078.763-PostToolUse-67986.json, the home folder written as /home/someone",
+  "event": {
+    "session_id": "01a2695b-da7a-7170-889e-b56cd35fea6f",
+    "turn_id": "01a2695c-fc2d-7c50-a4fe-aaedf3eeb490",
+    "transcript_path": "/home/someone/.cache/agent-board-never-silent/probe/codex/home/sessions/2026/12/12/rollout-2026-12-12T09-25-57-01a2695b-da7a-7170-889e-b56cd35fea6f.jsonl",
+    "cwd": "/home/someone/.cache/agent-board-never-silent/probe/codex/work",
+    "hook_event_name": "PostToolUse",
+    "model": "gpt-6-luna",
+    "permission_mode": "bypassPermissions",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "sleep 45; echo slept"
+    },
+    "tool_response": "slept\n",
+    "tool_use_id": "exec-8d2d0775-9784-4233-9265-d55bdf4d0d65"
+  }
+}

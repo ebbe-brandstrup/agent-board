@@ -1,12 +1,13 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { factsShownTo, messageShownTo, refuseMarkUnlessRecipient } from '../src/forwarder/decisions.mjs';
+import { factsShownTo, messageShownTo, refuseMarkUnlessRecipient } from '../src/forwarder/message-shown.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { facts, newFact, newPost } from '../src/records.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { newFact, newPost } from '../src/records.mjs';
+import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { recordOf } from './support/values/record-lookup.mjs';
 
 const { orchestrator, builder, critic, outsider } = Object.fromEntries(Object.entries(MEMBERS).map(([name, id]) => [name, MemberId.parse(id)]));
 const undefinedReader = MemberId.parse('run/nobody');
@@ -19,10 +20,7 @@ const post = newPost({ id: SENT, from: critic, to: builder, text: 'between us', 
 const records = [post, newFact({ fact: 'delivered', about: SENT, by: critic, at }), newFact({ fact: 'read', about: SENT, by: builder, at })];
 
 /** The record as a decision looks it up by key, holding the critic's post and its facts. */
-const record = {
-  addressed: (id) => (id.equals(SENT) ? { from: post.from, to: post.to, acknowledged: false } : undefined),
-  facts: (id) => facts(records, id),
-};
+const record = recordOf(records);
 
 /** What a call answers, or the code and why of what it throws, so two answers compare whole. */
 const answerOf = (call) => {
@@ -32,6 +30,15 @@ const answerOf = (call) => {
     if (!(error instanceof BoardRefusal)) throw error;
     return { refused: error.code, why: error.message };
   }
+};
+/** What a call throws. */
+const thrownBy = (call) => {
+  try {
+    call();
+  } catch (error) {
+    return error;
+  }
+  return assert.fail('it threw nothing');
 };
 /** An answer with the message id it names written as `<id>`, so answers about two ids compare. */
 const withoutId = (answer, id) => JSON.parse(JSON.stringify(answer).replaceAll(id.toString(), '<id>'));
@@ -79,4 +86,8 @@ test('a read of a message the board does not hold, or by a reader it is not show
   for (const reader of [outsider, undefinedReader]) {
     assert.deepEqual(withoutId(answerOf(() => refuseMarkUnlessRecipient(grants, reader, post, SENT)), SENT), withoutId(absent, ABSENT), reader.toString());
   }
+});
+
+test('a refusal of a read says it is of the one message, where the message was sent to another and where the board does not hold it', () => {
+  for (const [reader, held, id] of [[critic, post, SENT], [builder, undefined, ABSENT]]) assert.ok(isOfOneMessage(thrownBy(() => refuseMarkUnlessRecipient(grants, reader, held, id))), id.toString());
 });

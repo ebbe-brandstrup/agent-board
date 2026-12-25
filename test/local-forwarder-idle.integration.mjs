@@ -1,0 +1,70 @@
+import { test } from './support/values/watchdog.mjs';
+import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { ownFoldersOf } from '../src/local/board-folders.mjs';
+import { runForwarder } from '../src/local/forwarding.mjs';
+import { writeIntoOutbox } from '../src/local/outbox.mjs';
+import { RecordUnavailable } from '../src/local/record-hold.mjs';
+import { openRecordForWriting } from '../src/local/record-store.mjs';
+import { acknowledgeRequest, ASKS, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
+import { BoardId } from '../src/ids.mjs';
+import { systemClock } from '../src/system-clock.mjs';
+import { boundedClock } from './support/values/clock.mjs';
+import { boardOf, critic, IDLE_MS, liveHolderAt, WATCH_MS, writePost } from './support/places/local/forwarder-lease-board.mjs';
+
+/*
+ * A forwarder run with an idle length, as the local board ends it: not while another connection
+ * holds the record, not for an acknowledgement nobody waits on, and not where its last look finds the
+ * record held by a reader.
+ */
+
+test('a forwarder whose record is held by another connection is not idle, however long it waits', async () => {
+  const { root, folder, clock, timing } = await boardOf();
+  await writePost(folder);
+  const stopping = new AbortController();
+  let reads = 0;
+  let readsWithoutItsRecord = 0;
+  const held = async () => {
+    reads += 1;
+    if ((await liveHolderAt(folder, clock.now())) === undefined) readsWithoutItsRecord += 1;
+    if (reads === 200) stopping.abort();
+    throw new RecordUnavailable(new Error('held by another connection'));
+  };
+  const openRecord = () => ({ available: held, close: () => {} });
+  const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing, openRecord, signal: stopping.signal });
+  assert.deepEqual([ended, reads, readsWithoutItsRecord], [{ stopped: root }, 200, 0], 'it never let its record go for being idle');
+});
+
+test('an acknowledgement nobody waits on, lying in an outbox, does not keep an idle forwarder from ending', async () => {
+  const { root, folder, clock, timing } = await boardOf({ clock: boundedClock(100 * IDLE_MS) });
+  const acknowledgement = {
+    name: requestFileName({ message: BoardId.fresh(systemClock), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) }),
+    text: serialiseRequest(acknowledgeRequest()),
+  };
+  await writeIntoOutbox(await ownFoldersOf(folder, critic), acknowledgement, { now: () => 0 });
+  const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing });
+  assert.deepEqual([ended, await liveHolderAt(folder, clock.now()), readdirSync(folder.outbox(critic))], [{ stopped: root }, undefined, [acknowledgement.name]]);
+});
+
+test('a forwarder ending idle whose last look finds the record held by a reader takes its record again rather than ending', async () => {
+  const { root, folder, clock, timing } = await boardOf();
+  let heldAtTheLook = false;
+  let passesWithItsRecordAgain = 0;
+  const openRecord = (file, options) => {
+    const record = openRecordForWriting(file, options);
+    return {
+      ...record,
+      available: async () => {
+        const released = (await liveHolderAt(folder, clock.now())) === undefined;
+        if (released && !heldAtTheLook) {
+          heldAtTheLook = true;
+          throw new RecordUnavailable(new Error('held by a reader'));
+        }
+        if (heldAtTheLook && !released) passesWithItsRecordAgain += 1;
+        record.available();
+      },
+    };
+  };
+  const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing, openRecord });
+  assert.deepEqual([ended, heldAtTheLook, passesWithItsRecordAgain > 0, await liveHolderAt(folder, clock.now())], [{ stopped: root }, true, true, undefined]);
+});

@@ -1,153 +1,113 @@
-import { existsSync, statSync } from 'node:fs';
-import { whileBusy } from '../busy.mjs';
+import { BoardId } from '../ids.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { EMPTY_WAKE_RECORD, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
-import { makeOwnFolder, requireOwnFolders } from './board-folders.mjs';
-import { loadSqlite } from './sqlite.mjs';
-
-const { DatabaseSync } = await loadSqlite();
-
-/**
- * The write-ahead log lets a writer commit while another of the member's processes is part way
- * through a read, even one stopped there, which a rollback journal does not. Every reader is the
- * member itself, so the log's shared-memory file, which a reader writes, is the member's own. Each
- * commit is synced in full before it returns.
- */
-const PRAGMAS = 'PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;';
-
-const SCHEMA = 'CREATE TABLE IF NOT EXISTS wake_record (only INTEGER PRIMARY KEY CHECK (only = 1), version INTEGER NOT NULL, record TEXT NOT NULL)';
-
-/** SQLite's primary result codes for a file another connection holds, and for a file that is not a database. */
-const BUSY_CODES = new Set([5, 6]);
-const NOT_A_DATABASE = 26;
+import { EMPTY_WAKE_RECORD, handedIds, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
+import { ownFoldersOf, requireOwnFolders, writerInOwnFolders } from './board-folders.mjs';
+import { commitOwnedRecord, readOwnedRecord, readWholeOwnedRecord } from './owned-record.mjs';
+import { stateFolderRefusal } from './state-folder.mjs';
+import { readViews } from './view-reads.mjs';
 
 /**
- * A member's wake record on the local board (`wake-record.mjs`): one row of a database file in the
- * member's state folder, which only the member writes, holding the record whole and its version. A
- * commit names the version it was changed from and writes the next one in a single statement that
- * changes the row only where it still holds that version, so of commits on one version exactly one
- * succeeds, and a commit on a version any later commit has passed over changes nothing. A version is
- * never removed or reused, so no cleanup can make a passed-over version current again, and nothing
- * is written beside the database but SQLite's own log.
+ * A member's wake record on the local board (`wake-record.mjs`), kept in the member's state folder
+ * as `owned-record.mjs` keeps a record: the record whole at each version, each commit made on the
+ * version it was changed from. Of commits on one version exactly one lands, and a commit on a
+ * version any later commit has passed over lands nothing. No reader or writer holds anything another
+ * process waits on, so a member process stopped at any point of a read or a commit holds back none of
+ * the member's other receivers. The place keeps the latest version alone, so the record does not
+ * grow with the commits made.
  *
- * A process keeps one connection to the file for as long as the file at its path is the one it opened. Opening the file where no
- * process has it open, and closing the last connection, take a lock every other connection waits
- * on, so a receiver that opened and closed the file at each look held the member's other receivers
- * whenever it was stopped or starved at that moment.
- *
- * Every operation refuses `bad-record` for a file that is not such a database, and for a record whose
- * text the board did not write. One that finds the file held by another of the member's processes
- * waits for it as `whileBusy` says: a writer holds the file for one statement on one small row, and
- * one stopped part way through its statement holds the member's other receivers until it goes on.
+ * A read and a commit take the member's own folders, as `ownFoldersOf` gives them; a change asks for
+ * them itself. Each refuses `bad-record` for a record whose text the board did not write, and for a
+ * place that holds no whole version where something other than a commit left it so.
  */
 
 /**
- * Reads the member's wake record. Opening the file writes SQLite's shared-memory file beside it, so
- * it is read only through the member's own folders.
+ * Reads the member's wake record.
  *
  * @param {import('./board-folders.mjs').OwnFolders} own the member's own folders, as `ownFoldersOf` gives them
- * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock the
- *   wait for another process holding the file is made on, and the signal that ends it
  * @returns {Promise<{ record: import('../wake-record.mjs').WakeRecord, version: number }>} the record,
  *   and its version, -1 where none was ever committed
+ * @throws {TypeError} where `own` is not from `ownFoldersOf`
  */
-export async function readWakeRecord(own, { clock, signal }) {
-  const file = requireOwnFolders(own).wakes;
-  if (!existsSync(file)) return { record: EMPTY_WAKE_RECORD, version: -1 };
-  const row = await withDatabase(file, { clock, signal }, (database) => tableRow(database));
-  return row === undefined ? { record: EMPTY_WAKE_RECORD, version: -1 } : { record: parseWakeRecord(row.record), version: Number(row.version) };
+export async function readWakeRecord(own) {
+  const place = requireOwnFolders(own).wakes;
+  const { text, version } = await readWholeOwnedRecord(place, { damaged: (what) => new BoardRefusal('bad-record', `the member's wake record ${what}`) });
+  return { record: text === undefined ? EMPTY_WAKE_RECORD : parseWakeRecord(text), version };
 }
 
 /**
  * Commits `record` as the version after `version`.
  *
  * @param {import('./board-folders.mjs').OwnFolders} own the member's own folders, as `ownFoldersOf` gives them
- * @param {number} version the version the record was changed from, -1 for none
+ * @param {number} version the version the record was changed from, as `readWakeRecord` read it; -1 for none
  * @param {import('../wake-record.mjs').WakeRecord} record
- * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options as for `readWakeRecord`
+ * @param {() => number} now milliseconds since the epoch, which stamps the commit's temporary files
  * @returns {Promise<boolean>} true once committed; false, writing nothing, where the record is no
  *   longer at `version`
+ * @throws {TypeError} where `own` is not from `ownFoldersOf`
+ * @throws {BoardRefusal} `bad-record` as `commitOwnedRecord` refuses a place it cannot land in
  */
-export async function commitWakeRecord(own, version, record, { clock, signal }) {
-  await makeOwnFolder(own, own.state);
-  const file = own.wakes;
-  const text = serialiseWakeRecord(record);
-  return withDatabase(file, { clock, signal }, (database) => {
-    const { changes } = version === -1
-      ? database.prepare('INSERT INTO wake_record (only, version, record) VALUES (1, 0, ?) ON CONFLICT DO NOTHING').run(text)
-      : database.prepare('UPDATE wake_record SET version = version + 1, record = ? WHERE only = 1 AND version = ?').run(text, version);
-    return Number(changes) === 1;
+export async function commitWakeRecord(own, version, record, now) {
+  return commitOwnedRecord(writerInOwnFolders(own), own.wakes, version, serialiseWakeRecord(record), now);
+}
+
+/**
+ * Changes the member's wake record and commits it whole, reading it again and changing it again
+ * where another of the member's receivers committed first.
+ *
+ * @param {(record: object, read: Set<string>) => object | undefined} change the record changed, given
+ *   the ids it holds whose read the views show; undefined refuses the change
+ * @returns {Promise<boolean>} whether the change was committed
+ */
+export async function changeWakeRecord(folder, member, change, timing) {
+  const own = await ownFoldersOf(folder, member);
+  for (;;) {
+    const { record, version } = await readWakeRecord(own);
+    const changed = change(record, await readAmong(folder, own.member, handedIds(record)));
+    if (changed === undefined) return false;
+    if (await commitWakeRecord(own, version, changed, timing.clock.now)) return true;
+  }
+}
+
+/**
+ * The ids among `ids` whose read the views show. An id the member's head lists unread is not read,
+ * so only the others are looked up: a member handed thousands of messages it has not read reads one
+ * head, not thousands of messages.
+ */
+async function readAmong(folder, member, ids) {
+  return readViews(folder, async (views) => {
+    const listedUnread = new Set((await views.head(member)).unread);
+    const read = new Set();
+    for (const id of ids.filter((each) => !listedUnread.has(each))) {
+      const message = await views.message(BoardId.parse(id), ['post', 'read']);
+      if ('read' in message.facts()) read.add(id);
+    }
+    return read;
   });
 }
 
-function tableRow(database) {
-  return database.prepare('SELECT version, record FROM wake_record WHERE only = 1').get();
-}
-
 /**
- * @returns {Promise<T>} what `work` gives with the database open; tried again while another process
- *   holds the file
- * @throws {BoardRefusal} `bad-record` where the file is not a database
- * @template T
+ * The member's wake record as a reader that writes nothing reads it, such as the board's forwarder,
+ * which runs as whichever user owns the board and is not the member's. A record is taken only from a
+ * state folder that is the member's.
+ *
+ * @param {ReturnType<typeof import('./board-folder.mjs').boardFolder>} folder the board's folder
+ * @param {import('../member-id.mjs').MemberId} member
+ * @returns {Promise<{ record: import('../wake-record.mjs').WakeRecord } | { unreadable: string }>} the
+ *   record, the empty one where none was ever committed; or why it cannot be read: its place holds no
+ *   whole version, may not be read, or holds text the board did not write, or the state folder is
+ *   not the member's
  */
-function withDatabase(file, { clock, signal }, work) {
-  return whileBusy(() => onceOpen(file, work), { clock, signal, isBusy });
-}
-
-/**
- * Each file's connection in this process, opened at its first use and kept while the file at its
- * path is the one it opened: a folder removed and made again under a running process holds another
- * file, which the process then opens, so one member never has two records.
- */
-const connections = new Map();
-
-function onceOpen(file, work) {
+export async function wakeRecordAsRead(folder, member) {
+  const { text, damaged, unreadable } = await readOwnedRecord(folder.wakes(member));
+  const why = damaged ?? unreadable;
+  if (why !== undefined) return { unreadable: `the member's wake record ${why}` };
+  if (text === undefined) return { record: EMPTY_WAKE_RECORD };
+  const refusal = await stateFolderRefusal(folder, member);
+  if (refusal !== undefined) return { unreadable: refusal.message };
   try {
-    return work(connectionTo(file));
+    return { record: parseWakeRecord(text) };
   } catch (error) {
-    if (primaryCode(error) === NOT_A_DATABASE) {
-      forget(file);
-      throw new BoardRefusal('bad-record', `the member's wake record ${file} is not a database the board wrote`);
-    }
+    if (error instanceof BoardRefusal) return { unreadable: error.message };
     throw error;
   }
-}
-
-function connectionTo(file) {
-  const held = connections.get(file);
-  if (held !== undefined && isTheFileAt(file, held.identity)) return held.database;
-  forget(file);
-  const database = new DatabaseSync(file, { timeout: 0 });
-  try {
-    database.exec(PRAGMAS);
-    database.exec(SCHEMA);
-  } catch (error) {
-    database.close();
-    throw error;
-  }
-  connections.set(file, { database, identity: identityOf(file) });
-  return database;
-}
-
-function identityOf(file) {
-  const { dev, ino } = statSync(file);
-  return { dev, ino };
-}
-
-function isTheFileAt(file, { dev, ino }) {
-  const now = statSync(file, { throwIfNoEntry: false });
-  return now !== undefined && now.dev === dev && now.ino === ino;
-}
-
-function forget(file) {
-  connections.get(file)?.database.close();
-  connections.delete(file);
-}
-
-function isBusy(error) {
-  return BUSY_CODES.has(primaryCode(error));
-}
-
-function primaryCode(error) {
-  return error?.code === 'ERR_SQLITE_ERROR' ? error.errcode & 0xff : undefined;
 }

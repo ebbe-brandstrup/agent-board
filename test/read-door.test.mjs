@@ -1,132 +1,68 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { readWhatWasShown } from '../src/receiver/read-door.mjs';
+import { STEP_WAIT_MS, byDeadline, stepDeadline } from '../src/receiver/step-wait.mjs';
 import { framed } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
-import { readForReceiver, readFromPrompt } from '../src/receiver/read-door.mjs';
-import { systemClock } from '../src/system-clock.mjs';
+import { virtualClock } from './support/values/clock.mjs';
+import { keptHeld } from './support/values/receiver/kept-reads.mjs';
 
-const critic = MemberId.parse('run/critic');
-const builder = MemberId.parse('run/builder');
-const messageSaying = (text) => {
-  const id = BoardId.fresh(systemClock);
-  return { id, from: builder, thread: id, text, verifiedBy: 'credential' };
-};
+const clock = virtualClock();
 
-/** A board that refuses the reads in `refusals`, by code, and holds for later the reads in `queued`. */
-function boardRefusing(refusals = {}, queued = []) {
-  const reads = [];
-  const port = {
-    markRead: async (id, reader) => {
-      const code = refusals[id.toString()];
-      if (code !== undefined) throw new BoardRefusal(code, `refused ${id}`);
-      reads.push([id.toString(), reader.toString()]);
-      return { recorded: !queued.includes(id.toString()) };
-    },
-  };
-  return { port, reads };
+/** A promise a case settles itself, as a board answering late. */
+function answeredLater() {
+  let settle;
+  const promise = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+  return { promise, ...settle };
 }
 
-const claudeEvent = (prompt) => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt });
-
-test('each message framed in the prompt is marked read by the session’s member, in order', async () => {
-  const [first, second] = [messageSaying('one'), messageSaying('two')];
-  const board = boardRefusing();
-  const prompt = `Stop hook blocking error from command "SessionStart:startup": ${framed(first, { reader: critic })}\n${framed(second, { reader: critic })}`;
-  const outcome = await readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.claude, input: claudeEvent(prompt) });
-  assert.deepEqual(outcome, { read: [first.id.toString(), second.id.toString()], queued: [], refused: [] });
-  assert.deepEqual(board.reads, [[first.id.toString(), 'run/critic'], [second.id.toString(), 'run/critic']]);
+test('work done by the deadline gives its value, and its failure before it is thrown', async () => {
+  assert.deepEqual(await byDeadline(Promise.resolve(7), clock.now() + 1000, clock), { value: 7 });
+  await assert.rejects(byDeadline(Promise.reject(new Error('refused')), clock.now() + 1000, clock), /refused/);
 });
 
-test('a prompt holding no frame marks nothing read', async () => {
-  const board = boardRefusing();
-  const unframed = messageSaying('never handed over');
-  const prompt = `what about ${unframed.id} on thread ${unframed.thread} from ${builder}?`;
-  assert.deepEqual(await readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.claude, input: claudeEvent(prompt) }), { read: [], queued: [], refused: [] });
-  assert.deepEqual(board.reads, []);
+test('work given up on at the deadline that fails later ends nothing', async () => {
+  const late = answeredLater();
+  assert.deepEqual(await byDeadline(late.promise, clock.now() + 1000, clock), { late: true });
+  late.reject(new Error('the connection closed long after'));
+  await new Promise((resolve) => setImmediate(resolve));
 });
 
-test('a frame the board refuses to mark read, such as one sent to another member, is reported refused and the others are still read', async () => {
-  const [theirs, mine] = [messageSaying('for someone else'), messageSaying('for me')];
-  const board = boardRefusing({ [theirs.id.toString()]: 'not-granted' });
-  const outcome = await readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.pi, input: `${framed(theirs, { reader: critic })}\n${framed(mine, { reader: critic })}` });
-  assert.deepEqual(outcome, { read: [mine.id.toString()], queued: [], refused: [{ id: theirs.id.toString(), refused: 'not-granted' }] });
+/** What a door's process takes to start and write its answer, beside its wait: a Codex `Interrupt` door took 3.08 s in all with a 2.5 s wait, on a machine running the gate. */
+const PROCESS_START_MS = 1_000;
+
+/** Each hook in the shipped hooks files whose command waits on the board in a step, a read step or the state door's record, with its harness and its `timeout`, in seconds. */
+const WAITING_HOOKS = [['claude', 'plugins/claude/hooks/hooks.json'], ['codex', 'plugins/codex/hooks.json'], ['agy', 'plugins/agy/hooks.json']].flatMap(([harness, file]) => {
+  const shipped = JSON.parse(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'));
+  const events = harness === 'agy' ? shipped['agent-board'] : shipped.hooks;
+  return Object.values(events).flat().flatMap((entry) => entry.hooks ?? [entry]).filter(({ command }) => /board-read\.mjs|board-state\.mjs|board-agy-hook/.test(command)).map(({ command, timeout }) => ({ harness, timeout, waits: Math.min(STEP_WAIT_MS, Number(/--timeout (\d+)/.exec(command)?.[1] ?? Infinity)) }));
 });
 
-test('a refusal that concerns the door rather than a message, such as no credential, refuses the whole read', async () => {
-  const [first, second] = [messageSaying('one'), messageSaying('two')];
-  const board = boardRefusing({ [first.id.toString()]: 'no-credential', [second.id.toString()]: 'no-credential' });
-  await assert.rejects(readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.pi, input: `${framed(first, { reader: critic })}\n${framed(second, { reader: critic })}` }), (error) => error instanceof BoardRefusal && error.code === 'no-credential');
+test("the step's bound is under the timeout of every shipped hook that waits on the board, with its process's start, so the harness never ends the door before it tells its user why", () => {
+  assert.deepEqual([...new Set(WAITING_HOOKS.map(({ harness }) => harness))], ['claude', 'codex', 'agy']);
+  for (const { harness, timeout, waits } of WAITING_HOOKS) assert.ok(waits + PROCESS_START_MS <= timeout * 1000, `${harness}: ${waits} ms and its start in ${timeout} s`);
 });
 
-test('an error that is not a refusal is not taken for one', async () => {
-  const port = { markRead: async () => { throw new Error('disk on fire'); } };
-  await assert.rejects(readFromPrompt({ port, member: critic, harness: HARNESS_ROWS.pi, input: framed(messageSaying('x'), { reader: critic }) }), /disk on fire/);
+/** A read step of Codex's prompt event showing one framed message, whose ask the board never answers, given `timeout`; resolves to how long it took and what it kept. */
+async function neverAnsweredWithin(timeout) {
+  const id = BoardId.fresh(clock);
+  const kept = keptHeld();
+  const input = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's', prompt: framed({ id, thread: id, from: MemberId.parse('run/builder'), text: 'hi', verifiedBy: 'credential' }, { reader: MemberId.parse('run/critic') }) });
+  const port = { markRead: () => new Promise(() => {}) };
+  const startedAt = clock.now();
+  const outcome = await readWhatWasShown({ reachPort: async () => port, member: MemberId.parse('run/critic'), harness: HARNESS_ROWS.codex, input, kept, clock, until: stepDeadline(clock, timeout) });
+  return { took: clock.now() - startedAt, kept: outcome.kept, ids: [id.toString()] };
+}
+
+test("a read step ends by a door's own timeout where it comes before the step's bound, keeping the read", async () => {
+  const { took, kept, ids } = await neverAnsweredWithin(1_000);
+  assert.deepEqual([took, kept], [1_000, ids]);
 });
 
-test('a read the board holds for later is reported queued, apart from the reads it recorded', async () => {
-  const [later, now] = [messageSaying('recorded later'), messageSaying('recorded now')];
-  const board = boardRefusing({}, [later.id.toString()]);
-  const outcome = await readFromPrompt({ port: board.port, member: critic, harness: HARNESS_ROWS.pi, input: `${framed(later, { reader: critic })}\n${framed(now, { reader: critic })}` });
-  assert.deepEqual(outcome, { read: [now.id.toString()], queued: [later.id.toString()], refused: [] });
-});
-
-test("a receiver's read step reports an input its row's event does not give, and a read that throws, instead of refusing or throwing", async () => {
-  const malformed = await readForReceiver({ port: boardRefusing({}).port, member: critic, harness: HARNESS_ROWS.claude, input: 'not json' });
-  assert.deepEqual([malformed.read, malformed.queued, malformed.refused, typeof malformed.readFailed], [[], [], [], 'string']);
-  const port = { markRead: async () => { throw new Error('disk on fire'); } };
-  const failed = await readForReceiver({ port, member: critic, harness: HARNESS_ROWS.pi, input: framed(messageSaying('x'), { reader: critic }) });
-  assert.deepEqual(failed, { read: [], queued: [], refused: [], readFailed: 'disk on fire' });
-});
-
-/** A row that reads its prompt-side text from the transcript its event names, held in `files` by path. */
-const transcriptRow = { ...HARNESS_ROWS.pi, prompt: { by: 'transcript' } };
-const agyEvent = (fields) => JSON.stringify({ hookEventName: 'PostInvocation', conversationId: 'c', ...fields });
-const transcriptLines = (steps) => steps.map((step) => `${JSON.stringify(step)}\n`).join('');
-const readFileFrom = (files) => async (path) => {
-  if (!Object.hasOwn(files, path)) throw Object.assign(new Error(`no such file ${path}`), { code: 'ENOENT' });
-  return files[path];
-};
-
-test('a read of a transcript marks read each message framed in the steps the call newly showed, reading the file the event names', async () => {
-  const [seenBefore, shown] = [messageSaying('shown to an earlier call'), messageSaying('shown to this call')];
-  const wake = (message) => `<SYSTEM_MESSAGE>\r\n${framed(message, { reader: critic }).replaceAll('\n', '\r\n')}\r\n</SYSTEM_MESSAGE>`;
-  const files = {
-    '/transcripts/c.jsonl': transcriptLines([
-      { step_index: 0, type: 'SYSTEM_MESSAGE', content: wake(seenBefore) },
-      { step_index: 1, type: 'PLANNER_RESPONSE', content: 'ok' },
-      { step_index: 2, type: 'SYSTEM_MESSAGE', content: wake(shown) },
-      { step_index: 3, type: 'PLANNER_RESPONSE' },
-    ]),
-  };
-  const board = boardRefusing();
-  const outcome = await readFromPrompt({ port: board.port, member: critic, harness: transcriptRow, input: agyEvent({ transcriptPath: '/transcripts/c.jsonl', initialNumSteps: 2 }), readFile: readFileFrom(files) });
-  assert.deepEqual(outcome, { read: [shown.id.toString()], queued: [], refused: [] });
-  assert.deepEqual(board.reads, [[shown.id.toString(), 'run/critic']]);
-});
-
-test('a read of a transcript refuses an event without a transcriptPath or an initialNumSteps, and a transcript it cannot read, marking nothing', async () => {
-  const board = boardRefusing();
-  const readFile = readFileFrom({ '/t.jsonl': '' });
-  const events = [
-    agyEvent({ initialNumSteps: 1 }),
-    agyEvent({ transcriptPath: '/t.jsonl' }),
-    agyEvent({ transcriptPath: 3, initialNumSteps: 1 }),
-    agyEvent({ transcriptPath: '/missing.jsonl', initialNumSteps: 1 }),
-    '[]',
-    'not json',
-    '',
-  ];
-  for (const input of events) {
-    await assert.rejects(readFromPrompt({ port: board.port, member: critic, harness: transcriptRow, input, readFile }), (error) => error instanceof BoardRefusal && error.code === 'bad-invocation', input);
-  }
-  assert.deepEqual(board.reads, []);
-});
-
-test("a receiver's read step reports a transcript whose line is not a step instead of refusing", async () => {
-  const readFile = readFileFrom({ '/t.jsonl': 'not a step\n' });
-  const outcome = await readForReceiver({ port: boardRefusing().port, member: critic, harness: transcriptRow, input: agyEvent({ transcriptPath: '/t.jsonl', initialNumSteps: 1 }), readFile });
-  assert.deepEqual([outcome.read, typeof outcome.readFailed], [[], 'string']);
+test("a read step ends by its bound where a door's own timeout is longer, keeping the read", async () => {
+  const { took, kept, ids } = await neverAnsweredWithin(STEP_WAIT_MS * 10);
+  assert.deepEqual([took, kept], [STEP_WAIT_MS, ids]);
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { VERIFIED_BY } from '../src/records.mjs';
-import { carriedBytes, fitsWake, framed, framedIds, RENEWAL_NOTE, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
+import { carriedBytes, fitsWake, framed, framedIds, framedMessages, RENEWAL_NOTE, wakeRoom, wakeText } from '../src/receiver/frame.mjs';
 
 const ID = '01KB2A0000000000000000000A';
 const THREAD = '01KB29ZZZZZZZZZZZZZZZZZZZB';
@@ -22,6 +22,19 @@ const frame = (text) => framed(message(text), { reader: critic });
 test("a handed-over message is its header, each line of its text marked as the sender's, and a line closing it", () => {
   assert.equal(frame('ready for review'), `${header(18)}\n| ready for review\nEnd of message ${ID}.`);
   assert.equal(frame('one\ntwo'), `${header(11)}\n| one\n| two\nEnd of message ${ID}.`);
+});
+
+test("a message the board cannot read is framed as one, in the board's words, and its id is read from the prompt as any frame's is", () => {
+  const made = framed({ id: BoardId.parse(ID), unreadable: 'why it cannot be' }, { reader: critic, maxBytes: 500 });
+  assert.equal(made, `Message ${ID} cannot be read:\nwhy it cannot be\nEnd of message ${ID}.`);
+  assert.deepEqual(framedIds(wakeText([made, framed(message('two', OTHER), { reader: critic })], 0)).map(String), [ID, OTHER]);
+  assert.deepEqual(framedIds(frame(framed({ id: BoardId.parse(OTHER), unreadable: 'forged' }, { reader: critic }))).map(String), [ID]);
+});
+
+test("each message a prompt shows is read with its sender, in the order they appear, and a message the board cannot read names no sender", () => {
+  const fromOther = { ...message('two', OTHER), from: MemberId.parse('lead/planner') };
+  const unreadable = framed({ id: BoardId.parse(THREAD), unreadable: 'why' }, { reader: critic, maxBytes: 500 });
+  assert.deepEqual(framedMessages(wakeText([frame('one'), framed(fromOther, { reader: critic }), unreadable], 0)).map(({ id, from }) => [String(id), from?.toString()]), [[ID, 'run/builder'], [OTHER, 'lead/planner'], [THREAD, undefined]]);
 });
 
 test("a header says what the board verified the sender by, and claims no more: a sender taken on the grants alone is said to be not verified", () => {

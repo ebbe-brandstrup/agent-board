@@ -5,7 +5,7 @@ import path from 'node:path';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { openView } from '../src/recorder/view.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { viewTablesIfBuilt } from './support/places/recorder.mjs';
+import { viewTablesIfReadable } from './support/places/recorder.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { boundedClock, virtualClock } from './support/values/clock.mjs';
 
@@ -17,25 +17,42 @@ const idle = virtualClock();
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
 const [M1, M2] = ['01JDQ0000000000000000000M1', '01JDQ0000000000000000000M2'];
-const message = (id, at, replyTo = null) => ({ id, thread: M1, sender: 'run/builder', recipient: 'run/critic', replyTo, verifiedBy: 'grants-alone', at, text: `text of ${id}` });
-const first = message(M1, '2026-11-27T10:00:00.000Z');
-const reply = message(M2, '2026-11-27T10:01:00.000Z', M1);
-const delivered = { message: M1, kind: 'delivered', by: 'run/builder', at: '2026-11-27T10:00:00.000Z' };
+const message = (id, place, at, replyTo = null) => ({ kind: 'post', id, place, thread: M1, sender: 'run/builder', recipient: 'run/critic', replyTo, verifiedBy: 'grants-alone', at, text: `text of ${id}` });
+const first = message(M1, 1, '2026-11-27T10:00:00.000Z');
+const reply = message(M2, 2, '2026-11-27T10:01:00.000Z', M1);
+/** The query README gives for reading a thread back in order. */
+const THREAD_IN_ORDER = 'SELECT * FROM messages WHERE thread = ? ORDER BY place';
+const delivered = { id: `${M1}.delivered`, message: M1, kind: 'delivered', by: 'run/builder', at: '2026-11-27T10:00:00.000Z', state: null, since: null };
+const undeliverable = { id: `${M2}.undeliverable`, message: M2, kind: 'undeliverable', by: 'run/critic', at: '2026-11-27T10:06:00.000Z', state: 'deaf', since: '2026-11-27T10:01:00.000Z' };
 
-test('rows applied with a position read back, and the position with them', async () => {
+test('rows applied with a position read back, an undeliverable fact with its state and since, and the position with them', async () => {
   const file = await newViewFile();
   const view = await openView(file, { clock: idle });
   assert.equal(view.position(), undefined);
-  await view.apply({ messages: [first, reply], facts: [delivered] }, '{"a":2}');
+  await view.apply({ messages: [first, reply], facts: [delivered, undeliverable] }, '{"a":2}');
   view.close();
   const reader = new DatabaseSync(file, { readOnly: true });
-  assert.deepEqual(reader.prepare('SELECT id, thread, sender, recipient, reply_to, verified_by, at, text FROM messages ORDER BY at').all().map((row) => ({ ...row })), [
-    { id: M1, thread: M1, sender: 'run/builder', recipient: 'run/critic', reply_to: null, verified_by: 'grants-alone', at: first.at, text: first.text },
-    { id: M2, thread: M1, sender: 'run/builder', recipient: 'run/critic', reply_to: M1, verified_by: 'grants-alone', at: reply.at, text: reply.text },
+  assert.deepEqual(reader.prepare('SELECT id, place, thread, sender, recipient, reply_to, verified_by, at, text FROM messages ORDER BY id').all().map((row) => ({ ...row })), [
+    { id: M1, place: 1, thread: M1, sender: 'run/builder', recipient: 'run/critic', reply_to: null, verified_by: 'grants-alone', at: first.at, text: first.text },
+    { id: M2, place: 2, thread: M1, sender: 'run/builder', recipient: 'run/critic', reply_to: M1, verified_by: 'grants-alone', at: reply.at, text: reply.text },
   ]);
-  assert.deepEqual(reader.prepare('SELECT message, kind, member, at FROM facts').all().map((row) => ({ ...row })), [{ message: M1, kind: 'delivered', member: 'run/builder', at: delivered.at }]);
+  assert.deepEqual(reader.prepare('SELECT message, kind, member, at, state, since FROM facts ORDER BY message').all().map((row) => ({ ...row })), [
+    { message: M1, kind: 'delivered', member: 'run/builder', at: delivered.at, state: null, since: null },
+    { message: M2, kind: 'undeliverable', member: 'run/critic', at: undeliverable.at, state: 'deaf', since: undeliverable.since },
+  ]);
   reader.close();
   assert.equal((await openView(file, { clock: idle })).position(), '{"a":2}');
+});
+
+test("a thread reads back by README's query in the board's order, its question first where its answer's time is the earlier", async () => {
+  const file = await newViewFile();
+  const view = await openView(file, { clock: idle });
+  const answeredBeforeAsked = message(M2, 2, '2026-11-27T09:59:00.000Z', M1);
+  await view.apply({ messages: [answeredBeforeAsked, first], facts: [] }, '{}');
+  view.close();
+  const reader = new DatabaseSync(file, { readOnly: true });
+  assert.deepEqual(reader.prepare(THREAD_IN_ORDER).all(M1).map(({ id }) => id), [M1, M2]);
+  reader.close();
 });
 
 test('a row applied again changes nothing, and counts as nothing new', async () => {
@@ -46,15 +63,15 @@ test('a row applied again changes nothing, and counts as nothing new', async () 
   view.close();
 });
 
-test("each sender's newest message, newest first, and with no message the newest fact's message", async () => {
+test("each sender's newest message in the board's order, newest first, and with no message the newest fact's message", async () => {
   const view = await openView(await newViewFile(), { clock: idle });
   assert.deepEqual(view.newestOfEachSender(), []);
   await view.apply({ messages: [], facts: [delivered] }, '{}');
   assert.deepEqual(view.newestOfEachSender(), [M1]);
   const M3 = '01JDQ0000000000000000000M3';
-  const fromCritic = { ...message(M3, '2026-11-27T10:00:30.000Z'), sender: 'run/critic', recipient: 'run/builder' };
+  const fromCritic = { ...message(M3, 3, '2026-11-27T10:00:30.000Z'), sender: 'run/critic', recipient: 'run/builder' };
   await view.apply({ messages: [reply, first, fromCritic], facts: [] }, '{}');
-  assert.deepEqual(view.newestOfEachSender(), [M2, M3]);
+  assert.deepEqual(view.newestOfEachSender(), [M3, M2]);
   view.close();
 });
 
@@ -66,6 +83,33 @@ test('a view queues each new message for its span until it is sent', async () =>
   assert.deepEqual(view.unsent(1).map(({ id }) => id), [M1]);
   await view.sent([M1]);
   assert.deepEqual(view.unsent(10), [reply]);
+  view.close();
+});
+
+test("a view queues a fact's span once its message is in the view, with its message's thread, so a fact whose message it never holds queues nothing", async () => {
+  const file = await newViewFile();
+  const view = await openView(file, { clock: idle });
+  const queued = () => {
+    const reader = new DatabaseSync(file, { readOnly: true });
+    try {
+      return reader.prepare('SELECT span FROM unsent_spans ORDER BY seq').all().map(({ span }) => span);
+    } finally {
+      reader.close();
+    }
+  };
+  await view.apply({ messages: [first], facts: [undeliverable] }, '{}');
+  assert.deepEqual(queued(), [M1]);
+  await view.apply({ messages: [reply], facts: [delivered, undeliverable] }, '{}');
+  assert.deepEqual(view.unsent(10), [first, reply, { ...undeliverable, thread: M1 }, { ...delivered, thread: M1 }]);
+  await view.sent([M1, undeliverable.id]);
+  assert.deepEqual(view.unsent(10).map(({ id }) => id), [M2, delivered.id]);
+  view.close();
+});
+
+test("a message and its fact given in the same pass queue the message's span, then the fact's, each once", async () => {
+  const view = await openView(await newViewFile(), { clock: idle });
+  await view.apply({ messages: [reply], facts: [undeliverable] }, '{}');
+  assert.deepEqual(view.unsent(10), [reply, { ...undeliverable, thread: M1 }]);
   view.close();
 });
 
@@ -92,6 +136,47 @@ test('a file that is not a view is refused as bad-view, and left as it was', asy
   await assert.rejects(openView(text, { clock: idle }), refusedAs('bad-view'));
 });
 
+/**
+ * What a view of form 2 stores, written by hand: its form, and each table and index as SQLite keeps
+ * its statement, spaces folded. A view that stores anything else is of another form.
+ */
+const FORM_2 = {
+  form: 2,
+  statements: [
+    'CREATE TABLE facts (message TEXT NOT NULL, kind TEXT NOT NULL, member TEXT NOT NULL, at TEXT NOT NULL, state TEXT, since TEXT, PRIMARY KEY (message, kind))',
+    'CREATE TABLE messages (id TEXT PRIMARY KEY, place INTEGER NOT NULL, thread TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL)',
+    'CREATE INDEX messages_by_thread ON messages (thread, place)',
+    'CREATE TABLE position (only INTEGER PRIMARY KEY CHECK (only = 1), position TEXT NOT NULL)',
+    'CREATE TABLE unsent_spans (seq INTEGER PRIMARY KEY, span TEXT NOT NULL UNIQUE, message TEXT NOT NULL, kind TEXT NOT NULL)',
+  ],
+};
+
+test('a view made now is of form 2, storing what form 2 stores', async () => {
+  const file = await newViewFile();
+  (await openView(file, { clock: idle })).close();
+  const reader = new DatabaseSync(file, { readOnly: true });
+  const made = {
+    form: reader.prepare('PRAGMA user_version').get().user_version,
+    statements: reader.prepare('SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name').all().map(({ sql }) => sql.replace(/\s+/g, ' ')),
+  };
+  reader.close();
+  assert.deepEqual(made, FORM_2, "the view's form and its statements disagree with the form written here: where what the view stores changed, give VIEW_FORM in src/recorder/view.mjs a new value, so a view of the earlier form is refused; then write that form and its statements here");
+});
+
+/** The facts table of a view of form 1, whose facts carry no state or since, written by hand. */
+const FORM_1_FACTS = 'CREATE TABLE facts (message TEXT NOT NULL, kind TEXT NOT NULL, member TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (message, kind))';
+
+test('a view of an earlier form, as one of form 1 whose facts carry no state, is refused as bad-view, saying to remove it so the recorder makes it again, and left as it was', async () => {
+  const earlier = await newViewFile();
+  const database = new DatabaseSync(earlier);
+  database.exec(`PRAGMA application_id = ${0x426f7264}; PRAGMA user_version = 1; ${FORM_1_FACTS};`);
+  database.close();
+  await assert.rejects(openView(earlier, { clock: idle }), (error) => refusedAs('bad-view')(error) && /another form \(1\)/.test(error.message) && /remove it/.test(error.message) && /makes it again from the board/.test(error.message));
+  const reader = new DatabaseSync(earlier, { readOnly: true });
+  assert.deepEqual(reader.prepare('SELECT name FROM pragma_table_info(?)').all('facts').map(({ name }) => name), ['message', 'kind', 'member', 'at']);
+  reader.close();
+});
+
 test('a write to the view waits however long another connection holds it, on the clock, and goes through once it lets go', async () => {
   const file = await newViewFile();
   const clock = boundedClock();
@@ -113,14 +198,22 @@ test('a write to the view waits however long another connection holds it, on the
   waiting.close();
 });
 
-test('a view whose file is made before its tables is read as not yet built, a built one by its tables, and a file that is no database is not taken for one not yet built', async () => {
+test('a view cannot be read yet where it has no file, a file without its tables, or a file locked while its tables are made; a built view is read by its tables; and a file that is no database is refused', async () => {
   const file = await newViewFile();
-  assert.equal(viewTablesIfBuilt(file), undefined, 'no file yet');
+  assert.equal(viewTablesIfReadable(file), undefined, 'no file yet');
   new DatabaseSync(file).close();
-  assert.equal(viewTablesIfBuilt(file), undefined, 'a file with no tables yet');
+  assert.equal(viewTablesIfReadable(file), undefined, 'a file with no tables yet');
+  const making = new DatabaseSync(file);
+  try {
+    making.exec('BEGIN EXCLUSIVE');
+    assert.equal(viewTablesIfReadable(file), undefined, 'a file locked while its tables are made');
+  } finally {
+    making.exec('ROLLBACK');
+    making.close();
+  }
   (await openView(file, { clock: idle })).close();
-  assert.deepEqual(viewTablesIfBuilt(file), { messages: [], facts: [] });
+  assert.deepEqual(viewTablesIfReadable(file), { messages: [], facts: [] });
   const notADatabase = await newViewFile();
   await writeFile(notADatabase, 'not a database, though long enough to have a header to read');
-  assert.throws(() => viewTablesIfBuilt(notADatabase), { errcode: 26 });
+  assert.throws(() => viewTablesIfReadable(notADatabase), { errcode: 26 });
 });

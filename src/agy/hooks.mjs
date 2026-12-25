@@ -1,56 +1,94 @@
-import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { jsonObjectOrUndefined } from '../receiver/json-object.mjs';
-import { harnessRow } from '../receiver/harness-rows.mjs';
-import { readFromPrompt } from '../receiver/read-door.mjs';
+import { harnessRow, meaningOf } from '../receiver/harness-rows.mjs';
+import { readWhatWasShown } from '../receiver/read-door.mjs';
+import { sessionMember } from '../receiver/session-member.mjs';
+import { recordTurnBeside } from '../receiver/state-door.mjs';
+import { stepTells } from '../receiver/step-told.mjs';
+import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from '../receiver/step-wait.mjs';
 import { typedPrompts } from '../receiver/transcript.mjs';
 import { receiverCommand, stopInstruction } from './receiver-command.mjs';
 import { stopDecision } from './stop.mjs';
 
-const ALLOW = JSON.stringify({ decision: 'allow' });
+/** What a hook prints where it has nothing to say: agy reads a hook's standard output strictly, as the one result shape of its event and nothing else. */
+const NOTHING = '{}';
 
 /**
- * Each hook agy runs, by the name `board-agy-hook` is given: what it prints where it has nothing to
- * say, and how it answers an event of its session's member. agy reads a hook's standard output
- * strictly, as the one result shape of its event and nothing else, and reads `{}` from a
- * `PreToolUse` hook as a denial of the command, so that hook's nothing is no output at all.
+ * Each hook agy runs, by the name `board-agy-hook` is given: the agy event it is run for, how it
+ * answers an event of its session's member, and whether it records the turn in its own read step
+ * (`readStep`), which keeps the reads shown before the turn waits on the board.
  */
 const HOOKS = {
-  'post-invocation': { nothing: '{}', answer: markFramedMessagesRead },
-  stop: { nothing: '{}', answer: sendBackToStartReceiver },
-  'pre-tool-use': { nothing: '', answer: allowTheReceiverCommand },
+  'pre-invocation': { event: 'PreInvocation', answer: async () => NOTHING },
+  'post-invocation': { event: 'PostInvocation', answer: markFramedMessagesRead, recordsTurnInItsReadStep: true },
+  stop: { event: 'Stop', answer: sendBackToStartReceiver },
 };
 
 /**
  * Answers one event of an agy hook, as the member the environment names, for the plugin's door
- * `board-agy-hook`. Whatever the board answers, what it prints is valid for the event: a failure,
- * of the board or of the event's shape, is reported in `stderr`, which agy logs, and the hook
- * answers its nothing, so agy goes on as it would without the plugin. A session with no
- * `BOARD_MEMBER` is not on the board, and a hook in a subagent's conversation is not the session's:
- * each answers its nothing and opens no board.
+ * `board-agy-hook`. Each hook first records what the event it is run for means for the
+ * conversation's turn, as the `agy` row maps it (`recordTurnBeside`), so the event runs no second
+ * command, and then answers it, both by one deadline made as the hook starts (`stepDeadline`), so
+ * nothing the hook does waits on the board past it. Whatever
+ * the board answers, what it prints is valid for the event: a failure, of the board or of the
+ * event's shape, is reported in `stderr`, which agy logs, and the hook prints `{}`, so agy
+ * goes on as it would without the plugin; a turn event that cannot be recorded by the step's bound
+ * (`turnRecordedBy`) is reported there too, as `stepTells` says it, and the hook still answers. A session with no `BOARD_MEMBER` is not on the board, and a hook
+ * in a subagent's conversation is not the session's: each prints `{}` and opens no board.
  *
- * @param {string} name `post-invocation`, `stop` or `pre-tool-use`
+ * @param {string} name `pre-invocation`, `post-invocation` or `stop`
  * @param {object} input
  * @param {Record<string, string | undefined>} input.env the session's environment: `BOARD_MEMBER`,
  *   and `PLUGIN_ROOT`, the plugin's folder, which agy sets for its hooks
  * @param {string} input.input the event, a JSON object on standard input
- * @param {{ port: () => Promise<object>, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void> }} input.io
- *   the board's port, opened where a hook needs it, and the files of the conversation: its transcript,
- *   and the record `stop` keeps, whose folder `writeFile` makes where it is missing
- * @returns {Promise<{ stdout: string, stderr: string }>}
+ * @param {{ board: () => Promise<{ port: object, timing: object }>, port: () => Promise<object>, keptReads: (member: import('../member-id.mjs').MemberId) => Promise<import('../receiver/read-door.mjs').KeptReads>, clock: import('../system-clock.mjs').Clock, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number> }} input.io
+ *   the board and its port, opened where a hook needs them, the reads kept on this machine for a member, the files of the conversation: its
+ *   transcript, and the records `stop` and `post-invocation` keep, whose folder `writeFile` makes where it is missing; and
+ *   the agy process the hook runs in, its parent, undefined where it cannot be read; and when the
+ *   event was made, as the hook's process started
+ * @returns {Promise<{ stdout: string, stderr: string, gaveUp?: true }>} what the hook prints and reports, and whether it
+ *   gave up on a wait on the board at its deadline
  * @throws {BoardRefusal} `bad-invocation` for a name that is no hook of the plugin
  */
 export async function agyHook(name, { env, input, io }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal('bad-invocation', `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(', ')}`);
-  const { nothing, answer } = HOOKS[name];
-  if (!env.BOARD_MEMBER) return { stdout: nothing, stderr: '' };
+  const { event: eventName, answer, recordsTurnInItsReadStep = false } = HOOKS[name];
   try {
+    const member = sessionMember({ env });
+    if (member === undefined) return { stdout: NOTHING, stderr: '' };
     const event = eventOf(input);
-    if (event.conversationId !== event.rootConversationId) return { stdout: nothing, stderr: '' };
-    return { stdout: await answer({ event, input, member: MemberId.parse(env.BOARD_MEMBER), pluginRoot: env.PLUGIN_ROOT, io }), stderr: '' };
+    if (event.conversationId !== event.rootConversationId) return { stdout: NOTHING, stderr: '' };
+    const turn = async () => recordTurnBeside({ board: io.board, member, harness: harnessRow('agy'), given: { input, event: eventName, session: event.conversationId }, at: await io.eventTime(), process: await io.harnessProcess() });
+    const until = stepDeadline(io.clock);
+    const turnRecorded = recordsTurnInItsReadStep ? {} : await turnRecordedBy(turn, until, io.clock);
+    const answered = await answeredOrNothing(name, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, until }));
+    const gaveUp = turnRecorded.gaveUp === true || answered.gaveUp === true;
+    return { stdout: answered.stdout, stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow('agy'), eventName))) + answered.stderr, ...(gaveUp ? { gaveUp: true } : {}) };
   } catch (error) {
-    return { stdout: nothing, stderr: `board-agy-hook ${name}: ${error.message}\n` };
+    return { stdout: NOTHING, stderr: failureLine(name, error.message) };
   }
+}
+
+/**
+ * The hook's answer, or `{}` with the failure reported where answering failed. An answer is what the
+ * hook prints, or that with what it reports and whether it gave up on a wait at the hook's deadline,
+ * by which each answer ends every wait it makes on the board.
+ */
+async function answeredOrNothing(name, answer) {
+  try {
+    const answered = await answer();
+    return typeof answered === 'string' ? { stdout: answered, stderr: '' } : { stderr: '', ...answered };
+  } catch (error) {
+    return { stdout: NOTHING, stderr: failureLine(name, error.message) };
+  }
+}
+
+function toldLine(name, told) {
+  return told === undefined ? '' : failureLine(name, told);
+}
+
+function failureLine(name, why) {
+  return `board-agy-hook ${name}: ${why}\n`;
 }
 
 /** @throws {BoardRefusal} `bad-invocation` for an event that is not a JSON object naming its conversation and the session's root conversation */
@@ -62,22 +100,36 @@ function eventOf(input) {
   return event;
 }
 
-async function markFramedMessagesRead({ input, member, io }) {
-  await readFromPrompt({ port: await io.port(), member, harness: harnessRow('agy'), input, readFile: io.readFile });
-  return HOOKS['post-invocation'].nothing;
+/**
+ * Runs the read step (`readStep`) for what the model call showed, which records the hook's turn
+ * once the reads are kept, by `STEP_WAIT_MS`; what it left undone, as `stepTells` says it, is
+ * reported on standard error, which agy logs, and the hook prints `{}` whatever came of it.
+ */
+async function markFramedMessagesRead({ name, input, member, io, turn, until }) {
+  const step = await readWhatWasShown({ reachPort: io.port, member, harness: harnessRow('agy'), input, kept: await io.keptReads(member), clock: io.clock, until, turn, readFile: io.readFile, writeFile: io.writeFile });
+  return { stdout: NOTHING, stderr: toldLine(name, stepTells(step, meaningOf(harnessRow('agy'), 'PostInvocation'))), ...(step.gaveUp ? { gaveUp: true } : {}) };
 }
 
 /**
  * Sends the agent back to start a receiver as `stopDecision` says, remembering in the conversation's
  * own folder, which agy gives its hooks for their state, what stood when it did. The record is
- * written before the answer, so a send-back it could not record is never made.
+ * written before the answer, so a send-back it could not record is never made. Only the read of the
+ * board ends by the hook's deadline: once the hook has decided, the local write and the answer go on,
+ * so no send-back is remembered that was not made.
+ *
+ * The armed receiver, presence and the session and harness process they are for are read from one
+ * state of the member's own record as its last write left it (`ownPresence`), so a receiver's arming
+ * is never read as armed and not yet present, which would send the agent back a second time, and an
+ * arming a lagging read has not seen is never missed, which would leave the session without one.
  */
-async function sendBackToStartReceiver({ event, member, pluginRoot, io }) {
+async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, until }) {
   const record = sendBackRecordOf(event);
-  const port = await io.port();
-  const present = await port.present(member);
-  const now = { armed: (await port.armedReceiver(member))?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
-  if (stopDecision({ present, now, last: await lastSendBack(io, record) }) === 'nothing') return HOOKS.stop.nothing;
+  const read = await byDeadline(io.port().then((port) => port.ownPresence(member)), until, io.clock);
+  if (read.late) return { stdout: NOTHING, stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
+  const presence = read.value;
+  const here = { conversation: event.conversationId, harness: await io.harnessProcess() };
+  const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
+  if (stopDecision({ presence, here, now, last: await lastSendBack(io, record) }) === 'nothing') return NOTHING;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
   await io.writeFile(record, JSON.stringify(now));
   return JSON.stringify({ decision: 'continue', reason: stopInstruction(command) });
@@ -99,13 +151,6 @@ async function lastSendBack(io, record) {
     if (error?.code === 'ENOENT') return undefined;
     throw error;
   }
-}
-
-async function allowTheReceiverCommand({ event, member, pluginRoot }) {
-  const { toolCall } = event;
-  if (toolCall?.name !== 'run_command') return HOOKS['pre-tool-use'].nothing;
-  const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString(), conversationId: event.conversationId });
-  return toolCall.args?.CommandLine === command ? ALLOW : HOOKS['pre-tool-use'].nothing;
 }
 
 function requirePluginRoot(pluginRoot) {
