@@ -11,10 +11,10 @@ How a fresh checkout of this package is made runnable, and what a probe may run 
 3. The cases that need a terminal need `tmux` on `PATH`.
 
 Every test and probe writes only inside a temporary folder it makes. It names the board's configuration through
-`BOARD_CONFIG` and its state folder through `XDG_STATE_HOME`, since a read a door or receiver could not write yet is
-kept under the state folder whatever board it names. A probe of a real harness runs it with a home, configuration and
-environment of its own under that temporary folder, never the developer's, and only looks up, or attempts what must be
-refused, against anything of the developer's.
+`BOARD_CONFIG` and its state folder through `BOARD_STATE`; the board refuses the first without the second, so a run
+that names its board leaves nothing in the developer's home. One that names no board uses the developer's own. A probe
+of a real harness runs it with a home, configuration and environment of its own under that temporary folder, never the
+developer's, and only looks up, or attempts what must be refused, against anything of the developer's.
 
 ## Probes
 

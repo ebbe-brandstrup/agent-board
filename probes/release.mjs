@@ -95,7 +95,7 @@ async function localBoard(bin) {
   writeFileSync(config, JSON.stringify({ adapter: 'local', folder: boardFolder, wakeInterval: 250 }));
   mkdirSync(path.join(boardFolder, 'grants'), { recursive: true });
   writeFileSync(path.join(boardFolder, 'grants', 'probe.json'), JSON.stringify(GRANTS));
-  const env = { ...process.env, BOARD_CONFIG: config };
+  const env = { ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(folder, 'state') };
   await startedForwarder(bin, ['forward', '--watch', '100'], env, '');
   say({ used: { config, grants: path.join(boardFolder, 'grants', 'probe.json') } });
   return { envOf: () => env, viewArguments: () => [] };
@@ -110,7 +110,7 @@ async function natsBoard(bin) {
   const grants = path.join(folder, 'grants');
   mkdirSync(grants);
   writeFileSync(path.join(grants, 'probe.json'), JSON.stringify(GRANTS));
-  const env = { ...process.env, BOARD_CONFIG: config };
+  const env = { ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(folder, 'state') };
   say({ used: { natsServer: server.url, config, grants } });
   await startedForwarder(bin, ['forward', '--watch', '100', '--grants', grants], env, server.signingSeed);
   const keepers = {};

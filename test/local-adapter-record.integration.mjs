@@ -121,7 +121,7 @@ test("a board whose first ask for a forwarder fails, as where the board's forwar
   const folder = boardFolder(root);
   await mkdir(folder.forwarders, { recursive: true });
   await takeForwarderLease(folder, { holder: 'another', length: 60_000, pid: '1' }, { clock: virtualClock(msOfTime('2100-01-01T00:00:00.000Z')) });
-  const board = openLocalBoard(root, systemTiming, { running: commandPath('board'), env: await withNoForwarder({ ...process.env, BOARD_CONFIG: config }, scratch) });
+  const board = openLocalBoard(root, systemTiming, { running: commandPath('board'), env: await withNoForwarder({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(scratch, 'state') }, scratch) });
   const critic = MemberId.parse('run/critic');
   try {
     await chmod(folder.forwarderLease, 0o000);

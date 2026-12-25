@@ -128,7 +128,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
   const config = path.join(home, 'config.json');
   await writeFile(config, JSON.stringify({ adapter: 'local', folder, wakeInterval, leases }));
   const forwardersClosed = path.join(home, 'forwarders-closed');
-  const env = noForwarderOver(envOver(process.env, { BOARD_CONFIG: config }), forwardersClosed);
+  const env = noForwarderOver(envOver(process.env, { BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state') }), forwardersClosed);
   let forwarders = [];
   const startedOutput = path.join(folder, FORWARDER_LOG);
   const holders = new Set();

@@ -56,12 +56,12 @@ test('BOARD_CONFIG names the configuration file in place of the standard locatio
   const { readFile, asked } = filesReader({
     '/elsewhere/board.json': JSON.stringify({ adapter: 'nats', server: 'tls://board.example:4222', issuer: ISSUER }),
   });
-  const env = { BOARD_CONFIG: '/elsewhere/board.json', XDG_CONFIG_HOME: '/xdg/config' };
+  const env = { BOARD_CONFIG: '/elsewhere/board.json', BOARD_STATE: '/runs/one/state', XDG_CONFIG_HOME: '/xdg/config' };
   assert.deepEqual(readConfig(posix({ env, readFile })), {
     adapter: 'nats',
     server: 'tls://board.example:4222',
     issuer: ISSUER,
-    stateFolder: '/home/member/.local/state',
+    stateFolder: '/runs/one/state',
     wakeInterval: DEFAULT_WAKE_INTERVAL,
   });
   assert.deepEqual(asked, ['/elsewhere/board.json']);
@@ -69,19 +69,19 @@ test('BOARD_CONFIG names the configuration file in place of the standard locatio
 
 test('a BOARD_CONFIG naming no file is refused as bad-config, so a mistyped override never picks another board', () => {
   const { readFile } = filesReader({});
-  const env = { BOARD_CONFIG: '/elsewhere/missing.json' };
+  const env = { BOARD_CONFIG: '/elsewhere/missing.json', BOARD_STATE: '/runs/one/state' };
   assert.throws(() => readConfig(posix({ env, readFile })), refusedAs('bad-config'));
 });
 
 test('a BOARD_CONFIG named by a relative path is made to name its file from the root, resolved against the folder the process runs in, and the rest of the environment is kept', () => {
   const env = { BOARD_CONFIG: '../boards/local.json', HOME: '/home/member' };
-  assert.deepEqual(configFoundFromAnyFolder(env, '/work/project'), { BOARD_CONFIG: '/work/boards/local.json', HOME: '/home/member' });
+  assert.deepEqual(configFoundFromAnyFolder(env, () => '/work/project'), { BOARD_CONFIG: '/work/boards/local.json', HOME: '/home/member' });
   assert.deepEqual(env, { BOARD_CONFIG: '../boards/local.json', HOME: '/home/member' }, 'the environment given is left as it was');
 });
 
 test('an environment whose BOARD_CONFIG is absolute, empty or unset is given back as it is, wherever the process runs', () => {
   for (const env of [{ BOARD_CONFIG: '/elsewhere/board.json' }, { BOARD_CONFIG: '' }, { HOME: '/home/member' }]) {
-    assert.equal(configFoundFromAnyFolder(env, '/work/project'), env, JSON.stringify(env));
+    assert.equal(configFoundFromAnyFolder(env, () => '/work/project'), env, JSON.stringify(env));
   }
 });
 
@@ -90,23 +90,26 @@ test('the configuration is frozen', () => {
   assert.ok(Object.isFrozen(readConfig(posix({ readFile }))));
 });
 
+/** The state folder a run that names its board gives, as BOARD_STATE. */
+const STATE = '/runs/one/state';
+
 const withFile = (content) => {
   if (typeof content !== 'string') content = JSON.stringify(content);
   const { readFile } = filesReader({ '/c/config.json': content });
-  return posix({ env: { BOARD_CONFIG: '/c/config.json' }, readFile });
+  return posix({ env: { BOARD_CONFIG: '/c/config.json', BOARD_STATE: STATE }, readFile });
 };
 
 test('a folder field names the local board folder', () => {
-  assert.deepEqual(readConfig(withFile({ adapter: 'local', folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(withFile({ adapter: 'local', folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', stateFolder: STATE, wakeInterval: DEFAULT_WAKE_INTERVAL });
 });
 
 test('a configuration with no adapter is the local board', () => {
-  assert.deepEqual(readConfig(withFile({ folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(withFile({ folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', stateFolder: STATE, wakeInterval: DEFAULT_WAKE_INTERVAL });
 });
 
 test('a nats configuration keeps its certificate authority', () => {
   const nats = { adapter: 'nats', server: 'tls://board.example', issuer: ISSUER, ca: '/etc/board/ca.pem' };
-  assert.deepEqual(readConfig(withFile(nats)), { ...nats, stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(withFile(nats)), { ...nats, stateFolder: STATE, wakeInterval: DEFAULT_WAKE_INTERVAL });
 });
 
 test('a nats server is reached encrypted, or unencrypted only on this machine', () => {
@@ -135,7 +138,7 @@ const refusals = {
   'nats with a server that is not a URL': { adapter: 'nats', server: 'board.example', issuer: ISSUER },
   'nats with a server of another scheme': { adapter: 'nats', server: 'https://board.example', issuer: ISSUER },
   'nats over a WebSocket with a ca file': { adapter: 'nats', server: 'wss://board.example', issuer: ISSUER, ca: '/etc/board/ca.pem' },
-  'an unknown key': { adapter: 'local', colour: 'blue' },
+  'an unknown key': { adapter: 'local', folder: '/srv/board', colour: 'blue' },
   'a key of the other adapter': { adapter: 'local', server: 'tls://board.example:4222' },
   'a relative folder': { adapter: 'local', folder: 'board' },
   'a folder that is not text': { adapter: 'local', folder: 7 },
@@ -175,9 +178,9 @@ for (const env of [{}, { APPDATA: '', LOCALAPPDATA: 'Local' }, { APPDATA: 'Roami
 }
 
 test('on Windows a folder field must be a Windows absolute path', () => {
-  const env = { BOARD_CONFIG: 'C:\\c.json' };
+  const env = { BOARD_CONFIG: 'C:\\c.json', BOARD_STATE: 'F:\\run\\state' };
   const absolute = filesReader({ 'C:\\c.json': JSON.stringify({ folder: 'D:\\board' }) });
-  assert.deepEqual(readConfig(windows({ env, readFile: absolute.readFile })), { adapter: 'local', folder: 'D:\\board', stateFolder: 'C:\\Home\\m\\AppData\\Local', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(windows({ env, readFile: absolute.readFile })), { adapter: 'local', folder: 'D:\\board', stateFolder: 'F:\\run\\state', wakeInterval: DEFAULT_WAKE_INTERVAL });
   for (const folder of ['board', '/board']) {
     const relative = filesReader({ 'C:\\c.json': JSON.stringify({ folder }) });
     assert.throws(() => readConfig(windows({ env, readFile: relative.readFile })), refusedAs('bad-config'), folder);
@@ -201,3 +204,49 @@ for (const [name, leases] of Object.entries({
     assert.throws(() => readConfig(withFile({ adapter: 'local', folder: '/srv/board', leases })), refusedAs('bad-config'));
   });
 }
+
+test("a board named by BOARD_CONFIG keeps its state in BOARD_STATE, whatever the user's own state folder is", () => {
+  const { readFile } = filesReader({ '/c/config.json': JSON.stringify({ folder: '/srv/board' }) });
+  const env = { BOARD_CONFIG: '/c/config.json', BOARD_STATE: STATE, XDG_STATE_HOME: '/xdg/state' };
+  assert.equal(readConfig(posix({ env, readFile })).stateFolder, STATE);
+  const onWindows = filesReader({ 'C:\\c.json': JSON.stringify({ folder: 'D:\\board' }) });
+  assert.equal(readConfig(windows({ env: { BOARD_CONFIG: 'C:\\c.json', BOARD_STATE: 'F:\\run', LOCALAPPDATA: 'E:\\Local' }, readFile: onWindows.readFile })).stateFolder, 'F:\\run');
+});
+
+test('a board named by BOARD_CONFIG with BOARD_STATE unset, empty or not absolute is refused as bad-config, saying to set it, and never falls back to the home', () => {
+  const { readFile } = filesReader({ '/c/config.json': JSON.stringify({ folder: '/srv/board' }) });
+  for (const state of [undefined, '', 'relative/state']) {
+    const env = { BOARD_CONFIG: '/c/config.json', XDG_STATE_HOME: '/xdg/state', ...(state === undefined ? {} : { BOARD_STATE: state }) };
+    const says = state === 'relative/state' ? '"relative/state" is not an absolute path' : 'it is unset';
+    assert.throws(() => readConfig(posix({ env, readFile })), (error) => refusedAs('bad-config')(error) && error.message.includes(`BOARD_STATE, and ${says}`), JSON.stringify(state));
+  }
+  assert.throws(() => readConfig(windows({ env: { BOARD_CONFIG: 'C:\\c.json', BOARD_STATE: '\\state', LOCALAPPDATA: 'E:\\Local' }, readFile: filesReader({ 'C:\\c.json': '{"folder":"D:\\\\board"}' }).readFile })), refusedAs('bad-config'));
+});
+
+test('BOARD_STATE without BOARD_CONFIG is refused as bad-config, saying to name the board too or unset it, as it would otherwise be ignored', () => {
+  const { readFile } = filesReader({});
+  assert.throws(() => readConfig(posix({ env: { BOARD_STATE: STATE }, readFile })), (error) => refusedAs('bad-config')(error) && /BOARD_CONFIG/.test(error.message));
+});
+
+test('a local board named by BOARD_CONFIG whose file gives no folder is refused as bad-config, so members sharing the file share its folder', () => {
+  for (const content of [{}, { adapter: 'local' }]) {
+    const { readFile } = filesReader({ '/c/config.json': JSON.stringify(content) });
+    assert.throws(() => readConfig(posix({ env: { BOARD_CONFIG: '/c/config.json', BOARD_STATE: STATE }, readFile })), (error) => refusedAs('bad-config')(error) && /folder/.test(error.message), JSON.stringify(content));
+  }
+});
+
+test('a BOARD_STATE named by a relative path is made to name its folder from the root, as BOARD_CONFIG is', () => {
+  assert.deepEqual(configFoundFromAnyFolder({ BOARD_CONFIG: '/c/config.json', BOARD_STATE: 'state' }, () => '/work/project'), { BOARD_CONFIG: '/c/config.json', BOARD_STATE: '/work/project/state' });
+});
+
+test('the folder a process runs in is not asked for where BOARD_CONFIG and BOARD_STATE are absolute or unset, so a command runs from a folder since removed', () => {
+  const removed = () => assert.fail('the folder the process runs in was asked for');
+  for (const env of [{ BOARD_CONFIG: '/c/config.json', BOARD_STATE: STATE }, { HOME: '/home/member' }]) {
+    assert.equal(configFoundFromAnyFolder(env, removed), env, JSON.stringify(env));
+  }
+});
+
+test('a relative BOARD_CONFIG or BOARD_STATE in a folder that cannot be read is refused as bad-config, naming the variable', () => {
+  const removed = () => { throw Object.assign(new Error('ENOENT: no such file or directory, uv_cwd'), { code: 'ENOENT' }); };
+  assert.throws(() => configFoundFromAnyFolder({ BOARD_CONFIG: '/c/config.json', BOARD_STATE: 'state' }, removed), (error) => refusedAs('bad-config')(error) && /BOARD_STATE/.test(error.message) && /uv_cwd/.test(error.message));
+});

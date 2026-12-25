@@ -23,7 +23,7 @@ export const RECORD = new Command({
   },
   run: async ({ as, view, watch }, io) => {
     const board = await io.board();
-    const file = viewFileOf({ named: view, board: board.view, cwd: process.cwd() });
+    const file = viewFileOf({ named: view, board: board.view, cwdOf: () => process.cwd() });
     const target = otlpTarget(io.env ?? {});
     const send = target === undefined ? undefined : otlpSender(target, { clock: board.timing.clock, lease: board.timing.leases.send });
     return recordBoard({ port: board.port, member: as, file, where: board.where, send, watch, emit: io.emit, signal: io.stopSignal?.(), clock: board.timing.clock });

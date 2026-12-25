@@ -322,10 +322,10 @@ describe('the command the board is run from', () => {
     await theOneForwarder(signal, board);
   });
 
-  test('a command whose configuration is named by a path relative to the folder it runs in starts a forwarder that forwards the same board', async ({ signal }) => {
+  test('a command whose configuration and state folder are named by paths relative to the folder it runs in starts a forwarder that forwards the same board', async ({ signal }) => {
     await board.allowForwarders();
-    const { BOARD_CONFIG: config, ...env } = board.envOf();
-    const ran = await runProcess(process.execPath, [commandPath('board'), 'post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'configured relatively'], { env: { ...env, BOARD_CONFIG: path.basename(config) }, cwd: path.dirname(config) });
+    const { BOARD_CONFIG: config, BOARD_STATE: state, ...env } = board.envOf();
+    const ran = await runProcess(process.execPath, [commandPath('board'), 'post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'configured relatively'], { env: { ...env, BOARD_CONFIG: path.basename(config), BOARD_STATE: path.relative(path.dirname(config), state) }, cwd: path.dirname(config) });
     const { status, value } = valueOf(ran);
     assert.deepEqual([status, typeof value.thread, value.queued], [0, 'string', undefined]);
     await theOneForwarder(signal, board);

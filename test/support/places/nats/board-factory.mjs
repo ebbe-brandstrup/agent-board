@@ -77,7 +77,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
   let forwarders = [];
   let first;
   const keeperOf = (member) => keepers.get(member) ?? keepers.get(first);
-  const envOf = (member) => ({ ...process.env, BOARD_CONFIG: config, BOARD_KEEPER: keeperOf(member)?.socket ?? '' });
+  const envOf = (member) => ({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state'), BOARD_KEEPER: keeperOf(member)?.socket ?? '' });
   const runAs = async (member, args, input) => valueOf(await runBoard(args, envOf(member), input));
   const named = (args) => args[args.findIndex((arg) => arg === '--from' || arg === '--as') + 1];
   const pauseForwarders = async () => {
@@ -136,7 +136,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     removeGrantsTable: (name) => rm(path.join(grantsFolder, `${name}.json`)),
     afterAPass: (marker) => afterAPass(board, marker),
     start: async () => {
-      forwarders.push(await startForwarder({ ...process.env, BOARD_CONFIG: config }, home, { grantsFolder, signingSeed: server.signingSeed, url: server.url }));
+      forwarders.push(await startForwarder({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state') }, home, { grantsFolder, signingSeed: server.signingSeed, url: server.url }));
     },
     forwarderPids: () => forwarders.map(({ pid }) => pid),
     forwarderLines: async () => (await readFile(forwarders[0].output, 'utf8')).split('\n').filter((line) => line !== '').map((line) => JSON.parse(line)),

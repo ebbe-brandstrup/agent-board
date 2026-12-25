@@ -38,7 +38,7 @@ const PAUSED_IN_RECORD_WRITE = `--import=${new URL('./support/places/harness/pau
 
 /** The process environment, less what would name a member or a board, with `env` over it. */
 function hookEnv(env) {
-  const { BOARD_MEMBER, BOARD_CONFIG, ...rest } = process.env;
+  const { BOARD_MEMBER, BOARD_CONFIG, BOARD_STATE, ...rest } = process.env;
   return { ...rest, ...env };
 }
 

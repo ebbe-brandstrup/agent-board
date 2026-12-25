@@ -31,7 +31,7 @@ function hookOf(event) {
 
 /** The process environment, less what would name a member or a board, with `env` over it and the plugin's folder set as Claude Code sets it. */
 function hookEnv(env) {
-  const { BOARD_MEMBER, BOARD_CONFIG, CLAUDE_CODE_ENTRYPOINT, ...rest } = process.env;
+  const { BOARD_MEMBER, BOARD_CONFIG, BOARD_STATE, CLAUDE_CODE_ENTRYPOINT, ...rest } = process.env;
   return { ...rest, ...env, CLAUDE_PLUGIN_ROOT: PLUGIN };
 }
 

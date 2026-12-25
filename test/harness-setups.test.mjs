@@ -9,7 +9,7 @@ const GIVEN = Object.freeze({
   root: '/tmp/case/claude',
   model: 'http://127.0.0.1:4791',
   proxy: 'http://127.0.0.1:4792',
-  board: { BOARD_CONFIG: '/tmp/case/board/config.json', NODE_OPTIONS: '--import=/pkg/no-forwarder.mjs', PATH: '/owner/bin', HOME: '/home/owner' },
+  board: { BOARD_CONFIG: '/tmp/case/board/config.json', BOARD_STATE: '/tmp/case/board/state', NODE_OPTIONS: '--import=/pkg/no-forwarder.mjs', PATH: '/owner/bin', HOME: '/home/owner' },
   member: 'run/critic',
   nodeFolder: '/opt/node/bin',
 });
@@ -19,7 +19,7 @@ describe("a harness's environment is a closed list, built from what it is given"
     const board = { ...GIVEN.board, AGENT_DECK_ON: '1', CLAUDE_CODE_PLUGIN_DIRS: '/home/owner/plugins', A_VARIABLE_NOBODY_LISTED: 'x' };
     const environment = harnessEnvironment(HARNESS_SETUPS.claude, { ...GIVEN, board });
     assert.deepEqual(Object.keys(environment).sort(), [
-      'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'BOARD_CONFIG', 'BOARD_MEMBER', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CODE_TMPDIR', 'CLAUDE_CONFIG_DIR',
+      'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'BOARD_CONFIG', 'BOARD_MEMBER', 'BOARD_STATE', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CODE_TMPDIR', 'CLAUDE_CONFIG_DIR',
       'HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'LANG', 'NODE_OPTIONS', 'NO_PROXY', 'PATH', 'TERM', 'TMPDIR',
     ]);
   });
@@ -27,8 +27,8 @@ describe("a harness's environment is a closed list, built from what it is given"
   test("the harness's home, temporary folder and own state are in the test's folder, and the board's variables are the board's", () => {
     const environment = harnessEnvironment(HARNESS_SETUPS.claude, GIVEN);
     assert.deepEqual(
-      [environment.HOME, environment.TMPDIR, environment.CLAUDE_CONFIG_DIR, environment.CLAUDE_CODE_TMPDIR, environment.BOARD_CONFIG, environment.NODE_OPTIONS, environment.BOARD_MEMBER],
-      ['/tmp/case/claude/home', '/tmp/case/claude/tmp', '/tmp/case/claude/home/.claude', '/tmp/case/claude/tmp', '/tmp/case/board/config.json', '--import=/pkg/no-forwarder.mjs', 'run/critic'],
+      [environment.HOME, environment.TMPDIR, environment.CLAUDE_CONFIG_DIR, environment.CLAUDE_CODE_TMPDIR, environment.BOARD_CONFIG, environment.BOARD_STATE, environment.NODE_OPTIONS, environment.BOARD_MEMBER],
+      ['/tmp/case/claude/home', '/tmp/case/claude/tmp', '/tmp/case/claude/home/.claude', '/tmp/case/claude/tmp', '/tmp/case/board/config.json', '/tmp/case/board/state', '--import=/pkg/no-forwarder.mjs', 'run/critic'],
     );
   });
 

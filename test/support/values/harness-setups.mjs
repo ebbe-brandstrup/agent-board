@@ -278,7 +278,7 @@ export function stateFolders(root) {
 }
 
 /** The variables a harness takes from the board's environment for its door: where the board is, and the fixtures its commands load. */
-const FROM_THE_BOARD = ['BOARD_CONFIG', 'BOARD_FORWARDERS_CLOSED', 'NODE_OPTIONS'];
+const FROM_THE_BOARD = ['BOARD_CONFIG', 'BOARD_STATE', 'BOARD_FORWARDERS_CLOSED', 'NODE_OPTIONS'];
 
 /** The system's folders, found on the search path after the harness's own program and before Node. */
 const SYSTEM_FOLDERS = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];

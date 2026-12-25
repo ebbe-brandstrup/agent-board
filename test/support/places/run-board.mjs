@@ -146,14 +146,15 @@ export async function startWatched(command, args, { env, stdio, cwd, ownGroup = 
 }
 
 /**
- * `env` with a state folder of the test run's own, `XDG_STATE_HOME`, where it would otherwise name
- * the developer's: where it is unset or is the one this test process was given. So no command a test
- * runs, a harness started for a flow and every door it runs included, keeps anything in the
- * developer's state folder, as the reads a read step keeps. One that names a folder of its own keeps
- * it. The folder is made at the first command and removed as the test process exits.
+ * `env` with a state folder of the test run's own, `XDG_STATE_HOME`, where it names no board and its
+ * state folder would otherwise be the developer's: where it is unset or is the one this test process
+ * was given. A board named by `BOARD_CONFIG` keeps its state in `BOARD_STATE`, which the command
+ * refuses to run without, so only a command of the user's own board can reach the developer's state
+ * folder, and this keeps it out. One that names a folder of its own keeps it. The folder is made at
+ * the first command and removed as the test process exits.
  */
 function withTheTestsOwnState(env) {
-  if (env?.XDG_STATE_HOME !== process.env.XDG_STATE_HOME) return env;
+  if (env?.BOARD_CONFIG || env?.XDG_STATE_HOME !== process.env.XDG_STATE_HOME) return env;
   return { ...env, XDG_STATE_HOME: (testsOwnState ??= madeForThisRun()) };
 }
 

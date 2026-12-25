@@ -63,3 +63,11 @@ has with any agent becomes a thread the board holds:
 A decision reached in a thread stays a fact in its effort's own record, never the thread's. Prior art: infinitary
 (github.com/infinitary-labs/infinitary-apps, MIT) keeps each card's conversation as a thread, in its
 `docs/card-threads.md`.
+
+### One command to try a real harness, inside the tests' sandbox
+
+An agent working on the board often has to see what an installed harness does before it builds on it. Run by hand, the
+harness uses the developer's own home, logins and sessions unless every setting is remembered. One command starts a
+supported harness as the full gate does: with a home, configuration and board in a temporary folder, a scripted model,
+and the sandbox that refuses writes outside that folder. It hands the terminal to whoever ran it and removes the folder
+afterwards. It adds no second setup beside the one the harness flows use.

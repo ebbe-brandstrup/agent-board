@@ -27,6 +27,8 @@ after(async () => {
   await endBoardProcesses(path.join(scratch, 'started-on'));
   rmSync(scratch, { recursive: true, force: true });
 });
+/** The state folder every command here keeps what it keeps on this machine in, as BOARD_STATE. */
+const STATE = path.join(scratch, 'state');
 const localConfig = path.join(scratch, 'local.json');
 writeFileSync(localConfig, JSON.stringify({ folder: path.join(scratch, 'board') }));
 
@@ -35,7 +37,7 @@ function runBoard(...args) {
 }
 
 function runBoardWith(env, ...args) {
-  const { status, stdout } = spawnSync(process.execPath, [board, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+  const { status, stdout } = spawnSync(process.execPath, [board, ...args], { encoding: 'utf8', env: { ...process.env, BOARD_STATE: STATE, ...env } });
   return { status, value: stdout === '' ? undefined : JSON.parse(stdout) };
 }
 
@@ -44,7 +46,7 @@ const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.co
 test('a command whose standard output cannot be written ends with its own exit status, 0 for board --help', () => {
   const readOnly = openSync(localConfig, 'r');
   try {
-    const { status } = spawnSync(process.execPath, [board, '--help'], { stdio: ['ignore', readOnly, 'ignore'], env: { ...process.env, BOARD_CONFIG: localConfig } });
+    const { status } = spawnSync(process.execPath, [board, '--help'], { stdio: ['ignore', readOnly, 'ignore'], env: { ...process.env, BOARD_CONFIG: localConfig, BOARD_STATE: STATE } });
     assert.equal(status, 0);
   } finally {
     closeSync(readOnly);
@@ -56,7 +58,7 @@ test("a local board's command starts a forwarder from the board entry beside the
   const config = path.join(scratch, 'started-on.json');
   writeFileSync(config, JSON.stringify({ folder }));
   const critic = MemberId.parse('run/critic');
-  const local = openBoard({ adapter: 'local', folder }, { env: { ...process.env, BOARD_CONFIG: config }, clock: systemClock, running: board });
+  const local = openBoard({ adapter: 'local', folder }, { env: { ...process.env, BOARD_CONFIG: config, BOARD_STATE: STATE }, clock: systemClock, running: board });
   assert.deepEqual(await local.port.present(critic), { present: false });
   assert.equal((await liveForwarderRecords(path.join(folder, 'forwarders'))).length, 1, 'the forwarder the command started holds the lease');
   await eventually(signal, () => linesSaid(path.join(folder, FORWARDER_LOG)), (said) => said.some(({ forwarding }) => forwarding !== undefined), 'the started forwarder says what it forwards');

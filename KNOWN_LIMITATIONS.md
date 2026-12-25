@@ -146,7 +146,7 @@ See the entries in `TECH_DEBT.md` for
 ## A sender can be told a message was not delivered though a session read it
 
 **What happens.** A session read a message, and its sender has the undeliverable fact and no read. The machine the
-session ran on keeps the message's id under the user's state folder and asks the board to record the read again whenever
+session ran on keeps the message's id under the state folder and asks the board to record the read again whenever
 a session of that member runs there. Once it is recorded, the sender sees the read beside the fact.
 
 **When.** Where the board could not be reached as the message was read, or refused the member's credential, and no

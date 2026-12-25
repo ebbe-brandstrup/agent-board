@@ -49,7 +49,7 @@ async function starterOn({ root, leases = { forwarder: 4000, idle: 9000 }, clock
   const config = path.join(scratch, 'config.json');
   await writeFile(config, JSON.stringify({ folder: board }));
   if (root === undefined) started.push(board);
-  const starter = forwarderStarter(board, { timing: timingOf(leases, clock), running, env: { ...process.env, BOARD_CONFIG: config, ...env }, ...(user === undefined ? {} : { user }) });
+  const starter = forwarderStarter(board, { timing: timingOf(leases, clock), running, env: { ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(scratch, 'state'), ...env }, ...(user === undefined ? {} : { user }) });
   return { starter, root: board, clock, leases };
 }
 

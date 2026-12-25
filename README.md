@@ -9,12 +9,20 @@ recorded on the board beside it, and the board keeps every message and fact as a
 
 ## Where the board lives
 
-With no configuration the board is kept in one folder on one machine and needs no server or network. An installation that
-wants a networked board configures NATS with JetStream instead. Callers never know which one is in use: only the
-`board` command reads the configuration, from the file `BOARD_CONFIG` names, or else from `board/config.json` in the
-user's configuration folder (`$XDG_CONFIG_HOME`, else `~/.config`; `%APPDATA%` on Windows). With no file the board is
-local, in `board` under the user's state folder (`$XDG_STATE_HOME`, else `~/.local/state`; `%LOCALAPPDATA%` on
-Windows), and a local board's file may name another folder, by absolute path:
+With no configuration the board is kept in one folder on one machine and needs no server or network. An installation
+that wants a networked board configures NATS with JetStream instead. Callers never know which one is in use: only the
+`board` command reads the configuration, which it finds in one of two ways:
+
+- **The user's own board.** The configuration is `board/config.json` in the user's configuration folder
+  (`$XDG_CONFIG_HOME`, else `~/.config`; `%APPDATA%` on Windows). With no file there the board is local, in `board` under
+  the user's state folder (`$XDG_STATE_HOME`, else `~/.local/state`; `%LOCALAPPDATA%` on Windows). What a command keeps
+  on the machine goes in that state folder too.
+- **A named board.** `BOARD_CONFIG` names the configuration file, and `BOARD_STATE` the folder where this user's
+  commands keep what they keep on the machine. Such a board takes nothing from the user's own folders, so one variable
+  without the other is refused `bad-config`. Each user gives a `BOARD_STATE` of its own, also where they share one file.
+
+A local board's file names the board's folder by absolute path. In the user's own file that may be left out; a file
+`BOARD_CONFIG` names must have it, so everyone who shares the file shares the board:
 
 ```json
 { "adapter": "local", "folder": "/srv/board" }
@@ -189,7 +197,7 @@ A member's outbox is the folder `<board folder>/members/<the member id's segment
 board `/srv/board` writes to `/srv/board/members/run/critic/.outbox`; the watcher takes one line for each member. The
 member's own user makes the folder, when its first command writes a request. A job a system starts gets no shell
 environment, so each one names the board's configuration with `BOARD_CONFIG`, here a file holding
-`{ "adapter": "local", "folder": "/srv/board" }`. On Linux, a systemd path unit and the service it starts,
+`{ "adapter": "local", "folder": "/srv/board" }`, and its user's state folder with `BOARD_STATE`. On Linux, a systemd path unit and the service it starts,
 `agent-board-start-on-request.path` and `agent-board-start-on-request.service`:
 
 ```ini
@@ -212,6 +220,7 @@ StartLimitIntervalSec=0
 [Service]
 User=board
 Environment=BOARD_CONFIG=/etc/agent-board/config.json
+Environment=BOARD_STATE=/srv/board-state
 ExecStart=/usr/bin/node /path/to/agent-board/dist/board.mjs forward --watch 200 --idle 300000
 ```
 
@@ -243,6 +252,8 @@ On macOS, a launchd job with `WatchPaths`, `dev.agent-board.start-on-request.pli
   <dict>
     <key>BOARD_CONFIG</key>
     <string>/etc/agent-board/config.json</string>
+    <key>BOARD_STATE</key>
+    <string>/srv/board-state</string>
   </dict>
   <key>WatchPaths</key>
   <array>
@@ -319,7 +330,7 @@ operator, accounts and keys will do.
    one's lease is still live is refused `forwarder-running`, and a holder that crashed leaves its lease live for one
    forwarder lease. Keep the signing key in a file that only the
    installation's user can read, which the supervisor gives the forwarder as its standard input. The supervisor names
-   the board's configuration with `BOARD_CONFIG`, since it gives the forwarder no shell environment, and keeps the
+   the board's configuration with `BOARD_CONFIG` and the state folder with `BOARD_STATE`, since it gives the forwarder no shell environment, and keeps the
    forwarder's output, where a grants table's faults are said. As a systemd unit, whose output goes to the journal,
    `agent-board-forwarder.service`:
 
@@ -331,6 +342,7 @@ operator, accounts and keys will do.
    [Service]
    User=board
    Environment=BOARD_CONFIG=/etc/agent-board/config.json
+   Environment=BOARD_STATE=/srv/board-state
    StandardInput=file:/etc/agent-board/signing-key
    ExecStart=/usr/bin/node /path/to/agent-board/dist/board.mjs forward --watch 200 --grants /srv/board/grants
    Restart=always
@@ -363,6 +375,8 @@ operator, accounts and keys will do.
      <dict>
        <key>BOARD_CONFIG</key>
        <string>/etc/agent-board/config.json</string>
+       <key>BOARD_STATE</key>
+       <string>/srv/board-state</string>
      </dict>
      <key>StandardInPath</key>
      <string>/etc/agent-board/signing-key</string>
@@ -424,7 +438,7 @@ Codex do in a hook the prompt waits on for 5 seconds at most, or, as pi's door d
 carried once the model has answered it; a harness whose events carry only what was typed, as agy's do, reads the steps
 the model was shown from the session's transcript. A read the board cannot record yet, as while no forwarder runs, waits among the
 member's requests until it is. One the board could not be asked for is kept on the machine, its message's id alone, under
-`agent-board` in the user's state folder, and asked for again for up to seven days.
+`agent-board` in the state folder, and asked for again for up to seven days.
 
 **An answer that carries a fact or a state says what it means.** An agent learns the board from its answers, not
 from this document. Where the board holds that no session of a message's recipient was in reach to read it, `board facts`

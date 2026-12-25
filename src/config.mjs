@@ -48,21 +48,23 @@ const PLATFORMS = {
 /**
  * Says which board this installation uses and how to reach it, from values alone.
  *
- * The configuration file is the one `BOARD_CONFIG` names where set, else `board/config.json` under
- * the user's configuration folder (`$XDG_CONFIG_HOME`, else `<home>/.config`; on `win32`
- * `%APPDATA%`, else `<home>\AppData\Roaming`). No file at that standard location means the local
- * board. The local board's folder is the file's `folder` where given, else `board` under the user's
- * state folder (`$XDG_STATE_HOME`, else `<home>/.local/state`; on `win32` `%LOCALAPPDATA%`, else
- * `<home>\AppData\Local`). A configuration without `adapter` is the local board. An empty or
- * relative folder variable counts as unset. A NATS board names its `server`, as a `tls://` or
+ * A board named by `BOARD_CONFIG` is that file's, and takes nothing from the user's own folders: its
+ * state folder is `BOARD_STATE`, an absolute path, and a local board's folder is the file's `folder`.
+ * Otherwise the configuration file is `board/config.json` under the user's configuration folder
+ * (`$XDG_CONFIG_HOME`, else `<home>/.config`; on `win32` `%APPDATA%`, else `<home>\AppData\Roaming`),
+ * and no file there means the local board. Its folder is the file's `folder` where given, else `board`
+ * under the user's state folder (`$XDG_STATE_HOME`, else `<home>/.local/state`; on `win32`
+ * `%LOCALAPPDATA%`, else `<home>\AppData\Local`), and the state folder is that user's. `BOARD_STATE`
+ * without `BOARD_CONFIG` is refused rather than ignored. A caller resolves a relative `BOARD_CONFIG`
+ * or `BOARD_STATE` first (`configFoundFromAnyFolder`). A configuration without `adapter` is the local board. An empty or
+ * relative `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `APPDATA` or `LOCALAPPDATA` counts as unset. A NATS board names its `server`, as a `tls://` or
  * `wss://` URL, or `nats://` or `ws://` for a server on this machine, its `issuer`, the public key
  * of the account its members' credentials are issued for, and, for `tls://` or `nats://`, where its
  * server's certificate authority is not one the system trusts, that authority's file as `ca`.
  * Either board's `wakeInterval` is the shortest time, in milliseconds, between two wakes of a
  * member's session, `DEFAULT_WAKE_INTERVAL_MS` where it sets none. Either board's optional `leases`
  * sets the length in milliseconds of any of the leases `timingOf` names; it is returned as set.
- * Either is returned with `stateFolder`, the user's state folder, where this user's commands keep
- * what they keep on this machine.
+ * Either is returned with `stateFolder`, where this run's commands keep what they keep on this machine.
  *
  * @param {object} input
  * @param {Record<string, string | undefined>} input.env the process environment
@@ -71,7 +73,8 @@ const PLATFORMS = {
  *   code `ENOENT` for a file that does not exist
  * @param {string} input.homedir the user's home folder
  * @returns {Readonly<LocalBoard | NatsBoard>}
- * @throws {BoardRefusal} `bad-config` for a `BOARD_CONFIG` naming no file, a file that cannot be
+ * @throws {BoardRefusal} `bad-config` for a `BOARD_CONFIG` without an absolute `BOARD_STATE`, a
+ *   `BOARD_STATE` without `BOARD_CONFIG`, a local board named by `BOARD_CONFIG` with no `folder`, a `BOARD_CONFIG` naming no file, a file that cannot be
  *   read or is not JSON, an unknown adapter or key, a missing or empty field, or a `folder` that is
  *   not an absolute path, a `wakeInterval` or a lease that is not a whole number of milliseconds above
  *   0, a lease that is unknown, a NATS
@@ -79,14 +82,15 @@ const PLATFORMS = {
  *   on this machine, or a `ca` with a WebSocket server
  */
 export function readConfig({ env, platform, readFile, homedir }) {
-  const folders = userFolders(env, PLATFORMS[platform === 'win32' ? 'win32' : 'other'], homedir);
-  const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
-  const configured = kinded(loadFile(readFile, location), { key: 'adapter', kinds: ADAPTERS, absent: 'local' }, REFUSAL);
-  const board = configured.adapter === 'local' ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
+  refuseStateWithoutBoard(env);
+  const rules = PLATFORMS[platform === 'win32' ? 'win32' : 'other'];
+  const place = env.BOARD_CONFIG ? namedPlace(env, rules) : usersPlace(env, rules, homedir);
+  const configured = kinded(loadFile(readFile, place.location), { key: 'adapter', kinds: ADAPTERS, absent: 'local' }, REFUSAL);
+  const board = configured.adapter === 'local' ? { ...configured, folder: localFolder(configured.folder, place) } : natsBoard(configured);
   const { leases } = configured;
   return Object.freeze({
     ...board,
-    stateFolder: folders.state,
+    stateFolder: place.state,
     wakeInterval: configured.wakeInterval ?? DEFAULT_WAKE_INTERVAL_MS,
     ...(leases === undefined ? {} : { leases: Object.freeze(checkedLeases(leases)) }),
   });
@@ -94,26 +98,69 @@ export function readConfig({ env, platform, readFile, homedir }) {
 
 /**
  * @param {Record<string, string | undefined>} env a process's environment
- * @param {string} cwd the folder that process runs in
+ * @param {() => string} cwdOf the folder that process runs in, asked for only where a variable is relative,
+ *   so a process whose folder has since been removed still runs where every variable is absolute
  * @returns {Record<string, string | undefined>} the environment a process started in another folder
- *   reads the same configuration from: `env`, with a `BOARD_CONFIG` that names its file by a path
- *   relative to `cwd` made to name it from the root
+ *   reads the same configuration from: `env`, with a `BOARD_CONFIG` or `BOARD_STATE` named by a path
+ *   relative to that folder made to name it from the root
+ * @throws {BoardRefusal} `bad-config` for a relative variable where the folder cannot be read
  */
-export function configFoundFromAnyFolder(env, cwd) {
-  if (!env.BOARD_CONFIG || path.isAbsolute(env.BOARD_CONFIG)) return env;
-  return { ...env, BOARD_CONFIG: path.resolve(cwd, env.BOARD_CONFIG) };
+export function configFoundFromAnyFolder(env, cwdOf) {
+  const relative = NAMED_PLACES.filter((name) => env[name] && !path.isAbsolute(env[name]));
+  if (relative.length === 0) return env;
+  const cwd = folderRelativeTo(relative, cwdOf);
+  return { ...env, ...Object.fromEntries(relative.map((name) => [name, path.resolve(cwd, env[name])])) };
 }
 
-function userFolders(env, platform, homedir) {
+function folderRelativeTo(relative, cwdOf) {
+  try {
+    return cwdOf();
+  } catch (error) {
+    const [named, them] = relative.length === 1 ? [`${relative[0]} names a path`, 'it as an absolute path'] : [`${relative.join(' and ')} name paths`, 'them as absolute paths'];
+    throw new BoardRefusal('bad-config', `${named} relative to the folder this command runs in, which cannot be read: ${error?.message ?? error}; give ${them}`);
+  }
+}
+
+/** The variables that name a board's place, each a path a process started in another folder must read the same. */
+const NAMED_PLACES = ['BOARD_CONFIG', 'BOARD_STATE'];
+
+/** @throws {BoardRefusal} `bad-config` for a `BOARD_STATE` with no `BOARD_CONFIG` naming the board it keeps state for, which would otherwise be ignored */
+function refuseStateWithoutBoard(env) {
+  if (env.BOARD_STATE && !env.BOARD_CONFIG) {
+    throw new BoardRefusal('bad-config', 'BOARD_STATE is taken only beside BOARD_CONFIG, which names the board it keeps state for; set BOARD_CONFIG too, or unset BOARD_STATE to use your own board and state folder');
+  }
+}
+
+/**
+ * The place of a board named by `BOARD_CONFIG`: its file, and `BOARD_STATE` as the state folder, which
+ * must be absolute; nothing comes from the user's own folders, and a local board must give its folder.
+ */
+function namedPlace(env, platform) {
+  if (!env.BOARD_STATE || !platform.isAbsolute(env.BOARD_STATE)) {
+    const given = env.BOARD_STATE ? `${JSON.stringify(env.BOARD_STATE)} is not an absolute path` : 'it is unset';
+    throw new BoardRefusal('bad-config', `a board named by BOARD_CONFIG keeps what this run keeps on this machine in BOARD_STATE, and ${given}; set BOARD_STATE to an absolute folder of this run's own, as nothing falls back to the home folder`);
+  }
+  return {
+    location: { path: env.BOARD_CONFIG, mayBeAbsent: false },
+    state: env.BOARD_STATE,
+    isAbsolute: platform.isAbsolute,
+    withNoFolder: () => {
+      throw new BoardRefusal('bad-config', "a local board named by BOARD_CONFIG gives its folder in the file, so every member sharing the file shares the board; add \"folder\", an absolute path");
+    },
+  };
+}
+
+/** The place of the user's own board: the standard configuration file, which may be absent, and the user's state folder, under which a local board with no folder is kept. */
+function usersPlace(env, platform, homedir) {
   const folder = ([variable, underHome]) => {
     const named = env[variable];
     return named && platform.isAbsolute(named) ? named : platform.paths.join(homedir, ...underHome);
   };
   return {
-    isAbsolute: platform.isAbsolute,
-    config: platform.paths.join(folder(platform.config), 'board', 'config.json'),
+    location: { path: platform.paths.join(folder(platform.config), 'board', 'config.json'), mayBeAbsent: true },
     state: folder(platform.state),
-    defaultFolder: platform.paths.join(folder(platform.state), 'board'),
+    isAbsolute: platform.isAbsolute,
+    withNoFolder: () => platform.paths.join(folder(platform.state), 'board'),
   };
 }
 
@@ -169,8 +216,8 @@ function refuseUnreachableSafely({ server, ca }) {
   }
 }
 
-function localFolder(folder, { isAbsolute, defaultFolder }) {
-  if (folder === undefined) return defaultFolder;
+function localFolder(folder, { isAbsolute, withNoFolder }) {
+  if (folder === undefined) return withNoFolder();
   if (!isAbsolute(folder)) {
     throw new BoardRefusal('bad-config', `the local board's folder must be an absolute path, not ${JSON.stringify(folder)}`);
   }

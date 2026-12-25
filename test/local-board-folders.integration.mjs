@@ -187,7 +187,7 @@ test("a command that found a new board's folder naming no form, held there while
   await writeInBoard(root, path.join(folder.grants, 't.json'), JSON.stringify({ members: { 'run/builder': {}, 'run/critic': {} } }), systemTiming.clock.now);
   const config = path.join(home, 'config.json');
   await writeFile(config, JSON.stringify({ adapter: 'local', folder: root }));
-  const env = await withNoForwarder({ ...process.env, BOARD_CONFIG: config }, home);
+  const env = await withNoForwarder({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state') }, home);
   const command = await startStoppedAtNoForm(root, env, ['heartbeat', '--as', 'run/critic']);
   const chunks = [];
   command.child.stdout.on('data', (chunk) => chunks.push(chunk));
@@ -217,7 +217,7 @@ test("a board folder an earlier build made, holding a board and naming no form, 
   }
   const config = path.join(home, 'config.json');
   await writeFile(config, JSON.stringify({ adapter: 'local', folder: root }));
-  const env = { ...process.env, BOARD_CONFIG: config };
+  const env = { ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state') };
   const before = await everythingUnder(root);
   for (const args of [['post', '--from', 'run/builder', '--to', 'run/critic', 'hello'], ['forward']]) {
     const { status, value } = valueOf(await runBoard(args, env));

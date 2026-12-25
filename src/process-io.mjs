@@ -60,8 +60,10 @@ export function processIo() {
   makeTerminalOutputsNow();
   let opened;
   let configured;
-  const config = () => (configured ??= readConfig({ env: process.env, platform: process.platform, readFile: readFileSync, homedir: homedir() }));
-  const board = async ({ timeout } = {}) => (opened ??= openBoard(config(), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1], timeout }));
+  let resolved;
+  const boardEnv = () => (resolved ??= configFoundFromAnyFolder(process.env, () => process.cwd()));
+  const config = () => (configured ??= readConfig({ env: boardEnv(), platform: process.platform, readFile: readFileSync, homedir: homedir() }));
+  const board = async ({ timeout } = {}) => (opened ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout }));
   let above;
   const harnessAboveThis = () => (above ??= harnessAbove(sessionProcessId(), readProcess));
   let identity;

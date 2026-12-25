@@ -4088,32 +4088,63 @@ var PLATFORMS = {
   }
 };
 function readConfig({ env, platform, readFile: readFile6, homedir: homedir2 }) {
-  const folders = userFolders(env, PLATFORMS[platform === "win32" ? "win32" : "other"], homedir2);
-  const location = env.BOARD_CONFIG ? { path: env.BOARD_CONFIG, mayBeAbsent: false } : { path: folders.config, mayBeAbsent: true };
-  const configured = kinded(loadFile(readFile6, location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL7);
-  const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, folders) } : natsBoard(configured);
+  refuseStateWithoutBoard(env);
+  const rules = PLATFORMS[platform === "win32" ? "win32" : "other"];
+  const place = env.BOARD_CONFIG ? namedPlace(env, rules) : usersPlace(env, rules, homedir2);
+  const configured = kinded(loadFile(readFile6, place.location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL7);
+  const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, place) } : natsBoard(configured);
   const { leases } = configured;
   return Object.freeze({
     ...board,
-    stateFolder: folders.state,
+    stateFolder: place.state,
     wakeInterval: configured.wakeInterval ?? DEFAULT_WAKE_INTERVAL_MS,
     ...leases === void 0 ? {} : { leases: Object.freeze(checkedLeases(leases)) }
   });
 }
-function configFoundFromAnyFolder(env, cwd) {
-  if (!env.BOARD_CONFIG || path.isAbsolute(env.BOARD_CONFIG)) return env;
-  return { ...env, BOARD_CONFIG: path.resolve(cwd, env.BOARD_CONFIG) };
+function configFoundFromAnyFolder(env, cwdOf) {
+  const relative = NAMED_PLACES.filter((name) => env[name] && !path.isAbsolute(env[name]));
+  if (relative.length === 0) return env;
+  const cwd = folderRelativeTo(relative, cwdOf);
+  return { ...env, ...Object.fromEntries(relative.map((name) => [name, path.resolve(cwd, env[name])])) };
 }
-function userFolders(env, platform, homedir2) {
+function folderRelativeTo(relative, cwdOf) {
+  try {
+    return cwdOf();
+  } catch (error) {
+    const [named, them] = relative.length === 1 ? [`${relative[0]} names a path`, "it as an absolute path"] : [`${relative.join(" and ")} name paths`, "them as absolute paths"];
+    throw new BoardRefusal("bad-config", `${named} relative to the folder this command runs in, which cannot be read: ${error?.message ?? error}; give ${them}`);
+  }
+}
+var NAMED_PLACES = ["BOARD_CONFIG", "BOARD_STATE"];
+function refuseStateWithoutBoard(env) {
+  if (env.BOARD_STATE && !env.BOARD_CONFIG) {
+    throw new BoardRefusal("bad-config", "BOARD_STATE is taken only beside BOARD_CONFIG, which names the board it keeps state for; set BOARD_CONFIG too, or unset BOARD_STATE to use your own board and state folder");
+  }
+}
+function namedPlace(env, platform) {
+  if (!env.BOARD_STATE || !platform.isAbsolute(env.BOARD_STATE)) {
+    const given2 = env.BOARD_STATE ? `${JSON.stringify(env.BOARD_STATE)} is not an absolute path` : "it is unset";
+    throw new BoardRefusal("bad-config", `a board named by BOARD_CONFIG keeps what this run keeps on this machine in BOARD_STATE, and ${given2}; set BOARD_STATE to an absolute folder of this run's own, as nothing falls back to the home folder`);
+  }
+  return {
+    location: { path: env.BOARD_CONFIG, mayBeAbsent: false },
+    state: env.BOARD_STATE,
+    isAbsolute: platform.isAbsolute,
+    withNoFolder: () => {
+      throw new BoardRefusal("bad-config", 'a local board named by BOARD_CONFIG gives its folder in the file, so every member sharing the file shares the board; add "folder", an absolute path');
+    }
+  };
+}
+function usersPlace(env, platform, homedir2) {
   const folder = ([variable, underHome]) => {
     const named = env[variable];
     return named && platform.isAbsolute(named) ? named : platform.paths.join(homedir2, ...underHome);
   };
   return {
-    isAbsolute: platform.isAbsolute,
-    config: platform.paths.join(folder(platform.config), "board", "config.json"),
+    location: { path: platform.paths.join(folder(platform.config), "board", "config.json"), mayBeAbsent: true },
     state: folder(platform.state),
-    defaultFolder: platform.paths.join(folder(platform.state), "board")
+    isAbsolute: platform.isAbsolute,
+    withNoFolder: () => platform.paths.join(folder(platform.state), "board")
   };
 }
 function loadFile(readFile6, { path: location, mayBeAbsent }) {
@@ -4156,8 +4187,8 @@ function refuseUnreachableSafely({ server, ca }) {
     throw new BoardRefusal("bad-config", `a WebSocket connection takes the system's certificate authorities alone, so a ca file is taken only with tls:// or nats://`);
   }
 }
-function localFolder(folder, { isAbsolute, defaultFolder }) {
-  if (folder === void 0) return defaultFolder;
+function localFolder(folder, { isAbsolute, withNoFolder }) {
+  if (folder === void 0) return withNoFolder();
   if (!isAbsolute(folder)) {
     throw new BoardRefusal("bad-config", `the local board's folder must be an absolute path, not ${JSON.stringify(folder)}`);
   }
@@ -20403,10 +20434,10 @@ var VIEW_BESIDE_FOLDER = "board.sqlite";
 function defaultViewOf(folder) {
   return path16.join(path16.dirname(folder), VIEW_BESIDE_FOLDER);
 }
-function viewFileOf({ named, board, cwd }) {
+function viewFileOf({ named, board, cwdOf }) {
   const file = named ?? board;
   if (file === void 0) throw new BoardRefusal("bad-invocation", "a NATS board has no folder to keep the view beside, so name its file with --view");
-  return path16.resolve(cwd, file);
+  return path16.isAbsolute(file) ? file : path16.resolve(cwdOf(), file);
 }
 
 // src/open-board.mjs
@@ -20572,8 +20603,10 @@ function processIo() {
   makeTerminalOutputsNow();
   let opened;
   let configured;
-  const config = () => configured ??= readConfig({ env: process.env, platform: process.platform, readFile: readFileSync2, homedir: homedir() });
-  const board = async ({ timeout: timeout2 } = {}) => opened ??= openBoard(config(), { env: configFoundFromAnyFolder(process.env, process.cwd()), clock: systemClock, running: process.argv[1], timeout: timeout2 });
+  let resolved;
+  const boardEnv = () => resolved ??= configFoundFromAnyFolder(process.env, () => process.cwd());
+  const config = () => configured ??= readConfig({ env: boardEnv(), platform: process.platform, readFile: readFileSync2, homedir: homedir() });
+  const board = async ({ timeout: timeout2 } = {}) => opened ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout: timeout2 });
   let above;
   const harnessAboveThis = () => above ??= harnessAbove(sessionProcessId(), readProcess);
   let identity;
@@ -21116,7 +21149,7 @@ var RECORD4 = new Command({
   },
   run: async ({ as, view, watch }, io2) => {
     const board = await io2.board();
-    const file = viewFileOf({ named: view, board: board.view, cwd: process.cwd() });
+    const file = viewFileOf({ named: view, board: board.view, cwdOf: () => process.cwd() });
     const target = otlpTarget(io2.env ?? {});
     const send2 = target === void 0 ? void 0 : otlpSender(target, { clock: board.timing.clock, lease: board.timing.leases.send });
     return recordBoard({ port: board.port, member: as, file, where: board.where, send: send2, watch, emit: io2.emit, signal: io2.stopSignal?.(), clock: board.timing.clock });
