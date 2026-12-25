@@ -31,6 +31,7 @@ function recordingPort({ taken } = {}) {
     present: async () => ({ present: true }),
     ownPresence: async () => ({ present: true }),
     posts: async () => [],
+    inbox: async () => [],
     nextUnread: async () => undefined,
     startRun: async () => {},
     runSuperseded: async () => false,

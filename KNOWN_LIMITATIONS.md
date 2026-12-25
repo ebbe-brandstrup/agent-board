@@ -338,3 +338,17 @@ is changed in the configuration while the message waits, which is refused `no-at
 **What to do.** Remove the folder named by the message's id. Post again to send the file.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#copies-of-attached-files-are-never-removed).
+
+## An agent that only listens looks as if it had handled nothing
+
+**What happens.** Messages an agent took with `board listen` and dealt with are still listed as unread in its inbox. When
+the agent is retired, they are returned to their senders as ones the board holds no read of, and a sender may give the same
+work out again.
+
+**When.** Only for an agent that takes its messages with `board listen` and does not mark them read. A session with
+the board's plugin marks what it reads by itself.
+
+**What to do.** Have the agent mark each message with `board read` once it has dealt with it. Before you give out again the work
+of a returned message, ask the agent, or the one that took over from it.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#what-a-listen-gave-is-known-to-the-listener-alone).

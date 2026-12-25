@@ -201,4 +201,15 @@ describe("a member's read of a message its head lists, whose post's link is lost
       assert.deepEqual([answer.status, answer.value.refused], [1, 'bad-record'], JSON.stringify(answer));
     });
   }
+
+  test('`board inbox` is refused bad-record, whole and unread alone, not answered without the message', async () => {
+    await board.start();
+    const { value: posted } = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'its link is lost']);
+    await board.stop();
+    await rm(path.join(boardFolder(board.folder).views.links, `${posted.id}.post`));
+    for (const asked of [[], ['--unread']]) {
+      const answer = await board.run(['inbox', '--as', MEMBERS.critic, ...asked]);
+      assert.deepEqual([answer.status, answer.value.refused], [1, 'bad-record'], JSON.stringify(answer));
+    }
+  });
 });

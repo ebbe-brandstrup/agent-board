@@ -133,6 +133,22 @@ describe('the board command on a board with members', () => {
     assert.deepEqual([posted.status, posted.stderr], [0, '']);
   });
 
+  test('inbox prints the messages to its member, and --of and --unread are taken', async () => {
+    await onBoard.start();
+    const lead = { ...GRANTS.members[MEMBERS.orchestrator], inbox: [MEMBERS.critic] };
+    await onBoard.grant({ members: { ...GRANTS.members, [MEMBERS.orchestrator]: lead } });
+    const post = async (text) => (await onBoard.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value.id;
+    const [wasRead, unread] = [await post('read'), await post('unread')];
+    await onBoard.run(['read', wasRead, '--as', MEMBERS.critic]);
+    const listed = async (...args) => {
+      const { status, value } = await onBoard.run(['inbox', ...args]);
+      return [status, value.inbox.map(({ id, text, facts }) => [id, text, Object.keys(facts).sort()])];
+    };
+    const [first, second] = [[wasRead, 'read', ['delivered', 'read']], [unread, 'unread', ['delivered']]];
+    assert.deepEqual(await listed('--as', MEMBERS.critic), [0, [first, second]]);
+    assert.deepEqual(await listed('--as', MEMBERS.orchestrator, '--of', MEMBERS.critic, '--unread'), [0, [second]]);
+  });
+
   test('A7 a heartbeat answers its member present until a time, and the board then shows the member present', async () => {
     const beat = await onBoard.run(['heartbeat', '--as', MEMBERS.critic, '--ttl', '3600000']);
     assert.deepEqual([beat.status, beat.value.present, Number.isNaN(msOfTime(beat.value.until))], [0, true, false], JSON.stringify(beat.value));

@@ -9,6 +9,7 @@ import { requireSessionId } from '../session-id.mjs';
 import { connectBoard } from './connect.mjs';
 import { reconnecting } from './reconnecting.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
+import { inbox } from './inbox.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { BUCKETS, STREAM } from './layout.mjs';
 import { isSettledAsRecorded } from '../records.mjs';
@@ -103,6 +104,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     present: members.present,
     ownPresence: members.ownPresence,
     posts: as(posts),
+    inbox: as((client, reader, whose, asked) => { requireCaller(client, reader); return inbox(client, requireMemberId(whose), asked); }),
     show: as(show),
     nextUnread: as(nextUnread),
     startRun: as(startRun),

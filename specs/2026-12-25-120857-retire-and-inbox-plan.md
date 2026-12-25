@@ -41,6 +41,11 @@ can be made to take, and issuing one proves that the server takes it.
   - A member records what its owner typed to it as a post from the owner to itself, delivered and read at once (T3).
   - A NATS pass steps past a fault of one step's own work through `steppedPast` in `src/nats/forwarding.mjs`, and
     publishes to each member whom it may address through `publishedLists` in `src/nats/member-lists.mjs` (T5, T6).
+- **Where the build departed from a task's text,** the code and the journal hold, and the text below is as it was planned:
+  the return step is a walk over asks (`returningPass`), so there is no `returnedFacts`, and the append for both of the
+  forwarder's outcomes is in `src/local/outcome-commits.mjs` (T4); one part, `src/nats/published-keys.mjs`, publishes both
+  whom each member may address and the retirements, in place of `publishedLists` and `retirementChanges`, and what a
+  retirement means is said in `src/retirement.mjs` (T6).
 
 ## Global constraints
 
@@ -471,29 +476,29 @@ read is held. `inboxGroups(listed: { address, bytes }[]) -> { address, bytes }[]
 in order, at most 8 MiB and 500 messages each, a larger message alone. A recorder's local sources gain the posts to, and facts about, each
 member whose inbox it may read.
 
-- [ ] **Failing cases,** in `test/inbox.test.mjs`: `A57 an item is its post with its facts`; `A57 a message whose post or
+- [x] **Failing cases,** in `test/inbox.test.mjs`: `A57 an item is its post with its facts`; `A57 a message whose post or
   a fact of whose cannot be read is its id and why`; `A65 messages are read in groups of bounded size and number, in
   order, and one over the bound alone`. In `test/listing.test.mjs`, the refusal's wording.
-- [ ] **Failing cases,** in a suite of their own, `test/support/places/inbox-suite.mjs`, run on both boards as the port
+- [x] **Failing cases,** in a suite of their own, `test/support/places/inbox-suite.mjs`, run on both boards as the port
   suite is, which has no room left: `A56 a member lists its own inbox, and another's under a grant alone`, the
   refusal `not-granted`; `A57 unread leaves out a read and a returned message and keeps an undeliverable one, oldest
   first, and the whole inbox gives all with their facts`; `an inbox read changes nothing`: `unreadCount` and `take` answer
   as before it; `A59 a member that posts to nobody is given, in its records, the messages to a member whose inbox it may
   read`.
-- [ ] **Failing case,** in `test/board-command.integration.mjs`: `inbox prints the messages to its member, and --of and
+- [x] **Failing case,** in `test/board-command.integration.mjs`: `inbox prints the messages to its member, and --of and
   --unread are taken`.
-- [ ] **Failing real-system case,** in `test/nats-member-operations.integration.mjs`: `A65 an inbox of more than the server
+- [x] **Failing real-system case,** in `test/nats-member-operations.integration.mjs`: `A65 an inbox of more than the server
   keeps waiting for a connection is listed whole, with --unread and without`: eighty posts of 1 MiB, recorded as the
   forwarder records them.
-- [ ] **KNOWN_LIMITATIONS:** a member that takes its messages with `listen` and marks none read has what it handled
+- [x] **KNOWN_LIMITATIONS:** a member that takes its messages with `listen` and marks none read has what it handled
   returned to its senders when it is retired, and shown unread in its inbox; marking each read avoids it.
   It links an entry of `TECH_DEBT.md`, as each there does: only the listener's own place tells what was listened to, and
   the entry is revisited where `listen` records a read of its own.
-- [ ] **TECH_DEBT:** `board posts` and a recorder's `records` list whole messages, so over 64 MiB of them
+- [x] **TECH_DEBT:** `board posts` and a recorder's `records` list whole messages, so over 64 MiB of them
   on one listing has the server close the connection. They would read in groups as an inbox does.
-- [ ] **Failing case,** in `test/nats-member-operations.integration.mjs`: `an inbox granted after the credential was
+- [x] **Failing case,** in `test/nats-member-operations.integration.mjs`: `an inbox granted after the credential was
   issued is refused not-granted until a new one is`.
-- [ ] **Run** those files on both boards; fail, implement, green; `node --run check:docs`. **Build. Commit.**
+- [x] **Run** those files on both boards; fail, implement, green; `node --run check:docs`. **Build. Commit.**
 
 ### T10: The flow and the documents (A61)
 

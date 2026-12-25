@@ -908,3 +908,21 @@ grows large: the sender would then remove what a refused message left.
 No test runs an owner and their agents as separate operating-system users on one local board, since a test runs as one user.
 A fault that only such a setup shows, such as a file one of them cannot read, would be found in use. Revisit before an
 installation is set up so.
+
+## What a listen gave is known to the listener alone
+
+`board listen` settles a message by an acknowledgement of its own, which only the listener's own place among its messages
+tells. It records no read, since being handed a message and having dealt with it are different facts. So a member that listens
+and marks nothing read has all it handled counted unread: its inbox lists it so, and its retirement returns it to its senders.
+What a returned fact means says that the message may have been handled, and `listen` says to mark what it gave with
+`board read`. Revisit where `listen` records a read of its own: what it gave would then be unread nowhere.
+
+## On NATS, a listing of whole messages over 64 MiB can be cut off
+
+`board posts` and a recorder's `records` ask the server for whole messages in one listing, which the server sends as fast
+as it can. It closes a connection it has more than 64 MiB waiting for, by its default, so a member that sent more than that
+may not have its posts listed, and a recorder that has more than that to catch up on from one filter may not get past it,
+where the reader is slower than the server. A member's look that asked for 80 unread messages of the largest size, 1 MiB,
+in this way was cut off about every other time. An inbox is read in groups of bounded size instead, first where its
+messages are and how large, and then the messages (`inboxGroups`). Revisit when such a listing is seen to fail, or when
+either is next changed: both would read in groups as an inbox does.

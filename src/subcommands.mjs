@@ -209,7 +209,7 @@ export const SUBCOMMANDS = commandTable({
   },
   facts: {
     form: '<msg> --as <id>',
-    does: "Shows what became of the message <msg>, to its recipient or to a member that may read its sender's posts.",
+    does: "Shows what became of the message <msg>, to its sender or its recipient, or to a member that may read its sender's posts or its recipient's inbox.",
     prints: 'Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do. It is given with `returned`, or with `undeliverable` where the message is not returned, and with neither once the message is read. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.',
     refuses: { ...BOARD_REFUSALS, 'bad-record': 'a fact of the message is held and cannot be read, or the board was made by another build' },
     run: async ({ msg, as }, io) => (await io.port()).facts(as, msg),
@@ -252,9 +252,16 @@ export const SUBCOMMANDS = commandTable({
     refuses: MEMBER_REFUSALS,
     run: async ({ as, from }, io) => ({ posts: await (await io.port()).posts(as, from) }),
   },
+  inbox: {
+    form: '--as <id> [--of <id>] [--unread]',
+    does: "Lists the messages sent to the member --of, or to --as itself without it, to see what waits for the member and what became of the rest. --as reads its own inbox without a grant, and another's where the grants let it. --unread lists only those neither read nor returned to their sender, one that could not be delivered among them. It changes nothing: a message listed stays unread, and still reaches the member's session or its listen.",
+    prints: '{ inbox }, oldest first, each as `board show` gives it with its `facts` as `board facts` gives them, and { id, unreadable } in the place of one whose text or facts the board holds and cannot read.',
+    refuses: { ...MEMBER_REFUSALS, 'not-granted': "the grants do not let --as read the inbox of --of, this operating-system user is not the one they name for --as, or the NATS server refuses the credential. On a NATS board a credential carries the grants it was issued under, so a grant made since takes a new one, from `board issue`: a running session uses it by giving the command the new keeper's socket in BOARD_KEEPER, or by being started again" },
+    run: async ({ as, of = as, unread }, io) => ({ inbox: await (await io.port()).inbox(as, of, { unread }) }),
+  },
   show: {
     form: '<msg> --as <id>',
-    does: "Shows the message <msg> whole, to its recipient or to a member that may read its sender's posts.",
+    does: "Shows the message <msg> whole, to its sender or its recipient, or to a member that may read its sender's posts or its recipient's inbox.",
     prints: 'The post, as `board posts` lists it.',
     refuses: { ...BOARD_REFUSALS, 'unknown-message': 'the board holds no such message, or <id> may not read it', 'bad-record': 'the message is held and cannot be read: ask its sender to post it again, under another id; or the board was made by another build' },
     run: async ({ msg, as }, io) => (await io.port()).show(as, msg),

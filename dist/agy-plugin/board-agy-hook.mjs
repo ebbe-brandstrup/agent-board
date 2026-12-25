@@ -3408,7 +3408,7 @@ function requireWithinLimit(text2) {
 }
 
 // src/adapter.mjs
-var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "runSuperseded", "commitWake", "releaseHandOver", "markRead", "recordInTheLog", "heartbeat", "recordBaseline", "recordLayer", "memberState", "successorOf", "members", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "turn", "changeTurn", "threads", "thread", "records", "mayPost"]);
+var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "runSuperseded", "commitWake", "releaseHandOver", "markRead", "recordInTheLog", "heartbeat", "recordBaseline", "recordLayer", "memberState", "successorOf", "members", "facts", "present", "ownPresence", "posts", "inbox", "show", "armedReceiver", "lastWake", "turn", "changeTurn", "threads", "thread", "records", "mayPost"]);
 function asPort(implementation) {
   const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== "function");
   if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(", ")}`);
@@ -4862,7 +4862,7 @@ var SUBCOMMANDS = commandTable({
   },
   facts: {
     form: "<msg> --as <id>",
-    does: "Shows what became of the message <msg>, to its recipient or to a member that may read its sender's posts.",
+    does: "Shows what became of the message <msg>, to its sender or its recipient, or to a member that may read its sender's posts or its recipient's inbox.",
     prints: "Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do. It is given with `returned`, or with `undeliverable` where the message is not returned, and with neither once the message is read. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.",
     refuses: { ...BOARD_REFUSALS, "bad-record": "a fact of the message is held and cannot be read, or the board was made by another build" },
     run: async ({ msg, as }, io2) => (await io2.port()).facts(as, msg)
@@ -4905,9 +4905,16 @@ var SUBCOMMANDS = commandTable({
     refuses: MEMBER_REFUSALS,
     run: async ({ as, from }, io2) => ({ posts: await (await io2.port()).posts(as, from) })
   },
+  inbox: {
+    form: "--as <id> [--of <id>] [--unread]",
+    does: "Lists the messages sent to the member --of, or to --as itself without it, to see what waits for the member and what became of the rest. --as reads its own inbox without a grant, and another's where the grants let it. --unread lists only those neither read nor returned to their sender, one that could not be delivered among them. It changes nothing: a message listed stays unread, and still reaches the member's session or its listen.",
+    prints: "{ inbox }, oldest first, each as `board show` gives it with its `facts` as `board facts` gives them, and { id, unreadable } in the place of one whose text or facts the board holds and cannot read.",
+    refuses: { ...MEMBER_REFUSALS, "not-granted": "the grants do not let --as read the inbox of --of, this operating-system user is not the one they name for --as, or the NATS server refuses the credential. On a NATS board a credential carries the grants it was issued under, so a grant made since takes a new one, from `board issue`: a running session uses it by giving the command the new keeper's socket in BOARD_KEEPER, or by being started again" },
+    run: async ({ as, of = as, unread }, io2) => ({ inbox: await (await io2.port()).inbox(as, of, { unread }) })
+  },
   show: {
     form: "<msg> --as <id>",
-    does: "Shows the message <msg> whole, to its recipient or to a member that may read its sender's posts.",
+    does: "Shows the message <msg> whole, to its sender or its recipient, or to a member that may read its sender's posts or its recipient's inbox.",
     prints: "The post, as `board posts` lists it.",
     refuses: { ...BOARD_REFUSALS, "unknown-message": "the board holds no such message, or <id> may not read it", "bad-record": "the message is held and cannot be read: ask its sender to post it again, under another id; or the board was made by another build" },
     run: async ({ msg, as }, io2) => (await io2.port()).show(as, msg)
@@ -8499,6 +8506,12 @@ function viewsAt(folder, mark, afterListing) {
       if (read2.address === void 0 && listsAsItsOwn(await head(member), id.toString())) throw badView(`${member}'s head lists ${id}, whose post is not linked`);
       return read2;
     },
+    messageListed: async (id) => {
+      const read2 = await message(id);
+      if (read2.address === void 0) throw badView(`a view lists ${id}, whose post is not linked`);
+      return read2;
+    },
+    idsReceivedBy: async (member) => (await pointersAfter(folder, { records: "posts", of: "recipient", member }, { after: 0, limit: Infinity, mark })).map(({ id }) => asView(() => BoardId.parse(id), "a page names a message by its id")),
     refusal: async (member, name) => refusalIn(await refusalView(folder, member, name), mark),
     threadEntries: (member) => threadEntriesAtMark(folder, member, mark, afterListing),
     thread: (member, name) => threadOfEntry(folder, member, name, mark),
@@ -8614,7 +8627,12 @@ async function recordAsHeld(folder, where, { id, kind }) {
     };
   }
 }
-async function recordsAfter(folder, source, { after, limit, mark }) {
+async function recordsAfter(folder, source, range) {
+  const read2 = [];
+  for (const { seq, id, kind, commit, at, length } of await pointersAfter(folder, source, range)) read2.push({ seq, record: (await recordAt(folder, { commit, at, length }, { id, kind })).record });
+  return read2;
+}
+async function pointersAfter(folder, source, { after, limit, mark }) {
   const place = folder.views.source(source);
   const entries = [];
   for (const first of pagesFrom(await namesIn2(place), after)) {
@@ -8622,9 +8640,7 @@ async function recordsAfter(folder, source, { after, limit, mark }) {
     const text2 = await ownedText(path16.join(place, String(first)));
     if (text2 !== void 0) entries.push(...entriesAfter([parsePage(text2)], { after, mark, limit: limit - entries.length }));
   }
-  const read2 = [];
-  for (const { seq, id, kind, commit, at, length } of entries) read2.push({ seq, record: (await recordAt(folder, { commit, at, length }, { id, kind })).record });
-  return read2;
+  return entries;
 }
 async function linkTarget(link4) {
   try {
@@ -9150,6 +9166,9 @@ function notAPosition(text2) {
 function refuseUnlessMayListPosts(reader, from, mayRead2) {
   if (!mayRead2) throw new BoardRefusal("not-granted", `${reader} may not read the posts of ${from}`);
 }
+function refuseUnlessMayListInbox(reader, whose, mayRead2, remedy) {
+  if (!mayRead2) throw new BoardRefusal("not-granted", `${reader} may not read the inbox of ${whose}${remedy === void 0 ? "" : `; ${remedy}`}`);
+}
 function refuseRecordsToAPoster(reader, mayPost3) {
   if (mayPost3) throw new BoardRefusal("not-granted", `${reader} may post, and the board gives its records only to a member that posts nothing`);
 }
@@ -9180,9 +9199,34 @@ async function grantedToPost(folder, member) {
   return mayPostAny(await readGrants(folder.grants), member);
 }
 function sourcesOf(grants, reader) {
-  const readable = [...grants.members.keys()].map((id) => MemberId.parse(id)).filter((member) => mayRead(grants, reader, member));
-  const sources = [{ of: "recipient", member: reader, named: `to ${reader}` }, ...readable.map((member) => ({ of: "sender", member, named: `from ${member}` }))];
+  const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
+  const sources = [
+    ...defined.filter((member) => mayReadInbox(grants, reader, member)).map((member) => ({ of: "recipient", member, named: `to ${member}` })),
+    ...defined.filter((member) => mayRead(grants, reader, member)).map((member) => ({ of: "sender", member, named: `from ${member}` }))
+  ];
   return sources.flatMap(({ of, member, named }) => ["posts", "facts"].map((records2) => ({ records: records2, of, member, key: `${records2} ${named}` })));
+}
+
+// src/inbox.mjs
+var INBOX_GROUP = Object.freeze({ bytes: 8 * 1024 * 1024, messages: 500 });
+function inboxItem({ id, post: post3, facts: facts3, log }) {
+  return readOrStandIn(id, () => ({ ...post3(), facts: factsAnswered(facts3(), log()) }));
+}
+function inboxShown(messages, { unread }) {
+  return messages.filter(({ facts: facts3 }) => !unread || isUnread(facts3())).map(inboxItem);
+}
+function inboxGroups(listed2) {
+  const groups = [];
+  let room = { bytes: 0, messages: 0 };
+  for (const one of listed2) {
+    if (room.messages === 0 || one.bytes > room.bytes) {
+      groups.push([]);
+      room = { ...INBOX_GROUP };
+    }
+    groups.at(-1).push(one);
+    room = { bytes: room.bytes - one.bytes, messages: room.messages - 1 };
+  }
+  return groups;
 }
 
 // src/local/outbox-requests.mjs
@@ -9585,6 +9629,18 @@ async function tidyOutbox(folder, own, { clock, leases }) {
   for (const name of decided2) await removeInOwnFolder(own, path18.join(own.outbox, name));
 }
 
+// src/local/inbox.mjs
+async function inbox(folder, reader, whose, { unread }, timing) {
+  await tidyOutbox(folder, await ownFoldersOf(folder, reader), timing);
+  refuseUnlessMayListInbox(reader, whose, mayReadInbox(await readGrants(folder.grants), reader, whose));
+  return readViews(folder, async (views) => {
+    const ids = unread ? (await views.head(whose)).unread.map((id) => BoardId.parse(id)) : await views.idsReceivedBy(whose);
+    const messages = [];
+    for (const id of ids) messages.push({ id, ...await views.messageListed(id) });
+    return inboxShown(messages, { unread });
+  });
+}
+
 // src/local/unread.mjs
 async function nextUnread(folder, member, run2, timeout2, except, waiting) {
   const own = await definedMembersFolders(folder, member);
@@ -9781,6 +9837,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     present: members.present,
     ownPresence: members.ownPresence,
     posts: (reader, from) => posts(folder, reader, from, timing),
+    inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
     nextUnread: (member, { session, holder, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout2, new Set(except.map(String)), waiting),
     startRun: async (member, session, { holder, keptForItsHolder } = {}) => {
       await changeWakeRecord(folder, member, (record, read2) => withRunStarted(record, { session, holder, keptForItsHolder }, read2), timing);
@@ -16350,8 +16407,8 @@ var ProtocolHandler = class _ProtocolHandler {
   initMux() {
     const mux = this.subscriptions.getMux();
     if (!mux) {
-      const inbox = this.muxSubscriptions.init(this.options.inboxPrefix);
-      const sub = new SubscriptionImpl(this, `${inbox}*`);
+      const inbox3 = this.muxSubscriptions.init(this.options.inboxPrefix);
+      const sub = new SubscriptionImpl(this, `${inbox3}*`);
       sub.callback = this.muxSubscriptions.dispatcher();
       this.subscriptions.setMux(sub);
       this.subscribe(sub);
@@ -16597,10 +16654,10 @@ var NatsConnectionImpl = class _NatsConnectionImpl {
       return Promise.reject(InvalidArgumentError.format(["reply", "noMux"], "are mutually exclusive"));
     }
     if (opts.noMux) {
-      const inbox = opts.reply ? opts.reply : createInbox(this.options.inboxPrefix);
+      const inbox3 = opts.reply ? opts.reply : createInbox(this.options.inboxPrefix);
       const d = deferred();
       const errCtx = asyncTraces ? new errors.RequestError("") : null;
-      const sub = this.subscribe(inbox, {
+      const sub = this.subscribe(inbox3, {
         max: 1,
         timeout: opts.timeout,
         callback: (err, msg) => {
@@ -16626,7 +16683,7 @@ var NatsConnectionImpl = class _NatsConnectionImpl {
       });
       sub.requestSubject = subject;
       this.protocol.publish(subject, data, {
-        reply: inbox,
+        reply: inbox3,
         headers: opts.headers,
         traceDestination: opts.traceDestination,
         traceOnly: opts.traceOnly
@@ -22018,7 +22075,7 @@ async function answered2(nc, { inboxPrefix, subject, data, headers: headers2, he
   const over = new AbortController();
   deadline2?.clock.sleep(deadline2.within, { signal: over.signal }).then(() => reject(new TimeoutError()), () => {
   });
-  const inbox = createInbox(inboxPrefix);
+  const inbox3 = createInbox(inboxPrefix);
   const heard = (error, answer) => {
     if (error) return reject(failedAs(error));
     try {
@@ -22027,11 +22084,11 @@ async function answered2(nc, { inboxPrefix, subject, data, headers: headers2, he
       return reject(thrown);
     }
   };
-  const subscription = nc.subscribe(inbox, { ...hearing, callback: heard });
+  const subscription = nc.subscribe(inbox3, { ...hearing, callback: heard });
   subscription.requestSubject = subject;
   subscription.closed.then(() => reject(new RequestError("connection closed")));
   try {
-    nc.publish(subject, data, { reply: inbox, headers: headers2 });
+    nc.publish(subject, data, { reply: inbox3, headers: headers2 });
   } catch (error) {
     reject(error);
   }
@@ -22209,9 +22266,9 @@ var CATCH_UP_POLL_MS = 10;
 var VIEW_RETRY_MS = 50;
 var SIZE = "Nats-Msg-Size";
 async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter, { deliverPolicy, startSeq, headersOnly = false, onMessage, deadline: deadline2 }) {
-  const inbox = createInbox(inboxPrefix);
+  const inbox3 = createInbox(inboxPrefix);
   let received2 = 0;
-  const subscription = nc.subscribe(inbox, {
+  const subscription = nc.subscribe(inbox3, {
     callback: (error, message) => {
       if (error) return;
       received2 += 1;
@@ -22220,7 +22277,7 @@ async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter
   });
   let name;
   try {
-    name = await createdOnAFreeName(jsm, stream, views(), { ...filteredBy(filter), deliver_subject: inbox, ack_policy: "none", deliver_policy: deliverPolicy, ...startSeq === void 0 ? {} : { opt_start_seq: startSeq }, ...headersOnly ? { headers_only: true } : {}, inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline: deadline2 });
+    name = await createdOnAFreeName(jsm, stream, views(), { ...filteredBy(filter), deliver_subject: inbox3, ack_policy: "none", deliver_policy: deliverPolicy, ...startSeq === void 0 ? {} : { opt_start_seq: startSeq }, ...headersOnly ? { headers_only: true } : {}, inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline: deadline2 });
   } finally {
     if (name === void 0) subscription.unsubscribe();
   }
@@ -22985,6 +23042,11 @@ function postFilters(permissions) {
 function factFilters(permissions) {
   return gettable(permissions, "board.fact.");
 }
+function inboxFilters(permissions, reader, whose) {
+  const [posts3, facts3, unread] = [SUBJECTS.postsTo(whose), SUBJECTS.factsTo(whose), unreadIn(whose)];
+  const carries = postFilters(permissions).includes(posts3) && factFilters(permissions).includes(facts3) && mayList(permissions, reader, STREAM, posts3) && mayList(permissions, reader, `KV_${BUCKETS.unread}`, unread);
+  return carries ? { posts: posts3, facts: facts3, unread } : void 0;
+}
 function mayList({ pub }, reader, stream, filter) {
   return SUBJECTS.views(reader).every((view) => pub.allow.includes(creating(stream, view, filter)));
 }
@@ -23084,6 +23146,58 @@ function listedItem(stored2) {
 }
 function grantedToPost2(client) {
   return mayPostUnder(client.permissions, client.member);
+}
+
+// src/nats/unread-walk.mjs
+var ASKS3 = Object.freeze({ timeLeft: "time-left", noLongerUnread: "no-longer-unread", settle: "settle", post: "post" });
+function* lookWalk(entries, passing) {
+  let worked = false;
+  for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
+    const address = addressOrUndefined(key);
+    if (address !== void 0 && passing.has(address.id.toString())) continue;
+    if (worked && !(yield { ask: ASKS3.timeLeft })) return void 0;
+    worked = true;
+    if (address === void 0 || (yield { ask: ASKS3.noLongerUnread, address })) {
+      yield { ask: ASKS3.settle, key };
+      continue;
+    }
+    const found = yield { ask: ASKS3.post, address };
+    if (found !== void 0) return found;
+  }
+  return void 0;
+}
+var LOOK_WALK = "a look's walk";
+function addressOrUndefined(key) {
+  try {
+    return SUBJECTS.parseAddress(key);
+  } catch (error) {
+    if (error instanceof BoardRefusal) return void 0;
+    throw error;
+  }
+}
+
+// src/nats/inbox.mjs
+var TAKES_A_NEW_CREDENTIAL = "this credential was issued without it, so where the grants tables give it, issue the member's credential again with `board issue`, start a keeper on it with `board keep`, and give the command that keeper's socket in BOARD_KEEPER, or start the session again under it";
+var UNREAD_PREFIX = `$KV.${BUCKETS.unread}.`;
+var POST_PREFIX = "board.post.";
+async function inbox2(client, whose, { unread }) {
+  const filters = inboxFilters(client.permissions, client.member, whose);
+  refuseUnlessMayListInbox(client.member, whose, filters !== void 0, TAKES_A_NEW_CREDENTIAL);
+  const messages = [];
+  for (const group of inboxGroups(await (unread ? unreadListed(client, filters) : allListed(client, filters)))) {
+    messages.push(...await Promise.all(group.map(({ address }) => messageAt(client, address))));
+  }
+  return inboxShown(messages.filter((message) => message !== void 0), { unread });
+}
+async function unreadListed(client, { unread }) {
+  const entries = await client.list(`KV_${BUCKETS.unread}`, unread, { lastPerSubject: true, headersOnly: true });
+  return placesOf2(entries.filter(isLive3), UNREAD_PREFIX);
+}
+async function allListed(client, { posts: posts3 }) {
+  return placesOf2(await client.list(STREAM, posts3, { headersOnly: true }), POST_PREFIX);
+}
+function placesOf2(listed2, prefix) {
+  return listed2.map(({ subject, size }) => ({ address: addressOrUndefined(subject.slice(prefix.length)), bytes: size })).filter(({ address }) => address !== void 0);
 }
 
 // src/nats/thread-entries.mjs
@@ -23593,38 +23707,10 @@ function requireOwn(client, member, what) {
   }
 }
 
-// src/nats/unread-walk.mjs
-var ASKS3 = Object.freeze({ timeLeft: "time-left", noLongerUnread: "no-longer-unread", settle: "settle", post: "post" });
-function* lookWalk(entries, passing) {
-  let worked = false;
-  for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
-    const address = addressOrUndefined(key);
-    if (address !== void 0 && passing.has(address.id.toString())) continue;
-    if (worked && !(yield { ask: ASKS3.timeLeft })) return void 0;
-    worked = true;
-    if (address === void 0 || (yield { ask: ASKS3.noLongerUnread, address })) {
-      yield { ask: ASKS3.settle, key };
-      continue;
-    }
-    const found = yield { ask: ASKS3.post, address };
-    if (found !== void 0) return found;
-  }
-  return void 0;
-}
-var LOOK_WALK = "a look's walk";
-function addressOrUndefined(key) {
-  try {
-    return SUBJECTS.parseAddress(key);
-  } catch (error) {
-    if (error instanceof BoardRefusal) return void 0;
-    throw error;
-  }
-}
-
 // src/nats/unread-entries.mjs
-var UNREAD_PREFIX = `$KV.${BUCKETS.unread}.`;
+var UNREAD_PREFIX2 = `$KV.${BUCKETS.unread}.`;
 function messageOfEntry({ subject }, sayFault) {
-  const address = addressOrUndefined(subject.slice(UNREAD_PREFIX.length));
+  const address = addressOrUndefined(subject.slice(UNREAD_PREFIX2.length));
   if (address !== void 0) return { id: address.id, to: address.to, address };
   sayFault(subject, new BoardRefusal("bad-record", "its key names no message"));
   return void 0;
@@ -23644,7 +23730,7 @@ function natsUndeliverableStore(client, sayFault) {
 async function unreadSince(client, next, { sayFault, progressed }) {
   const messages = [];
   for (; ; ) {
-    const entry = await client.first(`KV_${BUCKETS.unread}`, `${UNREAD_PREFIX}>`, next);
+    const entry = await client.first(`KV_${BUCKETS.unread}`, `${UNREAD_PREFIX2}>`, next);
     if (entry === null) return { messages, cursor: next };
     await progressed();
     next = entry.seq + 1;
@@ -23701,7 +23787,7 @@ async function wakeRecordAsRead2(client, member) {
 function natsReturnStore(client, sayFault) {
   return {
     unreadOf: async (members, progressed) => {
-      const entries = await client.list(`KV_${BUCKETS.unread}`, members.map((member) => `${UNREAD_PREFIX}${SUBJECTS.unreadOf(member)}`), { lastPerSubject: true, headersOnly: true });
+      const entries = await client.list(`KV_${BUCKETS.unread}`, members.map((member) => `${UNREAD_PREFIX2}${SUBJECTS.unreadOf(member)}`), { lastPerSubject: true, headersOnly: true });
       await progressed();
       return entries.filter(isLive3).map((entry) => messageOfEntry(entry, sayFault)).filter((message) => message !== void 0);
     },
@@ -24173,6 +24259,10 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     present: members.present,
     ownPresence: members.ownPresence,
     posts: as(posts2),
+    inbox: as((client, reader, whose, asked) => {
+      requireCaller(client, reader);
+      return inbox2(client, requireMemberId(whose), asked);
+    }),
     show: as(show2),
     nextUnread: as(nextUnread2),
     startRun: as(startRun),

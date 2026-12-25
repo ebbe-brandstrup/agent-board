@@ -19,7 +19,7 @@ import { requireWithinLimit } from './text-limit.mjs';
  * never depends on its read being recorded.
  *
  * A message the board holds and cannot read, as where its record was damaged, harms only those it
- * concerns. Where the board gives messages one after another (`take`, `nextUnread`, `posts`, `records`),
+ * concerns. Where the board gives messages one after another (`take`, `nextUnread`, `posts`, `inbox`, `records`),
  * it gives in the message's place `{ id, unreadable }`, `unreadable` saying so without quoting anything
  * stored, and goes on to the next; it is acknowledged and marked read or returned as any other, and
  * given until it is. A request that names the one message and needs what cannot be read is refused `bad-record`, as
@@ -170,11 +170,18 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   receiver of its own; a board may refuse `not-granted` to a caller that is not the member.
  * - `posts(reader, from)` resolves to the posts `from` sent, oldest first; refuses a reader not
  *   granted the traffic of `from`.
+ * - `inbox(reader, whose, { unread })` resolves to the messages sent to `whose`, oldest first, each whole
+ *   with its `facts` as `facts` gives them, and `{ id, unreadable }` in the place of one whose post or
+ *   facts cannot be read; where `unread` is true, those alone that are unread (`isUnread`). It marks nothing read,
+ *   acknowledges nothing and hands nothing to a session. It refuses `not-granted` a reader that is not
+ *   `whose` and not granted its inbox, which on the networked board is told from the reader's
+ *   credential, so a grant counts once a credential is issued under it.
  * - `show(reader, id)` resolves to the post `id` whole; refuses `unknown-message` for a message the
- *   board does not hold and for one the reader may not read (neither its recipient nor granted its
- *   sender's traffic), the same answer for both, so a reader cannot tell them apart.
+ *   board does not hold and for one the reader may not read (neither its recipient or its sender, nor
+ *   granted its recipient's inbox or its sender's traffic), the same answer for both, so a reader cannot tell them apart.
  * - `records(reader, { after })` resolves to `{ records, position }`: posts and facts of messages the
- *   reader may read (its own, those to it, and those from members it may read), each post with its
+ *   reader may read (those from it and to it, those from members whose traffic it may read, and those
+ *   to members whose inbox it may read), each post with its
  *   `place` in the board's order of posts (`ListedPost`), from the board's start where `after` is
  *   undefined, and otherwise those the read that gave `after` as its `position` had not given. It
  *   may give fewer than all of them, so a reader calls again with each `position` until `records`
@@ -216,11 +223,11 @@ import { requireWithinLimit } from './text-limit.mjs';
  *
  * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, runSuperseded: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function,
- *   memberState: Function, successorOf: Function, members: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
+ *   memberState: Function, successorOf: Function, members: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, inbox: Function, show: Function,
  *   armedReceiver: Function, unreadCount: Function, lastWake: Function, turn: Function, changeTurn: Function, threads: Function, thread: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'runSuperseded', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'successorOf', 'members', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'runSuperseded', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'successorOf', 'members', 'facts', 'present', 'ownPresence', 'posts', 'inbox', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

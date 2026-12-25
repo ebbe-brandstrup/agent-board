@@ -1,6 +1,7 @@
 import { a22State } from './support/places/a22-state.mjs';
 import { boardPortSuite } from './support/places/board-port-suite.mjs';
 import { damagedRecordsSuite, damagedUndeliverableSuite } from './support/places/damaged-records-suite.mjs';
+import { inboxSuite } from './support/places/inbox-suite.mjs';
 import { returnedSuite } from './support/places/returned-suite.mjs';
 import { undeliverableSuite } from './support/places/undeliverable-suite.mjs';
 import { recordsSuite } from './support/places/records-suite.mjs';
@@ -51,6 +52,7 @@ membersSuite(openLocalBoard);
 threadReadsSuite(openLocalBoard);
 undeliverableSuite(openLocalBoard);
 returnedSuite(openLocalBoard);
+inboxSuite(openLocalBoard);
 damagedRecordsSuite(openLocalBoard, damagesOnDisk);
 damagedUndeliverableSuite(openLocalBoard, damagesOnDisk);
 

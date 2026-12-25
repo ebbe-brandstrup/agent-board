@@ -12,6 +12,7 @@ import { keep } from '../src/nats/keeper.mjs';
 import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
 import { permissionsFor } from '../src/nats/permissions.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
+import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
@@ -107,6 +108,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.ok(Array.isArray((await critics.threads(critic, {})).threads));
     assert.equal((await critics.show(critic, first.id)).text, 'first');
     assert.deepEqual((await critics.posts(critic, builder)).map((post) => post.id.toString()), [first.id, second.id]);
+    assert.deepEqual((await critics.inbox(critic, critic, { unread: true })).map((post) => post.id.toString()), [second.id]);
     const { records } = await recorders.records(recorder, {});
     assert.ok(records.some((record) => record.id?.toString() === second.id), JSON.stringify(records));
 
@@ -152,6 +154,33 @@ describe("the NATS board's operations under each member's issued credential", ()
       await admin.close();
     }
   }
+});
+
+describe('an inbox on a NATS board, under a credential issued with its grant', () => {
+  let board;
+  before(async () => {
+    board = await newNatsBoard({ account: await natsServer.account() });
+    await board.grant(GRANTS);
+  });
+  after(() => board?.close());
+
+  test('A65 an inbox of more than the server keeps waiting for a connection is listed whole, with --unread and without', async () => {
+    const ids = await largeMailbox(board.server, { from: builder, to: studioCritic });
+    for (const unread of [true, false]) {
+      const listed = await board.port(studioCritic).inbox(studioCritic, studioCritic, { unread });
+      assert.deepEqual(listed.map(({ id, text }) => [id.toString(), text.length]), ids.map((id) => [id.toString(), MAX_TEXT_BYTES]));
+    }
+  });
+
+  test('an inbox granted after the credential was issued is refused not-granted until a new one is', async () => {
+    const granted = { members: { ...GRANTS.members, [MEMBERS.orchestrator]: { ...GRANTS.members[MEMBERS.orchestrator], inbox: [MEMBERS.critic] } } };
+    await board.writeGrantsText('members', JSON.stringify(granted));
+    const orchestrator = MemberId.parse(MEMBERS.orchestrator);
+    const listed = () => board.port(orchestrator).inbox(orchestrator, critic, { unread: true });
+    await assert.rejects(listed(), (error) => error instanceof BoardRefusal && error.code === 'not-granted' && error.message.startsWith(`${orchestrator} may not read the inbox of ${critic}; `) && /BOARD_KEEPER/.test(error.message));
+    await board.grant(granted);
+    assert.deepEqual(await listed(), []);
+  });
 });
 
 /** The port, with the name of each operation called through it added to `exercised`. */

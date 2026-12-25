@@ -1,4 +1,4 @@
-import { mayPostAny, mayRead, refuseUnlessDefined } from '../grants.mjs';
+import { mayPostAny, mayRead, mayReadInbox, refuseUnlessDefined } from '../grants.mjs';
 import { MemberId } from '../member-id.mjs';
 import { Position } from '../position.mjs';
 import { listedRecord, refuseRecordsToAPoster } from '../listing.mjs';
@@ -11,11 +11,12 @@ export const RECORDS_PER_SOURCE = 500;
 /**
  * The local board's `records`: the records a reader may read, read from the board's published views
  * (`view-reads.mjs`) one source at a time, through one publication mark, each source from its own
- * place in `after`. A reader's sources are the posts to it and the facts about them, and, for each member the grants let it read, itself included, the posts that
- * member sent and the facts about them. A source's place is the record's own order for its kind of
- * record, its `seq`, which is also the place each post is given with (`listedRecord`). So a member
- * the grants let it read later is read from its start, and one they stop letting it read, for a
- * while or for good, keeps its place in the position.
+ * place in `after`. A reader's sources are the posts to each member whose inbox the grants let it read
+ * and the posts from each member whose posts they let it read, itself among both, and the facts about
+ * those posts. A source's place is the record's own order for its kind of record, its `seq`, which is
+ * also the place each post is given with (`listedRecord`). So a member the grants let it read later is
+ * read from its start, and one they stop letting it read, for a while or for good, keeps its place in
+ * the position.
  *
  * @param {object} folder the board folder, as `boardFolder` gives it
  * @param {import('../member-id.mjs').MemberId} reader
@@ -48,7 +49,10 @@ export async function grantedToPost(folder, member) {
 }
 
 function sourcesOf(grants, reader) {
-  const readable = [...grants.members.keys()].map((id) => MemberId.parse(id)).filter((member) => mayRead(grants, reader, member));
-  const sources = [{ of: 'recipient', member: reader, named: `to ${reader}` }, ...readable.map((member) => ({ of: 'sender', member, named: `from ${member}` }))];
+  const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
+  const sources = [
+    ...defined.filter((member) => mayReadInbox(grants, reader, member)).map((member) => ({ of: 'recipient', member, named: `to ${member}` })),
+    ...defined.filter((member) => mayRead(grants, reader, member)).map((member) => ({ of: 'sender', member, named: `from ${member}` })),
+  ];
   return sources.flatMap(({ of, member, named }) => ['posts', 'facts'].map((records) => ({ records, of, member, key: `${records} ${named}` })));
 }

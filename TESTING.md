@@ -165,6 +165,10 @@ entry nobody can read in a thread's place, which no program of the board's write
 The file's server keeps a stated part of the mailbox waiting, not the 64 MiB one keeps by default, so that asking for
 all of it overruns the server however fast the case reads.
 
+**An inbox on a NATS board** has two real-system cases in the same file, on the same server: one of more than the server
+keeps waiting for one connection, listed whole; and one granted after its reader's credential was issued, refused until a
+new credential is.
+
 **What a forwarder leaves of a return on a NATS board** has two real-system cases, in
 `board-port-nats.integration.mjs`, since the record and the unread entries are streams no one write changes together: an
 entry left behind by a forwarder that ended after it returned the message, which the next forwarder removes; and a
@@ -357,6 +361,7 @@ fixture that holds state across a file or a run says so.
 | `damaged-records-suite.mjs` | `damagedRecordsSuite`: what the port promises of a message the board holds and cannot read, for each way that board's own store can hold a post damaged; `damagedUndeliverableSuite`: the undeliverable fact of such a message, and of one to a member whose record cannot be read, under a short bound; each run beside the board port suite by the same two files | as the board port suite |
 | `undeliverable-suite.mjs` | `undeliverableSuite`: a message's undeliverable fact at the board's store, kept as written, one per message and none after its read at the commit boundary, and a run's hand-overs read at their first moment, run beside the board port suite by the same two files | as the board port suite |
 | `returned-suite.mjs` | `returnedSuite`: the messages of a retired member that a forwarder returns, at the board's store and through the port: which a pass returns, a returned message unread nowhere and still listened to, and a member's successor given to any member, run beside the board port suite by the same two files | as the board port suite |
+| `inbox-suite.mjs` | `inboxSuite`: a member's inbox through the port, who is given it, whole and unread alone, that reading it changes nothing, and its messages among a recorder's records, run beside the board port suite by the same two files | as the board port suite |
 | `records-suite.mjs` | `recordsSuite`: the board's records through the port, what a reader that posts nothing is given from a position, in the board's order, and where a narrowed grant leaves its place, run beside the board port suite by the same two files | as the board port suite |
 | `threads-suite.mjs` | `threadsSuite`: threads through the port, a post read back with all it was given, a post's log of facts that can happen again in its order, and one refusal of each kind, run beside the board port suite by the same two files | as the board port suite |
 | `thread-reads-suite.mjs` | `threadReadsSuite`: the reads of threads through the port, a listing that follows what is recorded and the posts of one thread, run beside the board port suite by the same two files | as the board port suite |
