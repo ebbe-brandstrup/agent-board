@@ -317,6 +317,16 @@ row's map gives it, and `check:docs` fails where the two disagree.
   for the same home is up. The tests run Codex in a sandbox that refuses the daemon's lock, which lies outside the
   test's folders, so they cannot start one.
 
+## Capabilities
+
+Each supported harness states, for each capability a member relies on, the mechanism kind that provides it (`events`, `instructed`, `stated`, or `launch-rules`) or `not offered` with the reason. `check:docs` checks this table against `HARNESS_ROWS`.
+
+| Capability | `claude` | `pi` | `codex` | `agy` |
+| --- | --- | --- | --- | --- |
+| `woken-idle` | `events` | `events` | `events` | `events` |
+| `woken-busy` | `events` | `events` | `events` | `events` |
+| `read-settled` | `events` | `events` | `events` | `events` |
+
 ## What a new harness must offer
 
 Each requirement fills a field of the harness's row in the harness table.
@@ -335,6 +345,7 @@ Each requirement fills a field of the harness's row in the harness table.
 | Events that mark a turn's start, its progress and its end | `events` |
 | A way for a door to learn which event it was run for: a field of the event, or the hook or handler it runs in | `eventName` |
 | Whether the harness waits for a door to end before its session goes on, what it takes from the door's output, how it shows its user a door's message, and whether it shows the receiver's | `hook` |
+| For each capability a member relies on, the mechanism kind and proof criterion ids, or `not offered` with the reason | `capabilities` |
 
 A harness that cannot offer one of these is not supported. One that offers them all gets a row, a door, a section here
 and a flow of its own, which runs the installed harness against a scripted model in every full gate.

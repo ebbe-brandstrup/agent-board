@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, endsHarness, eventNameOf, handOverCommand, harnessRow, meaningOf, receiverReadsEvent, requireEventName, runsInBackground, runStartOf, sessionOf, stateDoorReadsEvent } from '../src/receiver/harness-rows.mjs';
+import { CAPABILITIES, CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, MECHANISM_KINDS, endsHarness, eventNameOf, handOverCommand, harnessRow, meaningOf, receiverReadsEvent, requireEventName, runsInBackground, runStartOf, sessionOf, stateDoorReadsEvent } from '../src/receiver/harness-rows.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { harnessEvent } from './support/values/harness-events.mjs';
@@ -192,4 +192,21 @@ test("Claude Code's and Codex's doors tell their user by a systemMessage, the wa
 
 test("a harness that waits on its hooks hands over by a command, the one way a receiver started apart from its hook reaches its session", () => {
   for (const [name, row] of Object.entries(HARNESS_ROWS).filter(([, { hook }]) => hook.waits)) assert.equal(row.handOver.by, 'command', name);
+});
+
+test('A2 A3 every harness row states every capability in CAPABILITIES with a mechanism kind in MECHANISM_KINDS and proofs, or not offered with a reason', () => {
+  assert.deepEqual(MECHANISM_KINDS, ['events', 'instructed', 'stated', 'launch-rules']);
+  assert.deepEqual(CAPABILITIES, ['woken-idle', 'woken-busy', 'read-settled']);
+  for (const [name, row] of Object.entries(HARNESS_ROWS)) {
+    for (const cap of CAPABILITIES) {
+      const entry = row.capabilities?.[cap];
+      assert.ok(entry && typeof entry === 'object', `${name} states ${cap}`);
+      if (entry.offered === false) {
+        assert.ok(typeof entry.reason === 'string' && entry.reason.trim().length > 0, `${name} ${cap} reason`);
+      } else {
+        assert.ok(MECHANISM_KINDS.includes(entry.kind), `${name} ${cap} kind ${entry.kind}`);
+        assert.ok(Array.isArray(entry.proofs) && entry.proofs.length > 0 && entry.proofs.every((p) => typeof p === 'string' && p.trim().length > 0), `${name} ${cap} proofs`);
+      }
+    }
+  }
 });

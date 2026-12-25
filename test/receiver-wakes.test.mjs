@@ -57,7 +57,7 @@ test('a renewal is not held back by the interval, and leaves the message the int
   assert.deepEqual(commits(asks).map(({ at, ids }) => [at, ids]), [[500, []]]);
 });
 
-test("one wake holds the oldest unread messages that fit within its row's bound, hands each to the session's run, and says how many more wait, leaving those not handed on the board", async () => {
+test("CAP2 one wake holds the oldest unread messages that fit within its row's bound, hands each to the session's run, and says how many more wait, leaving those not handed on the board", async () => {
   const { messages, harness } = backlogOf(10, 3);
   const asks = [];
   const outcome = await walked({ harness }, { unread: messages }, asks);
@@ -108,7 +108,7 @@ test('a last wake recorded later than now holds a wake back for one interval at 
   assert.deepEqual(wakesAt(asks), [INTERVAL]);
 });
 
-test('messages arriving one after another within an interval reach the session in one wake', async () => {
+test('CAP2 messages arriving one after another within an interval reach the session in one wake', async () => {
   const first = messageSaying('the first');
   const flood = Array.from({ length: 10 }, (_, index) => ({ ...messageSaying(`flood ${index}`), arrivesAt: 100 * (index + 1) }));
   const asks = [];

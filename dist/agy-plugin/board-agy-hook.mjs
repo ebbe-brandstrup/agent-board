@@ -4034,6 +4034,8 @@ function deepFrozen(value) {
 
 // src/receiver/harness-rows.mjs
 var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
+var CAPABILITIES = Object.freeze(["woken-idle", "woken-busy", "read-settled"]);
+var MECHANISM_KINDS = Object.freeze(["events", "instructed", "stated", "launch-rules"]);
 var SESSION = "{session}";
 var TEXT = "{text}";
 var HARNESS_ROWS = Object.freeze({
@@ -4051,7 +4053,12 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 5e4,
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
-    hook: { waits: false, output: "systemMessage" }
+    hook: { waits: false, output: "systemMessage" },
+    capabilities: {
+      "woken-idle": { kind: "events", proofs: ["CAP1"] },
+      "woken-busy": { kind: "events", proofs: ["CAP2"] },
+      "read-settled": { kind: "events", proofs: ["CAP3"] }
+    }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -4067,7 +4074,12 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
-    hook: { waits: false, output: "value" }
+    hook: { waits: false, output: "value" },
+    capabilities: {
+      "woken-idle": { kind: "events", proofs: ["CAP1"] },
+      "woken-busy": { kind: "events", proofs: ["CAP2"] },
+      "read-settled": { kind: "events", proofs: ["CAP3"] }
+    }
   }),
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", SESSION, "--message", TEXT] },
@@ -4083,7 +4095,12 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 1e5,
     lineEndBytes: 1,
     longestWait: Infinity,
-    hook: { waits: true, output: "systemMessage" }
+    hook: { waits: true, output: "systemMessage" },
+    capabilities: {
+      "woken-idle": { kind: "events", proofs: ["CAP1"] },
+      "woken-busy": { kind: "events", proofs: ["CAP2"] },
+      "read-settled": { kind: "events", proofs: ["CAP3"] }
+    }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
@@ -4099,7 +4116,12 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 9500,
     lineEndBytes: 2,
     longestWait: Infinity,
-    hook: { waits: false, output: "value" }
+    hook: { waits: false, output: "value" },
+    capabilities: {
+      "woken-idle": { kind: "events", proofs: ["CAP1"] },
+      "woken-busy": { kind: "events", proofs: ["CAP2"] },
+      "read-settled": { kind: "events", proofs: ["CAP3"] }
+    }
   })
 });
 function harnessRow(name) {

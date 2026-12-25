@@ -20,7 +20,7 @@ const textOf = async (harness, input, effects) => (await readOf(harness, input, 
 /** pi's recorded user message_start, its message's content replaced by `content`. */
 const piMessage = (content, role = 'user') => harnessEvent('pi', 'message_start', { message: { role, content, timestamp: 1 } });
 
-test("claude's and codex's prompt-side events carry what is read in their JSON input's prompt", async () => {
+test("CAP3 claude's and codex's prompt-side events carry what is read in their JSON input's prompt", async () => {
   const event = JSON.stringify({ session_id: 's', hook_event_name: 'UserPromptSubmit', prompt: 'the text' });
   assert.equal(await textOf(HARNESS_ROWS.claude, event), 'the text');
   assert.equal(await textOf(HARNESS_ROWS.codex, event), 'the text');
@@ -76,7 +76,7 @@ const readsAfter = (events) => {
 };
 const answered = (read, queued = [], refused = [], kept = []) => ({ answer: { read: read.map(String), queued: queued.map(String), refused: refused.map((id) => ({ id: String(id), refused: 'unknown-message' })), kept: kept.map(String) } });
 
-test("pi's request is read once its model answers it: an assistant message that ends stopped, at its length or calling a tool", () => {
+test("CAP3 pi's request is read once its model answers it: an assistant message that ends stopped, at its length or calling a tool", () => {
   for (const reason of ['stop', 'length', 'toolUse']) assert.deepEqual(readsAfter([piRequest(one), piAnswer(reason)]), [undefined, piRequest(one).input], reason);
 });
 
@@ -133,7 +133,7 @@ test('every event a door runs the receiver on arms it, for a row that names no a
   for (const name of ['claude', 'codex', 'agy']) assert.equal(armsReceiver(HARNESS_ROWS[name], JSON.stringify({ hook_event_name: 'SessionStart' })), true, name);
 });
 
-test("agy's event names the transcript what is read comes from, and the steps the model call showed since the board was last told of reads are that text", async () => {
+test("CAP3 agy's event names the transcript what is read comes from, and the steps the model call showed since the board was last told of reads are that text", async () => {
   const event = JSON.stringify({ hookEventName: 'PostInvocation', transcriptPath: '/t.jsonl', initialNumSteps: 2, artifactDirectoryPath: '/c' });
   const transcript = ['{"step_index":0,"type":"USER_INPUT","content":"typed"}', '{"step_index":1,"type":"SYSTEM_MESSAGE","content":"woken"}'].join('\n');
   const files = [];

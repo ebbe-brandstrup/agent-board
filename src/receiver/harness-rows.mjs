@@ -7,6 +7,12 @@ import { MAX_TEXT_BYTES } from '../text-limit.mjs';
 /** The longest `timeout`, in seconds, Claude Code holds a hook for: its timer overflows past it and ends the hook at once. */
 export const CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2_147_483;
 
+/** The capabilities every supported harness row must state. */
+export const CAPABILITIES = Object.freeze(['woken-idle', 'woken-busy', 'read-settled']);
+
+/** The distinct mechanism kinds an offered capability may name. */
+export const MECHANISM_KINDS = Object.freeze(['events', 'instructed', 'stated', 'launch-rules']);
+
 const SESSION = '{session}';
 const TEXT = '{text}';
 
@@ -136,6 +142,11 @@ const TEXT = '{text}';
  * exit 0, which Claude Code and Codex show from a hook they wait on. Codex shows of a hook that exits
  * 1 only that it failed, and fails one whose output holds a key it does not know; Claude Code gives a
  * prompt hook's other output to its model.
+ *
+ * `capabilities` states, for each capability in `CAPABILITIES`, either `{ kind, proofs }`, where
+ * `kind` is one of `MECHANISM_KINDS` and `proofs` names one or more criterion ids carried by test
+ * titles, or `{ offered: false, reason }`, where `reason` is a non-empty explanation of why the
+ * harness does not offer it.
  */
 export const HARNESS_ROWS = Object.freeze({
   claude: row({
@@ -153,6 +164,11 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
     hook: { waits: false, output: 'systemMessage' },
+    capabilities: {
+      'woken-idle': { kind: 'events', proofs: ['CAP1'] },
+      'woken-busy': { kind: 'events', proofs: ['CAP2'] },
+      'read-settled': { kind: 'events', proofs: ['CAP3'] },
+    },
   }),
   pi: row({
     handOver: { by: 'exit', stream: 'stdout', status: 0 },
@@ -169,6 +185,11 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: false, output: 'value' },
+    capabilities: {
+      'woken-idle': { kind: 'events', proofs: ['CAP1'] },
+      'woken-busy': { kind: 'events', proofs: ['CAP2'] },
+      'read-settled': { kind: 'events', proofs: ['CAP3'] },
+    },
   }),
   codex: row({
     handOver: { by: 'command', argv: ['codex', 'queue', '--thread', SESSION, '--message', TEXT] },
@@ -185,6 +206,11 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: true, output: 'systemMessage' },
+    capabilities: {
+      'woken-idle': { kind: 'events', proofs: ['CAP1'] },
+      'woken-busy': { kind: 'events', proofs: ['CAP2'] },
+      'read-settled': { kind: 'events', proofs: ['CAP3'] },
+    },
   }),
   agy: row({
     handOver: { by: 'exit', stream: 'stdout-alone', status: 0 },
@@ -201,6 +227,11 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 2,
     longestWait: Infinity,
     hook: { waits: false, output: 'value' },
+    capabilities: {
+      'woken-idle': { kind: 'events', proofs: ['CAP1'] },
+      'woken-busy': { kind: 'events', proofs: ['CAP2'] },
+      'read-settled': { kind: 'events', proofs: ['CAP3'] },
+    },
   }),
 });
 

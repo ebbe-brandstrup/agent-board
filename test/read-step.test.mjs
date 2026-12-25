@@ -31,7 +31,7 @@ test("the ids shown are kept before anything waits on the board, the turn's reco
   assert.deepEqual(asks[0], { ask: READ_ASKS.keep, ids: ['a'] });
 });
 
-test('every id shown or kept before is asked for once, and those the board answered about their message are let go', () => {
+test('CAP3 every id shown or kept before is asked for once, and those the board answered about their message are let go', () => {
   const { outcome, asks } = walked({ shown: ['a', 'b'] }, { [READ_ASKS.held]: () => ({ ids: ['b', 'c'] }) });
   assert.deepEqual(asks.filter(({ ask }) => ask === READ_ASKS.mark).map(({ id }) => id), ['a', 'b', 'c']);
   assert.deepEqual(asks.find(({ ask }) => ask === READ_ASKS.letGo).ids, ['a', 'b', 'c']);

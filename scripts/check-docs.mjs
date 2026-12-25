@@ -14,9 +14,9 @@ import { grantsFrom } from '../src/grants.mjs';
 import { COMMANDS } from './commands.mjs';
 import { argumentsFor } from '../src/forms.mjs';
 import { RECEIVE } from '../src/receiver/commands.mjs';
-import { CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
+import { CAPABILITIES, CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings, supervisedForwarderFindings } from './docs-check.mjs';
-import { harnessContractFindings } from './harness-contract-check.mjs';
+import { capabilityFindings, harnessContractFindings, testTitlesIn } from './harness-contract-check.mjs';
 import { DEFAULT_LEASES } from '../src/timing.mjs';
 
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
@@ -24,6 +24,7 @@ const ROOT = path.resolve(process.argv[2] ?? PACKAGE);
 const COMMAND_DOCUMENT = 'README.md';
 const HARNESS_CONTRACT = 'HARNESSES.md';
 const SKIPPED_FOLDERS = new Set(['.git', 'node_modules', 'dist']);
+const TEST_FILE = /\.(?:test|integration|flow)\.mjs$/;
 const CLAUDE_RECEIVER = { limit: CLAUDE_HOOK_TIMEOUT_LIMIT_S, receiverArguments: (args) => argumentsFor(RECEIVE.form, args) };
 
 const helps = Object.fromEntries(COMMANDS.map((name) => [name, helpOf(name)]));
@@ -31,10 +32,13 @@ const markdown = markdownFiles(ROOT).map((file) => ({ path: path.relative(ROOT, 
 const commandDocument = markdown.find(({ path: file }) => file === COMMAND_DOCUMENT)?.text ?? '';
 const harnessContract = markdown.find(({ path: file }) => file === HARNESS_CONTRACT);
 
+const testTitles = testFiles(path.join(PACKAGE, 'test')).flatMap((file) => testTitlesIn(readFileSync(file, 'utf8')));
+
 const findings = [
   ...commandFormFindings(documentedCommandForms(commandDocument, COMMANDS), helpCommandForms(Object.values(helps))),
   ...markdown.flatMap(({ path: file, text }) => [...invocationFindings(text, helps), ...supervisedForwarderFindings(text, { forwarderLease: DEFAULT_LEASES.forwarder }), ...jsonBlockFindings(text, (table) => grantsFrom(table).faults.map(({ why }) => why)), ...claudeHookFindings(text, CLAUDE_RECEIVER)].map((finding) => `${file}: ${finding}`)),
   ...brokenLinks(markdown, (file) => existsSync(path.join(ROOT, file))),
+  ...capabilityFindings(HARNESS_ROWS, CAPABILITIES, testTitles).map((finding) => `HARNESS_ROWS: ${finding}`),
   ...(harnessContract === undefined ? [] : harnessContractFindings(harnessContract.text, HARNESS_ROWS).map((finding) => `${HARNESS_CONTRACT}: ${finding}`)),
 ];
 for (const finding of findings) console.error(finding);
@@ -50,5 +54,12 @@ function markdownFiles(folder) {
   return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
     if (entry.isDirectory()) return SKIPPED_FOLDERS.has(entry.name) ? [] : markdownFiles(path.join(folder, entry.name));
     return entry.name.endsWith('.md') ? [path.join(folder, entry.name)] : [];
+  });
+}
+
+function testFiles(folder) {
+  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isDirectory()) return testFiles(path.join(folder, entry.name));
+    return TEST_FILE.test(entry.name) ? [path.join(folder, entry.name)] : [];
   });
 }

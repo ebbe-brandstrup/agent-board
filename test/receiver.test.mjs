@@ -27,7 +27,7 @@ test('a receiver given no time left ends at its timeout without arming, waking n
   assert.deepEqual(asks.filter(({ ask }) => [ASKS.armed, ASKS.record, ASKS.run, ASKS.commit].includes(ask)), [], 'it asked nothing that arms it or wakes the session');
 });
 
-test('an exit row commits one wake handing each unread message to its session, hands them over in it, oldest first, settles nothing, and ends', async () => {
+test('CAP1 an exit row commits one wake handing each unread message to its session, hands them over in it, oldest first, settles nothing, and ends', async () => {
   const [message, later] = [messageSaying('ready'), messageSaying('later')];
   const asks = [];
   const outcome = await walked({ harness: HARNESS_ROWS.claude }, { unread: [message, later] }, asks);
@@ -251,7 +251,7 @@ test("a receiver not started at a turn's end arms whoever is present, and asks n
   assert.deepEqual(asks.filter(({ ask }) => ask === ASKS.presence), []);
 });
 
-test('a command row hands the unread messages over in one wake, committed for its session before it runs the command, and goes on until its timeout', async () => {
+test('CAP1 a command row hands the unread messages over in one wake, committed for its session before it runs the command, and goes on until its timeout', async () => {
   const [first, second] = [messageSaying('one'), messageSaying('two')];
   const codexSession = SessionId.parse('codex-thread');
   const asks = [];
