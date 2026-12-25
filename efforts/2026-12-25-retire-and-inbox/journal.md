@@ -1,0 +1,82 @@
+# retire-and-inbox: journal
+
+Goal: a design and a plan for the roadmap entry "Retiring a member, and reading another member's inbox", on the
+published views. An installation whose coordinators start short-lived agents waits on both; its needs were read from its
+own design before this one was written.
+
+## 2026-12-25: what the code gives, and the candidate design
+
+Nothing here is approved yet; the choice of approach goes to the captain first.
+
+**Read, and what it settles.**
+
+- The grants tables are read by the forwarder at each pass, on both boards. On a local board commands read them too;
+  on NATS members do not hold them.
+- `mayShow` shows a message to its recipient and to whoever may read its sender. Nobody else can see what was sent to
+  a member, and no command lists even a member's own received messages.
+- On a local board the views already hold everything an inbox read needs: a member's head (its unread ids), the pages
+  of posts by recipient, and each message's facts. No new view is needed.
+- On NATS the same is reachable by subject filters on the recipient, and the `unread` bucket is keyed by recipient. An
+  inbox grant is therefore more subjects in the reader's credential, so a new agent means a new credential for its
+  coordinator, as with `read` today.
+- The answers of `board state` and `board present` say a post waits unread for the member's next session. That is
+  false for a retired member, so both must say it is retired. On NATS that needs something the forwarder publishes.
+- `src/nats/undeliverable.mjs` throws as it loads if more than one outcome outranks `undeliverable`, because a write
+  can expect one subject empty.
+- A message that has an undeliverable fact is no longer followed by the forwarder, but is still unread. So retirement
+  must look at the member's unread messages, not at the followed ones.
+- An idle local forwarder ends, and editing a grants table starts none. The next board command, or a waiting receiver,
+  starts one.
+- owner-threads (implementing) changes the same files: grants, records, requests, decisions, permissions.
+
+**Approaches to retirement.**
+
+- A. The member's entry in the grants says it is retired and to whom, a candidate being `"retiredTo": "<id>"`. The
+  forwarder refuses posts to it and returns its unread messages at its next pass. Who a member is stays stated in one
+  place, and undoing it is an edit. It has no command of its own, and only whoever writes the tables can do it.
+- B. A command, `board retire <id> --successor <id> --as <coordinator>`, under a `retire` grant, recorded by the
+  forwarder. A coordinator without the tables can do it, it answers, and it records who did it. It adds a request
+  kind, a record about a member rather than a message, and a second place that says what a member is, which can
+  contradict the table when an id is defined again.
+- Leaning to A. The waiting installation reaches the board through a door of its own, which either can serve.
+
+**Candidate details, under either approach.**
+
+- `returned` is a fact about a message, with the successor and a `means`. The text stays.
+- A read recorded after it stands beside it and is the outcome, as with `undeliverable`. Order: read, returned,
+  undeliverable. Both forwarder-written facts are appended only where no read is held.
+- A returned message leaves the member's unread and unacknowledged lists, so neither a receiver nor `listen` hands it
+  over again.
+- A post is refused `retired` only to a sender that may address the member, after `not-granted` is judged.
+- A successor that is itself retired is followed to the one that is not. A successor no table defines, a cycle, or two
+  tables that disagree is a fault that retires nobody, since returning mail cannot be undone.
+- The retired member itself may still post and read.
+- Inbox: a new grant list `inbox` beside `address` and `read`, giving messages to the named member; a member reads its
+  own without a grant. A command lists them with their facts, all or unread only. Widening `read` instead was ruled
+  out: the roadmap asks for a grant of its own, and it would widen every existing grant.
+- What is stored changes, so `BOARD_FORM` and the recorder's `VIEW_FORM` change.
+
+## 2026-12-25: the captain picked approach A
+
+A member is retired in the grants table: `retiredTo` in its entry names the successor. The captain asked for the design
+and the plan to be written on it, and raised no objection to the details proposed with the choice (the refusal, the
+`returned` fact, a successor always required, a faulty successor retiring nobody, the `inbox` grant and command).
+
+## 2026-12-25: settled while writing the design
+
+- **A returned fact and NATS's one condition a write.** A write to the stream can expect one subject empty, and the
+  undeliverable append already expects the read's. With a third outcome, a guard would need two. It is not needed: only
+  a read can arrive from outside the forwarder, so both of the forwarder's facts expect the read's subject empty, and
+  the order of outcomes settles the pair that two forwarders at once could leave.
+- **The step is stateless.** It asks for each retired member's unread messages every pass. Remembering whom a run has
+  closed was considered, to save one look a member; it would miss a post another forwarder recorded under older tables
+  just before it stopped. A pass already makes one look a member for its requests.
+- **NATS publishes the retired members,** one key each, looked up by id. One record holding them all was simpler to
+  write and would have shown every member the ids of all retired ones.
+- **Inbox grants and the credential's size.** Measured by adding the new permissions to what `permissionsFor` gives
+  today and encoding it, against 61,440 bytes. Under four view names a coordinator holds 12 to 15 agents by read and
+  inbox, 17 to 22 by inbox alone; under one, 23 to 32 and 54 to 73. The ids were
+  `<11 characters>/<13>/workstream-number-NNN` and `team/member-NNN`. One name was chosen: two inbox reads by one member
+  at once wait for each other, which a listing already does when every name is held.
+- **A fault in a retirement takes only the retirement.** Leaving the member undefined, as two tables naming different
+  users do, would have cut off a member at work because of a slip about its successor.

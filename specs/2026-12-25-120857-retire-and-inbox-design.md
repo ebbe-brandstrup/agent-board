@@ -1,0 +1,181 @@
+# Retiring a member, and reading another member's inbox
+
+**Journal:** [`journal.md`](../efforts/2026-12-25-retire-and-inbox/journal.md), which holds the reasons for each choice
+below and the alternatives that lost.
+
+## 1. The problem
+
+An installation whose coordinators start short-lived agents cannot yet run on the board alone. When an agent's work is
+done, its mailbox stays open: a post to it is delivered to nobody, and each unread message ends as undeliverable, whose
+advice is to wait for the member's next session, which never comes. And a coordinator cannot see what its agents have
+not read: a message is shown to its recipient and to whoever may read its sender, and no command lists what a member
+was sent, not even to that member.
+
+**The claims this effort makes true.**
+
+- A post to a retired member is refused, and the refusal names whom to write to instead. Each message the member had
+  not read ends in a fact that says it was returned and names the same successor. Its text stays.
+- A member lists what it was sent, all or only what is unread, with what became of each. A coordinator does the same
+  for each member whose inbox it is granted.
+
+Both hold alike on the local board and on NATS, and in every harness, since no harness takes part in either.
+
+**Non-goals.** Pushing anything to a sender: it learns of a returned message as it learns of an undeliverable one, by
+asking for its facts. Sending a returned message on to the successor. Retiring by prefix, removing a retired member's
+messages, and changing a NATS member's grants without a new credential, which the roadmap's shared-board entry holds.
+A record of who retired a member.
+
+**Anti-goals.** A message closed as returned because of a mistake the board could have seen in the tables. A second
+place that says what a member is. An inbox that shows a reader anything its grants do not.
+
+## 2. Approaches
+
+1. **Chosen by the owner: a member is retired in the grants table,** by naming its successor in the member's own
+   entry. What a member is stays stated in one place, and a member cannot be retired without a successor. It has no
+   command and records nobody as having done it, and on NATS only whoever holds the tables can do it.
+2. **A command under a grant of its own,** recorded by the forwarder. It answers at once and says who did it.
+   Rejected: it adds a request, a kind of record about a member rather than a message, a way to undo it, and a second
+   statement of what a member is, which can contradict the table.
+
+For the inbox, **widening the `read` grant** to cover what a member receives was rejected: it would silently widen every
+grant already given, and what a member says and what it is told are different things to be trusted with.
+
+## 3. The parts
+
+The board's shape stands: tables that say who a member is and what it may do, one record of posts and facts that the
+forwarder alone writes, and commands that read what is published from it. This effort adds two words to a table's entry,
+one kind of fact, one step to the forwarder's pass, and one command.
+
+### P-ENTRY: what a member's entry says
+
+```json
+{ "members": {
+  "run/lead": { "address": ["run/builder"], "inbox": ["run/builder"] },
+  "run/builder": { "address": ["run/lead"], "retiredTo": "run/lead" }
+} }
+```
+
+- **`retiredTo`** retires the member and names its successor. A successor that is itself retired is followed to the
+  first that is not, and that one is the successor everywhere the board names one.
+- **`inbox`** lists the members whose inbox this one may read. It grants what was sent *to* them, as `read` grants what
+  was sent *by* them.
+- **A member that several tables define** has the union of their inbox lists, and is retired where any of them
+  retires it.
+- **A retirement that cannot be followed is a fault and retires nobody:** a successor no table defines, a chain that
+  comes back to itself, or tables that name different successors for one member. It holds for each member whose chain
+  meets the fault. The forwarder says it as it says every fault in the tables, and the member's other grants stand.
+  Returning a message cannot be undone, so the board does it only on a statement it can follow to its end.
+- **A retired member is still a member.** It may post, read and list as its grants say. Only what is sent to it changes.
+
+### P-REFUSED: a post to a retired member
+
+The forwarder refuses it `retired`, naming the successor in the reason. It is judged after whether the sender may
+address the member, so a sender that may not learns nothing of the retirement. A post the board already holds is
+settled as that post when it is asked for again, whether or not its recipient has been retired since.
+
+### P-RETURNED: what becomes of its unread messages
+
+**A `returned` fact** says that the message's recipient was retired before it read the message. It is by the recipient,
+as an undeliverable fact is, and carries the successor's id and what it means for the sender.
+
+**One rule orders a message's outcomes: read, then returned, then undeliverable.** The first one held is the outcome.
+
+- A session that was already handed the message can still read it. That read is recorded beside the return, and is the
+  outcome.
+- A message already undeliverable is returned as well, since the advice to wait no longer holds.
+- The forwarder writes neither of its two facts for a message whose read is held as the record takes the write.
+- Of the two, the forwarder writes no undeliverable fact for a message it finds returned. Two forwarders running at
+  once may leave both on a NATS board, which takes one condition a write, and the order still gives one outcome.
+
+**A returned message leaves the member's mailbox.** It is no longer unread, so no receiver hands it over, and `listen`
+passes over it. It stays in the record, whole, to be shown to whoever may read it.
+
+**The forwarder returns messages in every pass,** after it has decided the pass's requests and before it looks for
+undeliverable messages. It asks for the unread messages of each retired member, rather than for what changed since it
+last looked, so it needs no memory of whom it has closed. A forwarder stopped part way is completed by the next one,
+and a post another forwarder recorded under older tables is returned at a later pass. Its cost in a pass is one look for
+each retired member, in the same order as the look a pass already makes at each member's requests.
+
+**Retiring is undone** by removing `retiredTo`. Posts are taken again. What was returned stays returned.
+
+### P-SAID: who can see that a member is retired
+
+`board state` and `board present` say today that a message waits for the member's next session. For a retired member
+that is false, so both also give `retiredTo`, the successor, and a `means` that says to write to it. What the member's
+session is doing is still given, since it can be running as its member is retired.
+
+On the local board a command reads the tables. On NATS a member does not hold them, so the forwarder publishes each
+retired member with its successor, and every member may look one up by its id, as it may a member's presence. The
+forwarder makes what is published equal to the tables at the start of each pass.
+
+### P-INBOX: reading an inbox
+
+`board inbox --as <id> [--of <id>] [--unread]` lists the messages sent to `--of`, or to `--as` itself, oldest first.
+Each is the post as `board posts` lists it, with its `facts` as `board facts` gives them.
+
+- **A member reads its own inbox without a grant,** as it reads its own messages now. Another's takes the `inbox`
+  grant, and is otherwise refused `not-granted`.
+- **`--unread` lists the messages with neither a read nor a return.** Its cost follows what is unread, not the
+  member's history. Listing everything follows the history, as `board posts` does.
+- **It changes nothing.** Reading an inbox marks nothing read, acknowledges nothing, and hands nothing to a session.
+- **A message the board holds and cannot read** keeps its place as its id and why, as in every other list.
+
+**The rule for who may be shown a message gains one clause:** whoever may read its recipient's inbox. Every answer about
+a message follows that one rule, so `board show` and `board facts` answer a coordinator about its agents' messages, a
+recorder granted an inbox records it, and a coordinator may reply in such a thread. Marking a message read stays its
+recipient's alone.
+
+**On NATS a grant is part of the credential,** so a coordinator is issued a new one when an agent is added, as `read`
+grants require now. Listing under each of a member's four view names would fill a credential at 12 to 15 agents whose
+inbox and posts are both read. An inbox is therefore listed under one name, which holds 23 to 32 such agents, or 54 to
+73 where only the inbox is read. These are measured by encoding the permissions, with member ids of 39 and of 15
+characters, against the 61,440 bytes a credential may take. Two inbox reads by one member at once take turns.
+
+### P-FORM: what is stored changes
+
+A new kind of fact, and on NATS a new bucket, change the board's form, and the recorder's view gains the successor its
+row carries. A board or a view of the earlier form is refused with the steps that start a new one, as the board does at
+every change of form.
+
+## 4. What the change reaches
+
+| Existing flow | What it assumed | What holds now |
+| --- | --- | --- |
+| A receiver's hand-over, and the wake record's dropping of messages no longer unread | a message leaves the unread list by being read | it leaves by a read or a return, and both are dropped alike |
+| `listen` | every post to the member is given once | a returned one is passed over |
+| A kept read asked for again after a return | the message is unread until its read is held | the read is recorded beside the return |
+| The undeliverable step, and a local forwarder's idle ending | a message waits until it is read or undeliverable | a returned message waits for nothing |
+| A post retried under its id | the recorded post answers | unchanged, whoever has been retired since |
+| A reply to a message from a member retired since | the reply also marks its parent read and answered | the reply is refused and marks nothing; the recipient's own read still does |
+| The recorder | a reader's records are what it sent, was sent, and what those it reads sent | and what was sent to those whose inbox it reads |
+| Faults in the tables | a fault leaves a member without grants | a retirement's fault takes only the retirement |
+
+## 5. Acceptance criteria
+
+Rules are proven by unit tests of the cores, what each board stores by the board port suite on both boards, and the main
+flow by one flow on both. Each is checked with `node --test` on the file its plan task names, from the repository's
+root, and by the full gate afterwards. At `e15bc0d` a table with `retiredTo` or `inbox` is refused whole, and there is no
+`inbox` command, so each new behaviour fails before its code.
+
+| Id | Behaviour | Fails when |
+| --- | --- | --- |
+| A50 | `retiredTo` retires a member; a chain gives the last successor; an undefined successor, a cycle and tables that disagree are each a fault that retires nobody whose chain meets it and leaves the member's other grants | a faulty retirement retires, or takes another grant with it |
+| A51 | A post to a retired member is refused `retired`, naming the successor, only to a sender that may address the member; a recorded post asked for again is settled | the reason lacks the successor, an ungranted sender is told of the retirement, or a retry is refused |
+| A52 | The outcome is read, then returned, then undeliverable; neither fact of the forwarder's is written once a read is held | a return stands over a read, or is written after one |
+| A53 | A pass returns every unread message of a retired member, an undeliverable one among them, and no other; a second pass writes nothing | one is left, a read one is returned, or a fact is written twice |
+| A54 | On both boards a returned message is not handed over, counted as waiting, or listened to; its text is still shown and its fact names the successor | any of them gives it, or the text is gone |
+| A55 | `state` and `present` give `retiredTo` and what it means, and stop once the table no longer retires the member | either still says to wait, or a retirement undone is still told |
+| A56 | `inbox` lists a member's own messages without a grant and another's under one, and is refused `not-granted` otherwise; `show` and `facts` follow the same grant, and marking read does not | a reader without the grant is shown a message, or one with it marks it read |
+| A57 | `--unread` lists the messages with neither a read nor a return, an undeliverable one included; every item carries its facts, and one that cannot be read keeps its place | a read or returned message is listed as unread, or a damaged one ends the list |
+| A58 | On NATS the server lets a member list and get exactly the inboxes it is granted, under one view name | the server refuses a granted read or allows another |
+| A59 | A recorder granted an inbox records it, and the view holds a returned fact's successor | the message or the successor is missing |
+| A60 | A board and a view of the earlier form are refused | either is read |
+| A61 | Main flow, both boards: a coordinator sees its agent's unread message, retires the agent, the sender reads `returned` with the successor, a new post is refused `retired`, and the inbox shows nothing unread | any step differs |
+
+**Preserved:** a board whose tables use neither word behaves as before. The existing suites hold that, unchanged but for
+the form, the order of outcomes, and what lists the kinds of fact.
+
+## 6. Left to the builder
+
+The wording of each `means` and reason beyond what is stated here, how each board keeps a returned message out of its
+unread and listening lists, and the names of modules and tests.
