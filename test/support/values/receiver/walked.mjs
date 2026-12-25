@@ -99,7 +99,7 @@ const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
  */
 export async function walked(input, observations = {}, asks = []) {
   const { unread = [], process = () => RUNNING, armed = () => RECEIVER, lastWake = () => undefined, commit = () => true } = observations;
-  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), harnessProcess = () => HARNESS, presence = () => ({ present: false }), record = () => {}, release = () => {}, next } = observations;
+  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), harnessProcess = () => HARNESS, presence = () => ({ present: false }), record = () => {}, release = () => {}, superseded = () => false, next } = observations;
   const handed = new Set();
   const seen = { time: 0, looks: 0, commits: 0 };
   const waiting = (except = []) => unread.filter(({ id, arrivesAt = 0 }) => arrivesAt <= seen.time && !handed.has(id.toString()) && !except.map(String).includes(id.toString()));
@@ -116,6 +116,7 @@ export async function walked(input, observations = {}, asks = []) {
     [ASKS.presence]: presence,
     [ASKS.record]: record,
     [ASKS.startRun]: () => {},
+    [ASKS.superseded]: superseded,
     [ASKS.lastWake]: lastWake,
     [ASKS.wait]: ({ ms }) => { seen.time += ms; },
     [ASKS.next]: (ask) => {

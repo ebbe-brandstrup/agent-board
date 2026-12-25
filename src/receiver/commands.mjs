@@ -28,7 +28,7 @@ const handingOverOn = (stream) => harnessesWhere(({ handOver }) => handOver.stre
 /**
  * `board-receive`: one receiver of a member's session, a door the harness runs (`harnessDoor`). It
  * learns its session where its harness's
- * row says, from the event on standard input or from `--session`, and does not start without one;
+ * row says, from the event on standard input, from `--session` or from the environment, and does not start without one;
  * it learns whether it starts a new run of the session the same way, from the event or `--session-start`.
  * It records no turn and writes no read: the harness's synchronous doors do, as its user waits on
  * them. One started for an event that ends the session's turn (`endsTurn`), named by the event or by
@@ -51,7 +51,7 @@ export const RECEIVE = harnessDoor({
     `On ${harnessesWhere(({ handOver }) => handOver.by === 'exit')} it ends once it has handed some over, and its harness has the next receiver started; on ${harnessesWhere(({ handOver }) => handOver.by === 'command')} it goes on.`,
     'It also ends when the session ends or a newer receiver replaces it, and, waking nobody, after --timeout milliseconds.',
     "It records no turn and marks nothing read that a session was shown: the harness's other doors do. As it serves, it asks the board again for each read the member keeps on this machine.",
-    `On ${harnessesWhere(receiverReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ session }) => session.from === 'argument')} --session names the session, and --event the event; on ${harnessesWhere(({ run }) => run.from === 'argument')} --session-start gives the reason a session started.`,
+    `On ${harnessesWhere(receiverReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ session }) => session.from === 'argument')} --session names the session; on ${harnessesWhere(({ session }) => session.from === 'environment')} the session comes from the environment; on ${harnessesWhere(({ eventName }) => eventName.from === 'argument')} --event names the event; on ${harnessesWhere(({ run }) => run.from === 'argument')} --session-start gives the reason a session started.`,
     `On ${harnessesWhere(({ hook }) => hook.waits)}, which waits for its hooks to end, the hook starts the receiver apart from itself, giving it --harness-process, and ends once that one listens.`,
   ].join(' '),
   prints: [
@@ -61,7 +61,7 @@ export const RECEIVE = harnessDoor({
   refuses: { 'no-harness-process': 'the hook would start a receiver apart from itself and cannot read the harness process to have it watch, so none was started' },
   run: async ({ member, harness, session: argument, sessionStart, event, timeout, harnessProcess: watching }, io) => {
     const input = receiverReadsEvent(harness) ? await io.readStdin() : '';
-    const session = sessionOf(harness, { input, argument });
+    const session = sessionOf(harness, { input, argument, env: io.env });
     const runStart = runStartOf(harness, { input, sessionStart });
     const atTurnEnd = endsTurn(harness, { input, event });
     if (detaches(harness, watching)) return hookAnswer(await io.detach({ input, harnessProcess: harnessToWatch(await io.harnessProcess()) }));
@@ -126,7 +126,7 @@ export const READ = harnessDoor({
   run: async ({ member, harness, timeout }, io) => {
     const input = await io.readStdin();
     const board = () => io.board({ timeout });
-    const turn = async () => recordTurnBeside({ board, member, harness, given: { input }, at: await io.eventTime(), process: await io.harnessProcess() });
+    const turn = async () => recordTurnBeside({ board, member, harness, given: { input, env: io.env }, at: await io.eventTime(), process: await io.harnessProcess() });
     const { refusal, gaveUp, ...outcome } = await readWhatWasShown({ reachPort: async () => (await board()).port, member, harness, input, kept: await io.keptReads(member), clock: io.clock, until: stepDeadline(io.clock, timeout), turn, readFile: io.readFile, writeFile: io.writeFile });
     return new Answer(outcome, { refusal: refusal && new BoardRefusal(refusal.code, refusal.message), gaveUp, told: stepTells({ ...outcome, refusal }, meaningOf(harness, eventNameOf(harness, { input }))) });
   },
@@ -142,18 +142,18 @@ export const READ = harnessDoor({
 export const STATE = harnessDoor({
   name: 'board-state',
   form: '[--session <name>] [--event <name>] [--timeout <ms>] [--hand-again <msgs>]',
-  does: `Records what the harness's event means for the member: its turn started, goes on or ended, or its harness ended. An event that means none of these records nothing. With --hand-again, ids separated by commas, it then releases those messages from the session's run, as where its harness took them back from the conversation unshown, so the run's receiver hands each still unread again at its next look. On ${harnessesWhere(stateDoorReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ eventName }) => eventName.from === 'event')} it names itself and its session there; on ${harnessesWhere(({ eventName }) => eventName.from === 'argument')} --event and --session do.`,
+  does: `Records what the harness's event means for the member: its turn started, goes on or ended, or its harness ended. An event that means none of these records nothing. With --hand-again, ids separated by commas, it then releases those messages from the session's run, as where its harness took them back from the conversation unshown, so the run's receiver hands each still unread again at its next look. On ${harnessesWhere(stateDoorReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ eventName }) => eventName.from === 'event')} it names itself and its session there; on ${harnessesWhere(({ eventName }) => eventName.from === 'argument')} --event names it, with --session on ${harnessesWhere(({ session }) => session.from === 'argument')} and the environment on ${harnessesWhere(({ session }) => session.from === 'environment')}.`,
   prints: `The member's state after it, { state, since, means }, as \`board state\` prints it, with --hand-again also \`released\`: the ids released, or none where the board refused the release, which leaves them to be asked for again and tells its user why on standard error. Where the board has not answered within ${STEP_WAIT_MS / 1000} seconds, or --timeout milliseconds where that is shorter, as for a hook its harness ends sooner, { unrecorded }, and the process ends once its output is written; the event may still be recorded. An event within a turn that could not be recorded, refused or not answered, tells its user nothing, as the turn's next event records the turn and its end tells why where it cannot; it answers its refusal as { refused, why }, exit 0.`,
   refuses: {},
   run: async ({ member, harness, session, event, timeout, handAgain }, io) => {
     const input = stateDoorReadsEvent(harness) ? await io.readStdin() : '';
     const eventName = requireEventName(harness, { input, argument: event });
-    const turn = turnOfNamed(harness, eventName, { input, session });
-    const end = harnessEndOf(harness, eventName, { input, session });
+    const turn = turnOfNamed(harness, eventName, { input, session, env: io.env });
+    const end = harnessEndOf(harness, eventName, { input, session, env: io.env });
     const recorded = async () => {
       await recordTurn({ board: io.board, member, turn, at: await io.eventTime(), process: await io.harnessProcess() });
       await recordHarnessEnd({ board: io.board, member, end, harnessProcess: io.harnessProcess });
-      const { refusal, ...released } = await releasedFor({ board: io.board, member, harness, given: { input, session }, ids: handAgain });
+      const { refusal, ...released } = await releasedFor({ board: io.board, member, harness, given: { input, session, env: io.env }, ids: handAgain });
       const value = { ...(await (await io.port()).memberState(member)), ...released };
       return refusal === undefined ? value : new Answer(value, { told: notReleasedTold(refusal) });
     };

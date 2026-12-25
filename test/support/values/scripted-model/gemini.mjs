@@ -33,13 +33,16 @@ function partText(part) {
   return typeof part.text === 'string' ? typedOrWhole(part.text) : '';
 }
 
-/** How agy wraps a prompt its user typed, beside the context it adds after it. */
+/** How agy wraps a prompt its user typed, and hook system messages placed beside it. */
 const USER_REQUEST = /<USER_REQUEST>\n?(?<typed>[\s\S]*?)\n?<\/USER_REQUEST>/g;
+const SYSTEM_MESSAGE = /<SYSTEM_MESSAGE>\n?(?<message>[\s\S]*?)\n?<\/SYSTEM_MESSAGE>/g;
 
-/** What the user typed where `text` holds agy's wrapping of it, and `text` whole otherwise, as a system message is. */
+/** What the user typed, preceded by any hook system messages agy placed in the same part, where `text` holds agy's wrapping of a request, and `text` whole otherwise. */
 function typedOrWhole(text) {
   const requests = [...text.matchAll(USER_REQUEST)].map(({ groups }) => groups.typed);
-  return requests.length === 0 ? text : requests.join('\n');
+  if (requests.length === 0) return text;
+  const systems = [...text.matchAll(SYSTEM_MESSAGE)].map(({ groups }) => groups.message);
+  return [...systems, ...requests].join('\n');
 }
 
 const responseText = (response) => [response?.output, response?.error].filter((said) => typeof said === 'string').join('\n');

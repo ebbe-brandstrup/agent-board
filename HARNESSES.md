@@ -188,14 +188,17 @@ row's map gives it, and `check:docs` fails where the two disagree.
 
 | Event | Meaning |
 | --- | --- |
-| `PreInvocation` | turn-started |
+| `SessionStart` | tells the agent its member and asks it to start the receiver; records the conversation as the process's newest run |
+| `PreInvocation` | turn-started; on the first model call (`invocationNum: 0`), tells the agent its member and asks it to start the receiver if not yet told for this run, and records the conversation as the process's newest run |
 | `PostInvocation` | in-turn; writes the read for what the model call was newly shown |
 | `Stop` | turn-ended; starts a receiver where none is attached for this conversation |
 
 - **Hand-over:** the receiver runs as a background command and exits 0 having printed the message alone on standard
   output; agy shows the model what its background command printed, on standard output and standard error alike, so a
   receiver that ends refused tells the agent why.
-- **Session and run:** the conversation id, given as `--session`. A run is the agy process holding the conversation:
+- **Session and run:** the conversation id, read from `ANTIGRAVITY_SOURCE_METADATA`'s `conversationId` in the
+  command's environment, so the receiver command takes no `--session` and is identical across conversations. A run is
+  the agy process holding the conversation:
   agy says nothing at a take-up, and writes a wake into the transcript only after the receiver that handed it has
   exited, so a process killed in between took the wake with it. Every receiver records the process it runs under with
   the run, and one under another process starts the run anew, handed nothing yet. A receiver that cannot read its
@@ -207,30 +210,38 @@ row's map gives it, and `check:docs` fails where the two disagree.
   where the board was last told of reads. The door keeps that point in the conversation's folder and moves it once
   it has kept each read the call showed, so a frame shown in a call whose `PostInvocation` never ran, as Escape or a
   failed model call leaves one, or whose hook failed before keeping it, is read by the next call's.
-- **Harness process:** the background command's parent is the agy process. agy 1.6.3, exiting by `/exit` or a closed
-  window, ends its background command and every process it started, one in a session of its own included, with no
-  signal a process can catch first; a process whose parent had already exited, so that it no longer descends from agy,
-  lives on. agy killed outright hangs up the terminal its background commands run in instead: the receiver has SIGHUP
-  while agy is still its parent, and agy is gone a fraction of a second later.
+- **Harness process:** every hook's parent and every background `run_command`'s parent is the agy process, with no
+  shell between. `BOARD_MEMBER` and `BOARD_KEEPER` reach both hooks and commands, and a command's environment carries
+  `ANTIGRAVITY_SOURCE_METADATA`, whose JSON holds `conversationId` equal to the hook events' `conversationId`. agy
+  1.6.3, exiting by `/exit` or a closed window, ends its background command and every process it started, one in a
+  session of its own included, with no signal a process can catch first; a process whose parent had already exited, so
+  that it no longer descends from agy, lives on. agy killed outright hangs up the terminal its background commands run
+  in instead: the receiver has SIGHUP while agy is still its parent, and agy is gone a fraction of a second later.
 - **End event:** none. An agy that exits records no end, as the receiver is ended with it, and its member reads offline
   only where the agy process can be checked; one killed outright while its receiver waits has its end recorded by
   the receiver, which watches its parent after SIGHUP.
 - **Door:** a plugin folder, `dist/agy-plugin/`, whose hooks answer as the member `BOARD_MEMBER` names; a session
-  without it is not on the board, and the plugin does nothing in it. agy asks its user before the agent runs the
-  receiver unless a rule under `permissions.allow` in its settings, `command(node '<plugin folder>/board-receive.mjs')`,
-  matched against the command as written, allows it; the receiver's path is always quoted so, and a command chained
-  after it or substituted into it is asked about on its own. A hook's answer to `PreToolUse` does not spare that
-  question.
-- **Fork and clear:** both start a new conversation in the same process. The door asks whether a waiter is attached for
-  its own conversation, so the new conversation starts its receiver and retires the old one. A waiter attached for a
-  conversation of another agy process is that session's, and the door leaves it be.
-- **Before the first prompt:** the receiver is started by the agent at a turn's end, so a new session reads `deaf`,
-  and a resumed one `offline`, until its user types a prompt and that turn ends. A message posted meanwhile gets its
-  undeliverable fact after the board's bound, and the session reads it once that first turn ends. agy runs
-  `SessionStart` at a new conversation's first prompt, not at launch and not on resume, so mapping it would arm nothing
-  sooner.
-- **Take-up:** `agy --conversation <id>` and `agy --continue`; a fork is `/fork` typed in a session taken up. Each
-  waits for its user's first prompt, as above.
+  without it is not on the board, and the plugin does nothing in it. A `PreToolUse` hook answering
+  `{"decision":"allow"}` does not stop a permission prompt in accept-edits mode (`{"decision":"deny"}` blocks). agy
+  asks its user before the agent runs a command unless a rule under `permissions.allow` in its settings (including
+  `--settings` for one session) allows it, such as `command(node '<plugin folder>/board-receive.mjs')` for the
+  receiver; its matching is shell-aware: exact rules match exact commands, while prefix rules allow quoted
+  metacharacters (`;`, `$(...)`, quotes) and still prompt on unquoted `;`, `&&`, `|`, `>`, `&`, or a newline.
+- **Fork, clear and `/new`:** each starts a new conversation in the same agy process; `/new` fires `SessionStart` with
+  a new `conversationId` in that same parent process, and a background command started in the previous conversation
+  outlives `/new`. The door records the new conversation as the process's newest run (`startRun`) so the old
+  conversation's receiver ends immediately, and asks whether a waiter is attached for its own conversation so the new
+  conversation tells the agent its identity and asks it to start its receiver. A waiter attached for a conversation of
+  another agy process is that session's, and the door leaves it be.
+- **Before the first prompt:** a bare launch fires no hook until the first typed prompt, which fires `SessionStart`;
+  `agy -i '<prompt>'` fires `SessionStart` at launch, and the door's `systemMessage` tells the agent its member
+  identity and asks it to start the receiver in that first turn. Until that first hook runs, a bare launched session
+  reads `deaf`, and a bare resumed one `offline`; a message posted meanwhile gets its undeliverable fact after the
+  board's bound, and the session reads it once its receiver starts.
+- **Take-up:** `agy --conversation <id>` and `agy --continue`; a fork is `/fork` typed in a session taken up.
+  `agy --continue` into an idle conversation fires no hook until the first typed prompt, which fires `PreInvocation`
+  (`invocationNum: 0`) with no `SessionStart`; the door uses that first model call to record the run, tell the agent
+  its member identity, and ask it to start the receiver.
 - **Compaction:** `/compact` between turns; typed while a turn runs, agy holds it until the turn has ended. The
   session keeps its receiver.
 - **An aborted turn:** Escape runs no hook, whether a tool runs or the model is answering, so the member reads
@@ -240,13 +251,17 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **A model error:** a turn whose model call fails runs `Stop` and no `PostInvocation`, so the member listens and the
   call reads nothing; a wake it carried is read by the next call that is answered.
 - **Sandbox:** agy serves a language server on a loopback port, and runs each command in a terminal it opens.
-- **Measured on:** agy 1.6.3.
+- **Measured on:** agy 1.6.3 (with launch, resume, environment propagation, `/new`, permission rules and `/swarm`
+  measured on agy 1.6.1, and `injectSteps` `systemMessage` hook output and A22–A25 verified on agy 1.6.4).
 - **Telling the user:** agy shows its user nothing a hook prints: neither a `systemMessage` on exit 0 nor standard
   error on exit 1 appeared, on `PreInvocation` or `PostInvocation`, on agy 1.6.3; only its model sees a background
   command's output and `Stop`'s `reason`. So an agy user is not told why a board hook failed or a read was not
   written; the sender still gets their answer
   ([KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md#agy-does-not-show-you-why-the-board-failed)).
-- **Not offered:** a session-end event; a command outside the session that wakes it; a hook as a turn is aborted; a way to show its user a door's message.
+- **Not offered:** a session-end event; a command outside the session that wakes it (`/swarm` is agy's internal
+  orchestration of forked workers with no outside producer); the Antigravity desktop app and IDE (no hooks the board
+  can use — an agent there can act through the `board` command only, and is not woken); a hook as a turn is aborted; a
+  way to show its user a door's message.
 
 ## Codex (`codex`)
 
@@ -308,6 +323,25 @@ row's map gives it, and `check:docs` fails where the two disagree.
   for the same home is up. The tests run Codex in a sandbox that refuses the daemon's lock, which lies outside the
   test's folders, so they cannot start one.
 
+## Capabilities
+
+Each supported harness states, for each capability a member relies on, the mechanism kind that provides it (`events`, `instructed`, `stated`, or `launch-rules`) or `not offered` with the reason. `check:docs` checks this table against `HARNESS_ROWS`.
+
+| Capability | `claude` | `pi` | `codex` | `agy` |
+| --- | --- | --- | --- | --- |
+| `woken-idle` | `events` | `events` | `events` | `events` |
+| `woken-busy` | `events` | `events` | `events` | `events` |
+| `read-settled` | `events` | `events` | `events` | `events` |
+| `event-answer-composed` | `not offered` — each hook runs a dedicated door command rather than sharing one composed event answer | `not offered` — each hook runs a dedicated door command rather than sharing one composed event answer | `not offered` — each hook runs a dedicated door command rather than sharing one composed event answer | `stated` |
+| `reachable-at-start` | `events` | `events` | `not offered` — Codex runs SessionStart only at the first prompt, not at launch | `instructed` |
+| `reachable-on-resume` | `events` | `events` | `events` | `instructed` |
+| `bare-idle-launch` | `events` | `events` | `not offered` — Codex fires no hook on a bare launch until the first prompt | `not offered` — agy fires no hook on a bare launch until the first prompt (R1) |
+| `bare-idle-resume` | `events` | `events` | `not offered` — Codex fires no hook on a bare resume until the first prompt | `not offered` — agy fires no hook on a bare resume until the first prompt (R2) |
+| `told-identity` | `stated` | `stated` | `stated` | `instructed` |
+| `replying-without-approval` | `stated` | `stated` | `stated` | `launch-rules` |
+| `run-known` | `events` | `events` | `stated` | `events` |
+| `session-end-known` | `events` | `events` | `events` | `not offered` — agy runs no SessionEnd hook and ends its background commands with itself on /exit or closed window; kill -9 is caught by the receiver parent watch (KNOWN_LIMITATIONS.md) |
+
 ## What a new harness must offer
 
 Each requirement fills a field of the harness's row in the harness table.
@@ -326,6 +360,7 @@ Each requirement fills a field of the harness's row in the harness table.
 | Events that mark a turn's start, its progress and its end | `events` |
 | A way for a door to learn which event it was run for: a field of the event, or the hook or handler it runs in | `eventName` |
 | Whether the harness waits for a door to end before its session goes on, what it takes from the door's output, how it shows its user a door's message, and whether it shows the receiver's | `hook` |
+| For each capability a member relies on, the mechanism kind and proof criterion ids, or `not offered` with the reason | `capabilities` |
 
 A harness that cannot offer one of these is not supported. One that offers them all gets a row, a door, a section here
 and a flow of its own, which runs the installed harness against a scripted model in every full gate.

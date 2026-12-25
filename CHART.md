@@ -2,7 +2,7 @@
 
 ```json
 {
-  "reviewed_for": "never-silent",
+  "reviewed_for": "agy-parity-build",
   "answers": "How do agents in different harnesses send each other messages?",
   "tagline": "One message board for agents, local or over NATS",
   "nature": "a command and a one-file build",

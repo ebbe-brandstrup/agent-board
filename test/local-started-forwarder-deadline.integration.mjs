@@ -45,7 +45,7 @@ describe('a wait with a timeout that asks for a forwarder', () => {
 /** Each command with a time limit, run for 2 s, and what it prints once that has passed with no message. */
 const TIMED_COMMANDS = {
   'a listen': { command: 'board', args: ['listen', '--as', MEMBERS.critic, '--timeout', '2000'], endedQuietly: (answer) => answer.none === true },
-  'a receiver': { command: 'board-receive', args: ['--as', MEMBERS.critic, '--harness', 'agy', '--session', 'a-session', '--timeout', '2000'], endedQuietly: (answer) => answer.ended === 'timeout' },
+  'a receiver': { command: 'board-receive', args: ['--as', MEMBERS.critic, '--harness', 'agy', '--timeout', '2000'], env: { ANTIGRAVITY_SOURCE_METADATA: JSON.stringify({ conversationId: 'a-session' }) }, endedQuietly: (answer) => answer.ended === 'timeout' },
 };
 
 /** A post the board's views show, made through a forwarder that then stops, so the board has none running. */
@@ -102,7 +102,7 @@ describe("a read on a board given its command's deadline", () => {
 });
 
 describe('a command with a time limit on a board whose forwarder start is held', () => {
-  for (const [what, { command, args, input = async () => '', endedQuietly }] of Object.entries(TIMED_COMMANDS)) {
+  for (const [what, { command, args, env = {}, input = async () => '', endedQuietly }] of Object.entries(TIMED_COMMANDS)) {
     test(`${what} ends by its time limit, its first operation not waiting out the start`, async () => {
       const board = await newLocalBoard({ leases: { forwarder: 8000 } });
       const scratch = await newScratch();
@@ -112,7 +112,7 @@ describe('a command with a time limit on a board whose forwarder start is held',
         await board.grant(GRANTS);
         await board.allowForwarders();
         const given = await input(board);
-        run = await startWatched(process.execPath, [commandPath(command), ...args], { env: envOver(board.envOf(), held.env), stdio: ['pipe', 'pipe', 'ignore'] });
+        run = await startWatched(process.execPath, [commandPath(command), ...args], { env: envOver(board.envOf(), { ...held.env, ...env }), stdio: ['pipe', 'pipe', 'ignore'] });
         run.child.stdin.end(given);
         const [printed] = await once(run.child.stdout, 'data');
         const answer = JSON.parse(String(printed));

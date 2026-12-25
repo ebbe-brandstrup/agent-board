@@ -177,17 +177,20 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.equal(await port.lastWake(critic), first);
     });
 
-    test('a run kept for the harness process holding it goes on where that process starts a receiver again, is handed nothing as another process holds it, and starts anew where another does', async () => {
+    test('a run kept for the harness process holding it goes on where that process starts a receiver again, is handed nothing as another process holds it, starts anew where another does, and is superseded once a newer conversation starts under the same process', async () => {
       const port = portAs();
       const [holder, another] = [{ host: 'a-host', pid: 41, startedAt: '1798059838.207102' }, { host: 'a-host', pid: 42, startedAt: '1798059838.207102' }];
       const one = await post('one');
       await port.startRun(critic, session, { holder, keptForItsHolder: true });
+      assert.equal(await port.runSuperseded(critic, session, holder), false);
       await port.commitWake(critic, { session, ids: [one.id], at: first, follows: await port.lastWake(critic), holder });
       await port.startRun(critic, session, { holder, keptForItsHolder: true });
       await noneNext(port, { holder });
       assert.deepEqual([await nextId(port, { holder: another, timeout: NONE_WITHIN_MS }), await port.unreadCount(critic, session, another), await port.unreadCount(critic, session, holder)], [one.id.toString(), 1, 0]);
       await port.startRun(critic, session, { holder: another, keptForItsHolder: true });
       assert.equal(await nextId(port), one.id);
+      await port.startRun(critic, otherSession, { holder, keptForItsHolder: true });
+      assert.deepEqual([await port.runSuperseded(critic, session, holder), await port.runSuperseded(critic, otherSession, holder)], [true, false]);
     });
 
     test("a hand-over released from a run is given to it again, and the member's last wake, the run's other hand-overs and other sessions' runs stay", async () => {

@@ -28,6 +28,7 @@ function recordingPort({ taken } = {}) {
     posts: async () => [],
     nextUnread: async () => undefined,
     startRun: async () => {},
+    runSuperseded: async () => false,
     commitWake: async () => true,
     releaseHandOver: async () => {},
     show: async () => ({}),

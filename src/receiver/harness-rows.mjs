@@ -7,6 +7,25 @@ import { MAX_TEXT_BYTES } from '../text-limit.mjs';
 /** The longest `timeout`, in seconds, Claude Code holds a hook for: its timer overflows past it and ends the hook at once. */
 export const CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2_147_483;
 
+/** The capabilities every supported harness row must state. */
+export const CAPABILITIES = Object.freeze([
+  'woken-idle',
+  'woken-busy',
+  'read-settled',
+  'event-answer-composed',
+  'reachable-at-start',
+  'reachable-on-resume',
+  'bare-idle-launch',
+  'bare-idle-resume',
+  'told-identity',
+  'replying-without-approval',
+  'run-known',
+  'session-end-known',
+]);
+
+/** The distinct mechanism kinds an offered capability may name. */
+export const MECHANISM_KINDS = Object.freeze(['events', 'instructed', 'stated', 'launch-rules']);
+
 const SESSION = '{session}';
 const TEXT = '{text}';
 
@@ -49,9 +68,11 @@ const TEXT = '{text}';
  * `session` is where a door learns its session, which the receiver records each hand-over under:
  * `{ from: 'event', field }` for the field of the JSON event on standard input, as Claude Code and
  * Codex give their hooks `session_id`, Codex's being the thread a message is queued on, so a Codex
- * thread is one session; and `{ from: 'argument' }` for `--session`, which a pi extension gives
- * from its context's session manager (`ctx.sessionManager.getSessionId()`) and the agy plugin as
- * the conversation's id.
+ * thread is one session; `{ from: 'argument' }` for `--session`, which a pi extension gives from
+ * its context's session manager (`ctx.sessionManager.getSessionId()`); and
+ * `{ from: 'environment', name, field }` for a JSON object in the environment variable `name` whose
+ * string `field` names the session, as agy sets `ANTIGRAVITY_SOURCE_METADATA` with `conversationId`
+ * on every command its agent runs, so the receiver command is identical across conversations.
  *
  * `run` is where the receiver learns that its session starts a new run, one process of the harness
  * holding the session. A hand-over is recorded for one run, and a new run starts with none for what
@@ -136,6 +157,11 @@ const TEXT = '{text}';
  * exit 0, which Claude Code and Codex show from a hook they wait on. Codex shows of a hook that exits
  * 1 only that it failed, and fails one whose output holds a key it does not know; Claude Code gives a
  * prompt hook's other output to its model.
+ *
+ * `capabilities` states, for each capability in `CAPABILITIES`, either `{ kind, proofs }`, where
+ * `kind` is one of `MECHANISM_KINDS` and `proofs` names one or more criterion ids carried by test
+ * titles, or `{ offered: false, reason }`, where `reason` is a non-empty explanation of why the
+ * harness does not offer it.
  */
 export const HARNESS_ROWS = Object.freeze({
   claude: row({
@@ -153,6 +179,20 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
     hook: { waits: false, output: 'systemMessage' },
+    capabilities: {
+      'woken-idle': { kind: 'events', proofs: ['CAP1'] },
+      'woken-busy': { kind: 'events', proofs: ['CAP2'] },
+      'read-settled': { kind: 'events', proofs: ['CAP3'] },
+      'event-answer-composed': { offered: false, reason: 'each hook runs a dedicated door command rather than sharing one composed event answer' },
+      'reachable-at-start': { kind: 'events', proofs: ['CAP1'] },
+      'reachable-on-resume': { kind: 'events', proofs: ['CAP1'] },
+      'bare-idle-launch': { kind: 'events', proofs: ['CAP1'] },
+      'bare-idle-resume': { kind: 'events', proofs: ['CAP1'] },
+      'told-identity': { kind: 'stated', proofs: ['A9'] },
+      'replying-without-approval': { kind: 'stated', proofs: ['A19'] },
+      'run-known': { kind: 'events', proofs: ['A15'] },
+      'session-end-known': { kind: 'events', proofs: ['CAP1'] },
+    },
   }),
   pi: row({
     handOver: { by: 'exit', stream: 'stdout', status: 0 },
@@ -169,6 +209,20 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: false, output: 'value' },
+    capabilities: {
+      'woken-idle': { kind: 'events', proofs: ['CAP1'] },
+      'woken-busy': { kind: 'events', proofs: ['CAP2'] },
+      'read-settled': { kind: 'events', proofs: ['CAP3'] },
+      'event-answer-composed': { offered: false, reason: 'each hook runs a dedicated door command rather than sharing one composed event answer' },
+      'reachable-at-start': { kind: 'events', proofs: ['CAP1'] },
+      'reachable-on-resume': { kind: 'events', proofs: ['CAP1'] },
+      'bare-idle-launch': { kind: 'events', proofs: ['CAP1'] },
+      'bare-idle-resume': { kind: 'events', proofs: ['CAP1'] },
+      'told-identity': { kind: 'stated', proofs: ['A9'] },
+      'replying-without-approval': { kind: 'stated', proofs: ['A19'] },
+      'run-known': { kind: 'events', proofs: ['A15'] },
+      'session-end-known': { kind: 'events', proofs: ['CAP1'] },
+    },
   }),
   codex: row({
     handOver: { by: 'command', argv: ['codex', 'queue', '--thread', SESSION, '--message', TEXT] },
@@ -185,12 +239,26 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: true, output: 'systemMessage' },
+    capabilities: {
+      'woken-idle': { kind: 'events', proofs: ['CAP1'] },
+      'woken-busy': { kind: 'events', proofs: ['CAP2'] },
+      'read-settled': { kind: 'events', proofs: ['CAP3'] },
+      'event-answer-composed': { offered: false, reason: 'each hook runs a dedicated door command rather than sharing one composed event answer' },
+      'reachable-at-start': { offered: false, reason: 'Codex runs SessionStart only at the first prompt, not at launch' },
+      'reachable-on-resume': { kind: 'events', proofs: ['CAP1'] },
+      'bare-idle-launch': { offered: false, reason: 'Codex fires no hook on a bare launch until the first prompt' },
+      'bare-idle-resume': { offered: false, reason: 'Codex fires no hook on a bare resume until the first prompt' },
+      'told-identity': { kind: 'stated', proofs: ['A9'] },
+      'replying-without-approval': { kind: 'stated', proofs: ['A19'] },
+      'run-known': { kind: 'stated', proofs: ['A15'] },
+      'session-end-known': { kind: 'events', proofs: ['CAP1'] },
+    },
   }),
   agy: row({
     handOver: { by: 'exit', stream: 'stdout-alone', status: 0 },
     read: { by: 'transcript' },
     arms: { by: 'every' },
-    session: { from: 'argument' },
+    session: { from: 'environment', name: 'ANTIGRAVITY_SOURCE_METADATA', field: 'conversationId' },
     run: { from: 'process' },
     armedByEvents: false,
     background: { by: 'always' },
@@ -201,6 +269,20 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 2,
     longestWait: Infinity,
     hook: { waits: false, output: 'value' },
+    capabilities: {
+      'woken-idle': { kind: 'events', proofs: ['CAP1'] },
+      'woken-busy': { kind: 'events', proofs: ['CAP2'] },
+      'read-settled': { kind: 'events', proofs: ['CAP3'] },
+      'event-answer-composed': { kind: 'stated', proofs: ['A6', 'A7'] },
+      'reachable-at-start': { kind: 'instructed', proofs: ['A8', 'A22'] },
+      'reachable-on-resume': { kind: 'instructed', proofs: ['A8', 'A23'] },
+      'bare-idle-launch': { offered: false, reason: 'agy fires no hook on a bare launch until the first prompt (R1)' },
+      'bare-idle-resume': { offered: false, reason: 'agy fires no hook on a bare resume until the first prompt (R2)' },
+      'told-identity': { kind: 'instructed', proofs: ['A9'] },
+      'replying-without-approval': { kind: 'launch-rules', proofs: ['A19', 'A19a', 'A19b', 'A20', 'A21', 'A24'] },
+      'run-known': { kind: 'events', proofs: ['A15', 'A16', 'A17', 'A17b', 'A17c', 'A25'] },
+      'session-end-known': { offered: false, reason: 'agy runs no SessionEnd hook and ends its background commands with itself on /exit or closed window; kill -9 is caught by the receiver parent watch (KNOWN_LIMITATIONS.md)' },
+    },
   }),
 });
 
@@ -237,17 +319,33 @@ const SESSION_SOURCES = {
     if (argument === undefined) throw new BoardRefusal('bad-invocation', 'this harness gives its session as --session, and none was given');
     return argument;
   },
+  environment: ({ name, field }, { argument, env }) => {
+    if (argument !== undefined) throw new BoardRefusal('bad-invocation', `this harness gives its session in ${name}'s ${JSON.stringify(field)}, so the door takes no --session`);
+    const raw = env?.[name];
+    if (typeof raw !== 'string' || raw === '') throw new BoardRefusal('bad-invocation', `this harness gives its session in ${name}'s ${JSON.stringify(field)}, and ${name} is not set`);
+    const parsed = jsonObjectOrUndefined(raw);
+    if (parsed === undefined) throw new BoardRefusal('bad-invocation', `this harness gives its session in ${name}'s ${JSON.stringify(field)}, and ${name} is not a JSON object`);
+    const session = parsed[field];
+    if (typeof session !== 'string') throw new BoardRefusal('bad-invocation', `this harness gives its session in ${name}'s ${JSON.stringify(field)}, and it has no string ${JSON.stringify(field)}`);
+    return session;
+  },
 };
 
 /**
  * @param {object} harness
- * @param {{ input: string, argument?: string }} given what the event gave on standard input, and `--session`
+ * @param {{ input: string, argument?: string, env?: Record<string, string | undefined> }} given
+ *   what the event gave on standard input, `--session`, and the command's environment
  * @returns {SessionId} the session the event is of, from where the row says it comes
- * @throws {BoardRefusal} `bad-invocation` where that place gives none, or no session id, or where
- *   `--session` is given to a row whose session comes from its event
+ * @throws {BoardRefusal} `bad-invocation` where the row's session source is unknown, where that
+ *   place gives none or no session id, or where `--session` is given to a row whose session comes
+ *   from its event or environment
  */
 export function sessionOf(harness, given) {
-  return SessionId.parse(SESSION_SOURCES[harness.session.from](harness.session, given));
+  const from = harness?.session?.from;
+  if (!Object.hasOwn(SESSION_SOURCES, from)) {
+    throw new BoardRefusal('bad-invocation', `unknown session source ${JSON.stringify(from)}`);
+  }
+  return SessionId.parse(SESSION_SOURCES[from](harness.session, given));
 }
 
 const NEW_RUN = Object.freeze({ keptForItsHolder: false });
@@ -279,7 +377,11 @@ const RUN_SOURCES = {
  * @throws {BoardRefusal} `bad-invocation` where `--session-start` is given to a row that does not take it
  */
 export function runStartOf(harness, given) {
-  return RUN_SOURCES[harness.run.from](harness.run, given);
+  const from = harness?.run?.from;
+  if (!Object.hasOwn(RUN_SOURCES, from)) {
+    throw new BoardRefusal('bad-invocation', `unknown run source ${JSON.stringify(from)}`);
+  }
+  return RUN_SOURCES[from](harness.run, given);
 }
 
 /** Whether each way a row names runs a receiver beside a session with the given environment. */
@@ -330,9 +432,10 @@ export function receiverReadsEvent(harness) {
 
 /**
  * Whether a state door is given its event on standard input: where its row takes the event's name,
- * its session or its end's reason from there. A row whose door gives all of them as arguments, as
- * the agy plugin does, gives nothing there, and a door that waited on standard input would wait on
- * a process that may never close it.
+ * its session or its end's reason from there. A row whose door takes none of them from standard
+ * input, as agy takes its event from `--event` and its session from the environment
+ * (`ANTIGRAVITY_SOURCE_METADATA`), gives nothing there, and a door that waited on standard input
+ * would wait on a process that may never close it.
  *
  * @param {object} harness
  * @returns {boolean}

@@ -47,12 +47,16 @@ function vendoredDoor({ folder }) {
   return copy;
 }
 
-function doorOverBin(harness, { folder, files, commands }) {
+function doorOverBin(harness, { folder, files, generated, commands }) {
   const copy = mkdtempSync(path.join(tmpdir(), `board-${folder}-`));
   const sources = doorSources(PACKAGE, harness);
   for (const file of files.filter((name) => !isDoorModule(name))) {
     mkdirSync(path.dirname(path.join(copy, file)), { recursive: true });
     copyFileSync(path.join(sources, file), path.join(copy, file));
+  }
+  for (const [file, generate] of Object.entries(generated ?? {})) {
+    mkdirSync(path.dirname(path.join(copy, file)), { recursive: true });
+    writeFileSync(path.join(copy, file), generate());
   }
   const modules = files.filter(isDoorModule).map((file) => path.join(sources, file));
   if (modules.length > 0) for (const { path: file, text } of buildSync(bundleOptions({ root: PACKAGE, entryPoints: modules, outdir: copy, outbase: sources })).outputFiles) writeFileSync(file, text);

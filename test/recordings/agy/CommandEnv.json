@@ -1,0 +1,8 @@
+{
+  "recorded": "agy 1.6.1, agy-parity probe: the run_command environment in env-out.txt, the home folder written as /home/someone and the conversation id replaced with conversation-recorded-1",
+  "event": {
+    "ANTIGRAVITY_SOURCE_METADATA": "{\"tool\":{\"conversationId\":\"conversation-recorded-1\",\"stepIndex\":18,\"toolCall\":{\"id\":\"call_1149458259540134421\",\"name\":\"run_command\",\"argumentsJson\":\"{\\\"CommandLine\\\":\\\"sh -c 'env | grep -E \\\\\\\"BOARD|PROBE\\\\\\\" \\\\u003e /home/someone/.cache/agent-board-agy-parity/probe/ws/env-out.txt; ps -o pid,ppid,command -p $PPID \\\\u003e\\\\u003e /home/someone/.cache/agent-board-agy-parity/probe/ws/env-out.txt'\\\",\\\"WaitMsBeforeAsync\\\":5000,\\\"toolSummary\\\":\\\"Write environment and parent process info\\\"}\"}},\"conversationId\":\"conversation-recorded-1\",\"stepIndex\":18,\"rootConversationId\":\"conversation-recorded-1\",\"contentKind\":\"CONTENT_KIND_CONVERSATION\"}",
+    "BOARD_MEMBER": "probe-m",
+    "BOARD_KEEPER": "/tmp/k.sock"
+  }
+}

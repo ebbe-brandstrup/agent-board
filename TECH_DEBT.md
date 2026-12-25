@@ -672,7 +672,8 @@ Revisit when members on several machines are seen waiting on it.
 ## agy and Codex give the board no way into a session before its first prompt
 
 Codex runs its `SessionStart` hooks at a session's first prompt, and agy lets only its agent start a receiver, which it
-does as a turn ends. A session started and left alone therefore has no receiver, and its member reads as it did before
+asks to do in the first turn (`SessionStart` on launch with `-i` or first prompt, `PreInvocation` on resume, with
+turn-end send-back as fallback). A bare session started and left alone therefore has no receiver, and its member reads as it did before
 the session: `deaf`, or `offline` after an earlier session's end. No message is silent for it, since each gets its
 undeliverable fact and is read once the session is in reach. It is likely wherever a session is opened to wait for work
 and given nothing to begin with. Typing a prompt for the user is not the board's to do. Revisit when either harness runs

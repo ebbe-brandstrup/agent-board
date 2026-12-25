@@ -1,8 +1,9 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { argumentsFor } from '../src/forms.mjs';
+import { frameWording } from '../src/agy/member-brief.mjs';
 import { RECEIVE } from '../src/receiver/commands.mjs';
-import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings, supervisedForwarderFindings } from '../scripts/docs-check.mjs';
+import { brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, frameWordingFindings, helpCommandForms, invocationFindings, jsonBlockFindings, supervisedForwarderFindings } from '../scripts/docs-check.mjs';
 
 const COMMANDS = ['board', 'board-receive', 'board-read'];
 const BOARD_HELP = {
@@ -301,4 +302,27 @@ test("a hook for another harness's receiver, or for another command, is left alo
   assert.deepEqual(findingsFor(receiverHook('node dist/board-read.mjs --as run/critic --harness claude', { timeout: 5 })), []);
   const [refused] = findingsFor(receiverHook('node dist/board-receive.mjs --as run/critic --harness claude --wait 5', { asyncRewake: true, timeout: LIMIT }));
   assert.match(refused, /^a board-receive hook whose arguments the receiver refuses: /);
+});
+
+test('A26 frameWordingFindings passes when README has no frame wording lines and fails when it quotes a line of frameWording()', () => {
+  const frame = frameWording();
+  const cleanReadme = [
+    '# agent-board',
+    '',
+    'Run `board brief --as run/critic` to print the shared frame wording and member identity.',
+    '',
+    '```text',
+    'Message <id> on thread <thread> from <member>, <what the board verified the sender by>, <n> characters follow:',
+    '| <the first line of the message\'s text>',
+    '| <each further line>',
+    'End of message <id>.',
+    '```',
+  ].join('\n');
+  assert.deepEqual(frameWordingFindings(cleanReadme, frame), []);
+
+  const quotedLine = '- Reply with the `post` command named in your member brief, using `--reply-to <id>`.';
+  const quotingReadme = `${cleanReadme}\n\n${quotedLine}\n`;
+  assert.deepEqual(frameWordingFindings(quotingReadme, frame), [
+    `duplicates frame wording from board brief instead of pointing to it: ${quotedLine}`,
+  ]);
 });

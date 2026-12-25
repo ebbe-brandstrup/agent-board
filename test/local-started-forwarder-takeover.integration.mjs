@@ -218,7 +218,7 @@ describe('a forwarder a command started that has not claimed the board within on
 
   const waits = {
     'a listen': (env) => runBoard(['listen', '--as', MEMBERS.critic], env).then((done) => valueOf(done).value.id),
-    "a receiver's wait": (env) => runCommand('board-receive', ['--as', MEMBERS.critic, '--harness', 'agy', '--session', 'a-session'], env).then(({ stdout }) => stdout.match(/^Message (\S+) /)?.[1]),
+    "a receiver's wait": (env) => runCommand('board-receive', ['--as', MEMBERS.critic, '--harness', 'agy'], { ...env, ANTIGRAVITY_SOURCE_METADATA: JSON.stringify({ conversationId: 'a-session' }) }).then(({ stdout }) => stdout.match(/^Message (\S+) /)?.[1]),
   };
   for (const [wait, waitedFor] of Object.entries(waits)) {
     test(`${wait} opened while no forwarder runs has one started while it waits, once the one its opening started is stopped without having claimed the board`, async ({ signal }) => {

@@ -19,8 +19,8 @@ import { BOARD_ENTRY } from '../src/local/forwarder-launch.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = path.join(ROOT, 'dist');
 
-/** Each door's folder under `dist`, the folder of its sources, the files of it the door names, and the commands built into it. */
-const DOOR_FOLDERS = Object.entries(DOORS).map(([harness, { folder, files, commands }]) => ({ built: path.join(DIST, folder), sources: doorSources(ROOT, harness), files, commands }));
+/** Each door's folder under `dist`, the folder of its sources, the files of it the door names, its generated files, and the commands built into it. */
+const DOOR_FOLDERS = Object.entries(DOORS).map(([harness, { folder, files, generated, commands }]) => ({ built: path.join(DIST, folder), sources: doorSources(ROOT, harness), files, generated, commands }));
 
 const optionsFor = (entryPoints, outdir, outbase) => bundleOptions({ root: ROOT, entryPoints, outdir, outbase });
 
@@ -29,11 +29,12 @@ async function builtFiles() {
   const files = new Map();
   const commandsIn = (commands) => commands.map((name) => path.join(ROOT, 'bin', `${name}.mjs`));
   const builds = [optionsFor(commandsIn(COMMANDS), DIST)];
-  for (const { sources, built, files: named, commands } of DOOR_FOLDERS) {
+  for (const { sources, built, files: named, generated, commands } of DOOR_FOLDERS) {
     const [modules, copied] = partition(named, isDoorModule);
     builds.push(optionsFor(commandsIn(commands), built));
     if (modules.length > 0) builds.push(optionsFor(modules.map((file) => path.join(sources, file)), built, sources));
     for (const file of copied) files.set(path.join(built, file), await readFile(path.join(sources, file), 'utf8'));
+    for (const [file, generate] of Object.entries(generated)) files.set(path.join(built, file), generate());
   }
   for (const options of builds) {
     for (const { path: file, text } of (await build(options)).outputFiles) files.set(file, text);

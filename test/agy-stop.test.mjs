@@ -1,6 +1,5 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { receiverCommand, stopInstruction } from '../src/agy/receiver-command.mjs';
 import { stopDecision } from '../src/agy/stop.mjs';
 
 const at = (armed, prompts) => ({ armed, prompts });
@@ -28,26 +27,4 @@ test('Stop sends the agent back again only once a receiver was armed or a prompt
   assert.equal(stopDecision({ presence: ABSENT, here, now: at('r2', 1), last: at('r1', 1) }), 'start');
   assert.equal(stopDecision({ presence: ABSENT, here, now: at('r1', 1), last: at(null, 1) }), 'start');
   assert.equal(stopDecision({ presence: ABSENT, here, now: at('r1', 2), last: at('r1', 1) }), 'start');
-});
-
-test('the receiver command is the plugin\'s own receiver, as the member, for the agy harness and the conversation, by an absolute path in single quotes whether or not it needs them', () => {
-  assert.equal(
-    receiverCommand({ pluginRoot: '/plugins/agent-board', member: 'run/critic', conversationId: '0b1c-22' }),
-    "node '/plugins/agent-board/board-receive.mjs' --as run/critic --harness agy --session 0b1c-22",
-  );
-});
-
-test('each part of the receiver command a shell would split or expand is quoted, a quote inside one included', () => {
-  const command = receiverCommand({ pluginRoot: "/my plugins/it's $HOME", member: 'run/critic', conversationId: 'a;b' });
-  assert.equal(command, "node '/my plugins/it'\\''s $HOME/board-receive.mjs' --as run/critic --harness agy --session 'a;b'");
-});
-
-test('the instruction names the exact command, to run in the background without waiting for it, and ends the turn', () => {
-  const command = receiverCommand({ pluginRoot: '/p', member: 'run/critic', conversationId: 'c1' });
-  const instruction = stopInstruction(command);
-  assert.ok(instruction.includes(command), instruction);
-  assert.match(instruction, /run_command/);
-  assert.match(instruction, /background/);
-  assert.match(instruction, /do not wait/i);
-  assert.match(instruction, /end your turn/i);
 });
