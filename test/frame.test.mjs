@@ -228,6 +228,8 @@ test('a frame says which thread its message is on, and what stands beside the fr
   assert.equal(withoutFrames(`first ${one} then ${two} last`), 'first  then  last');
   assert.equal(withoutFrames(wakeText([one], 1)), '');
   assert.equal(withoutFrames(' as it is\r\n'), ' as it is\r\n');
+  const brokenRoundAnother = one.replace('\n| ', `\n${two}\n| `);
+  assert.equal(withoutFrames(`${brokenRoundAnother}\nand hurry`), 'and hurry');
 });
 
 test("a message handed over in part, for a row's bound, leaves out its sender's fields and says so, so the most a post may carry keeps within the bound", () => {

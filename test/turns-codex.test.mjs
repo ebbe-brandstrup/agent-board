@@ -24,3 +24,7 @@ test('the first message of a turn the queue started was typed by no person, and 
   const turns = read([event('task_started', { turn_attribution: { turn_trigger: 'queue' } }), user('a wake'), user('and this')]);
   assert.deepEqual(turns, [{ id: 't1', prompts: [{ text: 'a wake', typed: false }, { text: 'and this', typed: true }], reply: undefined, ended: undefined }]);
 });
+
+test('a turn its user interrupts has ended with the entry that says so, before any other turn starts', () => {
+  assert.equal(read([event('task_started', { turn_attribution: { turn_trigger: 'user' } }), user('one'), event('turn_aborted')])[0].ended, 'cut');
+});

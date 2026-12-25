@@ -42,6 +42,7 @@ test('of prompts alike, a turn takes the one that came in it, and otherwise the 
   const record = prompted([M1, 't1', 'go on'], [M2, 't2', 'go on'], [M3, 't2', 'go on']);
   assert.equal(made(end(record, turn('t2', [typed('go on')])))[0][0], M2);
   assert.equal(made(end(record, turn('t9', [typed('go on')])))[0][0], M1);
+  assert.deepEqual(made(end(record, turn('t2', [typed('go on'), typed('go on')]))).slice(0, 2).map(([of]) => of), [M2, M3]);
 });
 
 test('a prompt no person typed posts nothing as the owner, and goes from the record', () => {
@@ -80,6 +81,8 @@ test('a turn cut off files what the owner typed and no reply, and one begun by a
 test("a turn needs the owner's messages handed over in it from the board, and the threads the agent named there", () => {
   const record = withSaid(withSaid(withSaid(prompted([M1, 't1', 'one']), { ask: B }), { ask: 'new' }), { ask: C, message: M1 });
   assert.deepEqual(threadsToRead(record), [B, C]);
+  const known = end(prompted([M2, 't0', 'an ask']), turn('t0', [typed('an ask')]));
+  assert.deepEqual(threadsToRead(withSaid(known, { ask: M2 })), [M2]);
   assert.deepEqual(messagesToRead(turn('t1', [given(frame(H1, A, owner)), given(frame(X1, C, other))]), owner).map(String), [H1]);
 });
 
@@ -89,4 +92,8 @@ test('the ids said to be enough for a turn are, where it holds typed prompts, me
   const ids = IDS.slice(0, idsNeeded(record, ended));
   assert.equal(new Set(end(record, ended, { ids }).posts.map((each) => each.id)).size, 4);
   assert.equal(N2, ids[1]);
+  const apart = withSaid(prompted([M1, 't2', 'one'], [M2, 't2', 'two']), { ask: 'new', message: M2 });
+  const inThree = turn('t2', [typed('one'), typed('two'), given(frame(H1, A, owner))]);
+  const replies = end(apart, inThree, { ids: IDS.slice(0, idsNeeded(apart, inThree)) }).posts.filter(({ from }) => from === 'agent');
+  assert.deepEqual([replies.length, replies.every((each) => each.id !== undefined)], [3, true]);
 });

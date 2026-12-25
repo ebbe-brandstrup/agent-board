@@ -35,6 +35,10 @@ test("a turn whose end is not recorded goes on until the next one starts, and a 
   assert.equal(read([...entries, started('two', { promptId: 'p2' })])[0].ended, 'cut');
 });
 
+test('a turn its user interrupts has ended with the entry that says so, before any other turn starts', () => {
+  assert.equal(read([started('one'), { type: 'user', interruptedMessageId: 'm1', message: { content: '[Request interrupted by user]' } }])[0].ended, 'cut');
+});
+
 test('the reply is the whole text of the last message, and none where that message is without text', () => {
   assert.equal(read([started('one'), said('m1', 'first'), said('m2', 'a'), said('m2', 'b'), ENDED])[0].reply, 'a\nb');
   assert.equal(read([started('one'), said('m1', 'first'), { type: 'assistant', message: { id: 'm2', content: [{ type: 'tool_use' }] } }, ENDED])[0].reply, '');

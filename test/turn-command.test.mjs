@@ -40,5 +40,6 @@ for (const harness of ['claude', 'codex']) {
 }
 
 test('an event within a turn opens no board', async () => {
-  assert.equal((await turnOn('claude', 'PreToolUse', neverAnswers)).opened, 0);
+  const { opened, value } = await turnOn('claude', 'PreToolUse', neverAnswers);
+  assert.deepEqual([opened, value], [0, { kept: false }]);
 });
