@@ -186,8 +186,10 @@ a busy turn still posts its reply.
 ### T6: The forwarder decides and both boards keep it (P-THREAD, P-RECORDED, P-FILED, P-FINISHED)
 
 **Files:** modify `src/forwarder/requests.mjs`, `src/forwarder/decisions.mjs`, `src/adapter.mjs`, `src/forms.mjs`,
-`src/subcommands.mjs`, `src/receiver/frame.mjs`, the local record store and views, `src/nats/subjects.mjs`,
-`src/nats/permissions.mjs`; tests the units beside them, `test/support/places/board-port-suite.mjs`.
+`src/subcommands.mjs`, `src/receiver/frame.mjs`, `src/forwarder/submission.mjs`, `src/board-form.mjs`; the local board's
+record and views (`src/local/record-schema.mjs`, `record-rows.mjs`, `record-writes.mjs`, `record-reads.mjs`, `views.mjs`,
+`view-publication.mjs`, `member-requests.mjs`); the NATS board's (`src/nats/subjects.mjs`, `permissions.mjs`,
+`messages.mjs`, `record.mjs`); tests the units beside them, `test/support/places/board-port-suite.mjs`.
 
 **Consumes:** T1 to T3. **Produces:**
 
