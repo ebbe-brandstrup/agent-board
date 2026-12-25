@@ -313,14 +313,15 @@ who typed what. A declaration may be made before the session it is for has start
 and one reader per harness under `src/turns/`; tests
 `test/turns-<harness>.test.mjs`, `test/turn-door.test.mjs`, and `harnessFlow` for what only the real harness shows.
 
-**Produces:** a row's `turn` gives `promptOf(event)`, `turnOf({ event, record })` (T4's `turn`, less what the turn
-record holds) and `tell(text)`, the answer in that harness's shape. One turn door, shared by all four, reads them, runs
-`filing` and posts. The sources are the design's P-DOORS table and facts F1 to F5.
+**Produces:** the door command `board-turn` (`src/receiver/turn-command.mjs`), run on a harness's prompt and turn-end
+events. A row's `turns` names how the harness keeps its own record of its turns, and one reader per kind gives them as
+`HarnessTurn`s. `src/turn-end.mjs` is the one rule over them, `src/turn-note.mjs` what the agent is told, and
+`src/turn-door.mjs` waits for the end, files and posts. The sources are the design's P-DOORS table and facts F1 to F5.
 
-- [ ] **The turn's end is read outside the hook.** Claude Code writes `turn_duration` right after `stop_hook_summary`,
-  so it probably waits for every `Stop` hook, and a door waiting inside its own would wait for itself. Leaving it to
+- [x] **The turn's end is read outside the hook.** Claude Code writes `turn_duration` right after `stop_hook_summary`,
+  once every `Stop` hook has ended, so a door waiting inside its own would wait for itself. Leaving it to
   the next event would hold the reply back while the session idles, which is when the owner waits for it.
-- [ ] **A turn begun by a renewal wake alone** is not filed; a case holds it.
+- [x] **A turn begun by a renewal wake alone** is not filed; a case holds it.
 - [ ] **Measure first** (T11, T12): for Codex and agy, what their own record holds when another hook refuses a turn's
   end and when the turn then ends; for Claude Code, that `turn_duration` is written under every setting, and how the
   door can wait for it without holding the turn open. A harness that records no end goes to the owner before its door
