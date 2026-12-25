@@ -257,6 +257,7 @@ A change runs the tests at the layer it touches, one file at a time while iterat
 | grants change | local, NATS |
 | the recorder | local, NATS |
 | could not deliver | local, NATS |
+| an owner's threads | local, NATS |
 | onboarding | NATS |
 | each harness run for real (`claude`, `pi`, `agy`, `codex`) | local, on macOS |
 

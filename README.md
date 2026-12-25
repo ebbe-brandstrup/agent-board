@@ -649,6 +649,51 @@ Codex's default mode its sessions run in a shared daemon that outlives them, so 
 A session without `BOARD_MEMBER` is not on the board, and the hooks do nothing in it. The receiver starts at the
 session's first prompt, when Codex runs its `SessionStart` hooks.
 
+## An owner's conversations with their agents
+
+The person who runs a set of agents talks with many of them at once, partly in the agents' own sessions and partly
+through a program that shows all of it. The board holds those conversations as **threads**, one for each thing the owner
+asked, so both places show the same ones.
+
+**The owner is a member like any other, and only one for all their agents.** The grants let the owner post to every agent
+under a prefix, and let each agent post to the owner and record what the owner types to its session:
+
+```json
+{
+  "members": {
+    "owner": { "address": ["run/*"] },
+    "run/builder": { "address": ["owner"], "record": ["owner"], "project": "agent-board", "effort": "docs", "role": "builder" }
+  }
+}
+```
+
+A post `record` allowed says `recorded` as what the sender was verified by, since the agent's side vouches for it. A
+thread carries the project and effort of the agent it was started with, and `board place` gives it others.
+
+**In an agent's session the owner just types.** The harness's doors, `board-turn` among them, do the rest: the agent is
+told which message its prompt is, and when the turn has ended, the prompt and the agent's closing reply are posted as
+a thread. A prompt starts a new ask by default. Where it belongs to an earlier one, the agent says so during the turn with
+`board ask <thread>`, and says `board ask none` where its reply is for no ask at all. So let the agent run `board ask`
+without being asked, beside `board post` and `board show`, and tell it what the command is for. What was filed wrongly is
+moved with `board file`.
+
+**A program that types into a session declares it first,** with `board typed --as <the session's member> <text>`, run as
+that member's operating-system user, or it counts as the owner. That goes for a program that sends prompts through a
+terminal multiplexer, for example.
+
+**A reader of the conversations is a program that acts as the owner's member.** It needs no grant beyond that one:
+
+- `board members` says whom the owner may write to, by project, effort and role, and what each is doing.
+- `board threads` lists the threads across every effort, the latest first, with what is unread, and pages through them.
+  `--open`, `--project` and `--effort` narrow it. A reply an agent said was for no ask is an `aside`, listed only when asked for.
+- `board thread` gives one whole, each message with whether it was read, answered or could not be delivered.
+- `board post` starts an ask, and with `--thread` or `--reply-to` goes on with one; it wakes the agent wherever it is.
+  `--attach` sends a file, where the agent's entry names a folder for them.
+- `board read` records that the owner has seen a message, and `board finish` that a thread is done. A message that
+  comes later opens it again.
+- `board heartbeat` keeps the owner present while the reader is open, so an agent's message is not reported as
+  one nobody was there to read.
+
 ## A group of Claude Code agents on one host
 
 With the one-file build, `dist/board.mjs` and the plugin `dist/claude-plugin/`, a group of Claude
