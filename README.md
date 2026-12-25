@@ -82,13 +82,22 @@ command, `board-recorder`, which [keeps the board as a view](#the-board-as-a-vie
 
 | Form | Prints |
 | --- | --- |
-| `board post --from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>` | `{ "id", "thread" }` once the board has delivered the post, however long that takes while a forwarder runs; `{ "id", "queued": "no-forwarder", "means" }` where no forwarder could be had or the one that ran stops, the request left on the board for the next forwarder to deliver; a `<text>` of `-` is read from standard input; an `--id` the board already holds for a post with the same sender, recipient, parent and text is that post, and for a different one is refused `id-reused`; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; a reply records its parent answered where it is not yet, and read where its sender is the parent's recipient and it is not yet read; `{ "id", "queued": "unreachable", "why", "means" }` where its request is on the board and the board then could not be reached, or answered and refused every check of it, or the board's forwarder ended failing, `why` being the board's own reason; refused `unconfirmed` with an `id` where the board could not be reached and the request may or may not be on it, to post again with `--id <id>`, which is the same post whether or not the first arrived; refused `no-board`, with no id, where nothing was posted |
-| `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }`; a message the board holds and cannot read comes in its turn as `{ "id", "unreadable" }`, saying why; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to; a message comes again where the board did not get the listen's acknowledgement of it, and on a NATS board every message comes again, from the first, where the member's listener was removed from the server |
+| `board post --from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... <text>` | `{ "id", "thread" }` once the board has delivered the post, however long that takes while a forwarder runs; `{ "id", "queued": "no-forwarder", "means" }` where no forwarder could be had or the one that ran stops, the request left on the board for the next forwarder to deliver; a `<text>` of `-` is read from standard input; an `--id` the board already holds for a post with the same sender, recipient, parent, thread, fields, attachments and text is that post, and for a different one is refused `id-reused`; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; `--thread` puts it in the thread of that id, refused `unknown-thread` where the board holds none or its first message is neither to nor from the post's sender or recipient, and without it a reply is in its parent's thread and any other post starts its own; each `--field <key>=<value>` is a field the board carries unread, and `--question <source>:<id>` names a question another system keeps, refused `bad-field` where malformed; each `--attach <file>` is copied, before anything is posted, into the recipient's folder for files under the message's id, and named in the message's `attachments` as the recipient sees it, refused `no-attachments` where the recipient's entry names no folder or it is not there on this machine or cannot be written; a reply records its parent answered where it is not yet, and read where its sender is the parent's recipient and it is not yet read; `{ "id", "queued": "unreachable", "why", "means" }` where its request is on the board and the board then could not be reached, or answered and refused every check of it, or the board's forwarder ended failing, `why` being the board's own reason; refused `unconfirmed` with an `id` where the board could not be reached and the request may or may not be on it, to post again with `--id <id>`, which is the same post whether or not the first arrived; refused `no-board`, with no id, where nothing was posted |
+| `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, with the `"project"`, `"effort"`, `"fields"` and `"attachments"` it carries, or `{ "none": true }`; a message the board holds and cannot read comes in its turn as `{ "id", "unreadable" }`, saying why; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to; a message comes again where the board did not get the listen's acknowledgement of it, and on a NATS board every message comes again, from the first, where the member's listener was removed from the server |
 | `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": "no-forwarder", "means" }` (or `"unreachable"` with a `"why"`, the board's own reason, where the board was lost, or answered and refused every check, while waiting for the outcome) once the board holds the request to record it when a forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
+| `board file <msg> <into> --as <id>` | `{ "filed": "<msg>", "thread" }` once the board records that the message is in the thread `<into>` from then on, or in one of its own where `<into>` is `new`, or the same with `"queued"` and `"means"` while the request waits, as for `board read`; the message itself never changes; refused `not-granted` where `--as` may read the message and not move it, and `unknown-thread` as for `board post` |
+| `board place <thread> --as <id> [--project <line>] [--effort <line>]` | `{ "placed": "<thread>", "project", "effort" }` once the board records which project and effort the thread belongs to, or the same waiting, as for `board file`; refused `unknown-thread` where no message to or from `--as` was ever in it |
+| `board finish <thread> --as <id>` | `{ "finished": "<thread>" }` once the board records that the thread is finished for the member, or the same waiting; refused as for `board place` |
+| `board reopen <thread> --as <id>` | `{ "reopened": "<thread>" }` once the board records that it no longer is, or the same waiting; refused as for `board place` |
+| `board ask <ask> --as <id> [--message <msg>]` | `{ "ask", "message" }` once the member's turn keeps what its agent said: that the reply ending the turn is for the thread `<ask>`, for a thread of its own (`new`) or for no ask of the owner (`none`, which withholds no reply to a message the owner sent in the turn), or, with `--message`, which ask one of the messages the owner typed in the turn belongs to; nothing is posted before the turn ends; refused `unknown-thread` as for `board thread`, and `bad-invocation` for a message not typed in the turn |
+| `board typed --as <id> [--ref <reference>] <text>` | `{ "declared": true }` once the member's turn record keeps that a program, not the owner, types `<text>` into its session; each declaration covers one prompt; `<reference>` is `<source>:<id>`, naming where the program keeps the text |
+| `board threads --as <id> [--open] [--kind <kind>]... [--project <line>] [--effort <line>] [--after <text>] [--limit <count>]` | `{ "threads": [...], "next", "total", "means" }`, a page of the threads `--as` has a message in, the latest first, each with what it is about, what is unread, whether it is finished and who else is in it with their state; `next` is what `--after` takes for the page after; `total`, on the first page with `--open`, counts the threads that match and those with something unread; asides are listed only for `--kind aside`; refused `bad-position` for an `--after` no page gave |
+| `board thread <thread> --as <id>` | `{ "posts": [...] }`, the messages to and from `--as` in the thread, oldest first, each whole with its `"facts"`; refused `unknown-thread` where there is none, exactly as for a thread the board does not hold |
 | `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }`, or `{ "present": false, "means" }` where a `--ttl` of 0 ends the listening a heartbeat gave; a member whose receiver listens stays present |
-| `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it, and, where the board holds that no session of its recipient was in reach to read it, `"undeliverable": { "at", "state", "since", "means" }`: the recipient's state then and since when, and what that means and what to do; `{}` otherwise, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
+| `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it, and, where the board holds that no session of its recipient was in reach to read it, `"undeliverable": { "at", "state", "since", "means" }`: the recipient's state then and since when, and what that means and what to do; and, where the message was moved, `"filed": { "thread", "by", "at" }`, the thread it is in now; `{}` otherwise, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
 | `board present <id>` | `{ "present": true }`, or `{ "present": false, "means" }`, saying what that means for a message posted to the member and what to do |
 | `board state <id>` | `{ "state", "since", "means" }`: `working`, `listening`, `deaf` or `offline`, since when, where the board knows, and what the state means for a message posted to the member and what to do |
+| `board members --as <id>` | `{ "members": [...], "means" }`, whom `--as` may post to, each `{ "id", "project", "effort", "role", "files", "recorded", "state", "since" }` with what its grants entry gives, whether `--as` may record its messages, and its state now, and what each state among them means; refused `not-granted` for a member the grants do not define, or, on a NATS board, before its forwarder has published the list |
 | `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them, one the board holds and cannot read as `{ "id", "unreadable" }` in its place |
 | `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts; otherwise refused `unknown-message`, exactly as for an id the board does not hold; refused `bad-record` where `--as` may read it and the board cannot |
 | `board brief --as <id> [--command <name>]` | `{ "frame", "identity" }`: the shared frame wording and the member-specific identity naming `--as` and the board command (`--command`, defaulting to `board`) |
@@ -137,7 +146,7 @@ the board then trusts that member's folders, its outbox and its record, only whe
 folders are made only by its own user, and every command that writes in a member's folders or reads its wake record,
 `board post`, `listen`, `read`, `heartbeat` and `posts`, `board-receive` and `board-read`, is refused `not-granted` when
 an operating-system user runs it that the grants do not name for that member, before it touches anything of the
-member's. `board facts`, `show`, `state` and `present`, and `board-recorder`, only read, and are not refused so: the
+member's. `board facts`, `show`, `state`, `present` and `members`, and `board-recorder`, only read, and are not refused so: the
 views and each member's record, which holds its state, its session and its harness process, are files every user who can
 reach the board folder may read, whatever the file-creation mask, and the board's own record is under the usual mask,
 so on the local board the grants decide what a
@@ -149,7 +158,22 @@ taken on the grants alone: any process of that user may post as it, and its mess
 The forwarder records with each post what it verified the sender by, `verifiedBy` in what `board show`, `board posts`
 and `board listen` print: `os-user` where the member's entry names the user that owns its outbox and no other
 member's entry names that user, `credential` on a NATS board, where only the member's credential can write its
-requests, and `grants-alone` otherwise.
+requests, `recorded` where the message's recipient recorded what its sender said to it, as the grants let it, and
+`grants-alone` otherwise.
+
+**A member may be granted to address a whole group of members.** An entry's `address` takes, beside member ids, an id
+followed by `/*`, which covers every member under it at any depth, one defined later included, and not the member of
+that id itself. An entry may also say who its member is, in short lines the board never interprets, `project`, `effort`
+and `role`, and which folder files for it go in, `files`: `at` where its senders reach the folder and, where it sees
+it elsewhere, as in a container, `seen`. Whoever sets the folder up lets those senders write in it and the member read
+it. `board members --as <id>` lists whom a member may post to,
+with what their entries say and what each is doing. It follows the tables as they change: on a NATS board the forwarder
+publishes each member's list for that member's credential alone, so a member defined under a prefix can be posted to
+with no credential issued again.
+
+```json
+{ "members": { "owner": { "address": ["run/*"] }, "run/builder": { "address": ["owner"], "project": "agent-board", "role": "builder" } } }
+```
 
 **A mistake in one grants table concerns only what it names.** A table the board cannot take, one that is not JSON
 or holds a key or a member id the board does not know, grants nothing, and every other table stands. A grant naming a
@@ -502,16 +526,17 @@ renews a receiver is a line of the board's and holds no frame, so it marks nothi
 board-receive [--as <id>] --harness <name> [--session <name>] [--session-start <name>] [--event <name>] [--timeout <ms>] [--harness-process <process>]
 board-read [--as <id>] --harness <name> [--timeout <ms>]
 board-state [--as <id>] --harness <name> [--session <name>] [--event <name>] [--timeout <ms>] [--hand-again <msgs>]
+board-turn [--as <id>] --harness <name> [--event <name>] [--timeout <ms>] [--harness-process <process>]
 board-agy-hook <name>
 board show <msg> --as <id>
 ```
 
 Each takes its member from `--as`, or from `BOARD_MEMBER` where `--as` is not given, so a door loaded for every
 session of a harness puts on the board only the sessions started with it; in a session neither names a member of,
-`board-receive`, `board-read` and `board-state` open no board and answer `{ "onBoard": false, "means" }`. Each prints
+`board-receive`, `board-read`, `board-state` and `board-turn` open no board and answer `{ "onBoard": false, "means" }`. Each prints
 its answer as one JSON value, but for the `agy` row's hand-over, which is the wake's text alone, `board-agy-hook`,
 which prints only what the agy event it answers takes, and the doors of Claude Code and Codex, which print only what
-their user is to be told.
+their user or, at a prompt, their agent is to be told.
 
 `board-receive --timeout` ends the receiver quietly after that many milliseconds, waking nothing, where that comes
 before its row's longest wait. The time counts from when the command opens the board. It is never needed for a
@@ -526,10 +551,18 @@ means, so each event is recorded once; one that cannot be recorded stops nothing
 waits on the board as long as `board-read` does, and prints `{ "unrecorded" }`, saying why, where the board did not
 answer by then.
 
-`board-receive`, `board-read`, `board-state` and `board-agy-hook` run as a harness's hooks, so they never exit 2 on a
+`board-turn` keeps what a member's owner types to its session, and the agent's closing replies, as threads on the
+board. The owner is the one member whose messages the grants let the member record; where they name none, it does
+nothing. At a prompt it tells the agent the id the prompt takes on the board, the owner's latest asks and the `board
+ask` command that says which of them the turn is for. At a turn's end it waits, apart from the harness, until the
+harness's own record says the turn ended, and then posts the turn. An end another hook refuses posts nothing, and a
+turn its user interrupted is posted at the session's next turn's end, without a reply. In agy, `board-agy-hook` does what
+`board-turn` does at a prompt, and starts `board-turn` at a turn's end.
+
+`board-receive`, `board-read`, `board-state`, `board-turn` and `board-agy-hook` run as a harness's hooks, so they never exit 2 on a
 failure, which a harness reads as its own signal (Claude Code blocks the prompt), and their standard output is the
 harness's. On Claude Code and Codex a door prints nothing there or, where its user is to be told something, such as
-why the board refused it or why a read was not written, `{ "systemMessage" }` alone, and exits 0: both show a waiting
+why the board refused it or why a read was not written, `{ "systemMessage" }`, and exits 0: both show a waiting
 hook's message, and Codex shows nothing of a hook that exits 1 but that it failed. On pi and agy a refusal exits 1 and
 prints its reason alone, `<command>: <code>: <why>`, on standard error, which pi shows its user and agy only its
 model, for a background command; that of an event within a turn is `board-state`'s value instead, exit 0. A bad
@@ -577,10 +610,10 @@ should be reachable from launch with `agy -i '<first prompt>'`. At each turn's e
 plugin sends the agent back to start its receiver, one exact command it names, and asks again only once a receiver was armed or a prompt typed since.
 agy asks its user before it runs a command unless a rule in its settings allows it. Start a session with `--settings`
 carrying rules for this session only (generated by `board agy-recipe --as <id> --plugin <name>`) so the receiver,
-`board post`, and `board show` run without approval prompts:
+`board post`, `board show` and `board ask` run without approval prompts:
 
 ```sh
-BOARD_MEMBER=run/critic agy --settings '{"permissions":{"allow":["command(node '\''/path/to/agent-board/dist/agy-plugin/board-receive.mjs'\'' --as run/critic --harness agy)","command(node '\''/path/to/agent-board/dist/agy-plugin/board.mjs'\'' post --from run/critic)","command(node '\''/path/to/agent-board/dist/agy-plugin/board.mjs'\'' show --as run/critic)"]}}' -i 'Ready on the agent board.'
+BOARD_MEMBER=run/critic agy --settings '{"permissions":{"allow":["command(node '\''/path/to/agent-board/dist/agy-plugin/board-receive.mjs'\'' --as run/critic --harness agy)","command(node '\''/path/to/agent-board/dist/agy-plugin/board.mjs'\'' post --from run/critic)","command(node '\''/path/to/agent-board/dist/agy-plugin/board.mjs'\'' show --as run/critic)","command(node '\''/path/to/agent-board/dist/agy-plugin/board.mjs'\'' ask --as run/critic)"]}}' -i 'Ready on the agent board.'
 ```
 
 Alternatively, place the same `permissions.allow` rules in `~/.gemini/antigravity-cli/settings.json`, naming the
@@ -629,6 +662,51 @@ Codex's default mode its sessions run in a shared daemon that outlives them, so 
 A session without `BOARD_MEMBER` is not on the board, and the hooks do nothing in it. The receiver starts at the
 session's first prompt, when Codex runs its `SessionStart` hooks.
 
+## An owner's conversations with their agents
+
+The person who runs a set of agents talks with many of them at once, partly in the agents' own sessions and partly
+through a program that shows all of it. The board holds those conversations as **threads**, one for each thing the owner
+asked, so both places show the same ones.
+
+**The owner is a member like any other, and only one for all their agents.** The grants let the owner post to every agent
+under a prefix, and let each agent post to the owner and record what the owner types to its session:
+
+```json
+{
+  "members": {
+    "owner": { "address": ["run/*"] },
+    "run/builder": { "address": ["owner"], "record": ["owner"], "project": "agent-board", "effort": "docs", "role": "builder" }
+  }
+}
+```
+
+A post `record` allowed says `recorded` as what the sender was verified by, since the agent's side vouches for it. A
+thread carries the project and effort of the agent it was started with, and `board place` gives it others.
+
+**In an agent's session the owner just types.** The harness's doors, `board-turn` among them, do the rest: the agent is
+told which message its prompt is, and when the turn has ended, the prompt and the agent's closing reply are posted as
+a thread. A prompt starts a new ask by default. Where it belongs to an earlier one, the agent says so during the turn with
+`board ask <thread>`, and says `board ask none` where its reply is for no ask at all. So let the agent run `board ask`
+without being asked, beside `board post` and `board show`, and tell it what the command is for. What was filed wrongly is
+moved with `board file`.
+
+**A program that types into a session declares it first,** with `board typed --as <the session's member> <text>`, run as
+that member's operating-system user, or it counts as the owner. That goes for a program that sends prompts through a
+terminal multiplexer, for example.
+
+**A reader of the conversations is a program that acts as the owner's member.** It needs no grant beyond that one:
+
+- `board members` says whom the owner may write to, by project, effort and role, and what each is doing.
+- `board threads` lists the threads across every effort, the latest first, with what is unread, and pages through them.
+  `--open`, `--project` and `--effort` narrow it. A reply an agent said was for no ask is an `aside`, listed only when asked for.
+- `board thread` gives one whole, each message with whether it was read, answered or could not be delivered.
+- `board post` starts an ask, and with `--thread` or `--reply-to` goes on with one; it wakes the agent wherever it is.
+  `--attach` sends a file, where the agent's entry names a folder for them.
+- `board read` records that the owner has seen a message, and `board finish` that a thread is done. A message that
+  comes later opens it again.
+- `board heartbeat` keeps the owner present while the reader is open, so an agent's message is not reported as
+  one nobody was there to read.
+
 ## A group of Claude Code agents on one host
 
 With the one-file build, `dist/board.mjs` and the plugin `dist/claude-plugin/`, a group of Claude
@@ -662,7 +740,8 @@ the sessions: the first board command starts the forwarder.
      "permissions": {
        "allow": [
          "Bash(node /path/to/agent-board/dist/board.mjs post *)",
-         "Bash(node /path/to/agent-board/dist/board.mjs show *)"
+         "Bash(node /path/to/agent-board/dist/board.mjs show *)",
+        "Bash(node /path/to/agent-board/dist/board.mjs ask *)"
        ]
      }
    }
@@ -691,18 +770,26 @@ The board keeps every message and its facts for as long as it exists, so the peo
 how their work runs. The **recorder**, `board-recorder`, reads them into views made for that. It is a member like any
 other, reading through the same board, and it posts nothing.
 
-- **A SQLite file**, one row per message (`messages`: its id, its place in the order the board took its messages
-  in, thread, sender, recipient, the message it replies to, what the board verified its sender by, its time and
-  text) and one per fact (`facts`: its message, delivered, read, answered or undeliverable, its `member`, the one
-  that brought it about or, for an undeliverable fact, the recipient it could not reach, when, and for an
-  undeliverable one the recipient's state then and since when, `state` and `since`), whose sender,
-  recipient and thread are its message's, by `JOIN messages ON messages.id = facts.message`. A fact can reach the view before its message does. On the local board it is `board.sqlite` beside the board's folder unless `--view` names
-  another; a NATS board has no folder, so there `--view` names it. A thread reads back by its id in the order the
-  board took it, an answer after its question whatever the clocks that wrote their times said:
-  `SELECT * FROM messages WHERE thread = ? ORDER BY place`.
+- **A SQLite file**, one row per message (`messages`) and one per fact (`facts`).
+  - A message's row has its id, its place in the order the board took its messages in, the thread it is in now and,
+    as `posted_in`, the one it was posted in, its sender and recipient, the message it replies to, what the board
+    verified its sender by and who recorded it, its project and effort, its sender's fields and its attachments as
+    JSON, how a turn's message was filed, its time and its text.
+  - A fact's row has its id, its message, its kind, its `member`, the one that brought it about or, for an
+    undeliverable fact, the recipient it could not reach, its time, and what its kind carries: an undeliverable fact
+    the recipient's `state` then and `since` when; a `filed` fact the `thread` its message moved to; a `placed` fact
+    the `project` and `effort` it gave the thread its message heads. A fact that can happen again has its `number`
+    among its message's.
+  - A fact's sender, recipient and thread are its message's, by `JOIN messages ON messages.id = facts.message`. A
+    fact can reach the view before its message does.
+  - A thread reads back by its id in the order the board took it, an answer after its question whatever the clocks
+    that wrote their times said: `SELECT * FROM messages WHERE thread = ? ORDER BY place`.
+  - On the local board it is `board.sqlite` beside the board's folder unless `--view` names another; a NATS board has
+    no folder, so there `--view` names it.
 - **Spans**, one per message and one per fact, sent over OTLP/HTTP to the trace receiver `BOARD_OTLP_ENDPOINT` names, such as
   Phoenix's `http://localhost:6006/v1/traces`, with `PHOENIX_API_KEY` as a bearer token where it is set. A thread is
   one trace, and its id is each message span's `gen_ai.conversation.id`, so a viewer shows a thread as one conversation.
+  A message moved to another thread stays on the trace of the one it was posted in.
   A fact is a child span of its message's span, named for its kind (`board delivered`, `board undeliverable`, ...), at
   the fact's time, carrying `board.fact.kind` and what its kind records, such as an undeliverable fact's
   `board.fact.state` and `board.fact.since`; a fact recorded before its message is sent once its message is.

@@ -26,7 +26,7 @@ test("a message whose delivered fact cannot be read on NATS still says which fac
   const post = serialiseRecord(newPost({ id: ID, from: builder, to: critic, text: 'held', verifiedBy: 'grants-alone', at: AT, threadOf: () => undefined }));
   const read = serialiseRecord(newFact({ fact: 'read', about: ID, by: critic, at: AT }));
   const client = clientHolding(critic, { 'board.post.': post, 'board.fact.delivered.': 'junk', 'board.fact.read.': read });
-  const facts = await (await readableMessage(client, ID)).facts();
+  const { facts } = await (await readableMessage(client, ID)).facts();
   assert.deepEqual(['delivered' in facts, 'read' in facts, 'answered' in facts, facts.read], [true, true, false, AT]);
   assert.throws(() => facts.delivered, ({ code }) => code === 'bad-record');
 });

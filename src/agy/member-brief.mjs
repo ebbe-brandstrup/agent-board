@@ -75,7 +75,8 @@ export function memberBrief({ member, boardCommand = 'board' }) {
   };
 }
 
-function formatBoardCommand(boardCommand) {
+/** @returns {string} `boardCommand` as a shell line runs it: a `.mjs` file by node, quoted as agy's permission rules quote it */
+export function formatBoardCommand(boardCommand) {
   if (Array.isArray(boardCommand)) {
     if (boardCommand.length === 0 || boardCommand.some((part) => typeof part !== 'string' || part.trim() === '')) {
       throw new BoardRefusal('bad-invocation', 'boardCommand must be a non-empty command string or array of non-empty words');

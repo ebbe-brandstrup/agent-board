@@ -21,6 +21,7 @@ export const CAPABILITIES = Object.freeze([
   'replying-without-approval',
   'run-known',
   'session-end-known',
+  'owners-conversation-kept',
 ]);
 
 /** The distinct mechanism kinds an offered capability may name. */
@@ -156,7 +157,11 @@ const TEXT = '{text}';
  * standard error and a refusal exiting 1; or `systemMessage`, nothing, or `{ systemMessage }` alone,
  * exit 0, which Claude Code and Codex show from a hook they wait on. Codex shows of a hook that exits
  * 1 only that it failed, and fails one whose output holds a key it does not know; Claude Code gives a
- * prompt hook's other output to its model.
+ * prompt hook's other output to its model, and both give it what a prompt hook prints as `additionalContext`.
+ *
+ * `turns` is how the harness keeps its own record of its turns, which says what a person typed and which
+ * turns ended: `kept` the kind of record (`TURN_SOURCES`), and `prompted` the events at which what a prompt
+ * needs is told to its agent.
  *
  * `capabilities` states, for each capability in `CAPABILITIES`, either `{ kind, proofs }`, where
  * `kind` is one of `MECHANISM_KINDS` and `proofs` names one or more criterion ids carried by test
@@ -179,6 +184,7 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
     hook: { waits: false, output: 'systemMessage' },
+    turns: { kept: 'claude', prompted: ['UserPromptSubmit'] },
     capabilities: {
       'woken-idle': { kind: 'events', proofs: ['CAP1'] },
       'woken-busy': { kind: 'events', proofs: ['CAP2'] },
@@ -192,6 +198,7 @@ export const HARNESS_ROWS = Object.freeze({
       'replying-without-approval': { kind: 'stated', proofs: ['A19'] },
       'run-known': { kind: 'events', proofs: ['A15'] },
       'session-end-known': { kind: 'events', proofs: ['CAP1'] },
+      'owners-conversation-kept': { kind: 'events', proofs: ['A41'] },
     },
   }),
   pi: row({
@@ -209,6 +216,7 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: false, output: 'value' },
+    turns: { kept: 'pi', prompted: ['before_agent_start', 'input'] },
     capabilities: {
       'woken-idle': { kind: 'events', proofs: ['CAP1'] },
       'woken-busy': { kind: 'events', proofs: ['CAP2'] },
@@ -222,6 +230,7 @@ export const HARNESS_ROWS = Object.freeze({
       'replying-without-approval': { kind: 'stated', proofs: ['A19'] },
       'run-known': { kind: 'events', proofs: ['A15'] },
       'session-end-known': { kind: 'events', proofs: ['CAP1'] },
+      'owners-conversation-kept': { kind: 'events', proofs: ['A41'] },
     },
   }),
   codex: row({
@@ -239,6 +248,7 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: true, output: 'systemMessage' },
+    turns: { kept: 'codex', prompted: ['UserPromptSubmit'] },
     capabilities: {
       'woken-idle': { kind: 'events', proofs: ['CAP1'] },
       'woken-busy': { kind: 'events', proofs: ['CAP2'] },
@@ -252,6 +262,7 @@ export const HARNESS_ROWS = Object.freeze({
       'replying-without-approval': { kind: 'stated', proofs: ['A19'] },
       'run-known': { kind: 'stated', proofs: ['A15'] },
       'session-end-known': { kind: 'events', proofs: ['CAP1'] },
+      'owners-conversation-kept': { kind: 'events', proofs: ['A41'] },
     },
   }),
   agy: row({
@@ -269,6 +280,7 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 2,
     longestWait: Infinity,
     hook: { waits: false, output: 'value' },
+    turns: { kept: 'agy', prompted: ['PreInvocation'] },
     capabilities: {
       'woken-idle': { kind: 'events', proofs: ['CAP1'] },
       'woken-busy': { kind: 'events', proofs: ['CAP2'] },
@@ -282,6 +294,7 @@ export const HARNESS_ROWS = Object.freeze({
       'replying-without-approval': { kind: 'launch-rules', proofs: ['A19', 'A19a', 'A19b', 'A20', 'A21', 'A24'] },
       'run-known': { kind: 'events', proofs: ['A15', 'A16', 'A17', 'A17b', 'A17c', 'A25'] },
       'session-end-known': { offered: false, reason: 'agy runs no SessionEnd hook and ends its background commands with itself on /exit or closed window; kill -9 is caught by the receiver parent watch (KNOWN_LIMITATIONS.md)' },
+      'owners-conversation-kept': { kind: 'events', proofs: ['A41'] },
     },
   }),
 });

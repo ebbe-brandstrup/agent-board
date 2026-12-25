@@ -21,7 +21,7 @@ const INTERFACES = Object.freeze({
  *
  * @param {keyof typeof INTERFACES} modelInterface
  * @param {Parameters<typeof answerTo>[1]} settings what the script is given besides the turn
- * @returns {Promise<{ url: string, turns: object[], handOvers: (id: string) => number, requestsSoFar: () => number, sessionRequestsSoFar: () => number, handOversPerRun: (id: string, starts: { at: number, savedUnsent: boolean }[]) => number[], whereShown: (id: string, from?: number) => { request: number, offersTools: boolean, frames: { path: string, before: string }[] }[], carrying: (id: string) => number, pause: (holds?: (carried: { offersTools: boolean, ids: string[] }) => boolean) => { held: object[], resume: () => void }, close: () => Promise<void> }>}
+ * @returns {Promise<{ url: string, turns: object[], handOvers: (id: string) => number, requestsSoFar: () => number, sessionRequestsSoFar: () => number, handOversPerRun: (id: string, starts: { at: number, savedUnsent: boolean }[]) => number[], whereShown: (id: string, from?: number) => { request: number, offersTools: boolean, frames: { path: string, before: string }[] }[], carrying: (id: string) => number, pause: (holds?: (carried: { offersTools: boolean, ids: string[] }) => boolean) => { held: object[], givenUp: object[], resume: () => void }, close: () => Promise<void> }>}
  *   `url` the model's base URL; `turns` each turn it was asked to answer, with its answer, in order;
  *   `handOvers(id)` how many times the message `id` was put into the session's conversation, read
  *   from every request's whole conversation, a request repeated with the same one adding none (`timesHanded`);
@@ -30,7 +30,7 @@ const INTERFACES = Object.freeze({
  *   `handOversPerRun(id, starts)` the same count for each run, its runs starting at `starts` (`handedPerRun`);
  *   `whereShown(id, from)` each request from the `from`th on whose conversation shows the message `id`, with where each of its frames stands (`whereShown`);
  *   `carrying(id)` how many of the session's requests carried the message `id` anywhere in their conversation; `pause(holds)` holds the answer to every turn asked from
- *   then on whose request `holds`, by what it carries (`shownIn`), every one by default, listing each in `held`, until `resume()` is called, so a case can see the session
+ *   then on whose request `holds`, by what it carries (`shownIn`), every one by default, listing each in `held`, and in `givenUp` once the harness no longer waits for its answer, as after an abort, until `resume()` is called, so a case can see the session
  *   once the harness has asked for the answer to a tool's result and before it has one
  */
 export async function startScriptedModel(modelInterface, settings) {
@@ -47,7 +47,7 @@ export async function startScriptedModel(modelInterface, settings) {
     shown.push(carried);
     bodies.push(body);
     const asked = turn(body);
-    await heldWhile(paused, asked, carried);
+    await heldWhile(paused, asked, carried, response);
     const decision = answerTo(asked, settings);
     turns.push({ ...asked, decision });
     const { status = 200, contentType, body: written } = answer(body, decision, String((answered += 1)));
@@ -66,18 +66,19 @@ export async function startScriptedModel(modelInterface, settings) {
     carrying: (id) => shown.filter(({ offersTools, ids }) => offersTools && ids.includes(id)).length,
     pause: (holds = () => true) => {
       let resume;
-      const pause = { holds, held: [], resumed: new Promise((resolve) => { resume = resolve; }) };
+      const pause = { holds, held: [], givenUp: [], resumed: new Promise((resolve) => { resume = resolve; }) };
       paused = pause;
-      return { held: pause.held, resume: () => { paused = undefined; resume(); } };
+      return { held: pause.held, givenUp: pause.givenUp, resume: () => { paused = undefined; resume(); } };
     },
     close: () => closed(server),
   };
 }
 
-/** Resolves at once where `pause` is undefined or does not hold a request carrying `carried`; otherwise lists `asked` as held and resolves once the pause is resumed. */
-async function heldWhile(pause, asked, carried) {
+/** Resolves at once where `pause` is undefined or does not hold a request carrying `carried`; otherwise lists `asked` as held, and as given up where the harness closes its request meanwhile, and resolves once the pause is resumed. */
+async function heldWhile(pause, asked, carried, response) {
   if (pause === undefined || !pause.holds(carried)) return;
   pause.held.push(asked);
+  response.once('close', () => pause.givenUp.push(asked));
   await pause.resumed;
 }
 

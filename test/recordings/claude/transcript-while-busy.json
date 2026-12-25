@@ -1,0 +1,217 @@
+{
+ "recorded": "Claude Code 2.1.346, the owner-threads probe: a prompt typed while a tool ran, then one typed while the agent wrote its last text, kept as claude/transcript.json is; long texts are cut",
+ "entries": [
+  {
+   "type": "user",
+   "promptId": "6b0844f4-33bc-41a6-986f-af47beb4bbd2",
+   "promptSource": "typed",
+   "origin": {
+    "kind": "human"
+   },
+   "turnOrigin": "human",
+   "isSidechain": false,
+   "message": {
+    "role": "user",
+    "content": "Q1b. Run ./work.sh 40 with the Bash tool in the foreground, then reply DONE-B."
+   }
+  },
+  {
+   "type": "assistant",
+   "isSidechain": false,
+   "message": {
+    "id": "msg_011Ci1SonwTwgx3BnPgG144T",
+    "role": "assistant",
+    "stop_reason": "tool_use",
+    "content": []
+   }
+  },
+  {
+   "type": "assistant",
+   "isSidechain": false,
+   "message": {
+    "id": "msg_011Ci1SonwTwgx3BnPgG144T",
+    "role": "assistant",
+    "stop_reason": "tool_use",
+    "content": [
+     {
+      "type": "tool_use",
+      "name": "Bash",
+      "id": "toolu_01Ffzr22uwJKcyipXn5PXuax"
+     }
+    ]
+   }
+  },
+  {
+   "type": "user",
+   "promptId": "6b0844f4-33bc-41a6-986f-af47beb4bbd2",
+   "isSidechain": false,
+   "message": {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "content": ""
+     }
+    ]
+   }
+  },
+  {
+   "type": "attachment",
+   "isSidechain": false,
+   "attachment": {
+    "type": "queued_command",
+    "prompt": "<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command \"UserPromptSubmit\": REWAKE-busy1: a probe message. Reply with ACK-busy1 followed by the newest UserPromptSubmit probe token you were given, nothing else.\n\n</system-reminder>",
+    "commandMode": "task-notification",
+    "origin": {
+     "kind": "task-notification",
+     "producer": "session-task"
+    }
+   }
+  },
+  {
+   "type": "attachment",
+   "isSidechain": false,
+   "attachment": {
+    "type": "queued_command",
+    "prompt": "Q1b-typed: while busy. When you can, also reply TYPED-MID.",
+    "commandMode": "prompt",
+    "origin": {
+     "kind": "human"
+    }
+   }
+  },
+  {
+   "type": "assistant",
+   "isSidechain": false,
+   "message": {
+    "id": "msg_011Ci1Sqpq8149pEpoehtfcy",
+    "role": "assistant",
+    "stop_reason": "end_turn",
+    "content": []
+   }
+  },
+  {
+   "type": "assistant",
+   "isSidechain": false,
+   "message": {
+    "id": "msg_011Ci1Sqpq8149pEpoehtfcy",
+    "role": "assistant",
+    "stop_reason": "end_turn",
+    "content": [
+     {
+      "type": "text",
+      "text": "[INFO] TYPED-MID. ACK-busy1 UPSTOK-7731-90822. `./work.sh 40` is still running in the background, so DONE-B will follow once it completes."
+     }
+    ]
+   }
+  },
+  {
+   "type": "system",
+   "subtype": "stop_hook_summary",
+   "isSidechain": false
+  },
+  {
+   "type": "system",
+   "subtype": "turn_duration",
+   "isSidechain": false
+  },
+  {
+   "type": "user",
+   "promptId": "f014e76f-807f-44c5-ab3b-e656756976e3",
+   "promptSource": "typed",
+   "origin": {
+    "kind": "human"
+   },
+   "turnOrigin": "human",
+   "isSidechain": false,
+   "message": {
+    "role": "user",
+    "content": "Q1b2. Without using any tool, write about 500 words on rivers, then end with END-LONG."
+   }
+  },
+  {
+   "type": "assistant",
+   "isSidechain": false,
+   "message": {
+    "id": "msg_011Ci1TXKMhgKckfi5Sfvai6",
+    "role": "assistant",
+    "stop_reason": "end_turn",
+    "content": []
+   }
+  },
+  {
+   "type": "assistant",
+   "isSidechain": false,
+   "message": {
+    "id": "msg_011Ci1TXKMhgKckfi5Sfvai6",
+    "role": "assistant",
+    "stop_reason": "end_turn",
+    "content": [
+     {
+      "type": "text",
+      "text": "[INFO] Rivers\n\nRivers are among the oldest and most persistent features of the Earth's surface. They are natural channels of flowing water, usually fed by rainfall, snowmelt, springs, or groundwater, and they carry that water downhill toward a lake, a sea, or another river. Though they can look simple, from the first trickle on a mountainside to the broad delta at the mouth, a river is a system th […]"
+     }
+    ]
+   }
+  },
+  {
+   "type": "system",
+   "subtype": "stop_hook_summary",
+   "isSidechain": false
+  },
+  {
+   "type": "system",
+   "subtype": "turn_duration",
+   "isSidechain": false
+  },
+  {
+   "type": "user",
+   "promptId": "bc311f5d-c71d-4754-8155-e7266764859c",
+   "promptSource": "queued",
+   "origin": {
+    "kind": "human"
+   },
+   "turnOrigin": "human",
+   "isSidechain": false,
+   "message": {
+    "role": "user",
+    "content": "Q1b2-typed. Also reply TYPED-Q."
+   }
+  },
+  {
+   "type": "assistant",
+   "isSidechain": false,
+   "message": {
+    "id": "msg_011Ci1TY3hQ1gp7jvDrs8Yac",
+    "role": "assistant",
+    "stop_reason": "end_turn",
+    "content": []
+   }
+  },
+  {
+   "type": "assistant",
+   "isSidechain": false,
+   "message": {
+    "id": "msg_011Ci1TY3hQ1gp7jvDrs8Yac",
+    "role": "assistant",
+    "stop_reason": "end_turn",
+    "content": [
+     {
+      "type": "text",
+      "text": "[INFO] Q1b2-typed\nTYPED-Q"
+     }
+    ]
+   }
+  },
+  {
+   "type": "system",
+   "subtype": "stop_hook_summary",
+   "isSidechain": false
+  },
+  {
+   "type": "system",
+   "subtype": "turn_duration",
+   "isSidechain": false
+  }
+ ]
+}

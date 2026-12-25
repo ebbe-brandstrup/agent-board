@@ -1,4 +1,4 @@
-import { factAnswer, handedMessage } from './records.mjs';
+import { FACT_KINDS, factAnswer, handedMessage } from './records.mjs';
 import { BoardRefusal, isOfOneMessage, ofOneMessage } from './refusal.mjs';
 
 /**
@@ -75,17 +75,17 @@ export function unreadableRefusal({ owner, name }) {
 }
 
 /**
- * A message's facts by their kinds, each answered as `factAnswer` says and read only where it is
+ * The facts a message has once, by their kinds, each answered as `factAnswer` says and read only where it is
  * asked for: a fact the board holds and cannot read is one of the facts held, and refuses whoever asks
  * for its answer.
  *
- * @param {Iterable<[string, () => import('./records.mjs').Fact]>} held each fact the board holds of the
- *   message, by its kind, and what reads it
+ * @param {Iterable<[string, () => import('./records.mjs').Fact | import('./records.mjs').RecurringFact]>} held each fact
+ *   the board holds of the message, by its key (`factKey`), and what reads it
  * @returns {{ delivered?: string, read?: string, answered?: string, undeliverable?: object }}
  */
 export function heldFacts(held) {
   const facts = {};
-  for (const [kind, read] of held) Object.defineProperty(facts, kind, { get: () => factAnswer(read()), enumerable: true });
+  for (const [kind, read] of [...held].filter(([key]) => FACT_KINDS.includes(key))) Object.defineProperty(facts, kind, { get: () => factAnswer(read()), enumerable: true });
   return facts;
 }
 
@@ -95,3 +95,28 @@ export function heldFacts(held) {
  * @throws {BoardRefusal} `bad-record` where one of them cannot be read
  */
 export const factsRead = (facts) => ({ ...facts });
+
+/**
+ * What the board answers of a message's facts: every one it has once, read, and `filed`, where a
+ * post was moved: the thread it is in now, who moved it there and when.
+ *
+ * @param {ReturnType<typeof heldFacts>} facts
+ * @param {import('./records.mjs').RecurringFact[]} log
+ * @returns {ReturnType<typeof heldFacts> & { filed?: { thread: import('./ids.mjs').BoardId, by: import('./member-id.mjs').MemberId, at: string } }}
+ * @throws {BoardRefusal} `bad-record` where one of them cannot be read
+ */
+export function factsAnswered(facts, log) {
+  const filed = log.findLast(({ fact }) => fact === 'filed');
+  return { ...factsRead(facts), ...(filed === undefined ? {} : { filed: { thread: filed.thread, by: filed.by, at: filed.at } }) };
+}
+
+/**
+ * A message's log: the facts about it that can happen again, in the order the board recorded them.
+ *
+ * @param {Iterable<[string, () => import('./records.mjs').Fact | import('./records.mjs').RecurringFact]>} held as `heldFacts` takes them
+ * @returns {import('./records.mjs').RecurringFact[]}
+ * @throws {BoardRefusal} what reading one of them throws
+ */
+export function heldLog(held) {
+  return [...held].filter(([key]) => !FACT_KINDS.includes(key)).sort(([one], [other]) => one - other).map(([, read]) => read());
+}

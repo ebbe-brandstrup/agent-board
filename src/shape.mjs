@@ -1,24 +1,30 @@
+import { isAbsolutePath, MAX_PATH_LENGTH } from './absolute-path.mjs';
 import { BoardRefusal } from './refusal.mjs';
+import { isShortLine, MAX_SHORT_LINE_LENGTH } from './short-line.mjs';
 import { msOfTime, timeText } from './time-forms.mjs';
 
 /** The field types a shape names, each with what it accepts and how a refusal describes it. */
 const TYPES = {
   text: { accepts: (value) => typeof value === 'string' && value !== '', described: 'non-empty text' },
   string: { accepts: (value) => typeof value === 'string', described: 'text' },
+  line: { accepts: isShortLine, described: `one line of text of at most ${MAX_SHORT_LINE_LENGTH} characters` },
+  path: { accepts: isAbsolutePath, described: `an absolute path of one line and at most ${MAX_PATH_LENGTH} characters` },
   boolean: { accepts: (value) => typeof value === 'boolean', described: 'true or false' },
   list: { accepts: Array.isArray, described: 'a list' },
   object: { accepts: isJsonObject, described: 'a JSON object' },
   time: { accepts: isTime, described: 'a UTC time as Date#toISOString writes it, with a four-digit year' },
   milliseconds: { accepts: isPositiveInteger, described: 'a whole number of milliseconds above 0' },
   'positive-integer': { accepts: isPositiveInteger, described: 'a whole number above 0' },
+  count: { accepts: (value) => Number.isSafeInteger(value) && value >= 0, described: 'a whole number from 0' },
 };
 
 /** UTC as `Date#toISOString` writes it for a year of four digits, the form that orders as text. */
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
- * @typedef {Record<string, string>} Fields each field's type: `text`, `string`, `boolean`, `list`, `object`,
- *   `time`, `milliseconds` or `positive-integer`, with a `?` suffix for an optional field
+ * @typedef {Record<string, string>} Fields each field's type: `text`, `string`, `line`, `path`,
+ *   `boolean`, `list`, `object`, `time`, `milliseconds`, `positive-integer` or `count`, with a `?` suffix for an
+ *   optional field
  * @typedef {{ code: string, what: string }} Refusal the code to refuse with, and how the refusal's
  *   reason names the value
  */

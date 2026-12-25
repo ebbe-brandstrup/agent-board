@@ -4,6 +4,7 @@ import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { PORT_OPERATIONS } from '../src/adapter.mjs';
 import { grantsFrom } from '../src/grants.mjs';
+import { finishRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { credentialFrom, mintUser } from '../src/nats/credential.mjs';
@@ -15,6 +16,7 @@ import { meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { withPrompt } from '../src/turn-record.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { timeText } from '../src/time-forms.mjs';
 import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/members.mjs';
@@ -80,6 +82,8 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
     assert.equal(await critics.commitWake(critic, { session, ids: [first.id], at: AT_MS, follows: undefined }), true);
     assert.equal(await critics.lastWake(critic), AT_MS);
+    const turn = await critics.changeTurn(critic, (record) => withPrompt(record, { id: first.id, turn: 't1', text: 'one' }));
+    assert.deepEqual(await critics.turn(critic), turn);
     await critics.releaseHandOver(critic, { session, ids: [first.id] });
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
     await critics.recordBaseline(critic, { kind: 'waiter-armed', session, at: RECORD_AT_MS, waiter: receiver, replaces: receiver, until: RECORD_AT_MS + RECORD_LEASE_MS });
@@ -90,8 +94,12 @@ describe("the NATS board's operations under each member's issued credential", ()
     const own = await critics.ownPresence(critic);
     assert.deepEqual([own.present, own.receiver?.toString(), own.session], [true, receiver.toString(), 'composition']);
 
+    assert.ok((await builders.members(builder)).some((member) => member.id.equals(critic) && member.state === 'working'));
     assert.deepEqual(await critics.markRead(first.id, critic), { recorded: true });
+    assert.deepEqual(await critics.recordInTheLog(critic, { about: BoardId.parse(first.id), request: finishRequest() }), { recorded: true });
     assert.deepEqual(Object.keys(await critics.facts(critic, first.id)).sort(), ['delivered', 'read']);
+    assert.deepEqual((await critics.thread(critic, BoardId.parse(first.id))).map(({ text }) => text), ['first']);
+    assert.ok(Array.isArray((await critics.threads(critic, {})).threads));
     assert.equal((await critics.show(critic, first.id)).text, 'first');
     assert.deepEqual((await critics.posts(critic, builder)).map((post) => post.id.toString()), [first.id, second.id]);
     const { records } = await recorders.records(recorder, {});

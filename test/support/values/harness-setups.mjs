@@ -84,6 +84,7 @@ export const HARNESS_SETUPS = Object.freeze({
       endOnModelError: true,
       exitRecorded: true,
       tellsUser: true,
+      ownerThreads: true,
     }),
     sendNow: ['C-x', 'C-s'],
   }),
@@ -127,6 +128,7 @@ export const HARNESS_SETUPS = Object.freeze({
       endOnModelError: 'Codex runs no hook for a turn its model refuses, so its member reads working until its next turn or the turn lease',
       exitRecorded: true,
       tellsUser: true,
+      ownerThreads: true,
     }),
     sendNow: [],
   }),
@@ -173,6 +175,7 @@ export const HARNESS_SETUPS = Object.freeze({
       endOnModelError: true,
       exitRecorded: true,
       tellsUser: true,
+      ownerThreads: true,
     }),
     sendNow: [],
   }),
@@ -217,6 +220,7 @@ export const HARNESS_SETUPS = Object.freeze({
       endOnModelError: true,
       exitRecorded: 'agy runs no hook as it exits, and exiting by /exit or a closed window it ends its background commands with itself, with no signal they can catch, so no receiver is left to record its end, and its member reads offline only where its process can be checked',
       tellsUser: 'agy shows its user nothing a hook prints, neither a systemMessage on exit 0 nor standard error on exit 1, as seen on PreInvocation and PostInvocation; only its model sees a background command\'s output and Stop\'s reason',
+      ownerThreads: true,
     }),
     sendNow: [],
   }),
@@ -225,8 +229,8 @@ export const HARNESS_SETUPS = Object.freeze({
 /** The rule agy's settings take, as the README tells a user to write it, that lets the receiver command of the plugin in `door`, a path with no single quote in it, run. */
 const agyReceiverAllowed = (door) => [`command(node '${path.join(door, 'board-receive.mjs')}')`];
 
-/** The rules that let the scripted model's own commands run in agy: its replies through the plugin's `board` and its held tool runs. None covers the receiver. */
-const SCRIPTED_COMMANDS_ALLOWED = (door) => [`command(node ${path.join(door, 'board.mjs')} post)`, 'command(touch)', 'command(sleep)', 'command([)'];
+/** The rules that let the scripted model's own commands run in agy: its replies and what it says of a turn through the plugin's `board` and its held tool runs. None covers the receiver. */
+const SCRIPTED_COMMANDS_ALLOWED = (door) => [`command(node ${path.join(door, 'board.mjs')} post)`, `command(node ${path.join(door, 'board.mjs')} ask)`, 'command(touch)', 'command(sleep)', 'command([)'];
 
 /** The state agy keeps of its first start, past its welcome and setup, so it starts ready for a prompt. */
 const AGY_ONBOARDED = [

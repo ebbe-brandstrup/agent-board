@@ -190,11 +190,11 @@ const isBadInvocation = (error) => error instanceof BoardRefusal && error.code =
  * included, is put in its harness's shape (`inHarnessShape`), so its user is told what the row says
  * they are told; a bad invocation is refused as every command's is, with the contract.
  */
-function harnessDoor({ name, form, does, prints, refuses, run }) {
+export function harnessDoor({ name, form, does, prints, refuses, run }) {
   return new Command({
     form: `[--as <id>] --harness <name> ${form}`,
     does: `${does} The member is --as, or BOARD_MEMBER where --as is not given.`,
-    prints: `${prints} In a session neither names a member of, { onBoard: false, means }, having done nothing. On ${harnessesWhere(({ hook }) => hook.output === 'systemMessage')}, nothing on standard output, or where the user must be told something, such as why the board refused the command, { systemMessage } alone, exit 0. Elsewhere a refusal is its reason on standard error, exit 1. A bad invocation is refused there on every harness, exit 1, with this contract after it; --help goes there too.`,
+    prints: `${prints} In a session neither names a member of, { onBoard: false, means }, having done nothing. On ${harnessesWhere(({ hook }) => hook.output === 'systemMessage')}, nothing on standard output, or where the user must be told something, such as why the board refused the command, { systemMessage }, and beside it or alone what the session's agent is told, exit 0. Elsewhere a refusal is its reason on standard error, exit 1. A bad invocation is refused there on every harness, exit 1, with this contract after it; --help goes there too.`,
     refuses: { ...DOOR_REFUSALS, ...refuses },
     forHarness: true,
     run: async ({ as, harness: harnessName, ...given }, io) => {
@@ -215,15 +215,19 @@ function harnessDoor({ name, form, does, prints, refuses, run }) {
  * itself, with what its user must be told on standard error where nothing else is there; for
  * `systemMessage`, the value kept for its caller in the process and on standard output nothing but
  * what a door of the same row printed for it, as a hook passes on its receiver's, or what the user must be told, a refusal's reason
- * where nothing else is, as `{ systemMessage }` alone, exit 0, the exit status of a hand-over,
+ * where nothing else is, as `{ systemMessage }`, and what the session's agent is told, as the `additionalContext` of its prompt hook, exit 0, the exit status of a hand-over,
  * standard error and a give-up kept.
  */
-function inHarnessShape(harness, name, result) {
+export function inHarnessShape(harness, name, result) {
   const answer = result instanceof Answer ? result : new Answer(result);
-  const { told, refusal, gaveUp, exitCode, stderr, stdout } = answer;
+  const { told, context, refusal, gaveUp, exitCode, stderr, stdout } = answer;
   if (harness.hook.output === 'value') return new Answer(answer.value, { exitCode, stdout, refusal, gaveUp, stderr: stderr ?? (told === undefined ? undefined : `${name}: ${told}\n`) });
   const message = told ?? (refusal === undefined ? undefined : reasonOfRefusal(name, asRefusal(refusal).code, asRefusal(refusal).message));
-  return new Answer(refusal === undefined ? answer.value : refusedValue(asRefusal(refusal)), { exitCode, stderr, gaveUp, stdout: message === undefined ? (stdout ?? '') : `${JSON.stringify({ systemMessage: `agent-board: ${message}` })}\n` });
+  const said = {
+    ...(message === undefined ? {} : { systemMessage: `agent-board: ${message}` }),
+    ...(context === undefined ? {} : { hookSpecificOutput: { hookEventName: context.event, additionalContext: context.text } }),
+  };
+  return new Answer(refusal === undefined ? answer.value : refusedValue(asRefusal(refusal)), { exitCode, stderr, gaveUp, stdout: Object.keys(said).length === 0 ? (stdout ?? '') : `${JSON.stringify(said)}\n` });
 }
 
 /** A refusal as the value a door answers in its place, as a refused command's value says it. */

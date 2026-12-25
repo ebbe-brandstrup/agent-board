@@ -36,6 +36,20 @@ test('a recorded decision reads back by key: the post and its facts', async () =
   record.close();
 });
 
+test('posts and facts recorded in one commit take their places in one order, the order they were decided in', async () => {
+  const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
+  await record.decideAll([
+    () => recorded(post(P1, 'question', 0), fact('delivered', P1, 0)),
+    () => recorded(post(P2, 'more', 1), fact('delivered', P2, 1)),
+    () => recorded(fact('read', P1, 0, critic)),
+  ]);
+  const { posts, facts } = record.publication(1);
+  const inOrder = [...posts, ...facts].sort((one, other) => one.seq - other.seq);
+  assert.deepEqual(inOrder.map(({ id, kind }) => `${id} ${kind}`), [`${P1} post`, `${P1} delivered`, `${P2} post`, `${P2} delivered`, `${P1} read`]);
+  assert.equal(new Set(inOrder.map(({ seq }) => seq)).size, inOrder.length);
+  record.close();
+});
+
 test('a decision whose record collides with one the record holds is not taken: nothing of the transaction is recorded, and the error says what was not taken', async () => {
   const record = openRecordForWriting(await newRecordFile(), { clock: systemTiming.clock });
   await record.decide(() => recorded(post(P1, 'first', 0), fact('delivered', P1, 0)));

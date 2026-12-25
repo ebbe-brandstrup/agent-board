@@ -257,6 +257,7 @@ test('A2 A3 every harness row states every capability in CAPABILITIES with a mec
     'replying-without-approval',
     'run-known',
     'session-end-known',
+    'owners-conversation-kept',
   ]);
   for (const [name, row] of Object.entries(HARNESS_ROWS)) {
     for (const cap of CAPABILITIES) {

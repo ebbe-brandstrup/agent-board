@@ -1,5 +1,6 @@
 import { headers } from '@nats-io/nats-core';
-import { parseRequest, serialiseRequest } from '../forwarder/requests.mjs';
+import { parseRequest, parseRequestFileName, serialiseRequest } from '../forwarder/requests.mjs';
+import { givenPost } from '../forwarder/same-post.mjs';
 import { wroteNothing } from '../forwarder/submission.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { isAnswered } from './failures.mjs';
@@ -65,8 +66,7 @@ async function queuedUnder(client, name) {
   const queued = slots.find((message) => message !== null && headerOf(message, REQUEST_NAME_HEADER) === name);
   if (queued === undefined) return undefined;
   try {
-    const { to, text, replyTo } = parseRequest(queued.string());
-    return { from: client.member, to, text, replyTo };
+    return givenPost(parseRequestFileName(name).message, client.member, parseRequest(queued.string()));
   } catch (error) {
     if (error instanceof BoardRefusal) return undefined;
     throw error;

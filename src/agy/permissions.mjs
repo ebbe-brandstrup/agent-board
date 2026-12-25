@@ -21,7 +21,7 @@ export const EXAMPLE_RECIPE_INPUT = Object.freeze({
  * Closed list of commands an agy member's permission rules allow without approval prompts:
  * - `receiver`: exact receiver command matching `receiverCommand({ pluginRoot, member })` verbatim.
  * - `post`: prefix naming command path, verb, and `--from <member>`.
- * - `show`: prefix naming command path, verb, and `--as <member>`.
+ * - `show` and `ask`: prefix naming command path, verb, and `--as <member>`.
  */
 export const ALLOWED_COMMANDS = Object.freeze([
   Object.freeze({
@@ -35,6 +35,10 @@ export const ALLOWED_COMMANDS = Object.freeze([
   Object.freeze({
     name: 'show',
     command: ({ pluginRoot, member }) => `node ${singleQuoted(path.join(pluginRoot, BOARD_FILE))} show --as ${shellWord(member)}`,
+  }),
+  Object.freeze({
+    name: 'ask',
+    command: ({ pluginRoot, member }) => `node ${singleQuoted(path.join(pluginRoot, BOARD_FILE))} ask --as ${shellWord(member)}`,
   }),
 ]);
 

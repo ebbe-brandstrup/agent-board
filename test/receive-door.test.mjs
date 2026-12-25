@@ -266,7 +266,7 @@ const shownByCodex = ({ exitCode, stdout }) => (exitCode === 0 ? JSON.parse(stdo
 
 test("a codex hook whose receiver was ended by a signal before it served tells its user so, as Codex shows a hook's message", async () => {
   const { io } = ioOfACodexHook({ copyEnds: { status: null, signal: 'SIGKILL', stdout: '', stderr: '' }, harness: CODEX_PROCESS });
-  assert.equal(shownByCodex(await codexHook(io)), 'agent-board: board-receive: board-failed: the receiver was ended by SIGKILL before it was armed');
+  assert.equal(shownByCodex(await codexHook(io)), 'agent-board: board-receive: board-failed: what this hook started apart from itself was ended by SIGKILL before it served');
 });
 
 test("a codex hook that cannot read the Codex process it runs under starts no receiver, and tells its user why", async () => {

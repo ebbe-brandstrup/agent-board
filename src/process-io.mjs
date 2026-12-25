@@ -1,20 +1,23 @@
 import { spawn } from 'node:child_process';
-import { readFileSync, writeSync } from 'node:fs';
+import { readFileSync, realpathSync, writeSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { isatty } from 'node:tty';
 import { text } from 'node:stream/consumers';
+import { copyAttachments } from './attachment-files.mjs';
 import { configFoundFromAnyFolder, readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
-import { keptReadsIn } from './receiver/kept-reads-folder.mjs';
+import { begunTurnsIn, keptReadsIn } from './receiver/kept-reads-folder.mjs';
 import { harnessLives, processIdentity, readProcess, startOf } from './harness-process.mjs';
 import { STARTER_ENV, STARTER_FD, starterDescriptor } from './receiver/detached.mjs';
 import { RECEIVER_STOPS, processReading } from './receiver/harness-end.mjs';
 import { harnessAbove, startedByTheHarness } from './receiver/harness-parent.mjs';
 import { sessionEnded, sessionProcessId } from './receiver/session-parent.mjs';
 import { systemClock } from './system-clock.mjs';
+import { agyIdleness } from './agy/idle.mjs';
+import { appendedEntries } from './turns/appended-entries.mjs';
 
 /**
  * The two ways a command takes the signals that ask it to stop. A receiver takes `RECEIVER_STOPS` as `finishing`.
@@ -53,7 +56,7 @@ const STOPPING = {
  * command's file and this process's environment, which a local board starts its forwarder from
  * (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
  *
- * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, keptReads: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, clock: import('./system-clock.mjs').Clock, closeBoard: () => Promise<void> }}
+ * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, keptReads: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, begunTurns: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, clock: import('./system-clock.mjs').Clock, closeBoard: () => Promise<void> }}
  */
 export function processIo() {
   makeTerminalOutputsNow();
@@ -84,18 +87,23 @@ export function processIo() {
     closeBoard: async () => { await opened?.close().catch(() => {}); },
     clock: systemClock,
     keptReads: async (member) => keptReadsIn(config(), member),
+    begunTurns: async (member) => begunTurnsIn(config(), member),
     readFile: (file) => readFile(file, 'utf8'),
     writeFile: async (file, text) => {
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, text);
     },
+    absolutePath: (file) => path.resolve(file),
+    copyFiles: copyAttachments,
+    entriesOf: appendedEntries,
+    agyIdle: agyIdleness,
     readStdin: async () => (isatty(0) ? '' : text(process.stdin)),
     emit,
     env: process.env,
     stopSignal,
     harnessProcess,
     eventTime: () => (started ??= harnessAboveThis().then((above) => startOf(startedByTheHarness(above, process.pid), systemClock.now))),
-    detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), '--harness-process', JSON.stringify(watching)], input),
+    detach: ({ input, harnessProcess: watching, command }) => startedApart([...commandApart(command), '--harness-process', JSON.stringify(watching)], input),
     receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
       const clock = { now: systemClock.now, sleep: systemClock.sleep };
@@ -202,8 +210,14 @@ export function finish({ exitCode, value, stderr, stdout }, to = THIS_PROCESS) {
   to.exitCode = exitCode;
 }
 
+/** What is started apart: this command as it was run, or the one named, from the file beside this one's. */
+function commandApart(command) {
+  const [, file, ...args] = process.argv;
+  return command === undefined ? [file, ...args] : [path.join(path.dirname(realpathSync(file)), `${command.name}.mjs`), ...command.args];
+}
+
 /**
- * Starts this command again as a process apart from this one, with `input` on its standard input,
+ * Starts a command as a process apart from this one, with `input` on its standard input,
  * and waits until it says it serves (`starterOf`) or ends first.
  *
  * It runs in a session of its own because Codex ends a hook's whole process group with SIGKILL at
@@ -211,7 +225,7 @@ export function finish({ exitCode, value, stderr, stdout }, to = THIS_PROCESS) {
  * to this process alone, so a harness that waits for this process's outputs to close, as Codex does,
  * is not held by it.
  *
- * @param {string[]} args this command's file and its arguments
+ * @param {string[]} args the command's file and its arguments
  * @param {string} input
  * @returns {Promise<{ serving: true } | { status: number | null, signal: string | null, stdout: string, stderr: string }>}
  *   `serving` once it serves, letting it go on alone; otherwise its exit status or the signal that

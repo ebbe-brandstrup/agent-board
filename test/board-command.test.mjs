@@ -5,8 +5,10 @@ import { BoardRefusal } from '../src/refusal.mjs';
 import { runCommand } from '../src/command.mjs';
 import { answerOfRead } from '../src/forwarder/submission.mjs';
 import { answerOfPresence } from '../src/member-state.mjs';
+import { MemberId } from '../src/member-id.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
+import { EMPTY_TURN_RECORD, withPrompt } from '../src/turn-record.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
@@ -72,4 +74,131 @@ test("board state prints the member's state and since as the port gives them, fo
   const port = { memberState: async (member) => { asked.push(String(member)); return { state: 'listening', since: '2026-12-01T10:00:00.000Z' }; } };
   const { exitCode, value } = await runCommand(['state', 'run/critic'], { port: async () => port });
   assert.deepEqual([exitCode, value, asked], [0, { state: 'listening', since: '2026-12-01T10:00:00.000Z' }, ['run/critic']]);
+});
+
+const [POST, THREAD] = ['01ARYZ6S41TSV4RRFFQ69G5FAV', '01ARYZ6S41TSV4RRFFQ69G5FAW'];
+
+test('board post gives the port the thread, the fields and the question it was given', async () => {
+  const posted = [];
+  const port = { post: async (message) => { posted.push(message); return { id: POST, thread: THREAD }; } };
+  const { exitCode } = await runCommand(['post', '--from', 'run/critic', '--to', 'owner', '--thread', THREAD, '--field', 'status=done', '--question', 'tracker:7', 'hi'], { port: async () => port });
+  assert.deepEqual([exitCode, String(posted[0]?.thread), posted[0]?.fields], [0, THREAD, { status: 'done', question: { source: 'tracker', id: '7' } }]);
+});
+
+/** A command's io over a board whose critic has a folder for files, keeping in order each copy and each post asked of it. */
+function attachingIo({ copy = async () => {} } = {}) {
+  const asked = [];
+  const port = {
+    members: async () => [{ id: MemberId.parse('run/critic'), files: { at: '/shared', seen: '/inbox' } }],
+    post: async ({ id, attachments }) => { asked.push(['post', String(id), attachments]); return { id: POST, thread: POST }; },
+  };
+  const copyFiles = async (folder, copies) => { asked.push(['copy', folder, copies]); await copy(); };
+  return { asked, io: { port: async () => port, clock: virtualClock(), absolutePath: (file) => `/work/${file}`, copyFiles } };
+}
+const ATTACHING = ['post', '--from', 'run/builder', '--to', 'run/critic', '--id', POST, '--attach', 'plan.md', 'hi'];
+
+test('board post copies the files it is given and then posts, naming each as its recipient sees it', async () => {
+  const { asked, io } = attachingIo();
+  assert.equal((await runCommand(ATTACHING, io)).exitCode, 0);
+  assert.deepEqual(asked, [['copy', '/shared', [{ from: '/work/plan.md', to: `/shared/${POST}/plan.md` }]], ['post', POST, [`/inbox/${POST}/plan.md`]]]);
+});
+
+test('board post given files with no --id copies them under the id it posts under', async () => {
+  const { asked, io } = attachingIo();
+  await runCommand(ATTACHING.filter((word) => word !== '--id' && word !== POST), io);
+  const [, id, [seen]] = asked[1];
+  assert.equal(seen, `/inbox/${id}/plan.md`);
+  assert.equal(asked[0][2][0].to, `/shared/${id}/plan.md`);
+});
+
+test('a copy that fails posts nothing, and files for a member the sender may not post to are neither copied nor posted', async () => {
+  const failing = attachingIo({ copy: async () => { throw new BoardRefusal('no-attachments', 'why'); } });
+  assert.equal((await runCommand(ATTACHING, failing.io)).value.refused, 'no-attachments');
+  assert.deepEqual(failing.asked.map(([kind]) => kind), ['copy']);
+  const other = attachingIo();
+  assert.equal((await runCommand(ATTACHING.map((word) => (word === 'run/critic' ? 'run/outsider' : word)), other.io)).value.refused, 'not-granted');
+  assert.deepEqual(other.asked, []);
+});
+
+test('each word on a post or a thread is asked of the port as what it is, and is answered by what was asked for, with what a wait means', async () => {
+  for (const [args, about, request, named] of [
+    [['file', POST, THREAD], POST, { kind: 'file', thread: THREAD }, { filed: POST, thread: THREAD }],
+    [['file', POST, 'new'], POST, { kind: 'file', thread: POST }, { filed: POST, thread: POST }],
+    [['place', THREAD, '--project', 'p', '--effort', 'e'], THREAD, { kind: 'place', project: 'p', effort: 'e' }, { placed: THREAD, project: 'p', effort: 'e' }],
+    [['finish', THREAD], THREAD, { kind: 'finish' }, { finished: THREAD }],
+    [['reopen', THREAD], THREAD, { kind: 'reopen' }, { reopened: THREAD }],
+  ]) {
+    const asked = [];
+    const answers = [{ recorded: true }, { recorded: false, queued: 'no-forwarder' }];
+    const port = { recordInTheLog: async (member, given) => { asked.push([String(member), String(given.about), JSON.parse(JSON.stringify(given.request))]); return answers.shift(); } };
+    const [held, waiting] = [await runCommand([...args, '--as', 'owner'], { port: async () => port }), await runCommand([...args, '--as', 'owner'], { port: async () => port })];
+    assert.deepEqual(asked[0], ['owner', about, request], args.join(' '));
+    assert.deepEqual([held.exitCode, JSON.parse(JSON.stringify(held.value))], [0, named], args.join(' '));
+    assert.deepEqual(JSON.parse(JSON.stringify(waiting.value)), { ...named, queued: 'no-forwarder', means: waiting.value.means }, args.join(' '));
+    assert.match(waiting.value.means ?? '', /fact is recorded once a forwarder takes/, args.join(' '));
+  }
+});
+
+test('board place given neither a project nor an effort is a bad invocation, with nothing asked of the board', async () => {
+  const { exitCode, value } = await runCommand(['place', THREAD, '--as', 'owner'], { port: async () => assert.fail('the board was reached') });
+  assert.deepEqual([exitCode, value.refused], [2, 'bad-invocation']);
+  assert.match(value.why, /--project/);
+});
+
+test('board threads asks the port for the threads its options name, and says beside its answer what each state of those in them means', async () => {
+  const asked = [];
+  const given = { threads: [{ id: THREAD, participants: [{ id: 'run/critic', state: 'deaf' }, { id: 'run/builder', state: 'working' }] }, { id: POST, unreadable: 'why' }], next: '7', total: { threads: 3, unread: 1 } };
+  const io = { port: async () => ({ threads: async (reader, listing) => { asked.push([String(reader), listing]); return given; } }) };
+  const all = await runCommand(['threads', '--as', 'owner', '--open', '--kind', 'aside', '--kind', 'conversation', '--project', 'p', '--effort', 'e', '--after', '9', '--limit', '0'], io);
+  await runCommand(['threads', '--as', 'owner'], io);
+  assert.deepEqual(asked, [
+    ['owner', { open: true, kinds: ['aside', 'conversation'], project: 'p', effort: 'e', after: '9', limit: 0 }],
+    ['owner', { open: false, kinds: undefined, project: undefined, effort: undefined, after: undefined, limit: undefined }],
+  ]);
+  const { means, ...answer } = all.value;
+  assert.deepEqual([all.exitCode, answer, Object.keys(means).sort()], [0, given, ['deaf', 'working']]);
+});
+
+test("board thread prints the posts the port gives of the thread, for the member named", async () => {
+  const asked = [];
+  const port = { thread: async (reader, id) => { asked.push([String(reader), String(id)]); return [{ id: POST }]; } };
+  const { exitCode, value } = await runCommand(['thread', THREAD, '--as', 'owner'], { port: async () => port });
+  assert.deepEqual([exitCode, value, asked], [0, { posts: [{ id: POST }] }, [['owner', THREAD]]]);
+});
+
+/** A port that holds one member's turn record, whose turn has the typed message `POST`, and the thread `THREAD` alone. */
+function turnPort() {
+  const held = { record: withPrompt(EMPTY_TURN_RECORD, { id: POST, turn: 't1', text: 'one' }) };
+  return { held, port: {
+    changeTurn: async (member, change) => { held.member = String(member); held.record = await change(held.record); return held.record; },
+    thread: async (_, id) => { if (String(id) !== THREAD) throw new BoardRefusal('unknown-thread', 'why'); return []; },
+  } };
+}
+
+test('board ask records what the agent says of its reply or of one message, and answers with it', async () => {
+  const { held, port } = turnPort();
+  const io = { port: async () => port };
+  for (const [args, answer] of [[[THREAD], { ask: THREAD }], [['none'], { ask: 'none' }], [['new', '--message', POST], { ask: 'new', message: POST }]]) {
+    const { exitCode, value } = await runCommand(['ask', ...args, '--as', 'run/critic'], io);
+    assert.deepEqual([exitCode, JSON.parse(JSON.stringify(value))], [0, answer], args.join(' '));
+  }
+  assert.deepEqual([held.member, held.record.said], ['run/critic', { reply: [THREAD, 'none'], messages: { [POST]: 'new' } }]);
+});
+
+test('board ask refuses a message the turn does not hold and a thread the board does not hold, and records neither', async () => {
+  const { held, port } = turnPort();
+  const [before, other] = [held.record, '01ARYZ6S41TSV4RRFFQ69G5FAZ'];
+  const refusalOf = async (args) => { const { exitCode, value } = await runCommand(['ask', ...args, '--as', 'run/critic'], { port: async () => port }); return [exitCode, value.refused]; };
+  assert.deepEqual(await refusalOf(['new', '--message', other]), [2, 'bad-invocation']);
+  assert.deepEqual(await refusalOf([other]), [1, 'unknown-thread']);
+  assert.deepEqual(held.record, before);
+});
+
+test('board typed declares a text, or standard input for `-`, each time as a declaration of its own, with the reference it is given', async () => {
+  const { held, port } = turnPort();
+  const io = { port: async () => port, readStdin: async () => 'from input', clock: virtualClock() };
+  for (const args of [['the brief', '--ref', 'mail:7'], ['-']]) assert.deepEqual(await runCommand(['typed', '--as', 'run/critic', ...args], io), { exitCode: 0, value: { declared: true } });
+  const [first, second] = held.record.declared;
+  assert.deepEqual([first, second], [{ id: first.id, text: 'the brief', ref: { source: 'mail', id: '7' } }, { id: second.id, text: 'from input' }]);
+  assert.notEqual(first.id, second.id);
 });

@@ -13,6 +13,9 @@ export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
  * @property {(limit?: { timeout?: number }) => Promise<object>} port the configured board's port, as `board` opens it
  * @property {() => Promise<string>} readStdin all of standard input
  * @property {(path: string) => Promise<string>} readFile the text of the file at `path`, as UTF-8
+ * @property {(file: string) => string} absolutePath a file's path from the root, a relative one taken from the folder the command runs in
+ * @property {(folder: string, copies: { from: string, to: string }[]) => Promise<void>} copyFiles copies files into a member's folder, as `copyAttachments` does
+ * @property {import('./system-clock.mjs').Clock} clock
  * @property {(value: unknown) => void} emit prints one JSON value before the final one
  * @property {Record<string, string | undefined>} env the process's environment, as its harness gave it
  * @property {() => AbortSignal} [stopSignal] a signal that aborts when the process is asked to stop
@@ -33,13 +36,13 @@ export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 export class Answer {
   /**
    * @param {unknown} value the one JSON value to print
-   * @param {{ exitCode?: number, stderr?: string, stdout?: string, refusal?: unknown, gaveUp?: boolean, told?: string }} [how] `stdout` is text printed
+   * @param {{ exitCode?: number, stderr?: string, stdout?: string, refusal?: unknown, gaveUp?: boolean, told?: string, context?: { event: string, text: string } }} [how] `stdout` is text printed
    *   alone on standard output in place of the value, for a harness that takes the output whole; `refusal` is said in
    *   place of the value, as a thrown error is: a `BoardRefusal` as it is, anything else as `board-failed`; `told` is
    *   one sentence the user of the harness that runs the command must be told, which a harness's door puts in its
-   *   harness's shape
+   *   harness's shape, as it does `context`, what the session's agent is told beside the prompt of `event`
    */
-  constructor(value, { exitCode = EXIT.success, stderr, stdout, refusal, gaveUp = false, told } = {}) {
+  constructor(value, { exitCode = EXIT.success, stderr, stdout, refusal, gaveUp = false, told, context } = {}) {
     this.value = value;
     this.exitCode = exitCode;
     if (stderr !== undefined) this.stderr = stderr;
@@ -47,6 +50,7 @@ export class Answer {
     if (refusal !== undefined) this.refusal = refusal;
     if (gaveUp) this.gaveUp = true;
     if (told !== undefined) this.told = told;
+    if (context !== undefined) this.context = Object.freeze({ ...context });
     Object.freeze(this);
   }
 }

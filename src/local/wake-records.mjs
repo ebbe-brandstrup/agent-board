@@ -1,71 +1,30 @@
 import { BoardId } from '../ids.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { EMPTY_WAKE_RECORD, handedIds, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
-import { ownFoldersOf, requireOwnFolders, writerInOwnFolders } from './board-folders.mjs';
-import { commitOwnedRecord, readOwnedRecord, readWholeOwnedRecord } from './owned-record.mjs';
+import { ownRecords } from './own-records.mjs';
+import { readOwnedRecord } from './owned-record.mjs';
 import { stateFolderRefusal } from './state-folder.mjs';
 import { readViews } from './view-reads.mjs';
 
-/**
- * A member's wake record on the local board (`wake-record.mjs`), kept in the member's state folder
- * as `owned-record.mjs` keeps a record: the record whole at each version, each commit made on the
- * version it was changed from. Of commits on one version exactly one lands, and a commit on a
- * version any later commit has passed over lands nothing. No reader or writer holds anything another
- * process waits on, so a member process stopped at any point of a read or a commit holds back none of
- * the member's other receivers. The place keeps the latest version alone, so the record does not
- * grow with the commits made.
- *
- * A read and a commit take the member's own folders, as `ownFoldersOf` gives them; a change asks for
- * them itself. Each refuses `bad-record` for a record whose text the board did not write, and for a
- * place that holds no whole version where something other than a commit left it so.
- */
+/** Each member's wake record on the local board (`wake-record.mjs`), kept in its state folder as `own-records.mjs` says. */
+const WAKE_RECORDS = ownRecords({ place: 'wakes', what: 'wake record', empty: EMPTY_WAKE_RECORD, parse: parseWakeRecord, serialise: serialiseWakeRecord });
+
+/** The member's wake record and its version, as `read` of `ownRecords` gives them. */
+export const readWakeRecord = WAKE_RECORDS.read;
+
+/** Commits a wake record as the version after the one it was changed from, as `commit` of `ownRecords` does. */
+export const commitWakeRecord = WAKE_RECORDS.commit;
 
 /**
- * Reads the member's wake record.
- *
- * @param {import('./board-folders.mjs').OwnFolders} own the member's own folders, as `ownFoldersOf` gives them
- * @returns {Promise<{ record: import('../wake-record.mjs').WakeRecord, version: number }>} the record,
- *   and its version, -1 where none was ever committed
- * @throws {TypeError} where `own` is not from `ownFoldersOf`
- */
-export async function readWakeRecord(own) {
-  const place = requireOwnFolders(own).wakes;
-  const { text, version } = await readWholeOwnedRecord(place, { damaged: (what) => new BoardRefusal('bad-record', `the member's wake record ${what}`) });
-  return { record: text === undefined ? EMPTY_WAKE_RECORD : parseWakeRecord(text), version };
-}
-
-/**
- * Commits `record` as the version after `version`.
- *
- * @param {import('./board-folders.mjs').OwnFolders} own the member's own folders, as `ownFoldersOf` gives them
- * @param {number} version the version the record was changed from, as `readWakeRecord` read it; -1 for none
- * @param {import('../wake-record.mjs').WakeRecord} record
- * @param {() => number} now milliseconds since the epoch, which stamps the commit's temporary files
- * @returns {Promise<boolean>} true once committed; false, writing nothing, where the record is no
- *   longer at `version`
- * @throws {TypeError} where `own` is not from `ownFoldersOf`
- * @throws {BoardRefusal} `bad-record` as `commitOwnedRecord` refuses a place it cannot land in
- */
-export async function commitWakeRecord(own, version, record, now) {
-  return commitOwnedRecord(writerInOwnFolders(own), own.wakes, version, serialiseWakeRecord(record), now);
-}
-
-/**
- * Changes the member's wake record and commits it whole, reading it again and changing it again
- * where another of the member's receivers committed first.
+ * Changes the member's wake record and commits it whole, as `change` of `ownRecords` does.
  *
  * @param {(record: object, read: Set<string>) => object | undefined} change the record changed, given
  *   the ids it holds whose read the views show; undefined refuses the change
- * @returns {Promise<boolean>} whether the change was committed
+ * @returns {Promise<boolean>} whether the record is as the change makes it
  */
 export async function changeWakeRecord(folder, member, change, timing) {
-  const own = await ownFoldersOf(folder, member);
-  for (;;) {
-    const { record, version } = await readWakeRecord(own);
-    const changed = change(record, await readAmong(folder, own.member, handedIds(record)));
-    if (changed === undefined) return false;
-    if (await commitWakeRecord(own, version, changed, timing.clock.now)) return true;
-  }
+  const changed = await WAKE_RECORDS.change(folder, member, async (record) => change(record, await readAmong(folder, member, handedIds(record))), timing);
+  return changed !== undefined;
 }
 
 /**

@@ -17,13 +17,13 @@ import { scratchFolders } from '../scratch.mjs';
 const newScratch = scratchFolders('board-publication-');
 export const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 export const [FIRST, SECOND, THIRD] = ['01KCB6Y0P0000000000000000A', '01KCB6Y0P0000000000000000B', '01KCB6Y0P0000000000000000C'].map((id) => BoardId.parse(id));
-const AT = '2026-12-13T10:00:00.000Z';
+export const AT = '2026-12-13T10:00:00.000Z';
 /** The time a publication stamps its temporaries with, as its `now`; no case here meets a stale one. */
 export const publicationStamp = () => 1_796_724_000_000;
 export const CRITICS_POSTS = { records: 'posts', of: 'recipient', member: critic };
 
 export const { DatabaseSync } = await loadSqlite();
-export const postOf = (id, text, { from = builder, to = critic } = {}) => ({ outcome: 'recorded', records: [newPost({ id, from, to, text, verifiedBy: 'grants-alone', at: AT, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: from, at: AT })] });
+export const postOf = (id, text, { from = builder, to = critic, thread } = {}) => ({ outcome: 'recorded', records: [newPost({ id, from, to, text, verifiedBy: 'grants-alone', thread, at: AT, threadOf: () => undefined }), newFact({ fact: 'delivered', about: id, by: from, at: AT })] });
 
 /** A board whose record holds, at commit 1, one post from the builder to the critic, with its delivered fact, and no views. */
 export async function boardWithOnePost() {
@@ -36,7 +36,7 @@ export async function boardWithOnePost() {
   return { folder, record };
 }
 
-/** What a member reads of the board through the mark now: the first post, its delivered fact, the critic's unread and the posts to the critic. */
+/** What a member reads of the board through the mark now: the first post, its delivered fact, the critic's unread the posts to the critic, and the critic's threads. */
 export async function readByAMember(folder) {
   return readViews(folder, async (views) => {
     const message = await views.message(FIRST);
@@ -45,10 +45,11 @@ export async function readByAMember(folder) {
       delivered: message.facts().delivered,
       unread: (await views.head(critic)).unread,
       received: (await views.recordsAfter(CRITICS_POSTS, 0, 10)).map(({ record }) => record.text),
+      threads: (await views.threadEntries(critic)).map(({ label }) => label.id),
     };
   });
 }
-export const ALL_OF_IT = { post: 'published', delivered: AT, unread: [FIRST.toString()], received: ['published'] };
+export const ALL_OF_IT = { post: 'published', delivered: AT, unread: [FIRST.toString()], received: ['published'], threads: [FIRST.toString()] };
 
 export const isThere = (file) => stat(file).then(() => true, () => false);
 export const namesIn = (folder) => readdir(folder).catch(() => []);

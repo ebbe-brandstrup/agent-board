@@ -3,31 +3,43 @@ import { BoardId } from './ids.mjs';
 import { MemberId } from './member-id.mjs';
 import { harnessProcessOf } from './process-identity.mjs';
 import { BoardRefusal } from './refusal.mjs';
+import { isShortLine, MAX_SHORT_LINE_LENGTH } from './short-line.mjs';
+import { THREAD_KINDS } from './threads.mjs';
 
 /** What each placeholder of a form reads its value as. */
 const KINDS = {
   id: (text) => MemberId.parse(text),
   ms: wholeMilliseconds,
+  count: wholeCount,
+  kind: threadKind,
   msg: boardIdFromInvocation,
   msgs: boardIdsFromInvocation,
+  thread: boardIdFromInvocation,
+  into: threadOr('new'),
+  ask: threadOr('new', 'none'),
   text: (text) => text,
   name: nonEmptyText,
+  file: nonEmptyText,
+  line: shortLine,
+  field: fieldGiven,
+  reference: referenceGiven,
   process: harnessProcessGiven,
 };
 
-const UNITS = /\[--(?<optionalName>[a-z-]+)(?: <(?<optionalKind>[a-z]+)>)?\]|--(?<requiredName>[a-z-]+) <(?<requiredKind>[a-z]+)>|<(?<positionalKind>[a-z]+)>/g;
+const UNITS = /\[--(?<optionalName>[a-z-]+)(?: <(?<optionalKind>[a-z]+)>)?\](?<repeated>\.\.\.)?|--(?<requiredName>[a-z-]+) <(?<requiredKind>[a-z]+)>|<(?<positionalKind>[a-z]+)>/g;
 
 /**
- * @typedef {{ name: string, kind?: string, required: boolean }} OptionSpec an option without a kind is a flag
+ * @typedef {{ name: string, kind?: string, required: boolean, repeated?: boolean }} OptionSpec an option without a kind is a flag
  * @typedef {{ options: OptionSpec[], positionals: string[] }} Form
  */
 
 /**
  * Reads a subcommand's form as its help writes it, such as `<msg> --as <id> [--timeout <ms>]`:
- * `--name <kind>` is a required option, `[--name <kind>]` an optional one, `[--name]` a flag and
+ * `--name <kind>` is a required option, `[--name <kind>]` an optional one, `[--name <kind>]...` one that may be given again, `[--name]` a flag and
  * `<kind>` a positional named for its kind. The kinds are `id` (a member id), `ms` (a whole number
- * of milliseconds), `msg` (a message's board id), `msgs` (board ids separated by commas, each kept once), `text`, `name` (non-empty text naming
- * something outside the board, such as a harness or its session), and `process` (a harness process's
+ * of milliseconds), `count` (a whole number, 0 among them), `kind` (a kind of thread, of `THREAD_KINDS`), `msg` (a message's board id), `msgs` (board ids separated by commas, each kept once), `thread` (a thread's id, which is its first message's), `into` (a thread's id, or `new`), `ask` (a thread's id, `new` or `none`), `line` (a short line,
+ * `isShortLine`), `field` (`<key>=<value>`, split at the first `=`), `reference` (`<source>:<id>`, split at the first `:`), `text`, `name` (non-empty text naming
+ * something outside the board, such as a harness or its session), `file` (non-empty text naming a file), and `process` (a harness process's
  * identity, `{ host, pid, startedAt }` as JSON, as a receiver records it).
  *
  * @param {string} text
@@ -51,10 +63,10 @@ export function formOf(text) {
  * @param {Form} form
  * @param {string[]} args
  * @returns {Record<string, unknown>} each option under its name in camel case (a flag as a boolean,
- *   an optional option left out as absent) and each positional under its kind's name
+ *   one that may be given again as a list of its values, an optional option left out as absent) and each positional under its kind's name
  * @throws {BoardRefusal} `bad-invocation` for an unknown option or one without its value, a missing
  *   required option or positional, an extra positional, milliseconds that are not a whole number, a
- *   message id that is not a board id, an empty name, or a process that is not a harness process's identity; `bad-member` for a malformed member id
+ *   message id that is not a board id, a value its kind does not read, an empty name, or a process that is not a harness process's identity; `bad-member` for a malformed member id
  */
 export function argumentsFor(form, args) {
   const { values, positionals } = parsedArguments(form, args);
@@ -86,14 +98,14 @@ export function asksForHelp(args) {
   return (textFrom === -1 ? args : args.slice(0, textFrom)).includes('--help');
 }
 
-function unitOf({ optionalName, optionalKind, requiredName, requiredKind, positionalKind }) {
+function unitOf({ optionalName, optionalKind, repeated, requiredName, requiredKind, positionalKind }) {
   if (requiredName !== undefined) return { name: requiredName, kind: requiredKind, required: true };
-  if (optionalName !== undefined) return { name: optionalName, kind: optionalKind, required: false };
+  if (optionalName !== undefined) return { name: optionalName, kind: optionalKind, required: false, repeated: repeated !== undefined };
   return { kind: positionalKind };
 }
 
 function parsedArguments(form, args) {
-  const options = Object.fromEntries(form.options.map(({ name, kind }) => [name, { type: kind === undefined ? 'boolean' : 'string' }]));
+  const options = Object.fromEntries(form.options.map(({ name, kind, repeated = false }) => [name, { type: kind === undefined ? 'boolean' : 'string', multiple: repeated }]));
   try {
     return parseArgs({ args, options, allowPositionals: true, strict: true });
   } catch (error) {
@@ -112,7 +124,8 @@ function refuseMissingOrExtra(form, values, positionals) {
   }
 }
 
-function valueOf({ kind }, value) {
+function valueOf({ kind, repeated }, value) {
+  if (repeated) return value.map(KINDS[kind]);
   return kind === undefined ? value : KINDS[kind](value);
 }
 
@@ -121,9 +134,45 @@ function wholeMilliseconds(text) {
   return Number(text);
 }
 
+function wholeCount(text) {
+  if (!/^\d+$/.test(text)) throw new BoardRefusal('bad-invocation', `how many is a whole number, not ${JSON.stringify(text)}`);
+  return Number(text);
+}
+
+function threadKind(text) {
+  if (!THREAD_KINDS.includes(text)) throw new BoardRefusal('bad-invocation', `a kind of thread is one of ${THREAD_KINDS.join(', ')}, not ${JSON.stringify(text)}`);
+  return text;
+}
+
 function nonEmptyText(text) {
   if (text === '') throw new BoardRefusal('bad-invocation', 'a name is non-empty text');
   return text;
+}
+
+function shortLine(text) {
+  if (!isShortLine(text)) throw new BoardRefusal('bad-invocation', `a line is from 1 to ${MAX_SHORT_LINE_LENGTH} characters with no line break or control character, not ${JSON.stringify(text)}`);
+  return text;
+}
+
+function fieldGiven(text) {
+  const [key, value] = splitAtFirst(text, '=');
+  if (value === undefined) throw new BoardRefusal('bad-invocation', `a field is <key>=<value>, not ${JSON.stringify(text)}`);
+  return [key, value];
+}
+
+function referenceGiven(text) {
+  const [source, id] = splitAtFirst(text, ':');
+  if (!source || !id) throw new BoardRefusal('bad-invocation', `a reference is <source>:<id>, not ${JSON.stringify(text)}`);
+  return { source, id };
+}
+
+function splitAtFirst(text, mark) {
+  const at = text.indexOf(mark);
+  return at === -1 ? [text] : [text.slice(0, at), text.slice(at + mark.length)];
+}
+
+function threadOr(...words) {
+  return (text) => (words.includes(text) ? text : boardIdFromInvocation(text));
 }
 
 function boardIdFromInvocation(text) {

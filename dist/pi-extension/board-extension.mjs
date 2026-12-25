@@ -2,6 +2,7 @@ import { createRequire as __boardRequire } from 'node:module'; const require = _
 
 // plugins/pi/board-extension.mjs
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 // src/deep-frozen.mjs
@@ -52,7 +53,8 @@ var CAPABILITIES = Object.freeze([
   "told-identity",
   "replying-without-approval",
   "run-known",
-  "session-end-known"
+  "session-end-known",
+  "owners-conversation-kept"
 ]);
 var MECHANISM_KINDS = Object.freeze(["events", "instructed", "stated", "launch-rules"]);
 var SESSION = "{session}";
@@ -73,6 +75,7 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
     hook: { waits: false, output: "systemMessage" },
+    turns: { kept: "claude", prompted: ["UserPromptSubmit"] },
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
@@ -85,7 +88,8 @@ var HARNESS_ROWS = Object.freeze({
       "told-identity": { kind: "stated", proofs: ["A9"] },
       "replying-without-approval": { kind: "stated", proofs: ["A19"] },
       "run-known": { kind: "events", proofs: ["A15"] },
-      "session-end-known": { kind: "events", proofs: ["CAP1"] }
+      "session-end-known": { kind: "events", proofs: ["CAP1"] },
+      "owners-conversation-kept": { kind: "events", proofs: ["A41"] }
     }
   }),
   pi: row({
@@ -103,6 +107,7 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: false, output: "value" },
+    turns: { kept: "pi", prompted: ["before_agent_start", "input"] },
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
@@ -115,7 +120,8 @@ var HARNESS_ROWS = Object.freeze({
       "told-identity": { kind: "stated", proofs: ["A9"] },
       "replying-without-approval": { kind: "stated", proofs: ["A19"] },
       "run-known": { kind: "events", proofs: ["A15"] },
-      "session-end-known": { kind: "events", proofs: ["CAP1"] }
+      "session-end-known": { kind: "events", proofs: ["CAP1"] },
+      "owners-conversation-kept": { kind: "events", proofs: ["A41"] }
     }
   }),
   codex: row({
@@ -133,6 +139,7 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: true, output: "systemMessage" },
+    turns: { kept: "codex", prompted: ["UserPromptSubmit"] },
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
@@ -145,7 +152,8 @@ var HARNESS_ROWS = Object.freeze({
       "told-identity": { kind: "stated", proofs: ["A9"] },
       "replying-without-approval": { kind: "stated", proofs: ["A19"] },
       "run-known": { kind: "stated", proofs: ["A15"] },
-      "session-end-known": { kind: "events", proofs: ["CAP1"] }
+      "session-end-known": { kind: "events", proofs: ["CAP1"] },
+      "owners-conversation-kept": { kind: "events", proofs: ["A41"] }
     }
   }),
   agy: row({
@@ -163,6 +171,7 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 2,
     longestWait: Infinity,
     hook: { waits: false, output: "value" },
+    turns: { kept: "agy", prompted: ["PreInvocation"] },
     capabilities: {
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
@@ -175,7 +184,8 @@ var HARNESS_ROWS = Object.freeze({
       "told-identity": { kind: "instructed", proofs: ["A9"] },
       "replying-without-approval": { kind: "launch-rules", proofs: ["A19", "A19a", "A19b", "A20", "A21", "A24"] },
       "run-known": { kind: "events", proofs: ["A15", "A16", "A17", "A17b", "A17c", "A25"] },
-      "session-end-known": { offered: false, reason: "agy runs no SessionEnd hook and ends its background commands with itself on /exit or closed window; kill -9 is caught by the receiver parent watch (KNOWN_LIMITATIONS.md)" }
+      "session-end-known": { offered: false, reason: "agy runs no SessionEnd hook and ends its background commands with itself on /exit or closed window; kill -9 is caught by the receiver parent watch (KNOWN_LIMITATIONS.md)" },
+      "owners-conversation-kept": { kind: "events", proofs: ["A41"] }
     }
   })
 });
@@ -201,11 +211,14 @@ function ulid(time, random) {
   return timeCharacters(time) + randomCharacters(random);
 }
 var BoardId = class _BoardId {
-  #text;
+  /** @type {string} the ULID; an own field, so ids compare structurally */
+  text;
+  /** Set only by the constructor, so no object built another way passes as a board id. */
+  #brand = true;
   /** Not for callers: an id is made by `parse` or `fresh`. */
   constructor(construction, text) {
     if (construction !== CONSTRUCTION) throw new BoardRefusal("bad-record", "a board id is made by BoardId.parse or BoardId.fresh");
-    this.#text = text;
+    this.text = text;
     Object.freeze(this);
   }
   /**
@@ -226,24 +239,24 @@ var BoardId = class _BoardId {
   }
   /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` or `fresh` */
   static isBoardId(value) {
-    return typeof value === "object" && value !== null && #text in value;
+    return typeof value === "object" && value !== null && #brand in value;
   }
   /** @returns {string} the ULID */
   toString() {
-    return this.#text;
+    return this.text;
   }
   /** @returns {string} the ULID, so a board id serialises as its text */
   toJSON() {
-    return this.#text;
+    return this.text;
   }
   /** @param {unknown} other @returns {boolean} whether `other` is a board id with the same text */
   equals(other) {
-    return _BoardId.isBoardId(other) && other.toString() === this.#text;
+    return _BoardId.isBoardId(other) && other.toString() === this.text;
   }
   /** @returns {string} the id's 128 bits as 32 lower-case hexadecimal digits, the time's 48 first */
   hex() {
     let bits = 0n;
-    for (const character of this.#text) bits = bits << 5n | BigInt(ALPHABET.indexOf(character));
+    for (const character of this.text) bits = bits << 5n | BigInt(ALPHABET.indexOf(character));
     return bits.toString(16).padStart(32, "0");
   }
   /**
@@ -251,7 +264,7 @@ var BoardId = class _BoardId {
    * @returns {string} the id of the fact of that kind about this message, which `parseRecordId` reads back
    */
   factId(kind) {
-    return `${this.#text}.${kind}`;
+    return `${this.text}.${kind}`;
   }
 };
 function timeCharacters(time) {
@@ -364,6 +377,67 @@ function describe(value) {
   return Array.isArray(value) ? "an array" : typeof value;
 }
 
+// src/short-line.mjs
+var MAX_SHORT_LINE_LENGTH = 256;
+var BREAKS_OR_CONTROLS = /[\p{Cc}\u2028\u2029]/u;
+function isShortLine(value) {
+  return isLineWithin(value, MAX_SHORT_LINE_LENGTH);
+}
+function isLineWithin(value, most) {
+  return typeof value === "string" && value !== "" && value.length <= most && !BREAKS_OR_CONTROLS.test(value);
+}
+
+// src/absolute-path.mjs
+var MAX_PATH_LENGTH = 1024;
+function isAbsolutePath(value) {
+  return isLineWithin(value, MAX_PATH_LENGTH) && value.startsWith("/");
+}
+
+// src/attachments.mjs
+var MAX_ATTACHMENTS = 16;
+var MAX_ESCAPED_BYTES = 6;
+var MAX_ATTACHMENTS_BYTES = '"attachments":[],'.length + MAX_ATTACHMENTS * (MAX_PATH_LENGTH * MAX_ESCAPED_BYTES + '"",'.length);
+
+// src/time-forms.mjs
+function timeText(ms) {
+  return new Date(ms).toISOString();
+}
+function msOfTime(text) {
+  return Date.parse(text);
+}
+
+// src/shape.mjs
+var TYPES = {
+  text: { accepts: (value) => typeof value === "string" && value !== "", described: "non-empty text" },
+  string: { accepts: (value) => typeof value === "string", described: "text" },
+  line: { accepts: isShortLine, described: `one line of text of at most ${MAX_SHORT_LINE_LENGTH} characters` },
+  path: { accepts: isAbsolutePath, described: `an absolute path of one line and at most ${MAX_PATH_LENGTH} characters` },
+  boolean: { accepts: (value) => typeof value === "boolean", described: "true or false" },
+  list: { accepts: Array.isArray, described: "a list" },
+  object: { accepts: isJsonObject, described: "a JSON object" },
+  time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" },
+  milliseconds: { accepts: isPositiveInteger, described: "a whole number of milliseconds above 0" },
+  "positive-integer": { accepts: isPositiveInteger, described: "a whole number above 0" },
+  count: { accepts: (value) => Number.isSafeInteger(value) && value >= 0, described: "a whole number from 0" }
+};
+var TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+function isTime(value) {
+  return typeof value === "string" && TIME.test(value) && timeText(msOfTime(value)) === value;
+}
+function isPositiveInteger(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+function isJsonObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+// src/post-fields.mjs
+var MAX_FIELDS = 16;
+var MAX_FIELD_KEY_LENGTH = 64;
+var MAX_ESCAPED_BYTES2 = 6;
+var MAX_REFERENCE_BYTES = JSON.stringify({ source: "", id: "" }).length + 2 * MAX_SHORT_LINE_LENGTH * MAX_ESCAPED_BYTES2 + ",".length;
+var MAX_FIELDS_BYTES = '{"typed":[]}'.length + MAX_FIELDS * (MAX_FIELD_KEY_LENGTH + '"":,'.length) + 2 * MAX_FIELDS * MAX_REFERENCE_BYTES;
+
 // src/records.mjs
 var STATE_MEANINGS = Object.freeze({
   working: "The member's session is in a turn; a message posted to it now reaches the session where its receiver is attached, and otherwise waits on the board unread for the member's next session or run; it need not be posted again.",
@@ -376,6 +450,7 @@ var QUEUED_MEANINGS = Object.freeze({
   unreachable: "The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives."
 });
 var QUEUED_REQUESTS = Object.freeze({
+  fact: "The fact is recorded once a forwarder takes the request, unless it refuses it, and need not be asked for again; where it stays unrecorded, tell whoever runs the board.",
   post: "The post is delivered once a forwarder takes it, unless it refuses it, and need not be posted again: posting it again makes a second message, unless --id gives its id. `board facts` shows it `delivered` once it is; where it stays undelivered, tell whoever runs the board.",
   read: "The read is recorded once a forwarder takes it, unless it refuses it, and need not be asked for again. `board facts` shows the message `read` once it is; where it stays unread, tell whoever runs the board."
 });
@@ -386,8 +461,17 @@ var FACTS = Object.freeze({
   undeliverable: { fields: { state: "text", since: "time?" }, means: ({ state }) => meaningOfUndeliverable(state) }
 });
 var FACT_KINDS = Object.freeze(Object.keys(FACTS));
-var CARRIED_FIELDS = Object.freeze([...new Set(Object.values(FACTS).flatMap(({ fields }) => Object.keys(fields)))]);
-var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone"]);
+var RECURRING_FACTS = Object.freeze({
+  filed: Object.freeze({ thread: "text" }),
+  placed: Object.freeze({ project: "line?", effort: "line?" }),
+  finished: Object.freeze({}),
+  reopened: Object.freeze({})
+});
+var CARRIED_FIELDS = Object.freeze([...new Set([...Object.values(FACTS).map(({ fields }) => fields), ...Object.values(RECURRING_FACTS)].flatMap(Object.keys))]);
+var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone", "recorded"]);
+var FILED_BY = Object.freeze(["agent", "default", "unfiled", "aside"]);
+var FACT = { id: "text", fact: "text", about: "text", by: "text", at: "time" };
+var NUMBERED = { ...FACT, number: "positive-integer" };
 var OUTCOME_KINDS = Object.freeze(["read", "undeliverable"]);
 function meaningOfUndeliverable(state) {
   return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
@@ -397,21 +481,33 @@ function meaningOfUndeliverable(state) {
 var VOUCHED = Object.freeze({
   "os-user": "verified by the board by its operating-system user",
   credential: "verified by the board by its credential",
-  "grants-alone": "not verified, taken by the board on the grants alone"
+  "grants-alone": "not verified, taken by the board on the grants alone",
+  recorded: "not verified, recorded by the member whose session it was typed into"
 });
 var UNREADABLE = "cannot be read";
-var HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join("|")}), \\d+ characters follow|${UNREADABLE}):\\n`, "g");
+var JSON_STRING = '"(?:[^"\\\\]|\\\\.)*"';
+var JSON_FIELDS = '\\{"[a-z][^\\n]*\\}';
+var JSON_LIST = '\\["[^\\n]*"\\]';
+var CARRIED = `(?:, project ${JSON_STRING})?(?:, effort ${JSON_STRING})?(?:, its sender's fields ${JSON_FIELDS})?(?:, attachments ${JSON_LIST})?`;
+var HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread (?<thread>${ULID_SOURCE}) from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join("|")})${CARRIED}, \\d+ characters follow|${UNREADABLE}):\\n`, "g");
+var LEFT_OUT_IN_PART = Object.freeze({ fields: "its sender's fields", attachments: "its attachments" });
 var BETWEEN_FRAMES = "\n\n";
 function waitingLine(waiting) {
   return waiting === 1 ? "[1 more message is waiting on the board; it comes in a wake that follows.]" : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;
 }
 var WAITING_LINE = `${BETWEEN_FRAMES}${waitingLine(Number.MAX_SAFE_INTEGER)}`;
 function framedMessages(prompt) {
-  const text = prompt.replaceAll("\r\n", "\n");
-  const closed = [...text.matchAll(HEADER)].filter((match) => text.includes(closingLine(match.groups.id), match.index + match[0].length - 1));
   const first = /* @__PURE__ */ new Map();
-  for (const { groups } of closed) if (!first.has(groups.id)) first.set(groups.id, groups.from);
-  return [...first].map(([id, from]) => from === void 0 ? { id: BoardId.parse(id) } : { id: BoardId.parse(id), from: MemberId.parse(from) });
+  for (const { groups } of framesIn(withLineFeeds(prompt))) if (!first.has(groups.id)) first.set(groups.id, groups);
+  return [...first.values()].map(({ id, thread, from }) => from === void 0 ? { id: BoardId.parse(id) } : { id: BoardId.parse(id), thread: BoardId.parse(thread), from: MemberId.parse(from) });
+}
+var withLineFeeds = (text) => text.replaceAll("\r\n", "\n");
+function framesIn(text) {
+  return [...text.matchAll(HEADER)].flatMap(({ index, groups, 0: header }) => {
+    const closing = closingLine(groups.id);
+    const at = text.indexOf(closing, index + header.length - 1);
+    return at === -1 ? [] : [{ groups, start: index, end: at + closing.length }];
+  });
 }
 function framedIds(prompt) {
   return framedMessages(prompt).map(({ id }) => id);
@@ -467,13 +563,14 @@ var REQUEST_EVENTS = /* @__PURE__ */ new Set([PI.read.request, PI.read.answered.
 var SESSION_START = "session_start";
 var MESSAGE_START = "message_start";
 var INPUT = "input";
-var PI_EVENTS = Object.freeze([.../* @__PURE__ */ new Set([SESSION_START, INPUT, MESSAGE_START, ...STATE_EVENTS, ...REQUEST_EVENTS])]);
+var TURN_BEGINS = "before_agent_start";
+var PI_EVENTS = Object.freeze([.../* @__PURE__ */ new Set([SESSION_START, INPUT, TURN_BEGINS, MESSAGE_START, ...STATE_EVENTS, ...REQUEST_EVENTS])]);
 function stepsOn(name, event, { handAgain = [] } = {}) {
   return [
     ...stepsBefore(name, event),
     ...REQUEST_EVENTS.has(name) ? [{ step: "read" }] : [],
     ...STATE_EVENTS.has(name) ? [recordState(handAgain)] : [],
-    ...TURN_ENDS.has(name) ? [{ step: "start-receiver", args: ["--event", name] }] : []
+    ...TURN_ENDS.has(name) ? [{ step: "start-receiver", args: ["--event", name] }, { step: "file-turn" }] : []
   ];
 }
 function recordState(handAgain) {
@@ -483,7 +580,11 @@ function stepsBefore(name, event) {
   if (name === SESSION_START) return [{ step: "start-receiver", args: ["--session-start", event?.reason] }];
   if (name === MESSAGE_START && armsReceiver(PI, JSON.stringify(event))) return [{ step: "start-receiver", args: [] }];
   if (name === PI.ends.name) return [{ step: "stop-receivers" }];
+  if (name === TURN_BEGINS || name === INPUT && joinsATurn(event)) return [{ step: "tell-prompt" }];
   return [];
+}
+function joinsATurn(event) {
+  return event?.source === "interactive" && event.streamingBehavior !== void 0;
 }
 function stepTaken(step, { sessionEnded }) {
   return !(sessionEnded && step.step === "start-receiver");
@@ -508,6 +609,12 @@ function stateEndMeans(ended) {
   const { released } = jsonOf(ended.stdout) ?? {};
   const told = ended.stderr.trim();
   return { ...Array.isArray(released) ? { released: released.map(String) } : {}, ...told === "" ? {} : { tell: `agent-board: ${told}` } };
+}
+function turnEndMeans(ended) {
+  if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
+  const { context } = jsonOf(ended.stdout) ?? {};
+  const told = ended.stderr.trim();
+  return { ...typeof context === "string" ? { context } : {}, ...told === "" ? {} : { tell: `agent-board: ${told}` } };
 }
 function whyNotAnswered({ stderr, signal }) {
   return `agent-board: ${stderr.trim() || `the command was ended by ${signal ?? "an unknown cause"}`}`;
@@ -578,6 +685,75 @@ function frozen({ sent, takenBack, asked, userStarted, aborted }) {
   return Object.freeze({ sent: Object.freeze(new Set(sent)), takenBack: Object.freeze(new Set(takenBack)), asked: Object.freeze(new Set(asked)), userStarted, aborted });
 }
 
+// src/turn-record.mjs
+var MAX_KEPT = 64;
+var MAX_KEPT_BYTES = 2 * MAX_TEXT_BYTES;
+var EMPTY_TURN_RECORD = deepFrozen({ prompts: [], said: { reply: [], messages: {} }, declared: [], posts: [], asks: [], filed: [], untold: [] });
+
+// src/turns/turn-log.mjs
+function turnLog() {
+  const turns = [];
+  const last = () => turns.at(-1);
+  const going = () => last()?.ended === void 0 ? last() : void 0;
+  const change = (turn, fields) => {
+    if (turn !== void 0) turns[turns.length - 1] = { ...turn, ...fields };
+  };
+  return {
+    begin: (id) => {
+      change(going(), { ended: "cut" });
+      turns.push({ id, prompts: [], reply: void 0, ended: void 0 });
+    },
+    given: (prompt) => change(going(), { prompts: [...going()?.prompts ?? [], prompt] }),
+    said: (reply) => change(last()?.ended === "whole" ? void 0 : last(), { reply, ended: void 0 }),
+    end: (ended) => change(going(), { ended }),
+    takenBack: () => {
+      if (going() !== void 0) turns.pop();
+    },
+    turns: () => [...turns]
+  };
+}
+
+// src/turns/pi.mjs
+function piTurns(newId) {
+  const log = turnLog();
+  let notTyped = [];
+  let failed = false;
+  const latest = () => log.turns().slice(-MAX_KEPT);
+  const kinds = {
+    input: ({ text, source }, { hasUI }) => {
+      if (source !== "interactive" || !hasUI) notTyped.push(text);
+    },
+    before_agent_start: () => {
+      failed = false;
+      log.begin(newId());
+    },
+    message_start: ({ message }) => {
+      if (message?.role !== "user") return;
+      const text = textOf(message.content);
+      const at = notTyped.indexOf(text);
+      if (at !== -1) notTyped = notTyped.toSpliced(at, 1);
+      log.given({ text, typed: at === -1 });
+    },
+    message_end: ({ message }) => {
+      if (message?.role !== "assistant") return;
+      failed = message.stopReason === "error";
+      log.said(textOf(message.content));
+    },
+    agent_settled: ({ aborted }) => log.end(aborted === true || failed ? "cut" : "whole")
+  };
+  return {
+    take: (name, event, pi) => {
+      if (Object.hasOwn(kinds, name)) kinds[name](event, pi);
+    },
+    current: () => latest().at(-1)?.id,
+    turns: latest
+  };
+}
+function textOf(content) {
+  if (!Array.isArray(content)) return typeof content === "string" ? content : "";
+  return content.filter(({ type }) => type === "text").map(({ text }) => text).join("\n");
+}
+
 // plugins/pi/board-extension.mjs
 var PI3 = HARNESS_ROWS.pi;
 function boardExtension(pi) {
@@ -618,6 +794,21 @@ function boardExtension(pi) {
     if (means.released !== void 0) kept(afterReleased(taken, means.released));
     told(ctx, means);
   };
+  const turns = piTurns(randomUUID);
+  const runTurnDoor = async (name, fields, ctx) => {
+    const means = turnEndMeans(await run("board-turn", ["--event", name], JSON.stringify({ turns: turns.turns(), turn: turns.current(), ...fields })).ended);
+    told(ctx, means);
+    return means.context;
+  };
+  const tellPrompt = async (name, event, ctx) => {
+    const begins = event.streamingBehavior === void 0;
+    const content = await runTurnDoor(name, { prompt: begins ? event.prompt : event.text, begins }, ctx);
+    if (content === void 0) return void 0;
+    const message = { customType: "agent-board", content, display: false };
+    if (begins) return { message };
+    pi.sendMessage(message, { deliverAs: event.streamingBehavior });
+    return void 0;
+  };
   const stopReceivers = () => {
     sessionEnded = true;
     for (const child of receivers) stopAndLetGo(child);
@@ -626,15 +817,22 @@ function boardExtension(pi) {
     "stop-receivers": stopReceivers,
     "start-receiver": (_name, _event, ctx, { args }) => startReceiver(ctx, args),
     read: (name, event, ctx) => readWhenAnswered(name, event, ctx),
-    "record-state": (name, event, ctx, { args }) => recordState2(name, event, ctx, args)
+    "record-state": (name, event, ctx, { args }) => recordState2(name, event, ctx, args),
+    "tell-prompt": tellPrompt,
+    "file-turn": async (name, _event, ctx) => {
+      await runTurnDoor(name, {}, ctx);
+    }
   };
   for (const name of PI_EVENTS) {
     pi.on(name, async (event, ctx) => {
       const after = afterPiEvent(taken, { name, event, pending: ctx.hasPendingMessages(), entries: () => ctx.sessionManager.getBranch() });
       kept(after);
+      turns.take(name, event, ctx);
+      let answer;
       for (const step of stepsOn(name, event, after)) {
-        if (stepTaken(step, { sessionEnded })) await take[step.step](name, event, ctx, step);
+        if (stepTaken(step, { sessionEnded })) answer = await take[step.step](name, event, ctx, step) ?? answer;
       }
+      return answer;
     });
   }
 }

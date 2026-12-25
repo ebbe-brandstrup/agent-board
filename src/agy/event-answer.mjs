@@ -3,10 +3,10 @@ import { BoardRefusal } from '../refusal.mjs';
 /**
  * The fixed order in which each part's contribution stands in a composed event answer.
  * `turn` carries only turn-recording diagnostics (`stderr`/`gaveUp`), so text contributions order
- * `brief`, `receiver`, `declared-text`, while `stderr` orders `turn` before `receiver`.
+ * `brief`, `conversation`, `receiver`, `declared-text`, while `stderr` orders `turn` before `receiver`.
  * A new part adds its name here and contributes to the composition; no part reads another's.
  */
-export const CONTRIBUTION_ORDER = Object.freeze(['turn', 'brief', 'receiver', 'declared-text']);
+export const CONTRIBUTION_ORDER = Object.freeze(['turn', 'brief', 'conversation', 'receiver', 'declared-text']);
 
 /** What a hook prints where it has nothing to say: agy reads a hook's standard output strictly. */
 const NOTHING = '{}';

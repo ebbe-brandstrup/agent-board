@@ -31,7 +31,7 @@ export async function recordedAsDecided(server, records, between) {
 }
 
 /** Runs `work` with a client of a user minted with a forwarder's permissions on the board's server, closing it after. */
-async function asAForwarder(server, work) {
+export async function asAForwarder(server, work) {
   const { credential } = await mintUser({ account: server.account, signingSeed: server.signingSeed, name: 'forwarder', permissions: forwarderPermissions() });
   const client = await connectWith({ server: server.url, ca: server.ca }, credential, systemTiming);
   try {

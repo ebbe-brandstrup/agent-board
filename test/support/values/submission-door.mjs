@@ -15,7 +15,9 @@ export const SLOW_FORWARDER_STEP = FORWARDER_LEASE / 2;
 export const builder = MemberId.parse('run/builder');
 export const critic = MemberId.parse('run/critic');
 export const request = Object.freeze({ kind: 'post', to: critic, text: 'hello', replyTo: undefined });
-export const sentBy = (from, fields = request) => ({ from, to: fields.to, text: fields.text, replyTo: fields.replyTo, thread: 'T' });
+/** The id each case posts under. The post heads its own thread, so what the board holds for it names this id as its thread. */
+export const asked = Object.freeze({ message: BoardId.parse('01JDQ0000000000000000000P1') });
+export const sentBy = (from, fields = request) => ({ from, to: fields.to, text: fields.text, replyTo: fields.replyTo, thread: asked.message });
 
 /**
  * A submission door whose store answers from `answers`: `held` and `refusal` as the forwarder

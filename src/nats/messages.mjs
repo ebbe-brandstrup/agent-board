@@ -1,7 +1,7 @@
 import { noMessage } from '../forwarder/message-shown.mjs';
 import { FACT_KINDS, parseFactOf, parsePostOf } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { heldFacts, readOrStandIn, unreadableMessage } from '../unreadable.mjs';
+import { heldFacts, heldLog, readOrStandIn, unreadableMessage } from '../unreadable.mjs';
 import { STREAM } from './layout.mjs';
 import { postFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -18,11 +18,11 @@ import { SUBJECTS } from './subjects.mjs';
  *
  * @param {object} client the member's client, with its `permissions`
  * @param {import('../ids.mjs').BoardId} id
- * @returns {Promise<{ isToTheMember: boolean, subjectOf: (fact: string) => string, post: () => import('../records.mjs').Post,
- *   facts: () => Promise<ReturnType<typeof heldFacts>> } | undefined>} undefined
+ * @returns {Promise<{ isToTheMember: boolean, subjectOf: (key: string) => string, post: () => import('../records.mjs').Post,
+ *   facts: () => Promise<{ facts: ReturnType<typeof heldFacts>, log: () => ReturnType<typeof heldLog> }> } | undefined>} undefined
  *   where the board holds none, or one the member may not read, which the member cannot tell apart.
- *   `subjectOf(fact)` matches that fact of it alone. `post()` gives the post and `facts()` its facts
- *   (`heldFacts`), each refused as it is read, as `unreadableMessage` says, for what is
+ *   `subjectOf(key)` matches the fact of it under that key alone. `post()` gives the post and `facts()` the
+ *   facts it has once (`heldFacts`) and its log (`heldLog`), each refused as it is read, as `unreadableMessage` says, for what is
  *   held and cannot be read, as on every board
  */
 export async function readableMessage(client, id) {
@@ -30,7 +30,7 @@ export async function readableMessage(client, id) {
     const subject = SUBJECTS.withId(filter, id);
     const post = await recordAt(client, subject, (stored) => postOf(stored, { id }));
     if (post === undefined) continue;
-    const subjectOf = (fact) => subject.replace('board.post.', `board.fact.${fact}.`);
+    const subjectOf = (key) => subject.replace('board.post.', `board.fact.${key}.`);
     return { isToTheMember: filter === SUBJECTS.postsTo(client.member), subjectOf, post: given(id, post), facts: () => factsAt(client, id, subjectOf) };
   }
   return undefined;
@@ -47,14 +47,20 @@ export async function shownMessage(client, id) {
   return found;
 }
 
-/** The message's facts, each read as it is asked for, as `heldFacts` gives them. */
+/**
+ * The message's facts, each read as it is asked for: those it has once, and its log, read from its
+ * first fact to the first number the board holds none under, since a log is numbered without a gap.
+ */
 async function factsAt(client, id, subjectOf) {
   const held = [];
-  for (const kind of FACT_KINDS) {
-    const fact = await recordAt(client, subjectOf(kind), (stored) => parseFactOf(stored.string(), { id, kind }));
-    if (fact !== undefined) held.push([kind, given(id, fact)]);
-  }
-  return heldFacts(held);
+  const added = async (key) => {
+    const fact = await recordAt(client, subjectOf(key), (stored) => parseFactOf(stored.string(), { id, key }));
+    if (fact !== undefined) held.push([key, given(id, fact)]);
+    return fact !== undefined;
+  };
+  for (const kind of FACT_KINDS) await added(kind);
+  for (let number = 1; await added(String(number)); number += 1);
+  return { facts: heldFacts(held), log: () => heldLog(held) };
 }
 
 /**
@@ -65,6 +71,19 @@ async function factsAt(client, id, subjectOf) {
 export async function postAt(client, address) {
   const post = await recordAt(client, SUBJECTS.post(address), (stored) => postOf(stored, address));
   return post === undefined ? undefined : given(address.id, post)();
+}
+
+/**
+ * @param {{ to: import('../member-id.mjs').MemberId, id: import('../ids.mjs').BoardId, from: import('../member-id.mjs').MemberId }} address one the member may read
+ * @returns {Promise<object | undefined>} the message at `address` as `threadShown` takes one, with its
+ *   `place` in the board's order; undefined where the board holds no post there
+ */
+export async function messageAt(client, address) {
+  const { id } = address;
+  const stored = await client.get(STREAM, SUBJECTS.post(address));
+  if (stored === null) return undefined;
+  const { facts, log } = await factsAt(client, id, (key) => SUBJECTS.fact(key, address));
+  return { id, address, place: stored.seq, post: given(id, read(() => postOf(stored, address))), facts: () => facts, log };
 }
 
 /** @returns {Promise<boolean>} whether the board holds a record at `subject`, one that cannot be read among them: that a message was read is said by the record being there */
@@ -83,10 +102,10 @@ export async function isHeldAt(client, subject) {
 export function itemOf(stored) {
   const named = namedBy(stored.subject);
   if (named === undefined) return undefined;
-  return readOrStandIn(named.id, given(named.id, read(() => (named.kind === undefined ? postOf(stored, named) : parseFactOf(stored.string(), named)))));
+  return readOrStandIn(named.id, given(named.id, read(() => (named.key === undefined ? postOf(stored, named) : parseFactOf(stored.string(), named)))));
 }
 
-/** What a record's subject says it is: its message's address, and for a fact its kind; undefined where it names no message. */
+/** What a record's subject says it is: its message's address, and for a fact its key; undefined where it names no message. */
 function namedBy(subject) {
   try {
     return subject.startsWith('board.fact.') ? SUBJECTS.parseFact(subject) : SUBJECTS.parsePost(subject);

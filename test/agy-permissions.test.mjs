@@ -15,8 +15,8 @@ import { SUBCOMMANDS } from '../src/subcommands.mjs';
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 const AGY_HOOKS_JSON = JSON.parse(readFileSync(fileURLToPath(new URL('../plugins/agy/hooks.json', import.meta.url)), 'utf8'));
 
-test('A19 agyPermissionRules emits exactly one rule per closed-list command (receiver verbatim, post and show prefixes)', async () => {
-  assert.deepEqual(ALLOWED_COMMANDS.map(({ name }) => name), ['receiver', 'post', 'show']);
+test('A19 agyPermissionRules emits exactly one rule per closed-list command (receiver verbatim, post, show and ask prefixes)', async () => {
+  assert.deepEqual(ALLOWED_COMMANDS.map(({ name }) => name), ['receiver', 'post', 'show', 'ask']);
 
   const pluginRoot = '/path/to/agent-board/dist/agy-plugin';
   const member = 'run/critic';
@@ -27,6 +27,7 @@ test('A19 agyPermissionRules emits exactly one rule per closed-list command (rec
     `command(${receiverCommand({ pluginRoot, member })})`,
     `command(node '${pluginRoot}/board.mjs' post --from ${member})`,
     `command(node '${pluginRoot}/board.mjs' show --as ${member})`,
+    `command(node '${pluginRoot}/board.mjs' ask --as ${member})`,
   ]);
 
   assert.deepEqual(agyPermissionRules({ pluginRoot: `${pluginRoot}/`, member }), rules, 'normalizes trailing slash');
@@ -37,6 +38,7 @@ test('A19 agyPermissionRules emits exactly one rule per closed-list command (rec
   const parsed = argumentsFor(SUBCOMMANDS.show.form, ['--as', member, msgId]);
   assert.equal(parsed.as.toString(), member);
   assert.equal(parsed.msg.toString(), msgId);
+  assert.equal(argumentsFor(SUBCOMMANDS.ask.form, ['--as', member, 'none']).as.toString(), member);
 
   const recipeOut = await SUBCOMMANDS['agy-recipe'].run({ as: MemberId.parse(member), plugin: pluginRoot });
   assert.deepEqual(recipeOut, {

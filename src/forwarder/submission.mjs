@@ -1,7 +1,7 @@
 import { BoardRefusal, isOfOneMessage } from '../refusal.mjs';
 import { meaningOfQueued } from '../records.mjs';
-import { idReused, samePost } from './decisions.mjs';
 import { requestFileName } from './requests.mjs';
+import { givenPost, idReused, samePost } from './same-post.mjs';
 import { forwarderAskDue, leaseSlice } from './liveness.mjs';
 
 const POLL_MS = 20;
@@ -77,7 +77,7 @@ export function nextStep({ held, refused, hasForwarder, deadlineCome = false }) 
 
 /**
  * Submits a post: settled at once, writing nothing, where the board already holds a post under its
- * id with the same sender, recipient, parent and text, and refused `id-reused`, writing nothing,
+ * id with everything its sender gives the same, and refused `id-reused`, writing nothing,
  * where it holds a different one. Otherwise written, and answered by what the forwarder decides. It
  * waits as long as the board has a forwarder (`nextStep`); where it has none, or the one it had
  * goes and none takes its place, the request stays on the board for a forwarder that runs later, and
@@ -99,7 +99,8 @@ export function nextStep({ held, refused, hasForwarder, deadlineCome = false }) 
  *   refusal the forwarder recorded
  */
 export async function submitPost(door, asked, request, { from, timing, reachWithin }) {
-  const clash = (held) => (samePost(held, { from, request }) ? undefined : idReused(asked.message));
+  const given = givenPost(asked.message, from, request);
+  const clash = (held) => (samePost(held, given) ? undefined : idReused(asked.message));
   const settled = await submitted(door, asked, request, paceOf(timing, reachWithin), clash);
   if (settled.unconfirmed !== undefined) throw unconfirmed(asked.message, settled.unconfirmed);
   return settled;
@@ -126,15 +127,30 @@ export function answerOfPost(id, settled) {
  * @returns {{ read: unknown } | { read: unknown, queued: string, why?: string, means: string }}
  */
 export function answerOfRead(id, marked) {
-  const { recorded, ...waiting } = marked;
-  return recorded ? { read: id } : { read: id, ...waiting, means: meaningOfQueued('read', waiting.queued) };
+  return answerOfMark({ read: id }, marked, 'read');
 }
 
 /**
- * Submits a read: recorded at once, writing nothing, where the board holds it; otherwise written,
+ * What a move of a post, or a member's word on a thread, prints.
+ *
+ * @template T
+ * @param {T} named what was asked for, as its command names it
+ * @param {{ recorded: boolean, queued?: string, why?: string }} marked what `submitRead` answered
+ * @returns {T | T & { queued: string, why?: string, means: string }} `named`, with why it waits queued where the board does not hold it yet, and what that means
+ */
+export function answerOfFact(named, marked) {
+  return answerOfMark(named, marked, 'fact');
+}
+
+function answerOfMark(named, { recorded, ...waiting }, asked) {
+  return recorded ? named : { ...named, ...waiting, means: meaningOfQueued(asked, waiting.queued) };
+}
+
+/**
+ * Submits a read, or a request for a fact that can happen again: recorded at once, writing nothing, where the board holds it; otherwise written,
  * whether or not a forwarder runs, and recorded where a forwarder decides it while the board has
- * one, and answered queued, with why, otherwise. The caller has refused a reader who is not the
- * message's recipient.
+ * one, and answered queued, with why, otherwise. The caller of a read has refused a reader who is
+ * not the message's recipient.
  *
  * @param {SubmissionDoor<unknown>} door
  * @param {{ message: import('../ids.mjs').BoardId, fact: string, attempt: import('../ids.mjs').BoardId }} asked

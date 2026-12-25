@@ -290,9 +290,9 @@ as a recorder's do, lists every filter the board's records are read from: the po
 the facts about them. Its credential therefore grows by about 1.4 KiB for each member it may read, and the issuer
 refuses one longer than one protocol line takes (`too-large`), 61,440 bytes. Measured by encoding the credential the
 issuer mints for a reader of every member, each member granted to address all the others: with ids of 14 characters such as
-`team/member-07` such a reader reads at most 32 members, and with ids of 6 or 7 characters such as `run/07` or
-`a/b-007`, 34; most of each permission is the subject around the id, so shorter ids gain little. A member that may
-post lists only posts, and reads up to 58 with the 14-character ids. An installation with more members than that
+`team/member-07` such a reader reads at most 28 members, and with ids of 6 or 7 characters such as `run/07` or
+`a/b-007`, 31; most of each permission is the subject around the id, so shorter ids gain little. A member that may
+post lists only posts, and reads up to 54 with the 14-character ids. An installation with more members than that
 cannot record them all from one credential. Listing under one consumer name rather than
 under each view would shrink the growth, at the cost of two recorders of one member contending for that name;
 wildcarding the name would let a member take another's. Revisit with grants by prefix or group, when a reader's
@@ -799,3 +799,85 @@ reading `working` until its turn lease has passed, 10 minutes by default, so a m
 undeliverable fact that much later; a receiver that waits still hands it over. The session's user is told, but for
 agy's. It takes a board out of reach just as a turn ends, and no event after it. Revisit if a member is seen working
 long after its turn: the event would be kept on the machine and recorded later, as a read is.
+
+## A post costs more the longer its thread is
+
+Each post rewrites its thread's entry in the thread list whole. On the local board a post took 171 ms on an empty board,
+227 ms into a thread of 2000 posts and 357 ms into one of 6000. A thread is one ask, so most stay short. Revisit when a
+thread of thousands of posts is seen in use: the entry would then keep a summary and its posts apart.
+
+## On NATS, the owner's unread entries stay until something receives for the owner
+
+A member's unread entries are removed by its receiver's look, and the owner has no receiver. A starting forwarder walks
+them all: the first post after its start took 488 ms with 2000 entries and 39 ms with none. Revisit when a forwarder's
+start is seen to be slow on an owner's board: reading a message would then remove its entry.
+
+## What an agent said with `board ask` can be applied to an earlier turn
+
+The turn record keeps what the agent said without the turn it said it in. Where the prompt's step gave up on a slow
+board, an earlier turn may still be unfiled when the agent runs `board ask`, and that turn is then filed under the ask
+named, and the later one by default. Both can be put right with `board file`. Revisit if a thread is found so
+misfiled: `board ask` would then name the turn, which the prompt's note would have to tell the agent.
+
+## A turn stopped in a session that is not taken up again is not posted
+
+No harness's event tells of an interrupted turn as a turn's end does, so it is filed at the session's next event and posted at its
+next turn's end. A session quit after the interrupt has neither. The owner has accepted this until the
+effort `ROADMAP.md` names for it, posting a turn that was stopped as its session ended, closes it.
+
+Two prompts are left out by choice. Claude Code gives a prompt aborted before any answer back to its user, and the
+next prompt then follows the same entry, so posting both would show an edited prompt twice. A prompt given to a harness without
+a window is most often a script's. Revisit either when an owner misses such a prompt.
+
+## A pasted board message is taken for one the board handed over
+
+A harness can give a wake back into the editor, and its user then types beneath it and sends both. So the words of a
+typed prompt are what is left once every message in the board's own form is taken out, whoever put it there. A pasted
+message has the same form and goes too. It is not answered in its own thread, as the board is asked whether it was sent to
+this member. Nothing here guards against anything. Revisit when a pasted message is missed: the same question to the
+board would then decide what is taken out, so only messages sent to this member go and a pasted one stays in the
+owner's words.
+
+## Any agent that may write to the owner may post into any of the owner's threads
+
+A post may join a thread that its sender or its recipient is a party of, and the owner is a party of all of theirs. So an
+agent that knows a thread's id can post there, though it reads none of the other agents' messages. This lets a second agent
+join an ask. Revisit when an agent is found writing where it should not: joining would then need the sender to be a party,
+or to have been invited.
+
+## A member that may record the owner's words can mark its own message answered
+
+A recorded post of the owner's that replies to a message records that message as read and answered, as any reply does. The member
+that records it may be the one that sent the message. No door does this, and the `record` grant already trusts the member
+with the owner's words. Revisit when a member that is not so trusted needs the grant.
+
+## On NATS, recording a post to another member is answered late
+
+A member may record the owner's words to itself alone. The local board refuses any other recipient at once; on NATS it
+is answered `queued` after 60 seconds, as if no forwarder ran. No door asks for it.
+Revisit when a caller meets it: the command would then refuse it before asking.
+
+## A pi prompt made from a template may not be known by the id its agent was told
+
+A prompt is matched by its text, and pi expands a template between the event that tells of the prompt and the turn it is in.
+Where the two texts differ, the prompt is posted under another id, and what the agent said of it with `--message` is lost.
+This is reasoned, not run. Revisit by running a template in a real session before anything is built for it.
+
+## A post the board failed on is asked for again as another post
+
+A failure the board recorded is its answer for that id for good, so the post is asked for once more under a new id, and its user is
+told if that fails too. Had the board taken the post and then failed, both would be there. This has not been seen. Revisit if
+a thread shows the same words twice.
+
+## Copies of attached files are never removed
+
+A file is copied before its message is posted, since a member must never be sent a path it cannot open. A message refused
+afterwards leaves its copies, as does one whose text is long gone from use. The forwarder also refuses a message whose
+copies are not where the recipient's entry says, so a folder changed while one waits refuses it. Revisit when such a folder
+grows large: the sender would then remove what a refused message left.
+
+## The owner's conversations are not tested across operating-system users
+
+No test runs an owner and their agents as separate operating-system users on one local board, since a test runs as one user.
+A fault that only such a setup shows, such as a file one of them cannot read, would be found in use. Revisit before an
+installation is set up so.

@@ -16,7 +16,7 @@ import { keptHeld } from './support/values/receiver/kept-reads.mjs';
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
 test('A6 contributions compose in fixed CONTRIBUTION_ORDER regardless of input order, with absent or empty contributions leaving the rest untouched', () => {
-  assert.deepEqual(CONTRIBUTION_ORDER, ['turn', 'brief', 'receiver', 'declared-text']);
+  assert.deepEqual(CONTRIBUTION_ORDER, ['turn', 'brief', 'conversation', 'receiver', 'declared-text']);
 
   const composed = composeEventAnswer([
     undefined,
@@ -24,13 +24,14 @@ test('A6 contributions compose in fixed CONTRIBUTION_ORDER regardless of input o
     null,
     { part: 'receiver', text: 'start receiver', decision: 'continue', stderr: 'receiver warn\n' },
     { part: 'turn', text: '', stderr: 'turn warn\n', gaveUp: true },
+    { part: 'conversation', text: 'this prompt is m1', stderr: 'conversation warn' },
     { part: 'brief', text: 'you are run/critic', stderr: 'brief warn' },
   ]);
 
   assert.deepEqual(composed, {
-    text: 'you are run/critic\n\nstart receiver\n\ndeclared body',
+    text: 'you are run/critic\n\nthis prompt is m1\n\nstart receiver\n\ndeclared body',
     decision: 'continue',
-    stderr: 'turn warn\nbrief warn\nreceiver warn\ndeclared warn\n',
+    stderr: 'turn warn\nbrief warn\nconversation warn\nreceiver warn\ndeclared warn\n',
     gaveUp: true,
   });
 
@@ -145,6 +146,7 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
   const markedRead = [];
   const port = {
     recordLayer: async () => {},
+    members: async () => [],
     ownPresence: async () => ({ present: false }),
     startRun: async () => {},
     markRead: async (messageId, member) => { markedRead.push([messageId.toString(), member.toString()]); return { recorded: true }; },
@@ -153,6 +155,7 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
     board: async () => ({ port, timing: { clock: virtualClock(start), leases: { turn: 600_000 } } }),
     port: async () => port,
     keptReads: async () => keptHeld(),
+    begunTurns: async () => keptHeld(),
     clock,
     readFile: async (file) => {
       if (files[file] !== undefined) return files[file];
@@ -161,6 +164,8 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
     writeFile: async (file, text) => { files[file] = text; },
     harnessProcess: async () => agyProcess,
     eventTime: async () => start - 100,
+    entriesOf: () => async () => [],
+    detach: async () => ({ serving: true }),
   };
   const baseEvent = { conversationId, rootConversationId: conversationId, transcriptPath: '/transcript', artifactDirectoryPath: '/artifacts' };
 

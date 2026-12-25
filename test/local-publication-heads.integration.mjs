@@ -40,7 +40,7 @@ test("a read that listed a member's head before the publication that removed it 
       listings += 1;
       if (listings === 1) await publish(folder, record, { now: publicationStamp });
     };
-    const unread = await readViews(folder, async (views) => ({ mark: views.mark.commit, unread: (await views.head(critic)).unread }), { afterListingTheHeads: publishedOnceListed });
+    const unread = await readViews(folder, async (views) => ({ mark: views.mark.commit, unread: (await views.head(critic)).unread }), { afterListing: publishedOnceListed });
     assert.deepEqual([listings, unread], [2, { mark: 2, unread: [FIRST.toString(), SECOND.toString()] }]);
   } finally {
     record.close();
@@ -52,7 +52,7 @@ test("a member's head removed while the mark stays where it was is refused as a 
   try {
     await publish(folder, record, { now: publicationStamp });
     const removedByAnother = () => rm(path.join(folder.views.heads(critic), '1'));
-    const read = readViews(folder, async (views) => views.head(critic), { afterListingTheHeads: removedByAnother });
+    const read = readViews(folder, async (views) => views.head(critic), { afterListing: removedByAnother });
     await assert.rejects(read, (error) => error instanceof BoardRefusal && error.code === 'bad-record' && /removed while the mark stayed at 1/.test(error.message));
   } finally {
     record.close();

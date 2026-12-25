@@ -1,7 +1,6 @@
 import { asPort } from '../adapter.mjs';
-import { refuseUnlessMayAddress } from '../addressing.mjs';
 import { refuseUnlessRecipient } from '../forwarder/message-shown.mjs';
-import { ASKS, postRequest, readRequest } from '../forwarder/requests.mjs';
+import { ASKS, postRequest, readRequest, requestFileName } from '../forwarder/requests.mjs';
 import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
 import { BoardId } from '../ids.mjs';
 import { requireMemberId } from '../member-id.mjs';
@@ -11,14 +10,20 @@ import { connectBoard } from './connect.mjs';
 import { reconnecting } from './reconnecting.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
-import { STREAM } from './layout.mjs';
+import { BUCKETS, STREAM } from './layout.mjs';
+import { isSettledAsRecorded } from '../records.mjs';
 import { requestsOf } from './request-slots.mjs';
-import { factsRead, handedItem } from '../unreadable.mjs';
+import { factsAnswered, handedItem } from '../unreadable.mjs';
 import { isHeldAt, itemOf, postAt, readableMessage, shownMessage } from './messages.mjs';
-import { readableFilters } from './permissions.mjs';
+import { postFilters } from './permissions.mjs';
+import { publishedListFor } from './member-lists.mjs';
+import { withStates } from '../member-list.mjs';
 import { SUBJECTS } from './subjects.mjs';
+import { thread, threads } from './threads.mjs';
 import { unreadOf } from './unread.mjs';
 import { isRunSuperseded, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
+import { EMPTY_TURN_RECORD, parseTurnRecord, serialiseTurnRecord } from '../turn-record.mjs';
+import { ownRecordOf } from './own-records.mjs';
 import { wakeRecordsOf } from './wake-records.mjs';
 import { natsMemberRecords } from './member-records.mjs';
 import { memberRecordOperations } from '../member-records.mjs';
@@ -51,7 +56,7 @@ const LOOK_PACE_MS = 500;
  * `take` is the member's durable listener: a message is settled for listening by its
  * acknowledgement, and one taken and not acknowledged holds back the later ones and is taken again
  * once the `redelivery` lease has passed. A receiver's unread messages are looked for as `unread.mjs` says,
- * and its member's wake record is kept as `wake-records.mjs` says. A member's record is kept as
+ * and its member's wake record and turn record are kept as `own-records.mjs` says. A member's record is kept as
  * `nats/member-records.mjs` says, and read and written through the operations `member-records.mjs`
  * gives every board, with its harness process checked through `harnessLives`.
  *
@@ -82,10 +87,14 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     post: submitting((client, message) => post(client, connection, message, timing)),
     take: as((client, member, options) => take(client, member, options, timing)),
     markRead: submitting((client, id, reader) => markRead(client, connection, id, reader, timing)),
+    recordInTheLog: submitting((client, member, asked) => recordInTheLog(client, connection, member, asked, timing)),
     heartbeat: members.heartbeat,
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
     memberState: members.memberState,
+    members: as(async (client, reader) => withStates(await listFor(client, reader), members.memberState)),
+    threads: as((client, reader, asked) => { requireCaller(client, reader); return threads(client, asked, members.memberState); }),
+    thread: as((client, reader, id) => { requireCaller(client, reader); return thread(client, id); }),
     facts: as(facts),
     present: members.present,
     ownPresence: members.ownPresence,
@@ -99,18 +108,21 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     armedReceiver: members.armedReceiver,
     unreadCount: as(unreadCount),
     lastWake: as(lastWake),
+    turn: as(turn),
+    changeTurn: as(changeTurn),
     records: as(records),
     mayPost: as(mayPost),
   });
   return { port, close: connection.close };
 }
 
-/** A connection's client, with the member's unread messages and wake record kept over it. */
+/** A connection's client, with the member's unread messages, wake record and turn record kept over it. */
 function withReceiversParts(made) {
   const unreadRef = {};
   const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
   unreadRef.unread = unreadOf(made, made.member, wakes);
-  return { ...made, unread: unreadRef.unread, wakes };
+  const turns = ownRecordOf(made, made.member, { bucket: BUCKETS.turns, empty: EMPTY_TURN_RECORD, parse: parseTurnRecord, serialise: serialiseTurnRecord });
+  return { ...made, unread: unreadRef.unread, wakes, turns };
 }
 
 /** @throws {BoardRefusal} `not-granted` where `member` is not the member whose credential the board was reached with */
@@ -120,32 +132,18 @@ function requireCaller(client, member) {
   }
 }
 
-async function post(client, connection, { from, to, text, replyTo, id }, timing) {
-  requireCaller(client, from);
-  const request = postRequest({ to, text, replyTo });
+async function post(client, connection, { from, to, text, id, recordedBy, ...given }, timing) {
+  const writer = recordedBy ?? from;
+  requireCaller(client, writer);
+  const request = postRequest({ to, text, ...given, recordFrom: recordedBy === undefined ? undefined : from });
   const asked = { message: id ?? BoardId.fresh(timing.clock) };
   const address = { to: request.to, id: asked.message, from };
-  refuseUnlessAddressable(client, address);
   const door = requestsOf(connection, timing.clock, {
     held: (now) => postAt(now, address),
     posted: async (now) => (await readableMessage(now, asked.message))?.post(),
   });
-  const settled = await submitPost(door, asked, request, { from, timing, reachWithin: timing.leases.connection });
+  const settled = await submitPost(door, asked, request, { from: writer, timing, reachWithin: timing.leases.connection });
   return answerOfPost(asked.message.toString(), settled);
-}
-
-/**
- * Refuses a post the member's credential could never see recorded, in the board's own words: one to
- * a member whose id has a length the member addresses no one of, as where it may address no one.
- * The forwarder refuses every other post its grants do not allow, with the same reason.
- *
- * @throws {BoardRefusal} `not-granted`
- */
-function refuseUnlessAddressable(client, address) {
-  const from = requireMemberId(address.from);
-  const to = requireMemberId(address.to);
-  const filter = SUBJECTS.postsFrom(from, to.segments.length);
-  refuseUnlessMayAddress(from, to, readableFilters(client.permissions, from).includes(filter));
 }
 
 async function markRead(client, connection, id, reader, timing) {
@@ -158,10 +156,25 @@ async function markRead(client, connection, id, reader, timing) {
   return submitRead(door, asked, readRequest(), { timing, reachWithin: timing.leases.connection });
 }
 
+async function recordInTheLog(client, connection, member, { about, request }, timing) {
+  requireCaller(client, member);
+  const asked = { message: about, fact: ASKS[request.kind], attempt: BoardId.fresh(timing.clock) };
+  const outcome = SUBJECTS.done(member, requestFileName(asked));
+  const door = requestsOf(connection, timing.clock, { held: async (now) => await isHeldAt(now, outcome) || undefined });
+  return submitRead(door, asked, request, { timing, reachWithin: timing.leases.connection });
+}
+
+async function listFor(client, reader) {
+  requireCaller(client, reader);
+  return publishedListFor(client);
+}
+
 async function facts(client, reader, id) {
   requireCaller(client, reader);
   const found = await readableMessage(client, BoardId.parse(String(id)));
-  return found === undefined ? {} : factsRead(await found.facts());
+  if (found === undefined) return {};
+  const { facts: held, log } = await found.facts();
+  return factsAnswered(held, log());
 }
 
 async function show(client, reader, id) {
@@ -171,10 +184,9 @@ async function show(client, reader, id) {
 
 async function posts(client, reader, from) {
   requireCaller(client, reader);
-  const filters = readableFilters(client.permissions, requireMemberId(from));
-  refuseUnlessMayListPosts(reader, from, filters.length > 0);
-  const stored = (await Promise.all(filters.map((filter) => client.list(STREAM, filter)))).flat().sort((a, b) => a.seq - b.seq);
-  return stored.map(itemOf).filter((item) => item !== undefined);
+  const filter = SUBJECTS.postsFrom(requireMemberId(from));
+  refuseUnlessMayListPosts(reader, from, postFilters(client.permissions).includes(filter));
+  return (await client.list(STREAM, filter)).map(itemOf).filter((item) => item !== undefined);
 }
 
 /**
@@ -190,8 +202,9 @@ async function posts(client, reader, from) {
  *
  * A message taken is the taker's whatever becomes of its acknowledgement, which is published and
  * flushed to the server rather than asked for and waited on, since the server hands the message again
- * where it did not arrive. What the server hands over that is at no message's subject is acknowledged
- * and passed over, so it holds back none of the member's messages.
+ * where it did not arrive. What the server hands over that is at no message's subject, or is
+ * settled as it was recorded (`isSettledAsRecorded`), is acknowledged and passed over, and the next
+ * is looked for at once, whatever is left of the wait, so it holds back none of the member's messages.
  *
  * @param {object} client a member's client
  * @param {import('../member-id.mjs').MemberId} member
@@ -208,8 +221,11 @@ export async function take(client, member, { timeout } = {}, { leases }) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline);
     const pulled = await lookedOnce(client, member, deadline, leases.redelivery);
     const message = pulled === undefined ? undefined : itemOf(pulled);
-    if (message !== undefined) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
-    if (pulled !== undefined) await client.acknowledge(pulled.reply);
+    if (message !== undefined && !isSettledAsRecorded(message)) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
+    if (pulled !== undefined) {
+      await client.acknowledge(pulled.reply);
+      continue;
+    }
     if (clock.now() < paced) await clock.sleep(paced - clock.now());
     if (clock.now() >= deadline) return undefined;
   }
@@ -267,6 +283,16 @@ async function releaseHandOver(client, member, { session, ids, holder }) {
 async function lastWake(client, member) {
   requireCaller(client, member);
   return lastWakeOf((await client.wakes.read()).record);
+}
+
+async function turn(client, member) {
+  requireCaller(client, member);
+  return (await client.turns.read()).record;
+}
+
+async function changeTurn(client, member, change) {
+  requireCaller(client, member);
+  return client.turns.change(change);
 }
 
 async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {

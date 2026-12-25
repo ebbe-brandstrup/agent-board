@@ -20,7 +20,7 @@ const GIVEN = ['--as', 'run/critic', 'hello'];
 const REACHES_NOTHING = new Proxy({}, { get: (_, name) => assert.fail(`the command reached for ${String(name)}`) });
 
 /** A value each placeholder of a form takes. */
-const VALUES = { id: 'run/critic', ms: '5', msg: '01ARYZ6S41TSV4RRFFQ69G5FAV', text: 'hello', name: 'a-name' };
+const VALUES = { id: 'run/critic', ms: '5', msg: '01ARYZ6S41TSV4RRFFQ69G5FAV', text: 'hello', name: 'a-name', thread: '01ARYZ6S41TSV4RRFFQ69G5FAV', into: 'new', ask: 'new' };
 
 /** The arguments of an invocation of `form` with everything it requires but its `left`th requirement. */
 function argumentsWithout(form, left) {

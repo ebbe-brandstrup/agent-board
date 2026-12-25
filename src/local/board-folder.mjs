@@ -16,16 +16,17 @@ const STATE = '.state';
  * - `views`: what the forwarder publishes from the record for members to read in its place
  *   (`publication.mjs`): under `commits`, one file per publication holding the posts and facts it
  *   covers; under `messages`, a link for each record, named by its message and kind, saying where
- *   in a commit file it sits; under `members`, one nested folder per member id segment, holding the
- *   member's heads, the refusals of its requests and its pages of each source of its records; the
+ *   in a commit file it sits; under `threads`, one folder per thread, holding a file for each post
+ *   that was ever in it; under `members`, one nested folder per member id segment, holding the
+ *   member's heads, its entry of each thread it is in, the refusals of its requests and its pages of each source of its records; the
  *   publication mark, `published`, written before the record's file holds anything, so a record with
  *   no mark has lost it; and `.staging`, where the forwarder writes each view before it is put in place.
  * - `forwarders`: the board's forwarder lease (`forwarderLease`), one record saying which forwarder holds the board and
  *   until when, written by whichever forwarder claims, renews or releases it.
  * - `grants`: the grants tables, written by whoever runs the forwarder.
  * - under `members`, one nested folder per member id segment, holding the member's outbox and its
- *   state (its record and its wake record, each kept as `owned-record.mjs` keeps a record), which only that
- *   member writes.
+ *   state (its record, its wake record and its turn record, each kept as `owned-record.mjs` keeps a record), which
+ *   only that member writes.
  *
  * `boardData` names what in the folder holds what the board keeps, each a file, or a folder once it
  * holds anything: the record, the views, the forwarder lease and the members' folders. A folder that
@@ -54,13 +55,16 @@ export function boardFolder(root) {
     state: (member) => memberFolder(member, STATE),
     memberRecord: (member) => memberFolder(member, STATE, 'member'),
     wakes: (member) => memberFolder(member, STATE, 'wakes'),
+    turn: (member) => memberFolder(member, STATE, 'turn'),
     views: Object.freeze({
       root: views,
       staging: path.join(views, '.staging'),
       mark: path.join(views, 'published'),
       commit: (number) => path.join(views, 'commits', String(number)),
       links: path.join(views, 'messages'),
+      thread: (id) => path.join(views, 'threads', id.toString()),
       heads: (member) => memberViews(member, '.heads'),
+      threads: (member) => memberViews(member, '.threads'),
       refusal: (member, request) => memberViews(member, '.refusals', request),
       source: ({ records, of, member }) => memberViews(member, `.${records}-${of}`),
     }),

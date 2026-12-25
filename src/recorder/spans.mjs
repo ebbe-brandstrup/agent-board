@@ -12,19 +12,21 @@ const NANOS_PER_MILLISECOND = 1_000_000n;
 
 /**
  * A fact as the view queues it for its span: its id, its message, kind, time and the fields its kind
- * carries, and its message's thread.
+ * carries, and as `trace` the thread its message was posted in.
  *
- * @typedef {import('./rows.mjs').FactRow & { thread: string }} FactSpanRow
+ * @typedef {import('./rows.mjs').FactRow & { trace: string }} FactSpanRow
  */
 
 /**
  * The OTLP/HTTP JSON request that sends one span per message and one per fact: the trace is the
- * message's thread, whose 128-bit id is the trace id, and the thread is also a message span's
- * `gen_ai.conversation.id`, so a viewer groups a thread's messages as one conversation.
+ * thread the message was posted in, whose 128-bit id is the trace id, and that thread is also a
+ * message span's `gen_ai.conversation.id`, so a viewer groups a thread's messages as one conversation.
+ * A span once sent stays on its trace, so a message moved to another thread stays on the trace it was
+ * posted in, its later facts beside it, and the fact that moved it carries the thread it moved to.
  *
  * A message's span id is the last 64 bits of its message's id, the ULID's random part, and a reply's
  * parent span is the message it answers. A fact's span is a child of its message's span, named for
- * its kind, and its id is the first 64 bits of the SHA-256 of the fact's id (`<message>.<kind>`), so
+ * its kind, and its id is the first 64 bits of the SHA-256 of the fact's id, so
  * the same message or fact always makes the same span. A span starts and ends at its
  * message's or its fact's time. A fact's span carries its message's id, its kind, and each field its
  * kind carries (`carriedFields`) that it knows, as `board.fact.<field>`.
@@ -62,10 +64,10 @@ function messageSpanOf({ id, thread, sender, recipient, replyTo, verifiedBy, at,
 }
 
 function factSpanOf(row) {
-  const { id, message, kind, thread, at } = row;
+  const { id, message, kind, trace, at } = row;
   const known = carriedFields(kind).filter((field) => row[field] !== null && row[field] !== undefined);
   return {
-    traceId: BoardId.parse(thread).hex(),
+    traceId: BoardId.parse(trace).hex(),
     spanId: createHash('sha256').update(id).digest('hex').slice(0, 16),
     parentSpanId: spanIdOf(message),
     name: `board ${kind}`,

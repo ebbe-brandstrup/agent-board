@@ -6,8 +6,8 @@ const [STORED_ON, STORED_AT] = ['Nats-Subject', 'Nats-Sequence'];
 
 /**
  * A stream's or a bucket's stored messages as every read of the board's gives them, and the reads that
- * ask for them by their place: the last on a subject, the first on a filter from a sequence, and the
- * last on each subject a filter matches. Whether a message's headers can be read is judged here alone.
+ * ask for them by their place: the last on a subject, the first on a filter from a sequence, those
+ * that follow it a page at a time, and the last on each subject a filter matches. Whether a message's headers can be read is judged here alone.
  *
  * @typedef {object} StoredMessage a message a stream holds, given whatever it holds: a read fails
  *   only for the server's or the connection's sake, and what cannot be read is refused where it is read
@@ -102,12 +102,24 @@ export async function firstFrom(jsm, stream, filter, seq) {
 /**
  * @param {object} nc a connection `settlingEveryRequest` made
  * @param {{ clock: import('../system-clock.mjs').Clock, within: number }} how as its `requestStored` takes it
+ * @param {string | string[]} filter one or several
  * @returns {Promise<Readonly<StoredMessage>[]>} the last message on each subject `filter` matches in
  *   `stream`. Each arrives on the asker's inbox, and only its headers say its subject and its place,
  *   so where they cannot be read it has neither
+ * @throws {import('@nats-io/jetstream').JetStreamApiError} of code 413 where they are more than one answer holds, by number or by size
  */
 export async function lastMessages(nc, stream, filter, how) {
-  const answers = await nc.requestStored(`$JS.API.DIRECT.GET.${stream}`, JSON.stringify({ multi_last: [filter] }), how);
+  const answers = await nc.requestStored(`$JS.API.DIRECT.GET.${stream}`, JSON.stringify({ multi_last: [filter].flat() }), { ...how, whole: true });
+  return answers.map(asStoredWhereItSays);
+}
+
+/**
+ * @param {{ from: number, most: number }} page the sequence it begins at, and how many messages it gives at most
+ * @returns {Promise<Readonly<StoredMessage>[]>} the next messages on `filter` in `stream`, oldest first,
+ *   each as `lastMessages` gives one; none where the server that answers holds none from there on
+ */
+export async function pageFrom(nc, stream, filter, { from, most }, how) {
+  const answers = await nc.requestStored(`$JS.API.DIRECT.GET.${stream}`, JSON.stringify({ seq: from, next_by_subj: filter, batch: most }), how);
   return answers.map(asStoredWhereItSays);
 }
 

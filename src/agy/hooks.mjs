@@ -3,32 +3,35 @@ import { BoardRefusal } from '../refusal.mjs';
 import { SessionId } from '../session-id.mjs';
 import { jsonObjectOrUndefined } from '../receiver/json-object.mjs';
 import { harnessRow, meaningOf } from '../receiver/harness-rows.mjs';
+import { hookAnswer } from '../receiver/detached.mjs';
 import { readWhatWasShown } from '../receiver/read-door.mjs';
 import { sessionMember } from '../receiver/session-member.mjs';
 import { recordTurnBeside } from '../receiver/state-door.mjs';
 import { stepTells } from '../receiver/step-told.mjs';
 import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from '../receiver/step-wait.mjs';
 import { typedPrompts } from '../receiver/transcript.mjs';
+import { fileApart, promptKept } from '../receiver/turn-command.mjs';
 import { composeEventAnswer, serialiseAgyAnswer } from './event-answer.mjs';
-import { memberIdentity } from './member-brief.mjs';
+import { formatBoardCommand, memberIdentity } from './member-brief.mjs';
 import { reachDecision } from './reach-decision.mjs';
 import { receiverCommand, stopInstruction } from './receiver-command.mjs';
+import { keptTurnStarts, turnStartsFile, withTurnBegun } from './turn-starts.mjs';
 
 /**
  * Each hook agy runs, by the name `board-agy-hook` is given: the agy event it is run for, how it
- * answers an event of its session's member as contribution(s) to `composeEventAnswer`, the part
- * credited if answering throws, whether it records the turn in its own read step (`readStep`),
+ * answers an event of its session's member, each of `answers` giving contribution(s) to `composeEventAnswer` as the part it
+ * is named for, which is credited where it throws and stops no other, whether it records the turn in its own read step (`readStep`),
  * which keeps the reads shown before the turn waits on the board, and whether it records the turn
- * after `answer` runs (`recordsTurnAfterAnswer`). `pre-invocation` sets `recordsTurnAfterAnswer` so
+ * after they ran (`recordsTurnAfterAnswer`). `pre-invocation` sets `recordsTurnAfterAnswer` so
  * `ownPresence` is read before `recordLayer('turn-started')`: recording `turn-started` first marks
  * the member `working` (`present: true`), which would mask a missing receiver on a resumed
  * conversation that had no `SessionStart`.
  */
 const HOOKS = {
-  'session-start': { event: 'SessionStart', errorPart: 'receiver', answer: startConversation },
-  'pre-invocation': { event: 'PreInvocation', errorPart: 'receiver', answer: preInvocationReach, recordsTurnAfterAnswer: true },
-  'post-invocation': { event: 'PostInvocation', errorPart: 'turn', answer: markFramedMessagesRead, recordsTurnInItsReadStep: true },
-  stop: { event: 'Stop', errorPart: 'receiver', answer: sendBackToStartReceiver },
+  'session-start': { event: 'SessionStart', answers: { receiver: startConversation } },
+  'pre-invocation': { event: 'PreInvocation', answers: { receiver: preInvocationReach, conversation: tellOfThePrompt }, recordsTurnAfterAnswer: true },
+  'post-invocation': { event: 'PostInvocation', answers: { turn: markFramedMessagesRead }, recordsTurnInItsReadStep: true },
+  stop: { event: 'Stop', answers: { conversation: fileTheTurn, receiver: sendBackToStartReceiver } },
 };
 
 /**
@@ -48,9 +51,9 @@ const HOOKS = {
  * @param {Record<string, string | undefined>} input.env the session's environment: `BOARD_MEMBER`,
  *   and `PLUGIN_ROOT`, the plugin's folder, which agy sets for its hooks
  * @param {string} input.input the event, a JSON object on standard input
- * @param {{ board: () => Promise<{ port: object, timing: object }>, port: () => Promise<object>, keptReads: (member: import('../member-id.mjs').MemberId) => Promise<import('../receiver/read-door.mjs').KeptReads>, clock: import('../system-clock.mjs').Clock, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number> }} input.io
- *   the board and its port, opened where a hook needs them, the reads kept on this machine for a member, the files of the conversation: its
- *   transcript, and the records `stop` and `post-invocation` keep, whose folder `writeFile` makes where it is missing; and
+ * @param {{ board: () => Promise<{ port: object, timing: object }>, port: () => Promise<object>, keptReads: (member: import('../member-id.mjs').MemberId) => Promise<import('../receiver/read-door.mjs').KeptReads>, begunTurns: (member: import('../member-id.mjs').MemberId) => Promise<import('../receiver/read-door.mjs').KeptReads>, clock: import('../system-clock.mjs').Clock, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number> }} input.io
+ *   the board and its port, opened where a hook needs them, the reads and the turns begun kept on this machine for a member, the files of the conversation: its
+ *   transcript, and the records the hooks keep, whose folder `writeFile` makes where it is missing; and
  *   the agy process the hook runs in, its parent, undefined where it cannot be read; and when the
  *   event was made, as the hook's process started
  * @returns {Promise<{ stdout: string, stderr: string, gaveUp?: true }>} what the hook prints and reports, and whether it
@@ -59,7 +62,7 @@ const HOOKS = {
  */
 export async function agyHook(name, { env, input, io }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal('bad-invocation', `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(', ')}`);
-  const { event: eventName, errorPart, answer, recordsTurnInItsReadStep = false, recordsTurnAfterAnswer = false } = HOOKS[name];
+  const { event: eventName, answers, recordsTurnInItsReadStep = false, recordsTurnAfterAnswer = false } = HOOKS[name];
   const emptyStdout = serialiseAgyAnswer(eventName, composeEventAnswer([]));
   try {
     const member = sessionMember({ env });
@@ -86,7 +89,8 @@ export async function agyHook(name, { env, input, io }) {
       };
     };
     const turnBefore = recordsTurnInItsReadStep || recordsTurnAfterAnswer ? undefined : await recordTurnNow();
-    const contributions = await answeredOrFailure(name, errorPart, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, until }));
+    const contributions = [];
+    for (const [part, answer] of Object.entries(answers)) contributions.push(...await answeredOrFailure(name, part, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, until })));
     const turnContribution = recordsTurnAfterAnswer ? await recordTurnNow() : turnBefore;
     const composed = composeEventAnswer([turnContribution, ...contributions]);
     return {
@@ -137,6 +141,25 @@ function eventOf(input) {
 async function markFramedMessagesRead({ name, input, member, io, turn, until }) {
   const step = await readWhatWasShown({ reachPort: io.port, member, harness: harnessRow('agy'), input, kept: await io.keptReads(member), clock: io.clock, until, turn, readFile: io.readFile, writeFile: io.writeFile });
   return { part: 'turn', stderr: toldLine(name, stepTells(step, meaningOf(harnessRow('agy'), 'PostInvocation'))), ...(step.gaveUp ? { gaveUp: true } : {}) };
+}
+
+/** Tells the agent which message id its prompt takes and how to say what its reply answers (`promptKept`), and keeps where the turn begins. */
+async function tellOfThePrompt({ name, event, member, pluginRoot, io, until }) {
+  if (event.invocationNum === 0) await keepWhereItBegins(event, io);
+  const boardCommand = formatBoardCommand(path.join(requirePluginRoot(pluginRoot), 'board.mjs'));
+  const { context, told, gaveUp } = await promptKept({ member, harness: harnessRow('agy'), event, name: 'PreInvocation', until, boardCommand }, io);
+  return { part: 'conversation', text: context?.text, stderr: toldLine(name, told), ...(gaveUp ? { gaveUp: true } : {}) };
+}
+
+async function keepWhereItBegins(event, io) {
+  const starts = withTurnBegun(await keptTurnStarts(event, io), await io.entriesOf(event.transcriptPath)());
+  await io.writeFile(turnStartsFile(event), JSON.stringify(starts));
+}
+
+/** Has the turn filed once agy has ended it (`fileApart`), and reports where that could not begin. */
+async function fileTheTurn({ input, io }) {
+  const { stderr } = hookAnswer(await fileApart({ input, harness: 'agy', name: 'Stop' }, io));
+  return { part: 'conversation', stderr };
 }
 
 /**

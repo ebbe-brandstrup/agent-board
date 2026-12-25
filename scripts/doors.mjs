@@ -10,10 +10,10 @@ import { frameWording } from '../src/agy/member-brief.mjs';
  * @type {Readonly<Record<string, Readonly<{ folder: string, files: readonly string[], generated: Readonly<Record<string, () => string>>, commands: readonly string[] }>>>}
  */
 export const DOORS = Object.freeze({
-  agy: door({ folder: 'agy-plugin', files: ['plugin.json', 'hooks.json'], generated: { 'rules/AGENTS.md': frameWording }, commands: ['board-agy-hook', 'board-receive'] }),
-  codex: door({ folder: 'codex-hooks', files: ['hooks.json'], commands: ['board-receive', 'board-read', 'board-state'] }),
-  claude: door({ folder: 'claude-plugin', files: ['.claude-plugin/plugin.json', 'hooks/hooks.json'], commands: ['board-read', 'board-receive', 'board-state'] }),
-  pi: door({ folder: 'pi-extension', files: ['board-extension.mjs'], commands: ['board-receive', 'board-read', 'board-state'] }),
+  agy: door({ folder: 'agy-plugin', files: ['plugin.json', 'hooks.json'], generated: { 'rules/AGENTS.md': frameWording }, commands: ['board-agy-hook', 'board-receive', 'board-turn'] }),
+  codex: door({ folder: 'codex-hooks', files: ['hooks.json'], commands: ['board-receive', 'board-read', 'board-state', 'board-turn'] }),
+  claude: door({ folder: 'claude-plugin', files: ['.claude-plugin/plugin.json', 'hooks/hooks.json'], commands: ['board-read', 'board-receive', 'board-state', 'board-turn'] }),
+  pi: door({ folder: 'pi-extension', files: ['board-extension.mjs'], commands: ['board-receive', 'board-read', 'board-state', 'board-turn'] }),
 });
 
 function door({ folder, files, generated = {}, commands }) {

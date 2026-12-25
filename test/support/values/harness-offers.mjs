@@ -7,9 +7,9 @@
  * process with a command typed between turns; telling the board a turn its user
  * aborted has ended; waking the session after an abort with no prompt typed; ending a turn whose
  * model refused it; and recording its harness's end when it exits, between turns, mid-turn or after a
- * message was handed to it.
+ * message was handed to it; and keeping what the owner types to it as threads (`turns` in its row).
  */
-export const OFFERS = Object.freeze(['resume', 'continue', 'fork', 'compactionMidTurn', 'compactionKeepingReceiver', 'restartInProcess', 'abortEndsTurn', 'wakeAfterAbort', 'endOnModelError', 'exitRecorded', 'tellsUser']);
+export const OFFERS = Object.freeze(['resume', 'continue', 'fork', 'compactionMidTurn', 'compactionKeepingReceiver', 'restartInProcess', 'abortEndsTurn', 'wakeAfterAbort', 'endOnModelError', 'exitRecorded', 'tellsUser', 'ownerThreads']);
 
 /**
  * Whether a case of `what` is left out for the harness `setup`, as `node:test`'s `skip` takes it:

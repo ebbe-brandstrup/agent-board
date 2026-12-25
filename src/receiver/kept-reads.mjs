@@ -27,8 +27,17 @@ import path from 'node:path';
  * @returns {{ board: string, member: string }} the folder of the board's kept reads, and the member's
  *   folder within it
  */
-export function keptReadsFolders({ stateFolder, board, member }) {
-  const boardFolder = path.join(stateFolder, 'agent-board', 'kept-reads', digest(board));
+export function keptReadsFolders(input) {
+  return keptFolders('kept-reads', input);
+}
+
+/** Where the turns `member`'s sessions on this machine began are kept, by the same rule as `keptReadsFolders`. */
+export function begunTurnsFolders(input) {
+  return keptFolders('begun-turns', input);
+}
+
+function keptFolders(kind, { stateFolder, board, member }) {
+  const boardFolder = path.join(stateFolder, 'agent-board', kind, digest(board));
   return { board: boardFolder, member: path.join(boardFolder, digest(member.toString())) };
 }
 

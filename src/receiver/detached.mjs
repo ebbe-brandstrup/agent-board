@@ -25,7 +25,7 @@ export function detaches(harness, watching) {
  */
 export function harnessToWatch(harnessProcess) {
   if (harnessProcess !== undefined) return harnessProcess;
-  throw new BoardRefusal('no-harness-process', 'cannot read the harness process this hook runs under, so a receiver started apart from the hook could never tell that its session ended; no receiver was started');
+  throw new BoardRefusal('no-harness-process', 'cannot read the harness process this hook runs under, so what it starts apart from itself could never tell that its session ended; nothing was started');
 }
 
 /**
@@ -41,7 +41,7 @@ export function harnessToWatch(harnessProcess) {
 export function hookAnswer(end) {
   if (end.serving) return new Answer(SERVING, { stdout: '' });
   if (end.status !== null) return new Answer({ serving: false, status: end.status }, { exitCode: end.status, stdout: end.stdout, stderr: end.stderr });
-  throw new BoardRefusal('board-failed', `the receiver was ended by ${end.signal} before it was armed`);
+  throw new BoardRefusal('board-failed', `what this hook started apart from itself was ended by ${end.signal} before it served`);
 }
 
 const SERVING = Object.freeze({ serving: true });

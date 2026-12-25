@@ -52,9 +52,10 @@ async function reportsOfOnePublication() {
 /**
  * The reports a publication of commit 1 makes before its mark: after the mark saying the commit is
  * being published, its read of the commit, its commit file, each of two links, the links' folder sync,
- * each of four pages' read and write, and the critic's head.
+ * each of four pages' read and write, the critic's head, the post's place in its thread, and each of
+ * its two members' entry of the thread.
  */
-const REPORTS_BEFORE_THE_MARK = 1 + 1 + 1 + 2 + 1 + 4 * 2 + 1;
+const REPORTS_BEFORE_THE_MARK = 1 + 1 + 1 + 2 + 1 + 4 * 2 + 1 + 1 + 2;
 
 /**
  * Every folder under the views but the staging folder and the mark's own place: each holds an entry
@@ -88,7 +89,7 @@ function foldersThatGained(before, after) {
   return [...after].filter(([inode, { names }]) => names.some((name) => !(before.get(inode)?.names ?? []).includes(name))).map(([inode, { inside }]) => ({ inode, inside }));
 }
 
-const NOTHING = { post: undefined, delivered: undefined, unread: [], received: [] };
+const NOTHING = { post: undefined, delivered: undefined, unread: [], received: [], threads: [] };
 
 test('a publication reports its progress after each write, and writes its commit file, then its links, pages and heads, and its mark last', async () => {
   const { folder, record } = await boardWithOnePost();

@@ -23,6 +23,9 @@
  * - Each event pi's row maps to the session's turn, and its end event, is given to `board-state`,
  *   which the extension awaits, as pi awaits the extension, so the turn's events reach the record in
  *   the order pi runs them, before pi goes on, for the step's bound at most.
+ * - It follows the session's turns (`piTurns`), as pi alone says who wrote a prompt. It gives `board-turn` each prompt,
+ *   and adds what that answers to what the model is shown, unseen by the user; and it gives it the turns once one has
+ *   ended, which posts it apart from pi, so neither holds pi.
  * - Once the turn's end is recorded, it runs a receiver named for that event, which arms where the
  *   session has no receiver of its own, as after a wake pi took back into its editor.
  * - At `session_shutdown` it first asks its receivers to stop and lets go of them, and then records
@@ -33,11 +36,13 @@
  * the extension did not send, with the signal.
  */
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { HARNESS_ROWS } from '../../src/receiver/harness-rows.mjs';
 import { afterReadAnswered, afterRequestEvent, NOTHING_READ_YET } from '../../src/receiver/reads.mjs';
-import { PI_EVENTS, readEndMeans, receiverEndMeans, stateEndMeans, stepTaken, stepsOn } from '../../src/pi/steps.mjs';
+import { PI_EVENTS, readEndMeans, receiverEndMeans, stateEndMeans, stepTaken, stepsOn, turnEndMeans } from '../../src/pi/steps.mjs';
 import { afterPiEvent, afterReleased, afterWakeSent, KEPT_ENTRY, NOTHING_SENT } from '../../src/pi/taken-back.mjs';
+import { piTurns } from '../../src/turns/pi.mjs';
 
 const PI = HARNESS_ROWS.pi;
 
@@ -90,6 +95,24 @@ export default function boardExtension(pi) {
     told(ctx, means);
   };
 
+  const turns = piTurns(randomUUID);
+  const runTurnDoor = async (name, fields, ctx) => {
+    const means = turnEndMeans(await run('board-turn', ['--event', name], JSON.stringify({ turns: turns.turns(), turn: turns.current(), ...fields })).ended);
+    told(ctx, means);
+    return means.context;
+  };
+
+  /** Gives the model what `board-turn` says of a prompt: beside the prompt that begins a turn, or as a message of its own before one that joins it. */
+  const tellPrompt = async (name, event, ctx) => {
+    const begins = event.streamingBehavior === undefined;
+    const content = await runTurnDoor(name, { prompt: begins ? event.prompt : event.text, begins }, ctx);
+    if (content === undefined) return undefined;
+    const message = { customType: 'agent-board', content, display: false };
+    if (begins) return { message };
+    pi.sendMessage(message, { deliverAs: event.streamingBehavior });
+    return undefined;
+  };
+
   const stopReceivers = () => {
     sessionEnded = true;
     for (const child of receivers) stopAndLetGo(child);
@@ -100,14 +123,19 @@ export default function boardExtension(pi) {
     'start-receiver': (_name, _event, ctx, { args }) => startReceiver(ctx, args),
     read: (name, event, ctx) => readWhenAnswered(name, event, ctx),
     'record-state': (name, event, ctx, { args }) => recordState(name, event, ctx, args),
+    'tell-prompt': tellPrompt,
+    'file-turn': async (name, _event, ctx) => { await runTurnDoor(name, {}, ctx); },
   };
   for (const name of PI_EVENTS) {
     pi.on(name, async (event, ctx) => {
       const after = afterPiEvent(taken, { name, event, pending: ctx.hasPendingMessages(), entries: () => ctx.sessionManager.getBranch() });
       kept(after);
+      turns.take(name, event, ctx);
+      let answer;
       for (const step of stepsOn(name, event, after)) {
-        if (stepTaken(step, { sessionEnded })) await take[step.step](name, event, ctx, step);
+        if (stepTaken(step, { sessionEnded })) answer = await take[step.step](name, event, ctx, step) ?? answer;
       }
+      return answer;
     });
   }
 }

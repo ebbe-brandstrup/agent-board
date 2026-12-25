@@ -28,6 +28,7 @@ export class OwnFolders {
     this.state = folder.state(member);
     this.memberRecord = folder.memberRecord(member);
     this.wakes = folder.wakes(member);
+    this.turn = folder.turn(member);
     Object.freeze(this);
   }
 }

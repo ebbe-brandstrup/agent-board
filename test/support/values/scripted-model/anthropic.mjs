@@ -5,7 +5,7 @@
 
 /**
  * The turn a Messages request carries: the last message of the user's side, past the system
- * messages a harness may put after it, read as whether it holds a tool's result and its text: the
+ * messages and the board's own context a harness may put after it, read as whether it holds a tool's result and its text: the
  * text of each tool result and each text part, in order, so a wake is read wherever it is shown.
  *
  * @param {{ messages: { role: string, content: string | object[] }[] }} request the request's body
@@ -13,7 +13,7 @@
  * @throws {Error} where the request holds no message of the user's side
  */
 export function anthropicTurn(request) {
-  const last = request.messages.filter(({ role }) => role !== 'system').at(-1);
+  const last = request.messages.findLast((message) => message.role !== 'system' && !isAddedContext(message));
   if (last?.role !== 'user') throw new Error('a Messages request ends with a message of the user side');
   const parts = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content;
   return {
@@ -21,6 +21,9 @@ export function anthropicTurn(request) {
     text: parts.map(textOfPart).filter((text) => text !== undefined).join('\n'),
   };
 }
+
+/** Whether a message is what the board's door tells an agent beside its prompt, which pi gives its model as a message of the user's side, told from a prompt by its words alone. */
+const isAddedContext = ({ content }) => Array.isArray(content) && content.length === 1 && /^agent-board keeps \S+'s conversations with you/.test(content[0].text ?? '');
 
 /** The text of a message's part: a text part's own, and a tool result's, whether given whole or as parts; none for any other. */
 function textOfPart(part) {
