@@ -82,6 +82,8 @@ one kind of fact, one step to the forwarder's pass, and one command, and it rais
   as anyone may still write to it; they take next to no room. Without the entry the member is no member: a post to it is refused as to any
   stranger, nothing says it was retired, and what was not yet returned never is.
 - **A retired member is still a member.** It may post, read and list as its grants say. Only what is sent to it changes.
+  What its owner types to its running session it still records, as a post from the owner that is read as it is recorded:
+  nobody sent that through the board, and it waits for no session.
 
 ### P-REFUSED: a post to a retired member
 
@@ -117,7 +119,8 @@ message is unread until its caller marks it read.
 
 **A returned message leaves the member's mailbox.** A message is unread while it has neither a read nor a return, and
 that one rule answers every place that asks: what a receiver is handed and what it leaves out as it commits a wake, how
-many messages wait, which hand-overs a wake record still keeps, and what an inbox lists as unread. So a message returned
+many messages wait, which hand-overs a wake record still keeps, how many of a thread's messages are unread, and what an
+inbox lists as unread. So a message returned
 between a receiver's look and its wake is left out of the wake, as one read then is. One returned after that has been handed over, and may still be
 read. The message stays in the record, whole, to be shown to whoever may read it.
 
@@ -144,7 +147,8 @@ returned. A post refused meanwhile stays refused under its id, as every refused 
 
 `board state`, `board present` and `board heartbeat`, and the door that gives a harness the same state, say today that a
 message waits for the member's next session. For a retired member that is false, so each also gives `retiredTo`, the
-successor, and a `means` that says to write to it. What the member's session is doing is still given, since it can be running as its member is retired.
+successor, and a `means` that says to write to it. A list of members, and of who else is in a thread, gives each one's
+state too, so it names the successor of a retired one and says once what being retired means. What the member's session is doing is still given, since it can be running as its member is retired.
 
 On the local board a command reads the tables. On NATS a member does not hold them, so the forwarder publishes each
 retired member with its successor, and every member may look one up by its id, as it may a member's presence. The forwarder makes what is published equal to the tables in each pass, once it has decided the pass's requests. An undone retirement is published as
@@ -192,13 +196,10 @@ room for the rest of the line and stays under the server's own bound. It is the 
 the limit is not raised again; a member that needs more needs grants that name a group, which the roadmap holds. The
 agents a coordinator's credential then holds, measured by issuing it:
 
-| Ids of the coordinator and its agents | Inbox and posts read, agents addressing ids of one length | The same, of two lengths | Inbox alone read |
-| --- | --- | --- | --- |
-| 28 and 47 characters | 361 | 264 | 573 |
-| 9 and 15 characters | 479 | 349 | 754 |
-
-A length is an id's number of segments: a `read` grant takes room for each length its member may address, as it does
-without this effort.
+| Ids of the coordinator and its agents | Inbox and posts read | Inbox alone read |
+| --- | --- | --- |
+| 28 and 47 characters | 369 | 579 |
+| 9 and 15 characters | 490 | 765 |
 
 **An installation changes its server before it issues longer credentials.** It sets `max_control_line` to 1 MiB and
 reloads the server's configuration, which ends no connection. One whose credentials are all short may keep a shorter
@@ -267,6 +268,8 @@ every change of form.
 | Finding a message by its id on NATS, for `show`, `facts` and a reply | a member reads few enough others to ask one after another | they are asked together |
 | A local board whose forwarder a system starts on a request | only a request gives the forwarder work | a change to the grants tables starts it too, and a forwarder about to end idle looks for a member they retire that it has not settled |
 | An installation that keeps its 64 KiB line | every credential the board issues connects | those that fit still do, and a longer one is refused as it is issued |
+| `board members`, and a listing of threads | a member's state says what becomes of a post to it, and a post is unread until it is read | a retired member is given with its successor, and a returned post is not unread |
+| An owner's words, recorded by the member they were typed to | the grants let the member record them | unchanged for a retired member |
 | The recorder | a reader's records are what it sent, was sent, and what those it reads sent | and what was sent to those whose inbox it reads |
 | Faults in the tables | a fault leaves a member without grants | a retirement's fault takes only the retirement |
 

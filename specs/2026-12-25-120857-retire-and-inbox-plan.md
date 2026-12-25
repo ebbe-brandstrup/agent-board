@@ -20,25 +20,27 @@ can be made to take, and issuing one proves that the server takes it.
 
 ## Implementation handoff
 
-- **Branch:** `implement/retire-and-inbox`, merging into `main`.
+- **Branch:** `implement/retire-and-inbox`, merging into `main`. It left `main` at `3183df2`; the tasks are built on the
+  merge of that, `34244b2`.
 - **Order:** T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11. T6 needs T1 and, for its NATS part, T5; T7 needs none; T8 needs T1
   and T7.
 - **A board made from a commit of this branch** is discarded once a later task changes what is stored: T2 names the form
   once for the branch, and T4 and T6 change what it holds.
 - **Gates:** `node --run quick-gate` on each task, and the integration files the task names. The full gate runs once, at
   the final commit.
-- **Shared files.** The owner-threads effort changes `src/grants.mjs`, `src/records.mjs`, `src/forwarder/decisions.mjs`,
-  `src/nats/permissions.mjs`, `src/subcommands.mjs`, `src/board-form.mjs` and the recorder's view too. Merge `main` before
-  a task that touches one; what conflicts is merge work. Two efforts that raise a form to the same number do not
-  conflict, and a board of one would then be read by the other, so T2 names the board's form in words, and each merge of
-  `main` checks both forms against what `main` holds.
-- **Where the user's documentation goes is open.** The `README.md` steps below say what a reader must be told; where it
-  is told waits for the captain's answer.
-- **What owner-threads changes under T8, once `main` holds it.** A NATS address names its recipient in one token, so one
-  sender's posts are one filter whoever they are to. The design's table then has one size where it has two, and A58's
-  case one kind of recipient: measure both again. `mayPostUnder` reads back from a credential whether its member may
-  post. It must not take a member's listing of its own inbox for a sign that it may not: T8 adds a case that a poster
-  which lists its own inbox is still read as one that may post.
+- **Forms.** Two efforts that raise a form to the same number do not conflict, and a board of one would then be read by
+  the other, so T2 names the board's form in words, and each merge of `main` checks both forms against what `main` holds.
+- **`README.md` is held.** Where a user is told of this waits for the captain's answer. Until then a task adds to
+  `README.md` only what `check:docs` refuses to pass without, which is the row of a new command's form, and says what it
+  added. Every other `README.md` step below states what a reader must be told, and is done once the answer is here. The
+  commands' own contracts, `KNOWN_LIMITATIONS.md`, `TECH_DEBT.md` and `TESTING.md` are not held.
+- **What `main` brought after this plan was written,** each taken up in the task named:
+  - A NATS address names its recipient in one token, so one sender's posts are one filter whoever they are to (T8).
+  - A thread's entry counts what its member has not read (T4), and `board members` and a listing of threads give a
+    member's state beside `board state` (T6).
+  - A member records what its owner typed to it as a post from the owner to itself, delivered and read at once (T3).
+  - A NATS pass steps past a fault of one step's own work through `steppedPast` in `src/nats/forwarding.mjs`, and
+    publishes to each member whom it may address through `publishedLists` in `src/nats/member-lists.mjs` (T5, T6).
 
 ## Global constraints
 
@@ -139,7 +141,7 @@ recorder's list of kinds and of what a span carries); tests `test/records.test.m
   says which that is from the kinds held, reading none.
 - `CARRIED_FIELDS` gains `successor`, given as text as the others are, which the recorder's row and the span attribute `board.fact.successor` follow. The
   view names a fact's columns by hand, in its schema, its insert and what applies a row, so each gains it.
-  `VIEW_FORM` is `3`, or the first number above what `main` holds, and `BOARD_FORM` is `'5-returned'`.
+  `VIEW_FORM` is `4`, and `BOARD_FORM` is `'7-returned'`.
 
 - [ ] **Failing cases,** in `test/records.test.mjs`: `A52 a message's outcome is read, then returned, then
   undeliverable`, over every subset of the three; `A52 no outcome is recorded over itself or one that outranks it`:
@@ -149,8 +151,8 @@ recorder's list of kinds and of what a span carries); tests `test/records.test.m
   says what to do`: undeliverable beside returned, returned beside read, and undeliverable beside read each keep their
   fields and lose their `means`.
 - [ ] **Failing cases,** in the recorder's files: `A59 a returned fact's row, view and span carry its successor`; `A60 a
-  view of form 2 is refused bad-view and left as it is`. In `test/local-folder-form.test.mjs`, the case that
-  refuses another form takes `'4'`, and what `main` holds by then, among its forms, and A60 in its title; the NATS board's
+  view of form 3 is refused bad-view and left as it is`. In `test/local-folder-form.test.mjs`, the case that
+  refuses another form takes `'6'` among its forms, and A60 in its title; the NATS board's
   refusal of another form stands in `test/nats-provision.integration.mjs`.
 - [ ] **Update** A24 in `test/flows/could-not-deliver.flow.mjs`: after the read, the undeliverable fact is the earlier one
   without its `means`.
@@ -168,14 +170,15 @@ recorder's list of kinds and of what a span carries); tests `test/records.test.m
 
 **Consumes:** T1's `successorOf`. **Produces:** `refuseWhereRetired(to: MemberId, successor: MemberId | undefined)` in
 `src/addressing.mjs`, throwing `retired` with the reason `<to> is retired and takes no posts; ` and then
-T1's `whereToWriteInstead`. `checkPost` asks it only where the board holds nothing under the id.
+T1's `whereToWriteInstead`. `checkPost` asks it only where the board holds nothing under the id, and only of a post
+sent to another: one a member records for its owner is read as it is recorded, so it never waits for the member.
 
 - [ ] **Failing cases,** in `test/forwarder.test.mjs`: `A51 a post to a retired member is refused retired, naming its
   successor`; `A51 a sender that may not address a retired member is refused not-granted, and told nothing of the
   retirement`: the reason holds neither `retired` nor the successor; `A51 a recorded post asked for again after its
   recipient was retired is settled`; `A51 a recorded post whose text cannot be read is told so when
   asked for again, its recipient retired or not`; `a reply to a retired member is refused, and records nothing about its parent`; `a
-  retired member's own post and read are decided as any member's`.
+  retired member's own post and read, and what it records from its owner, are decided as any member's`.
 - [ ] **Run** `node --test test/forwarder.test.mjs test/addressing.test.mjs`; fail, implement, green; `node --run
   check:docs`. **Build. Commit.**
 
@@ -212,6 +215,8 @@ contracts say only a read takes a message off the unread), `TECH_DEBT.md`, `src/
 - `appendOutcomes(record, facts, sayFault)` in `src/local/undeliverable.mjs`, in place of `appendUndeliverable`, for
   either of the forwarder's kinds. The store's `append` gives it at most 500 facts at a
   time, each a commit, and calls `progressed` between them, so a long mailbox does not hold the forwarder past its lease.
+- A thread's `unread` in `src/threads.mjs` counts the posts to its member for which `isUnread` holds, and what the local
+  board reads of a thread (`OF_THREADS` in `src/local/record-threads.mjs`) includes the returned fact.
 - `readAmong`, which asks for the returned fact beside the post and the read, drops a hand-over, and `isReadAsFarAsKnown` leaves a message out of a wake, where `isUnread` is false of its
   facts. Both are renamed for that.
 
@@ -227,6 +232,8 @@ step, and the pass publishes again where either wrote.
 - [ ] **Failing case,** in `test/local-forwarder-idle.integration.mjs`: `a forwarder ending idle whose last look finds a
   member retired since its last pass takes its record again and returns its messages`, the table changed as the look
   begins.
+- [ ] **Failing case,** in `test/threads.test.mjs`: `A54 a returned message is not counted among a thread's unread`; and in
+  the returned suite, `A54 a listing of threads counts a returned message as not unread`.
 - [ ] **Failing case,** in `test/receiver-wakes.test.mjs`: `A54 a message returned after it was gathered is left out of
   the wake`.
 - [ ] **Failing cases,** in the returned suite, run on the local board here and on NATS by T5:
@@ -323,16 +330,25 @@ the members. A run that starts lists all retired members at once, which took the
 - `withRetirement(answer, { member, successor })` in `src/member-state.mjs`: the answer as it is without a successor, otherwise with
   `retiredTo` and `means` in place of any it had. `meaningOfRetirement(member, successor)` in `src/records.mjs` says: the member
   is retired, a post to it is refused, what it had not read is returned to its senders, and T1's `whereToWriteInstead`.
+- `withStates` in `src/member-list.mjs` asks for each member's successor beside its state and gives `retiredTo` where there
+  is one, so `board members` and the participants of a listing of threads say it alike; `statesSaid` leaves a retired
+  member's state out and gives once, under `retired`, what being retired means and that each names its successor.
 - `retirementChanges({ stated: Map<string, string>, published: Map<string, string> }) -> [string, string][]`, the keys to
   write with their values, an undone retirement's being empty, in `src/nats/retirements.mjs`, with what reads the bucket from where the run last read it, as
   `issuedMembers` in `src/nats/forwarding.mjs` does, reporting progress as it reads.
+
+`publishedLists` in `src/nats/member-lists.mjs` already keeps a bucket equal to the tables over a run's passes: it reads what
+is held before the tables are read, and writes on the revision it read, so a paused forwarder never puts an older value in
+the place of a newer one. A retirement is published with the same guarantee, through that part made to serve both rather
+than a second one beside it; `retirementChanges` is then what this bucket is to hold.
 
 The key is the member's, as in `presence`, and the value the successor's id, or empty. No key is removed, since a removal's
 marker lapses and a forwarder reading on from its place would miss it. The pass publishes once its requests are decided and before it returns messages, so a slow or failing write holds up no
 request. A fault in it is met as one in returning is. A member's credential may get any key of the
 bucket and write none; the forwarder may write them all.
 
-- [ ] **Failing cases:** in `test/member-state.test.mjs`, `A55 a retired member's state, presence and heartbeat name its
+- [ ] **Failing cases:** in `test/member-list.test.mjs`, `A55 a retired member is listed with its successor, and what its state
+  means is not said for it`; in `test/member-state.test.mjs`, `A55 a retired member's state, presence and heartbeat name its
   successor and say to write to it, whatever its session is doing`, over a working, a deaf and an absent one; in
   `test/nats-retirements.test.mjs`, `what is published is made equal to the tables`: a new, a changed, an undone and an
   unchanged retirement, and one another forwarder undid; `a fault of the board's own work in publishing is said, and the messages are returned`; in `test/nats-permissions.test.mjs`, `a member looks up any retirement and writes none`; in the
@@ -393,11 +409,11 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
   recorders and the server's other accounts, since a reload that lowers it closes connections; to let only trusted
   networks reach it; and that a member on a slow link with a long credential needs a longer `authorization` timeout.
 - [ ] **TECH_DEBT:** "On NATS, a recorder's credential reads at most about thirty members" is rewritten to what then holds.
-  A credential is bounded at 1 MiB by the server itself: a recorder reads at most 732 members with 14-character ids, and
-  a member that may post 1,313, measured as the entry says. What stays owed is the design's cost of a long line, before
+  A credential is bounded at 1 MiB by the server itself: a recorder reads at most 763 members with 14-character ids, and
+  a member that may post 1,379, measured as the entry says. What stays owed is the design's cost of a long line, before
   login and for each connection. It is revisited with grants by prefix or group, which shorten the credential and let the
   line come down. It gives the design's cost of a listing too, and says that a recorder of hundreds of members takes
-  seconds a pass, so 732 is what fits and not what serves. The entry after it, on a watching recorder's consumers, says "The member limit above bounds N", which
+  seconds a pass, so 763 is what fits and not what serves. The entry after it, on a watching recorder's consumers, says "The member limit above bounds N", which
   now bounds little: it says so, with the same cost.
 - [ ] **Run** `node --test test/nats-credential.test.mjs test/nats-messages.test.mjs test/nats-connection.integration.mjs
   test/nats-doors.integration.mjs`; fail, implement, green; `node --run check:docs`. **Build. Commit.**
@@ -420,8 +436,8 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
 
 - [ ] **Failing cases,** in `test/nats-permissions.test.mjs`: `A58 an inbox grant lets a member get and list one member's
   messages and unread entries and get its facts, and nothing of another's`; `A58 a coordinator of a 28-character id with 200 agents of
-  47-character ids, each addressing ids of two lengths, read and inbox both, has a credential the issuer mints`, below the
-  264 measured so that a later permission has room.
+  47-character ids, read and inbox both, has a credential the issuer mints`, below the 369 measured so that a later
+  permission has room; and `a poster that lists its own inbox is still read as one that may post`, over `mayPostUnder`.
 - [ ] **Failing case,** in `test/nats-server-permissions.integration.mjs`: `A58 the server lets a member list an inbox it
   is granted, and refuses one it is not`.
 - [ ] **Run** both files; fail, implement, green; then `test/board-port-nats.integration.mjs` and
@@ -522,4 +538,6 @@ member whose inbox it may read.
 - [ ] **Move the design and this plan** to `specs/done/`, correct the links in and to them, and add the `EFFORTS.md` entry
   `### retire-and-inbox — <date>` under its month: prose on what was delivered and learned, then a line linking design,
   plan and journal.
+- [ ] **What `README.md` still owes,** where the captain's answer has not come: an entry of `ROADMAP.md` with what a reader
+  must be told, taken from the held steps above, so it outlives this plan.
 - [ ] **Commit,** then run the full gate at that commit.

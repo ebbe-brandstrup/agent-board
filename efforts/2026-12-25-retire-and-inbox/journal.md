@@ -281,3 +281,25 @@ unanswered step of the request walk is said and the walk begun again at the next
 Open for the captain: approving the plan; accepting that a member which only listens has what it handled returned as
 unread; whether a running keeper takes a replacement credential, which is not in this plan. Where the documentation goes
 waits for the readme session.
+
+## 2026-12-25: approved, and `main` merged before the build
+
+The captain approved the plan, the `listen` limitation included. `README.md` is held until the captain's own session on it
+says where this is documented; only what `check:docs` forces goes in.
+
+`main` was merged with agy-parity and owner-threads (`34244b2`), with no conflict, and the quick gate passes on it. It holds
+board form 6 and view form 3, so this effort's are `'7-returned'` and 4.
+
+- **The agents a credential holds, measured again** by encoding what the issuer would mint with T8's grants added: 369 with
+  28- and 47-character ids and 490 with 9 and 15, inbox and posts read; 579 and 765 with the inbox alone. A recipient is one
+  token now, so how many lengths of id an agent addresses no longer counts. A recorder with 14-character ids reads 763, a
+  member that may post 1,379.
+- **Three places the design's own rules reach and the plan did not know of,** decided here from those rules, each reversible:
+  - A thread's count of unread posts follows the one rule for unread, so a returned post leaves it.
+  - `board members` and the others in a thread are given with a state, whose meaning says to wait. A retired one is given
+    with its successor instead.
+  - A post a member records for its owner is not refused `retired`. The refusal exists because a post would wait for a
+    session that never comes, and a recorded one is read as it is recorded. Refusing it would lose an owner's words typed to
+    a session still running.
+- **One publisher for what a NATS board tells its members of the tables.** The part that publishes whom each may address
+  already keeps the guarantee a retirement needs against a paused forwarder, so T6 makes it serve both.
