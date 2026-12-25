@@ -1,15 +1,10 @@
 import { EMPTY_WAKE_RECORD, handedIds, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
-import { isLive } from './stream-views.mjs';
-import { listedEntryOf, writtenOnRevision } from './key-revisions.mjs';
 import { BUCKETS } from './layout.mjs';
-import { SUBJECTS } from './subjects.mjs';
+import { ownRecordOf } from './own-records.mjs';
 
 /**
- * A member's wake record on the NATS board (`wake-record.mjs`): one key in the `wakes` bucket,
- * written only with the member's credential. A change is committed against the revision it was made
- * from, which the bucket refuses where another write came first, so of receivers changing the
- * record at once exactly one commits on each revision and the other changes the record again. It is
- * read through the bucket's stream leader, so a read after a commit sees it.
+ * A member's wake record on the NATS board (`wake-record.mjs`), its key in the `wakes` bucket, kept as
+ * `own-records.mjs` says.
  *
  * @param {object} client a member's client
  * @param {import('../member-id.mjs').MemberId} member
@@ -17,40 +12,14 @@ import { SUBJECTS } from './subjects.mjs';
  *   board holds read
  */
 export function wakeRecordsOf(client, member, readAmong) {
-  const key = SUBJECTS.memberKey(member);
-
-  /**
-   * @returns {Promise<{ record: import('../wake-record.mjs').WakeRecord, revision: number }>} the record,
-   *   and the revision of the key's last entry, 0 where it has none
-   */
-  async function read() {
-    const entry = await listedEntryOf(client, { bucket: BUCKETS.wakes, key });
-    if (entry === undefined) return { record: EMPTY_WAKE_RECORD, revision: 0 };
-    return { record: isLive(entry) ? parseWakeRecord(new TextDecoder().decode(entry.data)) : EMPTY_WAKE_RECORD, revision: entry.seq };
-  }
-
-  /**
-   * Changes the record and commits it whole, changing it again where another commit came first.
-   *
-   * @param {(record: object, read: Set<string>) => object | undefined} change undefined refuses the change
-   * @returns {Promise<boolean>} whether the change was committed
-   */
-  async function change(changeOf) {
-    for (;;) {
-      const { record, revision } = await read();
-      const changed = changeOf(record, await readAmong(handedIds(record)));
-      if (changed === undefined) return false;
-      if (await committed(revision, serialiseWakeRecord(changed))) return true;
-    }
-  }
-
-  /** Writes the record where the key's last entry is still `revision`, as `writtenOnRevision` says. */
-  function committed(revision, text) {
-    return writtenOnRevision(client, { bucket: BUCKETS.wakes, key, revision, text }, async () => {
-      const now = await read();
-      return { text: serialiseWakeRecord(now.record), revision: now.revision };
-    });
-  }
-
-  return { read, change };
+  const { read, change } = ownRecordOf(client, member, { bucket: BUCKETS.wakes, empty: EMPTY_WAKE_RECORD, parse: parseWakeRecord, serialise: serialiseWakeRecord });
+  return {
+    read,
+    /**
+     * @param {(record: object, read: Set<string>) => object | undefined} changeOf the record changed, given
+     *   the ids it holds that are read; undefined refuses the change
+     * @returns {Promise<boolean>} whether the record is as the change makes it
+     */
+    change: async (changeOf) => (await change(async (record) => changeOf(record, await readAmong(handedIds(record))))) !== undefined,
+  };
 }

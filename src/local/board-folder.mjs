@@ -25,8 +25,8 @@ const STATE = '.state';
  *   until when, written by whichever forwarder claims, renews or releases it.
  * - `grants`: the grants tables, written by whoever runs the forwarder.
  * - under `members`, one nested folder per member id segment, holding the member's outbox and its
- *   state (its record and its wake record, each kept as `owned-record.mjs` keeps a record), which only that
- *   member writes.
+ *   state (its record, its wake record and its turn record, each kept as `owned-record.mjs` keeps a record), which
+ *   only that member writes.
  *
  * `boardData` names what in the folder holds what the board keeps, each a file, or a folder once it
  * holds anything: the record, the views, the forwarder lease and the members' folders. A folder that
@@ -55,6 +55,7 @@ export function boardFolder(root) {
     state: (member) => memberFolder(member, STATE),
     memberRecord: (member) => memberFolder(member, STATE, 'member'),
     wakes: (member) => memberFolder(member, STATE, 'wakes'),
+    turn: (member) => memberFolder(member, STATE, 'turn'),
     views: Object.freeze({
       root: views,
       staging: path.join(views, '.staging'),

@@ -9,6 +9,7 @@ import { answerOfPresence } from './member-state.mjs';
 import { fieldsGiven } from './post-fields.mjs';
 import { BoardId } from './ids.mjs';
 import { BoardRefusal } from './refusal.mjs';
+import { isAThreadOfTheBoard, withDeclared, withSaid } from './turn-record.mjs';
 import { DEFAULT_THREADS, MAX_THREADS } from './thread-listing.mjs';
 
 /** What any command that opens the board may be refused for. */
@@ -130,6 +131,33 @@ export const SUBCOMMANDS = commandTable({
     prints: `{ reopened }, the thread, once recorded. ${WAITS}`,
     refuses: { ...REQUEST_REFUSALS, 'unknown-thread': NOT_ITS_THREAD },
     run: async ({ thread, as }, io) => logged(io, as, thread, reopenRequest(), { reopened: thread }),
+  },
+  ask: {
+    form: '<ask> --as <id> [--message <msg>]',
+    does: 'Says, during a turn of the member <id>, which ask of the owner the reply that ends the turn is for: the thread <ask>, `new` for one of its own, or `none` where it is for no ask of the owner, and then it is not posted unless the turn holds a message of the owner. Run it again to send the reply to one more ask. With --message it says instead which ask one of the messages the owner typed in this turn belongs to, `new` giving that message a thread of its own. Nothing is posted before the turn ends; what is not said is filed by default.',
+    prints: '{ ask, message }, what was said, once it is kept for the end of the turn.',
+    refuses: { ...MEMBER_REFUSALS, 'bad-invocation': '<ask> is not a thread id, `new` or `none`; --message is not a message typed in this turn, or is given with `none`', 'unknown-thread': 'the board holds no such thread, or no message to or from <id> is in it now' },
+    run: async ({ ask, as, message }, io) => {
+      const port = await io.port();
+      const said = { ask: String(ask), message: message?.toString() };
+      await port.changeTurn(as, async (record) => {
+        const changed = withSaid(record, said);
+        if (isAThreadOfTheBoard(record, said.ask)) await port.thread(as, ask);
+        return changed;
+      });
+      return said;
+    },
+  },
+  typed: {
+    form: '--as <id> [--ref <reference>] <text>',
+    does: 'Declares, before a program types <text> into the session of the member <id>, that the owner did not type it, so it is not posted as from the owner. A <text> of `-` is read from standard input. Each declaration covers one prompt of that text, whatever its line endings and the space around it, and may be made before the session has started. --ref <source>:<id> names where the program keeps the text; a post made of the reply then carries it.',
+    prints: '{ declared: true } once it is kept.',
+    refuses: { ...MEMBER_REFUSALS, 'too-large': "the text is over the board's limit for a message; `why` gives it", 'bad-field': '--ref is not two short lines; `why` says which' },
+    run: async ({ as, ref, text }, io) => {
+      const declared = { id: BoardId.fresh(io.clock).toString(), text: text === '-' ? await io.readStdin() : text, ...(ref === undefined ? {} : { ref }) };
+      await (await io.port()).changeTurn(as, (record) => withDeclared(record, declared));
+      return { declared: true };
+    },
   },
   threads: {
     form: '--as <id> [--open] [--kind <kind>]... [--project <line>] [--effort <line>] [--after <text>] [--limit <count>]',

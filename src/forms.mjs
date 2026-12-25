@@ -15,7 +15,8 @@ const KINDS = {
   msg: boardIdFromInvocation,
   msgs: boardIdsFromInvocation,
   thread: boardIdFromInvocation,
-  into: threadOrNew,
+  into: threadOr('new'),
+  ask: threadOr('new', 'none'),
   text: (text) => text,
   name: nonEmptyText,
   file: nonEmptyText,
@@ -36,7 +37,7 @@ const UNITS = /\[--(?<optionalName>[a-z-]+)(?: <(?<optionalKind>[a-z]+)>)?\](?<r
  * Reads a subcommand's form as its help writes it, such as `<msg> --as <id> [--timeout <ms>]`:
  * `--name <kind>` is a required option, `[--name <kind>]` an optional one, `[--name <kind>]...` one that may be given again, `[--name]` a flag and
  * `<kind>` a positional named for its kind. The kinds are `id` (a member id), `ms` (a whole number
- * of milliseconds), `count` (a whole number, 0 among them), `kind` (a kind of thread, of `THREAD_KINDS`), `msg` (a message's board id), `msgs` (board ids separated by commas, each kept once), `thread` (a thread's id, which is its first message's), `into` (a thread's id, or `new`), `line` (a short line,
+ * of milliseconds), `count` (a whole number, 0 among them), `kind` (a kind of thread, of `THREAD_KINDS`), `msg` (a message's board id), `msgs` (board ids separated by commas, each kept once), `thread` (a thread's id, which is its first message's), `into` (a thread's id, or `new`), `ask` (a thread's id, `new` or `none`), `line` (a short line,
  * `isShortLine`), `field` (`<key>=<value>`, split at the first `=`), `reference` (`<source>:<id>`, split at the first `:`), `text`, `name` (non-empty text naming
  * something outside the board, such as a harness or its session), `file` (non-empty text naming a file), and `process` (a harness process's
  * identity, `{ host, pid, startedAt }` as JSON, as a receiver records it).
@@ -170,8 +171,8 @@ function splitAtFirst(text, mark) {
   return at === -1 ? [text] : [text.slice(0, at), text.slice(at + mark.length)];
 }
 
-function threadOrNew(text) {
-  return text === 'new' ? text : boardIdFromInvocation(text);
+function threadOr(...words) {
+  return (text) => (words.includes(text) ? text : boardIdFromInvocation(text));
 }
 
 function boardIdFromInvocation(text) {

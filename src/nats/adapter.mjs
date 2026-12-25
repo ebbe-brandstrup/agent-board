@@ -10,7 +10,7 @@ import { connectBoard } from './connect.mjs';
 import { reconnecting } from './reconnecting.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
-import { STREAM } from './layout.mjs';
+import { BUCKETS, STREAM } from './layout.mjs';
 import { isSettledAsRecorded } from '../records.mjs';
 import { requestsOf } from './request-slots.mjs';
 import { factsAnswered, handedItem } from '../unreadable.mjs';
@@ -22,6 +22,8 @@ import { SUBJECTS } from './subjects.mjs';
 import { thread, threads } from './threads.mjs';
 import { unreadOf } from './unread.mjs';
 import { lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
+import { EMPTY_TURN_RECORD, parseTurnRecord, serialiseTurnRecord } from '../turn-record.mjs';
+import { ownRecordOf } from './own-records.mjs';
 import { wakeRecordsOf } from './wake-records.mjs';
 import { natsMemberRecords } from './member-records.mjs';
 import { memberRecordOperations } from '../member-records.mjs';
@@ -54,7 +56,7 @@ const LOOK_PACE_MS = 500;
  * `take` is the member's durable listener: a message is settled for listening by its
  * acknowledgement, and one taken and not acknowledged holds back the later ones and is taken again
  * once the `redelivery` lease has passed. A receiver's unread messages are looked for as `unread.mjs` says,
- * and its member's wake record is kept as `wake-records.mjs` says. A member's record is kept as
+ * and its member's wake record and turn record are kept as `own-records.mjs` says. A member's record is kept as
  * `nats/member-records.mjs` says, and read and written through the operations `member-records.mjs`
  * gives every board, with its harness process checked through `harnessLives`.
  *
@@ -105,18 +107,21 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     armedReceiver: members.armedReceiver,
     unreadCount: as(unreadCount),
     lastWake: as(lastWake),
+    turn: as(turn),
+    changeTurn: as(changeTurn),
     records: as(records),
     mayPost: as(mayPost),
   });
   return { port, close: connection.close };
 }
 
-/** A connection's client, with the member's unread messages and wake record kept over it. */
+/** A connection's client, with the member's unread messages, wake record and turn record kept over it. */
 function withReceiversParts(made) {
   const unreadRef = {};
   const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
   unreadRef.unread = unreadOf(made, made.member, wakes);
-  return { ...made, unread: unreadRef.unread, wakes };
+  const turns = ownRecordOf(made, made.member, { bucket: BUCKETS.turns, empty: EMPTY_TURN_RECORD, parse: parseTurnRecord, serialise: serialiseTurnRecord });
+  return { ...made, unread: unreadRef.unread, wakes, turns };
 }
 
 /** @throws {BoardRefusal} `not-granted` where `member` is not the member whose credential the board was reached with */
@@ -277,6 +282,16 @@ async function releaseHandOver(client, member, { session, ids, holder }) {
 async function lastWake(client, member) {
   requireCaller(client, member);
   return lastWakeOf((await client.wakes.read()).record);
+}
+
+async function turn(client, member) {
+  requireCaller(client, member);
+  return (await client.turns.read()).record;
+}
+
+async function changeTurn(client, member, change) {
+  requireCaller(client, member);
+  return client.turns.change(change);
 }
 
 async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {

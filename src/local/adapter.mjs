@@ -10,6 +10,7 @@ import { readGrants } from './grants-folder.mjs';
 import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
 import { forwarderStarter } from './forwarder-starter.mjs';
 import { lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
+import { TURN_RECORDS } from './turn-records.mjs';
 import { changeWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { take } from './listening.mjs';
@@ -33,8 +34,8 @@ import { nextUnread, unreadCount } from './unread.mjs';
  * that member's outbox whose outcome the views show.
  *
  * Every operation that makes, writes or removes anything in a member's folders, or reads its wake
- * record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`,
- * `startRun`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount` and `lastWake`, first asks the board's rule for them (`ownFoldersOf`)
+ * record or turn record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`,
+ * `startRun`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount`, `lastWake`, `turn` and `changeTurn`, first asks the board's rule for them (`ownFoldersOf`)
  * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
  * does not allow. What hands over the messages posted to a member, `take`, `nextUnread` and
  * `unreadCount`, also refuses `not-granted` for a member the grants do not define, as the forwarder
@@ -42,7 +43,7 @@ import { nextUnread, unreadCount } from './unread.mjs';
  *
  * The unread posts to a member are those its head lists unread, less, for each session, the ones
  * the member's wake record says were handed to its current run. The wake record is committed whole,
- * a version at a time (`wake-records.mjs`); each change drops the messages whose read the views show.
+ * a version at a time (`own-records.mjs`); each change drops the messages whose read the views show.
  *
  * A member's record is kept as `local/member-records.mjs` says, and read and written through the
  * operations `member-records.mjs` gives every board, with its harness process checked through
@@ -120,6 +121,8 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     armedReceiver: members.armedReceiver,
     unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder }),
     lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
+    turn: async (member) => (await TURN_RECORDS.read(await ownFoldersOf(folder, member))).record,
+    changeTurn: (member, change) => TURN_RECORDS.change(folder, member, change, timing),
     threads: (reader, asked) => threads(folder, reader, asked, members.memberState),
     thread: (reader, id) => threadGiven(folder, reader, id),
     records: (reader, { after } = {}) => readRecords(folder, reader, after),

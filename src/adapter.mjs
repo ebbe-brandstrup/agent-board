@@ -112,6 +112,12 @@ import { requireWithinLimit } from './text-limit.mjs';
  * - `lastWake(member)` resolves to the time the member's session was last woken, as the last
  *   `commitWake` committed it, or undefined where none was. It answers every reader after a commit
  *   with that time or a later one.
+ * - `turn(member)` resolves to the member's turn record (`turn-record.mjs`), the empty one where none
+ *   was written, as the last `changeTurn` left it or a later one did. Only the member reads it.
+ * - `changeTurn(member, change)` writes the member's turn record as `change` gives it from the record as it is, and
+ *   resolves to the record as written. `change` may resolve later, and is asked again on the record as
+ *   it then is where another write came between, so of changes made at once none is lost; what
+ *   it throws is thrown on, nothing written. Only the member writes it.
  * - `recordBaseline(member, event)` and `recordLayer(member, event)` resolve to the member's record
  *   (`member-record.mjs`) once the event is applied to it (`member-events.mjs`), or undefined where a
  *   `renewed` or a `waiter-ended` found no record. A `waiter-armed` arms its receiver in place of
@@ -203,10 +209,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function,
  *   memberState: Function, members: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
- *   armedReceiver: Function, unreadCount: Function, lastWake: Function, threads: Function, thread: Function, records: Function,
+ *   armedReceiver: Function, unreadCount: Function, lastWake: Function, turn: Function, changeTurn: Function, threads: Function, thread: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'members', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'threads', 'thread', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'members', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

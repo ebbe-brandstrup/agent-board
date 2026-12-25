@@ -1,11 +1,13 @@
 import { describe, test, beforeEach, afterEach } from '../values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { fileRequest, finishRequest, placeRequest, reopenRequest } from '../../../src/forwarder/requests.mjs';
 import { BoardId } from '../../../src/ids.mjs';
 import { MemberId } from '../../../src/member-id.mjs';
 import { BoardRefusal } from '../../../src/refusal.mjs';
 import { SessionId } from '../../../src/session-id.mjs';
 import { systemClock } from '../../../src/system-clock.mjs';
+import { EMPTY_TURN_RECORD, withDeclared, withPrompt } from '../../../src/turn-record.mjs';
 
 const [owner, agent, stranger, reader] = ['owner', 'run/agent', 'run/stranger', 'run/reader'].map((id) => MemberId.parse(id));
 /** An agent that records what its owner says to it, one that does not, and a reader that posts nothing. */
@@ -68,6 +70,18 @@ export function threadsSuite(openBoard) {
       const { message, ack } = await board.portAs(agent).take(agent, { timeout: 0 });
       await ack();
       assert.deepEqual([String(message.id), await board.portAs(agent).take(agent, { timeout: NONE_WITHIN_MS })], [`${typed.id}`, undefined]);
+    });
+
+    test('a prompt and a declaration written to a turn record at once are both kept, and the record is empty before any', async () => {
+      assert.deepEqual(await board.portAs(agent).turn(agent), EMPTY_TURN_RECORD);
+      const [prompt, declared] = ['a prompt', 'a declared text'].map((text) => ({ id: BoardId.fresh(systemClock).toString(), text }));
+      const written = await Promise.all([
+        board.portAs(agent).changeTurn(agent, async (record) => withPrompt(record, { asked: [prompt] })),
+        board.portAs(agent).changeTurn(agent, (record) => withDeclared(record, declared)),
+      ]);
+      const held = await board.portAs(agent).turn(agent);
+      assert.deepEqual(held, { ...EMPTY_TURN_RECORD, asked: [prompt], declared: [declared] });
+      assert.ok(written.some((record) => isDeepStrictEqual(record, held)), 'the later change answers the record as it wrote it');
     });
 
     test('a post moved twice, the second time back to where it was, is in the thread it was moved to last, and every move stays on the board in the order made', async () => {

@@ -270,7 +270,8 @@ reply (F4). This is a pure rule over those values, `filing(turn)`:
    never withholds a reply to a message of his. An interrupted turn posts the owner's typed messages with no reply. A
    wake that only renews the board's receiver carries nothing to reply to, and its turn is not filed.
 
-Every post the door makes has an id minted in the turn record, so a retried hook posts the same posts. A door fails
+A turn's end is decided once: its posts, with their ids, and the turn's id go into the turn record in one change, before
+any is made, so a retried hook posts the same posts. A door fails
 open as every door does: the session goes on, and its user is told by the harness's own means of showing a message,
 which agy has none of. What the board did not take stays in the turn record, and the next turn's end posts it.
 

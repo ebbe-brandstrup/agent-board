@@ -3066,7 +3066,8 @@ var KINDS = {
   msg: boardIdFromInvocation,
   msgs: boardIdsFromInvocation,
   thread: boardIdFromInvocation,
-  into: threadOrNew,
+  into: threadOr("new"),
+  ask: threadOr("new", "none"),
   text: (text2) => text2,
   name: nonEmptyText,
   file: nonEmptyText,
@@ -3162,8 +3163,8 @@ function splitAtFirst(text2, mark) {
   const at = text2.indexOf(mark);
   return at === -1 ? [text2] : [text2.slice(0, at), text2.slice(at + mark.length)];
 }
-function threadOrNew(text2) {
-  return text2 === "new" ? text2 : boardIdFromInvocation(text2);
+function threadOr(...words) {
+  return (text2) => words.includes(text2) ? text2 : boardIdFromInvocation(text2);
 }
 function boardIdFromInvocation(text2) {
   try {
@@ -3198,7 +3199,7 @@ function requireWithinLimit(text2) {
 }
 
 // src/adapter.mjs
-var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "releaseHandOver", "markRead", "recordInTheLog", "heartbeat", "recordBaseline", "recordLayer", "memberState", "members", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "threads", "thread", "records", "mayPost"]);
+var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "releaseHandOver", "markRead", "recordInTheLog", "heartbeat", "recordBaseline", "recordLayer", "memberState", "members", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "turn", "changeTurn", "threads", "thread", "records", "mayPost"]);
 function asPort(implementation) {
   const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== "function");
   if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(", ")}`);
@@ -4092,6 +4093,87 @@ function stateAnswer(state, since, waiterAttached) {
   return since === void 0 ? { state, waiterAttached } : { state, since, waiterAttached };
 }
 
+// src/deep-frozen.mjs
+function deepFrozen(value) {
+  if (value === null || typeof value !== "object") return value;
+  return Object.freeze(Array.isArray(value) ? value.map(deepFrozen) : Object.fromEntries(Object.entries(value).map(([key, field]) => [key, deepFrozen(field)])));
+}
+
+// src/filing.mjs
+var NEW_ASK = "new";
+var NO_ASK = "none";
+
+// src/turn-record.mjs
+var MAX_KEPT = 64;
+var MAX_KEPT_BYTES = 2 * MAX_TEXT_BYTES;
+var RECORD3 = { asked: "list", othersHandedOver: "boolean", said: "object", declared: "list", posts: "list", asks: "list", filed: "list" };
+var PROMPT = { id: "text", text: "string" };
+var HANDED = { id: "text", thread: "text", line: "line" };
+var SAID = { reply: "list", messages: "object" };
+var DECLARED = { id: "text", text: "string", ref: "object?" };
+var POST2 = { id: "text", from: "text", thread: "text", replyTo: "text?", text: "string", filedBy: "text", fields: "object?" };
+var ASK = { thread: "text", line: "line" };
+var FILED = { turn: "text" };
+var REFUSAL8 = { code: "bad-record", what: "a member's turn record" };
+var EMPTY_TURN_RECORD = deepFrozen({ asked: [], othersHandedOver: false, said: { reply: [], messages: {} }, declared: [], posts: [], asks: [], filed: [] });
+function isAThreadOfTheBoard(record, ask) {
+  return ask !== NEW_ASK && ask !== NO_ASK && !isPromptOf(record, ask) && !record.asks.some(({ thread: thread2 }) => thread2 === ask);
+}
+function withSaid(record, { ask, message }) {
+  if (message === void 0) return deepFrozen({ ...record, said: { ...record.said, reply: [.../* @__PURE__ */ new Set([...record.said.reply, ask])] } });
+  if (ask === NO_ASK) throw new BoardRefusal("bad-invocation", "`none` says that the reply is for no ask, so it takes no --message");
+  if (!isPromptOf(record, message)) throw new BoardRefusal("bad-invocation", `${message} is not one of this turn's typed messages; one already on the board is moved with \`board file\``);
+  return deepFrozen({ ...record, said: { ...record.said, messages: { ...record.said.messages, [message]: ask } } });
+}
+function withDeclared(record, declared) {
+  requireWithinLimit(declared.text);
+  if (declared.ref !== void 0) postFields({ typed: [declared.ref] });
+  return deepFrozen({ ...record, declared: latestKept([...record.declared, declared]) });
+}
+function serialiseTurnRecord(record) {
+  return JSON.stringify(record);
+}
+function parseTurnRecord(text2) {
+  const { said: said2, ...record } = shaped(parsedJson(text2, REFUSAL8), RECORD3, REFUSAL8);
+  const { reply, messages } = shaped(said2, SAID, REFUSAL8);
+  return deepFrozen({
+    ...record,
+    asked: record.asked.map((message) => withIds(shaped(message, isPrompt(message ?? {}) ? PROMPT : HANDED, REFUSAL8), ["id", "thread"])),
+    said: { reply: reply.map(askNamed), messages: Object.fromEntries(Object.entries(messages).map(([id, ask]) => [boardId(id), askNamed(ask)])) },
+    declared: record.declared.map((declared) => withIds(shaped(declared, DECLARED, REFUSAL8), ["id"])),
+    posts: record.posts.map(filedPost),
+    asks: record.asks.map((ask) => withIds(shaped(ask, ASK, REFUSAL8), ["thread"])),
+    filed: record.filed.map((turn2) => shaped({ turn: turn2 }, FILED, REFUSAL8).turn)
+  });
+}
+function filedPost(plain) {
+  const post3 = withIds(shaped(plain, POST2, REFUSAL8), ["id", "thread", "replyTo"]);
+  if (!["owner", "agent"].includes(post3.from) || !FILED_BY.includes(post3.filedBy)) throw new BoardRefusal(REFUSAL8.code, `a post in ${REFUSAL8.what} is from the owner or the agent, filed by ${FILED_BY.join(", ")}`);
+  return post3;
+}
+function askNamed(ask) {
+  return ask === NEW_ASK || ask === NO_ASK ? ask : boardId(ask);
+}
+function withIds(fields, names) {
+  for (const name of names.filter((each) => each in fields)) boardId(fields[name]);
+  return fields;
+}
+function boardId(text2) {
+  return holding(REFUSAL8, () => BoardId.parse(text2)).toString();
+}
+function latestKept(items) {
+  const bytesFrom = (index) => items.slice(index).reduce((bytes, { text: text2 = "" }) => bytes + Buffer.byteLength(text2, "utf8"), 0);
+  let first = Math.max(0, items.length - MAX_KEPT);
+  while (bytesFrom(first) > MAX_KEPT_BYTES) first += 1;
+  return items.slice(first);
+}
+function isPromptOf({ asked }, id) {
+  return asked.some((message) => message.id === id && isPrompt(message));
+}
+function isPrompt(message) {
+  return "text" in message;
+}
+
 // src/thread-listing.mjs
 import { createHash as createHash2 } from "node:crypto";
 var DEFAULT_THREADS = 50;
@@ -4102,7 +4184,7 @@ var DIGEST_LENGTH = 32;
 var TOKEN = `(?:[0-9a-f]{${DIGEST_LENGTH}}|${NONE})`;
 var LABEL = new RegExp(`^(open|finished|emptied)\\.(unread|read)\\.(${THREAD_KINDS.join("|")}|${NONE})\\.(${TOKEN})\\.(${TOKEN})\\.(0|[1-9]\\d*)\\.([^.]+)$`);
 var LABEL_PARTS = Object.freeze(["state", "unread", "kind", "project", "effort", "place", "id"]);
-var REFUSAL8 = { code: "bad-record", what: "what the board keeps of a thread" };
+var REFUSAL9 = { code: "bad-record", what: "what the board keeps of a thread" };
 var EMPTIED = { id: "text", emptied: "boolean" };
 var THREAD = {
   id: "text",
@@ -4144,20 +4226,20 @@ function serialiseThread(id, thread2) {
   return JSON.stringify(thread2 ?? { id, emptied: true });
 }
 function parseThread(text2) {
-  const plain = parsedJson(text2, REFUSAL8);
+  const plain = parsedJson(text2, REFUSAL9);
   if (plain?.emptied !== void 0) {
-    shaped(plain, EMPTIED, REFUSAL8);
+    shaped(plain, EMPTIED, REFUSAL9);
     return void 0;
   }
-  const { id, first, last, lastFrom, filings: filings2, kind, participants, ...rest } = shaped(plain, THREAD, REFUSAL8);
-  if (!THREAD_KINDS.includes(kind)) throw new BoardRefusal(REFUSAL8.code, `${REFUSAL8.what} is of a kind that is none of ${THREAD_KINDS.join(", ")}`);
-  return holding(REFUSAL8, () => Object.freeze({
+  const { id, first, last, lastFrom, filings: filings2, kind, participants, ...rest } = shaped(plain, THREAD, REFUSAL9);
+  if (!THREAD_KINDS.includes(kind)) throw new BoardRefusal(REFUSAL9.code, `${REFUSAL9.what} is of a kind that is none of ${THREAD_KINDS.join(", ")}`);
+  return holding(REFUSAL9, () => Object.freeze({
     ...rest,
     id: BoardId.parse(id),
     first: BoardId.parse(first),
     last: BoardId.parse(last),
     lastFrom: MemberId.parse(lastFrom),
-    filings: shaped(filings2, FILINGS, REFUSAL8),
+    filings: shaped(filings2, FILINGS, REFUSAL9),
     kind,
     participants: participants.map((member) => MemberId.parse(member))
   }));
@@ -4295,6 +4377,33 @@ var SUBCOMMANDS = commandTable({
     prints: `{ reopened }, the thread, once recorded. ${WAITS}`,
     refuses: { ...REQUEST_REFUSALS, "unknown-thread": NOT_ITS_THREAD },
     run: async ({ thread: thread2, as }, io2) => logged(io2, as, thread2, reopenRequest(), { reopened: thread2 })
+  },
+  ask: {
+    form: "<ask> --as <id> [--message <msg>]",
+    does: "Says, during a turn of the member <id>, which ask of the owner the reply that ends the turn is for: the thread <ask>, `new` for one of its own, or `none` where it is for no ask of the owner, and then it is not posted unless the turn holds a message of the owner. Run it again to send the reply to one more ask. With --message it says instead which ask one of the messages the owner typed in this turn belongs to, `new` giving that message a thread of its own. Nothing is posted before the turn ends; what is not said is filed by default.",
+    prints: "{ ask, message }, what was said, once it is kept for the end of the turn.",
+    refuses: { ...MEMBER_REFUSALS, "bad-invocation": "<ask> is not a thread id, `new` or `none`; --message is not a message typed in this turn, or is given with `none`", "unknown-thread": "the board holds no such thread, or no message to or from <id> is in it now" },
+    run: async ({ ask, as, message }, io2) => {
+      const port = await io2.port();
+      const said2 = { ask: String(ask), message: message?.toString() };
+      await port.changeTurn(as, async (record) => {
+        const changed2 = withSaid(record, said2);
+        if (isAThreadOfTheBoard(record, said2.ask)) await port.thread(as, ask);
+        return changed2;
+      });
+      return said2;
+    }
+  },
+  typed: {
+    form: "--as <id> [--ref <reference>] <text>",
+    does: "Declares, before a program types <text> into the session of the member <id>, that the owner did not type it, so it is not posted as from the owner. A <text> of `-` is read from standard input. Each declaration covers one prompt of that text, whatever its line endings and the space around it, and may be made before the session has started. --ref <source>:<id> names where the program keeps the text; a post made of the reply then carries it.",
+    prints: "{ declared: true } once it is kept.",
+    refuses: { ...MEMBER_REFUSALS, "too-large": "the text is over the board's limit for a message; `why` gives it", "bad-field": "--ref is not two short lines; `why` says which" },
+    run: async ({ as, ref, text: text2 }, io2) => {
+      const declared = { id: BoardId.fresh(io2.clock).toString(), text: text2 === "-" ? await io2.readStdin() : text2, ...ref === void 0 ? {} : { ref } };
+      await (await io2.port()).changeTurn(as, (record) => withDeclared(record, declared));
+      return { declared: true };
+    }
   },
   threads: {
     form: "--as <id> [--open] [--kind <kind>]... [--project <line>] [--effort <line>] [--after <text>] [--limit <count>]",
@@ -4704,12 +4813,12 @@ var DEFAULT_LEASES = Object.freeze({
 });
 var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
-var REFUSAL9 = { code: "bad-config", what: "the board's leases" };
+var REFUSAL10 = { code: "bad-config", what: "the board's leases" };
 function timingOf(settings, clock, { deadline: deadline2 = Infinity } = {}) {
   return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2 });
 }
 function checkedLeases(settings) {
-  return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL9);
+  return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL10);
 }
 
 // src/config.mjs
@@ -4720,7 +4829,7 @@ var ADAPTERS = {
 };
 var DEFAULT_WAKE_INTERVAL_MS = 1e4;
 var DEFAULT_KEPT_READS_FOR_MS = 365 * 24 * 60 * 6e4;
-var REFUSAL10 = { code: "bad-config", what: "the board configuration" };
+var REFUSAL11 = { code: "bad-config", what: "the board configuration" };
 var PLATFORMS = {
   win32: {
     paths: path4.win32,
@@ -4740,7 +4849,7 @@ function readConfig({ env, platform, readFile: readFile6, homedir: homedir2 }) {
   refuseStateWithoutBoard(env);
   const rules = PLATFORMS[platform === "win32" ? "win32" : "other"];
   const place = env.BOARD_CONFIG ? namedPlace(env, rules) : usersPlace(env, rules, homedir2);
-  const configured = kinded(loadFile(readFile6, place.location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL10);
+  const configured = kinded(loadFile(readFile6, place.location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL11);
   const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, place) } : natsBoard(configured);
   const { leases } = configured;
   return Object.freeze({
@@ -4869,6 +4978,7 @@ function boardFolder(root) {
     state: (member) => memberFolder(member, STATE),
     memberRecord: (member) => memberFolder(member, STATE, "member"),
     wakes: (member) => memberFolder(member, STATE, "wakes"),
+    turn: (member) => memberFolder(member, STATE, "turn"),
     views: Object.freeze({
       root: views,
       staging: path5.join(views, ".staging"),
@@ -4961,6 +5071,7 @@ var OwnFolders = class {
     this.state = folder.state(member);
     this.memberRecord = folder.memberRecord(member);
     this.wakes = folder.wakes(member);
+    this.turn = folder.turn(member);
     Object.freeze(this);
   }
 };
@@ -6370,17 +6481,11 @@ async function stillAt(place, version4) {
   return (await readOwnedRecord(place)).version === version4;
 }
 
-// src/deep-frozen.mjs
-function deepFrozen(value) {
-  if (value === null || typeof value !== "object") return value;
-  return Object.freeze(Array.isArray(value) ? value.map(deepFrozen) : Object.fromEntries(Object.entries(value).map(([key, field]) => [key, deepFrozen(field)])));
-}
-
 // src/wake-record.mjs
-var RECORD3 = { last: "time?", runs: "object", holders: "object?" };
+var RECORD4 = { last: "time?", runs: "object", holders: "object?" };
 var HAND_OVER = { state: "text", since: "time" };
 var HAND_OVER_STATES = /* @__PURE__ */ new Set(["handed", "released"]);
-var REFUSAL11 = { code: "bad-record", what: "a member's wake record" };
+var REFUSAL12 = { code: "bad-record", what: "a member's wake record" };
 var EMPTY_WAKE_RECORD = Object.freeze({ last: void 0, runs: Object.freeze({}), holders: Object.freeze({}) });
 function lastWakeOf(record) {
   return record.last;
@@ -6427,24 +6532,24 @@ function serialiseWakeRecord(record) {
   return JSON.stringify({ ...record.last === void 0 ? {} : { last: timeText(record.last) }, runs, ...holders });
 }
 function parseWakeRecord(text2) {
-  const { last, runs, holders = {} } = shaped(parsedJson(text2, REFUSAL11), RECORD3, REFUSAL11);
+  const { last, runs, holders = {} } = shaped(parsedJson(text2, REFUSAL12), RECORD4, REFUSAL12);
   const lastMs = last === void 0 ? void 0 : msOfTime(last);
   const parsedRuns = Object.entries(runs).map(([session, run2]) => [sessionKey(session), parsedRun(run2)]);
   const parsedHolders = Object.entries(holders).map(([session, holder]) => [sessionKey(session), harnessProcessOf(holder)]);
   return frozenRecord(lastMs, Object.fromEntries(parsedRuns), Object.fromEntries(parsedHolders));
 }
-var sessionKey = (session) => holding(REFUSAL11, () => SessionId.parse(session)).toString();
+var sessionKey = (session) => holding(REFUSAL12, () => SessionId.parse(session)).toString();
 function parsedRun(run2) {
   if (run2 === null || typeof run2 !== "object" || Array.isArray(run2)) throw new BoardRefusal("bad-record", "a run in a member's wake record must map message ids to their hand-overs");
   return Object.fromEntries(Object.entries(run2).map(([id, handOver]) => [messageId(id), parsedHandOver(handOver)]));
 }
 function parsedHandOver(handOver) {
-  const { state, since } = shaped(handOver, HAND_OVER, REFUSAL11);
+  const { state, since } = shaped(handOver, HAND_OVER, REFUSAL12);
   if (!HAND_OVER_STATES.has(state)) throw new BoardRefusal("bad-record", `a hand-over in a member's wake record is handed or released, not ${JSON.stringify(state)}`);
   return { state, since: msOfTime(since) };
 }
 function messageId(id) {
-  return holding(REFUSAL11, () => BoardId.parse(id)).toString();
+  return holding(REFUSAL12, () => BoardId.parse(id)).toString();
 }
 function checkedHandOver({ session, ids, ...rest }) {
   return { ...rest, session: requireSessionId(session), ...ids === void 0 ? {} : { ids: ids.map((id) => BoardId.parse(String(id)).toString()) } };
@@ -6462,23 +6567,37 @@ function frozenRecord(last, runs, holders) {
   return deepFrozen({ last, runs: heldRuns, holders: holdersOfHeldRuns });
 }
 
-// src/local/wake-records.mjs
-async function readWakeRecord(own) {
-  const place = requireOwnFolders(own).wakes;
-  const { text: text2, version: version4 } = await readWholeOwnedRecord(place, { damaged: (what) => new BoardRefusal("bad-record", `the member's wake record ${what}`) });
-  return { record: text2 === void 0 ? EMPTY_WAKE_RECORD : parseWakeRecord(text2), version: version4 };
-}
-async function commitWakeRecord(own, version4, record, now) {
-  return commitOwnedRecord(writerInOwnFolders(own), own.wakes, version4, serialiseWakeRecord(record), now);
-}
-async function changeWakeRecord(folder, member, change2, timing) {
-  const own = await ownFoldersOf(folder, member);
-  for (; ; ) {
-    const { record, version: version4 } = await readWakeRecord(own);
-    const changed2 = change2(record, await readAmong(folder, own.member, handedIds(record)));
-    if (changed2 === void 0) return false;
-    if (await commitWakeRecord(own, version4, changed2, timing.clock.now)) return true;
+// src/local/own-records.mjs
+function ownRecords({ place, what, empty, parse, serialise }) {
+  async function read2(own) {
+    const { text: text2, version: version4 } = await readWholeOwnedRecord(requireOwnFolders(own)[place], { damaged: (why) => new BoardRefusal("bad-record", `the member's ${what} ${why}`) });
+    return { record: text2 === void 0 ? empty : parse(text2), version: version4 };
   }
+  async function commit(own, version4, record, now) {
+    return commitOwnedRecord(writerInOwnFolders(own), own[place], version4, serialise(record), now);
+  }
+  async function change2(folder, member, changeOf, timing) {
+    const own = await ownFoldersOf(folder, member);
+    for (; ; ) {
+      const { record, version: version4 } = await read2(own);
+      const changed2 = await changeOf(record);
+      if (changed2 === void 0 || changed2 === record) return changed2;
+      if (await commit(own, version4, changed2, timing.clock.now)) return changed2;
+    }
+  }
+  return Object.freeze({ read: read2, commit, change: change2 });
+}
+
+// src/local/turn-records.mjs
+var TURN_RECORDS = ownRecords({ place: "turn", what: "turn record", empty: EMPTY_TURN_RECORD, parse: parseTurnRecord, serialise: serialiseTurnRecord });
+
+// src/local/wake-records.mjs
+var WAKE_RECORDS = ownRecords({ place: "wakes", what: "wake record", empty: EMPTY_WAKE_RECORD, parse: parseWakeRecord, serialise: serialiseWakeRecord });
+var readWakeRecord = WAKE_RECORDS.read;
+var commitWakeRecord = WAKE_RECORDS.commit;
+async function changeWakeRecord(folder, member, change2, timing) {
+  const changed2 = await WAKE_RECORDS.change(folder, member, async (record) => change2(record, await readAmong(folder, member, handedIds(record))), timing);
+  return changed2 !== void 0;
 }
 async function readAmong(folder, member, ids) {
   return readViews(folder, async (views) => {
@@ -7195,6 +7314,8 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     armedReceiver: members.armedReceiver,
     unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder }),
     lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
+    turn: async (member) => (await TURN_RECORDS.read(await ownFoldersOf(folder, member))).record,
+    changeTurn: (member, change2) => TURN_RECORDS.change(folder, member, change2, timing),
     threads: (reader, asked) => threads(folder, reader, asked, members.memberState),
     thread: (reader, id) => threadGiven(folder, reader, id),
     records: (reader, { after } = {}) => readRecords(folder, reader, after),
@@ -7570,11 +7691,11 @@ function heldPost(row2, sayFault) {
 }
 
 // src/local/record-reads.mjs
-var POST2 = `id, sender, recipient, record, ${isNumbered} AS numbered`;
+var POST3 = `id, sender, recipient, record, ${isNumbered} AS numbered`;
 var FACT2 = `about, kind, sender, recipient, record, ${isNumbered} AS numbered`;
 var COMMIT = `${commitIn("recorded_in")} AS 'commit'`;
 var PUBLICATION = {
-  posts: `${ofCommitOrNone("recorded_in", (where) => `SELECT seq, ${POST2}, ${COMMIT}, ${ordinalIn("sent_ordinal")} AS sent_ordinal, ${ordinalIn("received_ordinal")} AS received_ordinal,
+  posts: `${ofCommitOrNone("recorded_in", (where) => `SELECT seq, ${POST3}, ${COMMIT}, ${ordinalIn("sent_ordinal")} AS sent_ordinal, ${ordinalIn("received_ordinal")} AS received_ordinal,
     (read_in IS NULL OR ${isCommit("read_in")}) AS read_known, (acknowledged_in IS NULL OR ${isCommit("acknowledged_in")}) AS acknowledged_known FROM posts WHERE ${where}`)} ORDER BY 1`,
   facts: `${ofCommitOrNone("recorded_in", (where) => `SELECT seq, ${FACT2}, ${COMMIT}, ${ordinalIn("sender_ordinal")} AS sender_ordinal, ${ordinalIn("recipient_ordinal")} AS recipient_ordinal FROM facts WHERE ${where}`)} ORDER BY 1`,
   refusals: `${ofCommitOrNone("recorded_in", (where) => `SELECT owner, request, code, why, of_one_message, ${COMMIT}, ${isCommit("recorded_in")} AS numbered FROM refusals WHERE ${where}`)} ORDER BY 1, 2`,
@@ -7603,7 +7724,7 @@ var COUNT = "SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM tok
 function readerOf(database, sayFault) {
   const prepared = (sql) => statementOf(database, sql);
   const statements = {
-    post: prepared(`SELECT ${POST2} FROM posts WHERE id = ?`),
+    post: prepared(`SELECT ${POST3} FROM posts WHERE id = ?`),
     addressed: prepared("SELECT id, sender, recipient, acknowledged_in IS NOT NULL AS acknowledged FROM posts WHERE id = ?"),
     facts: prepared(`SELECT ${FACT2} FROM facts WHERE about = ?`),
     refusal: prepared(`SELECT code, why, of_one_message, ${isCommit("recorded_in")} AS numbered FROM refusals WHERE owner = ? AND request = ?`),
@@ -19295,7 +19416,7 @@ function withCalls(nc, calls) {
 var STREAM = "BOARD";
 var REQUESTS2 = "REQUESTS";
 var THREADS2 = "THREADS";
-var BUCKETS = Object.freeze({ presence: "presence", unread: "unread", wakes: "wakes", addressable: "addressable", forwarders: "forwarders", issued: "issued" });
+var BUCKETS = Object.freeze({ presence: "presence", unread: "unread", wakes: "wakes", turns: "turns", addressable: "addressable", forwarders: "forwarders", issued: "issued" });
 var MARKER_TTL = "1s";
 var REQUEST_NAME_HEADER = "Board-Request";
 var SLOTS = MAX_OUTBOX_ENTRIES;
@@ -19317,6 +19438,7 @@ function bucketOptions() {
     [BUCKETS.presence]: { history: 1, allow_direct: true },
     [BUCKETS.unread]: { history: 1, allow_direct: true, markerTTL: 1e3 },
     [BUCKETS.wakes]: { history: 1, allow_direct: false },
+    [BUCKETS.turns]: { history: 1, allow_direct: false },
     [BUCKETS.addressable]: { history: 1, allow_direct: true },
     [BUCKETS.forwarders]: { history: 1, allow_direct: true, markerTTL: 1e3 },
     [BUCKETS.issued]: { history: 1, allow_direct: true }
@@ -20209,12 +20331,14 @@ function permissionsFor(grants, member) {
     [THREADS2, ofThreads],
     [`KV_${BUCKETS.unread}`, ownUnread],
     [`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`],
-    [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`]
+    [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`],
+    [`KV_${BUCKETS.turns}`, `$KV.${BUCKETS.turns}.${key}`]
   ];
   const allow = [
     ...Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(member, slot)),
     `$KV.${BUCKETS.presence}.${key}`,
     `$KV.${BUCKETS.wakes}.${key}`,
+    `$KV.${BUCKETS.turns}.${key}`,
     ownUnread,
     ...[...records2, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member)].map((filter) => `${DIRECT}${filter}`),
     ...listings.flatMap(([stream, filter]) => views.map((view) => `${API}.CONSUMER.CREATE.${stream}.${view}.${filter}`)),
@@ -20722,11 +20846,11 @@ async function refusalOf(client, owner, name) {
   const stored2 = await client.get(STREAM, SUBJECTS.refused(owner, name));
   return stored2 === null ? void 0 : readRefusal(stored2, { owner, name });
 }
-var REFUSAL12 = { code: "text", why: "string", ofOneMessage: "boolean" };
+var REFUSAL13 = { code: "text", why: "string", ofOneMessage: "boolean" };
 function readRefusal(stored2, { owner, name }) {
   const unreadable = { code: "bad-record", what: "the recorded refusal" };
   try {
-    return recordedRefusal(shaped(parsedJson(stored2.string(), unreadable), REFUSAL12, unreadable));
+    return recordedRefusal(shaped(parsedJson(stored2.string(), unreadable), REFUSAL13, unreadable));
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
     return unreadableRefusal({ owner, name });
@@ -21314,29 +21438,43 @@ function unreadOf(client, member, wakes) {
   return { next, count, readAmong: readAmong2 };
 }
 
-// src/nats/wake-records.mjs
-function wakeRecordsOf(client, member, readAmong2) {
+// src/nats/own-records.mjs
+function ownRecordOf(client, member, { bucket, empty, parse, serialise }) {
   const key = SUBJECTS.memberKey(member);
   async function read2() {
-    const entry = await listedEntryOf(client, { bucket: BUCKETS.wakes, key });
-    if (entry === void 0) return { record: EMPTY_WAKE_RECORD, revision: 0 };
-    return { record: isLive3(entry) ? parseWakeRecord(new TextDecoder().decode(entry.data)) : EMPTY_WAKE_RECORD, revision: entry.seq };
+    const entry = await listedEntryOf(client, { bucket, key });
+    if (entry === void 0) return { record: empty, revision: 0 };
+    return { record: isLive3(entry) ? parse(new TextDecoder().decode(entry.data)) : empty, revision: entry.seq };
   }
   async function change2(changeOf) {
     for (; ; ) {
       const { record, revision } = await read2();
-      const changed2 = changeOf(record, await readAmong2(handedIds(record)));
-      if (changed2 === void 0) return false;
-      if (await committed(revision, serialiseWakeRecord(changed2))) return true;
+      const changed2 = await changeOf(record);
+      if (changed2 === void 0 || changed2 === record) return changed2;
+      if (await committed(revision, serialise(changed2))) return changed2;
     }
   }
   function committed(revision, text2) {
-    return writtenOnRevision(client, { bucket: BUCKETS.wakes, key, revision, text: text2 }, async () => {
+    return writtenOnRevision(client, { bucket, key, revision, text: text2 }, async () => {
       const now = await read2();
-      return { text: serialiseWakeRecord(now.record), revision: now.revision };
+      return { text: serialise(now.record), revision: now.revision };
     });
   }
   return { read: read2, change: change2 };
+}
+
+// src/nats/wake-records.mjs
+function wakeRecordsOf(client, member, readAmong2) {
+  const { read: read2, change: change2 } = ownRecordOf(client, member, { bucket: BUCKETS.wakes, empty: EMPTY_WAKE_RECORD, parse: parseWakeRecord, serialise: serialiseWakeRecord });
+  return {
+    read: read2,
+    /**
+     * @param {(record: object, read: Set<string>) => object | undefined} changeOf the record changed, given
+     *   the ids it holds that are read; undefined refuses the change
+     * @returns {Promise<boolean>} whether the record is as the change makes it
+     */
+    change: async (changeOf) => await change2(async (record) => changeOf(record, await readAmong2(handedIds(record)))) !== void 0
+  };
 }
 
 // src/nats/adapter.mjs
@@ -21378,6 +21516,8 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     armedReceiver: members.armedReceiver,
     unreadCount: as(unreadCount2),
     lastWake: as(lastWake),
+    turn: as(turn),
+    changeTurn: as(changeTurn),
     records: as(records),
     mayPost: as(mayPost2)
   });
@@ -21387,7 +21527,8 @@ function withReceiversParts(made) {
   const unreadRef = {};
   const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
   unreadRef.unread = unreadOf(made, made.member, wakes);
-  return { ...made, unread: unreadRef.unread, wakes };
+  const turns = ownRecordOf(made, made.member, { bucket: BUCKETS.turns, empty: EMPTY_TURN_RECORD, parse: parseTurnRecord, serialise: serialiseTurnRecord });
+  return { ...made, unread: unreadRef.unread, wakes, turns };
 }
 function requireCaller(client, member) {
   if (!requireMemberId(member).equals(client.member)) {
@@ -21498,6 +21639,14 @@ async function lastWake(client, member) {
   requireCaller(client, member);
   return lastWakeOf((await client.wakes.read()).record);
 }
+async function turn(client, member) {
+  requireCaller(client, member);
+  return (await client.turns.read()).record;
+}
+async function changeTurn(client, member, change2) {
+  requireCaller(client, member);
+  return client.turns.change(change2);
+}
 async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
   requireCaller(client, member);
   await client.wakes.change((record, read2) => withRunStarted(record, { session, holder, keptForItsHolder }, read2));
@@ -21570,7 +21719,7 @@ function accountClaimsOf(jwt) {
 
 // src/nats/revocation-turn.mjs
 var HOLDER = { server: "text", client: "positive-integer" };
-var REFUSAL13 = { code: "bad-record", what: "the turn to revoke" };
+var REFUSAL14 = { code: "bad-record", what: "the turn to revoke" };
 var LOOK_MS2 = 50;
 var NO_CLIENT = Number.MAX_SAFE_INTEGER;
 async function turnTaken(client, nc, timing) {
@@ -21578,9 +21727,9 @@ async function turnTaken(client, nc, timing) {
   const read2 = () => heldTurn(client);
   const text2 = JSON.stringify({ server: nc.info.server_id, client: nc.info.client_id });
   for (; ; ) {
-    const turn = await read2();
-    if (turn.holder !== void 0) await connectionClosed(nc, turn.holder, timing);
-    if (await writtenOnRevision(client, { bucket: BUCKETS.issued, key: SUBJECTS.revoking, revision: turn.revision, text: text2 }, read2)) return;
+    const turn2 = await read2();
+    if (turn2.holder !== void 0) await connectionClosed(nc, turn2.holder, timing);
+    if (await writtenOnRevision(client, { bucket: BUCKETS.issued, key: SUBJECTS.revoking, revision: turn2.revision, text: text2 }, read2)) return;
   }
 }
 async function askedForNothing(nc) {
@@ -21615,7 +21764,7 @@ async function heldTurn(client) {
 function holderOf(text2) {
   if (text2 === void 0) return void 0;
   try {
-    return shaped(parsedJson(text2, REFUSAL13), HOLDER, REFUSAL13);
+    return shaped(parsedJson(text2, REFUSAL14), HOLDER, REFUSAL14);
   } catch (error) {
     if (error instanceof BoardRefusal) return void 0;
     throw error;
@@ -22380,7 +22529,7 @@ function* readStep({ shown, until, recordsTurn = false, stillAsked = [] }) {
   const keeping = yield { ask: READ_ASKS.keep, ids: shown };
   if (keeping.failed === void 0) yield { ask: READ_ASKS.told };
   const held = yield { ask: READ_ASKS.held };
-  const turn = recordsTurn ? yield { ask: READ_ASKS.turn, until } : {};
+  const turn2 = recordsTurn ? yield { ask: READ_ASKS.turn, until } : {};
   const answers = [];
   for (const id of /* @__PURE__ */ new Set([...shown, ...held.ids ?? []])) {
     answers.push(stillAsked.includes(id) ? { id, unanswered: STILL_ASKED } : yield* askedBy2(id, until));
@@ -22389,13 +22538,13 @@ function* readStep({ shown, until, recordsTurn = false, stillAsked = [] }) {
   if (keeping.failed !== void 0 && shown.every((id) => settled.includes(id))) yield { ask: READ_ASKS.told };
   yield { ask: READ_ASKS.letGo, ids: settled };
   yield { ask: READ_ASKS.letGoStale };
-  return readStepOutcome({ answers, keptIds: [...keeping.failed === void 0 ? shown : [], ...held.ids ?? []], keeping, held, turn });
+  return readStepOutcome({ answers, keptIds: [...keeping.failed === void 0 ? shown : [], ...held.ids ?? []], keeping, held, turn: turn2 });
 }
 function* askedBy2(id, until) {
   const now = yield { ask: READ_ASKS.time };
   return now >= until ? { id, unanswered: NOT_ASKED } : yield { ask: READ_ASKS.mark, id, until };
 }
-function readStepOutcome({ answers, keptIds, keeping, held, turn }) {
+function readStepOutcome({ answers, keptIds, keeping, held, turn: turn2 }) {
   const outcome2 = { read: [], queued: [], refused: [], kept: [] };
   const kept = new Set(keptIds);
   const unsettled = [];
@@ -22407,12 +22556,12 @@ function readStepOutcome({ answers, keptIds, keeping, held, turn }) {
   outcome2.kept = unsettled.map(({ id }) => id).filter((id) => kept.has(id));
   const why = keepingFailure(keeping, held) ?? unsettled.map(whyNotSettled)[0];
   const refusal = unsettled.find((answer) => "refused" in answer);
-  const gaveUp = turn.gaveUp === true || answers.some((answer) => answer.gaveUp === true);
+  const gaveUp = turn2.gaveUp === true || answers.some((answer) => answer.gaveUp === true);
   return {
     ...outcome2,
     ...why === void 0 ? {} : { readFailed: why },
     ...keeping.failed === void 0 ? {} : { keepFailed: keeping.failed },
-    ...turn.turnFailed === void 0 ? {} : { turnFailed: turn.turnFailed },
+    ...turn2.turnFailed === void 0 ? {} : { turnFailed: turn2.turnFailed },
     ...refusal === void 0 ? {} : { refusal: { code: refusal.refused, message: refusal.message } },
     ...gaveUp ? { gaveUp: true } : {}
   };
@@ -22526,14 +22675,14 @@ async function byDeadline(work, until, clock) {
   }
 }
 var LATE = Object.freeze({ late: true });
-async function turnRecordedBy(turn, until, clock) {
-  const done = await byDeadline(turn(), until, clock);
+async function turnRecordedBy(turn2, until, clock) {
+  const done = await byDeadline(turn2(), until, clock);
   return done.late ? { turnFailed: GIVEN_UP, gaveUp: true } : done.value;
 }
 
 // src/receiver/read-door.mjs
-async function readWhatWasShown({ reachPort, member, harness, input, kept, clock, until = stepDeadline(clock), turn, asking, readFile: readFile6, writeFile: writeFile3 }) {
-  const walkOf = (shown, told) => answeredWalk(readStep({ shown, until, recordsTurn: turn !== void 0 }), readStepAnswers({ reachPort, member, kept, clock, told, turn, asking }), "the read step");
+async function readWhatWasShown({ reachPort, member, harness, input, kept, clock, until = stepDeadline(clock), turn: turn2, asking, readFile: readFile6, writeFile: writeFile3 }) {
+  const walkOf = (shown, told) => answeredWalk(readStep({ shown, until, recordsTurn: turn2 !== void 0 }), readStepAnswers({ reachPort, member, kept, clock, told, turn: turn2, asking }), "the read step");
   let reading;
   try {
     reading = await readOf2(harness, input, { readFile: readFile6, writeFile: writeFile3 });
@@ -22547,13 +22696,13 @@ async function askedForKept({ reachPort, member, kept, clock, until, asking }) {
   return answeredWalk(readStep({ shown: [], until, stillAsked: [...asking ?? []] }), readStepAnswers({ reachPort, member, kept, clock, asking }), "the read step");
 }
 function readStepAnswers({ reachPort, member, kept, clock, told = async () => {
-}, turn, asking = /* @__PURE__ */ new Set() }) {
+}, turn: turn2, asking = /* @__PURE__ */ new Set() }) {
   return {
     [READ_ASKS.time]: () => clock.now(),
     [READ_ASKS.keep]: ({ ids }) => kept.keep(ids).then(() => ({}), (error) => ({ failed: messageOf(error) })),
     [READ_ASKS.told]: () => told(),
     [READ_ASKS.held]: () => kept.held().then((ids) => ({ ids }), (error) => ({ failed: messageOf(error) })),
-    [READ_ASKS.turn]: ({ until }) => turnBy(turn, until, clock, asking),
+    [READ_ASKS.turn]: ({ until }) => turnBy(turn2, until, clock, asking),
     [READ_ASKS.mark]: ({ id, until }) => markedBy({ reachPort, member, id, until, clock, asking }),
     [READ_ASKS.letGo]: ({ ids }) => kept.letGo(ids).catch(() => {
     }),
@@ -22562,10 +22711,10 @@ function readStepAnswers({ reachPort, member, kept, clock, told = async () => {
   };
 }
 var THE_TURN = "the turn";
-async function turnBy(turn, until, clock, asking) {
+async function turnBy(turn2, until, clock, asking) {
   asking.add(THE_TURN);
   try {
-    return await turnRecordedBy(() => turn().finally(() => asking.delete(THE_TURN)), until, clock);
+    return await turnRecordedBy(() => turn2().finally(() => asking.delete(THE_TURN)), until, clock);
   } catch (error) {
     return { turnFailed: messageOf(error) };
   }
@@ -22590,11 +22739,11 @@ var messageOf = (error) => error?.message ?? String(error);
 // src/receiver/step-told.mjs
 function stepTells(outcome2, event) {
   const read2 = whyNotRead(outcome2);
-  const turn = outcome2.turnFailed === void 0 ? void 0 : TURN_EVENTS[event];
-  if (turn === void 0) return read2;
-  if (read2 === void 0) return `${turn.subject} was not recorded, as ${outcome2.turnFailed}; ${turn.means}`;
-  if (sharesCause(outcome2)) return `${read2}; for the same reason, ${turn.subject} was not recorded; ${turn.means}`;
-  return `${read2}; and ${turn.subject} was not recorded, as ${outcome2.turnFailed}; ${turn.means}`;
+  const turn2 = outcome2.turnFailed === void 0 ? void 0 : TURN_EVENTS[event];
+  if (turn2 === void 0) return read2;
+  if (read2 === void 0) return `${turn2.subject} was not recorded, as ${outcome2.turnFailed}; ${turn2.means}`;
+  if (sharesCause(outcome2)) return `${read2}; for the same reason, ${turn2.subject} was not recorded; ${turn2.means}`;
+  return `${read2}; and ${turn2.subject} was not recorded, as ${outcome2.turnFailed}; ${turn2.means}`;
 }
 function whyNotRead({ readFailed, keepFailed, kept = [], refusal }) {
   if (readFailed === void 0) return void 0;
@@ -22893,10 +23042,10 @@ function turnOfNamed(harness, name, { input, session }) {
   const kind = meaningOf(harness, name);
   return kind === void 0 ? void 0 : { kind, session: sessionOf(harness, { input, argument: session }) };
 }
-async function recordTurn({ board, member, turn, at, process: process2 }) {
-  if (turn === void 0) return;
+async function recordTurn({ board, member, turn: turn2, at, process: process2 }) {
+  if (turn2 === void 0) return;
   const { port, timing } = await board();
-  await port.recordLayer(member, { ...turn, at, turnLease: timing.leases.turn, ...process2 === void 0 ? {} : { harness: process2 } });
+  await port.recordLayer(member, { ...turn2, at, turnLease: timing.leases.turn, ...process2 === void 0 ? {} : { harness: process2 } });
 }
 async function recordTurnBeside({ board, member, harness, given: given4, at, process: process2 }) {
   try {
@@ -23003,8 +23152,8 @@ var READ = harnessDoor({
   run: async ({ member, harness, timeout: timeout2 }, io2) => {
     const input = await io2.readStdin();
     const board = () => io2.board({ timeout: timeout2 });
-    const turn = async () => recordTurnBeside({ board, member, harness, given: { input }, at: await io2.eventTime(), process: await io2.harnessProcess() });
-    const { refusal, gaveUp, ...outcome2 } = await readWhatWasShown({ reachPort: async () => (await board()).port, member, harness, input, kept: await io2.keptReads(member), clock: io2.clock, until: stepDeadline(io2.clock, timeout2), turn, readFile: io2.readFile, writeFile: io2.writeFile });
+    const turn2 = async () => recordTurnBeside({ board, member, harness, given: { input }, at: await io2.eventTime(), process: await io2.harnessProcess() });
+    const { refusal, gaveUp, ...outcome2 } = await readWhatWasShown({ reachPort: async () => (await board()).port, member, harness, input, kept: await io2.keptReads(member), clock: io2.clock, until: stepDeadline(io2.clock, timeout2), turn: turn2, readFile: io2.readFile, writeFile: io2.writeFile });
     return new Answer(outcome2, { refusal: refusal && new BoardRefusal(refusal.code, refusal.message), gaveUp, told: stepTells({ ...outcome2, refusal }, meaningOf(harness, eventNameOf(harness, { input }))) });
   }
 });
@@ -23017,16 +23166,16 @@ var STATE2 = harnessDoor({
   run: async ({ member, harness, session, event, timeout: timeout2, handAgain }, io2) => {
     const input = stateDoorReadsEvent(harness) ? await io2.readStdin() : "";
     const eventName = requireEventName(harness, { input, argument: event });
-    const turn = turnOfNamed(harness, eventName, { input, session });
+    const turn2 = turnOfNamed(harness, eventName, { input, session });
     const end = harnessEndOf(harness, eventName, { input, session });
     const recorded2 = async () => {
-      await recordTurn({ board: io2.board, member, turn, at: await io2.eventTime(), process: await io2.harnessProcess() });
+      await recordTurn({ board: io2.board, member, turn: turn2, at: await io2.eventTime(), process: await io2.harnessProcess() });
       await recordHarnessEnd({ board: io2.board, member, end, harnessProcess: io2.harnessProcess });
       const { refusal, ...released } = await releasedFor({ board: io2.board, member, harness, given: { input, session }, ids: handAgain });
       const value = { ...await (await io2.port()).memberState(member), ...released };
       return refusal === void 0 ? value : new Answer(value, { told: notReleasedTold(refusal) });
     };
-    return stateRecordedBy(recorded2(), end === void 0 ? turn?.kind : "harness-ended", stepDeadline(io2.clock, timeout2), io2.clock);
+    return stateRecordedBy(recorded2(), end === void 0 ? turn2?.kind : "harness-ended", stepDeadline(io2.clock, timeout2), io2.clock);
   }
 });
 async function stateRecordedBy(work, event, until, clock) {

@@ -133,6 +133,10 @@ test('where a post is moved is a thread, or `new`', () => {
   const file = formOf('<msg> <into>');
   assert.equal(String(argumentsFor(file, [M1, M3]).into), M3);
   assert.equal(argumentsFor(file, [M1, 'new']).into, 'new');
+  assert.throws(() => argumentsFor(file, [M1, 'none']), refusedAs('bad-invocation'));
+  const said = ['new', 'none', M3].map((ask) => String(argumentsFor(formOf('<ask>'), [ask]).ask));
+  assert.deepEqual(said, ['new', 'none', M3]);
+  assert.throws(() => argumentsFor(formOf('<ask>'), ['neither']), refusedAs('bad-invocation'));
   assert.throws(() => argumentsFor(file, [M1, 'newer']), refusedAs('bad-invocation'));
 });
 

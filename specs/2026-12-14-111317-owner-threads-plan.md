@@ -291,14 +291,14 @@ left it.
 **Files:** create `src/turn-record.mjs`; modify `src/subcommands.mjs` and each board's member-owned records; tests
 `test/turn-record.test.mjs`, the port suite.
 
-**Produces:** pure `withPrompt`, `withSaid`, `withDeclared`, `withReplyIds` and `consumed`, each `(record, ...)`
+**Produces:** pure `withPrompt`, `withSaid`, `withDeclared`, `withTurnFiled` and `withoutPosted`, each `(record, ...)`
 giving a new record, kept by compare-and-set as never-silent keeps a member's record. Prompts a turn did not use stay
 for the next; asks kept are bounded. `board ask <thread|new|none> [--message <id>]` and `board typed [--ref <source>:<id>]`, each `--as
 <member>`; the record keeps each declaration's reference, and whether the receiver handed over another member's
-message in the turn. The ids of a turn's posts are in the record before the first is posted, and leave it once the last is.
+message in the turn. A turn's end is decided once: `withTurnFiled` runs `filing`, puts its posts in the record with their ids and
+keeps the turn's id, all in one change, so an end run again changes nothing. Posting then makes each post and takes it out.
 `board ask` records what it was given, a prompt's id and `new` included, since `filing` resolves both once it is known
-who typed what. A declaration may be made before the session it is for has started. Everything `filing` is given stays
-as it was for a second run of the same turn's end but `answered`: `latest` is kept in the record with the ids.
+who typed what. A declaration may be made before the session it is for has started.
 
 - [ ] **Failing cases:** `ids minted for a reply survive a second run of the turn's end`; `a declaration is spent by one
   prompt`; `board ask refuses a message the turn does not hold and a thread the board does not hold`; on both boards,

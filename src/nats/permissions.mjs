@@ -11,7 +11,7 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  * subscribe to, closed by default.
  *
  * - **It writes only requests**, to its own slots, each named, and its own keys: its record, wake
- *   record and unread entries. Every record of the board is the forwarder's to write.
+ *   record, turn record and unread entries. Every record of the board is the forwarder's to write.
  * - **It reads under its grants**, by direct get by subject: the records of messages to it, and of
  *   messages from itself and from each member it may read; the refusals of its own requests; the list
  *   of whom it may address, published for it alone; and the forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
@@ -55,11 +55,13 @@ export function permissionsFor(grants, member) {
     [`KV_${BUCKETS.unread}`, ownUnread],
     [`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`],
     [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`],
+    [`KV_${BUCKETS.turns}`, `$KV.${BUCKETS.turns}.${key}`],
   ];
   const allow = [
     ...Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(member, slot)),
     `$KV.${BUCKETS.presence}.${key}`,
     `$KV.${BUCKETS.wakes}.${key}`,
+    `$KV.${BUCKETS.turns}.${key}`,
     ownUnread,
     ...[...records, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member)].map((filter) => `${DIRECT}${filter}`),
     ...listings.flatMap(([stream, filter]) => views.map((view) => `${API}.CONSUMER.CREATE.${stream}.${view}.${filter}`)),

@@ -22,7 +22,7 @@ const allowedOf = (member) => permissionsFor(grants, member).pub.allow;
 test("a member writes nothing of the board's: only requests to its own slots, each named, and its own keys", () => {
   const written = allowedOf(critic).filter((subject) => !subject.startsWith('$JS.'));
   const slots = Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(MemberId.parse('run/critic'), slot));
-  assert.deepEqual(written, [...slots, '$KV.presence.run.critic', '$KV.wakes.run.critic', '$KV.unread.run/critic.>']);
+  assert.deepEqual(written, [...slots, '$KV.presence.run.critic', '$KV.wakes.run.critic', '$KV.turns.run.critic', '$KV.unread.run/critic.>']);
   assert.ok(!allowedOf(builder).some((subject) => subject.startsWith('board.')));
 });
 
@@ -57,10 +57,10 @@ test('a member that may post still reads as one that may where its credential al
   assert.equal(mayPostUnder({ pub: { allow: [...pub.allow, ...ownInbox] } }, builder), true);
 });
 
-test("a member lists its own record and wake record through the buckets' leaders, under each of its views, and no other member's", () => {
-  const listings = (member) => allowedOf(member).map((subject) => /^\$JS\.API\.CONSUMER\.CREATE\.(KV_(?:presence|wakes))\.([^.]+)\.(.+)$/.exec(subject)).filter(Boolean).map(([, stream, view, filter]) => `${stream} ${view} ${filter}`);
+test("a member lists its own record, wake record and turn record through the buckets' leaders, under each of its views, and no other member's", () => {
+  const listings = (member) => allowedOf(member).map((subject) => /^\$JS\.API\.CONSUMER\.CREATE\.(KV_(?:presence|wakes|turns))\.([^.]+)\.(.+)$/.exec(subject)).filter(Boolean).map(([, stream, view, filter]) => `${stream} ${view} ${filter}`);
   const views = SUBJECTS.views(critic);
-  const expected = [['KV_presence', '$KV.presence.run.critic'], ['KV_wakes', '$KV.wakes.run.critic']].flatMap(([stream, key]) => views.map((view) => `${stream} ${view} ${key}`));
+  const expected = [['KV_presence', '$KV.presence.run.critic'], ['KV_wakes', '$KV.wakes.run.critic'], ['KV_turns', '$KV.turns.run.critic']].flatMap(([stream, key]) => views.map((view) => `${stream} ${view} ${key}`));
   assert.deepEqual(listings(critic), expected);
 });
 

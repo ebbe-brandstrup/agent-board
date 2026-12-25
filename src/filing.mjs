@@ -24,7 +24,7 @@ export const NO_ASK = 'none';
  *   board, the id of a prompt of this turn for the ask that prompt is in, or `NEW_ASK`: for a prompt,
  *   one it heads, and for the reply, each ask the turn's prompts open. A reply may instead be
  *   `NO_ASK`, which counts only where no ask is named and the owner wrote nothing in the turn, so it
- *   never withholds an answer to him
+ *   never withholds an answer to the owner
  * @property {Record<string, string>} latest the owner's latest message in each thread the agent named
  * @property {{ text: string, ids: string[] } | undefined} reply the turn's closing reply, with an id
  *   for each ask it may go to: as many as `asked` and `said.reply` together, and one more, is always

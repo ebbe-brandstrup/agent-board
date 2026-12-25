@@ -8,6 +8,7 @@ import { answerOfPresence } from '../src/member-state.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
+import { EMPTY_TURN_RECORD, withPrompt } from '../src/turn-record.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
@@ -163,4 +164,41 @@ test("board thread prints the posts the port gives of the thread, for the member
   const port = { thread: async (reader, id) => { asked.push([String(reader), String(id)]); return [{ id: POST }]; } };
   const { exitCode, value } = await runCommand(['thread', THREAD, '--as', 'owner'], { port: async () => port });
   assert.deepEqual([exitCode, value, asked], [0, { posts: [{ id: POST }] }, [['owner', THREAD]]]);
+});
+
+/** A port that holds one member's turn record, whose turn has the typed message `POST`, and the thread `THREAD` alone. */
+function turnPort() {
+  const held = { record: withPrompt(EMPTY_TURN_RECORD, { asked: [{ id: POST, text: 'one' }] }) };
+  return { held, port: {
+    changeTurn: async (member, change) => { held.member = String(member); held.record = await change(held.record); return held.record; },
+    thread: async (_, id) => { if (String(id) !== THREAD) throw new BoardRefusal('unknown-thread', 'why'); return []; },
+  } };
+}
+
+test('board ask records what the agent says of its reply or of one message, and answers with it', async () => {
+  const { held, port } = turnPort();
+  const io = { port: async () => port };
+  for (const [args, answer] of [[[THREAD], { ask: THREAD }], [['none'], { ask: 'none' }], [['new', '--message', POST], { ask: 'new', message: POST }]]) {
+    const { exitCode, value } = await runCommand(['ask', ...args, '--as', 'run/critic'], io);
+    assert.deepEqual([exitCode, JSON.parse(JSON.stringify(value))], [0, answer], args.join(' '));
+  }
+  assert.deepEqual([held.member, held.record.said], ['run/critic', { reply: [THREAD, 'none'], messages: { [POST]: 'new' } }]);
+});
+
+test('board ask refuses a message the turn does not hold and a thread the board does not hold, and records neither', async () => {
+  const { held, port } = turnPort();
+  const [before, other] = [held.record, '01ARYZ6S41TSV4RRFFQ69G5FAZ'];
+  const refusalOf = async (args) => { const { exitCode, value } = await runCommand(['ask', ...args, '--as', 'run/critic'], { port: async () => port }); return [exitCode, value.refused]; };
+  assert.deepEqual(await refusalOf(['new', '--message', other]), [2, 'bad-invocation']);
+  assert.deepEqual(await refusalOf([other]), [1, 'unknown-thread']);
+  assert.deepEqual(held.record, before);
+});
+
+test('board typed declares a text, or standard input for `-`, each time as a declaration of its own, with the reference it is given', async () => {
+  const { held, port } = turnPort();
+  const io = { port: async () => port, readStdin: async () => 'from input', clock: virtualClock() };
+  for (const args of [['the brief', '--ref', 'mail:7'], ['-']]) assert.deepEqual(await runCommand(['typed', '--as', 'run/critic', ...args], io), { exitCode: 0, value: { declared: true } });
+  const [first, second] = held.record.declared;
+  assert.deepEqual([first, second], [{ id: first.id, text: 'the brief', ref: { source: 'mail', id: '7' } }, { id: second.id, text: 'from input' }]);
+  assert.notEqual(first.id, second.id);
 });
