@@ -152,6 +152,10 @@ recorded by a forwarder that ended before it published it, which the next publis
 the server gives in one answer, whose entry is then written only on the last one held. One stand-in case there puts an
 entry nobody can read in a thread's place, which no program of the board's writes.
 
+**A file sent with a post** has two real-system cases, in `attach.integration.mjs`, which only a file system can show:
+one sent again under the same id is the same file, and one changed since is refused with the first left as it was; and
+a folder that is not there, or a source that is no file, leaves nothing copied and nothing posted.
+
 **A receiver's end has two real-system cases of its own.** A receiver in a terminal whose owner is killed outright ends
 by itself, with its member's end recorded: macOS alone shows it failing, since opening a revoked terminal again hangs
 there and does not on Linux, so a green run on Linux says nothing of the hang. And a receiver sent a second hangup
