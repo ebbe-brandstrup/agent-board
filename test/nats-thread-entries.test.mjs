@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
-import { entriesToWrite, publishedThrough } from '../src/nats/thread-entries.mjs';
+import { entriesToWrite, labelsHeld, publishedThrough } from '../src/nats/thread-entries.mjs';
 
 const [owner, agent] = ['owner', 'run/agent'].map((id) => MemberId.parse(id));
 const thread = BoardId.parse('01JDQ0000000000000000000A0');
@@ -40,4 +40,11 @@ test('an entry that cannot be read is written again', () => {
 
 test('threads are published from the first record where the board keeps no readable word of how far they were', () => {
   assert.deepEqual([undefined, '', '-1', '1.5', 'x', '12'].map(publishedThrough), [0, 0, 0, 0, 0, 12]);
+});
+
+test('a thread whose entry is being put in the place of another is held once, by the later one, and a subject that names no entry is none', () => {
+  const other = BoardId.parse('01JDQ0000000000000000000B0');
+  const [older, newer] = [held(3, entry(owner, EARLIER)), held(9, entry(owner, LATER))];
+  const labels = labelsHeld([newer, held(5, entry(owner, `open.read.aside.=.=.4.${other}`)), older, { seq: 11, subject: 'thread.owner.x' }]);
+  assert.deepEqual(labels.map(({ id, place }) => [id, place]).sort(), [[`${thread}`, 2], [`${other}`, 4]]);
 });

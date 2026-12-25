@@ -1,6 +1,6 @@
 import { readOr } from '../forwarder/faults-said.mjs';
 import { parseFactOf, parsePostOf } from '../records.mjs';
-import { entriesOf } from '../thread-listing.mjs';
+import { entriesOf, parseLabel } from '../thread-listing.mjs';
 import { isOfTheBoard } from './failures.mjs';
 import { STREAM, THREADS } from './layout.mjs';
 import { isMoreThanOneAnswer } from './settled-requests.mjs';
@@ -30,6 +30,16 @@ const BETWEEN_TRIES_MS = 50;
  */
 export function publishedThrough(text) {
   return /^[1-9]\d*$/.test(text ?? '') ? Number(text) : 0;
+}
+
+/**
+ * @param {{ subject: string, seq: number }[]} entries entries of one member's
+ * @returns {import('../thread-listing.mjs').ThreadLabel[]} the label of each thread they are of, once: that of
+ *   its last entry, since an older one stands beside it until the forwarder has removed it
+ */
+export function labelsHeld(entries) {
+  const labels = entries.toSorted((one, other) => one.seq - other.seq).map(({ subject }) => parseLabel(SUBJECTS.labelIn(subject))).filter((label) => label !== undefined);
+  return [...new Map(labels.map((label) => [label.id, label])).values()];
 }
 
 /**

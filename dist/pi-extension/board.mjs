@@ -20276,6 +20276,10 @@ var BETWEEN_TRIES_MS = 50;
 function publishedThrough(text2) {
   return /^[1-9]\d*$/.test(text2 ?? "") ? Number(text2) : 0;
 }
+function labelsHeld(entries) {
+  const labels = entries.toSorted((one, other) => one.seq - other.seq).map(({ subject }) => parseLabel(SUBJECTS.labelIn(subject))).filter((label) => label !== void 0);
+  return [...new Map(labels.map((label) => [label.id, label])).values()];
+}
 function entriesToWrite(thread2, entries, held) {
   const writes = [];
   const superseded = [];
@@ -21097,8 +21101,7 @@ async function threads2(client, given4, memberState) {
 }
 async function labelsListed(client, { state, kinds, project, effort }) {
   const listings = await Promise.all(kinds.map((kind) => client.list(THREADS2, SUBJECTS.threadEntriesListed(client.member, { state, kind, project, effort }), { headersOnly: true })));
-  const entries = listings.flat().sort((one, other) => one.seq - other.seq).map(({ subject }) => parseLabel(SUBJECTS.labelIn(subject)));
-  return [...new Map(entries.filter((label) => label !== void 0).map((label) => [label.id, label])).values()];
+  return labelsHeld(listings.flat());
 }
 async function entryOf(client, id) {
   const entry = await client.get(THREADS2, SUBJECTS.threadEntryOf(client.member, id));
