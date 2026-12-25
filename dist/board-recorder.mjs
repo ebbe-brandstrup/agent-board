@@ -2742,13 +2742,13 @@ var FACTS = Object.freeze({
   undeliverable: { fields: { state: "text", since: "time?" }, means: ({ state }) => meaningOfUndeliverable(state) }
 });
 var FACT_KINDS = Object.freeze(Object.keys(FACTS));
-var CARRIED_FIELDS = Object.freeze([...new Set(Object.values(FACTS).flatMap(({ fields }) => Object.keys(fields)))]);
 var RECURRING_FACTS = Object.freeze({
   filed: Object.freeze({ thread: "text" }),
   placed: Object.freeze({ project: "line?", effort: "line?" }),
   finished: Object.freeze({}),
   reopened: Object.freeze({})
 });
+var CARRIED_FIELDS = Object.freeze([...new Set([...Object.values(FACTS).map(({ fields }) => fields), ...Object.values(RECURRING_FACTS)].flatMap(Object.keys))]);
 var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone", "recorded"]);
 var FILED_BY = Object.freeze(["agent", "default", "unfiled", "aside"]);
 var CARRIED_BY_A_POST = ["project", "effort", "fields"];
@@ -2817,7 +2817,7 @@ function factAnswer(fact) {
   return { at: fact.at, ...carried, means: means(fact) };
 }
 function carriedFields(kind) {
-  return Object.keys(FACTS[kind].fields);
+  return Object.keys(isRecurring(kind) ? RECURRING_FACTS[kind] : FACTS[kind].fields);
 }
 var OUTCOME_KINDS = Object.freeze(["read", "undeliverable"]);
 function outcomeOf(facts3) {
@@ -22004,18 +22004,42 @@ function rowsOf(records2) {
   const facts3 = /* @__PURE__ */ new Map();
   for (const record of records2) {
     if (record.kind === MESSAGE_KIND) messages.set(record.id.toString(), messageRow(record));
-    else facts3.set(record.id, factRow2(record));
+    else facts3.set(record.id.toString(), factRow2(record));
   }
   return { messages: [...messages.values()], facts: [...facts3.values()] };
 }
-function messageRow({ id, place, thread: thread2, from, to, replyTo, verifiedBy, at, text: text2 }) {
+function messageRow(post3) {
+  const { id, place, thread: thread2, from, to, verifiedBy, at, text: text2 } = post3;
   if (!Number.isSafeInteger(place)) throw new TypeError(`the post ${id} was given without its place in the board's order, which the board's records give every post`);
-  return { kind: MESSAGE_KIND, id: id.toString(), place, thread: thread2.toString(), sender: from.toString(), recipient: to.toString(), replyTo: replyTo?.toString() ?? null, verifiedBy, at, text: text2 };
+  return {
+    kind: MESSAGE_KIND,
+    id: id.toString(),
+    place,
+    thread: thread2.toString(),
+    sender: from.toString(),
+    recipient: to.toString(),
+    replyTo: textOrNone(post3.replyTo),
+    verifiedBy,
+    recordedBy: textOrNone(post3.recordedBy),
+    project: textOrNone(post3.project),
+    effort: textOrNone(post3.effort),
+    fields: jsonOrNone(post3.fields),
+    attachments: jsonOrNone(post3.attachments),
+    filedBy: textOrNone(post3.filedBy),
+    at,
+    text: text2
+  };
 }
 function factRow2(record) {
-  const { id, about, fact, by, at } = record;
-  const carried = Object.fromEntries(CARRIED_FIELDS.map((field) => [field, record[field] ?? null]));
-  return { id, message: about.toString(), kind: fact, by: by.toString(), at, ...carried };
+  const { id, about, fact, by, at, number = null } = record;
+  const carried = Object.fromEntries(CARRIED_FIELDS.map((field) => [field, textOrNone(record[field])]));
+  return { id: id.toString(), message: about.toString(), kind: fact, by: by.toString(), at, number, ...carried };
+}
+function textOrNone(value) {
+  return value?.toString() ?? null;
+}
+function jsonOrNone(value) {
+  return value === void 0 ? null : JSON.stringify(value);
 }
 
 // src/recorder/spans.mjs
@@ -22051,10 +22075,10 @@ function messageSpanOf({ id, thread: thread2, sender, recipient, replyTo, verifi
   };
 }
 function factSpanOf(row) {
-  const { id, message, kind, thread: thread2, at } = row;
+  const { id, message, kind, trace, at } = row;
   const known = carriedFields(kind).filter((field) => row[field] !== null && row[field] !== void 0);
   return {
-    traceId: BoardId.parse(thread2).hex(),
+    traceId: BoardId.parse(trace).hex(),
     spanId: createHash6("sha256").update(id).digest("hex").slice(0, 16),
     parentSpanId: spanIdOf(message),
     name: `board ${kind}`,
@@ -22191,16 +22215,38 @@ function* sentFromQueue() {
 // src/recorder/view.mjs
 var { DatabaseSync: DatabaseSync2 } = await loadSqlite();
 var VIEW_APPLICATION_ID = 1114600036;
-var VIEW_FORM = 2;
+var VIEW_FORM = 3;
 var PRAGMAS = "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;";
+var POST_COLUMNS = Object.freeze({
+  id: "id",
+  place: "place",
+  thread: "posted_in",
+  sender: "sender",
+  recipient: "recipient",
+  replyTo: "reply_to",
+  verifiedBy: "verified_by",
+  recordedBy: "recorded_by",
+  project: "project",
+  effort: "effort",
+  fields: "fields",
+  attachments: "attachments",
+  filedBy: "filed_by",
+  at: "at",
+  text: "text"
+});
+var FACT_COLUMNS = Object.freeze({ id: "id", message: "message", kind: "kind", number: "number", by: "member", at: "at", ...Object.fromEntries(CARRIED_FIELDS.map((field) => [field, field])) });
 var SCHEMA2 = `
   PRAGMA application_id = ${VIEW_APPLICATION_ID};
   PRAGMA user_version = ${VIEW_FORM};
-  CREATE TABLE messages (id TEXT PRIMARY KEY, place INTEGER NOT NULL, thread TEXT NOT NULL, sender TEXT NOT NULL,
-    recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL);
-  CREATE INDEX messages_by_thread ON messages (thread, place);
-  CREATE TABLE facts (message TEXT NOT NULL, kind TEXT NOT NULL, member TEXT NOT NULL, at TEXT NOT NULL, state TEXT, since TEXT,
-    PRIMARY KEY (message, kind));
+  CREATE TABLE posts (id TEXT PRIMARY KEY, place INTEGER NOT NULL, posted_in TEXT NOT NULL, sender TEXT NOT NULL,
+    recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, recorded_by TEXT, project TEXT, effort TEXT,
+    fields TEXT, attachments TEXT, filed_by TEXT, at TEXT NOT NULL, text TEXT NOT NULL);
+  CREATE TABLE facts (id TEXT PRIMARY KEY, message TEXT NOT NULL, kind TEXT NOT NULL, number INTEGER, member TEXT NOT NULL,
+    at TEXT NOT NULL, state TEXT, since TEXT, thread TEXT, project TEXT, effort TEXT);
+  CREATE INDEX facts_by_message ON facts (message, kind, number);
+  CREATE VIEW messages AS SELECT id, place, coalesce((SELECT facts.thread FROM facts
+    WHERE facts.message = posts.id AND facts.kind = 'filed' ORDER BY facts.number DESC LIMIT 1), posts.posted_in) AS thread,
+    posted_in, sender, recipient, reply_to, verified_by, recorded_by, project, effort, fields, attachments, filed_by, at, text FROM posts;
   CREATE TABLE position (only INTEGER PRIMARY KEY CHECK (only = 1), position TEXT NOT NULL);
   CREATE TABLE unsent_spans (seq INTEGER PRIMARY KEY, span TEXT NOT NULL UNIQUE, message TEXT NOT NULL, kind TEXT NOT NULL);
 `;
@@ -22211,18 +22257,16 @@ async function openView(file, { clock, signal }) {
   const statements = {
     position: database.prepare("SELECT position FROM position"),
     setPosition: database.prepare("INSERT INTO position (only, position) VALUES (1, ?) ON CONFLICT (only) DO UPDATE SET position = excluded.position"),
-    message: database.prepare("INSERT OR IGNORE INTO messages (id, place, thread, sender, recipient, reply_to, verified_by, at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-    fact: database.prepare("INSERT OR IGNORE INTO facts (message, kind, member, at, state, since) VALUES (?, ?, ?, ?, ?, ?)"),
+    post: database.prepare(insertOf("posts", POST_COLUMNS)),
+    fact: database.prepare(insertOf("facts", FACT_COLUMNS)),
     queue: database.prepare("INSERT OR IGNORE INTO unsent_spans (span, message, kind) VALUES (?, ?, ?)"),
-    held: database.prepare("SELECT 1 FROM messages WHERE id = ?"),
-    factsOf: database.prepare("SELECT kind FROM facts WHERE message = ? ORDER BY rowid"),
-    newestOfEachSender: database.prepare("SELECT id, max(place) AS place FROM messages GROUP BY sender ORDER BY place DESC"),
+    held: database.prepare("SELECT 1 FROM posts WHERE id = ?"),
+    factsOf: database.prepare("SELECT id, kind FROM facts WHERE message = ? ORDER BY rowid"),
+    newestOfEachSender: database.prepare("SELECT id, max(place) AS place FROM posts GROUP BY sender ORDER BY place DESC"),
     newestFact: database.prepare("SELECT message FROM facts ORDER BY at DESC, message DESC LIMIT 1"),
-    unsent: database.prepare(`SELECT unsent_spans.span, unsent_spans.kind AS span_kind, messages.*, facts.member, facts.at AS fact_at,
-        ${CARRIED_FIELDS.map((field) => `facts.${field}`).join(", ")}
-      FROM unsent_spans JOIN messages ON messages.id = unsent_spans.message
-      LEFT JOIN facts ON facts.message = unsent_spans.message AND facts.kind = unsent_spans.kind
-      ORDER BY unsent_spans.seq LIMIT ?`),
+    unsent: database.prepare("SELECT span, message, kind FROM unsent_spans ORDER BY seq LIMIT ?"),
+    postOf: database.prepare(selectOf("posts", POST_COLUMNS)),
+    factOf: database.prepare(selectOf("facts", FACT_COLUMNS)),
     sent: database.prepare("DELETE FROM unsent_spans WHERE span = ?")
   };
   return {
@@ -22238,16 +22282,16 @@ async function openView(file, { clock, signal }) {
     apply: ({ messages, facts: facts3 }, position) => writing(() => inTransaction2(database, () => {
       let added = 0;
       for (const row of messages) {
-        const { changes } = statements.message.run(row.id, row.place, row.thread, row.sender, row.recipient, row.replyTo, row.verifiedBy, row.at, row.text);
+        const { changes } = statements.post.run(...valuesOf(row, POST_COLUMNS));
         added += changes;
         if (changes === 0) continue;
         statements.queue.run(row.id, row.id, MESSAGE_KIND);
-        for (const { kind } of statements.factsOf.all(row.id)) statements.queue.run(BoardId.parse(row.id).factId(kind), row.id, kind);
+        for (const { id, kind } of statements.factsOf.all(row.id)) statements.queue.run(id, row.id, kind);
       }
-      for (const { id, message, kind, by, at, state, since } of facts3) {
-        const { changes } = statements.fact.run(message, kind, by, at, state, since);
+      for (const row of facts3) {
+        const { changes } = statements.fact.run(...valuesOf(row, FACT_COLUMNS));
         added += changes;
-        if (changes > 0 && statements.held.get(message) !== void 0) statements.queue.run(id, message, kind);
+        if (changes > 0 && statements.held.get(row.message) !== void 0) statements.queue.run(row.id, row.message, row.kind);
       }
       statements.setPosition.run(position);
       return added;
@@ -22257,7 +22301,7 @@ async function openView(file, { clock, signal }) {
       const fact = statements.newestFact.get()?.message;
       return ids.length > 0 || fact === void 0 ? ids : [fact];
     },
-    unsent: (most) => statements.unsent.all(most).map(queuedRow),
+    unsent: (most) => statements.unsent.all(most).map((queued) => queuedRow(statements, queued)),
     sent: (ids) => writing(() => inTransaction2(database, () => {
       for (const id of ids) statements.sent.run(id);
     })),
@@ -22296,13 +22340,19 @@ function withPragmas(database) {
 function notAView(file, why) {
   return new BoardRefusal("bad-view", `${file} is not a recorder's view of the board (${why}); name another file, or remove it and the recorder makes it`);
 }
-function queuedRow(row) {
-  if (row.span_kind === MESSAGE_KIND) return messageRow2(row);
-  const carried = Object.fromEntries(CARRIED_FIELDS.map((field) => [field, row[field]]));
-  return { id: row.span, message: row.id, kind: row.span_kind, by: row.member, at: row.fact_at, ...carried, thread: row.thread };
+function queuedRow({ postOf: postOf2, factOf }, { span, message, kind }) {
+  const post3 = { kind: MESSAGE_KIND, ...postOf2.get(message) };
+  return kind === MESSAGE_KIND ? post3 : { ...factOf.get(span), trace: post3.thread };
 }
-function messageRow2(row) {
-  return { kind: MESSAGE_KIND, id: row.id, place: row.place, thread: row.thread, sender: row.sender, recipient: row.recipient, replyTo: row.reply_to, verifiedBy: row.verified_by, at: row.at, text: row.text };
+function insertOf(table, columns) {
+  const names = Object.values(columns);
+  return `INSERT OR IGNORE INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`;
+}
+function selectOf(table, columns) {
+  return `SELECT ${Object.entries(columns).map(([field, column]) => `"${column}" AS "${field}"`).join(", ")} FROM ${table} WHERE id = ?`;
+}
+function valuesOf(row, columns) {
+  return Object.keys(columns).map((field) => row[field]);
 }
 function inTransaction2(database, work) {
   database.exec("BEGIN IMMEDIATE");

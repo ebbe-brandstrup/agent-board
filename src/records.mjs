@@ -50,9 +50,6 @@ const FACTS = Object.freeze({
 /** The kinds of fact a post has at most once. */
 export const FACT_KINDS = Object.freeze(Object.keys(FACTS));
 
-/** Every field some kind of fact in `FACT_KINDS` carries beside those every fact carries, each once, by name. */
-export const CARRIED_FIELDS = Object.freeze([...new Set(Object.values(FACTS).flatMap(({ fields }) => Object.keys(fields)))]);
-
 /**
  * The kinds of fact that can happen to one thing again, each with the fields it takes besides those
  * every fact has. `filed` is about a post and says which thread it is in from then on. The others are
@@ -65,6 +62,9 @@ export const RECURRING_FACTS = Object.freeze({
   finished: Object.freeze({}),
   reopened: Object.freeze({}),
 });
+
+/** Every field some kind of fact carries beside those every fact of its sort carries, each once, by name. */
+export const CARRIED_FIELDS = Object.freeze([...new Set([...Object.values(FACTS).map(({ fields }) => fields), ...Object.values(RECURRING_FACTS)].flatMap(Object.keys))]);
 
 /**
  * What the board verified a post's sender by, recorded with the post by the forwarder that decides it:
@@ -239,14 +239,14 @@ export function factAnswer(fact) {
 }
 
 /**
- * The fields a fact of `kind` carries beside those every fact carries, by name, as its kind's row
- * says: none for most kinds, `state` and `since` for an undeliverable fact.
+ * The fields a fact of `kind` carries beside those every fact of its sort carries, by name, as its
+ * kind's row says: none for most kinds, `state` and `since` for an undeliverable fact.
  *
- * @param {string} kind one of `FACT_KINDS`
+ * @param {string} kind one of `FACT_KINDS`, or a key of `RECURRING_FACTS`
  * @returns {string[]}
  */
 export function carriedFields(kind) {
-  return Object.keys(FACTS[kind].fields);
+  return Object.keys(isRecurring(kind) ? RECURRING_FACTS[kind] : FACTS[kind].fields);
 }
 
 /**

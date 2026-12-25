@@ -63,16 +63,18 @@ for (const [kind, openBoard] of Object.entries(boards)) {
       }
     });
 
-    test("A10 a view deleted is rebuilt by a fresh recorder into the same tables, the messages and their facts", async () => {
+    test("A10 a view deleted is rebuilt by a fresh recorder into the same tables, the messages and their facts, a moved message in the thread it was moved to", async () => {
       const on = await opened();
       const { ids } = await threadOfThree(on);
       assert.equal((await on.run(['read', ids[0], '--as', critic])).status, 0);
+      assert.equal((await on.run(['file', ids[2], 'new', '--as', builder])).status, 0);
       const view = await viewFile();
       const recorded = await recordOnce(on, { view });
       assert.equal(recorded.status, 0, JSON.stringify(recorded.lines));
       const before = viewTables(view);
       assert.ok(ids.every((id) => before.messages.some((message) => message.id === id)), JSON.stringify(before.messages));
       assert.deepEqual(before.facts.filter(({ message }) => message === ids[0]).map(({ kind: fact }) => fact), ['answered', 'delivered', 'read']);
+      assert.deepEqual([threadFromView(view, ids[0]), threadFromView(view, ids[2])], [ids.slice(0, 2), ids.slice(2)]);
       await removeView(view);
       const rebuilt = await recordOnce(on, { view });
       assert.equal(rebuilt.status, 0, JSON.stringify(rebuilt.lines));

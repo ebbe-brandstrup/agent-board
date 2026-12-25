@@ -375,13 +375,13 @@ var FACTS = Object.freeze({
   undeliverable: { fields: { state: "text", since: "time?" }, means: ({ state }) => meaningOfUndeliverable(state) }
 });
 var FACT_KINDS = Object.freeze(Object.keys(FACTS));
-var CARRIED_FIELDS = Object.freeze([...new Set(Object.values(FACTS).flatMap(({ fields }) => Object.keys(fields)))]);
 var RECURRING_FACTS = Object.freeze({
   filed: Object.freeze({ thread: "text" }),
   placed: Object.freeze({ project: "line?", effort: "line?" }),
   finished: Object.freeze({}),
   reopened: Object.freeze({})
 });
+var CARRIED_FIELDS = Object.freeze([...new Set([...Object.values(FACTS).map(({ fields }) => fields), ...Object.values(RECURRING_FACTS)].flatMap(Object.keys))]);
 var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone", "recorded"]);
 var FILED_BY = Object.freeze(["agent", "default", "unfiled", "aside"]);
 var FACT = { id: "text", fact: "text", about: "text", by: "text", at: "time" };

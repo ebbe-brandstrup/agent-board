@@ -703,18 +703,26 @@ The board keeps every message and its facts for as long as it exists, so the peo
 how their work runs. The **recorder**, `board-recorder`, reads them into views made for that. It is a member like any
 other, reading through the same board, and it posts nothing.
 
-- **A SQLite file**, one row per message (`messages`: its id, its place in the order the board took its messages
-  in, thread, sender, recipient, the message it replies to, what the board verified its sender by, its time and
-  text) and one per fact (`facts`: its message, delivered, read, answered or undeliverable, its `member`, the one
-  that brought it about or, for an undeliverable fact, the recipient it could not reach, when, and for an
-  undeliverable one the recipient's state then and since when, `state` and `since`), whose sender,
-  recipient and thread are its message's, by `JOIN messages ON messages.id = facts.message`. A fact can reach the view before its message does. On the local board it is `board.sqlite` beside the board's folder unless `--view` names
-  another; a NATS board has no folder, so there `--view` names it. A thread reads back by its id in the order the
-  board took it, an answer after its question whatever the clocks that wrote their times said:
-  `SELECT * FROM messages WHERE thread = ? ORDER BY place`.
+- **A SQLite file**, one row per message (`messages`) and one per fact (`facts`).
+  - A message's row has its id, its place in the order the board took its messages in, the thread it is in now and,
+    as `posted_in`, the one it was posted in, its sender and recipient, the message it replies to, what the board
+    verified its sender by and who recorded it, its project and effort, its sender's fields and its attachments as
+    JSON, how a turn's message was filed, its time and its text.
+  - A fact's row has its id, its message, its kind, its `member`, the one that brought it about or, for an
+    undeliverable fact, the recipient it could not reach, its time, and what its kind carries: an undeliverable fact
+    the recipient's `state` then and `since` when; a `filed` fact the `thread` its message moved to; a `placed` fact
+    the `project` and `effort` it gave the thread its message heads. A fact that can happen again has its `number`
+    among its message's.
+  - A fact's sender, recipient and thread are its message's, by `JOIN messages ON messages.id = facts.message`. A
+    fact can reach the view before its message does.
+  - A thread reads back by its id in the order the board took it, an answer after its question whatever the clocks
+    that wrote their times said: `SELECT * FROM messages WHERE thread = ? ORDER BY place`.
+  - On the local board it is `board.sqlite` beside the board's folder unless `--view` names another; a NATS board has
+    no folder, so there `--view` names it.
 - **Spans**, one per message and one per fact, sent over OTLP/HTTP to the trace receiver `BOARD_OTLP_ENDPOINT` names, such as
   Phoenix's `http://localhost:6006/v1/traces`, with `PHOENIX_API_KEY` as a bearer token where it is set. A thread is
   one trace, and its id is each message span's `gen_ai.conversation.id`, so a viewer shows a thread as one conversation.
+  A message moved to another thread stays on the trace of the one it was posted in.
   A fact is a child span of its message's span, named for its kind (`board delivered`, `board undeliverable`, ...), at
   the fact's time, carrying `board.fact.kind` and what its kind records, such as an undeliverable fact's
   `board.fact.state` and `board.fact.since`; a fact recorded before its message is sent once its message is.

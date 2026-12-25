@@ -37,7 +37,7 @@ test('a span carries the message id, sender, recipient, what verified the sender
   assert.deepEqual(body.resourceSpans[0].resource.attributes, [{ key: 'service.name', value: { stringValue: 'agent-board' } }]);
 });
 
-const fact = (kind, fields = {}) => ({ id: `${THREAD}.${kind}`, message: THREAD, kind, thread: THREAD, by: 'run/critic', at: '2026-11-27T10:05:00.000Z', state: null, since: null, ...fields });
+const fact = (kind, fields = {}) => ({ id: `${THREAD}.${kind}`, message: THREAD, kind, trace: THREAD, by: 'run/critic', at: '2026-11-27T10:05:00.000Z', state: null, since: null, ...fields });
 const factSpansOf = () => spansOf([fact('delivered'), fact('undeliverable', { state: 'deaf', since: '2026-11-27T10:00:00.000Z' }), { ...fact('undeliverable', { state: 'offline' }), id: `${REPLY}.undeliverable`, message: REPLY }]).resourceSpans[0].scopeSpans[0].spans;
 
 test("a fact is a span of its own on its message's trace, a child of its message's span, at the fact's time, named for its kind", () => {
@@ -64,4 +64,10 @@ test("a fact's span carries its message's id, its kind, and the fields its kind 
   assert.deepEqual(attributes(factSpans[0]), { 'board.message.id': THREAD, 'board.fact.kind': 'delivered' });
   assert.deepEqual(attributes(factSpans[1]), { 'board.message.id': THREAD, 'board.fact.kind': 'undeliverable', 'board.fact.state': 'deaf', 'board.fact.since': '2026-11-27T10:00:00.000Z' });
   assert.deepEqual(attributes(factSpans[2]), { 'board.message.id': REPLY, 'board.fact.kind': 'undeliverable', 'board.fact.state': 'offline' });
+});
+
+test("a filed fact's span is on the trace its message's thread gives it, and carries the thread the message moved to as a field", () => {
+  const [span] = spansOf([fact('filed', { id: '01JDQ0000000000000000000F1', number: 1, thread: REPLY, project: null, effort: null })]).resourceSpans[0].scopeSpans[0].spans;
+  assert.equal(span.traceId, `${'0'.repeat(31)}1`);
+  assert.deepEqual(attribute(span, 'board.fact.thread'), { stringValue: REPLY });
 });
