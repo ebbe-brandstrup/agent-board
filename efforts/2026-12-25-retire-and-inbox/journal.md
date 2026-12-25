@@ -317,3 +317,15 @@ board form 6 and view form 3, so this effort's are `'7-returned'` and 4.
   asked. Found in the review of the refusal. The command asks for the files first, so it is closed with the commands.
 - **Two holes in the proof of the longer credential,** found in review: that a credential is recorded as issued before the
   server is tried with it, and that a look-up which fails is not taken for an absence. Both have cases now.
+- **The return step was built with its rules among its calls to the board,** and four of them could be broken with every
+  test green: whose successor a message names, that a settled member is left alone, that it is settled only after its
+  returns are written, and that a pass publishes them. It is a walk over asks now, as deciding a request is, so unit cases
+  hold the rules and both boards share them. It differs from the plan in one way: a pass appends the returns of every
+  member it looks at together, and settles them together.
+- **What a pass writes besides its requests' outcomes is one total,** so a step cannot be left out of what the pass counts
+  or publishes.
+- **A board cannot leave out telling a run of new posts.** The first build let it, and a late post to a retired member would
+  then never have been returned, with nothing failing.
+- **A NATS forwarder has no last look for a retirement,** since a NATS board refuses to end idle. Every pass looks.
+- **A NATS member with more waiting than the server holds for one connection** was cut off by the server as it looked at its
+  unread entries. It asks for their addresses alone now.
