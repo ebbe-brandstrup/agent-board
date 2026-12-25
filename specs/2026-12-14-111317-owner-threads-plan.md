@@ -255,6 +255,17 @@ between them: give both one sequence first, which changes `BOARD_FORM`'s written
   changed`; `a forwarder killed before it published a move publishes it when the next one runs`.
 - [ ] **Run**, see them fail, implement, run green. **Commit.**
 
+### T8a: A listen passes over what its member recorded (P-RECORDED)
+
+Before T10, whose doors record what a session already had. A `take` chooses by acknowledgement alone, so on both boards
+it hands a post recorded by its recipient to that recipient, observed at `193c575`. P-RECORDED settles such a post as it
+is recorded. An ordinary post that was read and not acknowledged is still taken, as the port's contract says.
+
+- [ ] **Failing cases:** in the threads suite, on both boards, the case whose title says a recorded post `is never handed
+  over` also takes with a listen and is given none; an ordinary post after it is the one taken. The rule itself, which
+  posts are settled for a listen as they are recorded, is a unit case of a pure core that both boards ask.
+- [ ] **Contract:** the port's `take` and `board listen --help` say that a post its recipient recorded is not given.
+
 ### T9: Attachments, and the recorder's view (P-THREAD, A47)
 
 **Files:** create `src/attachments.mjs`; modify `src/subcommands.mjs`, `src/recorder/rows.mjs`, `src/recorder/view.mjs`,
