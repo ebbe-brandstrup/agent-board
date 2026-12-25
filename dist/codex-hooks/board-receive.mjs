@@ -3246,17 +3246,16 @@ function whereToWriteInstead(retired, successor) {
   return `${successor} takes the place of ${retired}: any other member writes to ${successor} instead, which takes a grant to address it`;
 }
 function endOfChain(member, statements, defined) {
-  const met = /* @__PURE__ */ new Set();
-  let current = member;
-  while (statements.has(current)) {
-    met.add(current);
+  const chain = /* @__PURE__ */ new Set([member]);
+  for (const current of chain) {
+    if (!statements.has(current)) return { last: current };
     const [next, ...others] = new Set(statements.get(current).map(({ successor }) => successor));
     if (others.length > 0) return { broken: { at: current, why: "the tables do not agree on one" } };
     if (!defined.has(next)) return { broken: { at: current, why: `the grants do not define ${next}` } };
-    if (met.has(next)) return { broken: { at: current, why: `the successors of ${next} lead back to it` } };
-    current = next;
+    chain.add(next);
   }
-  return { last: current };
+  const at = [...chain].at(-1);
+  return { broken: { at, why: `the successors of ${at} lead back to it` } };
 }
 function unfollowedFault(member, { at, why }, statements) {
   const chain = [.../* @__PURE__ */ new Set([member, at])].map((each) => inWords(statements.get(each))).join(", and ");

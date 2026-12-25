@@ -347,3 +347,9 @@ test("A50 a table refused whole states no retirement, and another's stands", () 
   assert.deepEqual(retiredIn(grants), [['run/a', 'run/b']]);
   assert.deepEqual(grants.faults.map(({ table }) => table), ['broken.json']);
 });
+
+test('A50 a chain is followed across tables, and a fault in a later table names that one', () => {
+  const grants = grantsFromTables([tableOf('a.json', { 'run/a': { retiredTo: 'run/b' }, 'run/b': {}, 'run/lead': {} }), tableOf('b.json', { 'run/b': { retiredTo: 'run/lead' }, 'run/c': { retiredTo: 'run/ghost' } })]);
+  assert.deepEqual(retiredIn(grants), [['run/a', 'run/lead'], ['run/b', 'run/lead']]);
+  assert.deepEqual(grants.faults.map(({ table }) => table), ['b.json']);
+});

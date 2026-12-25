@@ -98,3 +98,10 @@ test("A56 an inbox grant shows a message to its recipient's reader, and does not
   assert.equal(isShownTo(granting, outsider, post), true);
   assert.throws(() => refuseMarkUnlessRecipient(granting, outsider, post, SENT), (error) => error instanceof BoardRefusal && error.code === 'not-granted');
 });
+
+test("A56 neither an inbox grant on a message's sender nor a read grant on its recipient shows the message", () => {
+  for (const grant of [{ inbox: [MEMBERS.critic] }, { read: [MEMBERS.builder] }]) {
+    const granting = grantsFrom({ members: { ...GRANTS.members, [MEMBERS.outsider]: grant } });
+    assert.equal(isShownTo(granting, outsider, post), false, JSON.stringify(grant));
+  }
+});
