@@ -10,7 +10,8 @@ What this project builds next, soonest first. A shipped entry is removed rather 
 
 An installation whose coordinators start short-lived agents needs both to run on the board alone: one to close an
 agent's mailbox when its work is done, the other to see what its agents have not read. Members read published views of
-the record, never the record itself, so both are designed on those views.
+the record, never the record itself, so both are designed on those views. This effort also brings `CHART.md` back
+within its size budget.
 
 - **Retiring a member.** A new post to a retired member is refused with a reason naming whom to write to instead.
   Its unread messages are closed as returned, with their senders told and the text kept.
