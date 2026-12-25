@@ -22,11 +22,11 @@ const COMMIT = `${commitIn('recorded_in')} AS 'commit'`;
  */
 const PUBLICATION = {
   posts: `${ofCommitOrNone('recorded_in', (where) => `SELECT seq, ${POST}, ${COMMIT}, ${ordinalIn('sent_ordinal')} AS sent_ordinal, ${ordinalIn('received_ordinal')} AS received_ordinal,
-    (read_in IS NULL OR ${isCommit('read_in')}) AS read_known, (acknowledged_in IS NULL OR ${isCommit('acknowledged_in')}) AS acknowledged_known FROM posts WHERE ${where}`)} ORDER BY 1`,
+    (left_unread_in IS NULL OR ${isCommit('left_unread_in')}) AS left_unread_known, (acknowledged_in IS NULL OR ${isCommit('acknowledged_in')}) AS acknowledged_known FROM posts WHERE ${where}`)} ORDER BY 1`,
   facts: `${ofCommitOrNone('recorded_in', (where) => `SELECT seq, ${FACT}, ${COMMIT}, ${ordinalIn('sender_ordinal')} AS sender_ordinal, ${ordinalIn('recipient_ordinal')} AS recipient_ordinal FROM facts WHERE ${where}`)} ORDER BY 1`,
   refusals: `${ofCommitOrNone('recorded_in', (where) => `SELECT owner, request, code, why, of_one_message, ${COMMIT}, ${isCommit('recorded_in')} AS numbered FROM refusals WHERE ${where}`)} ORDER BY 1, 2`,
-  touched: `SELECT DISTINCT recipient FROM (${['recorded_in', 'acknowledged_in', 'read_in'].map((column) => ofCommit(column, (where) => `SELECT recipient FROM posts WHERE ${where}`)).join(' UNION ALL ')}) ORDER BY recipient`,
-  ...Object.fromEntries(Object.entries({ unread: ['read_in', 'unread', 'read_by'], unacknowledged: ['acknowledged_in', 'unacknowledged', 'acknowledged_by'] }).map(([name, [settled, outstanding, settledBy]]) => [
+  touched: `SELECT DISTINCT recipient FROM (${['recorded_in', 'acknowledged_in', 'left_unread_in'].map((column) => ofCommit(column, (where) => `SELECT recipient FROM posts WHERE ${where}`)).join(' UNION ALL ')}) ORDER BY recipient`,
+  ...Object.fromEntries(Object.entries({ unread: ['left_unread_in', 'unread', 'left_unread_by'], unacknowledged: ['acknowledged_in', 'unacknowledged', 'acknowledged_by'] }).map(([name, [settled, outstanding, settledBy]]) => [
     name, `SELECT seq, id FROM posts INDEXED BY ${outstanding} WHERE recipient = ?1 AND ${settled} IS NULL AND ${commitIn('recorded_in')} <= ?2
     UNION ALL SELECT seq, id FROM posts INDEXED BY ${settledBy} WHERE recipient = ?1 AND ${settled} > ?2 AND ${commitIn(settled)} > ?2 AND ${commitIn('recorded_in')} <= ?2 ORDER BY seq`,
   ])),
@@ -47,12 +47,15 @@ const PAGES = Object.fromEntries(['sender', 'recipient'].flatMap((of) => {
   ];
 }));
 
-/** The last commit, through one, that recorded a post to a member, or a read or an acknowledgement of one: the commit of its head then. */
-const LAST_TOUCH = `SELECT MAX(touched) AS 'commit' FROM (${['recorded_in', 'acknowledged_in', 'read_in'].map((column) => lastCommitIn(column, 'recipient = ?1')).join(' UNION ALL ')})`;
+/** The last commit, through one, that recorded a post to a member, a fact that takes one off its unread or an acknowledgement of one: the commit of its head then. */
+const LAST_TOUCH = `SELECT MAX(touched) AS 'commit' FROM (${['recorded_in', 'acknowledged_in', 'left_unread_in'].map((column) => lastCommitIn(column, 'recipient = ?1')).join(' UNION ALL ')})`;
 
 /** The posts after one and up to another, by `seq`, that hold no fact of the kinds given as a JSON array. */
 const POSTED_BETWEEN = `SELECT id, sender, recipient FROM posts WHERE seq > ?1 AND seq <= ?2
   AND NOT EXISTS (SELECT 1 FROM facts WHERE facts.about = posts.id AND facts.kind IN (SELECT value FROM json_each(?3))) ORDER BY seq`;
+
+/** The posts to a member that are unread, by the index that holds just those. */
+const UNREAD_TO = 'SELECT id FROM posts INDEXED BY unread WHERE recipient = ? AND left_unread_in IS NULL ORDER BY seq';
 
 /** Whether a post to or from a member was ever in a thread: posted there, or filed there, by the two indexes that hold just those. */
 const HAD_POST_IN = `SELECT EXISTS (SELECT 1 FROM posts WHERE thread = ?1 AND (sender = ?2 OR recipient = ?2))
@@ -88,8 +91,10 @@ const COUNT = 'SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM t
  *   commit numbered `commit` as it made it, and for commit 0 the one it made as it was made itself;
  *   undefined for a commit it does not hold
  * @property {(member: MemberId, commit: number) => number} headCommit the commit of the member's
- *   head as of `commit`: the last, through it, that recorded a post to the member or a read or an
- *   acknowledgement of one; 0 for none
+ *   head as of `commit`: the last, through it, that recorded a post to the member, a fact that takes one
+ *   off its unread or an acknowledgement of one; 0 for none
+ * @property {(member: MemberId) => import('../ids.mjs').BoardId[]} unreadTo the ids of the posts to the
+ *   member that are unread, oldest first, read without their text; none whose id the record cannot say
  * @property {(after: number) => { posts: { id: import('../ids.mjs').BoardId, to?: MemberId }[], last: number }} postedSince
  *   the posts recorded after the one numbered `after`, oldest first, that hold no fact of `OUTCOME_KINDS`,
  *   each with its recipient where its row names one that can be read, and the number of the last post
@@ -112,8 +117,8 @@ const COUNT = 'SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM t
  * @property {{ owner: MemberId, request: string, commit: number, code: string, why: string, ofOneMessage: boolean }[]} refusals the refusals it
  *   recorded, each with whether it is of the one message asked about
  * @property {{ member: MemberId, unread: string[], unacknowledged: string[] }[]} heads the head, as of
- *   the commit, of each member the commit recorded a post to, or a read or acknowledgement of a post
- *   to: the ids of its unread and of its unacknowledged posts, oldest first
+ *   the commit, of each member to whom the commit recorded a post, an acknowledgement of one or a fact
+ *   that takes one off its unread: the ids of its unread and of its unacknowledged posts, oldest first
  * @property {{ member: MemberId, label: string, text: string }[]} threads the entries, as of `headsAsOf`, of each
  *   thread the commit changed that no later commit up to it did (`threadsIn`)
  * @property {{ thread: import('../ids.mjs').BoardId, id: import('../ids.mjs').BoardId, place: number }[]} joined each post the commit put in a thread
@@ -144,6 +149,7 @@ export function readerOf(database, sayFault) {
     lastPost: prepared('SELECT COALESCE(MAX(seq), 0) AS seq FROM posts'),
     postedBetween: prepared(POSTED_BETWEEN),
     hadPostIn: prepared(HAD_POST_IN),
+    unreadTo: prepared(UNREAD_TO),
   };
   const threads = threadsIn(prepared, sayFault);
   const headCommit = (member, commit) => orUnavailable(() => statements.lastTouch.get(member.toString(), commit)).commit ?? 0;
@@ -187,6 +193,7 @@ export function readerOf(database, sayFault) {
       const rows = orUnavailable(() => statements.postedBetween.all(after, last, JSON.stringify(OUTCOME_KINDS))).filter(({ id }) => isNamed(id, 'post', sayFault));
       return { posts: rows.map((row) => ({ id: BoardId.parse(row.id), to: postRow(row, sayFault).recipient })), last };
     },
+    unreadTo: (member) => orUnavailable(() => statements.unreadTo.all(member.toString())).filter(({ id }) => isNamed(id, 'post', sayFault)).map(({ id }) => BoardId.parse(id)),
     close: () => database.close(),
   };
 }

@@ -141,3 +141,12 @@ test('a receiver whose renewal or deadline has already passed waits no time, nev
   const now = 10_030;
   assert.deepEqual([pauseBefore({ now, deadline: now + 1000, renewalDue: now - 40, wakeFrom: now + 500 }), pauseBefore({ now, deadline: now - 40, renewalDue: now + 1000, wakeFrom: now })], [{ sleep: 0 }, { look: 0 }]);
 });
+
+test('A54 a message returned after it was gathered is left out of the wake', async () => {
+  const [returnedMeanwhile, next] = [messageSaying('returned as this receiver gathered it'), messageSaying('next')];
+  const facts = ({ id }) => (id.equals(returnedMeanwhile.id) ? { delivered: 'then', returned: { at: 'later' } } : { delivered: 'then', undeliverable: { at: 'later' } });
+  const asks = [];
+  const outcome = await walked({ harness: HARNESS_ROWS.claude }, { unread: [returnedMeanwhile, next], facts }, asks);
+  assert.deepEqual([outcome.handedOver, outcome.exit.text], [[next.id.toString()], wakeText([frameFor(next)], 0)]);
+  assert.deepEqual(commits(asks).map(({ ids }) => ids), [[returnedMeanwhile, next].map(({ id }) => id.toString())]);
+});

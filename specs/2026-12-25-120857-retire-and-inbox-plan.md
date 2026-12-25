@@ -225,18 +225,18 @@ sets `read_in` where it is null, and leaves `acknowledged_in` alone. Rename `rea
 the message left the unread, in the tests that read the column too. The step runs in `forwardOnce` after the first publication and before the undeliverable
 step, and the pass publishes again where either wrote.
 
-- [ ] **Failing cases,** in `test/returning.test.mjs`: `A53 each unread message of a retired member is returned, by the
+- [x] **Failing cases,** in `test/returning.test.mjs`: `A53 each unread message of a retired member is returned, by the
   member, to its successor`, over `returnedFacts`; `no message gives no fact`; `A68 a settled retirement is not looked at again,
   until its successor changes, a message to its member is posted, or it is undone and made again`, over
   `settledRetirements`.
-- [ ] **Failing case,** in `test/local-forwarder-idle.integration.mjs`: `a forwarder ending idle whose last look finds a
+- [x] **Failing case,** in `test/local-forwarder-idle.integration.mjs`: `a forwarder ending idle whose last look finds a
   member retired since its last pass takes its record again and returns its messages`, the table changed as the look
   begins.
-- [ ] **Failing case,** in `test/threads.test.mjs`: `A54 a returned message is not counted among a thread's unread`; and in
+- [x] **Failing case,** in `test/threads.test.mjs`: `A54 a returned message is not counted among a thread's unread`; and in
   the returned suite, `A54 a listing of threads counts a returned message as not unread`.
-- [ ] **Failing case,** in `test/receiver-wakes.test.mjs`: `A54 a message returned after it was gathered is left out of
+- [x] **Failing case,** in `test/receiver-wakes.test.mjs`: `A54 a message returned after it was gathered is left out of
   the wake`.
-- [ ] **Failing cases,** in the returned suite, run on the local board here and on NATS by T5:
+- [x] **Failing cases,** in the returned suite, run on the local board here and on NATS by T5:
   - `A53 a pass returns what a retired member had not read, an undeliverable message among them, and leaves a read one`:
     three messages, and one to a member that is not
     retired, the table changed, and `facts` awaited; the last is still unread and holds `delivered` alone; then `returned.successor` is the successor on two, and the
@@ -249,7 +249,7 @@ step, and the pass publishes again where either wrote.
   - `a message is listened to once, whether it was returned or not`: `take` gives a returned message, then the next.
   - `A54 a wake record drops a returned message`: handed to a run, then returned, then gone after the next change.
   - `A54 a returned message is shown whole to its sender's reader and to its recipient`.
-- [ ] **Run** `node --test test/returning.test.mjs test/receiver-wakes.test.mjs test/board-port-local.integration.mjs`; fail, implement, green; then
+- [x] **Run** `node --test test/returning.test.mjs test/receiver-wakes.test.mjs test/board-port-local.integration.mjs`; fail, implement, green; then
   `node --test "test/local-*.integration.mjs"`. **Build. Commit.**
 
 ### T5: The same on NATS (P-RETURNED, A53, A54, A65, A66, A67)

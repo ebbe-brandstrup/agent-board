@@ -58,10 +58,10 @@ function refuseUnnumbered({ numbered }) {
   if (numbered !== 1) throw new BoardRefusal('bad-record', 'the commit that recorded it, or its place in the record, is none the board has');
 }
 
-/** Says that when a post was read or acknowledged cannot be read. That it was is known all the same, and is taken as of the board's first commit. */
+/** Says that when a post left its recipient's unread messages, or was acknowledged, cannot be read. That it did is known all the same, and is taken as of the board's first commit. */
 export function sayUnknownMarks(row, sayFault) {
-  for (const [known, done] of [[row.read_known, 'read'], [row.acknowledged_known, 'acknowledged']]) {
-    readOr(`the commit the post ${row.id} was ${done} in`, () => {
+  for (const [known, done] of [[row.left_unread_known, "left its recipient's unread messages"], [row.acknowledged_known, 'was acknowledged']]) {
+    readOr(`the commit the post ${row.id} ${done} in`, () => {
       if (known !== 1) throw new BoardRefusal('bad-record', 'it is none the board has');
     }, sayFault);
   }

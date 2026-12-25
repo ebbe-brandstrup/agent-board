@@ -53,7 +53,7 @@ const FILINGS = Object.fromEntries(FILED_BY.map((mark) => [mark, 'count']));
  *
  * @param {BoardId} id
  * @param {{ place: number, address?: { from?: MemberId, to?: MemberId }, record?: import('./records.mjs').Post | import('./records.mjs').Fact | import('./records.mjs').RecurringFact }[]} held
- *   every post that was ever in the thread, each read of one and every fact in their logs, each with
+ *   every post that was ever in the thread, each fact of one that ends its being unread and every fact in their logs, each with
  *   its place in the board's order; for a post, whom it is between; and no `record` where it cannot be
  *   read, which leaves it out of the thread
  * @returns {{ member: MemberId, label: string, text: string }[]}

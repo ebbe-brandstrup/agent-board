@@ -2683,57 +2683,6 @@ function mayBeSameProcess(one, another) {
   return one === void 0 || another === void 0 || isSameProcess(one, another);
 }
 
-// src/attachments.mjs
-import path from "node:path";
-var MAX_ATTACHMENTS = 16;
-var MAX_ESCAPED_BYTES = 6;
-var MAX_ATTACHMENTS_BYTES = '"attachments":[],'.length + MAX_ATTACHMENTS * (MAX_PATH_LENGTH * MAX_ESCAPED_BYTES + '"",'.length);
-var NOT_A_FILE = ["", ".", ".."];
-function attachmentPlan({ post: post3, files, paths }) {
-  if (files === void 0) throw new BoardRefusal("no-attachments", "the recipient's grants entry names no folder for files sent to it, so it could not read them; put what it needs in the text");
-  if (paths.length > MAX_ATTACHMENTS) throw new BoardRefusal("bad-invocation", `a post is sent with at most ${MAX_ATTACHMENTS} files, not ${paths.length}`);
-  const names = distinctNames(paths.map(fileNameOf));
-  return paths.map((from, index) => {
-    const seen = attachedPath(files.seen, post3, names[index]);
-    if (!isAbsolutePath(seen)) throw new BoardRefusal("bad-invocation", `the name of ${JSON.stringify(from)} is not one line, or makes a path of over ${MAX_PATH_LENGTH} characters`);
-    return { copy: { from, to: attachedPath(files.at, post3, names[index]) }, seen };
-  });
-}
-function refuseUnlessAttached({ post: post3, files, attachments }) {
-  const isAttached = (seen) => files !== void 0 && isFileName(path.posix.basename(seen)) && seen === attachedPath(files.seen, post3, path.posix.basename(seen));
-  if (!attachments.every(isAttached)) throw new BoardRefusal("no-attachments", "a post's attachments are files in its own folder among its recipient's files, and the recipient's grants entry names no such folder, or another one");
-}
-function checkedAttachments(paths) {
-  if (paths.length === 0 || paths.length > MAX_ATTACHMENTS || !paths.every(isAbsolutePath)) {
-    throw new BoardRefusal("bad-record", `a post's attachments are from 1 to ${MAX_ATTACHMENTS} absolute paths, each one line of at most ${MAX_PATH_LENGTH} characters`);
-  }
-  return Object.freeze([...paths]);
-}
-function attachedPath(folder, post3, name) {
-  return `${folder.endsWith("/") ? folder : `${folder}/`}${post3}/${name}`;
-}
-function fileNameOf(file) {
-  const name = file.slice(file.lastIndexOf("/") + 1);
-  if (!isFileName(name)) throw new BoardRefusal("bad-invocation", `${JSON.stringify(file)} names no file`);
-  return name;
-}
-function isFileName(name) {
-  return !NOT_A_FILE.includes(name);
-}
-function distinctNames(names) {
-  const taken2 = /* @__PURE__ */ new Set();
-  return names.map((name) => {
-    const { name: stem, ext } = path.posix.parse(name);
-    let free = name;
-    for (let number = 2; taken2.has(folded(free)); number += 1) free = `${stem}-${number}${ext}`;
-    taken2.add(folded(free));
-    return free;
-  });
-}
-function folded(name) {
-  return name.normalize("NFC").toLowerCase();
-}
-
 // src/retirement.mjs
 function retirementsOf(stated, defined) {
   const statements = Map.groupBy(stated.filter(({ member }) => defined.has(member)), ({ member }) => member);
@@ -2785,6 +2734,9 @@ var KINDS_ENDING_UNREAD = Object.freeze(OUTCOME_KINDS.filter((kind) => OUTCOMES[
 function outcomeOf(facts3) {
   return OUTCOME_KINDS.find((kind) => kind in facts3);
 }
+function isUnread(facts3) {
+  return !KINDS_ENDING_UNREAD.some((kind) => kind in facts3);
+}
 function mayRecordOutcome(kind, facts3) {
   if (!OUTCOME_KINDS.includes(kind)) throw new RangeError(`${kind} is not one of the outcome kinds, ${OUTCOME_KINDS.join(", ")}`);
   const held = outcomeOf(facts3);
@@ -2795,6 +2747,57 @@ function meaningOfReturned(member, successor) {
 }
 function meaningOfUndeliverable(state) {
   return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
+}
+
+// src/attachments.mjs
+import path from "node:path";
+var MAX_ATTACHMENTS = 16;
+var MAX_ESCAPED_BYTES = 6;
+var MAX_ATTACHMENTS_BYTES = '"attachments":[],'.length + MAX_ATTACHMENTS * (MAX_PATH_LENGTH * MAX_ESCAPED_BYTES + '"",'.length);
+var NOT_A_FILE = ["", ".", ".."];
+function attachmentPlan({ post: post3, files, paths }) {
+  if (files === void 0) throw new BoardRefusal("no-attachments", "the recipient's grants entry names no folder for files sent to it, so it could not read them; put what it needs in the text");
+  if (paths.length > MAX_ATTACHMENTS) throw new BoardRefusal("bad-invocation", `a post is sent with at most ${MAX_ATTACHMENTS} files, not ${paths.length}`);
+  const names = distinctNames(paths.map(fileNameOf));
+  return paths.map((from, index) => {
+    const seen = attachedPath(files.seen, post3, names[index]);
+    if (!isAbsolutePath(seen)) throw new BoardRefusal("bad-invocation", `the name of ${JSON.stringify(from)} is not one line, or makes a path of over ${MAX_PATH_LENGTH} characters`);
+    return { copy: { from, to: attachedPath(files.at, post3, names[index]) }, seen };
+  });
+}
+function refuseUnlessAttached({ post: post3, files, attachments }) {
+  const isAttached = (seen) => files !== void 0 && isFileName(path.posix.basename(seen)) && seen === attachedPath(files.seen, post3, path.posix.basename(seen));
+  if (!attachments.every(isAttached)) throw new BoardRefusal("no-attachments", "a post's attachments are files in its own folder among its recipient's files, and the recipient's grants entry names no such folder, or another one");
+}
+function checkedAttachments(paths) {
+  if (paths.length === 0 || paths.length > MAX_ATTACHMENTS || !paths.every(isAbsolutePath)) {
+    throw new BoardRefusal("bad-record", `a post's attachments are from 1 to ${MAX_ATTACHMENTS} absolute paths, each one line of at most ${MAX_PATH_LENGTH} characters`);
+  }
+  return Object.freeze([...paths]);
+}
+function attachedPath(folder, post3, name) {
+  return `${folder.endsWith("/") ? folder : `${folder}/`}${post3}/${name}`;
+}
+function fileNameOf(file) {
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  if (!isFileName(name)) throw new BoardRefusal("bad-invocation", `${JSON.stringify(file)} names no file`);
+  return name;
+}
+function isFileName(name) {
+  return !NOT_A_FILE.includes(name);
+}
+function distinctNames(names) {
+  const taken2 = /* @__PURE__ */ new Set();
+  return names.map((name) => {
+    const { name: stem, ext } = path.posix.parse(name);
+    let free = name;
+    for (let number = 2; taken2.has(folded(free)); number += 1) free = `${stem}-${number}${ext}`;
+    taken2.add(folded(free));
+    return free;
+  });
+}
+function folded(name) {
+  return name.normalize("NFC").toLowerCase();
 }
 
 // src/post-fields.mjs
@@ -3080,8 +3083,9 @@ function subjectOf(id, first, records2) {
   return { ...project === void 0 ? {} : { project }, ...effort === void 0 ? {} : { effort } };
 }
 function unreadBy(member, posts3, records2) {
-  const read2 = new Set(records2.filter((record) => isFact(record, "read")).map(({ about }) => about.toString()));
-  return posts3.filter((post3) => post3.to.equals(member) && !read2.has(post3.id.toString())).length;
+  const factsByPost = Map.groupBy(records2.filter(({ kind }) => kind === "fact"), ({ about }) => about.toString());
+  const factsOf = (post3) => Object.fromEntries((factsByPost.get(post3.id.toString()) ?? []).map((record) => [record.fact, record]));
+  return posts3.filter((post3) => post3.to.equals(member) && isUnread(factsOf(post3))).length;
 }
 function isFinishedFor(member, { id, own, records: records2 }) {
   const word = records2.findLastIndex((record) => (isFact(record, "finished") || isFact(record, "reopened")) && record.about.equals(id) && record.by.equals(member));
@@ -4051,6 +4055,9 @@ function isOwnOrGranted(grants, reader, whose, permission) {
 function successorOf(grants, member) {
   return grants.retired.get(requireMemberId(member).toString());
 }
+function retiredMembers(grants) {
+  return [...grants.retired].map(([id, successor]) => ({ member: MemberId.parse(id), successor }));
+}
 function mayRecord(grants, recorder, from) {
   const target = requireMemberId(from).toString();
   return permissionsOfMember(grants, recorder)?.mayRecord.has(target) ?? false;
@@ -4715,7 +4722,7 @@ var SUBCOMMANDS = commandTable({
   },
   listen: {
     form: "--as <id> [--timeout <ms>]",
-    does: "Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. On a NATS board the wait may run up to 10.25 seconds past --timeout, and the time to reach the server is not counted in it.",
+    does: "Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. It gives a message whatever became of it, one already read or returned to its sender included, and a message it gave stays unread until its caller marks it read with `board read`, so one that is not marked is returned if <id> is retired; `board facts` says what became of a message. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. On a NATS board the wait may run up to 10.25 seconds past --timeout, and the time to reach the server is not counted in it.",
     prints: "{ id, from, thread, text, verifiedBy }, with the `project` and `effort` the grants place it under, the `fields` its sender gave it and, as `attachments`, the path of each file sent with it, where it has them; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.",
     refuses: MEMBER_REFUSALS,
     run: async ({ as, timeout: timeout2 }, io2) => listenOnce(await io2.port({ timeout: timeout2 }), as, { timeout: timeout2 })
@@ -6903,7 +6910,7 @@ function handedAt(record, session, process2) {
 function handedIds(record) {
   return [...new Set(Object.values(record.runs).flatMap((run2) => Object.keys(run2)))];
 }
-var change = (apply) => (record, input, read2) => apply(withoutRead(record, read2), checkedHandOver(input));
+var change = (apply) => (record, input, noLongerUnread) => apply(stillUnread(record, noLongerUnread), checkedHandOver(input));
 var withWake = change((record, { session, ids, at, follows, holder }) => {
   const run2 = runAsHeldBy(record, session, holder);
   if (record.last !== follows) return void 0;
@@ -6976,8 +6983,8 @@ function checkedHandOver({ session, ids, ...rest }) {
 function runOf(record, session) {
   return record.runs[session.toString()] ?? {};
 }
-function withoutRead(record, read2) {
-  const runs = Object.entries(record.runs).map(([session, run2]) => [session, Object.fromEntries(Object.entries(run2).filter(([id]) => !read2.has(id)))]);
+function stillUnread(record, noLongerUnread) {
+  const runs = Object.entries(record.runs).map(([session, run2]) => [session, Object.fromEntries(Object.entries(run2).filter(([id]) => !noLongerUnread.has(id)))]);
   return { last: record.last, runs: Object.fromEntries(runs), holders: record.holders, newest: record.newest };
 }
 function frozenRecord(last, runs, holders, newest = {}) {
@@ -7015,18 +7022,18 @@ var WAKE_RECORDS = ownRecords({ place: "wakes", what: "wake record", empty: EMPT
 var readWakeRecord = WAKE_RECORDS.read;
 var commitWakeRecord = WAKE_RECORDS.commit;
 async function changeWakeRecord(folder, member, change2, timing) {
-  const changed2 = await WAKE_RECORDS.change(folder, member, async (record) => change2(record, await readAmong(folder, member, handedIds(record))), timing);
+  const changed2 = await WAKE_RECORDS.change(folder, member, async (record) => change2(record, await noLongerUnreadAmong(folder, member, handedIds(record))), timing);
   return changed2 !== void 0;
 }
-async function readAmong(folder, member, ids) {
+async function noLongerUnreadAmong(folder, member, ids) {
   return readViews(folder, async (views) => {
     const listedUnread = new Set((await views.head(member)).unread);
-    const read2 = /* @__PURE__ */ new Set();
+    const noLongerUnread = /* @__PURE__ */ new Set();
     for (const id of ids.filter((each) => !listedUnread.has(each))) {
-      const message = await views.message(BoardId.parse(id), ["post", "read"]);
-      if ("read" in message.facts()) read2.add(id);
+      const message = await views.message(BoardId.parse(id), ["post", ...KINDS_ENDING_UNREAD]);
+      if (!isUnread(message.facts())) noLongerUnread.add(id);
     }
-    return read2;
+    return noLongerUnread;
   });
 }
 async function wakeRecordAsRead(folder, member) {
@@ -8041,8 +8048,8 @@ function refuseUnnumbered({ numbered: numbered2 }) {
   if (numbered2 !== 1) throw new BoardRefusal("bad-record", "the commit that recorded it, or its place in the record, is none the board has");
 }
 function sayUnknownMarks(row2, sayFault) {
-  for (const [known, done] of [[row2.read_known, "read"], [row2.acknowledged_known, "acknowledged"]]) {
-    readOr(`the commit the post ${row2.id} was ${done} in`, () => {
+  for (const [known, done] of [[row2.left_unread_known, "left its recipient's unread messages"], [row2.acknowledged_known, "was acknowledged"]]) {
+    readOr(`the commit the post ${row2.id} ${done} in`, () => {
       if (known !== 1) throw new BoardRefusal("bad-record", "it is none the board has");
     }, sayFault);
   }
@@ -8079,8 +8086,62 @@ function refusalRow(row2, sayFault) {
 }
 var isFileName2 = (name) => typeof name === "string" && !["", ".", ".."].includes(name) && !/[/\0]/.test(name) && Buffer.byteLength(name) <= LONGEST_FILE_NAME;
 
+// src/local/record-schema.mjs
+import { randomBytes as randomBytes4 } from "node:crypto";
+var endsUnread = (column) => `${column} IN (${KINDS_ENDING_UNREAD.map((kind) => `'${kind}'`).join(", ")})`;
+var SCHEMA = `
+  CREATE TABLE IF NOT EXISTS posts (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    sender TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    reply_to TEXT,
+    thread TEXT NOT NULL,
+    record TEXT NOT NULL,
+    recorded_in INTEGER NOT NULL,
+    acknowledged_in INTEGER,
+    left_unread_in INTEGER,
+    sent_ordinal INTEGER NOT NULL,
+    received_ordinal INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS posts_by_commit ON posts (recorded_in);
+  CREATE INDEX IF NOT EXISTS unacknowledged ON posts (recipient, seq) WHERE acknowledged_in IS NULL;
+  CREATE INDEX IF NOT EXISTS unread ON posts (recipient, seq) WHERE left_unread_in IS NULL;
+  CREATE INDEX IF NOT EXISTS acknowledged ON posts (acknowledged_in, recipient) WHERE acknowledged_in IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS left_unread ON posts (left_unread_in, recipient) WHERE left_unread_in IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS sent ON posts (sender, sent_ordinal);
+  CREATE INDEX IF NOT EXISTS received ON posts (recipient, received_ordinal);
+  CREATE INDEX IF NOT EXISTS received_in ON posts (recipient, recorded_in);
+  CREATE INDEX IF NOT EXISTS left_unread_by ON posts (recipient, left_unread_in);
+  CREATE INDEX IF NOT EXISTS acknowledged_by ON posts (recipient, acknowledged_in);
+  CREATE INDEX IF NOT EXISTS posted_in ON posts (thread);
+  CREATE TABLE IF NOT EXISTS facts (
+    seq INTEGER PRIMARY KEY, about TEXT NOT NULL, kind TEXT NOT NULL, thread TEXT, record TEXT NOT NULL, recorded_in INTEGER NOT NULL,
+    sender TEXT NOT NULL, recipient TEXT NOT NULL, sender_ordinal INTEGER NOT NULL, recipient_ordinal INTEGER NOT NULL,
+    UNIQUE (about, kind)
+  );
+  CREATE INDEX IF NOT EXISTS facts_by_commit ON facts (recorded_in);
+  CREATE INDEX IF NOT EXISTS facts_sent ON facts (sender, sender_ordinal);
+  CREATE INDEX IF NOT EXISTS facts_received ON facts (recipient, recipient_ordinal);
+  CREATE INDEX IF NOT EXISTS filed_in ON facts (thread) WHERE thread IS NOT NULL;
+  CREATE TRIGGER IF NOT EXISTS a_post_leaves_the_unread AFTER INSERT ON facts WHEN ${endsUnread("NEW.kind")}
+    BEGIN UPDATE posts SET left_unread_in = NEW.recorded_in WHERE id = NEW.about AND left_unread_in IS NULL; END;
+  CREATE TABLE IF NOT EXISTS refusals (owner TEXT NOT NULL, request TEXT NOT NULL, code TEXT NOT NULL, why TEXT NOT NULL, of_one_message INTEGER NOT NULL, recorded_in INTEGER NOT NULL, PRIMARY KEY (owner, request)) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS refusals_by_commit ON refusals (recorded_in);
+  CREATE TABLE IF NOT EXISTS commits (only INTEGER PRIMARY KEY CHECK (only = 1), number INTEGER NOT NULL);
+  INSERT OR IGNORE INTO commits (only, number) VALUES (1, 0);
+  CREATE TABLE IF NOT EXISTS tokens (number INTEGER PRIMARY KEY, token TEXT NOT NULL);
+`;
+var TOKEN_BYTES = 16;
+var newToken = () => randomBytes4(TOKEN_BYTES).toString("hex");
+var holdsTables = (database) => orUnavailable(() => database.prepare("SELECT count(*) AS tables FROM sqlite_master").get()).tables > 0;
+function makeTables(database) {
+  database.exec(SCHEMA);
+  database.prepare("INSERT OR IGNORE INTO tokens (number, token) VALUES (0, ?)").run(newToken());
+}
+
 // src/local/record-threads.mjs
-var OF_THREADS = `(kind = 'read' OR kind GLOB '[1-9]*')`;
+var OF_THREADS = `(${endsUnread("kind")} OR kind GLOB '[1-9]*')`;
 var THROUGH = `${commitIn("recorded_in")} <= ?2`;
 var EVER_IN = `SELECT id FROM posts WHERE thread = ?1 AND ${THROUGH} UNION SELECT about FROM facts WHERE thread = ?1 AND ${THROUGH}`;
 var TOLD_OF = `${ofCommit("recorded_in", (where) => `SELECT id FROM posts WHERE ${where}`)} UNION ${ofCommit("recorded_in", (where) => `SELECT about FROM facts WHERE ${OF_THREADS} AND (${where})`)}`;
@@ -8117,11 +8178,11 @@ var FACT2 = `about, kind, sender, recipient, record, ${isNumbered} AS numbered`;
 var COMMIT = `${commitIn("recorded_in")} AS 'commit'`;
 var PUBLICATION = {
   posts: `${ofCommitOrNone("recorded_in", (where) => `SELECT seq, ${POST3}, ${COMMIT}, ${ordinalIn("sent_ordinal")} AS sent_ordinal, ${ordinalIn("received_ordinal")} AS received_ordinal,
-    (read_in IS NULL OR ${isCommit("read_in")}) AS read_known, (acknowledged_in IS NULL OR ${isCommit("acknowledged_in")}) AS acknowledged_known FROM posts WHERE ${where}`)} ORDER BY 1`,
+    (left_unread_in IS NULL OR ${isCommit("left_unread_in")}) AS left_unread_known, (acknowledged_in IS NULL OR ${isCommit("acknowledged_in")}) AS acknowledged_known FROM posts WHERE ${where}`)} ORDER BY 1`,
   facts: `${ofCommitOrNone("recorded_in", (where) => `SELECT seq, ${FACT2}, ${COMMIT}, ${ordinalIn("sender_ordinal")} AS sender_ordinal, ${ordinalIn("recipient_ordinal")} AS recipient_ordinal FROM facts WHERE ${where}`)} ORDER BY 1`,
   refusals: `${ofCommitOrNone("recorded_in", (where) => `SELECT owner, request, code, why, of_one_message, ${COMMIT}, ${isCommit("recorded_in")} AS numbered FROM refusals WHERE ${where}`)} ORDER BY 1, 2`,
-  touched: `SELECT DISTINCT recipient FROM (${["recorded_in", "acknowledged_in", "read_in"].map((column) => ofCommit(column, (where) => `SELECT recipient FROM posts WHERE ${where}`)).join(" UNION ALL ")}) ORDER BY recipient`,
-  ...Object.fromEntries(Object.entries({ unread: ["read_in", "unread", "read_by"], unacknowledged: ["acknowledged_in", "unacknowledged", "acknowledged_by"] }).map(([name, [settled, outstanding, settledBy]]) => [
+  touched: `SELECT DISTINCT recipient FROM (${["recorded_in", "acknowledged_in", "left_unread_in"].map((column) => ofCommit(column, (where) => `SELECT recipient FROM posts WHERE ${where}`)).join(" UNION ALL ")}) ORDER BY recipient`,
+  ...Object.fromEntries(Object.entries({ unread: ["left_unread_in", "unread", "left_unread_by"], unacknowledged: ["acknowledged_in", "unacknowledged", "acknowledged_by"] }).map(([name, [settled, outstanding, settledBy]]) => [
     name,
     `SELECT seq, id FROM posts INDEXED BY ${outstanding} WHERE recipient = ?1 AND ${settled} IS NULL AND ${commitIn("recorded_in")} <= ?2
     UNION ALL SELECT seq, id FROM posts INDEXED BY ${settledBy} WHERE recipient = ?1 AND ${settled} > ?2 AND ${commitIn(settled)} > ?2 AND ${commitIn("recorded_in")} <= ?2 ORDER BY seq`
@@ -8136,9 +8197,10 @@ var PAGES = Object.fromEntries(["sender", "recipient"].flatMap((of) => {
     [`facts ${of}`, page("facts", "about AS id, kind", ordinal[1])]
   ];
 }));
-var LAST_TOUCH = `SELECT MAX(touched) AS 'commit' FROM (${["recorded_in", "acknowledged_in", "read_in"].map((column) => lastCommitIn(column, "recipient = ?1")).join(" UNION ALL ")})`;
+var LAST_TOUCH = `SELECT MAX(touched) AS 'commit' FROM (${["recorded_in", "acknowledged_in", "left_unread_in"].map((column) => lastCommitIn(column, "recipient = ?1")).join(" UNION ALL ")})`;
 var POSTED_BETWEEN = `SELECT id, sender, recipient FROM posts WHERE seq > ?1 AND seq <= ?2
   AND NOT EXISTS (SELECT 1 FROM facts WHERE facts.about = posts.id AND facts.kind IN (SELECT value FROM json_each(?3))) ORDER BY seq`;
+var UNREAD_TO = "SELECT id FROM posts INDEXED BY unread WHERE recipient = ? AND left_unread_in IS NULL ORDER BY seq";
 var HAD_POST_IN = `SELECT EXISTS (SELECT 1 FROM posts WHERE thread = ?1 AND (sender = ?2 OR recipient = ?2))
   OR EXISTS (SELECT 1 FROM facts WHERE thread = ?1 AND (sender = ?2 OR recipient = ?2)) AS had`;
 var COUNT = "SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM tokens) AS tokened FROM commits WHERE only = 1";
@@ -8157,7 +8219,8 @@ function readerOf(database, sayFault) {
     token: prepared("SELECT token FROM tokens WHERE number = ?"),
     lastPost: prepared("SELECT COALESCE(MAX(seq), 0) AS seq FROM posts"),
     postedBetween: prepared(POSTED_BETWEEN),
-    hadPostIn: prepared(HAD_POST_IN)
+    hadPostIn: prepared(HAD_POST_IN),
+    unreadTo: prepared(UNREAD_TO)
   };
   const threads3 = threadsIn(prepared, sayFault);
   const headCommit = (member, commit) => orUnavailable(() => statements.lastTouch.get(member.toString(), commit)).commit ?? 0;
@@ -8199,6 +8262,7 @@ function readerOf(database, sayFault) {
       const rows = orUnavailable(() => statements.postedBetween.all(after, last, JSON.stringify(OUTCOME_KINDS))).filter(({ id }) => isNamed(id, "post", sayFault));
       return { posts: rows.map((row2) => ({ id: BoardId.parse(row2.id), to: postRow(row2, sayFault).recipient })), last };
     },
+    unreadTo: (member) => orUnavailable(() => statements.unreadTo.all(member.toString())).filter(({ id }) => isNamed(id, "post", sayFault)).map(({ id }) => BoardId.parse(id)),
     close: () => database.close()
   };
 }
@@ -8239,59 +8303,6 @@ function statementOf(database, sql) {
   };
 }
 var numbered = (row2) => row2 && Object.fromEntries(Object.entries(row2).map(([name, value]) => [name, typeof value === "bigint" ? Number(value) : value]));
-
-// src/local/record-schema.mjs
-import { randomBytes as randomBytes4 } from "node:crypto";
-var SCHEMA = `
-  CREATE TABLE IF NOT EXISTS posts (
-    seq INTEGER PRIMARY KEY,
-    id TEXT NOT NULL UNIQUE,
-    sender TEXT NOT NULL,
-    recipient TEXT NOT NULL,
-    reply_to TEXT,
-    thread TEXT NOT NULL,
-    record TEXT NOT NULL,
-    recorded_in INTEGER NOT NULL,
-    acknowledged_in INTEGER,
-    read_in INTEGER,
-    sent_ordinal INTEGER NOT NULL,
-    received_ordinal INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS posts_by_commit ON posts (recorded_in);
-  CREATE INDEX IF NOT EXISTS unacknowledged ON posts (recipient, seq) WHERE acknowledged_in IS NULL;
-  CREATE INDEX IF NOT EXISTS unread ON posts (recipient, seq) WHERE read_in IS NULL;
-  CREATE INDEX IF NOT EXISTS acknowledged ON posts (acknowledged_in, recipient) WHERE acknowledged_in IS NOT NULL;
-  CREATE INDEX IF NOT EXISTS read ON posts (read_in, recipient) WHERE read_in IS NOT NULL;
-  CREATE INDEX IF NOT EXISTS sent ON posts (sender, sent_ordinal);
-  CREATE INDEX IF NOT EXISTS received ON posts (recipient, received_ordinal);
-  CREATE INDEX IF NOT EXISTS received_in ON posts (recipient, recorded_in);
-  CREATE INDEX IF NOT EXISTS read_by ON posts (recipient, read_in);
-  CREATE INDEX IF NOT EXISTS acknowledged_by ON posts (recipient, acknowledged_in);
-  CREATE INDEX IF NOT EXISTS posted_in ON posts (thread);
-  CREATE TABLE IF NOT EXISTS facts (
-    seq INTEGER PRIMARY KEY, about TEXT NOT NULL, kind TEXT NOT NULL, thread TEXT, record TEXT NOT NULL, recorded_in INTEGER NOT NULL,
-    sender TEXT NOT NULL, recipient TEXT NOT NULL, sender_ordinal INTEGER NOT NULL, recipient_ordinal INTEGER NOT NULL,
-    UNIQUE (about, kind)
-  );
-  CREATE INDEX IF NOT EXISTS facts_by_commit ON facts (recorded_in);
-  CREATE INDEX IF NOT EXISTS facts_sent ON facts (sender, sender_ordinal);
-  CREATE INDEX IF NOT EXISTS facts_received ON facts (recipient, recipient_ordinal);
-  CREATE INDEX IF NOT EXISTS filed_in ON facts (thread) WHERE thread IS NOT NULL;
-  CREATE TRIGGER IF NOT EXISTS a_read_settles_its_post AFTER INSERT ON facts WHEN NEW.kind = 'read'
-    BEGIN UPDATE posts SET read_in = NEW.recorded_in WHERE id = NEW.about AND read_in IS NULL; END;
-  CREATE TABLE IF NOT EXISTS refusals (owner TEXT NOT NULL, request TEXT NOT NULL, code TEXT NOT NULL, why TEXT NOT NULL, of_one_message INTEGER NOT NULL, recorded_in INTEGER NOT NULL, PRIMARY KEY (owner, request)) WITHOUT ROWID;
-  CREATE INDEX IF NOT EXISTS refusals_by_commit ON refusals (recorded_in);
-  CREATE TABLE IF NOT EXISTS commits (only INTEGER PRIMARY KEY CHECK (only = 1), number INTEGER NOT NULL);
-  INSERT OR IGNORE INTO commits (only, number) VALUES (1, 0);
-  CREATE TABLE IF NOT EXISTS tokens (number INTEGER PRIMARY KEY, token TEXT NOT NULL);
-`;
-var TOKEN_BYTES = 16;
-var newToken = () => randomBytes4(TOKEN_BYTES).toString("hex");
-var holdsTables = (database) => orUnavailable(() => database.prepare("SELECT count(*) AS tables FROM sqlite_master").get()).tables > 0;
-function makeTables(database) {
-  database.exec(SCHEMA);
-  database.prepare("INSERT OR IGNORE INTO tokens (number, token) VALUES (0, ?)").run(newToken());
-}
 
 // src/busy.mjs
 var BUSY_RETRY_MS = 5;
@@ -8735,6 +8746,41 @@ async function olderViewsRemoved(folder, member, commit) {
   return older.length > 0;
 }
 
+// src/forwarder/returning.mjs
+function returnedFacts({ unread, successor, now }) {
+  return unread.map(({ id, to }) => newFact({ fact: "returned", about: id, by: to, at: now, successor }));
+}
+function settledRetirements() {
+  const successors = /* @__PURE__ */ new Map();
+  return {
+    toLookAt: (retired) => {
+      const stillRetired = new Set(retired.map(({ member }) => member.toString()));
+      for (const member of successors.keys()) if (!stillRetired.has(member)) successors.delete(member);
+      return retired.filter(({ member, successor }) => successors.get(member.toString()) !== successor.toString());
+    },
+    settle: ({ member, successor }) => {
+      successors.set(member.toString(), successor.toString());
+    },
+    posted: (to) => {
+      successors.delete(to.toString());
+    }
+  };
+}
+async function returnedToSenders(store, { grants, settled, now, progressed }) {
+  const retirements = settled.toLookAt(retiredMembers(grants));
+  if (retirements.length === 0) return 0;
+  const unread = await store.unreadOf(retirements.map(({ member }) => member), progressed);
+  const unreadBy2 = Map.groupBy(unread, ({ to }) => to.toString());
+  let written = 0;
+  for (const { member, successor } of retirements) {
+    const messages = unreadBy2.get(member.toString()) ?? [];
+    const facts3 = returnedFacts({ unread: messages, successor, now });
+    written += await store.append(facts3.map((fact, index) => ({ fact, message: messages[index] })), progressed);
+    settled.settle({ member, successor });
+  }
+  return written;
+}
+
 // src/forwarder/undeliverable.mjs
 function undeliverableNow({ message, handedAt: handedAt2, handable, state, now, bound }) {
   if (outcomeOf(message.facts) !== void 0) return void 0;
@@ -8780,12 +8826,14 @@ function stillFollowed(followed, read2) {
 }
 
 // src/forwarder/undeliverable-pass.mjs
-function awaitedMessages() {
+function awaitedMessages({ posted: toldOf = () => {
+} } = {}) {
   let followed = /* @__PURE__ */ new Map();
   let cursor;
   return {
     due: async (store, { now, bound, sayFault, progressed }) => {
       const posted = await store.postedSince(cursor, progressed);
+      for (const { to } of posted.messages) toldOf(to);
       for (const message of posted.messages) if (!followed.has(followedKey(message))) followed.set(followedKey(message), { ...message });
       cursor = posted.cursor;
       for (const message of followed.values()) {
@@ -8862,14 +8910,23 @@ function localUndeliverableStore({ folder, record, sayFault }) {
     outcomeFactsOf: async ({ id }) => record.facts(id),
     memberRecordOf: (member) => readOrWhy(() => memberRecordAsTheForwarderReadsIt(folder, member)),
     wakeRecordOf: (member) => readOrWhy(() => wakeRecordAsRead(folder, member)),
-    append: (decided2) => appendUndeliverable(record, decided2.map(({ fact }) => fact), sayFault)
+    append: (decided2, progressed) => appendInCommits(record, decided2.map(({ fact }) => fact), { sayFault, progressed })
   };
 }
-async function appendUndeliverable(record, facts3, sayFault) {
+var MOST_IN_A_COMMIT = 500;
+async function appendInCommits(record, facts3, { sayFault, progressed }) {
+  let written = 0;
+  for (let from = 0; from < facts3.length; from += MOST_IN_A_COMMIT) {
+    written += await appendOutcomes(record, facts3.slice(from, from + MOST_IN_A_COMMIT), sayFault);
+    await progressed();
+  }
+  return written;
+}
+async function appendOutcomes(record, facts3, sayFault) {
   if (facts3.length === 0) return 0;
   const unlessDecided = (fact) => (held) => mayRecordOutcome(fact.fact, held.facts(fact.about)) ? { outcome: "recorded", records: [fact] } : SETTLED;
   const leftOut = (index, fault) => {
-    sayFault(`the undeliverable fact of ${facts3[index].about}`, fault);
+    sayFault(`the ${facts3[index].fact} fact of ${facts3[index].about}`, fault);
     return SETTLED;
   };
   const decisions = await record.decideAll(facts3.map(unlessDecided), { instead: leftOut });
@@ -8893,13 +8950,28 @@ async function readOrWhy(read2) {
   }
 }
 
+// src/local/returning.mjs
+function localReturnStore({ record, sayFault }) {
+  return {
+    unreadOf: async (members, progressed) => {
+      const unread = [];
+      for (const member of members) {
+        for (const id of record.unreadTo(member)) unread.push({ id, to: member });
+        await progressed();
+      }
+      return unread;
+    },
+    append: (decided2, progressed) => appendInCommits(record, decided2.map(({ fact }) => fact), { sayFault, progressed })
+  };
+}
+
 // src/local/forwarding.mjs
 var otherWorkFirst = () => new Promise((resolve2) => setImmediate(resolve2));
 async function runForwarder(root, { watch, idle, emit: emit2, timing, signal, openRecord = openRecordForWriting, here = THIS_HOST }) {
   const folder = boardFolder(root);
   const lease = { holder: randomBytes6(8).toString("hex"), length: timing.leases.forwarder, pid: String(process.pid) };
   const { clock, leases } = timing;
-  const run2 = { record: void 0, awaited: void 0, userIds: userIdCache(), clock, timing, here, lease, sayFault: sayingOnce(emit2), endEarlierHolders: () => earlierHoldersEnded(lease, here) };
+  const run2 = { record: void 0, awaited: void 0, settled: void 0, userIds: userIdCache(), clock, timing, here, lease, sayFault: sayingOnce(emit2), endEarlierHolders: () => earlierHoldersEnded(lease, here) };
   let held;
   return runForwarding({
     where: root,
@@ -8918,10 +8990,11 @@ async function runForwarder(root, { watch, idle, emit: emit2, timing, signal, op
       await readiedBeforeItHoldsTheRecord(lease, held, here);
       await clearStaleTemporaries([folder.root, folder.forwarders, folder.views.staging], clock.now(), leases.staleWrite);
       run2.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { progressed, clock: waitingOnTheRecord(clock, { progressed, run: run2 }), signal, lease: lease.length, sayFault: run2.sayFault });
-      run2.awaited = awaitedMessages();
+      run2.settled = settledRetirements();
+      run2.awaited = awaitedMessages({ posted: run2.settled.posted });
     },
     pass: (progressed, stopped) => forwardOnce(folder, run2, { progressed, stopped }),
-    look: () => lookForRequests(folder, run2),
+    look: () => lookForWork(folder, run2),
     renew: async () => {
       await held.renew();
       await namedWhereItCanBe(lease, here);
@@ -8992,10 +9065,12 @@ async function forwardOnce(folder, run2, { progressed, stopped }) {
     await progressed();
     await publish(folder, run2.record, { now: run2.clock.now, progressed });
     const outcomes = localUndeliverableStore({ folder, record: run2.record, sayFault: run2.sayFault });
+    const returned = await returnedToSenders(localReturnStore({ record: run2.record, sayFault: run2.sayFault }), { grants: judged2.grants, settled: run2.settled, now: timeText(run2.clock.now()), progressed });
+    pass.recorded += returned;
     const undeliverable = await undeliverableDecided(outcomes, run2.awaited, { grants: judged2.grants, timing: run2.timing, here: run2.here, sayFault: run2.sayFault, progressed });
     pass.recorded += undeliverable;
     await progressed();
-    if (undeliverable > 0) await publish(folder, run2.record, { now: run2.clock.now, progressed });
+    if (returned + undeliverable > 0) await publish(folder, run2.record, { now: run2.clock.now, progressed });
     run2.lease.checked = await checkNext(folder, run2.record, run2.lease.checked, { now: run2.clock.now, progressed });
     return { pass, faults: judged2.grants.faults, quiet: isQuietPass({ taken: taken2, followed: await run2.awaited.followedNow(outcomes, progressed) }) };
   } catch (error) {
@@ -9005,13 +9080,13 @@ async function forwardOnce(folder, run2, { progressed, stopped }) {
     return { pass, faults: judged2.grants.faults };
   }
 }
-async function lookForRequests(folder, run2) {
+async function lookForWork(folder, run2) {
   try {
     await run2.record.available();
     const judged2 = await grantsAndUsers(folder, run2.userIds);
     const taken2 = await answeredWalk(requestsTaken({ ...judged2, record: run2.record, sayFault: run2.sayFault }), answersOf(folder, run2, async () => {
     }), "a forwarder's last look");
-    return taken2.length > 0;
+    return taken2.length > 0 || run2.settled.toLookAt(retiredMembers(judged2.grants)).length > 0;
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
     await run2.endEarlierHolders();
@@ -21451,7 +21526,7 @@ function natsUndeliverableStore(client, sayFault) {
     outcomeFactsOf: ({ address }) => outcomeFactsAt(client, address),
     memberRecordOf: (member) => memberRecordAsTheForwarderReadsIt2(client, member),
     wakeRecordOf: (member) => wakeRecordAsRead2(client, member),
-    append: (decided2, progressed) => appendUndeliverable2(client, decided2.map(({ fact, message }) => ({ fact, address: message.address })), progressed)
+    append: (decided2, progressed) => appendUndeliverable(client, decided2.map(({ fact, message }) => ({ fact, address: message.address })), progressed)
   };
 }
 async function unreadSince(client, next, { sayFault, progressed }) {
@@ -21480,7 +21555,7 @@ async function outcomeFactsAt(client, address) {
   for (const kind of OUTCOME_KINDS) if (await isHeldAt(client, SUBJECTS.fact(kind, address))) facts3[kind] = true;
   return facts3;
 }
-async function appendUndeliverable2(client, decided2, progressed = async () => {
+async function appendUndeliverable(client, decided2, progressed = async () => {
 }) {
   let written = 0;
   for (const { fact, address } of decided2) {
@@ -21863,7 +21938,7 @@ function unreadOf(client, member, wakes) {
     }
     return waiting;
   }
-  async function readAmong2(ids) {
+  async function readAmong(ids) {
     if (ids.length === 0) return /* @__PURE__ */ new Set();
     const live = new Map((await liveAddresses()).map((address) => [address.id.toString(), address]));
     const read2 = /* @__PURE__ */ new Set();
@@ -21878,7 +21953,7 @@ function unreadOf(client, member, wakes) {
     const listed2 = await client.list(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true });
     return listed2.filter(isLive3).map(({ subject }) => addressOrUndefined(subject.slice(prefix.length))).filter((address) => address !== void 0);
   }
-  return { next, count, readAmong: readAmong2 };
+  return { next, count, readAmong };
 }
 
 // src/nats/own-records.mjs
@@ -21907,7 +21982,7 @@ function ownRecordOf(client, member, { bucket, empty, parse, serialise }) {
 }
 
 // src/nats/wake-records.mjs
-function wakeRecordsOf(client, member, readAmong2) {
+function wakeRecordsOf(client, member, readAmong) {
   const { read: read2, change: change2 } = ownRecordOf(client, member, { bucket: BUCKETS.wakes, empty: EMPTY_WAKE_RECORD, parse: parseWakeRecord, serialise: serialiseWakeRecord });
   return {
     read: read2,
@@ -21916,7 +21991,7 @@ function wakeRecordsOf(client, member, readAmong2) {
      *   the ids it holds that are read; undefined refuses the change
      * @returns {Promise<boolean>} whether the record is as the change makes it
      */
-    change: async (changeOf) => await change2(async (record) => changeOf(record, await readAmong2(handedIds(record)))) !== void 0
+    change: async (changeOf) => await change2(async (record) => changeOf(record, await readAmong(handedIds(record)))) !== void 0
   };
 }
 
@@ -23988,7 +24063,7 @@ function* gatheredWake({ member, harness, session, holder, first }) {
 }
 function* committedWake({ member, gathered, waitingAfter }) {
   const unread = [];
-  for (const each of gathered) if (!(yield* isReadAsFarAsKnown(member, each.id))) unread.push(each);
+  for (const each of gathered) if (yield* isUnreadAsFarAsKnown(member, each.id)) unread.push(each);
   if (unread.length === 0) return { ids: [], text: "" };
   return { ids: unread.map(({ id }) => id.toString()), text: wakeText(unread.map(({ frame }) => frame), waitingAfter) };
 }
@@ -24037,11 +24112,11 @@ function* whyItMustEnd(receiver, session, holder) {
   if (holder !== void 0 && (yield { ask: ASKS3.superseded, session, holder })) return "superseded";
   return void 0;
 }
-function* isReadAsFarAsKnown(member, id) {
+function* isUnreadAsFarAsKnown(member, id) {
   try {
-    return (yield { ask: ASKS3.facts, reader: member, id }).read !== void 0;
+    return isUnread(yield { ask: ASKS3.facts, reader: member, id });
   } catch (error) {
-    if (error instanceof BoardRefusal) return false;
+    if (error instanceof BoardRefusal) return true;
     throw error;
   }
 }

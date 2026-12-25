@@ -482,18 +482,21 @@ end that names none. A late end of the old process that arrives after the same s
 cannot be told from the new one's, so the member reads offline until its receiver arms again. Revisit when a member
 is seen reading offline after such a resume, or when every supported platform reads a process's start time.
 
-## Where a path watcher starts the forwarder, a request written in its last instant waits for the next one
+## Where a path watcher starts the forwarder, a request or a grants change written in its last instant waits for the next one
 
 On a board whose members run as several operating-system users, the README starts the owner's forwarder with a
 watcher on each member's outbox, a systemd path unit or a launchd job. A watcher does not start a job that is running,
 and launchd drops an event that arrives while its job runs: seen on macOS, a file written 2 seconds into a
 6-second run of a watching job started nothing when the run ended, and only a file written after it did. A forwarder that ends its idle spell therefore releases its
-lease and looks at the outboxes once more, claiming again where it finds a request. A request written between that last
+lease and looks at the outboxes and the grants tables once more, claiming again where it finds a request or a member
+retired whose messages it has not returned. A request written between that last
 look and the process's exit is not seen: the member's post is answered `queued: "no-forwarder"` and waits for the next
-request written to a watched outbox. The window is the time between a look and an exit, not measured but expected to be short, once per
-idle spell of a forwarder, and only where a member posts in it. Revisit if a post is seen waiting for it, or if a watcher
+request written to a watched outbox. A table changed in that window to retire a
+member is not seen either: the member's unread messages are returned once a forwarder next runs. The window is the time
+between a look and an exit, not measured but expected to be short, once per idle spell of a forwarder, and only where a
+member posts or a table is changed in it. Revisit if a post or a return is seen waiting for it, or if a watcher
 that checks again once its job has ended becomes available on either platform: the job would then be started again for
-the request it missed.
+the change it missed.
 
 ## A launchd watcher does not see a member's outbox made after it was loaded
 

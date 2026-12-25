@@ -43,7 +43,7 @@ import { nextUnread, unreadCount } from './unread.mjs';
  *
  * The unread posts to a member are those its head lists unread, less, for each session, the ones
  * the member's wake record says were handed to its current run. The wake record is committed whole,
- * a version at a time (`own-records.mjs`); each change drops the messages whose read the views show.
+ * a version at a time (`own-records.mjs`); each change drops the messages the views show no longer unread.
  *
  * A member's record is kept as `local/member-records.mjs` says, and read and written through the
  * operations `member-records.mjs` gives every board, with its harness process checked through

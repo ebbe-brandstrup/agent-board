@@ -1,4 +1,5 @@
 import { BoardId } from '../ids.mjs';
+import { isUnread, KINDS_ENDING_UNREAD } from '../outcomes.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { EMPTY_WAKE_RECORD, handedIds, parseWakeRecord, serialiseWakeRecord } from '../wake-record.mjs';
 import { ownRecords } from './own-records.mjs';
@@ -18,29 +19,29 @@ export const commitWakeRecord = WAKE_RECORDS.commit;
 /**
  * Changes the member's wake record and commits it whole, as `change` of `ownRecords` does.
  *
- * @param {(record: object, read: Set<string>) => object | undefined} change the record changed, given
- *   the ids it holds whose read the views show; undefined refuses the change
+ * @param {(record: object, noLongerUnread: Set<string>) => object | undefined} change the record changed, given
+ *   the ids it holds the views show no longer unread; undefined refuses the change
  * @returns {Promise<boolean>} whether the record is as the change makes it
  */
 export async function changeWakeRecord(folder, member, change, timing) {
-  const changed = await WAKE_RECORDS.change(folder, member, async (record) => change(record, await readAmong(folder, member, handedIds(record))), timing);
+  const changed = await WAKE_RECORDS.change(folder, member, async (record) => change(record, await noLongerUnreadAmong(folder, member, handedIds(record))), timing);
   return changed !== undefined;
 }
 
 /**
- * The ids among `ids` whose read the views show. An id the member's head lists unread is not read,
- * so only the others are looked up: a member handed thousands of messages it has not read reads one
+ * The ids among `ids` of messages the views show no longer unread (`isUnread`). An id the member's head
+ * lists unread still is, so only the others are looked up: a member handed thousands of unread messages reads one
  * head, not thousands of messages.
  */
-async function readAmong(folder, member, ids) {
+async function noLongerUnreadAmong(folder, member, ids) {
   return readViews(folder, async (views) => {
     const listedUnread = new Set((await views.head(member)).unread);
-    const read = new Set();
+    const noLongerUnread = new Set();
     for (const id of ids.filter((each) => !listedUnread.has(each))) {
-      const message = await views.message(BoardId.parse(id), ['post', 'read']);
-      if ('read' in message.facts()) read.add(id);
+      const message = await views.message(BoardId.parse(id), ['post', ...KINDS_ENDING_UNREAD]);
+      if (!isUnread(message.facts())) noLongerUnread.add(id);
     }
-    return read;
+    return noLongerUnread;
   });
 }
 

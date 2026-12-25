@@ -7,12 +7,11 @@ import { readViews } from './view-reads.mjs';
 import { readWakeRecord } from './wake-records.mjs';
 
 /**
- * Waits for the oldest post to the member whose read its head does not show, that was not handed
+ * Waits for the oldest post to the member that its head lists unread, that was not handed
  * to `run`, a session's current run as the harness process `holder` holds it (`{ session, holder }`),
  * and is not in `except`. The head is read before the wake record,
- * so a message read and dropped from the wake record between the two can be given here; the
- * receiver's check of the read once its wake is committed is what keeps it from a run that has read
- * it. One the board holds and cannot read is given as its stand-in, in its turn. Refused
+ * so a message that left the unread and was dropped from the wake record between the two can be given
+ * here; the receiver's look at its facts once its wake is committed is what keeps it out of the wake. One the board holds and cannot read is given as its stand-in, in its turn. Refused
  * `not-granted` for a member the grants do not define, as `unreadCount` is (`definedMembersFolders`).
  *
  * @param {import('./board-waits.mjs').Waiting} waiting

@@ -5,25 +5,27 @@ import { requireWithinLimit } from './text-limit.mjs';
  * arguments are `MemberId` values; message ids are text.
  *
  * A message is settled two ways, for two kinds of consumer. A consumer that listens settles what
- * it takes by acknowledging it (`take`). A member's receiver settles nothing: a message is settled
- * for its member by its read, which only the session's own prompt-side event writes. A receiver
+ * it takes by acknowledging it (`take`), whatever became of the message. A member's receiver settles nothing: a
+ * message is settled for its member once it is no longer unread (`isUnread`): by its read, which only the
+ * session's own prompt-side event writes, or by its return to its sender, which the forwarder writes where
+ * the member is retired. A receiver
  * commits each wake whole, with the messages it hands to its session's run, before making it
  * (`commitWake`), and never takes a message already handed to that run (`nextUnread`). A run is the session
  * as one holder keeps it, such as one process of its harness, and a new run starts with none of the
  * earlier runs were handed (`startRun`), since what was handed into a holder that has ended may have
  * ended with it. So a message is handed to each run of the member's sessions at most once, apart from a run's
  * start, which is not ordered against the run's other receivers, to the member's sessions at
- * least once until it is read, and read once. Whether a run is handed a message again
+ * least once until it is read or returned, and read once. Whether a run is handed a message again
  * never depends on its read being recorded.
  *
  * A message the board holds and cannot read, as where its record was damaged, harms only those it
  * concerns. Where the board gives messages one after another (`take`, `nextUnread`, `posts`, `records`),
  * it gives in the message's place `{ id, unreadable }`, `unreadable` saying so without quoting anything
- * stored, and goes on to the next; it is acknowledged and marked read as any other, and given until it
+ * stored, and goes on to the next; it is acknowledged and marked read or returned as any other, and given until it
  * is. A request that names the one message and needs what cannot be read is refused `bad-record`, as
  * of the one message (`ofOneMessage`), at once, where the member may read the message, and is otherwise answered
  * as of a message the board does not hold. A fact the board holds and cannot read is held: a message
- * whose read cannot be read has been read.
+ * whose read cannot be read has been read, and one whose return cannot be read has been returned.
  *
  * - `post({ from, to, text, replyTo?, id?, thread?, fields?, attachments?, filedBy?, recordedBy? })` resolves to `{ id, thread }` once the board has stored
  *   the post and its delivered fact; refuses a post the grants do not allow, `retired` one to a
@@ -67,16 +69,16 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   taken, and the same message is taken again: at once on the local board, and on NATS once its
  *   acknowledgement wait has passed.
  * - `nextUnread(member, { session, holder?, timeout?, except? })` resolves to the oldest message to the
- *   member whose read the board does not hold, that was not handed to the current run of `session`, a
+ *   member that is unread (`isUnread`), that was not handed to the current run of `session`, a
  *   `SessionId`, as the harness process `holder` holds it, and whose id is not in `except`, as `{ id, from, thread, text, verifiedBy }`, waiting at most
  *   `timeout` milliseconds where given; `undefined` when the wait ends with none. Acknowledgements do
- *   not count: only a read settles a message here.
+ *   not count: only a read or a return settles a message here.
  * - `unreadCount(member, session, holder?)` resolves to how many messages `nextUnread` would give the
- *   current run of `session`, as `holder` holds it, now, one after another: those to the member whose read the board does not hold
- *   and that were not handed to the run.
+ *   current run of `session`, as `holder` holds it, now, one after another: those to the member that are unread
+ *   and were not handed to the run.
  * - `startRun(member, session, { holder, keptForItsHolder })` resolves once a new run of the member's
  *   `session` has started: the run was handed nothing, so `nextUnread` for it gives again each
- *   message whose read the board does not hold. Where `keptForItsHolder` and the run is held by the
+ *   message that is unread. Where `keptForItsHolder` and the run is held by the
  *   harness process `holder` already, the run goes on as it was. What other sessions' runs were
  *   handed is left as it is.
  * - `runSuperseded(member, session, holder)` resolves to whether a newer conversation has started
@@ -95,7 +97,7 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   nothing. Every operation on a run that names `holder` reads and changes the run as that process
  *   holds it: a run another process holds was handed nothing as `holder` holds it, and a run that
  *   names none, or an operation that names none, is the session's run whole. Only the
- *   member commits its wakes; what a run was handed goes once the board holds the message's read or
+ *   member commits its wakes; what a run was handed goes once the message is no longer unread or
  *   a new run of the session starts.
  * - `releaseHandOver(member, { session, ids, holder? })` resolves once the messages `ids` are no longer
  *   handed to the current run of `session`, as `holder` holds it, as where handing them over failed, so `nextUnread` gives them to
@@ -188,7 +190,7 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   it with. What it is asked for is read as `listingAsked` says, and refuses `bad-position` so; `next` is what
  *   the next page is asked for as `after`, absent on the last. `total`, on the first page of a listing
  *   of `open` threads alone, is `{ threads, unread }`: how many threads match and how many of those
- *   hold a post the reader has not read. A thread whose entry cannot be read is given as
+ *   hold a post to the reader that is unread. A thread whose entry cannot be read is given as
  *   `{ id, unreadable }`. A listing gives what the forwarder published, so on NATS it follows a record a moment
  *   after the record was answered, and a move one thread after the other. It refuses `not-granted` as `members` does.
  * - `thread(reader, id)` resolves to the posts from and to the reader that are in the thread `id`

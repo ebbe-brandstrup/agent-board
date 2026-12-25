@@ -13,7 +13,7 @@ const REFUSAL = { code: 'bad-record', what: "a member's wake record" };
 
 /**
  * A member's wake record: when the member's session was last woken, and, for each of its sessions'
- * current run, each message handed to that run and not yet read. It is the one fact a receiver writes
+ * current run, each message handed to that run and still unread. It is the one fact a receiver writes
  * about what it hands over, and every board commits it whole, so a wake is recorded entirely or not
  * at all. The interval between wakes is counted from its last wake.
  *
@@ -38,8 +38,8 @@ const REFUSAL = { code: 'bad-record', what: "a member's wake record" };
  * whole, as it reads any run for a question that names no process.
  *
  * A record is a value: every change gives a new record and leaves the one it was given as it was.
- * Every change (`WAKE_RECORD_CHANGES`) first drops the messages whose read the board holds, which no
- * receiver asks about again, since a read is never undone, so a record holds only what is unread.
+ * Every change (`WAKE_RECORD_CHANGES`) first drops the messages the board holds as no longer unread, read or
+ * returned, which no receiver asks about again, since neither is ever undone, so a record holds only what is unread.
  *
  * @typedef {Readonly<{ state: 'handed' | 'released', since: number }>} HandOver `since` in
  *   milliseconds since the epoch
@@ -86,10 +86,10 @@ export function handedIds(record) {
 }
 
 /**
- * Wraps a change so it is given the record without the messages whose read the board holds, and
+ * Wraps a change so it is given the record without the messages that are no longer unread, and
  * a hand-over's session and ids checked: every change goes through here, so none skips either.
  */
-const change = (apply) => (record, input, read) => apply(withoutRead(record, read), checkedHandOver(input));
+const change = (apply) => (record, input, noLongerUnread) => apply(stillUnread(record, noLongerUnread), checkedHandOver(input));
 
 /**
  * The record once `ids` are handed to the current run of `session` at `at`, which is then the last
@@ -109,7 +109,8 @@ const change = (apply) => (record, input, read) => apply(withoutRead(record, rea
  * @param {{ session: SessionId, ids: (string | BoardId)[], at: number, follows?: number, holder?: Holder }} wake
  *   `follows` is the last wake the receiver knows of, undefined where it knows of none; `holder` is
  *   named only where the row keeps a run for its harness process
- * @param {Set<string>} read the ids, among those the record holds, whose read the board holds
+ * @param {Set<string>} noLongerUnread the ids, among those the record holds, of messages the board holds
+ *   as no longer unread
  * @returns {WakeRecord | undefined} undefined, refusing the wake whole, where the record's last wake
  *   is not `follows` or one of `ids` is handed to the run already
  * @throws {BoardRefusal} `bad-record` for a session that is not a `SessionId` or an id that is not a board id
@@ -132,7 +133,7 @@ export const withWake = change((record, { session, ids, at, follows, holder }) =
  * @param {WakeRecord} record
  * @param {{ session: SessionId, holder?: Holder, keptForItsHolder?: boolean }} run `holder` is
  *   required where `keptForItsHolder`
- * @param {Set<string>} read as for `withWake`
+ * @param {Set<string>} noLongerUnread as for `withWake`
  * @returns {WakeRecord}
  * @throws {BoardRefusal} `bad-record` for a session that is not a `SessionId`, and for a run kept for
  *   its holder that names none
@@ -188,7 +189,7 @@ function runAsHeldBy(record, session, process) {
  *
  * @param {WakeRecord} record
  * @param {{ session: SessionId, ids: (string | BoardId)[], holder?: Holder }} handOver
- * @param {Set<string>} read as for `withWake`
+ * @param {Set<string>} noLongerUnread as for `withWake`
  * @returns {WakeRecord}
  * @throws {BoardRefusal} `bad-record` for a session that is not a `SessionId` or an id that is not a board id
  */
@@ -198,7 +199,7 @@ export const withHandOverReleased = change((record, { session, ids, holder }) =>
   return frozenRecord(record.last, { ...record.runs, [session.toString()]: { ...runOf(record, session), ...released } }, record.holders, record.newest);
 });
 
-/** Every change of a wake record, by name: each drops the messages whose read the board holds first. */
+/** Every change of a wake record, by name: each drops the messages that are no longer unread first. */
 export const WAKE_RECORD_CHANGES = Object.freeze({ withWake, withRunStarted, withHandOverReleased });
 
 /** @param {WakeRecord} record @returns {string} the record's text */
@@ -254,8 +255,8 @@ function runOf(record, session) {
   return record.runs[session.toString()] ?? {};
 }
 
-function withoutRead(record, read) {
-  const runs = Object.entries(record.runs).map(([session, run]) => [session, Object.fromEntries(Object.entries(run).filter(([id]) => !read.has(id)))]);
+function stillUnread(record, noLongerUnread) {
+  const runs = Object.entries(record.runs).map(([session, run]) => [session, Object.fromEntries(Object.entries(run).filter(([id]) => !noLongerUnread.has(id)))]);
   return { last: record.last, runs: Object.fromEntries(runs), holders: record.holders, newest: record.newest };
 }
 

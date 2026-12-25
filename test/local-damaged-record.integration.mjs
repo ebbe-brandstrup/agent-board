@@ -210,7 +210,7 @@ describe("damage to the board's record, or to a view of it, anywhere but a post'
     });
   }
 
-  for (const [mark, column] of Object.entries({ read: 'read_in', acknowledged: 'acknowledged_in' })) {
+  for (const [mark, { column, done }] of Object.entries({ read: { column: 'left_unread_in', done: "left its recipient's unread messages" }, acknowledged: { column: 'acknowledged_in', done: 'was acknowledged' } })) {
     test(`the commit a post was ${mark} in that no board records leaves it ${mark}, and the forwarder says which`, async ({ signal }) => {
       const { damaged, withDamagedAs } = await withNumbers(signal, { table: 'posts', column, where: ofThePost });
       const ids = damaged.map(String);
@@ -220,7 +220,7 @@ describe("damage to the board's record, or to a view of it, anywhere but a post'
       assert.equal(await port.unreadCount(critic, SessionId.parse('session-one')), (mark === 'read' ? others : whole).length);
       assert.deepEqual(told(await listened(signal, listens.length)), listens);
       assert.deepEqual(told(await port.posts(critic, builder)), whole);
-      await saidOfEach(damaged, (id) => `the commit the post ${id} was ${mark} in`);
+      await saidOfEach(damaged, (id) => `the commit the post ${id} ${done} in`);
     });
   }
 

@@ -57,3 +57,13 @@ test('a pass over many followed messages reports progress after each message and
   assert.equal(written, 40);
   assert.ok(asks.most <= 2, `at most two asks of the board between two reports of progress, and there were ${asks.most}`);
 });
+
+test('A68 a run says whom each message it finds posted is to, once, as it finds it', async () => {
+  const { store, progressed } = boardOfMessages(3);
+  const told = [];
+  const awaited = awaitedMessages({ posted: (to) => told.push(to.toString()) });
+  const at30 = { now: at(30), bound: BOUND, sayFault: () => {}, progressed };
+  await awaited.due(store, at30);
+  await awaited.due(store, at30);
+  assert.deepEqual(told, ['run/member-0', 'run/member-1', 'run/member-2']);
+});

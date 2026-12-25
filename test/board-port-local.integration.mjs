@@ -1,6 +1,7 @@
 import { a22State } from './support/places/a22-state.mjs';
 import { boardPortSuite } from './support/places/board-port-suite.mjs';
 import { damagedRecordsSuite, damagedUndeliverableSuite } from './support/places/damaged-records-suite.mjs';
+import { returnedSuite } from './support/places/returned-suite.mjs';
 import { undeliverableSuite } from './support/places/undeliverable-suite.mjs';
 import { recordsSuite } from './support/places/records-suite.mjs';
 import { threadsSuite } from './support/places/threads-suite.mjs';
@@ -9,7 +10,7 @@ import { threadReadsSuite } from './support/places/thread-reads-suite.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { damagesOnDisk, damageFact, placeDamaged } from './support/places/local/damaged-record.mjs';
 import { placeInOutbox } from './support/places/local/outbox-files.mjs';
-import { memberRecordOf, recordedAsDecided, undeliverableAppended, wakeRecordAsTheForwarderReadsIt } from './support/places/local/decided-records.mjs';
+import { memberRecordOf, recordedAsDecided, returnedAppended, undeliverableAppended, wakeRecordAsTheForwarderReadsIt } from './support/places/local/decided-records.mjs';
 import { postTo } from './support/values/local/outbox-requests.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { MAX_OUTBOX_ENTRIES } from '../src/forwarder/requests.mjs';
@@ -35,6 +36,7 @@ async function openLocalBoard(options) {
     damageFact: (id, fact, between) => damageFact(board, id, fact, between),
     recordAsDecided: (records) => recordedAsDecided(board, records),
     appendUndeliverable: (facts) => undeliverableAppended(board, facts),
+    appendReturned: (facts) => returnedAppended(board, facts),
     wakeRecordAsTheForwarderReadsIt: (member) => wakeRecordAsTheForwarderReadsIt(board, member),
     recordOf: (member) => memberRecordOf(board.folder, member),
     close: () => board.close(),
@@ -48,6 +50,7 @@ threadsSuite(openLocalBoard);
 membersSuite(openLocalBoard);
 threadReadsSuite(openLocalBoard);
 undeliverableSuite(openLocalBoard);
+returnedSuite(openLocalBoard);
 damagedRecordsSuite(openLocalBoard, damagesOnDisk);
 damagedUndeliverableSuite(openLocalBoard, damagesOnDisk);
 

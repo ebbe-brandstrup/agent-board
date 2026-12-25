@@ -1,3 +1,4 @@
+import { isUnread } from './outcomes.mjs';
 import { FILED_BY } from './records.mjs';
 
 /** The marks of replies a door filed for a turn no ask claimed, each naming the kind of a thread of them alone. */
@@ -17,7 +18,7 @@ export const THREAD_KINDS = Object.freeze(['conversation', ...UNCLAIMED]);
  *   filings: { agent: number, default: number, unfiled: number, aside: number },
  *   kind: 'conversation' | 'unfiled' | 'aside', participants: MemberId[] }>} Thread
  *   one thread as one member has it: what it is about; its first post, the one it is named for while
- *   that is in it, and its last, and who wrote the last; how many posts to the member it has not read; whether it is finished for the member; how
+ *   that is in it, and its last, and who wrote the last; how many posts to the member are unread (`isUnread`); whether it is finished for the member; how
  *   many posts stand where each way of filing a turn put them; its kind, `unfiled` or `aside` while it
  *   holds nothing but replies of that one mark that nobody has moved, and `conversation` otherwise, so a
  *   reader can keep those apart from the conversations; and the members its posts are from
@@ -43,8 +44,8 @@ export function currentThread(post, records) {
  *
  * @param {MemberId} member
  * @param {{ id: BoardId, records: (Post | Fact | RecurringFact)[] }} thread its id, and in the
- *   board's order every post posted in it or filed into it at any time, with every read and filing of
- *   those posts and every fact about the thread; records of other threads change nothing
+ *   board's order every post posted in it or filed into it at any time, with every fact that
+ *   ends a post's being unread (`KINDS_ENDING_UNREAD`), every filing of those posts and every fact about the thread; records of other threads change nothing
  * @returns {Thread | undefined} undefined where no post from or to the member is in the thread
  */
 export function threadFor(member, { id, records }) {
@@ -87,8 +88,9 @@ function subjectOf(id, first, records) {
 }
 
 function unreadBy(member, posts, records) {
-  const read = new Set(records.filter((record) => isFact(record, 'read')).map(({ about }) => about.toString()));
-  return posts.filter((post) => post.to.equals(member) && !read.has(post.id.toString())).length;
+  const factsByPost = Map.groupBy(records.filter(({ kind }) => kind === 'fact'), ({ about }) => about.toString());
+  const factsOf = (post) => Object.fromEntries((factsByPost.get(post.id.toString()) ?? []).map((record) => [record.fact, record]));
+  return posts.filter((post) => post.to.equals(member) && isUnread(factsOf(post))).length;
 }
 
 /** Whether the member's latest word on the thread is that it is finished, and no post of its own has come into it since. */
