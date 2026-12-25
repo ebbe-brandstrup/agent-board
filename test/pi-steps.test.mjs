@@ -9,8 +9,8 @@ const refused = (stderr) => ({ status: 1, signal: null, stdout: '', stderr });
 const killedBy = (signal) => ({ status: null, signal, stdout: '', stderr: '' });
 const userMessage = { message: { role: 'user', content: 'a prompt' } };
 
-test("the extension handles pi's session start, its messages' start, the events pi's row maps, its end, and the events a read is decided on", () => {
-  assert.deepEqual([...PI_EVENTS].sort(), ['agent_settled', 'agent_start', 'context', 'message_end', 'message_start', 'session_shutdown', 'session_start', 'turn_start']);
+test("the extension handles pi's session start, its input, its messages' start, the events pi's row maps, its end, and the events a read is decided on", () => {
+  assert.deepEqual([...PI_EVENTS].sort(), ['agent_settled', 'agent_start', 'context', 'input', 'message_end', 'message_start', 'session_shutdown', 'session_start', 'turn_start']);
 });
 
 test("a session's start runs its receiver with the reason pi gives, and records nothing", () => {
@@ -26,6 +26,20 @@ test("each event pi's row maps to the turn is recorded; the turn's end is record
   assert.deepEqual(stepsOn('agent_start', {}), [{ step: 'record-state' }]);
   assert.deepEqual(stepsOn('turn_start', {}), [{ step: 'record-state' }]);
   assert.deepEqual(stepsOn('agent_settled', {}), [{ step: 'record-state' }, { step: 'start-receiver', args: ['--event', 'agent_settled'] }]);
+});
+
+test("the turn's end has board-state release the wakes to hand again, separated by commas, before its receiver runs, and only where there are some", () => {
+  assert.deepEqual(stepsOn('agent_settled', {}, { handAgain: ['m1', 'm2'] }), [{ step: 'record-state', args: ['--hand-again', 'm1,m2'] }, { step: 'start-receiver', args: ['--event', 'agent_settled'] }]);
+  assert.deepEqual(stepsOn('agent_settled', {}, { handAgain: [] }), [{ step: 'record-state' }, { step: 'start-receiver', args: ['--event', 'agent_settled'] }]);
+});
+
+test("board-state's answer names the wakes it released, and none where it named none", () => {
+  assert.deepEqual(stateEndMeans(ok('{"state":"listening","released":["m1"]}')), { released: ['m1'] });
+  assert.deepEqual(stateEndMeans(ok('{"state":"listening"}')), {});
+});
+
+test("pi's input is no step of the board's", () => {
+  assert.deepEqual(stepsOn('input', { source: 'interactive' }), []);
 });
 
 test("a model request and a message's end are given to the read, and nothing else", () => {
@@ -52,7 +66,7 @@ test('an event the extension does not handle has no steps', () => {
 });
 
 test("a receiver that ends with a wake has it sent to the session; one that ends with no text means nothing, as where the session is on no board", () => {
-  assert.deepEqual(receiverEndMeans(ok('{"handedOver":["m"],"text":"Message m from run/builder"}'), { sessionEnded: false }), { send: 'Message m from run/builder' });
+  assert.deepEqual(receiverEndMeans(ok('{"handedOver":["m"],"text":"Message m from run/builder"}'), { sessionEnded: false }), { send: 'Message m from run/builder', ids: ['m'] });
   assert.deepEqual(receiverEndMeans(ok('{"handedOver":[],"ended":"not-armed"}'), { sessionEnded: false }), {});
   assert.deepEqual(receiverEndMeans(ok('not json'), { sessionEnded: false }), {});
 });

@@ -9,6 +9,7 @@ const KINDS = {
   id: (text) => MemberId.parse(text),
   ms: wholeMilliseconds,
   msg: boardIdFromInvocation,
+  msgs: boardIdsFromInvocation,
   text: (text) => text,
   name: nonEmptyText,
   process: harnessProcessGiven,
@@ -25,7 +26,7 @@ const UNITS = /\[--(?<optionalName>[a-z-]+)(?: <(?<optionalKind>[a-z]+)>)?\]|--(
  * Reads a subcommand's form as its help writes it, such as `<msg> --as <id> [--timeout <ms>]`:
  * `--name <kind>` is a required option, `[--name <kind>]` an optional one, `[--name]` a flag and
  * `<kind>` a positional named for its kind. The kinds are `id` (a member id), `ms` (a whole number
- * of milliseconds), `msg` (a message's board id), `text`, `name` (non-empty text naming
+ * of milliseconds), `msg` (a message's board id), `msgs` (board ids separated by commas, each kept once), `text`, `name` (non-empty text naming
  * something outside the board, such as a harness or its session), and `process` (a harness process's
  * identity, `{ host, pid, startedAt }` as JSON, as a receiver records it).
  *
@@ -131,6 +132,11 @@ function boardIdFromInvocation(text) {
   } catch (error) {
     throw new BoardRefusal('bad-invocation', error.message);
   }
+}
+
+function boardIdsFromInvocation(text) {
+  const ids = text.split(',').map(boardIdFromInvocation);
+  return ids.filter((id, index) => ids.findIndex((earlier) => earlier.equals(id)) === index);
 }
 
 function camelCase(name) {

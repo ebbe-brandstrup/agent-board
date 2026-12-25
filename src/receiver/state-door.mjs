@@ -1,3 +1,4 @@
+import { BoardRefusal } from '../refusal.mjs';
 import { endsHarness, eventNameOf, meaningOf, sessionOf } from './harness-rows.mjs';
 
 /**
@@ -138,4 +139,32 @@ export async function recordHarnessEnd({ board, member, end, harnessProcess }) {
  */
 export function endsTurn(harness, given) {
   return meaningOf(harness, eventNameOf(harness, { input: given.input, argument: given.event })) === 'turn-ended';
+}
+
+/**
+ * Releases the messages `ids` from the current run of the session its harness's event names, as where
+ * the harness took them back from the conversation unshown, so the run's receiver hands each still
+ * unread again at its next look. A release names no holder, so it reads the session's run whole.
+ *
+ * @param {object} input
+ * @param {() => Promise<{ port: object }>} input.board
+ * @param {import('../member-id.mjs').MemberId} input.member
+ * @param {object} input.harness the harness's row
+ * @param {{ input: string, session?: string }} input.given what the event gave on standard input, and `--session`
+ * @param {import('../ids.mjs').BoardId[] | undefined} input.ids
+ * @returns {Promise<{ released: string[], refusal?: BoardRefusal } | {}>} nothing where no ids were
+ *   given; otherwise the ids released, or none with the board's refusal, which leaves them to be asked
+ *   for again
+ * @throws what the board throws that is no `BoardRefusal`, as a fault is not the board's answer
+ */
+export async function releasedFor({ board, member, harness, given, ids }) {
+  if (ids === undefined) return {};
+  try {
+    const { port } = await board();
+    await port.releaseHandOver(member, { session: sessionOf(harness, { input: given.input, argument: given.session }), ids });
+    return { released: ids.map(String) };
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return { released: [], refusal: error };
+  }
 }

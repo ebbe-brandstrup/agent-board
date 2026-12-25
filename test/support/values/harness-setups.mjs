@@ -27,7 +27,7 @@ const MODEL = 'scripted';
  * null where it runs them at its start; `exit` and `compact`, what is typed to end a session and to
  * compact it; `restart`, what is typed between turns to start the session again in its own process, null where the
  * flow types none; `savesUnsentOnExit`, whether a session that exits mid-turn saves what was handed to it
- * and not yet sent to its model into the conversation a later session takes up, as measured by the exit case; `abort`, the keys that abort a running turn; `compacted`, what its window shows once it has compacted; `offers`, for each of
+ * and not yet sent to its model into the conversation a later session takes up, as measured by the exit case; `abort`, the keys that abort a running turn; `clearEditor`, the keys that empty the prompt editor of what an abort left in it; `takesBack`, for a harness that queues a wake sent mid-turn and takes it back into the editor at an abort, whether a window's screen shows the message `id` `queued`, and `taken` back into the editor and out of the queue, null where the harness takes nothing back; `reloadKeepingRun`, what is typed to build the harness's door anew in the same run, null where nothing does; `compacted`, what its window shows once it has compacted; `offers`, for each of
  * `OFFERS` (`harness-offers.mjs`), true where the harness offers it, otherwise why it does not; `sendNow`, the keys that send a line
  * typed mid-turn at once rather than queue it for the turn's end. `name` is what the harness is called.
  */
@@ -68,6 +68,9 @@ export const HARNESS_SETUPS = Object.freeze({
     savesUnsentOnExit: false,
     compact: '/compact',
     abort: ['Escape'],
+    clearEditor: [],
+    takesBack: null,
+    reloadKeepingRun: null,
     compacted: /Compacted/i,
     offers: Object.freeze({
       resume: true,
@@ -108,6 +111,9 @@ export const HARNESS_SETUPS = Object.freeze({
     savesUnsentOnExit: false,
     compact: '/compact',
     abort: ['Escape'],
+    clearEditor: [],
+    takesBack: null,
+    reloadKeepingRun: null,
     compacted: /Context compacted/,
     offers: Object.freeze({
       resume: true,
@@ -148,6 +154,12 @@ export const HARNESS_SETUPS = Object.freeze({
     savesUnsentOnExit: true,
     compact: '/compact',
     abort: ['Escape'],
+    clearEditor: ['C-c'],
+    takesBack: Object.freeze({
+      queued: (screen, id) => screen.includes(`Follow-up: Message ${id}`),
+      taken: (screen, id) => screen.includes(`Message ${id} on thread`) && !screen.includes(`Follow-up: Message ${id}`),
+    }),
+    reloadKeepingRun: '/reload',
     compacted: /Compacted from/,
     offers: Object.freeze({
       resume: true,
@@ -189,6 +201,9 @@ export const HARNESS_SETUPS = Object.freeze({
     savesUnsentOnExit: false,
     compact: '/compact',
     abort: ['Escape'],
+    clearEditor: [],
+    takesBack: null,
+    reloadKeepingRun: null,
     compacted: /steps summarized/,
     offers: Object.freeze({
       resume: true,

@@ -100,3 +100,16 @@ for (const [name, text] of [['text that is not JSON', 'the-host:4242'], ['JSON w
     assert.throws(() => argumentsFor(watching, ['--harness-process', text]), refusedAs('bad-invocation'));
   });
 }
+
+const handAgain = formOf('[--hand-again <msgs>]');
+const M2 = '01ARYZ6S41TSV4RRFFQ69G5FAW';
+
+test("messages are read as board ids, separated by commas, each once and in the order given", () => {
+  assert.deepEqual(argumentsFor(handAgain, ['--hand-again', `${M2},${M1},${M2}`]).handAgain.map(String), [M2, M1]);
+});
+
+for (const [name, text] of [['no id', ''], ['an id that is not a board id', `${M1},not-an-id`], ['an empty place between commas', `${M1},,${M2}`]]) {
+  test(`messages given as ${name} are a bad invocation`, () => {
+    assert.throws(() => argumentsFor(handAgain, ['--hand-again', text]), refusedAs('bad-invocation'));
+  });
+}

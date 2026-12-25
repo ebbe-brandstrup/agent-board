@@ -395,14 +395,18 @@ var TURN_ENDS = new Set(Object.keys(PI.events).filter((name) => PI.events[name] 
 var REQUEST_EVENTS = /* @__PURE__ */ new Set([PI.read.request, PI.read.answered.event]);
 var SESSION_START = "session_start";
 var MESSAGE_START = "message_start";
-var PI_EVENTS = Object.freeze([.../* @__PURE__ */ new Set([SESSION_START, MESSAGE_START, ...STATE_EVENTS, ...REQUEST_EVENTS])]);
-function stepsOn(name, event) {
+var INPUT = "input";
+var PI_EVENTS = Object.freeze([.../* @__PURE__ */ new Set([SESSION_START, INPUT, MESSAGE_START, ...STATE_EVENTS, ...REQUEST_EVENTS])]);
+function stepsOn(name, event, { handAgain = [] } = {}) {
   return [
     ...stepsBefore(name, event),
     ...REQUEST_EVENTS.has(name) ? [{ step: "read" }] : [],
-    ...STATE_EVENTS.has(name) ? [{ step: "record-state" }] : [],
+    ...STATE_EVENTS.has(name) ? [recordState(handAgain)] : [],
     ...TURN_ENDS.has(name) ? [{ step: "start-receiver", args: ["--event", name] }] : []
   ];
+}
+function recordState(handAgain) {
+  return handAgain.length === 0 ? { step: "record-state" } : { step: "record-state", args: ["--hand-again", handAgain.join(",")] };
 }
 function stepsBefore(name, event) {
   if (name === SESSION_START) return [{ step: "start-receiver", args: ["--session-start", event?.reason] }];
@@ -416,8 +420,8 @@ function stepTaken(step, { sessionEnded }) {
 function receiverEndMeans(ended, { sessionEnded }) {
   if (sessionEnded) return {};
   if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
-  const wake = jsonOf(ended.stdout)?.text;
-  return typeof wake === "string" && wake !== "" ? { send: wake } : {};
+  const { text: wake, handedOver } = jsonOf(ended.stdout) ?? {};
+  return typeof wake === "string" && wake !== "" ? { send: wake, ids: Array.isArray(handedOver) ? handedOver.map(String) : [] } : {};
 }
 function readEndMeans(ended) {
   if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
@@ -430,8 +434,9 @@ function readEndMeans(ended) {
 }
 function stateEndMeans(ended) {
   if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
+  const { released } = jsonOf(ended.stdout) ?? {};
   const told = ended.stderr.trim();
-  return told === "" ? {} : { tell: `agent-board: ${told}` };
+  return { ...Array.isArray(released) ? { released: released.map(String) } : {}, ...told === "" ? {} : { tell: `agent-board: ${told}` } };
 }
 function whyNotAnswered({ stderr, signal }) {
   return `agent-board: ${stderr.trim() || `the command was ended by ${signal ?? "an unknown cause"}`}`;
@@ -445,11 +450,69 @@ function jsonOf(text) {
   }
 }
 
-// plugins/pi/board-extension.mjs
+// src/pi/taken-back.mjs
 var PI2 = HARNESS_ROWS.pi;
+var KEPT_ENTRY = "agent-board-taken-back";
+var NOTHING_SENT = Object.freeze({ sent: Object.freeze(/* @__PURE__ */ new Set()), takenBack: Object.freeze(/* @__PURE__ */ new Set()), asked: Object.freeze(/* @__PURE__ */ new Set()), userStarted: false, aborted: false });
+function afterWakeSent(state, ids) {
+  return frozen({ ...state, sent: /* @__PURE__ */ new Set([...state.sent, ...ids]) });
+}
+function afterReleased(state, ids) {
+  const done = ids.filter((id) => state.asked.has(id));
+  const after = frozen({ ...state, takenBack: without(state.takenBack, done), asked: without(state.asked, done) });
+  return keptIfChanged(state, { state: after });
+}
+function atSessionStart(reason, entries) {
+  if (PI2.run.starts.includes(reason)) return NOTHING_SENT;
+  const kept = entries.filter((entry) => entry?.type === "custom" && entry.customType === KEPT_ENTRY).at(-1)?.data?.takenBack;
+  const ids = Array.isArray(kept) ? kept.filter((id) => typeof id === "string") : [];
+  return frozen({ ...NOTHING_SENT, takenBack: new Set(ids) });
+}
+function afterPiEvent(state, { name, event, pending = false, entries }) {
+  const after = TURN_ENDS.has(name) ? atTurnEnd(state, pending) : { state: STEPS[name]?.(state, event, entries) ?? state, handAgain: [] };
+  return keptIfChanged(state, after);
+}
+function keptIfChanged(before, after) {
+  return sameIds(before.takenBack, after.state.takenBack) ? after : { ...after, keep: [...after.state.takenBack] };
+}
+function without(set, ids) {
+  return new Set([...set].filter((id) => !ids.includes(id)));
+}
+function sameIds(before, after) {
+  return before.size === after.size && [...before].every((id) => after.has(id));
+}
+var STEPS = {
+  session_start: (_state, event, entries) => atSessionStart(event?.reason, entries?.() ?? []),
+  input: (state, event) => event?.source === "interactive" ? frozen({ ...state, userStarted: true }) : state,
+  message_start: (state, event) => event?.message?.role === "user" ? withEntered(state, framedIds(shownText(event.message)).map(String)) : state,
+  message_end: (state, event) => event?.message?.role === "assistant" ? frozen({ ...state, aborted: event.message.stopReason === "aborted" }) : state
+};
+function withEntered(state, ids) {
+  return frozen({ ...state, sent: without(state.sent, ids), takenBack: without(state.takenBack, ids), asked: without(state.asked, ids) });
+}
+function atTurnEnd(state, pending) {
+  const theUsersTurnAnswered = state.userStarted && !state.aborted;
+  const handAgain = theUsersTurnAnswered ? [...state.takenBack].filter((id) => !state.sent.has(id)) : [];
+  const takenNow = pending ? [] : [...state.sent];
+  const next = frozen({
+    sent: pending ? state.sent : /* @__PURE__ */ new Set(),
+    takenBack: /* @__PURE__ */ new Set([...state.takenBack, ...takenNow]),
+    asked: /* @__PURE__ */ new Set([...without(state.asked, takenNow), ...handAgain]),
+    userStarted: false,
+    aborted: false
+  });
+  return { state: next, handAgain };
+}
+function frozen({ sent, takenBack, asked, userStarted, aborted }) {
+  return Object.freeze({ sent: Object.freeze(new Set(sent)), takenBack: Object.freeze(new Set(takenBack)), asked: Object.freeze(new Set(asked)), userStarted, aborted });
+}
+
+// plugins/pi/board-extension.mjs
+var PI3 = HARNESS_ROWS.pi;
 function boardExtension(pi) {
   const receivers = /* @__PURE__ */ new Set();
   let sessionEnded = false;
+  let taken = NOTHING_SENT;
   const told = (ctx, { tell }) => {
     if (tell !== void 0) ctx.ui.notify(tell, "error");
   };
@@ -459,21 +522,30 @@ function boardExtension(pi) {
     receiver.ended.then((ended) => {
       receivers.delete(receiver.child);
       const means = receiverEndMeans(ended, { sessionEnded });
-      if (means.send !== void 0) pi.sendUserMessage(means.send, { deliverAs: "followUp" });
+      if (means.send !== void 0) {
+        taken = afterWakeSent(taken, means.ids);
+        pi.sendUserMessage(means.send, { deliverAs: "followUp" });
+      }
       told(ctx, means);
     });
   };
   let reading = NOTHING_READ_YET;
   const readWhenAnswered = async (name, event, ctx) => {
-    const step = afterRequestEvent(PI2, reading, { name, input: JSON.stringify(event) });
+    const step = afterRequestEvent(PI3, reading, { name, input: JSON.stringify(event) });
     reading = step.reading;
     if (step.read === void 0) return;
     const means = readEndMeans(await run("board-read", [], step.read).ended);
     if (means.answer !== void 0) reading = afterReadAnswered(reading, means.answer);
     told(ctx, means);
   };
-  const recordState = async (name, event, ctx) => {
-    told(ctx, stateEndMeans(await run("board-state", ["--session", sessionOf(ctx), "--event", name], JSON.stringify(event)).ended));
+  const kept = ({ state, keep }) => {
+    taken = state;
+    if (keep !== void 0) pi.appendEntry(KEPT_ENTRY, { takenBack: keep });
+  };
+  const recordState2 = async (name, event, ctx, args = []) => {
+    const means = stateEndMeans(await run("board-state", ["--session", sessionOf(ctx), "--event", name, ...args], JSON.stringify(event)).ended);
+    if (means.released !== void 0) kept(afterReleased(taken, means.released));
+    told(ctx, means);
   };
   const stopReceivers = () => {
     sessionEnded = true;
@@ -483,11 +555,13 @@ function boardExtension(pi) {
     "stop-receivers": stopReceivers,
     "start-receiver": (_name, _event, ctx, { args }) => startReceiver(ctx, args),
     read: (name, event, ctx) => readWhenAnswered(name, event, ctx),
-    "record-state": (name, event, ctx) => recordState(name, event, ctx)
+    "record-state": (name, event, ctx, { args }) => recordState2(name, event, ctx, args)
   };
   for (const name of PI_EVENTS) {
     pi.on(name, async (event, ctx) => {
-      for (const step of stepsOn(name, event)) {
+      const after = afterPiEvent(taken, { name, event, pending: ctx.hasPendingMessages(), entries: () => ctx.sessionManager.getBranch() });
+      kept(after);
+      for (const step of stepsOn(name, event, after)) {
         if (stepTaken(step, { sessionEnded })) await take[step.step](name, event, ctx, step);
       }
     });

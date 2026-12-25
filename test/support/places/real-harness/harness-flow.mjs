@@ -208,20 +208,31 @@ export function harnessFlow(name) {
 
     test('an aborted turn ends, and its member listens with one receiver; a message posted in it is read, or undeliverable while the member listens', { skip: leftOutUnlessOffered(setup, 'abortEndsTurn') }, async ({ signal }) => {
       const { posted, release } = await postedWhileTheModelAnswers(signal, 'before the abort');
+      const shown = (what, description) => eventually(signal, () => window.screen(), (screen) => setup.takesBack[what](screen, posted.id), description);
+      if (setup.takesBack !== null) await shown('queued', `message ${posted.id} waits in the harness's queue`);
       await harness.abort(window);
+      if (setup.takesBack !== null) await shown('taken', `the abort took message ${posted.id} back into the editor`);
       await release();
       await becomes(signal, 'listening');
       await eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 1, 'one receiver serves the session');
       const outcome = await eventually(signal, () => factsOf(posted), ({ read, undeliverable }) => read !== undefined || undeliverable !== undefined, `message ${posted.id} has an outcome`);
       assert.ok(outcome.read !== undefined || outcome.undeliverable.state === 'listening', JSON.stringify(outcome));
+      if (setup.takesBack !== null) assert.equal(outcome.read, undefined, 'a message the abort took back into the editor is not read while it waits there');
       handedBeforeTheAbort = posted;
     });
 
-    test('after an aborted turn the next post is read with no prompt typed, and what the abort left in the editor is read once its user sends it, each message handed to the model once', { skip: leftOutUnlessOffered(setup, 'wakeAfterAbort') }, async ({ signal }) => {
+    test('after an aborted turn the next post is read with no prompt typed, and once its user empties the editor, reloads where the harness can in the same run, and sends a prompt of their own, what the abort left there is read, each message handed to the model once', { skip: leftOutUnlessOffered(setup, 'wakeAfterAbort') }, async ({ signal }) => {
       const next = await post('after the abort');
       await readBy(signal, next);
       await becomes(signal, 'listening');
-      await window.keys('Enter');
+      if (setup.clearEditor.length > 0) await window.keys(...setup.clearEditor);
+      if (setup.reloadKeepingRun !== null) {
+        const { waiter: before } = await recordNow();
+        await window.type(setup.reloadKeepingRun);
+        await eventually(signal, recordNow, ({ waiter }) => waiter !== undefined && waiter !== before, 'a receiver arms for the session reloaded');
+        await becomes(signal, 'listening');
+      }
+      await window.type('words of my own');
       await readBy(signal, handedBeforeTheAbort);
       await becomes(signal, 'listening');
       assert.deepEqual([handedBeforeTheAbort, next].map(({ id }) => harness.model.handOvers(id)), [1, 1], 'each message was handed to the model once');

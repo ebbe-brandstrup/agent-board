@@ -47,8 +47,9 @@ See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-view-lost-below-the-mark-that-n
 
 - **Codex** picks up nothing until your next prompt: neither a message it had been handed nor one posted afterwards. The
   board shows the session as `listening` meanwhile. After your prompt it reads them all, oldest first.
-- **pi** puts a message it was handed during that turn back into your editor. It is read once you send it, and not by
-  that session if you clear it. A message posted afterwards wakes the session as usual.
+- **pi** puts a message it was handed during that turn back into your editor, above what you were typing. It is read once
+  you send it. If you clear it, the board hands it over again once your next prompt's turn has ended. A message posted
+  afterwards wakes the session as usual.
   Where you typed `/compact` during the turn instead, pi keeps the message queued, and it is read in the next turn,
   whether your prompt or a later message starts it.
 - **agy** tells the board nothing when you stop a turn. The board goes on showing the session as `working` until its

@@ -2634,6 +2634,7 @@ var KINDS = {
   id: (text2) => MemberId.parse(text2),
   ms: wholeMilliseconds,
   msg: boardIdFromInvocation,
+  msgs: boardIdsFromInvocation,
   text: (text2) => text2,
   name: nonEmptyText,
   process: harnessProcessGiven
@@ -2704,6 +2705,10 @@ function boardIdFromInvocation(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-invocation", error.message);
   }
+}
+function boardIdsFromInvocation(text2) {
+  const ids = text2.split(",").map(boardIdFromInvocation);
+  return ids.filter((id, index) => ids.findIndex((earlier) => earlier.equals(id)) === index);
 }
 function camelCase(name) {
   return name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
@@ -21578,6 +21583,17 @@ async function recordHarnessEnd({ board, member, end, harnessProcess }) {
 function endsTurn(harness, given2) {
   return meaningOf(harness, eventNameOf(harness, { input: given2.input, argument: given2.event })) === "turn-ended";
 }
+async function releasedFor({ board, member, harness, given: given2, ids }) {
+  if (ids === void 0) return {};
+  try {
+    const { port } = await board();
+    await port.releaseHandOver(member, { session: sessionOf(harness, { input: given2.input, argument: given2.session }), ids });
+    return { released: ids.map(String) };
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return { released: [], refusal: error };
+  }
+}
 
 // src/receiver/commands.mjs
 var DOOR_REFUSALS = Object.freeze({
@@ -21658,11 +21674,11 @@ var READ = harnessDoor({
 });
 var STATE2 = harnessDoor({
   name: "board-state",
-  form: "[--session <name>] [--event <name>] [--timeout <ms>]",
-  does: `Records what the harness's event means for the member: its turn started, goes on or ended, or its harness ended. An event that means none of these records nothing. On ${harnessesWhere(stateDoorReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ eventName }) => eventName.from === "event")} it names itself and its session there; on ${harnessesWhere(({ eventName }) => eventName.from === "argument")} --event and --session do.`,
-  prints: `The member's state after it, { state, since, means }, as \`board state\` prints it. Where the board has not answered within ${STEP_WAIT_MS / 1e3} seconds, or --timeout milliseconds where that is shorter, as for a hook its harness ends sooner, { unrecorded }, and the process ends once its output is written; the event may still be recorded. An event within a turn that could not be recorded, refused or not answered, tells its user nothing, as the turn's next event records the turn and its end tells why where it cannot; it answers its refusal as { refused, why }, exit 0.`,
+  form: "[--session <name>] [--event <name>] [--timeout <ms>] [--hand-again <msgs>]",
+  does: `Records what the harness's event means for the member: its turn started, goes on or ended, or its harness ended. An event that means none of these records nothing. With --hand-again, ids separated by commas, it then releases those messages from the session's run, as where its harness took them back from the conversation unshown, so the run's receiver hands each still unread again at its next look. On ${harnessesWhere(stateDoorReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ eventName }) => eventName.from === "event")} it names itself and its session there; on ${harnessesWhere(({ eventName }) => eventName.from === "argument")} --event and --session do.`,
+  prints: `The member's state after it, { state, since, means }, as \`board state\` prints it, with --hand-again also \`released\`: the ids released, or none where the board refused the release, which leaves them to be asked for again and tells its user why on standard error. Where the board has not answered within ${STEP_WAIT_MS / 1e3} seconds, or --timeout milliseconds where that is shorter, as for a hook its harness ends sooner, { unrecorded }, and the process ends once its output is written; the event may still be recorded. An event within a turn that could not be recorded, refused or not answered, tells its user nothing, as the turn's next event records the turn and its end tells why where it cannot; it answers its refusal as { refused, why }, exit 0.`,
   refuses: {},
-  run: async ({ member, harness, session, event, timeout: timeout2 }, io2) => {
+  run: async ({ member, harness, session, event, timeout: timeout2, handAgain }, io2) => {
     const input = stateDoorReadsEvent(harness) ? await io2.readStdin() : "";
     const eventName = requireEventName(harness, { input, argument: event });
     const turn = turnOfNamed(harness, eventName, { input, session });
@@ -21670,7 +21686,9 @@ var STATE2 = harnessDoor({
     const recorded2 = async () => {
       await recordTurn({ board: io2.board, member, turn, at: await io2.eventTime(), process: await io2.harnessProcess() });
       await recordHarnessEnd({ board: io2.board, member, end, harnessProcess: io2.harnessProcess });
-      return (await io2.port()).memberState(member);
+      const { refusal, ...released } = await releasedFor({ board: io2.board, member, harness, given: { input, session }, ids: handAgain });
+      const value = { ...await (await io2.port()).memberState(member), ...released };
+      return refusal === void 0 ? value : new Answer(value, { told: notReleasedTold(refusal) });
     };
     return stateRecordedBy(recorded2(), end === void 0 ? turn?.kind : "harness-ended", stepDeadline(io2.clock, timeout2), io2.clock);
   }
@@ -21684,6 +21702,7 @@ async function stateRecordedBy(work, event, until, clock) {
     throw error;
   }
 }
+var notReleasedTold = (refusal) => `the messages your harness took back were not released to be handed again, as the board refused (${refusal.code}: ${refusal.message}); they are asked for again at the end of your next answered turn`;
 var isBadInvocation = (error) => error instanceof BoardRefusal && error.code === "bad-invocation";
 function harnessDoor({ name, form, does, prints, refuses, run: run2 }) {
   return new Command({

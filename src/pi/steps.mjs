@@ -12,23 +12,25 @@ const PI = HARNESS_ROWS.pi;
 /** The events `board-state` is given: those pi's row maps to the session's turn, and its end. */
 const STATE_EVENTS = new Set([...Object.keys(PI.events), PI.ends.name]);
 /** The events that end the session's turn, each of which runs a receiver named for it once it is recorded. */
-const TURN_ENDS = new Set(Object.keys(PI.events).filter((name) => PI.events[name] === 'turn-ended'));
+export const TURN_ENDS = new Set(Object.keys(PI.events).filter((name) => PI.events[name] === 'turn-ended'));
 /** The events that carry a model request, or may show its answer, which decide what is read. */
 const REQUEST_EVENTS = new Set([PI.read.request, PI.read.answered.event]);
 /** The event that starts a session's run, whose reason the receiver is given. */
 const SESSION_START = 'session_start';
 /** The event pi runs as a message enters the conversation, which arms a receiver where the row says the message does. */
 const MESSAGE_START = 'message_start';
+/** The event pi runs as a prompt arrives, from its user or from an extension, which tells who started a turn (`afterPiEvent`). */
+const INPUT = 'input';
 
 /** Every event the extension handles. */
-export const PI_EVENTS = Object.freeze([...new Set([SESSION_START, MESSAGE_START, ...STATE_EVENTS, ...REQUEST_EVENTS])]);
+export const PI_EVENTS = Object.freeze([...new Set([SESSION_START, INPUT, MESSAGE_START, ...STATE_EVENTS, ...REQUEST_EVENTS])]);
 
 /**
- * @typedef {{ step: 'stop-receivers' } | { step: 'start-receiver', args: string[] } | { step: 'read' } | { step: 'record-state' }} Step
+ * @typedef {{ step: 'stop-receivers' } | { step: 'start-receiver', args: string[] } | { step: 'read' } | { step: 'record-state', args?: string[] }} Step
  *   `stop-receivers`: ask every receiver the extension runs to stop (`stepTaken` starts none after);
  *   `start-receiver`: run the session's receiver with `args` after its session;
  *   `read`: give the event to the session's reading (`afterRequestEvent`), and run `board-read` for what it reads;
- *   `record-state`: give the event to `board-state`, named as the event
+ *   `record-state`: give the event to `board-state`, named as the event, with `args` where given
  */
 
 /**
@@ -40,15 +42,20 @@ export const PI_EVENTS = Object.freeze([...new Set([SESSION_START, MESSAGE_START
  *
  * @param {string} name the event's name, as pi gives it to `pi.on`
  * @param {object} event the event
+ * @param {{ handAgain?: string[] }} [taken] the wakes pi took back that the turn's end hands again (`afterPiEvent`), which `board-state` releases as it records the end
  * @returns {Step[]} none for an event the extension does not handle
  */
-export function stepsOn(name, event) {
+export function stepsOn(name, event, { handAgain = [] } = {}) {
   return [
     ...stepsBefore(name, event),
     ...(REQUEST_EVENTS.has(name) ? [{ step: 'read' }] : []),
-    ...(STATE_EVENTS.has(name) ? [{ step: 'record-state' }] : []),
+    ...(STATE_EVENTS.has(name) ? [recordState(handAgain)] : []),
     ...(TURN_ENDS.has(name) ? [{ step: 'start-receiver', args: ['--event', name] }] : []),
   ];
+}
+
+function recordState(handAgain) {
+  return handAgain.length === 0 ? { step: 'record-state' } : { step: 'record-state', args: ['--hand-again', handAgain.join(',')] };
 }
 
 function stepsBefore(name, event) {
@@ -76,19 +83,20 @@ export function stepTaken(step, { sessionEnded }) {
  */
 
 /**
- * What a receiver's end means: the wake it handed over, sent to the session as a follow-up message;
+ * What a receiver's end means: the wake it handed over, sent to the session as a follow-up message, with
+ * the ids of the messages it carries;
  * why it did not answer, told to the user as an error; or nothing. A receiver that ends after the
  * session's end means nothing, as it was asked to stop.
  *
  * @param {Ended} ended
  * @param {{ sessionEnded: boolean }} when whether the session had ended when the receiver did
- * @returns {{ send: string } | { tell: string } | {}}
+ * @returns {{ send: string, ids: string[] } | { tell: string } | {}}
  */
 export function receiverEndMeans(ended, { sessionEnded }) {
   if (sessionEnded) return {};
   if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
-  const wake = jsonOf(ended.stdout)?.text;
-  return typeof wake === 'string' && wake !== '' ? { send: wake } : {};
+  const { text: wake, handedOver } = jsonOf(ended.stdout) ?? {};
+  return typeof wake === 'string' && wake !== '' ? { send: wake, ids: Array.isArray(handedOver) ? handedOver.map(String) : [] } : {};
 }
 
 /**
@@ -111,17 +119,18 @@ export function readEndMeans(ended) {
 }
 
 /**
- * What `board-state`'s end means: nothing where it succeeded and said nothing; the sentence it gave on
- * standard error where it succeeded with one, such as why an event it gave up on was not recorded;
- * otherwise why, told to the user as an error.
+ * What `board-state`'s end means: the wakes it released, where it names some it was asked to; the
+ * sentence it gave on standard error where it succeeded with one, such as why an event it gave up on
+ * was not recorded; otherwise why, told to the user as an error.
  *
  * @param {Ended} ended
- * @returns {{ tell: string } | {}}
+ * @returns {{ released?: string[], tell?: string }}
  */
 export function stateEndMeans(ended) {
   if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
+  const { released } = jsonOf(ended.stdout) ?? {};
   const told = ended.stderr.trim();
-  return told === '' ? {} : { tell: `agent-board: ${told}` };
+  return { ...(Array.isArray(released) ? { released: released.map(String) } : {}), ...(told === '' ? {} : { tell: `agent-board: ${told}` }) };
 }
 
 /** Why a command did not answer, as the user is told: what it printed on standard error, or the signal that ended it. */

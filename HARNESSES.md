@@ -166,11 +166,18 @@ row's map gives it, and `check:docs` fails where the two disagree.
   time its command started, so the turn's events reach the record in pi's order, and a quit straight after a turn
   leaves it ended. pi 1.10.0 held the next event while a handler waited.
 - **An aborted turn:** Escape mid-turn aborts it and puts a wake pi was sent and had not yet shown the model back into
-  the editor. That message stays handed and unread, so its sender gets its undeliverable fact after the board's bound
-  while the session listens, through the receiver `agent_settled` starts; the next post wakes the session, and the
-  held one is read once its user sends what the editor holds. Escape while the model answers a request that carried a
-  message reads nothing; the message stays handed to the run, which is not handed it again, and the next answered
-  request reads it.
+  the editor, above what stands there. The extension knows each wake it sent by its messages' ids, and one that no
+  user message carried into the conversation by a turn's end, with pi's queue empty, was taken back. Once the user's
+  next turn ends answered, the turn's-end `board-state` is given those ids with `--hand-again` and releases them from
+  the run, so its receiver hands each one still unread again. An id is let go once its message entered the
+  conversation or the board answered that it released it, so a release the board could not answer is asked for again
+  at the next such end; one the user sent from the editor, alone or with words of their own, is read in that turn and
+  is not. A turn a wake started does not count, as the editor still holds the wake then, nor does an aborted one, so
+  no turn starts right after Escape. The extension keeps the ids taken back as an entry of its own in pi's session,
+  which pi does not show its model, since `/reload` builds the extension anew and keeps the run; a new run takes up
+  none, as the board hands it everything unread. Meanwhile the next post wakes the session as usual. Escape while the
+  model answers a request that carried a message reads nothing; the message stays handed to the run, which is not
+  handed it again, and the next answered request reads it.
 - **Compaction:** `/compact` between turns keeps the session's receiver. Typed mid-turn, it aborts the turn to compact,
   and a wake already sent stays queued until the next turn, which the next post's wake starts.
 - **Door:** an extension, `dist/pi-extension/board-extension.mjs`, loaded with `pi -e`. It does nothing unless

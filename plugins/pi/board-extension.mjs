@@ -37,12 +37,15 @@ import { fileURLToPath } from 'node:url';
 import { HARNESS_ROWS } from '../../src/receiver/harness-rows.mjs';
 import { afterReadAnswered, afterRequestEvent, NOTHING_READ_YET } from '../../src/receiver/reads.mjs';
 import { PI_EVENTS, readEndMeans, receiverEndMeans, stateEndMeans, stepTaken, stepsOn } from '../../src/pi/steps.mjs';
+import { afterPiEvent, afterReleased, afterWakeSent, KEPT_ENTRY, NOTHING_SENT } from '../../src/pi/taken-back.mjs';
 
 const PI = HARNESS_ROWS.pi;
 
 export default function boardExtension(pi) {
   const receivers = new Set();
   let sessionEnded = false;
+  /** Which wakes pi took back, as `afterWakeSent` and `afterPiEvent` move it. */
+  let taken = NOTHING_SENT;
 
   /** Tells the user what an ended command means for them, where it means anything. */
   const told = (ctx, { tell }) => {
@@ -56,7 +59,10 @@ export default function boardExtension(pi) {
     receiver.ended.then((ended) => {
       receivers.delete(receiver.child);
       const means = receiverEndMeans(ended, { sessionEnded });
-      if (means.send !== undefined) pi.sendUserMessage(means.send, { deliverAs: 'followUp' });
+      if (means.send !== undefined) {
+        taken = afterWakeSent(taken, means.ids);
+        pi.sendUserMessage(means.send, { deliverAs: 'followUp' });
+      }
       told(ctx, means);
     });
   };
@@ -72,8 +78,16 @@ export default function boardExtension(pi) {
     told(ctx, means);
   };
 
-  const recordState = async (name, event, ctx) => {
-    told(ctx, stateEndMeans(await run('board-state', ['--session', sessionOf(ctx), '--event', name], JSON.stringify(event)).ended));
+  /** Keeps the ids taken back with the session where they changed (`KEPT_ENTRY`). */
+  const kept = ({ state, keep }) => {
+    taken = state;
+    if (keep !== undefined) pi.appendEntry(KEPT_ENTRY, { takenBack: keep });
+  };
+
+  const recordState = async (name, event, ctx, args = []) => {
+    const means = stateEndMeans(await run('board-state', ['--session', sessionOf(ctx), '--event', name, ...args], JSON.stringify(event)).ended);
+    if (means.released !== undefined) kept(afterReleased(taken, means.released));
+    told(ctx, means);
   };
 
   const stopReceivers = () => {
@@ -85,11 +99,13 @@ export default function boardExtension(pi) {
     'stop-receivers': stopReceivers,
     'start-receiver': (_name, _event, ctx, { args }) => startReceiver(ctx, args),
     read: (name, event, ctx) => readWhenAnswered(name, event, ctx),
-    'record-state': (name, event, ctx) => recordState(name, event, ctx),
+    'record-state': (name, event, ctx, { args }) => recordState(name, event, ctx, args),
   };
   for (const name of PI_EVENTS) {
     pi.on(name, async (event, ctx) => {
-      for (const step of stepsOn(name, event)) {
+      const after = afterPiEvent(taken, { name, event, pending: ctx.hasPendingMessages(), entries: () => ctx.sessionManager.getBranch() });
+      kept(after);
+      for (const step of stepsOn(name, event, after)) {
         if (stepTaken(step, { sessionEnded })) await take[step.step](name, event, ctx, step);
       }
     });

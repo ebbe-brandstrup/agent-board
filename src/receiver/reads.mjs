@@ -184,7 +184,7 @@ const ARMING_EVENTS = {
  * of each of its text parts, one to a line, and a summary's; none for a message of a shape the board does not know, as pi lets an
  * extension add roles of its own.
  */
-function shownText(message) {
+export function shownText(message) {
   if (typeof message?.summary === 'string') return message.summary;
   const { content } = message ?? {};
   if (typeof content === 'string') return content;

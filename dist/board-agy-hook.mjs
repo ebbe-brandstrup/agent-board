@@ -2625,6 +2625,7 @@ var KINDS = {
   id: (text2) => MemberId.parse(text2),
   ms: wholeMilliseconds,
   msg: boardIdFromInvocation,
+  msgs: boardIdsFromInvocation,
   text: (text2) => text2,
   name: nonEmptyText,
   process: harnessProcessGiven
@@ -2695,6 +2696,10 @@ function boardIdFromInvocation(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-invocation", error.message);
   }
+}
+function boardIdsFromInvocation(text2) {
+  const ids = text2.split(",").map(boardIdFromInvocation);
+  return ids.filter((id, index) => ids.findIndex((earlier) => earlier.equals(id)) === index);
 }
 function camelCase(name) {
   return name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());

@@ -728,6 +728,16 @@ prompt no later event shows again, is one whose step fails before it reads what 
 cannot be read. The session's user is told, but for agy's. Revisit when something that outlives a member's sessions on a
 machine, such as the local forwarder or a door of its own, can carry a kept read to the board.
 
+## A lost answer to a release can hand a pi session one message twice
+
+A message pi took back into its editor is released from its session's run once the user's next turn ends, and pi's
+extension lets its id go when the board answers that it did. Where the release lands and its answer is lost, as where
+the wait for the board ends just then, the id is asked for again at the next such end. If the run's receiver has
+handed the message over by then and the extension has not yet heard of it, that second release has the run handed the
+message twice. A whole turn of the user's would have to end within the milliseconds between the two, so it is very
+unlikely, and the message is still read. Revisit if it is ever seen: a release would then name the hand-over it takes
+back, and the board would refuse one made since.
+
 ## Two machines that share one machine id are one host to the board
 
 A process is recorded with its host, named by the machine's own id. Copies of a Linux image shipped with a filled-in
