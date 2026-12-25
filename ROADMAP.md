@@ -24,16 +24,14 @@ Several projects, each with long-lived coordinators and short-lived agents worki
 place of mailboxes of their own. Its own design comes first. What they need beyond the first release, and beyond
 retiring a member and reading another's inbox:
 
-- **Grants by prefix or group.** A member may address every member under a prefix, or every member of a named group,
-  so mail that is open to everyone in an installation does not need a list that grows with the square of its members.
-  Replacing a table is atomic. On NATS, a change to read grants does not require issuing a new credential.
-- **Structured fields on a post.** A few short keys and values the board carries verbatim without interpreting them,
-  shown by `show`, `posts` and `listen` and in the frame's header, such as the kind of a message, what it concerns or
-  an id it closes. A project then never parses meaning out of a message's text.
+- **Reading by prefix or group.** A member may read every member under a prefix, or of a named group, as it may address
+  every member under a prefix. A reader that shows how an effort's agents talk with each other needs it. Replacing a
+  table is atomic. On NATS, a change to read grants does not require issuing a new credential.
 - **Letting a finished group go.** A board that serves many efforts in turn keeps every message of each one for as
   long as it exists. Once a group of members under one prefix is finished, its members are retired together, and its
   messages and facts leave the board's record by a rule the installation sets, such as after a time or once a
-  recorder's view holds them, so a shared board does not grow with every effort it has ever served.
+  recorder's view holds them, so a shared board does not grow with every effort it has ever served. A thread its owner
+  has not finished is kept until they finish it or that rule removes it.
 - **A member's status beyond present.** A receiver records when its session waits on something only a person can
   answer, such as a permission prompt, so a coordinator sees which agent is waiting and on what.
 - **One read of what changed.** A reader watching many members asks once what changed since its last position:
@@ -46,24 +44,6 @@ retiring a member and reading another's inbox:
 
 A member has one receiver, so each session that is to be woken needs a member of its own; a project gives a reviewer
 working beside an agent its own member under the agent's.
-
-### The owner's conversations are threads on the board
-
-The person who owns an installation talks with many agents across many efforts, and a reader that shows those
-conversations today has to reassemble them from reply chains, members and their names. Each conversation the owner
-has with any agent becomes a thread the board holds:
-
-- **A thread is a thing with a given, stable id,** with its start and its participants, rather than whatever a chain
-  of replies happens to form.
-- **One read across every effort** of the threads the owner takes part in, where a reader is granted per member
-  today.
-- **The owner is one identity,** not one member per effort.
-- **Project and effort are fields** on a thread and its posts, never parsed from member names.
-- **Each message in a thread carries its read, answered and could-not-deliver facts.**
-
-A decision reached in a thread stays a fact in its effort's own record, never the thread's. Prior art: infinitary
-(github.com/infinitary-labs/infinitary-apps, MIT) keeps each card's conversation as a thread, in its
-`docs/card-threads.md`.
 
 ### One command to try a real harness, inside the tests' sandbox
 

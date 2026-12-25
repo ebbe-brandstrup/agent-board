@@ -15,7 +15,7 @@ and a turn-end door posts both sides, filed by one pure rule.
 **Spec:** [`2026-12-14-111317-owner-threads-design.md`](2026-12-14-111317-owner-threads-design.md). Parts P-* are in
 its section 4, criteria A34 to A47 in section 6, what is left to the builder in section 7. This plan restates none.
 
-**Journal:** [`.journals/2026-12-14-111317-owner-threads.md`](../.journals/2026-12-14-111317-owner-threads.md).
+**Journal:** [`.journals/2026-12-14-111317-owner-threads.md`](../../.journals/2026-12-14-111317-owner-threads.md).
 
 ## Implementation handoff
 
@@ -322,55 +322,55 @@ events. A row's `turns` names how the harness keeps its own record of its turns,
   once every `Stop` hook has ended, so a door waiting inside its own would wait for itself. Leaving it to
   the next event would hold the reply back while the session idles, which is when the owner waits for it.
 - [x] **A turn begun by a renewal wake alone** is not filed; a case holds it.
-- [ ] **Measure first** (T11, T12): for Codex and agy, what their own record holds when another hook refuses a turn's
+- [x] **Measure first** (T11, T12): for Codex and agy, what their own record holds when another hook refuses a turn's
   end and when the turn then ends; for Claude Code, that `turn_duration` is written under every setting, and how the
   door can wait for it without holding the turn open. A harness that records no end goes to the owner before its door
   is built.
-- [ ] **A turn whose end no hook tells** is read from the harness's own record at the next turn's end and filed as a turn
+- [x] **A turn whose end no hook tells** is read from the harness's own record at the next turn's end and filed as a turn
   of its own, with no reply: Escape in Claude Code and agy, and a model error in Codex. Claude Code's `StopFailure`
   ends a turn with no reply. Codex ends an `Interrupt` hook after about three seconds, so what that door has not posted
   by then stays in the turn record for the next end.
-- [ ] **pi's editor after Escape** holds the board's own frame above what he types. Sent, it is a typed prompt holding a
+- [x] **pi's editor after Escape** holds the board's own frame above what he types. Sent, it is a typed prompt holding a
   frame: the frame is the board's message and only the words beside it are his; with none, the prompt is not his.
-- [ ] **What agy's doors cannot say.** agy shows its user nothing a hook prints, so a filing the board refused is told to
+- [x] **What agy's doors cannot say.** agy shows its user nothing a hook prints, so a filing the board refused is told to
   nobody. It stays in the turn record as above; `KNOWN_LIMITATIONS.md`'s entry on agy gains it.
-- [ ] **Recordings:** copy each probe's events, and the transcript entries a reader needs, into `test/recordings/`,
+- [x] **Recordings:** copy each probe's events, and the transcript entries a reader needs, into `test/recordings/`,
   with personal paths, names and ids replaced. They include a refused end followed by a real one, a Claude Code prompt
   typed during the final text, a Codex interrupt, a Claude Code interrupt followed by a turn that ends, and agy's
   `/compact`, which its transcript marks as typed and which is no message of the owner's.
-- [ ] **Failing cases:** A41 for each recording, over the harness's reader, the expected filing written by hand; `an end another hook refused posts
+- [x] **Failing cases:** A41 for each recording, over the harness's reader, the expected filing written by hand; `an end another hook refused posts
   nothing, and the end that follows posts its own reply once`; A42 for each harness; `a second
   run of the turn's end posts nothing twice`; `a board refusal leaves the harness's answer valid`; `without
   BOARD_MEMBER the door touches no board`.
-- [ ] **Run**, see them fail, implement, run green; `node --run build`, `node --run check:dist`. **Commit** per harness.
+- [x] **Run**, see them fail, implement, run green; `node --run build`, `node --run check:dist`. **Commit** per harness.
 
 ### T13: End to end (A43, A44)
 
-- [ ] **A flow,** `test/flows/owner-threads.flow.mjs`, on both boards and through the commands alone: the owner finds an
+- [x] **A flow,** `test/flows/owner-threads.flow.mjs`, on both boards and through the commands alone: the owner finds an
   agent with `members`, starts two asks, one wake hands both over, the agent answers each, one answer is moved, one
   thread finished and reopened by a later message, and `threads` shows each step.
-- [ ] **One case in `harnessFlow`,** run by every harness's flow in the full gate, as A44 states, with its model scripted
+- [x] **One case in `harnessFlow`,** run by every harness's flow in the full gate, as A44 states, with its model scripted
   to run `board ask`. One a harness cannot pass is fixed here or goes
   to the owner; it is never a residual.
-- [ ] **Run** both, see each fail against a deliberate break, then green. **Commit.**
+- [x] **Run** both, see each fail against a deliberate break, then green. **Commit.**
 
 ### T14: The documents
 
-- [ ] **README:** threads for someone running a board and for someone writing a reader: the owner's member, a member's
+- [x] **README:** threads for someone running a board and for someone writing a reader: the owner's member, a member's
   fields and files folder, starting and answering an ask, `board heartbeat` while a reader runs, the terminal doors, and
   `board typed` for programs that type into a terminal. Every new command form and grants key.
-- [ ] **`HARNESSES.md`:** per harness, where a prompt's origin, the closing reply and per-turn context come from, and
+- [x] **`HARNESSES.md`:** per harness, where a prompt's origin, the closing reply and per-turn context come from, and
   these as requirements on a new harness. `TESTING.md` gains the flow's row.
-- [ ] **Run** `node --run check:docs`; expect exit 0. **Commit.**
+- [x] **Run** `node --run check:docs`; expect exit 0. **Commit.**
 
 ### T15: The record, last
 
-- [ ] **ROADMAP.md:** remove "The owner's conversations are threads on the board". In "A board shared by many projects"
+- [x] **ROADMAP.md:** remove "The owner's conversations are threads on the board". In "A board shared by many projects"
   remove structured fields and addressing by prefix, keep reading by prefix and read-grant changes without a new NATS
   credential, name a reader of an effort's conversations as their consumer, and add that letting a finished group go
   keeps a thread its owner has not finished.
-- [ ] **EFFORTS.md** entry for `owner-threads`, prose on what it delivered and learned, linking design, plan and
+- [x] **EFFORTS.md** entry for `owner-threads`, prose on what it delivered and learned, linking design, plan and
   journal. **CHART.md** reviewed for `owner-threads`. The journal closed. Design and plan moved to `specs/done/`, links
   fixed. Per the record half of the ship procedure.
-- [ ] **Run** the quick gate and `node --run check:docs`; expect exit 0. **Commit**, and leave the branch ready to
+- [x] **Run** the quick gate and `node --run check:docs`; expect exit 0. **Commit**, and leave the branch ready to
   merge.

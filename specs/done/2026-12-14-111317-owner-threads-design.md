@@ -1,6 +1,6 @@
 # The owner's conversations are threads on the board
 
-**Journal:** [`.journals/2026-12-14-111317-owner-threads.md`](../.journals/2026-12-14-111317-owner-threads.md), which
+**Journal:** [`.journals/2026-12-14-111317-owner-threads.md`](../../.journals/2026-12-14-111317-owner-threads.md), which
 holds the measurements, the owner's rulings and the alternatives that lost.
 
 ## 1. The problem
@@ -219,9 +219,13 @@ never-silent's `undeliverable` fact on his message to a session (§5).
 
 ### P-TURN: one record of the turn, kept by the doors
 
-Each member's session keeps one current **turn record**, beside never-silent's member record and written only by
-processes acting as the member: the owner's messages seen this turn, each with the id minted for it, whether the
-receiver handed over another member's message, and what the agent has said about filing. The prompt door adds to it, `board ask` adds to it, and the turn-end door consumes it.
+Each member keeps one current **turn record**, beside never-silent's member record and written only by processes
+acting as the member, each change by compare-and-set. It holds the id minted for each prompt with a hash of its text,
+what the agent has said about filing, the texts programs declared, the posts a decided turn still has to make, the
+owner's latest asks, the turns filed last, and what the board refused and the user has not been told. It holds no
+prompt's text and no message handed over: those are read from the harness's own record when the turn has ended, so what
+a turn held has one source. The prompt door and `board ask` add to it. The turn's end is decided in one change, which
+puts the turn's posts in the record and takes out what they used.
 
 Those processes are its doors, its agent, and a program that declares what it types, which runs `board typed` as the
 member's operating-system user and, on NATS, with the member's credential. A program that cannot act as the member is
@@ -233,12 +237,16 @@ type into a session's terminal already directs that session.
 agent-board ships both in the built door of each harness that never-silent ships, on the events listed below, and an
 integrator only registers the door.
 
-| Harness | Prompt door | Turn-end door | Owner's messages of the turn come from |
+| Harness | Prompt door | Turn-end door | What the turn held, and that it ended, come from |
 | --- | --- | --- | --- |
-| `claude` | `UserPromptSubmit` | `Stop`, printing nothing | the transcript's entries for the turn, `promptSource` `typed` or `queued` |
-| `pi` | `input` | `agent_settled` | `input` events with `source: "interactive"` since the run started |
-| `codex` | `UserPromptSubmit` | `Stop`, and `Interrupt` | the transcript's `turn_trigger` and each prompt's `client_id` |
-| `agy` | `PreInvocation` | `Stop` | the transcript's `USER_INPUT`/`USER_EXPLICIT` steps of the turn |
+| `claude` | `UserPromptSubmit` | `Stop`, printing nothing | the transcript: prompts with `promptSource` `typed` or `queued`; its `turn_duration` entry |
+| `pi` | `before_agent_start`, and `input` for a prompt that joins a running turn | `agent_settled` | the extension's own following of pi's events: a prompt once it enters the conversation, typed unless its `input` came from elsewhere than a person at a window |
+| `codex` | `UserPromptSubmit` | `Stop`, and `Interrupt` | the transcript: `turn_trigger` and each prompt's `client_id`; `task_complete` or `turn_aborted` |
+| `agy` | `PreInvocation`, which also keeps where each turn begins | `Stop` | the transcript's `USER_INPUT`/`USER_EXPLICIT` steps; the conversation's `status` in `conversation_summaries.db` |
+
+agy's transcript cannot tell a prompt sent into a running turn from one typed after an abort, so its door keeps the step
+each turn begins at. A prompt its harness gives back unanswered, as Claude Code does on an early Escape, belongs to the
+turn it is sent in again.
 
 **The prompt door** mints an id for the prompt, adds it to the turn record, and tells the agent through the
 harness's per-turn context (F5): the id this message takes if the owner typed it, the session's open asks with their
@@ -279,8 +287,10 @@ which agy has none of. What the board did not take stays in the turn record, and
 the end, and the agent then ends the same turn again with another reply; hooks run side by side, so none of them knows.
 The door therefore posts once the harness records the end, and posts nothing for an end that was refused, so the board
 holds the reply the turn ended with and never a draft. Claude Code's transcript gets a `turn_duration` entry when a turn
-ends, and none for a refused or interrupted end. pi's `agent_settled` comes only once nothing continues the run. What
-Codex and agy record is measured before their doors are built. Rejected: an integrator running the door after a check
+ends, and none for a refused or interrupted end. pi's `agent_settled` comes only once nothing continues the run. Codex writes
+`task_complete` or `turn_aborted`, and agy sets the conversation idle, only for a real end. A harness ends a turn only
+once its hooks have ended, so the hook starts the door apart from itself, and that process waits for the end. A turn
+whose end no hook tells is filed, without a reply, at the session's next turn's end. Rejected: an integrator running the door after a check
 of its own, which leaves every other hook that refuses an end; and posting each end, which shows the owner drafts.
 
 **Text a program types is declared (the owner's ruling; F6).** A program that types into a terminal pane types as
