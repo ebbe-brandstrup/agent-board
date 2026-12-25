@@ -79,3 +79,26 @@ test('a key of the issued bucket reads back as the member it was issued to, what
 test("the key that names whose turn it is to revoke is read as no member's", () => {
   assert.equal(SUBJECTS.issuedMember(SUBJECTS.revoking), undefined);
 });
+
+test("a member's entries of threads are listed by the parts of their labels, and one thread's is found whatever its label", () => {
+  const label = `open.unread.conversation.=.${'a'.repeat(32)}.7.${id}`;
+  const subject = SUBJECTS.threadEntry(critic, label);
+  assert.equal(subject, `thread.run/critic.${label}`);
+  assert.deepEqual([SUBJECTS.memberIn(subject), SUBJECTS.labelIn(subject)], ['run/critic', label]);
+  assert.equal(SUBJECTS.threadEntriesOf(critic), 'thread.run/critic.>');
+  assert.equal(SUBJECTS.threadEntryOf(critic, id), `thread.run/critic.*.*.*.*.*.*.${id}`);
+  assert.equal(SUBJECTS.entriesOfThread(id), `thread.*.*.*.*.*.*.*.${id}`);
+  assert.equal(SUBJECTS.threadEntriesListed(critic, { state: 'open', kind: 'aside', project: '=' }), 'thread.run/critic.open.*.aside.=.*.*.*');
+});
+
+test('how far threads are published is kept where no member can have an entry', () => {
+  assert.equal(SUBJECTS.threadsFollowed, 'thread.=');
+  assert.throws(() => MemberId.parse('='), refusedAs('bad-member'));
+});
+
+test("a post's threads and a thread's posts are each one filter of the index the forwarder keeps, whose subjects name the thread", () => {
+  const subject = SUBJECTS.inThread(id, address);
+  assert.equal(SUBJECTS.threadsOfPost(id), `board.thread.*.${id}.*.*`);
+  assert.equal(SUBJECTS.postsEverIn(id), `board.thread.${id}.>`);
+  assert.equal(SUBJECTS.threadIn(subject).toString(), id.toString());
+});

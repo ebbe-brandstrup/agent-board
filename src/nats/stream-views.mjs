@@ -21,7 +21,7 @@ const VIEW_RETRY_MS = 50;
  * @returns {Promise<{ caughtUp: () => Promise<void>, stop: () => Promise<void> } | undefined>}
  *   undefined where every name stays held until `deadline`, never where it is `Infinity`
  */
-async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter, { deliverPolicy, startSeq, onMessage, deadline }) {
+async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter, { deliverPolicy, startSeq, headersOnly = false, onMessage, deadline }) {
   const inbox = createInbox(inboxPrefix);
   let received = 0;
   const subscription = nc.subscribe(inbox, {
@@ -33,7 +33,7 @@ async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter
   });
   let name;
   try {
-    name = await createdOnAFreeName(jsm, stream, views(), { filter_subject: filter, deliver_subject: inbox, ack_policy: 'none', deliver_policy: deliverPolicy, ...(startSeq === undefined ? {} : { opt_start_seq: startSeq }), inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline });
+    name = await createdOnAFreeName(jsm, stream, views(), { filter_subject: filter, deliver_subject: inbox, ack_policy: 'none', deliver_policy: deliverPolicy, ...(startSeq === undefined ? {} : { opt_start_seq: startSeq }), ...(headersOnly ? { headers_only: true } : {}), inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline });
   } finally {
     if (name === undefined) subscription.unsubscribe();
   }
@@ -96,16 +96,17 @@ function isHeld(error) {
 /**
  * Every message on `filter` in `stream`, oldest first; with `lastPerSubject`, only each subject's
  * last, as a bucket's current entries; with `after`, only those after that sequence, and with
- * `most`, the oldest `most` of them. It waits for a view as long as every one of the member's is
+ * `most`, the oldest `most` of them; with `headersOnly`, each without its data. It waits for a view as long as every one of the member's is
  * held, since a view is held no longer than the operation that made it, or until the server lapses
  * the one a gone maker left.
  *
  * @returns {Promise<Readonly<import('./stored-messages.mjs').StoredMessage>[]>}
  */
-export async function listing(connection, stream, filter, { lastPerSubject = false, after, most = Infinity } = {}) {
+export async function listing(connection, stream, filter, { lastPerSubject = false, after, most = Infinity, headersOnly } = {}) {
   const messages = [];
   const view = await delivering(connection, stream, filter, {
     ...deliveryFrom({ lastPerSubject, after }),
+    headersOnly,
     onMessage: (message) => messages.push(stored(message)),
     deadline: Infinity,
   });

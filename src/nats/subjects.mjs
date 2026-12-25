@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { BoardId } from '../ids.mjs';
 import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
+import { LABEL_PARTS } from '../thread-listing.mjs';
 
 /**
  * The token that ends a member's tokens wherever another value follows them. A member id's segments
@@ -41,6 +42,10 @@ const ID_TOKEN = { post: 3, fact: 4 };
  * go to its own slots, `req.<digest of the member>.<slot>`, named by a digest so a member's grants
  * can name each of its slots and stay one size whatever the length of its id.
  *
+ * What the forwarder publishes of threads is a stream of its own, `thread.<member>.<label>`: each member's
+ * entry of each thread, the member one token as a recipient is, under the label a listing chooses it by
+ * (`threadLabel`), which ends in the thread's id; and `thread.=`, how far it has published the record.
+ *
  * - `post`, `fact(key, address)`, `id`, `refused(owner, name)`, `done(owner, name)`, `request(owner, slot)`, `inThread(thread, address)`:
  *   single subjects.
  * - `form`: the one subject that names the form of the board's records.
@@ -49,6 +54,12 @@ const ID_TOKEN = { post: 3, fact: 4 };
  *   member, and of those of one sender's messages.
  *   `withId(filter, id)` narrows one of those post or fact filters to one message id.
  * - `ofMemberInThread(thread, member)`: the filters of the posts to it and from it that were ever in the thread.
+ * - `postsEverIn(thread)`, `threadsOfPost(id)`: the filters of the posts that were ever in a thread, and of the
+ *   threads a post was ever in; `threadIn(subject)` reads the thread's id from such a subject.
+ * - `threadEntry(member, label)`, and the filters of a member's entries: all of them (`threadEntriesOf`), its
+ *   entry of one thread whatever its label (`threadEntryOf`), and those of the labels `labels` admits, each part
+ *   not given being any (`threadEntriesListed`). `entriesOfThread(id)` is every member's entry of one
+ *   thread; `labelIn(subject)` and `memberIn(subject)` read an entry's subject back. `threadsFollowed` is the cursor's subject.
  * - `requestsOf(member)`, `refusalsOf(member)`, `doneOf(member)`: a member's slots, the refusals of its
  *   requests, and those of its requests that were recorded and leave their outcome there.
  * - `memberKey(member)`: a member's key in the `presence`, `wakes` and `addressable` buckets.
@@ -72,6 +83,17 @@ export const SUBJECTS = Object.freeze({
   done: (owner, name) => `board.done.${tokens(owner)}.${END}.${name}`,
   inThread: (thread, { to, id, from }) => `board.thread.${thread}.${id}.${digest(to)}.${digest(from)}`,
   ofMemberInThread: (thread, member) => [`board.thread.${thread}.*.${digest(member)}.*`, `board.thread.${thread}.*.*.${digest(member)}`],
+  postsEverIn: (thread) => `board.thread.${thread}.>`,
+  threadsOfPost: (id) => `board.thread.*.${id}.*.*`,
+  threadIn: (subject) => BoardId.parse(subject.split('.')[2]),
+  threadsFollowed: `thread.${END}`,
+  threadEntry: (member, label) => `thread.${member}.${label}`,
+  threadEntriesOf: (member) => `thread.${member}.>`,
+  threadEntryOf: (member, id) => `thread.${member}.${labelFilter({ id })}`,
+  threadEntriesListed: (member, labels) => `thread.${member}.${labelFilter(labels)}`,
+  entriesOfThread: (id) => `thread.*.${labelFilter({ id })}`,
+  labelIn: (subject) => subject.split('.').slice(2).join('.'),
+  memberIn: (subject) => subject.split('.')[1],
   request: (owner, slot) => `req.${digest(owner)}.${slot}`,
   parsePost: (subject) => {
     if (typeof subject !== 'string' || !subject.startsWith('board.post.')) throw notA('post subject', subject);
@@ -104,6 +126,11 @@ export const SUBJECTS = Object.freeze({
   views: (member) => Array.from({ length: VIEWS }, (_, index) => `view-${digest(member)}-${index}`),
   inboxPrefix: (member) => `_INBOX.${tokens(member)}.${END}`,
 });
+
+/** The tokens of a label, each the value given for it and `*` where none is. */
+function labelFilter(given) {
+  return LABEL_PARTS.map((part) => given[part] ?? '*').join('.');
+}
 
 /** @param {{ to: MemberId, id: BoardId | string, from: MemberId }} address */
 function addressText({ to, id, from }) {

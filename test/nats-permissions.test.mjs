@@ -137,7 +137,26 @@ test('a member that posts nothing may list, under each of its views, every filte
   const permissions = permissionsFor(watching, watcher);
   const filters = [...postFilters(permissions), ...factFilters(permissions)];
   assert.deepEqual(factFilters(permissions), ['board.fact.*.run/watcher.>', 'board.fact.*.*.*.run.builder', 'board.fact.*.*.*.run.critic', 'board.fact.*.*.*.run.watcher']);
-  const listed = permissions.pub.allow.filter((subject) => /^\$JS\.API\.CONSUMER\.CREATE\.BOARD\.view-/.test(subject)).map((subject) => subject.split('.').slice(6).join('.'));
+  const listed = permissions.pub.allow.filter((subject) => /^\$JS\.API\.CONSUMER\.CREATE\.BOARD\.view-/.test(subject)).map((subject) => subject.split('.').slice(6).join('.')).filter((filter) => /^board\.(post|fact)\./.test(filter));
   assert.deepEqual([...new Set(listed)].sort(), [...filters].sort());
   for (const filter of filters) assert.equal(listed.filter((one) => one === filter).length, SUBJECTS.views(watcher).length, filter);
+});
+
+test("a member reads and lists its own entries of threads and which posts to it and from it a thread holds, and of no other member's", () => {
+  const named = allowedOf(critic).filter((subject) => /\.THREADS\b|board\.thread\./.test(subject));
+  const views = SUBJECTS.views(critic);
+  const [toIt, fromIt] = SUBJECTS.ofMemberInThread('*', critic);
+  assert.deepEqual(new Set(named), new Set([
+    '$JS.API.DIRECT.GET.THREADS.thread.run/critic.>',
+    ...views.flatMap((view) => [
+      `$JS.API.CONSUMER.CREATE.THREADS.${view}.thread.run/critic.>`, `$JS.API.CONSUMER.INFO.THREADS.${view}`, `$JS.API.CONSUMER.DELETE.THREADS.${view}`,
+      ...[toIt, fromIt].map((filter) => `$JS.API.CONSUMER.CREATE.BOARD.${view}.${filter}`),
+    ]),
+  ]));
+});
+
+test('a forwarder publishes entries of threads, reads them and removes older ones, and no member writes any', () => {
+  const { pub: { allow } } = forwarderPermissions();
+  for (const needed of ['thread.>', '$JS.API.DIRECT.GET.THREADS', '$JS.API.DIRECT.GET.THREADS.>', '$JS.API.STREAM.MSG.DELETE.THREADS']) assert.ok(allow.includes(needed), needed);
+  for (const member of [builder, critic, outsider]) assert.ok(!allowedOf(member).some((subject) => subject.startsWith('thread.')), member.toString());
 });

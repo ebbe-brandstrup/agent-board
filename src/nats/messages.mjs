@@ -73,6 +73,19 @@ export async function postAt(client, address) {
   return post === undefined ? undefined : given(address.id, post)();
 }
 
+/**
+ * @param {{ to: import('../member-id.mjs').MemberId, id: import('../ids.mjs').BoardId, from: import('../member-id.mjs').MemberId }} address one the member may read
+ * @returns {Promise<object | undefined>} the message at `address` as `threadShown` takes one, with its
+ *   `place` in the board's order; undefined where the board holds no post there
+ */
+export async function messageAt(client, address) {
+  const { id } = address;
+  const stored = await client.get(STREAM, SUBJECTS.post(address));
+  if (stored === null) return undefined;
+  const { facts, log } = await factsAt(client, id, (key) => SUBJECTS.fact(key, address));
+  return { id, address, place: stored.seq, post: given(id, read(() => postOf(stored, address))), facts: () => facts, log };
+}
+
 /** @returns {Promise<boolean>} whether the board holds a record at `subject`, one that cannot be read among them: that a message was read is said by the record being there */
 export async function isHeldAt(client, subject) {
   return (await recordAt(client, subject, () => true)) !== undefined;

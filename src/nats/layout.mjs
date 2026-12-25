@@ -1,7 +1,7 @@
 import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 
 /**
- * What a NATS installation of the board holds: two streams and six key-value buckets.
+ * What a NATS installation of the board holds: three streams and six key-value buckets.
  *
  * - `BOARD`, over `board.>`: the board's record, which only forwarders write (`subjects.mjs` names
  *   its subjects). It keeps every record with no age limit and takes one message per subject,
@@ -12,6 +12,10 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  *   refused whole.
  * - `REQUESTS`, over `req.>`: members' requests, one per slot, a second refused, so a member has at
  *   most `MAX_OUTBOX_ENTRIES` waiting; a forwarder removes each once the board holds its outcome.
+ * - `THREADS`, over `thread.>`: what the forwarder publishes of threads from the record: each member's entry
+ *   of each thread (`thread-listing.mjs`), and how far it has published (`threads-published.mjs`). It
+ *   keeps the last message of a subject, and an entry's older subject is deleted, so how many entries a
+ *   filter holds is how many threads match it. A member reads its own entries and nothing else.
  * - `presence`: each member's record (`member-record.mjs`), its receiver included, under its key,
  *   written against the revision it was read at, so a write made on an older revision is refused;
  *   read by any member directly, and by the member itself also through the stream's leader, so its
@@ -33,6 +37,7 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  */
 export const STREAM = 'BOARD';
 export const REQUESTS = 'REQUESTS';
+export const THREADS = 'THREADS';
 export const BUCKETS = Object.freeze({ presence: 'presence', unread: 'unread', wakes: 'wakes', addressable: 'addressable', forwarders: 'forwarders', issued: 'issued' });
 export const MARKER_TTL = '1s';
 /** The header a request's message carries its name in, as the local board names a request's file. */
@@ -53,12 +58,13 @@ export const MAX_CONTROL_LINE_BYTES = 64 * 1024;
 /** The longest credential JWT the issuer mints: the protocol line, less room for the rest of a connection's first line. */
 export const MAX_CREDENTIAL_BYTES = MAX_CONTROL_LINE_BYTES - 4 * 1024;
 
-/** @returns {object[]} the configuration of the two streams, as JetStream takes it */
+/** @returns {object[]} the configuration of the three streams, as JetStream takes it */
 export function streams() {
   const once = { max_age: 0, max_msgs_per_subject: 1, discard: 'new', discard_new_per_subject: true, allow_direct: true, storage: 'file' };
   return [
     { ...once, name: STREAM, subjects: ['board.>'], allow_atomic: true, deny_delete: true, deny_purge: true, max_msg_size: MAX_PAYLOAD_BYTES },
     { ...once, name: REQUESTS, subjects: ['req.>'], max_msg_size: MAX_REQUEST_MESSAGE_BYTES },
+    { name: THREADS, subjects: ['thread.>'], max_age: 0, max_msgs_per_subject: 1, allow_direct: true, storage: 'file' },
   ];
 }
 

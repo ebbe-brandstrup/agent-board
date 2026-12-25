@@ -290,9 +290,9 @@ as a recorder's do, lists every filter the board's records are read from: the po
 the facts about them. Its credential therefore grows by about 1.4 KiB for each member it may read, and the issuer
 refuses one longer than one protocol line takes (`too-large`), 61,440 bytes. Measured by encoding the credential the
 issuer mints for a reader of every member, each member granted to address all the others: with ids of 14 characters such as
-`team/member-07` such a reader reads at most 32 members, and with ids of 6 or 7 characters such as `run/07` or
-`a/b-007`, 34 or 35; most of each permission is the subject around the id, so shorter ids gain little. A member that may
-post lists only posts, and reads up to 60 with the 14-character ids. An installation with more members than that
+`team/member-07` such a reader reads at most 30 members, and with ids of 6 or 7 characters such as `run/07` or
+`a/b-007`, 32; most of each permission is the subject around the id, so shorter ids gain little. A member that may
+post lists only posts, and reads up to 56 with the 14-character ids. An installation with more members than that
 cannot record them all from one credential. Listing under one consumer name rather than
 under each view would shrink the growth, at the cost of two recorders of one member contending for that name;
 wildcarding the name would let a member take another's. Revisit with grants by prefix or group, when a reader's

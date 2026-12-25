@@ -11,6 +11,9 @@ const UNTIMED_REQUEST_MS = 1000;
 const STORED_AT = 'Nats-Sequence';
 /** The statuses that end the messages the server answers one request with: the end of them, and that there are none. */
 const NO_MORE = new Set([204, 404]);
+/** The header the end of an answer says in how many messages it left out, and the status of a request for more than one answer holds. */
+const LEFT_OUT = 'Nats-Num-Pending';
+const TOO_MANY = 413;
 /** What begins the subject a message pulled from a consumer is acknowledged on, which the server's own answers have none of. */
 const ACKNOWLEDGED_ON = '$JS.ACK.';
 
@@ -24,10 +27,11 @@ const ACKNOWLEDGED_ON = '$JS.ACK.';
  *   in time, as a `RequestError` whose cause says why where nobody is there to answer, the user may
  *   not ask, or the connection closed, and with what the library throws for one it will not send; and
  *   with `UnreadableAnswer` for a stored message whose headers cannot be read.
- * - `requestStored(subject, data, { within, clock })` gives every stored message the server answers one
+ * - `requestStored(subject, data, { within, clock, whole })` gives every stored message the server answers one
  *   request with, as they arrived, whatever their headers hold, once the server says there are no more.
  *   It fails as `request` does, `within` milliseconds on `clock` being the time they have to arrive,
- *   and with a `JetStreamApiError` for any other word of the server's.
+ *   and with a `JetStreamApiError` for any other word of the server's. Where `whole` is asked, an answer the
+ *   server ended before it had given everything, for its size, is one too, of the code it refuses too many messages with.
  *
  * @param {object} nc
  * @param {string} inboxPrefix the prefix of the subjects the connection's user may be answered on
@@ -37,15 +41,15 @@ export function settlingEveryRequest(nc, inboxPrefix) {
   return withCalls(nc, {
     request: async (subject, data, { timeout = UNTIMED_REQUEST_MS, headers } = {}) =>
       judged(await answered(nc, { inboxPrefix, subject, data, headers, hearing: { max: 1, timeout }, hears: (answer, settle) => settle(answer) }), subject),
-    requestStored: (subject, data, { within, clock }) => storedAnswers(nc, { inboxPrefix, subject, data, within, clock }),
+    requestStored: (subject, data, { within, clock, whole = false }) => storedAnswers(nc, { inboxPrefix, subject, data, within, clock, whole }),
   });
 }
 
-async function storedAnswers(nc, { inboxPrefix, subject, data, within, clock }) {
+async function storedAnswers(nc, { inboxPrefix, subject, data, within, clock, whole }) {
   const answers = [];
   const hears = (answer, settle) => {
     if (isOfAStream(answer)) answers.push(answer);
-    else settle(endOf(answer, subject));
+    else settle(endOf(answer, subject, whole));
   };
   await answered(nc, { inboxPrefix, subject, data, hearing: {}, hears, deadline: { clock, within } });
   return answers;
@@ -116,10 +120,16 @@ function isOfAStream(answer) {
   }
 }
 
+/** @returns {boolean} whether `error` says that the messages a request asked for are more than the server gives in one answer, by number or by size */
+export function isMoreThanOneAnswer(error) {
+  return error instanceof JetStreamApiError && error.apiError().code === TOO_MANY;
+}
+
 /** What the server's own word, given after the messages it answers with, makes of the request: nothing where it says there are no more. */
-function endOf(word, subject) {
+function endOf(word, subject, whole) {
   refuseWhereNobodyAnswers(word, subject);
   const { code, description } = word.headers ?? {};
+  if (whole && Number(word.headers?.get(LEFT_OUT)) > 0) throw new JetStreamApiError({ code: TOO_MANY, err_code: 0, description: 'the server ended its answer before it had given every message asked for' });
   if (NO_MORE.has(code)) return undefined;
   throw new JetStreamApiError({ code: code ?? 0, err_code: 0, description: description ?? 'the server ended its answers without saying why' });
 }

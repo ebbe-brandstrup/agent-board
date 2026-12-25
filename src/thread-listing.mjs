@@ -19,6 +19,9 @@ const DIGEST_LENGTH = 32;
 const TOKEN = `(?:[0-9a-f]{${DIGEST_LENGTH}}|${NONE})`;
 const LABEL = new RegExp(`^(open|finished|emptied)\\.(unread|read)\\.(${THREAD_KINDS.join('|')}|${NONE})\\.(${TOKEN})\\.(${TOKEN})\\.(0|[1-9]\\d*)\\.([^.]+)$`);
 
+/** What a label's tokens say, in their order. */
+export const LABEL_PARTS = Object.freeze(['state', 'unread', 'kind', 'project', 'effort', 'place', 'id']);
+
 const REFUSAL = { code: 'bad-record', what: 'what the board keeps of a thread' };
 const EMPTIED = { id: 'text', emptied: 'boolean' };
 const THREAD = {

@@ -1,6 +1,6 @@
 import { mayPostAny, mayRead, refuseUnlessDefined } from '../grants.mjs';
 import { MemberId } from '../member-id.mjs';
-import { BUCKETS, REQUESTS, SLOTS, STREAM } from './layout.mjs';
+import { BUCKETS, REQUESTS, SLOTS, STREAM, THREADS } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 const API = '$JS.API';
@@ -23,6 +23,8 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  *   included, which is what the board's `records` reads. Each listing permission names one view and
  *   one filter, so carrying them only for that member keeps every other reader's credential as
  *   small as its posts' listings make it.
+ * - **It reads and lists its own entries of threads**, published for it alone, and lists which posts to it and from
+ *   it were ever in a thread, whatever the thread, which tells it of no post but its own.
  * - Its **listener** is the one durable consumer named for it (`SUBJECTS.listener`), on the posts to
  *   it, and its listings and follows use the consumers named for it (`SUBJECTS.views`), each on a
  *   filter it may read; no other member's permissions admit any of those names, so none is secret.
@@ -46,8 +48,10 @@ export function permissionsFor(grants, member) {
   const ownUnread = `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`;
   const records = [SUBJECTS.postsTo(member), SUBJECTS.factsTo(member), ...postsFrom, ...factsFrom];
   const listed = mayPostAny(grants, member) ? postsFrom : records;
+  const ofThreads = SUBJECTS.threadEntriesOf(member);
   const listings = [
-    ...listed.map((filter) => [STREAM, filter]),
+    ...[...listed, ...SUBJECTS.ofMemberInThread('*', member)].map((filter) => [STREAM, filter]),
+    [THREADS, ofThreads],
     [`KV_${BUCKETS.unread}`, ownUnread],
     [`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`],
     [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`],
@@ -64,6 +68,7 @@ export function permissionsFor(grants, member) {
     `${API}.CONSUMER.MSG.NEXT.${STREAM}.${listener}`,
     `$JS.ACK.${STREAM}.${listener}.>`,
     `${API}.DIRECT.GET.${REQUESTS}.${SUBJECTS.requestsOf(member)}`,
+    `${API}.DIRECT.GET.${THREADS}.${ofThreads}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownUnread}`,
@@ -93,7 +98,7 @@ export function postFiltersUnder(grants, member) {
  * The permissions of a forwarder, the installation's writer of the board: it reads every request and
  * removes each once decided, reads and writes the board's record, from its leader where a message's
  * place or a write just refused is asked about, keeps its own record in
- * `forwarders`, publishes in `addressable` whom each member may address, and reads which members the installation issued credentials to in `issued`. To
+ * `forwarders`, publishes in `addressable` whom each member may address and in `THREADS` each member's entries of threads, and reads which members the installation issued credentials to in `issued`. To
  * decide which messages no session was in reach to read, it reads the posts not yet read in `unread`, and
  * each member's record in `presence` and wake record in `wakes`. It makes no stream, and writes no
  * member's keys.
@@ -105,12 +110,16 @@ export function forwarderPermissions() {
     pub: {
       allow: [
         'board.>',
+        'thread.>',
         `$KV.${BUCKETS.forwarders}.>`,
         `$KV.${BUCKETS.addressable}.>`,
         `${API}.STREAM.INFO.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}.>`,
+        `${API}.DIRECT.GET.${THREADS}`,
+        `${API}.DIRECT.GET.${THREADS}.>`,
         `${API}.STREAM.MSG.DELETE.${REQUESTS}`,
+        `${API}.STREAM.MSG.DELETE.${THREADS}`,
         ...[STREAM, REQUESTS, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`, `KV_${BUCKETS.addressable}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
         `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,

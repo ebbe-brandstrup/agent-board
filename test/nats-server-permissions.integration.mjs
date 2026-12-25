@@ -7,7 +7,7 @@ import { BoardId } from '../src/ids.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { mintCredential } from '../src/nats/credential.mjs';
-import { REQUESTS, SLOTS, STREAM } from '../src/nats/layout.mjs';
+import { REQUESTS, SLOTS, STREAM, THREADS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
@@ -86,7 +86,7 @@ test("a member's credential makes no consumer under another member's listener or
   }
 });
 
-test("a member's credential gets nothing by subject from another member's refusals, unread entries, wake record or list of whom it may address", async (t) => {
+test("a member's credential gets nothing by subject from another member's refusals, unread entries, wake record, entries of threads or list of whom it may address", async (t) => {
   const builders = await jetstreamManager(await asMember(t, builder), { checkAPI: false });
   const js = (await jetstreamManager(admin)).jetstream();
   const address = { to: critic, id: BoardId.fresh(systemClock), from: builder };
@@ -95,6 +95,7 @@ test("a member's credential gets nothing by subject from another member's refusa
     ['KV_unread', `$KV.unread.run/critic.${address.id}.run.builder`],
     ['KV_wakes', `$KV.wakes.${SUBJECTS.memberKey(critic)}`],
     ['KV_addressable', `$KV.addressable.${SUBJECTS.memberKey(critic)}`],
+    [THREADS, SUBJECTS.threadEntry(critic, `open.unread.conversation.=.=.1.${address.id}`)],
   ];
   for (const [, subject] of theirs) await js.publish(subject, '{}');
   for (const [stream, subject] of theirs) await assert.rejects(builders.direct.getMessage(stream, { last_by_subj: subject }), subject);

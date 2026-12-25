@@ -1,3 +1,4 @@
+import { threadsPublished } from './thread-entries.mjs';
 import { randomBytes } from 'node:crypto';
 import { decideRequest, faultedDecision } from '../forwarder/decisions.mjs';
 import { forwarderRecord, hasLiveForwarder, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
@@ -126,8 +127,8 @@ async function forwarderRecords(client) {
  * One pass: publishes the members' lists the grants tables changed (`publishedLists`), decides every
  * request in the slots of each member the grants define or a fault in them
  * left out (`requesters`), and of each member the installation issued a credential to, then writes
- * the undeliverable facts that are due (`undeliverableDecided`), counted among what it recorded, and
- * says what the grants left out. A member issued a credential and since dropped from the tables can still
+ * the undeliverable facts that are due (`undeliverableDecided`), counted among what it recorded,
+ * publishes the entries of the threads the record changed (`threadsPublished`), and says what the grants left out. A member issued a credential and since dropped from the tables can still
  * write its slots while that credential lasts, so its requests are refused, as from a member the
  * grants do not define, rather than left to wait. A pass the connection's closing cuts short keeps
  * what it decided, and the next pass goes on from there; each record is written once, so a
@@ -146,7 +147,8 @@ async function forwardOnce(client, { grantsFolder, issued, awaited, lists, sayFa
   const undeliverable = await step('the messages no session was in reach to read', () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed: reported.progressed }));
   if (undeliverable.stopped) return { ...decided, stopped: true };
   decided.pass.recorded += undeliverable.value ?? 0;
-  return decided;
+  const published = await step('the entries of threads', () => threadsPublished(client, { sayFault, progressed: reported.progressed }));
+  return published.stopped ? { ...decided, stopped: true } : decided;
 }
 
 /**

@@ -68,26 +68,6 @@ export function threadFor(member, { id, records }) {
   });
 }
 
-/**
- * The threads whose `threadFor` a new record may change, for some member.
- *
- * @param {Post | Fact | RecurringFact} record the record just made
- * @param {{ post?: Post, facts: RecurringFact[] }} before the post the record is or is about, needed
- *   but for a fact about a thread; and every filing of that post made before the record, in the
- *   board's order
- * @returns {BoardId[]} each once: for a filing, the thread the post left and the one it joined
- */
-export function threadsTouched(record, { post, facts }) {
-  if (record.kind === 'post') return [record.thread];
-  if (ABOUT_A_THREAD.includes(record.fact)) return [record.about];
-  if (record.fact === 'read') return [currentThread(post, facts)];
-  if (record.fact !== 'filed') return [];
-  const left = currentThread(post, facts);
-  return left.equals(record.thread) ? [left] : [left, record.thread];
-}
-
-const ABOUT_A_THREAD = ['placed', 'finished', 'reopened'];
-
 /** The latest filing of each post filed, keyed by the post's id as text. */
 function filings(records) {
   const latest = new Map();

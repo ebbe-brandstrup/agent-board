@@ -18,6 +18,7 @@ import { postFilters } from './permissions.mjs';
 import { publishedListFor } from './member-lists.mjs';
 import { withStates } from '../member-list.mjs';
 import { SUBJECTS } from './subjects.mjs';
+import { thread, threads } from './threads.mjs';
 import { unreadOf } from './unread.mjs';
 import { lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
 import { wakeRecordsOf } from './wake-records.mjs';
@@ -89,6 +90,8 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     recordLayer: members.recordLayer,
     memberState: members.memberState,
     members: as(async (client, reader) => withStates(await listFor(client, reader), members.memberState)),
+    threads: as((client, reader, asked) => { requireCaller(client, reader); return threads(client, asked, members.memberState); }),
+    thread: as((client, reader, id) => { requireCaller(client, reader); return thread(client, id); }),
     facts: as(facts),
     present: members.present,
     ownPresence: members.ownPresence,

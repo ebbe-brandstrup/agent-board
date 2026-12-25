@@ -5,13 +5,14 @@ import { askedAgain, reasking } from './asking-again.mjs';
 import { clockWhileOpen, closingOf, whileOpenOn } from './failures.mjs';
 import { bucketOptions, MARKER_TTL, STREAM } from './layout.mjs';
 import { publishedAndFlushed, pullOne, stateConsumer } from './listener-consumer.mjs';
-import { firstFrom, lastMessages, lastOn } from './stored-messages.mjs';
+import { firstFrom, lastMessages, lastOn, pageFrom } from './stored-messages.mjs';
 import { following, listing } from './stream-views.mjs';
-import { atomicBatch, isWrittenOnce } from './stream-writes.mjs';
+import { atomicBatch, isWrittenOnce, isWrongLastSequence } from './stream-writes.mjs';
 
 /**
  * The client over a connection `connecting` made, and the few ways the board uses it: a get by
- * subject, a listing by filter, a write once, an atomic batch, a pull of one message, a key-value
+ * subject, a listing by filter, a page of what follows a place, a write
+ * once, one on the last message of a filter, an atomic batch, a pull of one message, a key-value
  * bucket. `whileOpen(work)` is the one way to run them: it gives what fails as a board refusal, and
  * ends with the connection (`whileOpenOn`).
  *
@@ -62,6 +63,20 @@ export async function clientOver(nc, { server, inboxPrefix, views = () => [`view
         throw error;
       }
     },
+    /**
+     * Writes to `subject` where the last message on the filter `of` is the one at `after`, or there is
+     * none for 0; resolves to its place, and to undefined where the last is another, which may be this
+     * write's own where an ask of it went unanswered.
+     */
+    writeAfter: async (subject, payload, { of, after }) => {
+      try {
+        return (await askedAgain(nc, () => writing.publish(subject, payload, { expect: { lastSubjectSequence: after, lastSubjectSequenceSubject: of } }), { signal })).seq;
+      } catch (error) {
+        if (isWrongLastSequence(error)) return undefined;
+        throw error;
+      }
+    },
+    page: (stream, filter, page) => askedAgain(nc, () => pageFrom(nc, stream, filter, page, { clock, within: requestWait }), askedFor),
     lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(nc, stream, filter, { clock, within: requestWait }), askedFor),
     batch: (messages) => atomicBatch(nc, messages, { readLast: (subject) => lastOn(jsm, STREAM, subject), requestWait, signal }),
     stateConsumer: (stream, config) => stateConsumer(askingOnce, stream, config),

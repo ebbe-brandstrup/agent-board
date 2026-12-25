@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost, newRecurringFact } from '../src/records.mjs';
-import { currentThread, threadFor, threadsTouched } from '../src/threads.mjs';
+import { currentThread, threadFor } from '../src/threads.mjs';
 
 const [owner, agent, other] = ['owner', 'run/agent', 'run/other'].map((text) => MemberId.parse(text));
 const id = (letter) => BoardId.parse(`01JDQ0000000000000000000${letter}0`);
@@ -124,19 +124,6 @@ test('a thread counts how its posts were filed, and no longer counts one that ha
   assert.deepEqual(thread(A, records).filings, { agent: 1, default: 2, unfiled: 0, aside: 0 });
   assert.deepEqual(thread(D, records).filings, { agent: 0, default: 0, unfiled: 1, aside: 0 });
   assert.deepEqual(thread(A, [...records, filed(D, A)]).filings, { agent: 1, default: 2, unfiled: 0, aside: 0 });
-});
-
-test('a new record touches the threads it changes: a filing the one left and the one joined, and a delivery none', () => {
-  const post = answers(B, A);
-  const touched = (record, before = []) => threadsTouched(record, { post, facts: before }).map(String);
-  assert.deepEqual(touched(post), [A].map(String));
-  assert.deepEqual(touched(filed(B, C)), [A, C].map(String));
-  assert.deepEqual(touched(filed(B, D), [filed(B, C)]), [C, D].map(String));
-  assert.deepEqual(touched(filed(B, A)), [A].map(String));
-  assert.deepEqual(touched(read(B), [filed(B, C)]), [C].map(String));
-  assert.deepEqual(['finished', 'reopened'].map((kind) => threadsTouched(fact(kind, D), { facts: [] }).map(String)), [[D], [D]].map((ids) => ids.map(String)));
-  assert.deepEqual(threadsTouched(fact('placed', D, { effort: 'x' }), { facts: [] }).map(String), [D].map(String));
-  assert.deepEqual(['delivered', 'answered'].flatMap((kind) => touched(newFact({ fact: kind, about: B, by: owner, at: AT }))), []);
 });
 
 test('a thread is unfiled while it holds nothing but replies nobody has placed, and a conversation once the owner writes in it or files a post into it', () => {
