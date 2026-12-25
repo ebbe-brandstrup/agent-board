@@ -20,7 +20,8 @@ const UNREADABLE = 'cannot be read';
 /** A string as JSON writes it, and an object with a field: neither can be begun by a text inside another string, whose quotes JSON escapes. */
 const JSON_STRING = '"(?:[^"\\\\]|\\\\.)*"';
 const JSON_FIELDS = '\\{"[a-z][^\\n]*\\}';
-const CARRIED = `(?:, project ${JSON_STRING})?(?:, effort ${JSON_STRING})?(?:, its sender's fields ${JSON_FIELDS})?`;
+const JSON_LIST = '\\["[^\\n]*"\\]';
+const CARRIED = `(?:, project ${JSON_STRING})?(?:, effort ${JSON_STRING})?(?:, its sender's fields ${JSON_FIELDS})?(?:, attachments ${JSON_LIST})?`;
 
 const HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join('|')})${CARRIED}, \\d+ characters follow|${UNREADABLE}):\\n`, 'g');
 
@@ -29,6 +30,9 @@ const LENGTH_DIGITS = 7;
 
 /** What begins each line of a message's text in its frame, marking it as the sender's. */
 const SENDERS_LINE = '| ';
+
+/** What a post may carry that a frame of part of it leaves out, since each may be larger than any bound, and what the frame calls it. */
+const LEFT_OUT_IN_PART = Object.freeze({ fields: "its sender's fields", attachments: 'its attachments' });
 
 /** What stands between two frames of one wake. */
 const BETWEEN_FRAMES = '\n\n';
@@ -39,13 +43,14 @@ const LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
 /**
  * The text a receiver hands into a session for one message: a header naming the message, its
  * thread, the sender the board enforced, what the board verified that sender by, the project and effort
- * the grants place the post under, the fields its sender gave it, as JSON, and how many
+ * the grants place the post under, the fields its sender gave it and the path of each file sent with
+ * it as `reader` sees it, both as JSON, and how many
  * characters of body follow; the body; and a
  * line `End of message <id>.` closing it. The body is the message's text with `| ` before each of
  * its lines, or, where the whole frame would be more than `maxBytes` bytes as its harness carries them, as much of the
  * start of that as fits, then the board's own line saying how long the whole text is and the
- * `board show` command that reads it as `reader`. Such a frame leaves its sender's fields out of the header, and that line
- * says so, since fields may take more than the bound by themselves.
+ * `board show` command that reads it as `reader`. Such a frame leaves its sender's fields and its attachments out of the
+ * header, and that line says so, since either may take more than the bound by itself.
  *
  * Every line of the sender's text is marked, wherever a reader may break it, so none of it stands
  * where a header or a closing line stands, for a reader of the session as for `framedIds`.
@@ -54,7 +59,7 @@ const LINE_BREAK = /\r\n|[\r\n\u2028\u2029\u0085\v\f]/g;
  * session is told which message it was and marks it read as any other.
  *
  * @param {{ id: BoardId, thread: BoardId, from: MemberId, text: string, verifiedBy: string,
- *   project?: string, effort?: string, fields?: object } | { id: BoardId, unreadable: string }} message as the board gives it
+ *   project?: string, effort?: string, fields?: object, attachments?: readonly string[] } | { id: BoardId, unreadable: string }} message as the board gives it
  * @param {{ reader: MemberId, maxBytes?: number, lineEndBytes?: number }} handOver the member it is
  *   handed to, the most its harness row's mechanism carries and how many bytes the harness carries a
  *   line end in, as `carriedBytes` counts
@@ -64,8 +69,8 @@ export function framed(message, { reader, maxBytes = Infinity, lineEndBytes = 1 
   if (isStandIn(message)) return `Message ${message.id} ${UNREADABLE}:\n${message.unreadable}${closingLine(message.id)}`;
   const whole = frameOf(message, sendersLines(message.text));
   if (carriedBytes(whole, lineEndBytes) <= maxBytes) return whole;
-  const pointer = `\n[The message goes on: its whole text is ${message.text.length} characters${message.fields === undefined ? '' : ", and its sender's fields are left out"}; read it with: board show ${message.id} --as ${reader}]`;
-  const inPart = { ...message, fields: undefined };
+  const pointer = `\n[The message goes on: its whole text is ${message.text.length} characters${leftOutOf(message)}; read it with: board show ${message.id} --as ${reader}]`;
+  const inPart = { ...message, ...Object.fromEntries(Object.keys(LEFT_OUT_IN_PART).map((name) => [name, undefined])) };
   const fixed = carriedBytes(frameOf(inPart, pointer, '9'.repeat(LENGTH_DIGITS)), lineEndBytes);
   return frameOf(inPart, `${startWithin(sendersLines(message.text), maxBytes - fixed, lineEndBytes)}${pointer}`);
 }
@@ -166,8 +171,14 @@ function closingLine(id) {
   return `\nEnd of message ${id}.`;
 }
 
-function frameOf({ id, thread, from, verifiedBy, project, effort, fields }, body, length = String(body.length)) {
-  return `Message ${id} on thread ${thread} from ${from}, ${VOUCHED[verifiedBy]}${carriedOf({ project, effort, "its sender's fields": fields })}, ${length} characters follow:\n${body}${closingLine(id)}`;
+/** What a frame of part of a message says it leaves out, of what the message carries. */
+function leftOutOf(message) {
+  const left = Object.entries(LEFT_OUT_IN_PART).filter(([name]) => message[name] !== undefined).map(([, called]) => called);
+  return left.length === 0 ? '' : `, and ${left.join(' and ')} are left out`;
+}
+
+function frameOf({ id, thread, from, verifiedBy, project, effort, fields, attachments }, body, length = String(body.length)) {
+  return `Message ${id} on thread ${thread} from ${from}, ${VOUCHED[verifiedBy]}${carriedOf({ project, effort, "its sender's fields": fields, attachments })}, ${length} characters follow:\n${body}${closingLine(id)}`;
 }
 
 /** Each thing the post carries, named, as JSON; nothing for one it does not carry. */

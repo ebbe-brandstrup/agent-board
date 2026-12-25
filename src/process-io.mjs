@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { isatty } from 'node:tty';
 import { text } from 'node:stream/consumers';
+import { copyAttachments } from './attachment-files.mjs';
 import { configFoundFromAnyFolder, readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
 import { keptReadsIn } from './receiver/kept-reads-folder.mjs';
@@ -89,6 +90,8 @@ export function processIo() {
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, text);
     },
+    absolutePath: (file) => path.resolve(file),
+    copyFiles: copyAttachments,
     readStdin: async () => (isatty(0) ? '' : text(process.stdin)),
     emit,
     env: process.env,

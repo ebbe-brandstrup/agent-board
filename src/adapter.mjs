@@ -25,7 +25,7 @@ import { requireWithinLimit } from './text-limit.mjs';
  * as of a message the board does not hold. A fact the board holds and cannot read is held: a message
  * whose read cannot be read has been read.
  *
- * - `post({ from, to, text, replyTo?, id?, thread?, fields?, filedBy?, recordedBy? })` resolves to `{ id, thread }` once the board has stored
+ * - `post({ from, to, text, replyTo?, id?, thread?, fields?, attachments?, filedBy?, recordedBy? })` resolves to `{ id, thread }` once the board has stored
  *   the post and its delivered fact; refuses a post the grants do not allow, and `unknown-parent` a
  *   reply to a message the sender may not read, as to one the board does not hold. It waits for the
  *   forwarder's decision for as long as a forwarder's record is live, and resolves
@@ -46,7 +46,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   with `--id <id>`, which is the same post whether or not the first reached the board.
  *   `thread` puts it in a thread the board holds, refused `unknown-thread` where neither member is in that
  *   thread's first post, as for one the board does not hold; `fields` are its sender's own
- *   (`postFields`), and `filedBy` how a post made from a turn was filed. `recordedBy`, which is `to`,
+ *   (`postFields`), `attachments` the path of each file sent with it as `to` sees it, refused
+ *   `no-attachments` where one is not in the post's own folder among the files of `to`, and `filedBy` how a post made from a turn was filed. `recordedBy`, which is `to`,
  *   is the member that records what `from` said to it, and is then the caller: the post is delivered
  *   and read as it is recorded, and is refused `not-granted` where the grants do not let it record `from`.
  * - `recordInTheLog(member, { about, request })` asks for a fact that can happen again, as
@@ -58,7 +59,7 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   hold, the post may not join, or the member never had a post in.
  * - `take(member, { timeout? })` resolves to the member's next message not yet acknowledged, which one it
  *   recorded itself never is, as
- *   `{ message: { id, from, thread, text, verifiedBy, project?, effort?, fields? }, ack() }`, `verifiedBy` being what the
+ *   `{ message: { id, from, thread, text, verifiedBy, project?, effort?, fields?, attachments? }, ack() }`, `verifiedBy` being what the
  *   board verified the sender by (`VERIFIED_BY`), waiting at most `timeout` milliseconds where
  *   given, and on NATS past it by as long as the server takes to answer the look under way, 10.25 s
  *   at most, counted once the board is reached; `undefined` when the wait ends with none. A message that waits already is taken
@@ -222,7 +223,7 @@ export function asPort(implementation) {
  * Posts a message through any port, refusing before the port is reached what no adapter takes.
  *
  * @param {BoardPort} port
- * @param {{ from: MemberId, to: MemberId, text: string, replyTo?: BoardId, id?: BoardId, thread?: BoardId, fields?: object,
+ * @param {{ from: MemberId, to: MemberId, text: string, replyTo?: BoardId, id?: BoardId, thread?: BoardId, fields?: object, attachments?: readonly string[],
  *   filedBy?: string, recordedBy?: MemberId }} message the message as the port's `post` takes it; `id` is the
  *   caller's own id for the post, which makes posting again after an uncertain answer safe
  * @returns {Promise<{ id: string, thread: string } | { id: string, queued: string, why?: string }>} the post's id and thread

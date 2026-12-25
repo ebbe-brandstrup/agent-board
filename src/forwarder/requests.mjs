@@ -1,3 +1,4 @@
+import { checkedAttachments, MAX_ATTACHMENTS_BYTES } from '../attachments.mjs';
 import { BoardId, parseRecordId, requireBoardId } from '../ids.mjs';
 import { longestMemberId, MemberId, requireMemberId } from '../member-id.mjs';
 import { MAX_FIELDS_BYTES, postFields } from '../post-fields.mjs';
@@ -12,7 +13,7 @@ import { MAX_TEXT_BYTES, requireWithinLimit } from '../text-limit.mjs';
  * its file's name says what it asks for (`requestFileName`).
  */
 const REQUESTS = {
-  post: { to: 'text', text: 'string', replyTo: 'text?', thread: 'text?', fields: 'object?', filedBy: 'text?', recordFrom: 'text?' },
+  post: { to: 'text', text: 'string', replyTo: 'text?', thread: 'text?', fields: 'object?', attachments: 'list?', filedBy: 'text?', recordFrom: 'text?' },
   read: {},
   acknowledge: {},
   file: { thread: 'text' },
@@ -32,12 +33,12 @@ const LONGEST_FILING = [...FILED_BY].sort((a, b) => b.length - a.length)[0];
 
 /**
  * The most bytes a request's file holds: a post request between the longest member ids, with every
- * other field its sender may give and the most it may give in its own fields, and a text at the
+ * other field its sender may give and the most it may give in its own fields and attachments, and a text at the
  * limit with each byte of it escaped in the longest form JSON gives one, `\u00XX`.
  */
 export const MAX_REQUEST_BYTES = Buffer.byteLength(serialiseRequest(postRequest({
   to: longestMemberId(), text: '', replyTo: BoardId.parse(ANY_ID), thread: BoardId.parse(ANY_ID), fields: {}, filedBy: LONGEST_FILING, recordFrom: longestMemberId(),
-}))) + MAX_FIELDS_BYTES + 6 * MAX_TEXT_BYTES;
+}))) + MAX_FIELDS_BYTES + MAX_ATTACHMENTS_BYTES + 6 * MAX_TEXT_BYTES;
 
 /**
  * The most requests a member's own commands leave waiting for the forwarder at once, on either
@@ -55,7 +56,7 @@ const FILE = '.json';
 
 /**
  * @typedef {Readonly<{ kind: 'post', to: MemberId, text: string, replyTo?: BoardId, thread?: BoardId,
- *   fields?: import('../post-fields.mjs').PostFields, filedBy?: string, recordFrom?: MemberId }>} PostRequest
+ *   fields?: import('../post-fields.mjs').PostFields, attachments?: readonly string[], filedBy?: string, recordFrom?: MemberId }>} PostRequest
  * @typedef {Readonly<{ kind: 'read' }>} ReadRequest
  * @typedef {Readonly<{ kind: 'acknowledge' }>} AcknowledgeRequest
  * @typedef {Readonly<{ kind: 'file', thread: BoardId }>} FileRequest
@@ -72,6 +73,7 @@ const FILE = '.json';
  * @param {BoardId} [asked.replyTo] the post it answers
  * @param {BoardId} [asked.thread] the thread it goes into
  * @param {object} [asked.fields] its sender's own fields, as `postFields` takes them
+ * @param {string[]} [asked.attachments] the path of each file sent with it, as its recipient sees it
  * @param {string} [asked.filedBy] how a post made from a turn was filed, one of `FILED_BY`
  * @param {MemberId} [asked.recordFrom] the member the post is from, where its writer records what
  *   that member said to it rather than posting as itself
@@ -80,10 +82,10 @@ const FILE = '.json';
  *   `too-large` for a text over the limit; `bad-field` for fields `postFields` refuses; `bad-record`
  *   for a `replyTo` or `thread` that is not a `BoardId`, or any other malformed field
  */
-export function postRequest({ to, text, replyTo, thread, fields, filedBy, recordFrom }) {
+export function postRequest({ to, text, replyTo, thread, fields, attachments, filedBy, recordFrom }) {
   return checkedRequest({
     kind: 'post', to: requireMemberId(to).toString(), text, replyTo: whereGiven(replyTo, requireBoardId), thread: whereGiven(thread, requireBoardId),
-    fields, filedBy, recordFrom: whereGiven(recordFrom, requireMemberId),
+    fields, attachments, filedBy, recordFrom: whereGiven(recordFrom, requireMemberId),
   });
 }
 
@@ -178,6 +180,7 @@ function checkPostRequest(fields) {
   requireWithinLimit(fields.text);
   if ('filedBy' in fields && !FILED_BY.includes(fields.filedBy)) throw new BoardRefusal('bad-record', `a post is filed by ${FILED_BY.join(', ')}, not ${JSON.stringify(fields.filedBy)}`);
   if ('fields' in fields) fields.fields = postFields(fields.fields);
+  if ('attachments' in fields) fields.attachments = checkedAttachments(fields.attachments);
 }
 
 /**

@@ -2678,6 +2678,57 @@ function mayBeSameProcess(one, another) {
   return one === void 0 || another === void 0 || isSameProcess(one, another);
 }
 
+// src/attachments.mjs
+import path from "node:path";
+var MAX_ATTACHMENTS = 16;
+var MAX_ESCAPED_BYTES = 6;
+var MAX_ATTACHMENTS_BYTES = '"attachments":[],'.length + MAX_ATTACHMENTS * (MAX_PATH_LENGTH * MAX_ESCAPED_BYTES + '"",'.length);
+var NOT_A_FILE = ["", ".", ".."];
+function attachmentPlan({ post: post3, files, paths }) {
+  if (files === void 0) throw new BoardRefusal("no-attachments", "the recipient's grants entry names no folder for files sent to it, so it could not read them; put what it needs in the text");
+  if (paths.length > MAX_ATTACHMENTS) throw new BoardRefusal("bad-invocation", `a post is sent with at most ${MAX_ATTACHMENTS} files, not ${paths.length}`);
+  const names = distinctNames(paths.map(fileNameOf));
+  return paths.map((from, index) => {
+    const seen = attachedPath(files.seen, post3, names[index]);
+    if (!isAbsolutePath(seen)) throw new BoardRefusal("bad-invocation", `the name of ${JSON.stringify(from)} is not one line, or makes a path of over ${MAX_PATH_LENGTH} characters`);
+    return { copy: { from, to: attachedPath(files.at, post3, names[index]) }, seen };
+  });
+}
+function refuseUnlessAttached({ post: post3, files, attachments }) {
+  const isAttached = (seen) => files !== void 0 && isFileName(path.posix.basename(seen)) && seen === attachedPath(files.seen, post3, path.posix.basename(seen));
+  if (!attachments.every(isAttached)) throw new BoardRefusal("no-attachments", "a post's attachments are files in its own folder among its recipient's files, and the recipient's grants entry names no such folder, or another one");
+}
+function checkedAttachments(paths) {
+  if (paths.length === 0 || paths.length > MAX_ATTACHMENTS || !paths.every(isAbsolutePath)) {
+    throw new BoardRefusal("bad-record", `a post's attachments are from 1 to ${MAX_ATTACHMENTS} absolute paths, each one line of at most ${MAX_PATH_LENGTH} characters`);
+  }
+  return Object.freeze([...paths]);
+}
+function attachedPath(folder, post3, name) {
+  return `${folder.endsWith("/") ? folder : `${folder}/`}${post3}/${name}`;
+}
+function fileNameOf(file) {
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  if (!isFileName(name)) throw new BoardRefusal("bad-invocation", `${JSON.stringify(file)} names no file`);
+  return name;
+}
+function isFileName(name) {
+  return !NOT_A_FILE.includes(name);
+}
+function distinctNames(names) {
+  const taken2 = /* @__PURE__ */ new Set();
+  return names.map((name) => {
+    const { name: stem, ext } = path.posix.parse(name);
+    let free = name;
+    for (let number = 2; taken2.has(folded(free)); number += 1) free = `${stem}-${number}${ext}`;
+    taken2.add(folded(free));
+    return free;
+  });
+}
+function folded(name) {
+  return name.normalize("NFC").toLowerCase();
+}
+
 // src/post-fields.mjs
 var MAX_FIELDS = 16;
 var MAX_FIELD_KEY_LENGTH = 64;
@@ -2686,8 +2737,8 @@ var STAMPED = ["project", "effort"];
 var REFUSAL2 = { code: "bad-field", what: "a post's fields" };
 var REFERENCE = { source: "line", id: "line" };
 var REFERENCES = { question: "object", typed: "list" };
-var MAX_ESCAPED_BYTES = 6;
-var MAX_REFERENCE_BYTES = JSON.stringify({ source: "", id: "" }).length + 2 * MAX_SHORT_LINE_LENGTH * MAX_ESCAPED_BYTES + ",".length;
+var MAX_ESCAPED_BYTES2 = 6;
+var MAX_REFERENCE_BYTES = JSON.stringify({ source: "", id: "" }).length + 2 * MAX_SHORT_LINE_LENGTH * MAX_ESCAPED_BYTES2 + ",".length;
 var MAX_FIELDS_BYTES = '{"typed":[]}'.length + MAX_FIELDS * (MAX_FIELD_KEY_LENGTH + '"":,'.length) + 2 * MAX_FIELDS * MAX_REFERENCE_BYTES;
 function postFields(value) {
   const keys = value !== null && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
@@ -2751,7 +2802,7 @@ var RECURRING_FACTS = Object.freeze({
 var CARRIED_FIELDS = Object.freeze([...new Set([...Object.values(FACTS).map(({ fields }) => fields), ...Object.values(RECURRING_FACTS)].flatMap(Object.keys))]);
 var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone", "recorded"]);
 var FILED_BY = Object.freeze(["agent", "default", "unfiled", "aside"]);
-var CARRIED_BY_A_POST = ["project", "effort", "fields"];
+var CARRIED_BY_A_POST = ["project", "effort", "fields", "attachments"];
 var POST = {
   id: "text",
   from: "text",
@@ -2890,10 +2941,6 @@ function checkedPost(fields) {
   if ("fields" in fields) fields.fields = postFields(fields.fields);
   return withBoardIds(fields, ["id", "thread", "replyTo"]);
 }
-function checkedAttachments(paths) {
-  if (paths.length === 0 || !paths.every(isAbsolutePath)) refuseRecord(`a post's attachments are absolute paths, at least one, each one line of at most ${MAX_PATH_LENGTH} characters`);
-  return Object.freeze([...paths]);
-}
 function checkedFact(fields) {
   if (isRecurring(fields.fact)) return checkedRecurringFact(fields);
   refuseOtherKinds(fields.fact, [...FACT_KINDS, ...Object.keys(RECURRING_FACTS)]);
@@ -3022,6 +3069,7 @@ var KINDS = {
   into: threadOrNew,
   text: (text2) => text2,
   name: nonEmptyText,
+  file: nonEmptyText,
   line: shortLine,
   field: fieldGiven,
   reference: referenceGiven,
@@ -3170,6 +3218,11 @@ async function listenOnce(port, member, wait2) {
   return taken2.message;
 }
 
+// src/addressing.mjs
+function refuseUnlessMayAddress(from, to, mayAddress) {
+  if (!mayAddress) throw new BoardRefusal("not-granted", `${from} may not post to ${to}`);
+}
+
 // src/contract.mjs
 var Command = class {
   /**
@@ -3230,7 +3283,7 @@ function refusalsOfForm({ options, positionals }) {
 
 // src/forwarder/requests.mjs
 var REQUESTS = {
-  post: { to: "text", text: "string", replyTo: "text?", thread: "text?", fields: "object?", filedBy: "text?", recordFrom: "text?" },
+  post: { to: "text", text: "string", replyTo: "text?", thread: "text?", fields: "object?", attachments: "list?", filedBy: "text?", recordFrom: "text?" },
   read: {},
   acknowledge: {},
   file: { thread: "text" },
@@ -3251,11 +3304,11 @@ var MAX_REQUEST_BYTES = Buffer.byteLength(serialiseRequest(postRequest({
   fields: {},
   filedBy: LONGEST_FILING,
   recordFrom: longestMemberId()
-}))) + MAX_FIELDS_BYTES + 6 * MAX_TEXT_BYTES;
+}))) + MAX_FIELDS_BYTES + MAX_ATTACHMENTS_BYTES + 6 * MAX_TEXT_BYTES;
 var MAX_OUTBOX_ENTRIES = 128;
 var ASKS = Object.freeze({ post: void 0, read: "read", acknowledge: "acknowledged", file: "filed", place: "placed", finish: "finished", reopen: "reopened" });
 var FILE = ".json";
-function postRequest({ to, text: text2, replyTo, thread: thread2, fields, filedBy, recordFrom }) {
+function postRequest({ to, text: text2, replyTo, thread: thread2, fields, attachments, filedBy, recordFrom }) {
   return checkedRequest({
     kind: "post",
     to: requireMemberId(to).toString(),
@@ -3263,6 +3316,7 @@ function postRequest({ to, text: text2, replyTo, thread: thread2, fields, filedB
     replyTo: whereGiven2(replyTo, requireBoardId),
     thread: whereGiven2(thread2, requireBoardId),
     fields,
+    attachments,
     filedBy,
     recordFrom: whereGiven2(recordFrom, requireMemberId)
   });
@@ -3318,6 +3372,7 @@ function checkPostRequest(fields) {
   requireWithinLimit(fields.text);
   if ("filedBy" in fields && !FILED_BY.includes(fields.filedBy)) throw new BoardRefusal("bad-record", `a post is filed by ${FILED_BY.join(", ")}, not ${JSON.stringify(fields.filedBy)}`);
   if ("fields" in fields) fields.fields = postFields(fields.fields);
+  if ("attachments" in fields) fields.attachments = checkedAttachments(fields.attachments);
 }
 function requestFileName({ message, fact, attempt }) {
   const name = fact === void 0 ? requireBoardId(message).toString() : `${requireBoardId(message).factId(fact)}.${requireBoardId(attempt)}`;
@@ -3335,7 +3390,7 @@ function parseRequestFileName(name) {
 
 // src/forwarder/same-post.mjs
 import { isDeepStrictEqual } from "node:util";
-function givenPost(id, writer, { to, text: text2, replyTo, thread: thread2, fields, filedBy, recordFrom }) {
+function givenPost(id, writer, { to, text: text2, replyTo, thread: thread2, fields, attachments, filedBy, recordFrom }) {
   return {
     from: recordFrom ?? writer,
     to,
@@ -3344,15 +3399,16 @@ function givenPost(id, writer, { to, text: text2, replyTo, thread: thread2, fiel
     thread: thread2 ?? (replyTo === void 0 ? id : void 0),
     recordedBy: recordFrom === void 0 ? void 0 : writer,
     fields,
+    attachments,
     filedBy
   };
 }
 function samePost(held, given4) {
   const sameValue = (name) => held[name] === void 0 ? given4[name] === void 0 : given4[name] !== void 0 && held[name].equals(given4[name]);
-  return ["from", "to", "replyTo", "recordedBy"].every(sameValue) && (given4.thread === void 0 || sameValue("thread")) && held.text === given4.text && held.filedBy === given4.filedBy && isDeepStrictEqual(held.fields, given4.fields);
+  return ["from", "to", "replyTo", "recordedBy"].every(sameValue) && (given4.thread === void 0 || sameValue("thread")) && held.text === given4.text && held.filedBy === given4.filedBy && isDeepStrictEqual(held.fields, given4.fields) && isDeepStrictEqual(held.attachments, given4.attachments);
 }
 function idReused(id) {
-  return new BoardRefusal("id-reused", `the board holds a different post under the id ${id}; post again under another id, or under this id with the same sender, recipient, parent, thread, fields and text`);
+  return new BoardRefusal("id-reused", `the board holds a different post under the id ${id}; post again under another id, or under this id with the same sender, recipient, parent, thread, fields, attachments and text`);
 }
 
 // src/lease.mjs
@@ -3390,9 +3446,9 @@ function observedInKernProc(table, pid, self2) {
   const microseconds = String(table.readInt32LE(at + KINFO_PROC.startMicroseconds)).padStart(6, "0");
   return { running: true, startedAt: `${table.readBigInt64LE(at + KINFO_PROC.startSeconds)}.${microseconds}` };
 }
-function observedInProcStat(stat6, bootId, { othersHidden = false } = {}) {
-  if (stat6 === void 0) return othersHidden ? { unreadable: "/proc hides other users' processes" } : { running: false };
-  const [state, ...fields] = stat6.slice(stat6.lastIndexOf(")") + 1).trim().split(/\s+/);
+function observedInProcStat(stat7, bootId, { othersHidden = false } = {}) {
+  if (stat7 === void 0) return othersHidden ? { unreadable: "/proc hides other users' processes" } : { running: false };
+  const [state, ...fields] = stat7.slice(stat7.lastIndexOf(")") + 1).trim().split(/\s+/);
   const ticks = fields[LINUX_START_AFTER_STATE];
   if (ticks === void 0 || !/^\d+$/.test(ticks)) return { unreadable: "the process stat holds no start time" };
   return state === "Z" ? { running: false } : { running: true, startedAt: `${bootId.trim()}:${ticks}` };
@@ -3414,9 +3470,9 @@ async function harnessLives(recorded, here = THIS_HOST) {
   const observed = pid === void 0 ? { unreadable: "not recorded on this host" } : await here.observe(pid);
   return harnessLivesGiven(recorded, { host: here.host, observed });
 }
-function processInProcFiles(stat6, cmdline) {
-  if (stat6 === void 0 || cmdline === void 0) return void 0;
-  const [, ppid] = stat6.slice(stat6.lastIndexOf(")") + 1).trim().split(/\s+/);
+function processInProcFiles(stat7, cmdline) {
+  if (stat7 === void 0 || cmdline === void 0) return void 0;
+  const [, ppid] = stat7.slice(stat7.lastIndexOf(")") + 1).trim().split(/\s+/);
   return { ppid: Number(ppid), args: cmdline.split("\0").filter((arg) => arg !== "") };
 }
 function processInPsLine(line) {
@@ -3499,11 +3555,11 @@ function readOf(file) {
     return { code: error?.code ?? String(error) };
   }
 }
-function linkOf(link3) {
+function linkOf(link4) {
   try {
-    return readlinkSync(link3);
+    return readlinkSync(link4);
   } catch (error) {
-    return { unreadable: `${link3} could not be read: ${error?.code ?? error}` };
+    return { unreadable: `${link4} could not be read: ${error?.code ?? error}` };
   }
 }
 
@@ -4106,15 +4162,15 @@ function parseThread(text2) {
     participants: participants.map((member) => MemberId.parse(member))
   }));
 }
-function listingAsked({ open: open6 = false, kinds = [], project, effort, after, limit = DEFAULT_THREADS } = {}) {
+function listingAsked({ open: open7 = false, kinds = [], project, effort, after, limit = DEFAULT_THREADS } = {}) {
   return Object.freeze({
-    ...open6 ? { state: "open" } : {},
+    ...open7 ? { state: "open" } : {},
     kinds: kinds.length === 0 ? LISTED_KINDS : [...new Set(kinds)],
     ...project === void 0 ? {} : { project: tokenOf(project) },
     ...effort === void 0 ? {} : { effort: tokenOf(effort) },
     before: after === void 0 ? Infinity : placeIn(after),
     limit: Math.min(limit, MAX_THREADS),
-    counted: open6 && after === void 0
+    counted: open7 && after === void 0
   });
 }
 function pageOf(labels, asked) {
@@ -4172,21 +4228,30 @@ var BOARD = contractStated({
   prints: 'One JSON value on standard output, exit 0; `forward` and `keep` print one a line while they run. A refusal prints { "refused": "<code>", "why" }, exit 1. A bad invocation prints { "refused": "bad-invocation", "why", "contract" }, exit 2. A subcommand that needs arguments, run with none, prints its contract, exit 2.',
   refuses: { "bad-invocation": "no subcommand, or one it does not have", "board-failed": "a fault no other code names; `why` says what" }
 });
+async function attached(port, { from, to, id, files }, io2) {
+  const post3 = id ?? BoardId.fresh(io2.clock);
+  const recipient = (await port.members(from)).find((member) => member.id.equals(to));
+  refuseUnlessMayAddress(from, to, recipient !== void 0);
+  const plan = attachmentPlan({ post: post3, files: recipient.files, paths: files.map(io2.absolutePath) });
+  await io2.copyFiles(recipient.files.at, plan.map(({ copy: copy2 }) => copy2));
+  return { id: post3, attachments: plan.map(({ seen }) => seen) };
+}
 var SUBCOMMANDS = commandTable({
   post: {
-    form: "--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] <text>",
-    does: "Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --id is the id to post under: posting again under it with the same sender, recipient, parent, thread, fields and text is the same post, never a second one.",
+    form: "--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... <text>",
+    does: "Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --attach <file>, as often as needed, sends a file with it: the file is first copied into the folder the recipient has for files, under the id of the message, where the recipient reads it by the path the message names; the copy stays there whatever becomes of the post. --id is the id to post under: posting again under it with the same sender, recipient, parent, thread, fields, attachments and text is the same post, never a second one.",
     prints: "{ id, thread } once delivered. { id, queued, means } where the request waits on the board: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.",
-    refuses: { ...REQUEST_REFUSALS, "too-large": "the text is over the board's limit; `why` gives it", "unknown-parent": "--reply-to names a message the board does not hold or the sender may not read", "unknown-thread": "--thread names a thread the board does not hold, or whose first message is neither to nor from the post's sender or recipient", "bad-field": "a field is malformed, given twice, or `project` or `effort`, which the grants give; `why` says which", "id-reused": "the board holds a different post under --id", unconfirmed: "the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries" },
-    run: async ({ from, to, id, replyTo, thread: thread2, field, question, text: text2 }, io2) => {
+    refuses: { ...REQUEST_REFUSALS, "too-large": "the text is over the board's limit; `why` gives it", "unknown-parent": "--reply-to names a message the board does not hold or the sender may not read", "unknown-thread": "--thread names a thread the board does not hold, or whose first message is neither to nor from the post's sender or recipient", "bad-field": "a field is malformed, given twice, or `project` or `effort`, which the grants give; `why` says which", "no-attachments": "--attach: the recipient's grants entry names no folder for files, or the folder is not there on this machine or cannot be written, so the recipient could not read them; nothing is posted", "id-reused": "the board holds a different post under --id, or another file was sent under it by the same name", unconfirmed: "the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries" },
+    run: async ({ from, to, id, replyTo, thread: thread2, field, question, attach, text: text2 }, io2) => {
       const message = { from, to, id, replyTo, thread: thread2, fields: fieldsGiven(field, question), text: text2 === "-" ? await io2.readStdin() : text2 };
-      return postMessage(await io2.port(), message);
+      const port = await io2.port();
+      return postMessage(port, attach === void 0 ? message : { ...message, ...await attached(port, { from, to, id, files: attach }, io2) });
     }
   },
   listen: {
     form: "--as <id> [--timeout <ms>]",
     does: "Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. On a NATS board the wait may run up to 10.25 seconds past --timeout, and the time to reach the server is not counted in it.",
-    prints: "{ id, from, thread, text, verifiedBy }, with the `project` and `effort` the grants place it under and the `fields` its sender gave it, where it has them; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.",
+    prints: "{ id, from, thread, text, verifiedBy }, with the `project` and `effort` the grants place it under, the `fields` its sender gave it and, as `attachments`, the path of each file sent with it, where it has them; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.",
     refuses: MEMBER_REFUSALS,
     run: async ({ as, timeout: timeout2 }, io2) => listenOnce(await io2.port({ timeout: timeout2 }), as, { timeout: timeout2 })
   },
@@ -4236,8 +4301,8 @@ var SUBCOMMANDS = commandTable({
     does: `Lists the threads the member <id> has a message in, sent or received, the one with the latest message first. Every limit given applies together: --open, those not finished for <id>; --kind, as often as needed, those of a kind, \`conversation\`, \`unfiled\` (replies nobody has filed yet) or \`aside\` (replies an agent marked as no part of a conversation), the first two without it; --project and --effort, those of the project and effort they were placed in, or started from. --limit is how many to give, ${DEFAULT_THREADS} without it and ${MAX_THREADS} at most; 0 with --open gives the total alone. --after takes the \`next\` of the page before.`,
     prints: "{ threads, next, total, means }: each thread { id, project, effort, first, last, lastFrom, unread, finished, filings, kind, participants }, `unread` being how many of its messages to <id> were not read, `finished` whether it is for <id>, `filings` how many of its messages were filed which way, and `participants` the others in it, each as `board members` lists one, with { id, unreadable } in the place of a thread the listing cannot be read of; `next` where more follow; `total`, { threads, unread }, on the first page with --open: how many threads match, and how many hold a message <id> has not read; `means` as `board members` gives it. On a NATS board what was just recorded shows a moment later.",
     refuses: { ...BOARD_REFUSALS, "not-granted": "the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential", "bad-position": "--after is not the `next` of a page" },
-    run: async ({ as, open: open6, kind: kinds, project, effort, after, limit }, io2) => {
-      const page = await (await io2.port()).threads(as, { open: open6, kinds, project, effort, after, limit });
+    run: async ({ as, open: open7, kind: kinds, project, effort, after, limit }, io2) => {
+      const page = await (await io2.port()).threads(as, { open: open7, kinds, project, effort, after, limit });
       return { ...page, means: statesSaid(page.threads.flatMap(({ participants = [] }) => participants)) };
     }
   },
@@ -4622,8 +4687,10 @@ var VOUCHED = Object.freeze({
 var UNREADABLE = "cannot be read";
 var JSON_STRING = '"(?:[^"\\\\]|\\\\.)*"';
 var JSON_FIELDS = '\\{"[a-z][^\\n]*\\}';
-var CARRIED = `(?:, project ${JSON_STRING})?(?:, effort ${JSON_STRING})?(?:, its sender's fields ${JSON_FIELDS})?`;
+var JSON_LIST = '\\["[^\\n]*"\\]';
+var CARRIED = `(?:, project ${JSON_STRING})?(?:, effort ${JSON_STRING})?(?:, its sender's fields ${JSON_FIELDS})?(?:, attachments ${JSON_LIST})?`;
 var HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join("|")})${CARRIED}, \\d+ characters follow|${UNREADABLE}):\\n`, "g");
+var LEFT_OUT_IN_PART = Object.freeze({ fields: "its sender's fields", attachments: "its attachments" });
 var BETWEEN_FRAMES = "\n\n";
 function waitingLine(waiting) {
   return waiting === 1 ? "[1 more message is waiting on the board; it comes in a wake that follows.]" : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;
@@ -4646,10 +4713,10 @@ End of message ${id}.`;
 
 // src/receiver/kept-reads.mjs
 import { createHash as createHash3 } from "node:crypto";
-import path from "node:path";
+import path2 from "node:path";
 function keptReadsFolders({ stateFolder, board, member }) {
-  const boardFolder2 = path.join(stateFolder, "agent-board", "kept-reads", digest(board));
-  return { board: boardFolder2, member: path.join(boardFolder2, digest(member.toString())) };
+  const boardFolder2 = path2.join(stateFolder, "agent-board", "kept-reads", digest(board));
+  return { board: boardFolder2, member: path2.join(boardFolder2, digest(member.toString())) };
 }
 function boardName(config) {
   return config.adapter === "local" ? `local ${config.folder}` : `${config.adapter} ${config.issuer}`;
@@ -4801,11 +4868,11 @@ async function readOf2(harness, input, effects = {}) {
   return READ_SOURCES[harness.read.by](harness.read, input, effects);
 }
 var NOTHING_READ_YET = Object.freeze({ asked: void 0, answered: Object.freeze(/* @__PURE__ */ new Set()) });
-async function transcriptText(readFile6, path21) {
+async function transcriptText(readFile6, path23) {
   try {
-    return await readFile6(path21);
+    return await readFile6(path23);
   } catch (error) {
-    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path21)}, cannot be read: ${error.message}`);
+    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path23)}, cannot be read: ${error.message}`);
   }
 }
 function shownText(message) {
@@ -4949,11 +5016,11 @@ var TURN_EVENTS = Object.freeze({
 });
 
 // src/agy/receiver-command.mjs
-import path2 from "node:path";
+import path3 from "node:path";
 var RECEIVER_FILE = "board-receive.mjs";
 function receiverCommand({ pluginRoot, member, conversationId }) {
   const parts = ["--as", member, "--harness", "agy", "--session", conversationId];
-  return ["node", singleQuoted(path2.join(pluginRoot, RECEIVER_FILE)), ...parts.map(shellWord)].join(" ");
+  return ["node", singleQuoted(path3.join(pluginRoot, RECEIVER_FILE)), ...parts.map(shellWord)].join(" ");
 }
 function stopInstruction(command) {
   return `Start the agent board's receiver now: use run_command to run exactly this command line, in the background, and do not wait for it, so that a message posted to you wakes you. Run it nowhere else and change nothing in it:
@@ -5102,267 +5169,25 @@ var AGY_HOOK = new Command({
 // src/process-io.mjs
 import { spawn as spawn2 } from "node:child_process";
 import { readFileSync as readFileSync2, writeSync } from "node:fs";
-import { mkdir as mkdir3, readFile as readFile5, writeFile as writeFile2 } from "node:fs/promises";
-import path20 from "node:path";
+import { mkdir as mkdir4, readFile as readFile5, writeFile as writeFile2 } from "node:fs/promises";
+import path22 from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { isatty } from "node:tty";
 import { text } from "node:stream/consumers";
 
-// src/config.mjs
-import path3 from "node:path";
-
-// src/timing.mjs
-var DEFAULT_LEASES = Object.freeze({
-  /** A forwarder's record: a forwarder that is making progress from one that is not. */
-  forwarder: 1e4,
-  /** A board in use from one that is not: the idle length the board gives a forwarder it starts; `board forward --idle` sets one for a run by hand. */
-  idle: 3e5,
-  /** A member's waiter lease, as its receiver and `board heartbeat` renew it: a member that listens from one that does not. */
-  presence: 3e4,
-  /** A message handed to a NATS listener: a listener that took it from one that did not. */
-  redelivery: 3e4,
-  /** A NATS connection: a server that is there from one that is not. */
-  connection: 6e4,
-  /** A temporary file: a write in progress from one a crashed command left. */
-  staleWrite: 6e4,
-  /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
-  send: 1e4,
-  /**
-   * A harness process, watched by a receiver asked to stop: a harness that is ending, which goes within
-   * this of signalling its receiver, from one that stopped the receiver and runs on.
-   */
-  harnessEnd: 1e3,
-  /** A member's turn claim, as each event of its turn renews it: a session in a turn from one whose turn's events stopped coming. */
-  turn: 6e5,
-  /**
-   * A message out of reach of every session of its recipient: one that may yet be handed over from one
-   * that gets its undeliverable fact. Longer than the gap between a wake and the turn that re-arms its
-   * receiver, and long enough that a person answering a held session usually comes first.
-   */
-  undeliverable: 3e5
-});
-var REQUEST_WAIT_MS = 5e3;
-var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
-var REFUSAL9 = { code: "bad-config", what: "the board's leases" };
-function timingOf(settings, clock, { deadline: deadline2 = Infinity } = {}) {
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2 });
-}
-function checkedLeases(settings) {
-  return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL9);
-}
-
-// src/config.mjs
-var SETTINGS = { wakeInterval: "milliseconds?", keptReadsFor: "milliseconds?", leases: "object?" };
-var ADAPTERS = {
-  local: { folder: "text?", ...SETTINGS },
-  nats: { server: "text", issuer: "text", ca: "text?", ...SETTINGS }
-};
-var DEFAULT_WAKE_INTERVAL_MS = 1e4;
-var DEFAULT_KEPT_READS_FOR_MS = 365 * 24 * 60 * 6e4;
-var REFUSAL10 = { code: "bad-config", what: "the board configuration" };
-var PLATFORMS = {
-  win32: {
-    paths: path3.win32,
-    /** A drive or UNC root: `path.win32.isAbsolute` also accepts `/board` and `\board`, which name a folder on whichever drive is current. */
-    isAbsolute: (value) => /^([A-Za-z]:[\\/]|[\\/]{2})/.test(value),
-    config: ["APPDATA", ["AppData", "Roaming"]],
-    state: ["LOCALAPPDATA", ["AppData", "Local"]]
-  },
-  other: {
-    paths: path3.posix,
-    isAbsolute: (value) => path3.posix.isAbsolute(value),
-    config: ["XDG_CONFIG_HOME", [".config"]],
-    state: ["XDG_STATE_HOME", [".local", "state"]]
-  }
-};
-function readConfig({ env, platform, readFile: readFile6, homedir: homedir2 }) {
-  refuseStateWithoutBoard(env);
-  const rules = PLATFORMS[platform === "win32" ? "win32" : "other"];
-  const place = env.BOARD_CONFIG ? namedPlace(env, rules) : usersPlace(env, rules, homedir2);
-  const configured = kinded(loadFile(readFile6, place.location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL10);
-  const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, place) } : natsBoard(configured);
-  const { leases } = configured;
-  return Object.freeze({
-    ...board,
-    stateFolder: place.state,
-    wakeInterval: configured.wakeInterval ?? DEFAULT_WAKE_INTERVAL_MS,
-    keptReadsFor: configured.keptReadsFor ?? DEFAULT_KEPT_READS_FOR_MS,
-    ...leases === void 0 ? {} : { leases: Object.freeze(checkedLeases(leases)) }
-  });
-}
-function configFoundFromAnyFolder(env, cwdOf) {
-  const relative = NAMED_PLACES.filter((name) => env[name] && !path3.isAbsolute(env[name]));
-  if (relative.length === 0) return env;
-  const cwd = folderRelativeTo(relative, cwdOf);
-  return { ...env, ...Object.fromEntries(relative.map((name) => [name, path3.resolve(cwd, env[name])])) };
-}
-function folderRelativeTo(relative, cwdOf) {
-  try {
-    return cwdOf();
-  } catch (error) {
-    const [named, them] = relative.length === 1 ? [`${relative[0]} names a path`, "it as an absolute path"] : [`${relative.join(" and ")} name paths`, "them as absolute paths"];
-    throw new BoardRefusal("bad-config", `${named} relative to the folder this command runs in, which cannot be read: ${error?.message ?? error}; give ${them}`);
-  }
-}
-var NAMED_PLACES = ["BOARD_CONFIG", "BOARD_STATE"];
-function refuseStateWithoutBoard(env) {
-  if (env.BOARD_STATE && !env.BOARD_CONFIG) {
-    throw new BoardRefusal("bad-config", "BOARD_STATE is taken only beside BOARD_CONFIG, which names the board it keeps state for; set BOARD_CONFIG too, or unset BOARD_STATE to use your own board and state folder");
-  }
-}
-function namedPlace(env, platform) {
-  if (!env.BOARD_STATE || !platform.isAbsolute(env.BOARD_STATE)) {
-    const given4 = env.BOARD_STATE ? `${JSON.stringify(env.BOARD_STATE)} is not an absolute path` : "it is unset";
-    throw new BoardRefusal("bad-config", `a board named by BOARD_CONFIG keeps what this run keeps on this machine in BOARD_STATE, and ${given4}; set BOARD_STATE to an absolute folder of this run's own, as nothing falls back to the home folder`);
-  }
-  return {
-    location: { path: env.BOARD_CONFIG, mayBeAbsent: false },
-    state: env.BOARD_STATE,
-    isAbsolute: platform.isAbsolute,
-    withNoFolder: () => {
-      throw new BoardRefusal("bad-config", 'a local board named by BOARD_CONFIG gives its folder in the file, so every member sharing the file shares the board; add "folder", an absolute path');
-    }
-  };
-}
-function usersPlace(env, platform, homedir2) {
-  const folder = ([variable, underHome]) => {
-    const named = env[variable];
-    return named && platform.isAbsolute(named) ? named : platform.paths.join(homedir2, ...underHome);
-  };
-  return {
-    location: { path: platform.paths.join(folder(platform.config), "board", "config.json"), mayBeAbsent: true },
-    state: folder(platform.state),
-    isAbsolute: platform.isAbsolute,
-    withNoFolder: () => platform.paths.join(folder(platform.state), "board")
-  };
-}
-function loadFile(readFile6, { path: location, mayBeAbsent }) {
-  let text2;
-  try {
-    text2 = String(readFile6(location, "utf8"));
-  } catch (error) {
-    if (error?.code === "ENOENT" && mayBeAbsent) return {};
-    throw new BoardRefusal("bad-config", `the board configuration ${location} cannot be read: ${error?.message ?? error}`);
-  }
-  try {
-    return JSON.parse(text2);
-  } catch (error) {
-    throw new BoardRefusal("bad-config", `the board configuration ${location} is not JSON: ${error.message}`);
-  }
-}
-var ACCOUNT_KEY = /^A[A-Z2-7]{55}$/;
-var SCHEMES = { "tls:": true, "wss:": true, "nats:": false, "ws:": false };
-var LOOPBACK = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "[::1]"]);
-function natsBoard(configured) {
-  if (!ACCOUNT_KEY.test(configured.issuer)) {
-    throw new BoardRefusal("bad-config", `a NATS board's issuer is the public key of the account its credentials are issued for, not ${JSON.stringify(configured.issuer)}`);
-  }
-  refuseUnreachableSafely(configured);
-  return configured;
-}
-function refuseUnreachableSafely({ server, ca }) {
-  let url;
-  try {
-    url = new URL(server);
-  } catch {
-    throw new BoardRefusal("bad-config", `a NATS board's server is a URL, not ${JSON.stringify(server)}`);
-  }
-  const encrypted = SCHEMES[url.protocol];
-  if (encrypted === void 0) throw new BoardRefusal("bad-config", `a NATS board's server is a tls://, wss://, nats:// or ws:// URL, not ${JSON.stringify(server)}`);
-  if (!encrypted && !LOOPBACK.has(url.hostname)) {
-    throw new BoardRefusal("bad-config", `a NATS board is reached encrypted, by tls:// or wss://; ${url.protocol}// is taken only for a server on this machine, not ${url.hostname}`);
-  }
-  if (ca !== void 0 && url.protocol.startsWith("ws")) {
-    throw new BoardRefusal("bad-config", `a WebSocket connection takes the system's certificate authorities alone, so a ca file is taken only with tls:// or nats://`);
-  }
-}
-function localFolder(folder, { isAbsolute, withNoFolder }) {
-  if (folder === void 0) return withNoFolder();
-  if (!isAbsolute(folder)) {
-    throw new BoardRefusal("bad-config", `the local board's folder must be an absolute path, not ${JSON.stringify(folder)}`);
-  }
-  return folder;
-}
-
-// src/local/board-folder.mjs
-import path4 from "node:path";
-var OUTBOX = ".outbox";
-var STATE = ".state";
-function boardFolder(root) {
-  const memberFolder = (member, ...names) => path4.join(root, "members", ...member.toPath(), ...names);
-  const views = path4.join(root, "views");
-  const memberViews = (member, ...names) => path4.join(views, "members", ...member.toPath(), ...names);
-  const record = path4.join(root, "record.sqlite");
-  const forwarderLease = path4.join(root, "forwarders", "lease");
-  const members = path4.join(root, "members");
-  return Object.freeze({
-    root,
-    form: path4.join(root, "form"),
-    record,
-    grants: path4.join(root, "grants"),
-    members,
-    forwarders: path4.join(root, "forwarders"),
-    forwarderLease,
-    boardData: Object.freeze([record, views, forwarderLease, members]),
-    outbox: (member) => memberFolder(member, OUTBOX),
-    state: (member) => memberFolder(member, STATE),
-    memberRecord: (member) => memberFolder(member, STATE, "member"),
-    wakes: (member) => memberFolder(member, STATE, "wakes"),
-    views: Object.freeze({
-      root: views,
-      staging: path4.join(views, ".staging"),
-      mark: path4.join(views, "published"),
-      commit: (number) => path4.join(views, "commits", String(number)),
-      links: path4.join(views, "messages"),
-      thread: (id) => path4.join(views, "threads", id.toString()),
-      heads: (member) => memberViews(member, ".heads"),
-      threads: (member) => memberViews(member, ".threads"),
-      refusal: (member, request) => memberViews(member, ".refusals", request),
-      source: ({ records: records2, of, member }) => memberViews(member, `.${records2}-${of}`)
-    })
-  });
-}
-function modeOf(parts) {
-  const sharedMembersFolder = parts[0] === "members" && !parts.some((part) => part.startsWith("."));
-  return sharedMembersFolder ? 1023 : 493;
-}
-
-// src/local/board-folders.mjs
-import { chmod, mkdir, stat } from "node:fs/promises";
-import { userInfo as userInfo2 } from "node:os";
-import path7 from "node:path";
-
-// src/local/folder-owner.mjs
-function membersFolderRefusal({ grants, userIds, member, uid, what }) {
-  const user = userOf(grants, member);
-  if (user === void 0) return void 0;
-  if (!userIds.has(user)) return new BoardRefusal("bad-grants", `the grants name the user ${JSON.stringify(user)} for ${member}, and no such user was found`);
-  if (userIds.get(user) !== uid) return new BoardRefusal("not-granted", `${what} of ${member} is owned by the user with id ${uid}, not by ${JSON.stringify(user)}, whom the grants name for it`);
-  return void 0;
-}
-function outboxOrigin(input) {
-  const refusal = membersFolderRefusal({ ...input, what: "the outbox" });
-  if (refusal !== void 0) return { refusal };
-  return { verifiedBy: isUserOfOneMember(input.grants, userOf(input.grants, input.member)) ? "os-user" : "grants-alone" };
-}
-function isUserOfOneMember(grants, user) {
-  return user !== void 0 && [...grants.members.values()].filter((permissions) => permissions.user === user).length === 1;
-}
-function makingRefusal({ grants, userIds, member, maker, existing }) {
-  const refusal = membersFolderRefusal({ grants, userIds, member, uid: maker, what: "the folder this command would make" });
-  if (refusal !== void 0 || existing === void 0) return refusal;
-  return membersFolderRefusal({ grants, userIds, member, uid: existing.uid, what: existing.what });
-}
-
-// src/local/grants-folder.mjs
-import path6 from "node:path";
+// src/attachment-files.mjs
+import { createHash as createHash4, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { chmod, copyFile, link, mkdir, open as open2, rm as rm2, stat } from "node:fs/promises";
+import path5 from "node:path";
+import { pipeline } from "node:stream/promises";
 
 // src/local/files.mjs
 import { randomBytes as randomBytes2 } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir, readFile as readFile2, rename, rm } from "node:fs/promises";
-import path5 from "node:path";
+import path4 from "node:path";
 var TEMPORARY = /^\..+\.(?<time>\d+)-[0-9a-f]+\.tmp$/;
 function temporaryNameFor(name, now) {
   return `.${name}.${now}-${randomBytes2(6).toString("hex")}.tmp`;
@@ -5374,7 +5199,7 @@ function isStaleTemporary(name, now, staleAfter) {
 async function clearStaleTemporaries(folders, now, staleAfter) {
   for (const folder of folders) {
     const names = await ifPresent(() => readdir(folder), []);
-    for (const name of names.filter((each) => isStaleTemporary(each, now, staleAfter))) await rm(path5.join(folder, name), { recursive: true, force: true });
+    for (const name of names.filter((each) => isStaleTemporary(each, now, staleAfter))) await rm(path4.join(folder, name), { recursive: true, force: true });
   }
 }
 async function placedFromTemporary(stage, place) {
@@ -5479,10 +5304,308 @@ async function ifPresent(read2, absent) {
   }
 }
 
+// src/attachment-files.mjs
+var [FOLDER_MODE, FILE_MODE] = [493, 420];
+async function copyAttachments(folder, copies) {
+  for (const { from } of copies) await refuseUnlessAFile(from);
+  if (!await isFolder(folder)) throw new BoardRefusal("no-attachments", `the recipient's folder for files, ${folder}, is not there on this machine`);
+  try {
+    const into = path5.dirname(copies[0].to);
+    if (await mkdir(into, { recursive: true }) !== void 0) await chmod(into, FOLDER_MODE);
+    for (const copy2 of copies) await copyWhole(copy2);
+    await syncFolder(into);
+    await syncFolder(folder);
+  } catch (error) {
+    if (error instanceof BoardRefusal) throw error;
+    throw new BoardRefusal("no-attachments", `the files could not be copied to the recipient's folder for files, ${folder}: ${error.message}`);
+  }
+}
+async function copyWhole({ from, to }) {
+  const beside = path5.join(path5.dirname(to), `.copying-${randomUUID()}`);
+  try {
+    await copyFile(from, beside);
+    await chmod(beside, FILE_MODE);
+    await syncFile(beside);
+    await link(beside, to).catch(async (error) => {
+      if (error.code !== "EEXIST") throw error;
+      if (await digestOf(beside) !== await digestOf(to)) throw new BoardRefusal("id-reused", `another file was sent as ${to} under this id; post under another id`);
+    });
+  } finally {
+    await rm2(beside, { force: true });
+  }
+}
+async function refuseUnlessAFile(file) {
+  const why = await stat(file).then((found) => found.isFile() ? void 0 : "it is not a file", (error) => error.message);
+  if (why !== void 0) throw new BoardRefusal("bad-invocation", `${file} cannot be attached: ${why}`);
+}
+async function isFolder(folder) {
+  return stat(folder).then((found) => found.isDirectory(), () => false);
+}
+async function syncFile(file) {
+  const handle = await open2(file, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+async function digestOf(file) {
+  const hash = createHash4("sha256");
+  await pipeline(createReadStream(file), hash);
+  return hash.digest("hex");
+}
+
+// src/config.mjs
+import path6 from "node:path";
+
+// src/timing.mjs
+var DEFAULT_LEASES = Object.freeze({
+  /** A forwarder's record: a forwarder that is making progress from one that is not. */
+  forwarder: 1e4,
+  /** A board in use from one that is not: the idle length the board gives a forwarder it starts; `board forward --idle` sets one for a run by hand. */
+  idle: 3e5,
+  /** A member's waiter lease, as its receiver and `board heartbeat` renew it: a member that listens from one that does not. */
+  presence: 3e4,
+  /** A message handed to a NATS listener: a listener that took it from one that did not. */
+  redelivery: 3e4,
+  /** A NATS connection: a server that is there from one that is not. */
+  connection: 6e4,
+  /** A temporary file: a write in progress from one a crashed command left. */
+  staleWrite: 6e4,
+  /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
+  send: 1e4,
+  /**
+   * A harness process, watched by a receiver asked to stop: a harness that is ending, which goes within
+   * this of signalling its receiver, from one that stopped the receiver and runs on.
+   */
+  harnessEnd: 1e3,
+  /** A member's turn claim, as each event of its turn renews it: a session in a turn from one whose turn's events stopped coming. */
+  turn: 6e5,
+  /**
+   * A message out of reach of every session of its recipient: one that may yet be handed over from one
+   * that gets its undeliverable fact. Longer than the gap between a wake and the turn that re-arms its
+   * receiver, and long enough that a person answering a held session usually comes first.
+   */
+  undeliverable: 3e5
+});
+var REQUEST_WAIT_MS = 5e3;
+var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
+var REFUSAL9 = { code: "bad-config", what: "the board's leases" };
+function timingOf(settings, clock, { deadline: deadline2 = Infinity } = {}) {
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2 });
+}
+function checkedLeases(settings) {
+  return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL9);
+}
+
+// src/config.mjs
+var SETTINGS = { wakeInterval: "milliseconds?", keptReadsFor: "milliseconds?", leases: "object?" };
+var ADAPTERS = {
+  local: { folder: "text?", ...SETTINGS },
+  nats: { server: "text", issuer: "text", ca: "text?", ...SETTINGS }
+};
+var DEFAULT_WAKE_INTERVAL_MS = 1e4;
+var DEFAULT_KEPT_READS_FOR_MS = 365 * 24 * 60 * 6e4;
+var REFUSAL10 = { code: "bad-config", what: "the board configuration" };
+var PLATFORMS = {
+  win32: {
+    paths: path6.win32,
+    /** A drive or UNC root: `path.win32.isAbsolute` also accepts `/board` and `\board`, which name a folder on whichever drive is current. */
+    isAbsolute: (value) => /^([A-Za-z]:[\\/]|[\\/]{2})/.test(value),
+    config: ["APPDATA", ["AppData", "Roaming"]],
+    state: ["LOCALAPPDATA", ["AppData", "Local"]]
+  },
+  other: {
+    paths: path6.posix,
+    isAbsolute: (value) => path6.posix.isAbsolute(value),
+    config: ["XDG_CONFIG_HOME", [".config"]],
+    state: ["XDG_STATE_HOME", [".local", "state"]]
+  }
+};
+function readConfig({ env, platform, readFile: readFile6, homedir: homedir2 }) {
+  refuseStateWithoutBoard(env);
+  const rules = PLATFORMS[platform === "win32" ? "win32" : "other"];
+  const place = env.BOARD_CONFIG ? namedPlace(env, rules) : usersPlace(env, rules, homedir2);
+  const configured = kinded(loadFile(readFile6, place.location), { key: "adapter", kinds: ADAPTERS, absent: "local" }, REFUSAL10);
+  const board = configured.adapter === "local" ? { ...configured, folder: localFolder(configured.folder, place) } : natsBoard(configured);
+  const { leases } = configured;
+  return Object.freeze({
+    ...board,
+    stateFolder: place.state,
+    wakeInterval: configured.wakeInterval ?? DEFAULT_WAKE_INTERVAL_MS,
+    keptReadsFor: configured.keptReadsFor ?? DEFAULT_KEPT_READS_FOR_MS,
+    ...leases === void 0 ? {} : { leases: Object.freeze(checkedLeases(leases)) }
+  });
+}
+function configFoundFromAnyFolder(env, cwdOf) {
+  const relative = NAMED_PLACES.filter((name) => env[name] && !path6.isAbsolute(env[name]));
+  if (relative.length === 0) return env;
+  const cwd = folderRelativeTo(relative, cwdOf);
+  return { ...env, ...Object.fromEntries(relative.map((name) => [name, path6.resolve(cwd, env[name])])) };
+}
+function folderRelativeTo(relative, cwdOf) {
+  try {
+    return cwdOf();
+  } catch (error) {
+    const [named, them] = relative.length === 1 ? [`${relative[0]} names a path`, "it as an absolute path"] : [`${relative.join(" and ")} name paths`, "them as absolute paths"];
+    throw new BoardRefusal("bad-config", `${named} relative to the folder this command runs in, which cannot be read: ${error?.message ?? error}; give ${them}`);
+  }
+}
+var NAMED_PLACES = ["BOARD_CONFIG", "BOARD_STATE"];
+function refuseStateWithoutBoard(env) {
+  if (env.BOARD_STATE && !env.BOARD_CONFIG) {
+    throw new BoardRefusal("bad-config", "BOARD_STATE is taken only beside BOARD_CONFIG, which names the board it keeps state for; set BOARD_CONFIG too, or unset BOARD_STATE to use your own board and state folder");
+  }
+}
+function namedPlace(env, platform) {
+  if (!env.BOARD_STATE || !platform.isAbsolute(env.BOARD_STATE)) {
+    const given4 = env.BOARD_STATE ? `${JSON.stringify(env.BOARD_STATE)} is not an absolute path` : "it is unset";
+    throw new BoardRefusal("bad-config", `a board named by BOARD_CONFIG keeps what this run keeps on this machine in BOARD_STATE, and ${given4}; set BOARD_STATE to an absolute folder of this run's own, as nothing falls back to the home folder`);
+  }
+  return {
+    location: { path: env.BOARD_CONFIG, mayBeAbsent: false },
+    state: env.BOARD_STATE,
+    isAbsolute: platform.isAbsolute,
+    withNoFolder: () => {
+      throw new BoardRefusal("bad-config", 'a local board named by BOARD_CONFIG gives its folder in the file, so every member sharing the file shares the board; add "folder", an absolute path');
+    }
+  };
+}
+function usersPlace(env, platform, homedir2) {
+  const folder = ([variable, underHome]) => {
+    const named = env[variable];
+    return named && platform.isAbsolute(named) ? named : platform.paths.join(homedir2, ...underHome);
+  };
+  return {
+    location: { path: platform.paths.join(folder(platform.config), "board", "config.json"), mayBeAbsent: true },
+    state: folder(platform.state),
+    isAbsolute: platform.isAbsolute,
+    withNoFolder: () => platform.paths.join(folder(platform.state), "board")
+  };
+}
+function loadFile(readFile6, { path: location, mayBeAbsent }) {
+  let text2;
+  try {
+    text2 = String(readFile6(location, "utf8"));
+  } catch (error) {
+    if (error?.code === "ENOENT" && mayBeAbsent) return {};
+    throw new BoardRefusal("bad-config", `the board configuration ${location} cannot be read: ${error?.message ?? error}`);
+  }
+  try {
+    return JSON.parse(text2);
+  } catch (error) {
+    throw new BoardRefusal("bad-config", `the board configuration ${location} is not JSON: ${error.message}`);
+  }
+}
+var ACCOUNT_KEY = /^A[A-Z2-7]{55}$/;
+var SCHEMES = { "tls:": true, "wss:": true, "nats:": false, "ws:": false };
+var LOOPBACK = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "[::1]"]);
+function natsBoard(configured) {
+  if (!ACCOUNT_KEY.test(configured.issuer)) {
+    throw new BoardRefusal("bad-config", `a NATS board's issuer is the public key of the account its credentials are issued for, not ${JSON.stringify(configured.issuer)}`);
+  }
+  refuseUnreachableSafely(configured);
+  return configured;
+}
+function refuseUnreachableSafely({ server, ca }) {
+  let url;
+  try {
+    url = new URL(server);
+  } catch {
+    throw new BoardRefusal("bad-config", `a NATS board's server is a URL, not ${JSON.stringify(server)}`);
+  }
+  const encrypted = SCHEMES[url.protocol];
+  if (encrypted === void 0) throw new BoardRefusal("bad-config", `a NATS board's server is a tls://, wss://, nats:// or ws:// URL, not ${JSON.stringify(server)}`);
+  if (!encrypted && !LOOPBACK.has(url.hostname)) {
+    throw new BoardRefusal("bad-config", `a NATS board is reached encrypted, by tls:// or wss://; ${url.protocol}// is taken only for a server on this machine, not ${url.hostname}`);
+  }
+  if (ca !== void 0 && url.protocol.startsWith("ws")) {
+    throw new BoardRefusal("bad-config", `a WebSocket connection takes the system's certificate authorities alone, so a ca file is taken only with tls:// or nats://`);
+  }
+}
+function localFolder(folder, { isAbsolute, withNoFolder }) {
+  if (folder === void 0) return withNoFolder();
+  if (!isAbsolute(folder)) {
+    throw new BoardRefusal("bad-config", `the local board's folder must be an absolute path, not ${JSON.stringify(folder)}`);
+  }
+  return folder;
+}
+
+// src/local/board-folder.mjs
+import path7 from "node:path";
+var OUTBOX = ".outbox";
+var STATE = ".state";
+function boardFolder(root) {
+  const memberFolder = (member, ...names) => path7.join(root, "members", ...member.toPath(), ...names);
+  const views = path7.join(root, "views");
+  const memberViews = (member, ...names) => path7.join(views, "members", ...member.toPath(), ...names);
+  const record = path7.join(root, "record.sqlite");
+  const forwarderLease = path7.join(root, "forwarders", "lease");
+  const members = path7.join(root, "members");
+  return Object.freeze({
+    root,
+    form: path7.join(root, "form"),
+    record,
+    grants: path7.join(root, "grants"),
+    members,
+    forwarders: path7.join(root, "forwarders"),
+    forwarderLease,
+    boardData: Object.freeze([record, views, forwarderLease, members]),
+    outbox: (member) => memberFolder(member, OUTBOX),
+    state: (member) => memberFolder(member, STATE),
+    memberRecord: (member) => memberFolder(member, STATE, "member"),
+    wakes: (member) => memberFolder(member, STATE, "wakes"),
+    views: Object.freeze({
+      root: views,
+      staging: path7.join(views, ".staging"),
+      mark: path7.join(views, "published"),
+      commit: (number) => path7.join(views, "commits", String(number)),
+      links: path7.join(views, "messages"),
+      thread: (id) => path7.join(views, "threads", id.toString()),
+      heads: (member) => memberViews(member, ".heads"),
+      threads: (member) => memberViews(member, ".threads"),
+      refusal: (member, request) => memberViews(member, ".refusals", request),
+      source: ({ records: records2, of, member }) => memberViews(member, `.${records2}-${of}`)
+    })
+  });
+}
+function modeOf(parts) {
+  const sharedMembersFolder = parts[0] === "members" && !parts.some((part) => part.startsWith("."));
+  return sharedMembersFolder ? 1023 : 493;
+}
+
+// src/local/board-folders.mjs
+import { chmod as chmod2, mkdir as mkdir2, stat as stat2 } from "node:fs/promises";
+import { userInfo as userInfo2 } from "node:os";
+import path9 from "node:path";
+
+// src/local/folder-owner.mjs
+function membersFolderRefusal({ grants, userIds, member, uid, what }) {
+  const user = userOf(grants, member);
+  if (user === void 0) return void 0;
+  if (!userIds.has(user)) return new BoardRefusal("bad-grants", `the grants name the user ${JSON.stringify(user)} for ${member}, and no such user was found`);
+  if (userIds.get(user) !== uid) return new BoardRefusal("not-granted", `${what} of ${member} is owned by the user with id ${uid}, not by ${JSON.stringify(user)}, whom the grants name for it`);
+  return void 0;
+}
+function outboxOrigin(input) {
+  const refusal = membersFolderRefusal({ ...input, what: "the outbox" });
+  if (refusal !== void 0) return { refusal };
+  return { verifiedBy: isUserOfOneMember(input.grants, userOf(input.grants, input.member)) ? "os-user" : "grants-alone" };
+}
+function isUserOfOneMember(grants, user) {
+  return user !== void 0 && [...grants.members.values()].filter((permissions) => permissions.user === user).length === 1;
+}
+function makingRefusal({ grants, userIds, member, maker, existing }) {
+  const refusal = membersFolderRefusal({ grants, userIds, member, uid: maker, what: "the folder this command would make" });
+  if (refusal !== void 0 || existing === void 0) return refusal;
+  return membersFolderRefusal({ grants, userIds, member, uid: existing.uid, what: existing.what });
+}
+
 // src/local/grants-folder.mjs
+import path8 from "node:path";
 async function readGrants(folder) {
   const names = await jsonNamesIn(folder);
-  const texts = await Promise.all(names.map(async (name) => ({ name, text: await textIfPresent(path6.join(folder, name)) })));
+  const texts = await Promise.all(names.map(async (name) => ({ name, text: await textIfPresent(path8.join(folder, name)) })));
   return grantsFromTables(texts.filter(({ text: text2 }) => text2 !== void 0));
 }
 
@@ -5584,7 +5707,7 @@ function requireRecordWriter(writer) {
   return writer;
 }
 async function removeInOwnFolder(own, file) {
-  requireInside(own, path7.dirname(file));
+  requireInside(own, path9.dirname(file));
   await removeIfPresent(file);
 }
 async function clearStaleInOwnFolders(own, now, staleAfter) {
@@ -5602,27 +5725,27 @@ async function makeBoard(root) {
   for (const made of [folder.root, folder.members, folder.grants, folder.forwarders]) await makeBoardFolder(root, made);
 }
 async function trustOf(root, member) {
-  const grants = await readGrants(path7.join(root, "grants"));
+  const grants = await readGrants(path9.join(root, "grants"));
   const user = userOf(grants, member);
   return { grants, userIds: userIdsOf(user === void 0 ? [] : [user]) };
 }
 function partsInside(root, folder) {
-  return path7.relative(root, folder).split(path7.sep).filter(Boolean);
+  return path9.relative(root, folder).split(path9.sep).filter(Boolean);
 }
 function memberWhoseFolderIs(parts) {
   const inside = parts.findIndex((part) => part.startsWith("."));
   return parts[0] === "members" && inside > 1 ? MemberId.parse(parts.slice(1, inside).join("/")) : void 0;
 }
 async function makeFolders(root, parts, sync) {
-  await mkdir(path7.dirname(root), { recursive: true });
+  await mkdir2(path9.dirname(root), { recursive: true });
   for (let depth = 0; depth <= parts.length; depth += 1) {
-    const folder = path7.join(root, ...parts.slice(0, depth));
-    if (await madeOneFolder(folder, modeOf(parts.slice(0, depth)))) await sync(path7.dirname(folder));
+    const folder = path9.join(root, ...parts.slice(0, depth));
+    if (await madeOneFolder(folder, modeOf(parts.slice(0, depth)))) await sync(path9.dirname(folder));
   }
 }
 async function ownerOf(folder) {
   try {
-    return (await stat(folder)).uid;
+    return (await stat2(folder)).uid;
   } catch (error) {
     if (error?.code === "ENOENT") return void 0;
     throw error;
@@ -5630,12 +5753,12 @@ async function ownerOf(folder) {
 }
 async function madeOneFolder(folder, mode) {
   try {
-    await mkdir(folder);
+    await mkdir2(folder);
   } catch (error) {
     if (error?.code === "EEXIST") return false;
     throw error;
   }
-  await chmod(folder, mode);
+  await chmod2(folder, mode);
   return true;
 }
 
@@ -5653,7 +5776,7 @@ async function untilSettledOrDeadline(work, deadline2, clock) {
 }
 
 // src/local/folder-opening.mjs
-import { lstat as lstat2, readdir as readdir3, stat as stat2 } from "node:fs/promises";
+import { lstat as lstat2, readdir as readdir3, stat as stat3 } from "node:fs/promises";
 import { userInfo as userInfo3 } from "node:os";
 
 // src/board-form.mjs
@@ -5674,8 +5797,8 @@ function folderNotMadeYet(root) {
 }
 
 // src/local/owned-record.mjs
-import { link, readdir as readdir2, rename as rename2, rm as rm2 } from "node:fs/promises";
-import path8 from "node:path";
+import { link as link2, readdir as readdir2, rename as rename2, rm as rm3 } from "node:fs/promises";
+import path10 from "node:path";
 var NO_VERSION_YET = -1;
 var VERSION_FOLDER = /^(?:-1|\d+)$/;
 var VERSION_FILE = /^(?<version>\d+)\.json$/;
@@ -5710,7 +5833,7 @@ async function commitOwnedRecord(writer, place, version4, text2, now, { beforeMa
 }, afterLanding = async () => {
 } } = {}) {
   requireRecordWriter(writer);
-  await writer.makeFolder(path8.dirname(place));
+  await writer.makeFolder(path10.dirname(place));
   await writer.makeFolder(writer.staging);
   if (version4 === NO_VERSION_YET) await placeMade(writer, place, now, beforeMakingThePlace);
   const landed2 = await landedOn(writer, place, version4, text2, now, beforeLanding);
@@ -5722,36 +5845,36 @@ async function commitOwnedRecord(writer, place, version4, text2, now, { beforeMa
 async function writeOnce(writer, file, text2, now, { beforeLinking = async () => {
 } } = {}) {
   requireRecordWriter(writer);
-  await writer.makeFolder(path8.dirname(file));
+  await writer.makeFolder(path10.dirname(file));
   await writer.makeFolder(writer.staging);
   for (let tries = 0; tries < MAX_COMMIT_TRIES; tries += 1) {
-    const temporary = path8.join(writer.staging, temporaryNameFor(path8.basename(file), now()));
+    const temporary = path10.join(writer.staging, temporaryNameFor(path10.basename(file), now()));
     await writeSynced(temporary, text2, { mode: writer.fileMode });
     await beforeLinking();
     try {
-      await link(temporary, file);
-      await writer.syncFolder(path8.dirname(file));
+      await link2(temporary, file);
+      await writer.syncFolder(path10.dirname(file));
       return true;
     } catch (error) {
       if (error?.code === "EEXIST") return false;
       if (!(error?.code === "ENOENT" && await textIfPresent(temporary) === void 0)) throw error;
     } finally {
-      await rm2(temporary, { force: true });
+      await rm3(temporary, { force: true });
     }
   }
   throw new BoardRefusal("bad-record", `${file} could not be written in ${MAX_COMMIT_TRIES} tries: its written text was taken away before each`);
 }
 async function writeOver(writer, file, text2, now) {
   requireRecordWriter(writer);
-  await writer.makeFolder(path8.dirname(file));
+  await writer.makeFolder(path10.dirname(file));
   await writer.makeFolder(writer.staging);
-  const temporary = path8.join(writer.staging, temporaryNameFor(path8.basename(file), now()));
+  const temporary = path10.join(writer.staging, temporaryNameFor(path10.basename(file), now()));
   try {
     await writeSynced(temporary, text2, { mode: writer.fileMode });
     await renamedOver(temporary, file);
-    await writer.syncFolder(path8.dirname(file));
+    await writer.syncFolder(path10.dirname(file));
   } finally {
-    await rm2(temporary, { force: true });
+    await rm3(temporary, { force: true });
   }
 }
 async function renamedOver(from, to) {
@@ -5759,7 +5882,7 @@ async function renamedOver(from, to) {
     await rename2(from, to);
   } catch (error) {
     if (!["EISDIR", "ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(error?.code)) throw error;
-    await rm2(to, { recursive: true, force: true });
+    await rm3(to, { recursive: true, force: true });
     await rename2(from, to);
   }
 }
@@ -5769,7 +5892,7 @@ async function recordIn(place, afterListingThePlace) {
   await afterListingThePlace();
   const folder = highestVersionFolder(folders);
   if (folder === void 0) return { state: `no version folder among [${folders}]`, empty: folders.length === 0 };
-  const versions = await namesIn(path8.join(place, String(folder)));
+  const versions = await namesIn(path10.join(place, String(folder)));
   const version4 = highestVersionFile(versions ?? []);
   if (version4 === void 0 && folder === NO_VERSION_YET && versions !== void 0) return { found: NONE2 };
   if (version4 === void 0) return { state: `no version in folder ${folder}: [${versions}]` };
@@ -5783,15 +5906,15 @@ async function placeMade(writer, place, now, beforeMakingThePlace) {
     const held = await namesIn(place);
     if (held !== void 0 && held.length > 0) return;
     if (tries === MAX_COMMIT_TRIES) break;
-    const staged = path8.join(writer.staging, temporaryNameFor(path8.basename(place), now()));
-    await writer.makeFolder(path8.join(staged, String(NO_VERSION_YET)));
+    const staged = path10.join(writer.staging, temporaryNameFor(path10.basename(place), now()));
+    await writer.makeFolder(path10.join(staged, String(NO_VERSION_YET)));
     await beforeMakingThePlace();
     try {
       await rename2(staged, place);
       await writer.syncFolder(place);
-      await writer.syncFolder(path8.dirname(place));
+      await writer.syncFolder(path10.dirname(place));
     } catch (error) {
-      await rm2(staged, { recursive: true, force: true });
+      await rm3(staged, { recursive: true, force: true });
       if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error?.code)) throw error;
     }
   }
@@ -5800,42 +5923,42 @@ async function placeMade(writer, place, now, beforeMakingThePlace) {
 async function landedOn(writer, place, version4, text2, now, beforeLanding) {
   await movedTo(place, version4);
   for (let tries = 0; tries < MAX_COMMIT_TRIES; tries += 1) {
-    const temporary = path8.join(writer.staging, temporaryNameFor(path8.basename(place), now()));
+    const temporary = path10.join(writer.staging, temporaryNameFor(path10.basename(place), now()));
     await writeSynced(temporary, text2, { mode: writer.fileMode });
     await beforeLanding();
     try {
-      await link(temporary, recordFile(place, version4, version4 + 1));
-      await writer.syncFolder(path8.join(place, String(version4)));
+      await link2(temporary, recordFile(place, version4, version4 + 1));
+      await writer.syncFolder(path10.join(place, String(version4)));
       return true;
     } catch (error) {
       const temporaryGone = await textIfPresent(temporary) === void 0;
       if (!["EEXIST", "ENOENT"].includes(error?.code)) throw error;
       if (!(error.code === "ENOENT" && temporaryGone)) return false;
     } finally {
-      await rm2(temporary, { force: true });
+      await rm3(temporary, { force: true });
     }
   }
   throw new BoardRefusal("bad-record", `the record at ${place} could not be landed in ${MAX_COMMIT_TRIES} tries: its written text was taken away before each`);
 }
 async function movedOn(place, version4) {
   await movedTo(place, version4);
-  const folder = path8.join(place, String(version4));
+  const folder = path10.join(place, String(version4));
   for (const name of await namesIn(folder) ?? []) {
     const older = VERSION_FILE.exec(name);
-    if (older !== null && Number(older.groups.version) < version4) await rm2(path8.join(folder, name), { force: true });
+    if (older !== null && Number(older.groups.version) < version4) await rm3(path10.join(folder, name), { force: true });
   }
 }
 async function movedTo(place, version4) {
   const before = version4 - 1;
   if (before < NO_VERSION_YET || !await isPresent(recordFile(place, before, version4))) return;
   try {
-    await rename2(path8.join(place, String(before)), path8.join(place, String(version4)));
+    await rename2(path10.join(place, String(before)), path10.join(place, String(version4)));
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
   }
 }
 function recordFile(place, folder, version4) {
-  return path8.join(place, String(folder), `${version4}.json`);
+  return path10.join(place, String(folder), `${version4}.json`);
 }
 function highestVersionFolder(names) {
   return highestOf(names.filter((name) => VERSION_FOLDER.test(name)).map(Number));
@@ -5878,7 +6001,7 @@ async function seenAt(place) {
 }
 async function ownerOf2(root) {
   try {
-    return (await stat2(root)).uid;
+    return (await stat3(root)).uid;
   } catch (error) {
     if (error?.code === "ENOENT") return void 0;
     throw error;
@@ -5899,9 +6022,9 @@ async function madeWhereItMayBe(root) {
 }
 
 // src/local/forwarder-starter.mjs
-import { open as open3, stat as stat3 } from "node:fs/promises";
+import { open as open4, stat as stat4 } from "node:fs/promises";
 import { userInfo as userInfo4 } from "node:os";
-import path11 from "node:path";
+import path13 from "node:path";
 
 // src/local/forwarder-record.mjs
 async function readForwarderLease(folder) {
@@ -5959,14 +6082,14 @@ function goneRefusal(where) {
 
 // src/local/forwarder-launch.mjs
 import { spawn } from "node:child_process";
-import { open as open2, realpath } from "node:fs/promises";
-import path9 from "node:path";
+import { open as open3, realpath } from "node:fs/promises";
+import path11 from "node:path";
 var BOARD_ENTRY = "board.mjs";
 async function boardEntryBeside(running) {
-  return path9.join(path9.dirname(await realpath(running)), BOARD_ENTRY);
+  return path11.join(path11.dirname(await realpath(running)), BOARD_ENTRY);
 }
 async function launchDetached({ entry, args, env, cwd, output }) {
-  const file = await open2(output, "a");
+  const file = await open3(output, "a");
   try {
     const child = spawn(process.execPath, [entry, ...args], { cwd, detached: true, stdio: ["ignore", file.fd, file.fd], env });
     const ended2 = new Promise((resolve2) => {
@@ -6055,14 +6178,14 @@ import { randomBytes as randomBytes3 } from "node:crypto";
 import { fstat } from "node:fs";
 import { lstat as lstat3, readdir as readdir4, rename as rename3 } from "node:fs/promises";
 import { promisify as promisify2 } from "node:util";
-import path10 from "node:path";
+import path12 from "node:path";
 var newStartOutputName = () => startOutputName(randomBytes3(6).toString("hex"));
 async function keptOnClaim(root, sayFault) {
   try {
     const names = await readdir4(root);
     const { keep: keep2, remove } = onClaim({ own: await ownAmong(root, names), names });
-    if (keep2 !== void 0) await renameIfPresent(path10.join(root, keep2), path10.join(root, FORWARDER_LOG));
-    for (const name of remove) await removeIfPresent(path10.join(root, name));
+    if (keep2 !== void 0) await renameIfPresent(path12.join(root, keep2), path12.join(root, FORWARDER_LOG));
+    for (const name of remove) await removeIfPresent(path12.join(root, name));
   } catch (error) {
     sayFault("the output files of the forwarders started on the board", error);
   }
@@ -6071,9 +6194,9 @@ async function keptOnEndBeforeClaim(root, { ended: ended2, stopped, readLease, n
   try {
     const own = await ownAmong(root, await readdir4(root));
     if (own === void 0) return;
-    const file = path10.join(root, own);
+    const file = path12.join(root, own);
     const lease = await leaseAsRead(readLease, now);
-    if (onEndBeforeClaim({ ended: ended2, stopped, lease }) === "keep") await renameIfPresent(file, path10.join(root, FORWARDER_LOG));
+    if (onEndBeforeClaim({ ended: ended2, stopped, lease }) === "keep") await renameIfPresent(file, path12.join(root, FORWARDER_LOG));
     else await removeIfPresent(file);
   } catch (error) {
     sayFault("the output file of this forwarder, ended before it claimed the board", error);
@@ -6089,7 +6212,7 @@ async function leaseAsRead(readLease, now) {
 async function ownAmong(root, names) {
   const outputs = [];
   for (const name of names.filter(isStartOutput)) {
-    const identity = await lstat3(path10.join(root, name)).catch(() => void 0);
+    const identity = await lstat3(path12.join(root, name)).catch(() => void 0);
     if (identity !== void 0) outputs.push({ name, dev: identity.dev, ino: identity.ino });
   }
   return ownStartOutput({ stdout: await standardOutput(), outputs });
@@ -6121,13 +6244,13 @@ function forwarderStarter(root, { timing, running, env, user = userInfo4().uid }
     return isLive2(lease, clock.now()) ? lease : void 0;
   };
   async function start() {
-    const child = await launchedWhereAllowed(path11.join(root, newStartOutputName()));
+    const child = await launchedWhereAllowed(path13.join(root, newStartOutputName()));
     if (child === void 0) return false;
     return await liveOnceLookedEnough(child) !== void 0;
   }
   async function boardOutput() {
     try {
-      return await outputAsRead(path11.join(root, FORWARDER_LOG));
+      return await outputAsRead(path13.join(root, FORWARDER_LOG));
     } catch (error) {
       if (isSystemError(error)) return void 0;
       throw error;
@@ -6180,7 +6303,7 @@ var ForwarderFailed = class extends BoardRefusal {
   }
 };
 async function outputAsRead(file) {
-  const handle = await open3(file, "r");
+  const handle = await open4(file, "r");
   try {
     const { size, mtimeMs, uid } = await handle.stat();
     const length = Math.min(size, OUTPUT_END_BYTES);
@@ -6197,7 +6320,7 @@ async function mayStartOnBoard(root, user) {
 }
 async function ownerOf3(root) {
   try {
-    return (await stat3(root)).uid;
+    return (await stat4(root)).uid;
   } catch (error) {
     if (error?.code === "ENOENT") return void 0;
     throw error;
@@ -6209,8 +6332,8 @@ function isSystemError(error) {
 
 // src/local/view-reads.mjs
 import { constants as constants2 } from "node:fs";
-import { open as open4, readdir as readdir5, readlink } from "node:fs/promises";
-import path12 from "node:path";
+import { open as open5, readdir as readdir5, readlink } from "node:fs/promises";
+import path14 from "node:path";
 
 // src/local/thread-views.mjs
 var entryName = (commit, label) => `${commit}.${label}`;
@@ -6489,7 +6612,7 @@ async function threadEntriesAtMark(folder, member, mark, afterListing) {
   return entriesAt(names, mark.commit);
 }
 async function threadOfEntry(folder, member, name, mark) {
-  const text2 = await viewText(path12.join(folder.views.threads(member), name));
+  const text2 = await viewText(path14.join(folder.views.threads(member), name));
   if (text2 === void 0) {
     await startAgainWhereTheMarkMoved(folder, mark);
     throw badView(`${member}'s entry of a thread, ${name}, was removed while the mark stayed at ${mark.commit}, which the forwarder never does`);
@@ -6505,7 +6628,7 @@ async function headAtMark(folder, member, mark, afterListing) {
   const names = await headNames(folder, member);
   await afterListing();
   const name = headAt(names, mark.commit);
-  const text2 = name === void 0 ? void 0 : await viewText(path12.join(folder.views.heads(member), name));
+  const text2 = name === void 0 ? void 0 : await viewText(path14.join(folder.views.heads(member), name));
   if (text2 !== void 0) return parseHead(text2);
   if (names.length > 0) await startAgainWhereTheMarkMoved(folder, mark);
   if (name !== void 0) throw badView(`${member}'s head of commit ${name} was removed while the mark stayed at ${mark.commit}, which the forwarder never does`);
@@ -6515,7 +6638,7 @@ async function headAtMark(folder, member, mark, afterListing) {
 async function receivedThrough(folder, member, mark) {
   const place = folder.views.source({ records: "posts", of: "recipient", member });
   const [first] = pagesFrom(await namesIn2(place), 0);
-  const text2 = first === void 0 ? void 0 : await ownedText(path12.join(place, String(first)));
+  const text2 = first === void 0 ? void 0 : await ownedText(path14.join(place, String(first)));
   return text2 !== void 0 && parsePage(text2).entries.some(({ commit }) => commit <= mark.commit);
 }
 async function refusalView(folder, member, name) {
@@ -6530,7 +6653,7 @@ async function viewText(file) {
 async function messageFiles(folder, id, kinds) {
   const files = [];
   const added = async (kind) => {
-    const target = await linkTarget(path12.join(folder.views.links, linkName(id, kind)));
+    const target = await linkTarget(path14.join(folder.views.links, linkName(id, kind)));
     if (target !== void 0) files.push(await fileLinked(folder, target, { id, kind }));
     return target !== void 0;
   };
@@ -6569,16 +6692,16 @@ async function recordsAfter(folder, source, { after, limit, mark }) {
   const entries = [];
   for (const first of pagesFrom(await namesIn2(place), after)) {
     if (entries.length >= limit) break;
-    const text2 = await ownedText(path12.join(place, String(first)));
+    const text2 = await ownedText(path14.join(place, String(first)));
     if (text2 !== void 0) entries.push(...entriesAfter([parsePage(text2)], { after, mark, limit: limit - entries.length }));
   }
   const read2 = [];
   for (const { seq, id, kind, commit, at, length } of entries) read2.push({ seq, record: (await recordAt(folder, { commit, at, length }, { id, kind })).record });
   return read2;
 }
-async function linkTarget(link3) {
+async function linkTarget(link4) {
   try {
-    return await readlink(link3);
+    return await readlink(link4);
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes(error?.code)) return void 0;
     if (error?.code === "EINVAL") return "";
@@ -6592,7 +6715,7 @@ async function recordAt(folder, where, named) {
 async function bytesAt(file, { commit, at, length }) {
   let handle;
   try {
-    handle = await open4(file, constants2.O_RDONLY | constants2.O_NONBLOCK);
+    handle = await open5(file, constants2.O_RDONLY | constants2.O_NONBLOCK);
   } catch (error) {
     if (error?.code === "ENOENT") throw badView(`a link or page names commit ${commit}, whose file is not there`);
     throw error;
@@ -6627,11 +6750,11 @@ function byTheDeadline(starter, { clock, deadline: deadline2 }) {
 }
 function afterOpening(root, starter, now, operations) {
   let opening;
-  const open6 = async () => {
+  const open7 = async () => {
     await boardFolderInThisForm(root, now);
     await starter.ensure().catch(unlessTheForwarderFailed);
   };
-  const opened = () => opening ??= open6().catch((error) => {
+  const opened = () => opening ??= open7().catch((error) => {
     opening = void 0;
     throw error;
   });
@@ -6845,9 +6968,9 @@ function memberRecordAsRead(text2) {
 }
 
 // src/local/state-folder.mjs
-import { stat as stat4 } from "node:fs/promises";
+import { stat as stat5 } from "node:fs/promises";
 async function stateFolderRefusal(folder, member) {
-  const uid = (await stat4(folder.state(member))).uid;
+  const uid = (await stat5(folder.state(member))).uid;
   return membersFolderRefusal({ ...await trustOf(folder.root, member), member, uid, what: "the state folder" });
 }
 
@@ -7107,12 +7230,7 @@ function sourcesOf(grants, reader) {
 }
 
 // src/local/outbox-requests.mjs
-import path14 from "node:path";
-
-// src/addressing.mjs
-function refuseUnlessMayAddress(from, to, mayAddress) {
-  if (!mayAddress) throw new BoardRefusal("not-granted", `${from} may not post to ${to}`);
-}
+import path16 from "node:path";
 
 // src/forwarder/faults-said.mjs
 function readOr(at, read2, sayFault) {
@@ -7343,6 +7461,7 @@ function checkPost({ record, grants, owner, id, request }) {
   else refuseUnlessMayRecord(grants, owner, request);
   const held = record.addressed(id);
   if (held === void 0) {
+    if (request.attachments !== void 0) refuseUnlessAttached({ post: id, files: filesOf(grants, request.to), attachments: request.attachments });
     if (request.thread !== void 0) refuseUnlessMayJoin(record, request.thread, { id, ...given4 });
     return;
   }
@@ -7409,8 +7528,8 @@ function whatToTake({ record, grants, userIds, entry }) {
 }
 
 // src/local/outbox.mjs
-import { link as link2, opendir, readFile as readFile3, rm as rm3 } from "node:fs/promises";
-import path13 from "node:path";
+import { link as link3, opendir, readFile as readFile3, rm as rm4 } from "node:fs/promises";
+import path15 from "node:path";
 var MAX_SERVED_OUTBOX_ENTRIES = 2 * MAX_OUTBOX_ENTRIES;
 async function readOutbox(outbox, { openFolder = opendir } = {}) {
   return outboxOf(await entriesOf2(outbox, MAX_SERVED_OUTBOX_ENTRIES + 1, openFolder));
@@ -7425,28 +7544,28 @@ async function writeIntoOutbox(own, { name, text: text2 }, { now, openFolder = o
   let existing;
   await placedFromTemporary(
     async () => {
-      const temporary = path13.join(outbox, temporaryNameFor(name, now()));
+      const temporary = path15.join(outbox, temporaryNameFor(name, now()));
       await writeSynced(temporary, text2);
       return temporary;
     },
     async (temporary) => {
       const counted = await entriesOf2(outbox, MAX_OUTBOX_ENTRIES + 1, openFolder);
       if (counted.length > MAX_OUTBOX_ENTRIES) {
-        await rm3(temporary, { force: true });
+        await rm4(temporary, { force: true });
         throw wroteNothing(new BoardRefusal(
           "outbox-full",
           `the outbox of ${member} holds ${MAX_OUTBOX_ENTRIES} entries or more, the most it may hold, so nothing was written; the board removes the requests it has decided, and anything else in ${outbox} must be removed by hand`
         ));
       }
-      const target = path13.join(outbox, name);
+      const target = path15.join(outbox, name);
       let taken2 = false;
       try {
-        await link2(temporary, target);
+        await link3(temporary, target);
       } catch (error) {
         if (error?.code !== "EEXIST") throw error;
         taken2 = true;
       }
-      await rm3(temporary, { force: true });
+      await rm4(temporary, { force: true });
       existing = taken2 ? await readFile3(target, "utf8") : void 0;
     }
   );
@@ -7482,7 +7601,7 @@ function isRequest(entry) {
 // src/local/outbox-requests.mjs
 async function writeRequest(own, name, request, { clock }) {
   const first = await writeIntoOutbox(own, { name, text: serialiseRequest(request) }, { now: clock.now });
-  return { remove: () => removeInOwnFolder(own, path14.join(own.outbox, name)), existing: first === void 0 ? void 0 : postAsked(own.member, name, first) };
+  return { remove: () => removeInOwnFolder(own, path16.join(own.outbox, name)), existing: first === void 0 ? void 0 : postAsked(own.member, name, first) };
 }
 function postAsked(member, name, text2) {
   try {
@@ -7507,7 +7626,7 @@ async function tidyOutbox(folder, own, { clock, leases }) {
   const lookUp = await unlessTheViewsCannotBeRead(() => readLookUp(folder, own.member, { names, ids: names.map((name) => requestOrUndefined(name)?.message).filter((id) => id !== void 0) }), void 0);
   if (lookUp === void 0) return;
   const decided2 = tidiedAway({ record: lookUp, owner: own.member, names });
-  for (const name of decided2) await removeInOwnFolder(own, path14.join(own.outbox, name));
+  for (const name of decided2) await removeInOwnFolder(own, path16.join(own.outbox, name));
 }
 
 // src/local/unread.mjs
@@ -7723,7 +7842,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
 // src/local/forwarding.mjs
 import { randomBytes as randomBytes6 } from "node:crypto";
 import { lstat as lstat4 } from "node:fs/promises";
-import path16 from "node:path";
+import path18 from "node:path";
 
 // src/forwarder/run.mjs
 async function runForwarding(door, { watch, idle, emit: emit2, signal, timing }) {
@@ -8019,7 +8138,7 @@ function addressIn(row2, at, sayFault) {
 }
 function refusalRow(row2, sayFault) {
   const named = readOr("a refusal in the record", () => {
-    if (!isFileName(row2.request)) throw new BoardRefusal("bad-record", "it names no file an outbox can hold");
+    if (!isFileName2(row2.request)) throw new BoardRefusal("bad-record", "it names no file an outbox can hold");
     return { owner: MemberId.parse(row2.owner), request: row2.request };
   }, sayFault).value;
   if (named === void 0) return void 0;
@@ -8032,7 +8151,7 @@ function refusalRow(row2, sayFault) {
   const { code, message } = unreadableRefusal({ owner: named.owner, name: named.request });
   return { ...named, code, why: message, ofOneMessage: false };
 }
-var isFileName = (name) => typeof name === "string" && !["", ".", ".."].includes(name) && !/[/\0]/.test(name) && Buffer.byteLength(name) <= LONGEST_FILE_NAME;
+var isFileName2 = (name) => typeof name === "string" && !["", ".", ".."].includes(name) && !/[/\0]/.test(name) && Buffer.byteLength(name) <= LONGEST_FILE_NAME;
 
 // src/local/record-threads.mjs
 var OF_THREADS = `(kind = 'read' OR kind GLOB '[1-9]*')`;
@@ -8376,7 +8495,7 @@ var { DatabaseSync } = await loadSqlite();
 var WRITER_PRAGMAS = `PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;`;
 function openRecordForWriting(file, { clock, signal, sayFault = () => {
 } }) {
-  const database = open5(file);
+  const database = open6(file);
   try {
     orUnavailable(() => {
       database.exec(WRITER_PRAGMAS);
@@ -8389,7 +8508,7 @@ function openRecordForWriting(file, { clock, signal, sayFault = () => {
   return { ...readerOf(database, sayFault), ...writerOf(database, { clock, signal, sayFault }) };
 }
 async function makeRecordWhereThereIsNone(file, beforeItIsThere) {
-  const database = open5(file);
+  const database = open6(file);
   try {
     orUnavailable(() => database.exec(WRITER_PRAGMAS));
     await whileHeld(database, async () => {
@@ -8403,14 +8522,14 @@ async function makeRecordWhereThereIsNone(file, beforeItIsThere) {
     database.close();
   }
 }
-function open5(file) {
+function open6(file) {
   return orUnavailable(() => new DatabaseSync(file, { timeout: 0 }));
 }
 
 // src/local/publication.mjs
 import { randomBytes as randomBytes5 } from "node:crypto";
-import { readdir as readdir6, readlink as readlink2, rename as rename4, rm as rm4, symlink } from "node:fs/promises";
-import path15 from "node:path";
+import { readdir as readdir6, readlink as readlink2, rename as rename4, rm as rm5, symlink } from "node:fs/promises";
+import path17 from "node:path";
 
 // src/local/view-publication.mjs
 function pointerText({ commit, at, length, from = "", to = "" }) {
@@ -8536,13 +8655,13 @@ function viewsOf(folder, record, { now, progressed = async () => {
     if (plan.commit.text !== "") await made(() => fileWrittenAs(writer, folder.views.commit(commit), plan.commit.text, now));
     if (plan.links.length > 0) {
       await writer.makeFolder(folder.views.links);
-      for (const { name, target } of plan.links) if (await made(() => linkWrittenAs(writer, path15.join(folder.views.links, name), target, now))) linksMade = true;
+      for (const { name, target } of plan.links) if (await made(() => linkWrittenAs(writer, path17.join(folder.views.links, name), target, now))) linksMade = true;
       if (linksMade) await made(() => writer.syncFolder(folder.views.links));
     }
     for (const { source, page } of plan.pages) await made(() => pageMadeEqual(source, page, asOf, plan.pointers));
-    for (const { member, text: text2 } of plan.heads) await made(() => fileWrittenAs(writer, path15.join(folder.views.heads(member), String(commit)), text2, now));
-    for (const { thread: thread2, name } of plan.joined) await made(() => fileWrittenAs(writer, path15.join(folder.views.thread(thread2), name), "", now));
-    for (const { member, name, text: text2 } of plan.threads) await made(() => fileWrittenAs(writer, path15.join(folder.views.threads(member), name), text2, now));
+    for (const { member, text: text2 } of plan.heads) await made(() => fileWrittenAs(writer, path17.join(folder.views.heads(member), String(commit)), text2, now));
+    for (const { thread: thread2, name } of plan.joined) await made(() => fileWrittenAs(writer, path17.join(folder.views.thread(thread2), name), "", now));
+    for (const { member, name, text: text2 } of plan.threads) await made(() => fileWrittenAs(writer, path17.join(folder.views.threads(member), name), text2, now));
     for (const { owner, request, text: text2 } of plan.refusals) await made(() => fileWrittenAs(writer, folder.views.refusal(owner, request), text2, now));
     return { touched: membersOf([...plan.heads, ...plan.threads]) };
   };
@@ -8550,7 +8669,7 @@ function viewsOf(folder, record, { now, progressed = async () => {
     const records2 = record.sourcePage(source, page, asOf);
     await progressed();
     if (records2.length === 0) return false;
-    const place = path15.join(folder.views.source(source), String(records2[0].seq));
+    const place = path17.join(folder.views.source(source), String(records2[0].seq));
     const onDisk = pointersIn(await readOwnedRecord(place));
     const commitsRead = /* @__PURE__ */ new Map();
     const pointerOf = async ({ seq, id, kind, commit }) => {
@@ -8577,14 +8696,14 @@ function viewsOf(folder, record, { now, progressed = async () => {
      * from a record, so nothing is lost.
      */
     setAside: async () => {
-      const aside = path15.join(folder.root, `${SET_ASIDE}${randomBytes5(8).toString("hex")}`);
+      const aside = path17.join(folder.root, `${SET_ASIDE}${randomBytes5(8).toString("hex")}`);
       try {
         await rename4(folder.views.root, aside);
       } catch (error) {
         if (error?.code !== "ENOENT") throw error;
       }
       await progressed();
-      for (const name of await namesInFolder(folder.root)) if (name.startsWith(SET_ASIDE)) await removedWithProgress(path15.join(folder.root, name), progressed);
+      for (const name of await namesInFolder(folder.root)) if (name.startsWith(SET_ASIDE)) await removedWithProgress(path17.join(folder.root, name), progressed);
     },
     commitPublished: async (commit) => {
       await made(() => ownedViewWritten(writer, folder.views.mark, { commit: commit - 1, text: markText(commit - 1, markOf(record, commit - 1).token, markOf(record, commit)) }, now));
@@ -8596,12 +8715,12 @@ function viewsOf(folder, record, { now, progressed = async () => {
 var SET_ASIDE = ".views-set-aside-";
 async function removedWithProgress(place, progressed) {
   for (const entry of await readdir6(place, { withFileTypes: true }).catch(() => [])) {
-    const inside = path15.join(place, entry.name);
+    const inside = path17.join(place, entry.name);
     if (entry.isDirectory()) await removedWithProgress(inside, progressed);
-    else await rm4(inside, { force: true });
+    else await rm5(inside, { force: true });
     await progressed();
   }
-  await rm4(place, { recursive: true, force: true });
+  await rm5(place, { recursive: true, force: true });
 }
 async function namesInFolder(place) {
   try {
@@ -8639,7 +8758,7 @@ async function ownedViewWritten(writer, place, view, now) {
     const { text: text2, version: version4, damaged, unreadable } = await readOwnedRecord(place);
     if (unreadable !== void 0) throw unreadableView(`${place}: ${unreadable}`);
     if (damaged !== void 0) {
-      await rm4(place, { recursive: true, force: true });
+      await rm5(place, { recursive: true, force: true });
       continue;
     }
     if (!isReplacedBy(text2, view)) return false;
@@ -8654,26 +8773,26 @@ async function fileWrittenAs(writer, file, text2, now) {
   await writeOver(writer, file, text2, now);
   return true;
 }
-async function linkWrittenAs(writer, link3, target, now) {
-  const there = await linkTarget2(link3);
+async function linkWrittenAs(writer, link4, target, now) {
+  const there = await linkTarget2(link4);
   if (there === target) return false;
   if (there === void 0) {
     try {
-      await symlink(target, link3);
+      await symlink(target, link4);
       return true;
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
     }
   }
   await writer.makeFolder(writer.staging);
-  const temporary = path15.join(writer.staging, temporaryNameFor(path15.basename(link3), now()));
+  const temporary = path17.join(writer.staging, temporaryNameFor(path17.basename(link4), now()));
   await symlink(target, temporary);
-  await rename4(temporary, link3);
+  await rename4(temporary, link4);
   return true;
 }
-async function linkTarget2(link3) {
+async function linkTarget2(link4) {
   try {
-    return await readlink2(link3);
+    return await readlink2(link4);
   } catch (error) {
     if (error?.code === "ENOENT") return void 0;
     if (error?.code === "EINVAL") return null;
@@ -8683,10 +8802,10 @@ async function linkTarget2(link3) {
 var membersOf = (views) => [...new Map(views.map(({ member }) => [member.toString(), member])).values()];
 async function olderViewsRemoved(folder, member, commit) {
   const older = [
-    ...headsBefore(await headNames(folder, member), commit).map((name) => path15.join(folder.views.heads(member), name)),
-    ...entriesReplaced(await threadEntryNames(folder, member), commit).map((name) => path15.join(folder.views.threads(member), name))
+    ...headsBefore(await headNames(folder, member), commit).map((name) => path17.join(folder.views.heads(member), name)),
+    ...entriesReplaced(await threadEntryNames(folder, member), commit).map((name) => path17.join(folder.views.threads(member), name))
   ];
-  for (const view of older) await rm4(view, { force: true });
+  for (const view of older) await rm5(view, { force: true });
   return older.length > 0;
 }
 
@@ -8987,7 +9106,7 @@ function answersOf(folder, run2, progressed) {
       return outboxOwner(folder.outbox(owner));
     },
     [PASS_ASKS.list]: ({ owner }) => unlessUnreadable(() => readOutbox(folder.outbox(owner)), { names: [], overfull: false }),
-    [PASS_ASKS.take]: ({ entry: { owner, uid, name }, body }) => takeMembersFile(path16.join(folder.outbox(owner), name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body }),
+    [PASS_ASKS.take]: ({ entry: { owner, uid, name }, body }) => takeMembersFile(path18.join(folder.outbox(owner), name), { owner: uid, maxBytes: MAX_REQUEST_BYTES, body }),
     [PASS_ASKS.progressed]: () => progressed(),
     [PASS_ASKS.decide]: ({ choices, instead }) => run2.record.decideAll(choices, { instead })
   };
@@ -14981,7 +15100,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path21 = url.pathname;
+  const path23 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -15001,7 +15120,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path21}${search}`;
+  return `${protocol}//${host}:${port}${path23}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -20458,13 +20577,13 @@ function asWritten(_key, value, { source }) {
 }
 
 // src/nats/keeper.mjs
-import { mkdtemp, rm as rm5 } from "node:fs/promises";
+import { mkdtemp, rm as rm6 } from "node:fs/promises";
 import { createConnection as createConnection2, createServer as createServer2 } from "node:net";
 import { tmpdir } from "node:os";
-import path17 from "node:path";
+import path19 from "node:path";
 async function keep(credential) {
-  const folder = await mkdtemp(path17.join(tmpdir(), "board-keeper-"));
-  const socket = path17.join(folder, "keeper.sock");
+  const folder = await mkdtemp(path19.join(tmpdir(), "board-keeper-"));
+  const socket = path19.join(folder, "keeper.sock");
   const server = createServer2({ allowHalfOpen: true }, (connection) => answerOn(connection, credential));
   try {
     await new Promise((resolve2, reject) => {
@@ -20472,14 +20591,14 @@ async function keep(credential) {
       server.listen(socket, resolve2);
     });
   } catch (error) {
-    await rm5(folder, { recursive: true, force: true });
+    await rm6(folder, { recursive: true, force: true });
     throw error;
   }
   return {
     socket,
     close: async () => {
       await new Promise((resolve2) => server.close(resolve2));
-      await rm5(folder, { recursive: true, force: true });
+      await rm6(folder, { recursive: true, force: true });
     }
   };
 }
@@ -20534,11 +20653,11 @@ async function askKeeper(socket, request = {}) {
 }
 
 // src/nats/subjects.mjs
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 var END = "=";
 var REVOKING = `${END}.revoking`;
 var tokens = (member) => member.toSubjectTokens();
-var digest2 = (member) => createHash4("sha256").update(member.toString()).digest("hex").slice(0, 40);
+var digest2 = (member) => createHash5("sha256").update(member.toString()).digest("hex").slice(0, 40);
 var VIEWS = 4;
 var ID_TOKEN = { post: 3, fact: 4 };
 var SUBJECTS = Object.freeze({
@@ -20660,7 +20779,7 @@ function reconnecting(connect2, where) {
   let made;
   let current;
   let closed = false;
-  const open6 = () => {
+  const open7 = () => {
     if (closed) return Promise.reject(new BoardRefusal("no-board", `the connection to ${where} was closed by its process`));
     if (current?.isClosed()) [made, current] = [void 0, void 0];
     made ??= connect2().then(
@@ -20673,9 +20792,9 @@ function reconnecting(connect2, where) {
     return made;
   };
   return {
-    open: open6,
+    open: open7,
     whileOpen: async (work) => {
-      const client = await open6();
+      const client = await open7();
       return client.whileOpen(work(client));
     },
     close: async () => {
@@ -22030,7 +22149,7 @@ async function bucketMade(kvm, bucket, options) {
 }
 
 // src/nats/revocation.mjs
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 var ANY_ISSUE_TIME = 864e10;
 function revokedClaims(accountJwt, users, now) {
   const claims = accountClaimsOf(accountJwt);
@@ -22040,7 +22159,7 @@ function revokedClaims(accountJwt, users, now) {
 function signedAccount({ jti: _replaced, ...claims }, operatorSeed) {
   const operator = operatorKey(operatorSeed);
   const issued = { ...claims, iss: operator.getPublicKey() };
-  const jti = createHash5("sha512").update(JSON.stringify(issued)).digest("base64");
+  const jti = createHash6("sha512").update(JSON.stringify(issued)).digest("base64");
   const signed = `${base64url({ typ: "JWT", alg: Algorithms.v2 })}.${base64url({ ...issued, jti })}`;
   return `${signed}.${Buffer.from(operator.sign(new TextEncoder().encode(signed))).toString("base64url")}`;
 }
@@ -22252,10 +22371,10 @@ function issuedCredential(input) {
 }
 
 // src/recorder/view-file.mjs
-import path18 from "node:path";
+import path20 from "node:path";
 var VIEW_BESIDE_FOLDER = "board.sqlite";
 function defaultViewOf(folder) {
-  return path18.join(path18.dirname(folder), VIEW_BESIDE_FOLDER);
+  return path20.join(path20.dirname(folder), VIEW_BESIDE_FOLDER);
 }
 
 // src/open-board.mjs
@@ -22287,8 +22406,8 @@ function openBoard(config, { env, clock, running, timeout: timeout2 }) {
 }
 
 // src/receiver/kept-reads-folder.mjs
-import { mkdir as mkdir2, readdir as readdir7, rm as rm6, stat as stat5, writeFile } from "node:fs/promises";
-import path19 from "node:path";
+import { mkdir as mkdir3, readdir as readdir7, rm as rm7, stat as stat6, writeFile } from "node:fs/promises";
+import path21 from "node:path";
 var KEPT_ID = new RegExp(`^${ULID_SOURCE}$`);
 function keptReadsIn(config, member) {
   const folders = keptReadsFolders({ stateFolder: config.stateFolder, board: boardName(config), member });
@@ -22296,16 +22415,16 @@ function keptReadsIn(config, member) {
     held: async () => (await heldIn2(folders.member)).map(({ id }) => id),
     keep: async (ids) => {
       if (ids.length === 0) return;
-      await mkdir2(folders.member, { recursive: true });
-      for (const id of ids) await writeFile(path19.join(folders.member, id), "", { flag: "a" });
+      await mkdir3(folders.member, { recursive: true });
+      for (const id of ids) await writeFile(path21.join(folders.member, id), "", { flag: "a" });
     },
     letGo: async (ids) => {
-      for (const id of ids) await rm6(path19.join(folders.member, id), { force: true });
+      for (const id of ids) await rm7(path21.join(folders.member, id), { force: true });
     },
     letGoStale: async (now) => {
       for (const member2 of await entriesOf3(folders.board)) {
-        const folder = path19.join(folders.board, member2);
-        for (const { id, keptAt } of await heldIn2(folder)) if (isStale(keptAt, now, config.keptReadsFor)) await rm6(path19.join(folder, id), { force: true });
+        const folder = path21.join(folders.board, member2);
+        for (const { id, keptAt } of await heldIn2(folder)) if (isStale(keptAt, now, config.keptReadsFor)) await rm7(path21.join(folder, id), { force: true });
       }
     }
   };
@@ -22313,7 +22432,7 @@ function keptReadsIn(config, member) {
 async function heldIn2(folder) {
   const held = [];
   for (const id of (await entriesOf3(folder)).filter((name) => KEPT_ID.test(name))) {
-    const kept = await stat5(path19.join(folder, id)).catch(() => void 0);
+    const kept = await stat6(path21.join(folder, id)).catch(() => void 0);
     if (kept !== void 0) held.push({ id, keptAt: kept.mtimeMs });
   }
   return held;
@@ -22431,9 +22550,11 @@ function processIo() {
     keptReads: async (member) => keptReadsIn(config(), member),
     readFile: (file) => readFile5(file, "utf8"),
     writeFile: async (file, text2) => {
-      await mkdir3(path20.dirname(file), { recursive: true });
+      await mkdir4(path22.dirname(file), { recursive: true });
       await writeFile2(file, text2);
     },
+    absolutePath: (file) => path22.resolve(file),
+    copyFiles: copyAttachments,
     readStdin: async () => isatty(0) ? "" : text(process.stdin),
     emit,
     env: process.env,

@@ -12,7 +12,7 @@ const [owner, agent, stranger, reader] = ['owner', 'run/agent', 'run/stranger', 
 const THREAD_GRANTS = {
   members: {
     [owner]: { address: [`${agent}`, `${stranger}`] },
-    [agent]: { address: [`${owner}`], record: [`${owner}`], project: 'agent-board', effort: 'threads' },
+    [agent]: { address: [`${owner}`], record: [`${owner}`], project: 'agent-board', effort: 'threads', files: { at: '/shared/agent', seen: '/inbox' } },
     [stranger]: { address: [`${owner}`], read: [`${agent}`] },
     [reader]: { read: [`${owner}`, `${agent}`, `${stranger}`] },
   },
@@ -49,16 +49,18 @@ export function threadsSuite(openBoard) {
     const logged = (member, about, request) => board.portAs(member).recordInTheLog(member, { about, request });
     const RECORDED = { recorded: true };
 
-    test('a post its recipient recorded, into a thread and with fields of its own, is read back with all it was given and what its recorder was granted for, and is delivered and read, so it is handed over to no receiver and no listen', async () => {
+    test('a post its recipient recorded, into a thread and with fields and attachments of its own, is read back with all it was given and what its recorder was granted for, and is delivered and read, so it is handed over to no receiver and no listen', async () => {
       const head = await post('which of the two?');
       const fields = { status: 'approved', question: { source: 'tracker', id: '7' } };
-      const said = await post('the first one', { from: owner, to: agent, recordedBy: agent, thread: head.id, fields, filedBy: 'agent' });
+      const id = BoardId.fresh(systemClock);
+      const attachments = [`/inbox/${id}/plan.md`];
+      const said = await post('the first one', { id, from: owner, to: agent, recordedBy: agent, thread: head.id, fields, attachments, filedBy: 'agent' });
       assert.equal(said.thread, head.id.toString());
       const { at, ...shown } = await board.portAs(agent).show(agent, said.id);
       assert.equal(typeof at, 'string');
       assert.deepEqual(JSON.parse(JSON.stringify(shown)), {
         kind: 'post', id: said.id.toString(), from: 'owner', to: 'run/agent', text: 'the first one', verifiedBy: 'recorded', recordedBy: 'run/agent',
-        thread: head.id.toString(), project: 'agent-board', effort: 'threads', fields, filedBy: 'agent',
+        thread: head.id.toString(), project: 'agent-board', effort: 'threads', fields, attachments, filedBy: 'agent',
       });
       assert.deepEqual(Object.keys(await board.portAs(agent).facts(agent, said.id)).sort(), ['delivered', 'read']);
       assert.equal(await board.portAs(agent).nextUnread(agent, { session, timeout: NONE_WITHIN_MS }), undefined);

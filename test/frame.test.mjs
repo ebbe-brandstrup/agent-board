@@ -230,3 +230,18 @@ test("a message handed over in part, for a row's bound, leaves out its sender's 
   assert.ok(made.includes('\n| short\n'));
   assert.deepEqual(framedIds(made).map(String), [ID]);
 });
+
+test("a header names the files sent with a message as its recipient sees them, after its sender's fields, and is read as any header is", () => {
+  const made = framed({ ...message('hi'), fields: { status: 'done' }, attachments: ['/inbox/plan.md', '/inbox/a "b".md'] }, { reader: critic });
+  assert.equal(made, `Message ${ID} on thread ${THREAD} from run/builder, ${VOUCHED.credential}, its sender's fields {"status":"done"}, attachments ["/inbox/plan.md","/inbox/a \\"b\\".md"], 4 characters follow:\n| hi\nEnd of message ${ID}.`);
+  assert.deepEqual(framedIds(made).map(String), [ID]);
+});
+
+test('a message handed over in part leaves out its attachments too and says so, within the bound', () => {
+  const attachments = Array.from({ length: 16 }, (_, index) => `/${String(index).padStart(1000, 'x')}`);
+  const made = framed({ ...message('short'), attachments }, { reader: critic, maxBytes: 4096 });
+  assert.ok(Buffer.byteLength(made) <= 4096);
+  assert.ok(made.includes('its whole text is 5 characters, and its attachments are left out; read it with'), made);
+  assert.ok(framed({ ...message('short'), attachments, fields: { a: 'b' } }, { reader: critic, maxBytes: 4096 }).includes("and its sender's fields and its attachments are left out; read"));
+  assert.deepEqual(framedIds(made).map(String), [ID]);
+});

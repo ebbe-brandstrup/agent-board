@@ -312,6 +312,11 @@ function isAbsolutePath(value) {
   return isLineWithin(value, MAX_PATH_LENGTH) && value.startsWith("/");
 }
 
+// src/attachments.mjs
+var MAX_ATTACHMENTS = 16;
+var MAX_ESCAPED_BYTES = 6;
+var MAX_ATTACHMENTS_BYTES = '"attachments":[],'.length + MAX_ATTACHMENTS * (MAX_PATH_LENGTH * MAX_ESCAPED_BYTES + '"",'.length);
+
 // src/time-forms.mjs
 function timeText(ms) {
   return new Date(ms).toISOString();
@@ -348,8 +353,8 @@ function isJsonObject(value) {
 // src/post-fields.mjs
 var MAX_FIELDS = 16;
 var MAX_FIELD_KEY_LENGTH = 64;
-var MAX_ESCAPED_BYTES = 6;
-var MAX_REFERENCE_BYTES = JSON.stringify({ source: "", id: "" }).length + 2 * MAX_SHORT_LINE_LENGTH * MAX_ESCAPED_BYTES + ",".length;
+var MAX_ESCAPED_BYTES2 = 6;
+var MAX_REFERENCE_BYTES = JSON.stringify({ source: "", id: "" }).length + 2 * MAX_SHORT_LINE_LENGTH * MAX_ESCAPED_BYTES2 + ",".length;
 var MAX_FIELDS_BYTES = '{"typed":[]}'.length + MAX_FIELDS * (MAX_FIELD_KEY_LENGTH + '"":,'.length) + 2 * MAX_FIELDS * MAX_REFERENCE_BYTES;
 
 // src/records.mjs
@@ -401,8 +406,10 @@ var VOUCHED = Object.freeze({
 var UNREADABLE = "cannot be read";
 var JSON_STRING = '"(?:[^"\\\\]|\\\\.)*"';
 var JSON_FIELDS = '\\{"[a-z][^\\n]*\\}';
-var CARRIED = `(?:, project ${JSON_STRING})?(?:, effort ${JSON_STRING})?(?:, its sender's fields ${JSON_FIELDS})?`;
+var JSON_LIST = '\\["[^\\n]*"\\]';
+var CARRIED = `(?:, project ${JSON_STRING})?(?:, effort ${JSON_STRING})?(?:, its sender's fields ${JSON_FIELDS})?(?:, attachments ${JSON_LIST})?`;
 var HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join("|")})${CARRIED}, \\d+ characters follow|${UNREADABLE}):\\n`, "g");
+var LEFT_OUT_IN_PART = Object.freeze({ fields: "its sender's fields", attachments: "its attachments" });
 var BETWEEN_FRAMES = "\n\n";
 function waitingLine(waiting) {
   return waiting === 1 ? "[1 more message is waiting on the board; it comes in a wake that follows.]" : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;

@@ -1,4 +1,4 @@
-import { isAbsolutePath, MAX_PATH_LENGTH } from './absolute-path.mjs';
+import { checkedAttachments } from './attachments.mjs';
 import { BoardId, requireBoardId } from './ids.mjs';
 import { MemberId, requireMemberId } from './member-id.mjs';
 import { postFields } from './post-fields.mjs';
@@ -81,8 +81,8 @@ export const VERIFIED_BY = Object.freeze(['os-user', 'credential', 'grants-alone
  */
 export const FILED_BY = Object.freeze(['agent', 'default', 'unfiled', 'aside']);
 
-/** What a post may carry that its recipient is shown beside its text: what it is for, and its sender's own fields. */
-const CARRIED_BY_A_POST = ['project', 'effort', 'fields'];
+/** What a post may carry that its recipient is shown beside its text: what it is for, its sender's own fields, and the files sent with it. */
+const CARRIED_BY_A_POST = ['project', 'effort', 'fields', 'attachments'];
 
 /** The serialised fields of each kind of record, besides `kind`, and besides those a recurring fact adds. */
 const POST = {
@@ -129,7 +129,7 @@ const REFUSAL = { code: 'bad-record', what: 'a record' };
  * @param {{ project?: string, effort?: string }} [input.stamp] what the grants say the post is for,
  *   each a short line (`isShortLine`)
  * @param {string[]} [input.attachments] the absolute path of each file sent with it, as its
- *   recipient sees it, at least one
+ *   recipient sees it, as `checkedAttachments` takes them
  * @param {'agent' | 'default' | 'unfiled' | 'aside'} [input.filedBy] how a post made from a turn was filed,
  *   one of `FILED_BY`
  * @param {string} input.at the time, as `Date#toISOString` writes it, with a four-digit year
@@ -336,7 +336,7 @@ export function isSettledAsRecorded({ to, recordedBy }) {
  * verified its sender by, with whatever of `CARRIED_BY_A_POST` it has.
  *
  * @param {Post} post
- * @returns {{ id: BoardId, from: MemberId, thread: BoardId, text: string, verifiedBy: string, project?: string, effort?: string, fields?: object }}
+ * @returns {{ id: BoardId, from: MemberId, thread: BoardId, text: string, verifiedBy: string, project?: string, effort?: string, fields?: object, attachments?: readonly string[] }}
  */
 export function handedMessage({ id, from, thread, text, verifiedBy, ...rest }) {
   return { id, from, thread, text, verifiedBy, ...Object.fromEntries(CARRIED_BY_A_POST.filter((name) => rest[name] !== undefined).map((name) => [name, rest[name]])) };
@@ -440,11 +440,6 @@ function checkedPost(fields) {
   if ('attachments' in fields) fields.attachments = checkedAttachments(fields.attachments);
   if ('fields' in fields) fields.fields = postFields(fields.fields);
   return withBoardIds(fields, ['id', 'thread', 'replyTo']);
-}
-
-function checkedAttachments(paths) {
-  if (paths.length === 0 || !paths.every(isAbsolutePath)) refuseRecord(`a post's attachments are absolute paths, at least one, each one line of at most ${MAX_PATH_LENGTH} characters`);
-  return Object.freeze([...paths]);
 }
 
 function checkedFact(fields) {

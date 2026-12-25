@@ -1,10 +1,13 @@
 import { listenOnce, postMessage } from './adapter.mjs';
+import { refuseUnlessMayAddress } from './addressing.mjs';
+import { attachmentPlan } from './attachments.mjs';
 import { commandTable, contractStated } from './contract.mjs';
 import { fileRequest, finishRequest, placeRequest, reopenRequest } from './forwarder/requests.mjs';
 import { answerOfFact, answerOfRead } from './forwarder/submission.mjs';
 import { statesSaid } from './member-list.mjs';
 import { answerOfPresence } from './member-state.mjs';
 import { fieldsGiven } from './post-fields.mjs';
+import { BoardId } from './ids.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { DEFAULT_THREADS, MAX_THREADS } from './thread-listing.mjs';
 
@@ -49,25 +52,41 @@ export const BOARD = contractStated({
 });
 
 /**
+ * Copies the files a post is sent with to where its recipient reads them.
+ *
+ * @returns {Promise<{ id: BoardId, attachments: string[] }>} the id to post under, which the copies are
+ *   filed under, and each file as the recipient sees it
+ */
+async function attached(port, { from, to, id, files }, io) {
+  const post = id ?? BoardId.fresh(io.clock);
+  const recipient = (await port.members(from)).find((member) => member.id.equals(to));
+  refuseUnlessMayAddress(from, to, recipient !== undefined);
+  const plan = attachmentPlan({ post, files: recipient.files, paths: files.map(io.absolutePath) });
+  await io.copyFiles(recipient.files.at, plan.map(({ copy }) => copy));
+  return { id: post, attachments: plan.map(({ seen }) => seen) };
+}
+
+/**
  * The `board` command's subcommands: the form each takes, its contract, and how it answers the
  * values read from that form. Each `run` takes those values and the command's `io`, and returns the
  * one JSON value to print.
  */
 export const SUBCOMMANDS = commandTable({
   post: {
-    form: '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] <text>',
-    does: 'Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --id is the id to post under: posting again under it with the same sender, recipient, parent, thread, fields and text is the same post, never a second one.',
+    form: '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... <text>',
+    does: 'Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --attach <file>, as often as needed, sends a file with it: the file is first copied into the folder the recipient has for files, under the id of the message, where the recipient reads it by the path the message names; the copy stays there whatever becomes of the post. --id is the id to post under: posting again under it with the same sender, recipient, parent, thread, fields, attachments and text is the same post, never a second one.',
     prints: "{ id, thread } once delivered. { id, queued, means } where the request waits on the board: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.",
-    refuses: { ...REQUEST_REFUSALS, 'too-large': "the text is over the board's limit; `why` gives it", 'unknown-parent': '--reply-to names a message the board does not hold or the sender may not read', 'unknown-thread': "--thread names a thread the board does not hold, or whose first message is neither to nor from the post's sender or recipient", 'bad-field': 'a field is malformed, given twice, or `project` or `effort`, which the grants give; `why` says which', 'id-reused': 'the board holds a different post under --id', unconfirmed: 'the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries' },
-    run: async ({ from, to, id, replyTo, thread, field, question, text }, io) => {
+    refuses: { ...REQUEST_REFUSALS, 'too-large': "the text is over the board's limit; `why` gives it", 'unknown-parent': '--reply-to names a message the board does not hold or the sender may not read', 'unknown-thread': "--thread names a thread the board does not hold, or whose first message is neither to nor from the post's sender or recipient", 'bad-field': 'a field is malformed, given twice, or `project` or `effort`, which the grants give; `why` says which', 'no-attachments': "--attach: the recipient's grants entry names no folder for files, or the folder is not there on this machine or cannot be written, so the recipient could not read them; nothing is posted", 'id-reused': 'the board holds a different post under --id, or another file was sent under it by the same name', unconfirmed: 'the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries' },
+    run: async ({ from, to, id, replyTo, thread, field, question, attach, text }, io) => {
       const message = { from, to, id, replyTo, thread, fields: fieldsGiven(field, question), text: text === '-' ? await io.readStdin() : text };
-      return postMessage(await io.port(), message);
+      const port = await io.port();
+      return postMessage(port, attach === undefined ? message : { ...message, ...await attached(port, { from, to, id, files: attach }, io) });
     },
   },
   listen: {
     form: '--as <id> [--timeout <ms>]',
     does: 'Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. On a NATS board the wait may run up to 10.25 seconds past --timeout, and the time to reach the server is not counted in it.',
-    prints: '{ id, from, thread, text, verifiedBy }, with the `project` and `effort` the grants place it under and the `fields` its sender gave it, where it has them; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.',
+    prints: '{ id, from, thread, text, verifiedBy }, with the `project` and `effort` the grants place it under, the `fields` its sender gave it and, as `attachments`, the path of each file sent with it, where it has them; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.',
     refuses: MEMBER_REFUSALS,
     run: async ({ as, timeout }, io) => listenOnce(await io.port({ timeout }), as, { timeout }),
   },

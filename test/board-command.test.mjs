@@ -5,6 +5,7 @@ import { BoardRefusal } from '../src/refusal.mjs';
 import { runCommand } from '../src/command.mjs';
 import { answerOfRead } from '../src/forwarder/submission.mjs';
 import { answerOfPresence } from '../src/member-state.mjs';
+import { MemberId } from '../src/member-id.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 
@@ -81,6 +82,41 @@ test('board post gives the port the thread, the fields and the question it was g
   const port = { post: async (message) => { posted.push(message); return { id: POST, thread: THREAD }; } };
   const { exitCode } = await runCommand(['post', '--from', 'run/critic', '--to', 'owner', '--thread', THREAD, '--field', 'status=done', '--question', 'tracker:7', 'hi'], { port: async () => port });
   assert.deepEqual([exitCode, String(posted[0]?.thread), posted[0]?.fields], [0, THREAD, { status: 'done', question: { source: 'tracker', id: '7' } }]);
+});
+
+/** A command's io over a board whose critic has a folder for files, keeping in order each copy and each post asked of it. */
+function attachingIo({ copy = async () => {} } = {}) {
+  const asked = [];
+  const port = {
+    members: async () => [{ id: MemberId.parse('run/critic'), files: { at: '/shared', seen: '/inbox' } }],
+    post: async ({ id, attachments }) => { asked.push(['post', String(id), attachments]); return { id: POST, thread: POST }; },
+  };
+  const copyFiles = async (folder, copies) => { asked.push(['copy', folder, copies]); await copy(); };
+  return { asked, io: { port: async () => port, clock: virtualClock(), absolutePath: (file) => `/work/${file}`, copyFiles } };
+}
+const ATTACHING = ['post', '--from', 'run/builder', '--to', 'run/critic', '--id', POST, '--attach', 'plan.md', 'hi'];
+
+test('board post copies the files it is given and then posts, naming each as its recipient sees it', async () => {
+  const { asked, io } = attachingIo();
+  assert.equal((await runCommand(ATTACHING, io)).exitCode, 0);
+  assert.deepEqual(asked, [['copy', '/shared', [{ from: '/work/plan.md', to: `/shared/${POST}/plan.md` }]], ['post', POST, [`/inbox/${POST}/plan.md`]]]);
+});
+
+test('board post given files with no --id copies them under the id it posts under', async () => {
+  const { asked, io } = attachingIo();
+  await runCommand(ATTACHING.filter((word) => word !== '--id' && word !== POST), io);
+  const [, id, [seen]] = asked[1];
+  assert.equal(seen, `/inbox/${id}/plan.md`);
+  assert.equal(asked[0][2][0].to, `/shared/${id}/plan.md`);
+});
+
+test('a copy that fails posts nothing, and files for a member the sender may not post to are neither copied nor posted', async () => {
+  const failing = attachingIo({ copy: async () => { throw new BoardRefusal('no-attachments', 'why'); } });
+  assert.equal((await runCommand(ATTACHING, failing.io)).value.refused, 'no-attachments');
+  assert.deepEqual(failing.asked.map(([kind]) => kind), ['copy']);
+  const other = attachingIo();
+  assert.equal((await runCommand(ATTACHING.map((word) => (word === 'run/critic' ? 'run/outsider' : word)), other.io)).value.refused, 'not-granted');
+  assert.deepEqual(other.asked, []);
 });
 
 test('each word on a post or a thread is asked of the port as what it is, and is answered by what was asked for, with what a wait means', async () => {

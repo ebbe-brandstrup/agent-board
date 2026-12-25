@@ -18,6 +18,7 @@ const KINDS = {
   into: threadOrNew,
   text: (text) => text,
   name: nonEmptyText,
+  file: nonEmptyText,
   line: shortLine,
   field: fieldGiven,
   reference: referenceGiven,
@@ -37,7 +38,7 @@ const UNITS = /\[--(?<optionalName>[a-z-]+)(?: <(?<optionalKind>[a-z]+)>)?\](?<r
  * `<kind>` a positional named for its kind. The kinds are `id` (a member id), `ms` (a whole number
  * of milliseconds), `count` (a whole number, 0 among them), `kind` (a kind of thread, of `THREAD_KINDS`), `msg` (a message's board id), `msgs` (board ids separated by commas, each kept once), `thread` (a thread's id, which is its first message's), `into` (a thread's id, or `new`), `line` (a short line,
  * `isShortLine`), `field` (`<key>=<value>`, split at the first `=`), `reference` (`<source>:<id>`, split at the first `:`), `text`, `name` (non-empty text naming
- * something outside the board, such as a harness or its session), and `process` (a harness process's
+ * something outside the board, such as a harness or its session), `file` (non-empty text naming a file), and `process` (a harness process's
  * identity, `{ host, pid, startedAt }` as JSON, as a receiver records it).
  *
  * @param {string} text

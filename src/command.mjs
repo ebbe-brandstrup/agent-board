@@ -13,6 +13,9 @@ export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
  * @property {(limit?: { timeout?: number }) => Promise<object>} port the configured board's port, as `board` opens it
  * @property {() => Promise<string>} readStdin all of standard input
  * @property {(path: string) => Promise<string>} readFile the text of the file at `path`, as UTF-8
+ * @property {(file: string) => string} absolutePath a file's path from the root, a relative one taken from the folder the command runs in
+ * @property {(folder: string, copies: { from: string, to: string }[]) => Promise<void>} copyFiles copies files into a member's folder, as `copyAttachments` does
+ * @property {import('./system-clock.mjs').Clock} clock
  * @property {(value: unknown) => void} emit prints one JSON value before the final one
  * @property {Record<string, string | undefined>} env the process's environment, as its harness gave it
  * @property {() => AbortSignal} [stopSignal] a signal that aborts when the process is asked to stop

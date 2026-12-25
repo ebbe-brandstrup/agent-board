@@ -1,5 +1,6 @@
 import { refuseUnlessMayAddress } from '../addressing.mjs';
-import { mayPost, mayRecord, refuseUnlessDefined, stampFor } from '../grants.mjs';
+import { refuseUnlessAttached } from '../attachments.mjs';
+import { filesOf, mayPost, mayRecord, refuseUnlessDefined, stampFor } from '../grants.mjs';
 import { newFact, newPost } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { currentThread } from '../threads.mjs';
@@ -326,6 +327,7 @@ function checkPost({ record, grants, owner, id, request }) {
   else refuseUnlessMayRecord(grants, owner, request);
   const held = record.addressed(id);
   if (held === undefined) {
+    if (request.attachments !== undefined) refuseUnlessAttached({ post: id, files: filesOf(grants, request.to), attachments: request.attachments });
     if (request.thread !== undefined) refuseUnlessMayJoin(record, request.thread, { id, ...given });
     return;
   }
