@@ -300,10 +300,10 @@ keeps the turn's id, all in one change, so an end run again changes nothing. Pos
 `board ask` records what it was given, a prompt's id and `new` included, since `filing` resolves both once it is known
 who typed what. A declaration may be made before the session it is for has started.
 
-- [ ] **Failing cases:** `ids minted for a reply survive a second run of the turn's end`; `a declaration is spent by one
+- [x] **Failing cases:** `ids minted for a reply survive a second run of the turn's end`; `a declaration is spent by one
   prompt`; `board ask refuses a message the turn does not hold and a thread the board does not hold`; on both boards,
   `a prompt and a declaration written at once are both kept`.
-- [ ] **Run**, see them fail, implement, run green. **Commit.**
+- [x] **Run**, see them fail, implement, run green. **Commit.**
 
 ### T11: The doors for Claude Code and Codex (P-DOORS, A41, A42)
 
