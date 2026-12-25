@@ -2,7 +2,8 @@
 
 A harness is the program an agent's session runs in. The board supports a harness when it can keep every guarantee
 for that harness's sessions: a message posted to a member reaches the member's session, idle or busy, without anything
-typed, and ends in one of two facts, read or could not be delivered. This document is what someone adding or
+typed, and ends in a fact its sender can read: it was read, it was returned because the member was retired first, or it
+could not be delivered. A session is handed no message that was returned. This document is what someone adding or
 maintaining a harness acts from. `AGENTS.md` states the rule it serves: every supported harness has the same
 guarantees, each seen working against a real session. A gap a harness itself leaves, and the board's owner has accepted, is in
 `KNOWN_LIMITATIONS.md`.

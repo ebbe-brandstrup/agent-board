@@ -146,10 +146,11 @@ operator. The rest is told to fewer:
   check writes again what the record names and the record no longer names that link. Where a post's row was removed,
   asking for the message is refused `bad-record` for good, saying the record no longer holds what the view names, a read
   of it answers that the board does not hold it, and its facts answer as before. Where a fact's row was removed, asking
-  for the message's facts is refused the same way, for good. Either refuses every list that holds the message, whole and
-  not in that message's place alone: its recipient's `board inbox`, its `board thread` and a recorder's records, and for
-  a post's row its sender's `board posts` too. `board inbox --unread` leaves out a message whose post's row was removed, and
-  is refused for one still unread whose fact's row was. Revisit if it is seen outside a test: the check could remove the
+  for the message's facts is refused the same way, for good. A list the message belonged to is
+  then refused whole, or given without the message and without saying so, and which of the two depends on the list and on
+  the message's place in it: with three messages in one thread, `board thread` was refused wherever the message stood, while
+  `board inbox` and `board posts` were refused with the oldest post removed and gave the other two with a later one
+  removed. Revisit if it is seen outside a test: the check could remove the
   links its commit's file named before it was written again.
 - **Late:** a commit changed into a fraction, such as 2.5, is told only once the check reaches it, seconds later on a
   board of a few commits, and the message reads as delivered until then.

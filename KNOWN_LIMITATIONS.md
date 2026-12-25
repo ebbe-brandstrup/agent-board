@@ -225,10 +225,9 @@ place among a member's messages, the message is missing from that member's list,
 and the forwarder says so. Where a local board's record holds another member or another place that could be true, the
 board cannot tell that it is damage, and nobody is told. A post or a fact removed from a local board's record by hand
 is lost too: asking for that message, or for its facts where a fact was removed, is refused `bad-record`, saying that
-asking again gives the same answer, and a read of a removed post answers that the board does not hold it. Every list
-that holds the message is refused the same way, whole: its recipient's inbox, its thread and a recorder's records, and,
-where the post was removed, its sender's posts too, so none of the other messages in that list is given. Where the post was removed,
-`board inbox --unread` still gives the rest that are unread.
+asking again gives the same answer, and a read of a removed post answers that the board does not hold it. A list
+the message belonged to, such as its recipient's inbox, its sender's posts, its thread or a recorder's records, is either
+refused the same way, whole, or given without the message and without saying so.
 
 **When.** Only where the board's record or its NATS stream is changed from outside the board, or by a failing disk.
 
