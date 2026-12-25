@@ -168,6 +168,10 @@ all of it overruns the server however fast the case reads.
 **An inbox on a NATS board** has one real-system case in the same file, on the same server: one of more than the server
 keeps waiting for one connection, listed whole.
 
+**More messages to a retired member than a pass returns on a NATS board** is a real-system case, in
+`board-port-nats.integration.mjs`: only the server shows that each look finds what the pass before left, past the
+marks of what it removed.
+
 **What a forwarder leaves of a return on a NATS board** has two real-system cases, in
 `board-port-nats.integration.mjs`, since the record and the unread entries are streams no one write changes together: an
 entry left behind by a forwarder that ended after it returned the message, which the next forwarder removes; and a
@@ -303,7 +307,7 @@ fixture that holds state across a file or a run says so.
 | `local/without-board-entry.mjs` | what a board opened in a case's own process is given so that it starts no forwarder: a running command with no `board` entry beside it | free |
 | `process-states.mjs` | `stoppedInEveryThread`: whether a process is stopped, given the state of each of its threads | free |
 | `record-lookup.mjs` | the board's record as a decision looks it up, over values, and a record that counts its lookups | free |
-| `nats/stub-connection.mjs` | a stand-in for a NATS connection's wire, for unit tests that count requests, or whose connection fails with an error the case gives; the one that holds a board's `unread` bucket refuses a write as the server does, one to a record's subject held already or against the expectation sent with it | free |
+| `nats/stub-connection.mjs` | a stand-in for a NATS connection's wire, for unit tests that count requests, or whose connection fails with an error the case gives; none keeps what is written to it | free |
 | `nats/ask-counter.mjs` | `askCounter`: a count of the asks a NATS store makes of its client between two reports of its progress | free |
 | `self-signed.mjs` | `selfSignedCertificate`: a certificate and key for a server at 127.0.0.1, made without a program | free |
 | `harness-events.mjs` | `recordingOf`: a recording of one event a harness sent a door, from `test/recordings/<harness>/<event>.json`, which names the harness's version and the run it was taken from; `harnessEvent`: a recorded event as the JSON a hook command is given on standard input, with a case's own values set over it; `homeRedacted`: a recording's text with the home folder it was taken under written as `RECORDED_HOME`, `/home/someone`, which every recording is written through | free; reads each recording once per run |

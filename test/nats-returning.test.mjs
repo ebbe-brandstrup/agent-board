@@ -7,11 +7,11 @@ import { MemberId } from '../src/member-id.mjs';
 import { clientOver } from '../src/nats/board-client.mjs';
 import { natsReturnStore } from '../src/nats/returning.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
-import { newFact, serialiseRecord } from '../src/records.mjs';
+import { newFact } from '../src/records.mjs';
 import { timingOf } from '../src/timing.mjs';
-import { virtualClock } from './support/values/clock.mjs';
+import { otherWorkFirst, virtualClock } from './support/values/clock.mjs';
 import { askCounter } from './support/values/nats/ask-counter.mjs';
-import { connectionToUnreadBucket } from './support/values/nats/stub-connection.mjs';
+import { apiReply, connectionToUnreadBucket } from './support/values/nats/stub-connection.mjs';
 
 const [builder, critic, tester, lead] = ['run/builder', 'run/critic', 'run/tester', 'run/lead'].map((id) => MemberId.parse(id));
 const AT = '2026-12-25T10:00:00.000Z';
@@ -22,25 +22,37 @@ const clientOn = (connection) => clientOver(connection, { server: 'nats://stub',
 /** A message as the store gives it, with the fact that returns it to the lead. */
 const returnOf = (address) => ({ fact: newFact({ fact: 'returned', about: address.id, by: address.to, at: AT, successor: lead }), message: { id: address.id, to: address.to, address } });
 
-test("returning a member's messages reports progress after each, however many there are", async () => {
-  const { counted, asked, progressed } = askCounter();
-  const addresses = Array.from({ length: 30 }, (_, index) => addressOf(index));
-  const connection = connectionToUnreadBucket({ entries: entriesOf(addresses) });
-  const client = await clientOn({ ...connection, request: (...asking) => asked(connection.request(...asking)) });
-  assert.equal(await natsReturnStore(client, () => {}).append(addresses.map(returnOf), progressed), 30);
-  assert.deepEqual([counted.reports, counted.most], [30, 2]);
+test('messages are returned side by side, at most 50 at a time however many there are, with progress reported after each such group', async () => {
+  const addresses = Array.from({ length: 120 }, (_, index) => addressOf(index));
+  const connection = connectionToUnreadBucket({ entries: [] });
+  const waiting = { now: 0, most: 0 };
+  const client = await clientOn({ ...connection, request: async (...asking) => {
+    waiting.now += 1;
+    waiting.most = Math.max(waiting.most, waiting.now);
+    await otherWorkFirst();
+    waiting.now -= 1;
+    return connection.request(...asking);
+  } });
+  const taken = [];
+  assert.equal(await natsReturnStore(client, () => {}).append(addresses.map(returnOf), async () => { taken.push(connection.removed.length); }), 120);
+  assert.deepEqual([taken, waiting.most], [[50, 100, 120], 50]);
 });
 
-test("A53 a message's return is written before its entry leaves the unread list, which it does too where a read or a return of it is held already", async () => {
+test("A53 a message's return is written before its entry leaves the unread list, which it does too where the server refuses the return for a read or a return held already", async () => {
   const addresses = [1, 2, 3].map((index) => addressOf(index));
-  const [written, read, returned] = addresses;
-  const [returnedAt, heldBefore] = [(address) => SUBJECTS.fact('returned', address), 'written by another forwarder'];
-  const stored = new Map([[SUBJECTS.fact('read', read), heldBefore], [returnedAt(returned), heldBefore]]);
-  const connection = connectionToUnreadBucket({ entries: entriesOf(addresses), stored });
-  assert.equal(await natsReturnStore(await clientOn(connection), () => {}).append(addresses.map(returnOf), async () => {}), 1);
-  assert.deepEqual(addresses.map((address) => stored.get(returnedAt(address))), [serialiseRecord(returnOf(written).fact), undefined, heldBefore]);
-  assert.deepEqual(connection.asked, addresses.flatMap((address) => [returnedAt(address), `$KV.unread.${SUBJECTS.address(address)}`]));
-  assert.deepEqual(connection.removed, addresses.map(SUBJECTS.address));
+  const [, read, returned] = addresses;
+  const refusals = new Map([
+    [SUBJECTS.fact('returned', read), { code: 400, err_code: 10071, description: 'wrong last sequence: 1' }],
+    [SUBJECTS.fact('returned', returned), { code: 503, err_code: 10077, description: 'maximum messages per subject exceeded' }],
+  ]);
+  const connection = connectionToUnreadBucket({ entries: [] });
+  const client = await clientOn({ ...connection, request: async (subject, ...asking) => {
+    const answer = await connection.request(subject, ...asking);
+    return refusals.has(subject) ? apiReply({ error: refusals.get(subject), stream: 'BOARD', seq: 0 }) : answer;
+  } });
+  assert.equal(await natsReturnStore(client, () => {}).append(addresses.map(returnOf), async () => {}), 1);
+  const asksOf = (address) => connection.asked.filter((subject) => subject.endsWith(SUBJECTS.address(address)));
+  assert.deepEqual(addresses.map(asksOf), addresses.map((address) => [SUBJECTS.fact('returned', address), `$KV.unread.${SUBJECTS.address(address)}`]));
 });
 
 test('A65 the unread entries of all retired members are one listing, which asks for no message\'s text, and none is made where every one is settled', async () => {
@@ -67,4 +79,16 @@ test('an unread entry whose key names no message is said, and the others are giv
   const said = [];
   const unread = await natsReturnStore(client, (at) => said.push(at)).unreadOf([critic], async () => {});
   assert.deepEqual([unread.map(({ id, to }) => [`${id}`, `${to}`]), said], [[[`${address.id}`, 'run/critic']], ['$KV.unread.names.no.message']]);
+});
+
+test('a look given a bound gives the oldest messages up to it, looking on past entries that give none, and reports progress after each listing', async () => {
+  const [first, second, third] = [1, 2, 3].map((index) => addressOf(index));
+  const entries = [{ subject: '$KV.unread.names.no.message' }, ...entriesOf([first, second, third])].map((entry, index) => ({ ...entry, seq: index + 1 }));
+  const connection = connectionToUnreadBucket({ entries });
+  const { counted, progressed } = askCounter();
+  const client = await clientOn(connection);
+  const given = async (most) => (await natsReturnStore(client, () => {}).unreadOf([critic], progressed, most)).map(({ id }) => `${id}`);
+  assert.deepEqual(await given(2), [first, second].map(({ id }) => `${id}`));
+  assert.deepEqual([connection.made.map(({ opt_start_seq: from }) => from), counted.reports], [[1, 3], 2]);
+  assert.equal((await given(4)).length, 3);
 });

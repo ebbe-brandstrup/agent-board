@@ -370,3 +370,10 @@ its sender or its recipient alone, where the inbox grant adds a third party.
 - **The stored forms keep the values this branch gave them,** as no build of it was released. A board or a recorder's view
   made by an earlier build of the branch is not one this build reads.
 - **`README.md` describes the old check of a recorder's view.** Its correction is held with the rest it owes.
+- **A long mailbox on NATS held up every member's posts,** 28 s for 300 messages over a link of 10 ms, and the forwarder's
+  lease ran out meanwhile. A watching forwarder returns 20 a pass now, written side by side, and the worst post waited 4 s.
+  A pass is listed in one place, step by step, since the same change showed three functions had to be held to follow it.
+- **A local board returns a mailbox whole.** Bounding it would need its core to know a message whose return can never be
+  recorded, which it lists again at each look. With 1,000 unread a post waited about 22 s, and an agent closed as its work
+  ends seldom leaves many, so it is in `TECH_DEBT.md`, with the undeliverable step's own burst on NATS.
+- **The NATS stand-in had grown into a store of its own.** It keeps nothing again: each case gives the answers it needs.

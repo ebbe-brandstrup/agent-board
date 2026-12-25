@@ -134,7 +134,10 @@ its successor. A member it finds retired and not settled has its unread messages
 text, and returned, and is then settled. A message to the member that the run sees posted afterwards, as one another
 forwarder recorded under older tables is, unsettles it again. So a member retired long ago costs a pass nothing. A run
 that starts has settled nothing, so what a stopped forwarder left is completed by the next. The step reports its progress
-as it writes, so a long mailbox does not cost the forwarder its lease.
+as it writes, so a long mailbox does not cost the forwarder its lease. On NATS, where each message takes several round
+trips, a watching forwarder returns a bounded number a pass and settles the member once a look finds fewer, so other
+members' posts are decided between; no undeliverable fact is written for a member's messages meanwhile. A local board
+returns a mailbox whole.
 
 **A forwarder that ends idle looks once more, for requests and for a member retired and not settled.** A message whose
 return cannot be recorded, in a damaged record, is said and does not leave its member unsettled, so it does not keep a
@@ -289,7 +292,7 @@ each new behaviour fails before its code.
 | A53 | A pass returns every unread message of a retired member, an undeliverable one among them, and no other; a second pass writes nothing | one is left, a read one is returned, or a fact is written twice |
 | A65 | On NATS an inbox larger than the server keeps waiting for one connection is listed whole, and returning messages asks for no message's text | the server closes the connection |
 | A66 | A NATS forwarder's pass asks once for waiting requests where there are none, whatever the number of members, and decides every one that waited as it started | a member with none is asked about, or requests that stay in their slots hold up a later one |
-| A68 | A run lists a retired member's unread once for each retirement, and again only after a message to it is posted | a settled member is listed at every pass, or a late post is never returned |
+| A68 | A run lists a retired member's unread until a look returns all of it, and again only after a message to it is posted | a settled member is listed at every pass, or a late post is never returned |
 | A67 | On NATS a member with more unread than the server keeps waiting for one connection is handed its oldest message | the server closes the connection |
 | A54 | On both boards a returned message is not handed over, to a session of any supported harness, nor counted as waiting; its text is still shown and its fact names the successor | any of them gives it, or the text is gone |
 | A55 | `state`, `present` and `heartbeat` give `retiredTo` and what it means, and stop once the table no longer retires the member | any of them still says to wait, or a retirement undone is still told |

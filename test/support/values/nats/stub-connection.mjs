@@ -68,43 +68,24 @@ const consumerInfo = (name, { pending, delivered }) => ({ type: 'io.nats.jetstre
 
 const KEYS_OF_UNREAD = '$KV.unread.';
 
-const EXPECTED_LAST = 'Nats-Expected-Last-Subject-Sequence';
-/**
- * The server's refusal of a write sent with an expectation of a subject's last message that does not hold;
- * undefined where it holds, or none was sent. `placeOf` gives the place of a subject's message, 0 where it has none.
- */
-function expectationRefused(headers, subject, placeOf) {
-  const expected = headers?.get(EXPECTED_LAST) ?? '';
-  const place = placeOf(headers?.get(`${EXPECTED_LAST}-Subject`) || subject);
-  return expected === '' || Number(expected) === place ? undefined : { code: 400, err_code: 10071, description: `wrong last sequence: ${place}` };
-}
-const SUBJECT_IS_HELD = { code: 503, err_code: 10077, description: 'maximum messages per subject exceeded' };
-const NONE_FOUND = { code: 404, err_code: 10037, description: 'no message found' };
-
 /**
  * A connection to a server whose `unread` bucket holds `entries`, each a subject and its sequence,
- * and whose board holds the records `stored` maps from their subjects, in the order they were written.
- * It answers every request at once and records each request's subject in `asked`, in order, so a case
- * counts what a NATS module asks of the server.
+ * and whose board holds the records `stored` maps from their subjects. Both are as the case gives them
+ * throughout: nothing written is kept. It answers every request at once and records each request's subject
+ * in `asked`, in order, so a case counts what a NATS module asks of the server.
  *
- * - A get by subject answers the record stored there, or that there is none. A look for the bucket's
- *   first entry from a sequence answers it, whatever filter it is asked with. Any other read is answered
- *   that nothing is there.
- * - A write of a record of the board's is taken into `stored`, as its text. As the server does, it is refused
- *   where the last message it expects on a subject is another, and otherwise where its subject holds a record.
- * - A write to one of the bucket's keys, as a key's removal is, takes the key's entry out of the bucket and
- *   adds the key to `removed`, and is refused where the last entry it expects is another.
- * - A write to a key of another bucket is taken as the bucket's first, and kept nowhere. It is refused where it
- *   expects an entry to be held.
+ * - A get by subject answers the record stored there, or that there is none.
+ * - Every write to the board or to the bucket is answered as taken, whatever it expects, and the key of one to
+ *   the bucket, as a key's removal is, is added to `removed`. A case about a write refused gives the refusal itself.
  * - Each view made is noted in `made`, by the configuration it was made with. A view made on the bucket is
- *   handed its first `handedAtOnce` entries as it is made, and the rest once it is asked about, whose
+ *   handed its first `handedAtOnce` entries, from the place it asks for on, as it is made, and the rest once it is asked about, whose
  *   answer says until then that they are pending, as a server does whose messages are still on their
  *   way to the view.
+ * - Any other request is answered that nothing is there.
  *
  * @param {{ entries: { subject: string, seq: number, headers?: object }[], stored?: Map<string, string>, handedAtOnce?: number }} held
  */
 export function connectionToUnreadBucket({ entries, stored = new Map(), handedAtOnce = entries.length }) {
-  let held = entries;
   const asked = [];
   const removed = [];
   const made = [];
@@ -116,39 +97,20 @@ export function connectionToUnreadBucket({ entries, stored = new Map(), handedAt
       deliveries.get(view.inbox)?.({ subject, reply: `$JS.ACK.KV_unread.${view.name}.1.${seq}.${view.delivered}.1765188000000000000.0`, headers, data: encoded(''), string: () => '' });
     }
   };
-  const recordWritten = (subject, data, headers) => {
-    const placeOf = (one) => [...stored.keys()].indexOf(one) + 1;
-    const error = expectationRefused(headers, subject, placeOf) ?? (stored.has(subject) ? SUBJECT_IS_HELD : undefined);
-    if (error !== undefined) return apiReply({ error, stream: 'BOARD', seq: 0 });
-    stored.set(subject, typeof data === 'string' ? data : new TextDecoder().decode(data));
-    return apiReply({ stream: 'BOARD', seq: stored.size });
+  const written = (subject) => {
+    if (subject.startsWith(KEYS_OF_UNREAD)) removed.push(subject.slice(KEYS_OF_UNREAD.length));
+    return apiReply({ stream: 'STREAM', seq: 1 });
   };
-  const keyWritten = (subject, headers) => {
-    const error = expectationRefused(headers, subject, (one) => held.find((entry) => entry.subject === one)?.seq ?? 0);
-    if (error !== undefined) return apiReply({ error, stream: 'KV_unread', seq: 0 });
-    held = held.filter((entry) => entry.subject !== subject);
-    removed.push(subject.slice(KEYS_OF_UNREAD.length));
-    return apiReply({ stream: 'KV_unread', seq: entries.length + removed.length });
-  };
-  const keyOfAnEmptyBucketWritten = (headers, subject) => {
-    const error = expectationRefused(headers, subject, () => 0);
-    return apiReply(error === undefined ? { stream: 'KV', seq: 1 } : { error, stream: 'KV', seq: 0 });
-  };
-  const firstFound = (stream, { seq: from }) => {
-    const found = stream === 'KV_unread' ? held.find(({ seq }) => seq >= from) : undefined;
-    return apiReply(found === undefined ? { error: NONE_FOUND } : { message: { subject: found.subject, seq: found.seq, time: '2026-12-08T10:00:00Z' } });
-  };
-  const answer = (subject, data, headers) => {
-    if (subject.startsWith('board.')) return recordWritten(subject, data, headers);
-    if (subject.startsWith(KEYS_OF_UNREAD)) return keyWritten(subject, headers);
-    if (subject.startsWith('$KV.')) return keyOfAnEmptyBucketWritten(headers, subject);
+  const answer = (subject, data) => {
+    if (subject.startsWith('board.') || subject.startsWith(KEYS_OF_UNREAD)) return written(subject);
     const body = data?.length > 0 ? JSON.parse(new TextDecoder().decode(data)) : undefined;
-    const [, , kind, verb, action, name] = subject.split('.');
+    const [, , kind, verb, , name] = subject.split('.');
     if (kind === 'CONSUMER' && verb === 'CREATE') {
-      const view = { name: body.config.name, inbox: body.config.deliver_subject, delivered: 0, held: held.slice(handedAtOnce) };
+      const askedFor = entries.filter(({ seq }) => seq >= (body.config.opt_start_seq ?? 0));
+      const view = { name: body.config.name, inbox: body.config.deliver_subject, delivered: 0, held: askedFor.slice(handedAtOnce) };
       views.set(view.name, view);
       made.push(body.config);
-      handOver(view, held.slice(0, handedAtOnce));
+      handOver(view, askedFor.slice(0, handedAtOnce));
       return apiReply(consumerInfo(view.name, { pending: view.held.length, delivered: view.delivered }));
     }
     if (kind === 'CONSUMER' && verb === 'INFO') {
@@ -158,7 +120,6 @@ export function connectionToUnreadBucket({ entries, stored = new Map(), handedAt
       return apiReply(consumerInfo(name, { pending, delivered: view.delivered }));
     }
     if (kind === 'CONSUMER' && verb === 'DELETE') return apiReply({ success: true });
-    if (kind === 'STREAM' && verb === 'MSG' && action === 'GET') return firstFound(name, body);
     if (kind === 'DIRECT' && verb === 'GET') {
       const got = subject.split('.').slice(5).join('.');
       return stored.has(got) ? storedReply(got, stored.get(got)) : notFound();
@@ -179,13 +140,9 @@ export function connectionToUnreadBucket({ entries, stored = new Map(), handedAt
       deliveries.set(subject, (message) => callback(null, message));
       return { unsubscribe: () => deliveries.delete(subject) };
     },
-    request: async (subject, data, { headers } = {}) => {
+    request: async (subject, data) => {
       asked.push(subject);
-      return answer(subject, data, headers);
-    },
-    requestMany: async (subject) => {
-      asked.push(subject);
-      return Object.assign((async function* none() { yield noResults(); }()), { stop: () => {} });
+      return answer(subject, data);
     },
   };
 }

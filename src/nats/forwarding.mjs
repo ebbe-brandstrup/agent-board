@@ -28,7 +28,14 @@ import { awaitedMessages, undeliverableDecided } from '../forwarder/undeliverabl
 import { natsReturnStore } from './returning.mjs';
 import { natsUndeliverableStore } from './undeliverable.mjs';
 import { THIS_HOST } from '../harness-process.mjs';
-import { stepFaultComesTo } from '../forwarder/step-fault.mjs';
+import { passInSteps, reportedSteps } from './pass-steps.mjs';
+
+/**
+ * The most messages of retired members a pass returns, where another pass follows it. Each costs its thread's
+ * publishing too, one after another, and every member's requests wait for the pass's end. So this bounds how
+ * long they wait on a long mailbox, and the passes that follow return the rest.
+ */
+const MOST_RETURNED = 20;
 
 /**
  * Runs the NATS board's forwarder, the only writer of the board's record, with the rule and the run
@@ -41,8 +48,9 @@ import { stepFaultComesTo } from '../forwarder/step-fault.mjs';
  * outcome appended; a request is removed once the record holds its outcome. Before them each pass publishes, for
  * each member the tables define, whom it may address, and after them, for each the tables retire, its
  * successor, both where that changed (`publishedKeys`). Each pass then returns the unread messages of the
- * members retired since (`returnedToSenders`), and writes the undeliverable fact of each message no session
- * of its recipient was in reach to read for the board's bound (`undeliverableDecided`). Records are written once
+ * members retired since (`returnedToSenders`), at most `MOST_RETURNED` of them where more passes follow, and
+ * writes the undeliverable fact of each message no session of its recipient was in reach to read for the
+ * board's bound (`undeliverableDecided`). Records are written once
  * at the subjects their identities give them, so a forwarder stopped at any point and started again,
  * or two forwarders running at once, record each decision once. Its record is renewed as its work
  * progresses, after each request it decides (`runForwarding`). A request the server does not answer
@@ -78,6 +86,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
   const awaited = awaitedMessages(settled);
   const lists = publishedKeys(BUCKETS.addressable);
   const retirements = publishedKeys(BUCKETS.retired);
+  const mostReturned = watch === undefined ? Infinity : MOST_RETURNED;
   const sayFault = sayingOnce(emit);
   const putRecord = () => connection.whileOpen(async (client) => {
     const records = await client.bucket(BUCKETS.forwarders);
@@ -92,7 +101,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
       await putRecord();
     },
     open: async () => {},
-    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsNow: () => readGrants(grants), issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing)),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsNow: () => readGrants(grants), issued, settled, awaited, lists, retirements, mostReturned, sayFault, progressed, stopped }, timing)),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
@@ -135,140 +144,46 @@ async function forwarderRecords(client) {
 const [THE_LISTS, THE_RETIREMENTS] = ['the lists of whom each member may address', 'the successors of retired members'];
 
 /**
- * One pass: publishes the members' lists the grants tables changed (`publishedKeys`), decides the requests
- * that wait as it begins and makes the steps that follow them (`decidedAndFollowed`), and says what the
- * grants left out. A pass the connection's closing cuts short keeps what it decided, and the next pass goes
- * on from there; each record is written once, so a decision cut short is made again whole.
+ * One pass, step by step. What is published of the grants is read before the tables are, as `publishedKeys`
+ * asks. The returns are written before the undeliverable facts, as a message returned waits for none, and the
+ * threads are published last, as every step before may change one.
  *
- * @param {object} client a forwarder's client
- * @param {object} pass what `decidedAndFollowed` takes but the grants, with `grantsNow`, which reads the grants
- *   tables, and `lists`, whom each member may address, held for the run as `retirements` is
- * @param {import('../timing.mjs').Timing} timing
- * @returns {Promise<{ pass: object, faults: import('../grants.mjs').GrantsFault[], stopped?: true }>} as
- *   `decidedAndFollowed` gives it, with the faults of the grants
- * @throws what `decidedAndFollowed` and `grantsNow` throw
- */
-export async function forwardOnce(client, { grantsNow, issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing) {
-  const reported = reportedSteps(progressed);
-  const met = { sayFault, stopped, reported };
-  const followed = await madeInTurn([
-    [THE_LISTS, () => lists.follow(client, reported.progressed)],
-    [THE_RETIREMENTS, () => retirements.follow(client, reported.progressed)],
-  ], met);
-  const grants = await grantsNow();
-  const nothing = { pass: { recorded: 0, acknowledged: 0, refused: 0 }, faults: grants.faults };
-  if (followed.stopped || (await madeInTurn([[THE_LISTS, () => lists.publish(client, listsGiven(grants), reported.progressed)]], met)).stopped) return { ...nothing, stopped: true };
-  return { ...await decidedAndFollowed(client, { grants, issued, settled, awaited, retirements, sayFault, progressed, stopped }, timing), faults: grants.faults };
-}
-
-/**
- * Decides the requests that wait (`decidedUnder`), and unless the run's stop ends that, makes the steps
- * that follow them (`stepsAfterRequests`).
- *
- * @param {object} client a forwarder's client
- * @param {object} pass what the two take, but for the time, which `timing`'s clock gives
- * @param {import('../timing.mjs').Timing} timing
- * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number }, stopped?: true }>}
- *   what `decidedUnder` gives, the facts the steps wrote counted in `recorded`
- * @throws what either throws
- */
-export async function decidedAndFollowed(client, { grants, issued, settled, awaited, retirements, sayFault, progressed, stopped }, timing) {
-  const decided = await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) });
-  if (decided.stopped) return decided;
-  const { recorded, ...ended } = await stepsAfterRequests(client, { grants, settled, awaited, retirements, sayFault, progressed, stopped }, timing);
-  return { pass: { ...decided.pass, recorded: decided.pass.recorded + recorded }, ...ended };
-}
-
-/**
- * The steps of a pass once its requests are decided, in this order: it publishes which members the grants
- * retire and to whom (`publishedKeys`), returns the unread messages of those members (`returnedToSenders`),
- * writes the undeliverable facts that are due (`undeliverableDecided`), after the returns as a message returned
- * waits for none, and publishes the entries of the threads
- * the record changed (`threadsPublished`). A fault of one step's own work is said, and the steps after it
- * are made all the same.
+ * A fault of a step's own work, but for the reading of the grants tables, is said, and the steps after it are
+ * made all the same (`passInSteps`). A pass the connection's closing cuts short keeps what it decided, and the
+ * next goes on from there; each record is written once, so a decision cut short is made again whole.
  *
  * @param {object} client a forwarder's client
  * @param {object} pass
- * @param {import('../grants.mjs').Grants} pass.grants
- * @param {ReturnType<typeof settledRetirements>} pass.settled held for the run
- * @param {ReturnType<typeof awaitedMessages>} pass.awaited held for the run
- * @param {ReturnType<typeof publishedKeys>} pass.retirements held for the run, and followed before `grants` were read
+ * @param {() => Promise<import('../grants.mjs').Grants>} pass.grantsNow reads the grants tables
+ * @param {ReturnType<typeof issuedMembers>} pass.issued held for the run, as each of these is
+ * @param {ReturnType<typeof settledRetirements>} pass.settled
+ * @param {ReturnType<typeof awaitedMessages>} pass.awaited
+ * @param {ReturnType<typeof publishedKeys>} pass.lists whom each member may address
+ * @param {ReturnType<typeof publishedKeys>} pass.retirements the successor of each member retired
+ * @param {number} [pass.mostReturned] the most messages it returns, as `returnedToSenders` takes it
  * @param {import('../forwarder/faults-said.mjs').SayFault} pass.sayFault
  * @param {() => Promise<void>} pass.progressed
  * @param {(error: unknown) => boolean} pass.stopped
  * @param {import('../timing.mjs').Timing} timing
- * @returns {Promise<{ recorded: number, stopped?: true }>} how many facts the steps that ran to their end
- *   wrote, what one wrote before a fault or the run's stop ended it left out; and `stopped` where the run's
- *   stop ended them
- * @throws what the server or the connection raised, and what `progressed` throws, but for the run's stop
+ * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number }, faults: import('../grants.mjs').GrantsFault[], stopped?: true }>}
+ *   what `passInSteps` counts, with the faults of the grants, and `stopped` where the run's stop ended a step
+ * @throws what the server or the connection raised, and what `grantsNow` and `progressed` throw, but for the run's stop
  */
-export async function stepsAfterRequests(client, { grants, settled, awaited, retirements, sayFault, progressed, stopped }, timing) {
-  const reported = reportedSteps(progressed);
-  return madeInTurn([
-    [THE_RETIREMENTS, () => retirements.publish(client, retirementsGiven(grants), reported.progressed)],
-    ['the messages of retired members', () => returnedToSenders(natsReturnStore(client, sayFault), { grants, settled, now: timeText(timing.clock.now()), progressed: reported.progressed })],
-    ['the messages no session was in reach to read', () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed: reported.progressed })],
-    ['the entries of threads', () => threadsPublished(client, { sayFault, progressed: reported.progressed })],
-  ], { sayFault, stopped, reported });
-}
+export async function forwardOnce(client, { grantsNow, issued, settled, awaited, lists, retirements, mostReturned, sayFault, progressed: report, stopped }, timing) {
+  const { step, decided, done } = passInSteps({ sayFault, progressed: report, stopped });
+  const now = () => timeText(timing.clock.now());
 
-/**
- * Makes steps of a pass one after another, each stepping past a fault of its own work (`steppedPast`).
- *
- * @param {[at: string, work: () => Promise<number | void>][]} steps each with what its fault is said to be
- *   at, and giving how many facts it wrote, if any
- * @returns {Promise<{ recorded: number, stopped?: true }>} as `stepsAfterRequests` gives it
- * @throws what ends the pass
- */
-async function madeInTurn(steps, met) {
-  let recorded = 0;
-  for (const [at, work] of steps) {
-    const made = await steppedPast(work, { at, ...met });
-    if (made.stopped) return { recorded, stopped: true };
-    recorded += made.value ?? 0;
-  }
-  return { recorded };
-}
+  await step(THE_LISTS, (progressed) => lists.follow(client, progressed));
+  await step(THE_RETIREMENTS, (progressed) => retirements.follow(client, progressed));
+  const grants = await grantsNow();
+  await step(THE_LISTS, (progressed) => lists.publish(client, listsGiven(grants), progressed));
+  await decided((progressed) => decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: now() }));
+  await step(THE_RETIREMENTS, (progressed) => retirements.publish(client, retirementsGiven(grants), progressed));
+  await step('the messages of retired members', (progressed) => returnedToSenders(natsReturnStore(client, sayFault), { grants, settled, now: now(), most: mostReturned, progressed }));
+  await step('the messages no session was in reach to read', (progressed) => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed }));
+  await step('the entries of threads', (progressed) => threadsPublished(client, { sayFault, progressed }));
 
-/**
- * Does one step of a pass and steps past a fault of its own work, which it says, as `stepFaultComesTo`
- * decides.
- *
- * @template T
- * @param {() => Promise<T>} work
- * @param {{ at: string, sayFault: import('../forwarder/faults-said.mjs').SayFault, stopped: (error: unknown) => boolean, reported: { threw: (error: unknown) => boolean } }} met
- * @returns {Promise<{ value?: T, stopped?: true }>} what the step gave, nothing where it was stepped past, or `stopped`
- * @throws what ends the pass
- */
-async function steppedPast(work, { at, sayFault, stopped, reported }) {
-  try {
-    return { value: await work() };
-  } catch (error) {
-    const comesTo = stepFaultComesTo({ stop: stopped(error), fromReportingProgress: reported.threw(error), ofTheBoard: isOfTheBoard(error) });
-    if (comesTo === 'stopped') return { stopped: true };
-    if (comesTo === 'ends-the-pass') throw error;
-    sayFault(at, error);
-    return {};
-  }
-}
-
-/**
- * `progressed` as a step of the pass reports it, and whether an error is one it threw: a renewal that
- * failed or the run's stop, which end the pass, as no fault the pass steps past does.
- */
-function reportedSteps(progressed) {
-  const thrown = new Set();
-  return {
-    progressed: async () => {
-      try {
-        await progressed();
-      } catch (error) {
-        thrown.add(error);
-        throw error;
-      }
-    },
-    threw: (error) => thrown.has(error),
-  };
+  return { ...done(), faults: grants.faults };
 }
 
 /**
@@ -284,22 +199,26 @@ function reportedSteps(progressed) {
  * stays in its slot holds up no other. A step of the walk the server leaves unanswered is said and ends the
  * walk with what it decided, and the next call walks from the start.
  *
+ * It calls `progressed` too after each credential newly issued it reads and each fact of a message's log, as
+ * either may be many; nothing of the request is written by then.
+ *
  * Where what it throws is the run's own stop (`stopped(error)`), it ends there, with what it decided and
  * `stopped`. It throws on what the server or the connection raised, and what `progressed` throws. A fault
  * met in the work of one request is said and holds up no other (`pastFaults`): the request it was
  * met in is refused, so its member is told at once rather than left waiting on a forwarder that runs.
  *
  * @param {object} client a forwarder's client
- * @param {{ grants: object, issued: { since: (client: object, sayFault: Function) => Promise<object[]> }, sayFault: (at: string, error: unknown) => void, progressed: () => Promise<void>, stopped: (error: unknown) => boolean, now: string }} pass
+ * @param {{ grants: object, issued: Pick<ReturnType<typeof issuedMembers>, 'since'>, sayFault: (at: string, error: unknown) => void, progressed: () => Promise<void>, stopped: (error: unknown) => boolean, now: string }} pass
  * @returns {Promise<{ pass: { recorded: number, acknowledged: number, refused: number }, stopped?: true }>}
  */
-export async function decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now }) {
+export async function decidedUnder(client, { grants, issued, sayFault, progressed: report, stopped, now }) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
-  const run = { grants, sayFault, now };
+  const { progressed, threw } = reportedSteps(report);
+  const run = { grants, sayFault, now, progressed, threw };
   try {
     const last = await lastWaiting(client, sayFault);
     if (last === null) return { pass };
-    const fromIssued = await ofAReadPastFaults(() => issued.since(client, sayFault), { at: 'whom credentials were issued to', sayFault, otherwise: () => [] });
+    const fromIssued = await ofAReadPastFaults(() => issued.since(client, sayFault, progressed), { at: 'whom credentials were issued to', sayFault, threw, otherwise: () => [] });
     const owners = byDigest(membersToDecide(requesters(grants), fromIssued));
     for await (const request of waitingThrough(client, last.seq, sayFault)) {
       const owner = owners.get(SUBJECTS.requestOwner(request.subject));
@@ -342,23 +261,24 @@ function byDigest(members) {
 }
 
 /** Decides a request and appends its outcome, or the refusal of one a fault was met in; resolves to what was appended, if anything. */
-async function settledPastFaults(client, request, owner, { grants, sayFault, now }) {
-  const met = { at: `a request of ${owner}`, sayFault };
+async function settledPastFaults(client, request, owner, { grants, sayFault, now, progressed, threw }) {
+  const met = { at: `a request of ${owner}`, sayFault, threw };
   const appended = (decided) => appendAndRemove(client, request, decided, sayFault);
   const refusedFor = (error) => ({ decision: faultedDecision({ owner, name: nameOf(request, { owner, sayFault }) }, error) });
   const refusalAppended = (error) => pastFaults(() => appended(refusedFor(error)), { ...met, otherwise: () => undefined });
-  const decided = await ofAReadPastFaults(() => decisionOf(client, request, { owner, grants, now, sayFault }), { ...met, otherwise: refusedFor });
+  const decided = await ofAReadPastFaults(() => decisionOf(client, request, { owner, grants, now, sayFault, progressed }), { ...met, otherwise: refusedFor });
   return pastFaults(() => appended(decided), { ...met, otherwise: refusalAppended });
 }
 
 /**
  * Does `work`, one part of deciding a request, and where it meets a fault that is not the board's,
  * says it and does `otherwise` instead, given the fault, so the request is still answered. A fault of
- * the board is thrown to the step, where `stepFaultComesTo` decides what it comes to for the pass.
+ * the board, or one that reporting progress threw (`threw`), is thrown to the step, where
+ * `stepFaultComesTo` decides what it comes to for the pass.
  *
  * @template T
  * @param {() => Promise<T>} work
- * @param {{ at: string, sayFault: import('../forwarder/faults-said.mjs').SayFault, otherwise: (error: unknown) => T | Promise<T> }} met
+ * @param {{ at: string, sayFault: import('../forwarder/faults-said.mjs').SayFault, threw?: (error: unknown) => boolean, otherwise: (error: unknown) => T | Promise<T> }} met
  * @returns {Promise<T>}
  */
 async function pastFaults(work, met) {
@@ -373,11 +293,11 @@ async function ofAReadPastFaults(work, met) {
   return pastFaultsBut((error) => isOfTheBoard(error) && !(error instanceof NeverAnswered), work, met);
 }
 
-async function pastFaultsBut(endsThePass, work, { at, sayFault, otherwise }) {
+async function pastFaultsBut(endsThePass, work, { at, sayFault, threw = () => false, otherwise }) {
   try {
     return await work();
   } catch (error) {
-    if (endsThePass(error)) throw error;
+    if (threw(error) || endsThePass(error)) throw error;
     sayFault(at, error);
     return otherwise(error);
   }
@@ -395,9 +315,9 @@ function membersToDecide(fromGrants, fromIssued) {
 const CREDENTIAL = Object.freeze({ verifiedBy: 'credential' });
 
 /** What a request read from its slot is decided as, with the record its decision read. */
-async function decisionOf(client, request, { owner, grants, now, sayFault }) {
+async function decisionOf(client, request, { owner, grants, now, sayFault, progressed }) {
   const entry = { owner, name: nameOf(request, { owner, sayFault }), text: textOf(request) };
-  const record = await recordFor(client, entry, { filters: () => postFiltersUnder(grants, owner), sayFault });
+  const record = await recordFor(client, entry, { filters: () => postFiltersUnder(grants, owner), sayFault, progressed });
   return { record, decision: decideRequest({ record, grants, entry, origin: CREDENTIAL, now }) };
 }
 

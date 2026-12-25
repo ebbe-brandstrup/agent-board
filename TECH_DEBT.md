@@ -176,7 +176,9 @@ while no forwarder ran, makes one such commit. Its publication takes seconds to 
 does each check of it, which comes round once per round of the check, and every pass while the mark names that commit
 alone. Posts and reads made meanwhile wait for the next pass to decide them; nothing is lost, and the forwarder reports
 its progress and keeps its lease throughout. Measured: checking a commit of 10,000 posts took 6.3 s at a load of about
-40, and publishing one of 3,000 posts about 20 s at a load of about 60. Revisit if decisions are seen to wait behind a
+40, and publishing one of 3,000 posts about 20 s at a load of about 60. A member retired with a long mailbox makes such a
+commit too, as all that waited for it is returned at once: with 1,000 messages unread, a post by another member waited
+about 22 s. An agent closed as its work ends seldom leaves more than a few. Revisit if decisions are seen to wait behind a
 large commit: bounding a pass's publication and check by work, a slice of a commit at a time, rather than by commit,
 bounds the wait whatever the commit's size.
 
@@ -343,6 +345,16 @@ are counted out but not removed, so until looks drain them the count's cost grow
 bounded by its deadline and removes what it passes, so the backlog shrinks with each wait, and the count runs once
 per wake. Revisit if a wake is seen to lag on a member with a large backlog; the count could stop at the frame's
 bound, or be given by the same walk that finds the messages.
+
+## On NATS, many messages undeliverable at once hold up the next decisions
+
+A pass writes the undeliverable fact of every message that is due, one after another, each costing several round trips and
+the publishing of its thread. Posts and reads made meanwhile wait for the next pass; nothing is lost, and the forwarder
+reports its progress and keeps its lease throughout. Measured: 100 due at once with 10 ms each way held a post for 11.5 s.
+They come due together only where many were posted together to members nobody runs, or after no forwarder ran for longer
+than the bound. A forwarder that starts reads the unread entries one by one as well: with 300 and the same link, a post
+waited about 16 s once. Revisit if posts are seen to wait behind either: returning a retired member's messages is bounded a
+pass, and writes them side by side, and this step could do the same.
 
 ## On NATS, a listener made again as the server removes it can be refused by the server
 

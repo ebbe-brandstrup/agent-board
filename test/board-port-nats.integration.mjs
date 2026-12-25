@@ -20,6 +20,7 @@ import { natsServerPerFile } from './support/places/nats/server.mjs';
 import { requestFileName } from '../src/forwarder/requests.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BUCKETS, REQUEST_NAME_HEADER, SLOTS } from '../src/nats/layout.mjs';
+import { runNatsForwarder } from '../src/nats/forwarding.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { postTo } from './support/values/local/outbox-requests.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
@@ -40,6 +41,7 @@ async function openNatsBoard(options) {
     grant: (table, name) => board.grant(table, name),
     writeTable: (name, table) => board.writeGrantsText(name, JSON.stringify(table)),
     start: () => board.start(),
+    forwardOnePass: () => runNatsForwarder({ server: board.server.url, issuer: board.server.account }, { grants: board.grantsFolder, input: board.server.signingSeed, emit: () => {}, timing: systemTiming }),
     stop: () => board.stop(),
     fillOutbox: (member) => fillSlots(board.server, member),
     placeRecordText: (member, text) => board.placeRecordText(member, text),
@@ -134,6 +136,21 @@ describe("a retired member's messages on NATS, returned by a forwarder that ende
     await board.start();
     await eventually(signal, board.unreadKeys, areTheKeysOf([waiting]), 'the entry is taken off the list');
     assert.equal((await factsOf(returned.id)).returned.at, AT, 'the return stays as it was written');
+  });
+
+  test('A53 more messages than a watching forwarder returns in a pass are all returned, and so they are by a forwarder that makes one pass alone', async ({ signal }) => {
+    const postMany = () => Promise.all(Array.from({ length: 45 }, (_, index) => post(`unread ${index}`)));
+    const leftUnread = async () => (await board.portAs(critic).inbox(critic, critic, { unread: true })).length;
+    await postMany();
+    await board.grant(RETIRED);
+    await eventually(signal, leftUnread, (left) => left === 0, 'a watching forwarder returned every message');
+    await board.grant(GRANTS);
+    await eventually(signal, () => board.portAs(builder).successorOf(critic), (successor) => successor === undefined, 'the retirement is undone');
+    const ids = await postMany();
+    await board.stop();
+    await board.grant(RETIRED);
+    const { pass } = await board.forwardOnePass();
+    assert.deepEqual([pass.recorded, await leftUnread()], [ids.length, 0]);
   });
 
   test('A68 a message another forwarder recorded for a member after its retirement was settled is returned', async ({ signal }) => {

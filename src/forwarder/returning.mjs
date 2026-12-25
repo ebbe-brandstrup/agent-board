@@ -12,10 +12,11 @@ import { answeredWalk } from '../walk.mjs';
  *   returned fact
  * @typedef {object} ReturnStore what a board answers of its members' unread messages, and where it appends
  *   their returned facts
- * @property {(members: MemberId[], progressed: () => Promise<void>) => Promise<UnreadMessage[]>} unreadOf
+ * @property {(members: MemberId[], progressed: () => Promise<void>, most?: number) => Promise<UnreadMessage[]>} unreadOf
  *   the messages to `members` that are unread (`isUnread`), without their text, calling `progressed` after
- *   each ask of the board that the messages' number makes grow. A board may also give a message that is no
- *   longer unread but that it still lists, and `append` writes nothing more of it
+ *   each ask of the board that the messages' number makes grow: every one of them where there are fewer than
+ *   `most`, or where that is not given, and otherwise the oldest `most`. A board may also
+ *   give a message that is no longer unread but that it still lists, and `append` writes nothing more of it
  * @property {(decided: Return[], progressed: () => Promise<void>) => Promise<number>} append
  *   appends each fact at the board's commit boundary only where neither a read nor a return of its message
  *   is held there, and leaves no message whose fact it wrote, or whose read or return is held, among its
@@ -28,14 +29,18 @@ import { answeredWalk } from '../walk.mjs';
  * as far as the board takes a return of them. A run that starts has settled none.
  *
  * @returns {{ toLookAt: (retired: Retirement[]) => Retirement[], settle: (retirement: Retirement) => void,
- *   posted: (to: MemberId) => void, forgetAllBut: (retired: Retirement[]) => void }}
+ *   posted: (to: MemberId) => void, forgetAllBut: (retired: Retirement[]) => void,
+ *   leavePartWay: (retired: Retirement[]) => void, isPartWay: (to: MemberId) => boolean }}
  *   `toLookAt` gives those of `retired` not settled with that successor, and changes nothing; `settle`
  *   settles one; `posted` says that a message to `to` was posted, so its retirement, where it has one, is
  *   to be looked at again; and `forgetAllBut`, given every retirement the grants state now, forgets each
- *   member that is no longer retired, so one retired again is looked at again
+ *   member that is no longer retired, so one retired again is looked at again, and each left part-way.
+ *   `leavePartWay` says that a pass returned some of the messages to these members and may have left
+ *   others to the next, which `isPartWay` then answers of a member, so nothing else is decided of those meanwhile
  */
 export function settledRetirements() {
   const successors = new Map();
+  let partWay = new Set();
   return {
     toLookAt: (retired) => retired.filter(({ member, successor }) => successors.get(member.toString()) !== successor.toString()),
     settle: ({ member, successor }) => {
@@ -45,9 +50,14 @@ export function settledRetirements() {
       successors.delete(to.toString());
     },
     forgetAllBut: (retired) => {
+      partWay = new Set();
       const stillRetired = new Set(retired.map(({ member }) => member.toString()));
       for (const member of successors.keys()) if (!stillRetired.has(member)) successors.delete(member);
     },
+    leavePartWay: (retired) => {
+      partWay = new Set(retired.map(({ member }) => member.toString()));
+    },
+    isPartWay: (to) => partWay.has(to.toString()),
   };
 }
 
@@ -59,25 +69,32 @@ export const RETURN_ASKS = Object.freeze({ unread: 'unread', append: 'append' })
  * of each member the grants retire and the run has not settled, and settles those members once the
  * returns are appended. It asks nothing where every retirement is settled.
  *
+ * With `most` it returns no more messages than that, so its length does not grow with a mailbox, and
+ * settles those members only where it was given fewer; otherwise it leaves them part-way, and the next pass
+ * goes on from what is then unread. So only a board whose `append` leaves none of what it is given among the
+ * unread ones, or fails, is given a bound: another's pass could meet the same messages for good.
+ *
  * @param {object} pass
  * @param {import('../grants.mjs').Grants} pass.grants
  * @param {ReturnType<typeof settledRetirements>} pass.settled held for the run
  * @param {string} pass.now the pass's time, as `newFact` takes it
+ * @param {number} [pass.most] the most messages it returns, however many are unread where not given
  * @returns {Generator<object, number, unknown>} whose result is how many facts were written. Its asks:
- *   - `{ ask: RETURN_ASKS.unread, members }`: the messages to `members`, as `ReturnStore`'s `unreadOf`
+ *   - `{ ask: RETURN_ASKS.unread, members, most }`: the messages to `members`, as `ReturnStore`'s `unreadOf`
  *     gives them
  *   - `{ ask: RETURN_ASKS.append, decided }`: appends `decided` as `ReturnStore`'s `append` does, and
  *     answers how many facts it wrote
- *   An ask that fails ends the pass with that error, no member settled.
+ *   An ask that fails ends the pass with that error, no member settled or part-way.
  */
-export function* returningPass({ grants, settled, now }) {
+export function* returningPass({ grants, settled, now, most = Infinity }) {
   const retired = retiredMembers(grants);
   settled.forgetAllBut(retired);
   const unsettled = settled.toLookAt(retired);
   if (unsettled.length === 0) return 0;
-  const unread = yield { ask: RETURN_ASKS.unread, members: unsettled.map(({ member }) => member) };
+  const unread = yield { ask: RETURN_ASKS.unread, members: unsettled.map(({ member }) => member), most };
   const written = yield { ask: RETURN_ASKS.append, decided: returnsOf(unread, { retired: unsettled, now }) };
-  for (const retirement of unsettled) settled.settle(retirement);
+  if (unread.length < most) unsettled.forEach(settled.settle);
+  else settled.leavePartWay(unsettled);
   return written;
 }
 
@@ -100,17 +117,18 @@ function returnsOf(unread, { retired, now }) {
  * the board's store.
  *
  * @param {ReturnStore} store
- * @param {object} pass `grants`, `settled` and `now` as `returningPass` takes them
+ * @param {object} pass `grants`, `settled`, `now` and `most` as `returningPass` takes them
  * @param {import('../grants.mjs').Grants} pass.grants
  * @param {ReturnType<typeof settledRetirements>} pass.settled
  * @param {string} pass.now
+ * @param {number} [pass.most]
  * @param {() => Promise<void>} pass.progressed as `ReturnStore` calls it
  * @returns {Promise<number>} how many facts it wrote
  * @throws what the store raised, and what `progressed` throws, no member settled by this pass
  */
-export function returnedToSenders(store, { grants, settled, now, progressed }) {
-  return answeredWalk(returningPass({ grants, settled, now }), {
-    [RETURN_ASKS.unread]: ({ members }) => store.unreadOf(members, progressed),
+export function returnedToSenders(store, { grants, settled, now, most, progressed }) {
+  return answeredWalk(returningPass({ grants, settled, now, most }), {
+    [RETURN_ASKS.unread]: ({ members, most: bound }) => store.unreadOf(members, progressed, bound),
     [RETURN_ASKS.append]: ({ decided }) => store.append(decided, progressed),
   }, 'a pass over the retired members');
 }

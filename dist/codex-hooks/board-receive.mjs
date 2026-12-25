@@ -8691,6 +8691,7 @@ async function olderViewsRemoved(folder, member, commit) {
 // src/forwarder/returning.mjs
 function settledRetirements() {
   const successors = /* @__PURE__ */ new Map();
+  let partWay = /* @__PURE__ */ new Set();
   return {
     toLookAt: (retired) => retired.filter(({ member, successor }) => successors.get(member.toString()) !== successor.toString()),
     settle: ({ member, successor }) => {
@@ -8700,20 +8701,26 @@ function settledRetirements() {
       successors.delete(to.toString());
     },
     forgetAllBut: (retired) => {
+      partWay = /* @__PURE__ */ new Set();
       const stillRetired = new Set(retired.map(({ member }) => member.toString()));
       for (const member of successors.keys()) if (!stillRetired.has(member)) successors.delete(member);
-    }
+    },
+    leavePartWay: (retired) => {
+      partWay = new Set(retired.map(({ member }) => member.toString()));
+    },
+    isPartWay: (to) => partWay.has(to.toString())
   };
 }
 var RETURN_ASKS = Object.freeze({ unread: "unread", append: "append" });
-function* returningPass({ grants, settled, now }) {
+function* returningPass({ grants, settled, now, most = Infinity }) {
   const retired = retiredMembers(grants);
   settled.forgetAllBut(retired);
   const unsettled = settled.toLookAt(retired);
   if (unsettled.length === 0) return 0;
-  const unread = yield { ask: RETURN_ASKS.unread, members: unsettled.map(({ member }) => member) };
+  const unread = yield { ask: RETURN_ASKS.unread, members: unsettled.map(({ member }) => member), most };
   const written = yield { ask: RETURN_ASKS.append, decided: returnsOf(unread, { retired: unsettled, now }) };
-  for (const retirement of unsettled) settled.settle(retirement);
+  if (unread.length < most) unsettled.forEach(settled.settle);
+  else settled.leavePartWay(unsettled);
   return written;
 }
 function returnsOf(unread, { retired, now }) {
@@ -8723,9 +8730,9 @@ function returnsOf(unread, { retired, now }) {
     return { fact: newFact({ fact: "returned", about: id, by: to, at: now, successor: successors.get(to.toString()) }), message };
   });
 }
-function returnedToSenders(store, { grants, settled, now, progressed }) {
-  return answeredWalk(returningPass({ grants, settled, now }), {
-    [RETURN_ASKS.unread]: ({ members }) => store.unreadOf(members, progressed),
+function returnedToSenders(store, { grants, settled, now, most, progressed }) {
+  return answeredWalk(returningPass({ grants, settled, now, most }), {
+    [RETURN_ASKS.unread]: ({ members, most: bound }) => store.unreadOf(members, progressed, bound),
     [RETURN_ASKS.append]: ({ decided: decided2 }) => store.append(decided2, progressed)
   }, "a pass over the retired members");
 }
@@ -8775,7 +8782,7 @@ function stillFollowed(followed, read2) {
 }
 
 // src/forwarder/undeliverable-pass.mjs
-function awaitedMessages({ posted: toldOf }) {
+function awaitedMessages({ posted: toldOf, isPartWay = () => false }) {
   let followed = /* @__PURE__ */ new Map();
   let cursor;
   return {
@@ -8789,7 +8796,7 @@ function awaitedMessages({ posted: toldOf }) {
         message.at = deliveredAt(await store.deliveryOf(message), message, sayFault);
         await progressed();
       }
-      const mayBeDueNow = [...followed.values()].filter(({ at }) => at !== void 0 && mayBeDue(at, now, bound));
+      const mayBeDueNow = [...followed.values()].filter(({ at, to }) => at !== void 0 && !isPartWay(to) && mayBeDue(at, now, bound));
       const read2 = await factsReadStoppingThoseSettled(store, mayBeDueNow, progressed);
       return read2.filter(({ facts: facts3 }) => outcomeOf(facts3) === void 0);
     },
@@ -21098,6 +21105,66 @@ function placesOf2(listed2, addressOf2) {
   return listed2.map((one) => ({ address: addressOf2(one), bytes: one.size })).filter(({ address }) => address !== void 0);
 }
 
+// src/forwarder/step-fault.mjs
+function stepFaultComesTo({ stop, fromReportingProgress, ofTheBoard }) {
+  if (stop) return "stopped";
+  if (fromReportingProgress || ofTheBoard) return "ends-the-pass";
+  return "stepped-past";
+}
+
+// src/nats/pass-steps.mjs
+var SIDE_BY_SIDE = 50;
+async function sideBySide(items, work, progressed) {
+  const given4 = [];
+  for (let at = 0; at < items.length; at += SIDE_BY_SIDE) {
+    const group = await Promise.allSettled(items.slice(at, at + SIDE_BY_SIDE).map(work));
+    const failed = group.find(({ status }) => status === "rejected");
+    if (failed !== void 0) throw failed.reason;
+    given4.push(...group.map(({ value }) => value));
+    await progressed();
+  }
+  return given4;
+}
+function reportedSteps(progressed) {
+  const thrown = /* @__PURE__ */ new Set();
+  return {
+    progressed: async () => {
+      try {
+        await progressed();
+      } catch (error) {
+        thrown.add(error);
+        throw error;
+      }
+    },
+    threw: (error) => thrown.has(error)
+  };
+}
+function passInSteps({ sayFault, progressed, stopped }) {
+  const reported = reportedSteps(progressed);
+  const pass = { recorded: 0, acknowledged: 0, refused: 0 };
+  let isStopped = false;
+  return {
+    step: async (at, work) => {
+      if (isStopped) return;
+      try {
+        pass.recorded += await work(reported.progressed) ?? 0;
+      } catch (error) {
+        const comesTo = stepFaultComesTo({ stop: stopped(error), fromReportingProgress: reported.threw(error), ofTheBoard: isOfTheBoard(error) });
+        if (comesTo === "ends-the-pass") throw error;
+        if (comesTo === "stopped") isStopped = true;
+        else sayFault(at, error);
+      }
+    },
+    decided: async (work) => {
+      if (isStopped) return;
+      const { pass: did, stopped: ended2 = false } = await work(reported.progressed);
+      for (const [kind, count] of Object.entries(did)) pass[kind] += count;
+      isStopped = ended2;
+    },
+    done: () => isStopped ? { pass, stopped: true } : { pass }
+  };
+}
+
 // src/nats/thread-entries.mjs
 var FOLLOWED_AT_ONCE = 256;
 var POSTS_AT_ONCE = 50;
@@ -21123,14 +21190,15 @@ function entriesToWrite(thread2, entries, held) {
   }
   return { writes, superseded };
 }
-async function threadsPublished(client, { sayFault, progressed }) {
+async function threadsPublished(client, { sayFault, progressed: report }) {
+  const { progressed, threw } = reportedSteps(report);
   const kept = await client.get(THREADS2, SUBJECTS.threadsFollowed);
   let place = { through: publishedThrough(kept === null ? void 0 : textOf(kept)), revision: kept?.seq ?? 0 };
   for (; ; ) {
     const facts3 = await client.page(STREAM, "board.fact.>", { from: place.through + 1, most: FOLLOWED_AT_ONCE });
     if (facts3.length === 0) return;
-    for (const { thread: thread2, recordedAt } of (await threadsChanged(client, facts3, sayFault)).values()) {
-      if (!await publishedPastFaults(client, thread2, recordedAt, sayFault)) return;
+    for (const { thread: thread2, recordedAt } of (await threadsChanged(client, facts3, { sayFault, progressed })).values()) {
+      if (!await publishedPastFaults(client, thread2, recordedAt, { sayFault, progressed, threw })) return;
       await progressed();
     }
     const through = facts3.at(-1).seq;
@@ -21139,15 +21207,16 @@ async function threadsPublished(client, { sayFault, progressed }) {
     place = { through, revision };
   }
 }
-async function threadsChanged(client, facts3, sayFault) {
+async function threadsChanged(client, facts3, { sayFault, progressed }) {
   const posts3 = /* @__PURE__ */ new Map();
   for (const { subject, seq } of facts3) {
     const { value } = readOr(subject, () => SUBJECTS.parseFact(subject), sayFault);
     if (value !== void 0) posts3.set(value.id.toString(), { id: value.id, recordedAt: seq });
   }
   const changed2 = /* @__PURE__ */ new Map();
-  for (const { id, recordedAt } of posts3.values()) {
-    for (const thread2 of await threadsEverOf(client, id, sayFault)) changed2.set(thread2.toString(), { thread: thread2, recordedAt: Math.max(recordedAt, changed2.get(thread2.toString())?.recordedAt ?? 0) });
+  const looked = await sideBySide([...posts3.values()], async ({ id, recordedAt }) => ({ recordedAt, threads: await threadsEverOf(client, id, sayFault) }), progressed);
+  for (const { recordedAt, threads: threads3 } of looked) {
+    for (const thread2 of threads3) changed2.set(thread2.toString(), { thread: thread2, recordedAt: Math.max(recordedAt, changed2.get(thread2.toString())?.recordedAt ?? 0) });
   }
   return changed2;
 }
@@ -21161,60 +21230,66 @@ async function threadsEverOf(client, id, sayFault) {
     if (value !== void 0) threads3.push(value);
   }
 }
-async function publishedPastFaults(client, thread2, recordedAt, sayFault) {
+async function publishedPastFaults(client, thread2, recordedAt, { sayFault, progressed, threw }) {
   try {
-    return await threadPublished(client, thread2, recordedAt, sayFault);
+    return await threadPublished(client, thread2, recordedAt, { sayFault, progressed });
   } catch (error) {
-    if (isOfTheBoard(error)) throw error;
+    if (threw(error) || isOfTheBoard(error)) throw error;
     sayFault(`the thread ${thread2}`, error);
     return true;
   }
 }
-async function threadPublished(client, thread2, recordedAt, sayFault) {
+async function threadPublished(client, thread2, recordedAt, run2) {
   for (let tries = 0; tries < TRIES; tries += 1) {
     if (tries > 0) await client.clock.sleep(BETWEEN_TRIES_MS);
     const held = (await client.lastMessages(THREADS2, SUBJECTS.entriesOfThread(thread2))).map((entry) => ({ subject: entry.subject, seq: entry.seq, text: textOf(entry) }));
-    const { records, isWhole } = await recordsOfThread(client, thread2, sayFault);
+    const { records, isWhole } = await recordsOfThread(client, thread2, run2);
     if (isWhole && records.every(({ place }) => place < recordedAt)) continue;
-    if (await isWritten(client, entriesToWrite(thread2, entriesOf(thread2, records), held))) return true;
+    if (await isWritten(client, entriesToWrite(thread2, entriesOf(thread2, records), held), run2.progressed)) return true;
   }
   return false;
 }
-async function isWritten(client, { writes, superseded }) {
-  for (const { subject, of, after, text: text2 } of writes) if (await client.writeAfter(subject, text2, { of, after }) === void 0) return false;
+async function isWritten(client, { writes, superseded }, progressed) {
+  for (const { subject, of, after, text: text2 } of writes) {
+    if (await client.writeAfter(subject, text2, { of, after }) === void 0) return false;
+    await progressed();
+  }
   for (const seq of superseded) await client.jsm.streams.deleteMessage(THREADS2, seq, false).catch(() => {
   });
   return true;
 }
-async function recordsOfThread(client, thread2, sayFault) {
+async function recordsOfThread(client, thread2, { sayFault, progressed }) {
   const addresses = [];
   for (let from = 1; ; ) {
     const indexed = await client.page(STREAM, SUBJECTS.postsEverIn(thread2), { from, most: INDEXED_AT_ONCE });
     if (indexed.length === 0) break;
+    await progressed();
     from = indexed.at(-1).seq + 1;
     addresses.push(...indexed.map((entry) => readOr(entry.subject, () => SUBJECTS.parseAddress(entry.string()), sayFault).value));
   }
   const stored2 = [];
   const named = addresses.filter((address) => address !== void 0);
-  for (let at = 0; at < named.length; at += POSTS_AT_ONCE) stored2.push(...await recordsAt(client, named.slice(at, at + POSTS_AT_ONCE)));
+  for (let at = 0; at < named.length; at += POSTS_AT_ONCE) stored2.push(...await recordsAt(client, named.slice(at, at + POSTS_AT_ONCE), progressed));
   const records = stored2.map((record) => heldRecord(record, sayFault)).filter((record) => record !== void 0);
   return { records, isWhole: records.length === stored2.length && !addresses.includes(void 0) };
 }
-async function recordsAt(client, addresses) {
+async function recordsAt(client, addresses, progressed) {
+  await progressed();
   try {
     return await client.lastMessages(STREAM, addresses.flatMap((address) => [SUBJECTS.post(address), SUBJECTS.fact("*", address)]));
   } catch (error) {
     if (!isMoreThanOneAnswer(error)) throw error;
   }
-  if (addresses.length === 1) return recordsOfOnePost(client, addresses[0]);
+  if (addresses.length === 1) return recordsOfOnePost(client, addresses[0], progressed);
   const half = Math.ceil(addresses.length / 2);
-  return [...await recordsAt(client, addresses.slice(0, half)), ...await recordsAt(client, addresses.slice(half))];
+  return [...await recordsAt(client, addresses.slice(0, half), progressed), ...await recordsAt(client, addresses.slice(half), progressed)];
 }
-async function recordsOfOnePost(client, address) {
+async function recordsOfOnePost(client, address, progressed) {
   const records = await client.lastMessages(STREAM, SUBJECTS.post(address));
   for (let from = 1; ; ) {
     const facts3 = await client.page(STREAM, SUBJECTS.fact("*", address), { from, most: INDEXED_AT_ONCE });
     if (facts3.length === 0) return records;
+    await progressed();
     records.push(...facts3);
     from = facts3.at(-1).seq + 1;
   }
@@ -21291,13 +21366,14 @@ function issuedMembers() {
   const members = /* @__PURE__ */ new Map();
   let next = 1;
   return {
-    since: async (client, sayFault) => {
+    since: async (client, sayFault, progressed) => {
       for (; ; ) {
         const entry = await client.first(`KV_${BUCKETS.issued}`, `$KV.${BUCKETS.issued}.>`, next);
         if (entry === null) break;
         next = entry.seq + 1;
         const { value: member } = readOr(entry.subject, () => SUBJECTS.issuedMember(entry.subject.slice(`$KV.${BUCKETS.issued}.`.length)), sayFault);
         if (member !== void 0) members.set(member.toString(), member);
+        await progressed();
       }
       return [...members.values()];
     }
@@ -21380,9 +21456,10 @@ async function publishedSuccessorOf(client, member) {
 }
 
 // src/nats/record.mjs
-async function recordFor(client, entry, { filters, sayFault }) {
+async function recordFor(client, entry, { filters, sayFault, progressed = async () => {
+} }) {
   const messages = /* @__PURE__ */ new Map();
-  for (const id of idsDecisionReads(entry)) messages.set(id.toString(), await messageAt2(client, id, { filters, sayFault }));
+  for (const id of idsDecisionReads(entry)) messages.set(id.toString(), await messageAt2(client, id, { filters, sayFault, progressed }));
   const refusal = requestOrUndefined(entry.name) === void 0 ? void 0 : await storedAt(client, SUBJECTS.refused(entry.owner, entry.name), () => true, sayFault);
   const thread2 = threadAskedOf(entry.name);
   const hadPost = thread2 !== void 0 && await hadPostIn(client, thread2, entry.owner);
@@ -21409,7 +21486,7 @@ async function hadPostIn(client, thread2, member) {
   for (const filter of SUBJECTS.ofMemberInThread(thread2, member)) if (await client.first(STREAM, filter) !== null) return true;
   return false;
 }
-async function messageAt2(client, id, { filters, sayFault }) {
+async function messageAt2(client, id, { filters, sayFault, progressed }) {
   const indexed = await storedAt(client, SUBJECTS.id(id), (text2) => addressOfMessage(id, text2), sayFault);
   if (indexed === void 0) return void 0;
   const found = await postIndexed(client, id, indexed.value, sayFault) ?? await postAmong(client, id, filters(), sayFault);
@@ -21424,7 +21501,7 @@ async function messageAt2(client, id, { filters, sayFault }) {
     return fact !== void 0;
   };
   for (const kind of FACT_KINDS) await added(kind);
-  for (let number = 1; await added(String(number)); number += 1) ;
+  for (let number = 1; await added(String(number)); number += 1) await progressed();
   return { address: found.address, post: () => given4(found.post), facts: () => heldFacts(facts3), log: () => heldLog(facts3) };
 }
 async function postIndexed(client, id, address, sayFault) {
@@ -21644,31 +21721,28 @@ async function wakeRecordAsRead2(client, member) {
 // src/nats/returning.mjs
 function natsReturnStore(client, sayFault) {
   return {
-    unreadOf: async (members, progressed) => {
-      const entries = await client.list(`KV_${BUCKETS.unread}`, members.map((member) => `${UNREAD_PREFIX}${SUBJECTS.unreadOf(member)}`), { lastPerSubject: true, headersOnly: true });
-      await progressed();
-      return entries.filter(isLive3).map((entry) => messageOfEntry(entry, sayFault)).filter((message) => message !== void 0);
-    },
-    append: async (decided2, progressed) => {
-      let written = 0;
-      for (const { fact, message: { address } } of decided2) {
-        if (await appendOutcome(client, { fact, address })) written += 1;
-        await client.removeKey(BUCKETS.unread, SUBJECTS.address(address));
+    unreadOf: async (members, progressed, most = Infinity) => {
+      const filters = members.map((member) => `${UNREAD_PREFIX}${SUBJECTS.unreadOf(member)}`);
+      const messages = [];
+      for (let after = 0; ; ) {
+        const entries = await client.list(`KV_${BUCKETS.unread}`, filters, { after, most, headersOnly: true });
         await progressed();
+        messages.push(...entries.filter(isLive3).map((entry) => messageOfEntry(entry, sayFault)).filter((message) => message !== void 0));
+        if (entries.length < most || messages.length >= most) return messages.slice(0, most);
+        after = entries.at(-1).seq;
       }
-      return written;
-    }
+    },
+    append: async (decided2, progressed) => (await sideBySide(decided2, returned, progressed)).filter(Boolean).length
   };
-}
-
-// src/forwarder/step-fault.mjs
-function stepFaultComesTo({ stop, fromReportingProgress, ofTheBoard }) {
-  if (stop) return "stopped";
-  if (fromReportingProgress || ofTheBoard) return "ends-the-pass";
-  return "stepped-past";
+  async function returned({ fact, message: { address } }) {
+    const isWritten2 = await appendOutcome(client, { fact, address });
+    await client.removeKey(BUCKETS.unread, SUBJECTS.address(address));
+    return isWritten2;
+  }
 }
 
 // src/nats/forwarding.mjs
+var MOST_RETURNED = 20;
 async function runNatsForwarder(config, { grants, input, watch, emit: emit2, signal, timing }) {
   const { clock, leases } = timing;
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: "forwarder", permissions: forwarderPermissions() });
@@ -21679,6 +21753,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
   const awaited = awaitedMessages(settled);
   const lists = publishedKeys(BUCKETS.addressable);
   const retirements = publishedKeys(BUCKETS.retired);
+  const mostReturned = watch === void 0 ? Infinity : MOST_RETURNED;
   const sayFault = sayingOnce(emit2);
   const putRecord = () => connection.whileOpen(async (client) => {
     const records = await client.bucket(BUCKETS.forwarders);
@@ -21694,7 +21769,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
     },
     open: async () => {
     },
-    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsNow: () => readGrants(grants), issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing)),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsNow: () => readGrants(grants), issued, settled, awaited, lists, retirements, mostReturned, sayFault, progressed, stopped }, timing)),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
@@ -21723,74 +21798,28 @@ async function forwarderRecords(client) {
   return found;
 }
 var [THE_LISTS, THE_RETIREMENTS] = ["the lists of whom each member may address", "the successors of retired members"];
-async function forwardOnce2(client, { grantsNow, issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing) {
-  const reported = reportedSteps(progressed);
-  const met = { sayFault, stopped, reported };
-  const followed = await madeInTurn([
-    [THE_LISTS, () => lists.follow(client, reported.progressed)],
-    [THE_RETIREMENTS, () => retirements.follow(client, reported.progressed)]
-  ], met);
+async function forwardOnce2(client, { grantsNow, issued, settled, awaited, lists, retirements, mostReturned, sayFault, progressed: report, stopped }, timing) {
+  const { step, decided: decided2, done } = passInSteps({ sayFault, progressed: report, stopped });
+  const now = () => timeText(timing.clock.now());
+  await step(THE_LISTS, (progressed) => lists.follow(client, progressed));
+  await step(THE_RETIREMENTS, (progressed) => retirements.follow(client, progressed));
   const grants = await grantsNow();
-  const nothing = { pass: { recorded: 0, acknowledged: 0, refused: 0 }, faults: grants.faults };
-  if (followed.stopped || (await madeInTurn([[THE_LISTS, () => lists.publish(client, listsGiven(grants), reported.progressed)]], met)).stopped) return { ...nothing, stopped: true };
-  return { ...await decidedAndFollowed(client, { grants, issued, settled, awaited, retirements, sayFault, progressed, stopped }, timing), faults: grants.faults };
+  await step(THE_LISTS, (progressed) => lists.publish(client, listsGiven(grants), progressed));
+  await decided2((progressed) => decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: now() }));
+  await step(THE_RETIREMENTS, (progressed) => retirements.publish(client, retirementsGiven(grants), progressed));
+  await step("the messages of retired members", (progressed) => returnedToSenders(natsReturnStore(client, sayFault), { grants, settled, now: now(), most: mostReturned, progressed }));
+  await step("the messages no session was in reach to read", (progressed) => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed }));
+  await step("the entries of threads", (progressed) => threadsPublished(client, { sayFault, progressed }));
+  return { ...done(), faults: grants.faults };
 }
-async function decidedAndFollowed(client, { grants, issued, settled, awaited, retirements, sayFault, progressed, stopped }, timing) {
-  const decided2 = await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) });
-  if (decided2.stopped) return decided2;
-  const { recorded: recorded2, ...ended2 } = await stepsAfterRequests(client, { grants, settled, awaited, retirements, sayFault, progressed, stopped }, timing);
-  return { pass: { ...decided2.pass, recorded: decided2.pass.recorded + recorded2 }, ...ended2 };
-}
-async function stepsAfterRequests(client, { grants, settled, awaited, retirements, sayFault, progressed, stopped }, timing) {
-  const reported = reportedSteps(progressed);
-  return madeInTurn([
-    [THE_RETIREMENTS, () => retirements.publish(client, retirementsGiven(grants), reported.progressed)],
-    ["the messages of retired members", () => returnedToSenders(natsReturnStore(client, sayFault), { grants, settled, now: timeText(timing.clock.now()), progressed: reported.progressed })],
-    ["the messages no session was in reach to read", () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed: reported.progressed })],
-    ["the entries of threads", () => threadsPublished(client, { sayFault, progressed: reported.progressed })]
-  ], { sayFault, stopped, reported });
-}
-async function madeInTurn(steps, met) {
-  let recorded2 = 0;
-  for (const [at, work] of steps) {
-    const made = await steppedPast(work, { at, ...met });
-    if (made.stopped) return { recorded: recorded2, stopped: true };
-    recorded2 += made.value ?? 0;
-  }
-  return { recorded: recorded2 };
-}
-async function steppedPast(work, { at, sayFault, stopped, reported }) {
-  try {
-    return { value: await work() };
-  } catch (error) {
-    const comesTo = stepFaultComesTo({ stop: stopped(error), fromReportingProgress: reported.threw(error), ofTheBoard: isOfTheBoard(error) });
-    if (comesTo === "stopped") return { stopped: true };
-    if (comesTo === "ends-the-pass") throw error;
-    sayFault(at, error);
-    return {};
-  }
-}
-function reportedSteps(progressed) {
-  const thrown = /* @__PURE__ */ new Set();
-  return {
-    progressed: async () => {
-      try {
-        await progressed();
-      } catch (error) {
-        thrown.add(error);
-        throw error;
-      }
-    },
-    threw: (error) => thrown.has(error)
-  };
-}
-async function decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now }) {
+async function decidedUnder(client, { grants, issued, sayFault, progressed: report, stopped, now }) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
-  const run2 = { grants, sayFault, now };
+  const { progressed, threw } = reportedSteps(report);
+  const run2 = { grants, sayFault, now, progressed, threw };
   try {
     const last = await lastWaiting(client, sayFault);
     if (last === null) return { pass };
-    const fromIssued = await ofAReadPastFaults(() => issued.since(client, sayFault), { at: "whom credentials were issued to", sayFault, otherwise: () => [] });
+    const fromIssued = await ofAReadPastFaults(() => issued.since(client, sayFault, progressed), { at: "whom credentials were issued to", sayFault, threw, otherwise: () => [] });
     const owners = byDigest(membersToDecide(requesters(grants), fromIssued));
     for await (const request of waitingThrough(client, last.seq, sayFault)) {
       const owner = owners.get(SUBJECTS.requestOwner(request.subject));
@@ -21820,12 +21849,12 @@ async function* waitingThrough(client, through, sayFault) {
 function byDigest(members) {
   return new Map(members.map((member) => [SUBJECTS.requestOwner(SUBJECTS.request(member, 0)), member]));
 }
-async function settledPastFaults(client, request, owner, { grants, sayFault, now }) {
-  const met = { at: `a request of ${owner}`, sayFault };
+async function settledPastFaults(client, request, owner, { grants, sayFault, now, progressed, threw }) {
+  const met = { at: `a request of ${owner}`, sayFault, threw };
   const appended = (decided3) => appendAndRemove(client, request, decided3, sayFault);
   const refusedFor = (error) => ({ decision: faultedDecision({ owner, name: nameOf(request, { owner, sayFault }) }, error) });
   const refusalAppended = (error) => pastFaults2(() => appended(refusedFor(error)), { ...met, otherwise: () => void 0 });
-  const decided2 = await ofAReadPastFaults(() => decisionOf(client, request, { owner, grants, now, sayFault }), { ...met, otherwise: refusedFor });
+  const decided2 = await ofAReadPastFaults(() => decisionOf(client, request, { owner, grants, now, sayFault, progressed }), { ...met, otherwise: refusedFor });
   return pastFaults2(() => appended(decided2), { ...met, otherwise: refusalAppended });
 }
 async function pastFaults2(work, met) {
@@ -21834,11 +21863,11 @@ async function pastFaults2(work, met) {
 async function ofAReadPastFaults(work, met) {
   return pastFaultsBut((error) => isOfTheBoard(error) && !(error instanceof NeverAnswered), work, met);
 }
-async function pastFaultsBut(endsThePass, work, { at, sayFault, otherwise }) {
+async function pastFaultsBut(endsThePass, work, { at, sayFault, threw = () => false, otherwise }) {
   try {
     return await work();
   } catch (error) {
-    if (endsThePass(error)) throw error;
+    if (threw(error) || endsThePass(error)) throw error;
     sayFault(at, error);
     return otherwise(error);
   }
@@ -21848,9 +21877,9 @@ function membersToDecide(fromGrants, fromIssued) {
   return [...fromGrants, ...fromIssued.filter((member) => !named.has(member.toString()))];
 }
 var CREDENTIAL = Object.freeze({ verifiedBy: "credential" });
-async function decisionOf(client, request, { owner, grants, now, sayFault }) {
+async function decisionOf(client, request, { owner, grants, now, sayFault, progressed }) {
   const entry = { owner, name: nameOf(request, { owner, sayFault }), text: textOf(request) };
-  const record = await recordFor(client, entry, { filters: () => postFiltersUnder(grants, owner), sayFault });
+  const record = await recordFor(client, entry, { filters: () => postFiltersUnder(grants, owner), sayFault, progressed });
   return { record, decision: decideRequest({ record, grants, entry, origin: CREDENTIAL, now }) };
 }
 async function appendAndRemove(client, request, { record, decision }, sayFault) {

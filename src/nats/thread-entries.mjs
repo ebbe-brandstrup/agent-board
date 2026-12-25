@@ -3,6 +3,7 @@ import { parseFactOf, parsePostOf } from '../records.mjs';
 import { entriesOf, parseLabel } from '../thread-listing.mjs';
 import { isOfTheBoard } from './failures.mjs';
 import { STREAM, THREADS } from './layout.mjs';
+import { reportedSteps, sideBySide } from './pass-steps.mjs';
 import { isMoreThanOneAnswer } from './settled-requests.mjs';
 import { textOf } from './stored-messages.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -72,18 +73,21 @@ export function entriesToWrite(thread, entries, held) {
  *
  * @param {object} client a forwarder's client
  * @param {{ sayFault: import('../forwarder/faults-said.mjs').SayFault, progressed: () => Promise<void> }} run
- *   `sayFault` is told each record that cannot be read, which is left out; `progressed` is called after each thread
- *   and at which a fault met in one thread, that is not the board's, is said and the rest go on. A thread that goes on
- *   changing as it is read ends this with the place as it was, so the next pass goes on from there
+ *   `sayFault` is told each record that cannot be read, which is left out, and each fault met in one thread that is
+ *   not the board's, past which the rest go on; `progressed` is called after each thread, and as the threads and the
+ *   records of one are looked up, however many there are. A thread that goes on changing as it is read ends this with
+ *   the place as it was, so the next pass goes on from there
+ * @throws what the server or the connection raised, and what `progressed` throws
  */
-export async function threadsPublished(client, { sayFault, progressed }) {
+export async function threadsPublished(client, { sayFault, progressed: report }) {
+  const { progressed, threw } = reportedSteps(report);
   const kept = await client.get(THREADS, SUBJECTS.threadsFollowed);
   let place = { through: publishedThrough(kept === null ? undefined : textOf(kept)), revision: kept?.seq ?? 0 };
   for (;;) {
     const facts = await client.page(STREAM, 'board.fact.>', { from: place.through + 1, most: FOLLOWED_AT_ONCE });
     if (facts.length === 0) return;
-    for (const { thread, recordedAt } of (await threadsChanged(client, facts, sayFault)).values()) {
-      if (!(await publishedPastFaults(client, thread, recordedAt, sayFault))) return;
+    for (const { thread, recordedAt } of (await threadsChanged(client, facts, { sayFault, progressed })).values()) {
+      if (!(await publishedPastFaults(client, thread, recordedAt, { sayFault, progressed, threw }))) return;
       await progressed();
     }
     const through = facts.at(-1).seq;
@@ -94,15 +98,16 @@ export async function threadsPublished(client, { sayFault, progressed }) {
 }
 
 /** Every thread a post that `facts` are about was ever in, each with the place of the last of those facts. */
-async function threadsChanged(client, facts, sayFault) {
+async function threadsChanged(client, facts, { sayFault, progressed }) {
   const posts = new Map();
   for (const { subject, seq } of facts) {
     const { value } = readOr(subject, () => SUBJECTS.parseFact(subject), sayFault);
     if (value !== undefined) posts.set(value.id.toString(), { id: value.id, recordedAt: seq });
   }
   const changed = new Map();
-  for (const { id, recordedAt } of posts.values()) {
-    for (const thread of await threadsEverOf(client, id, sayFault)) changed.set(thread.toString(), { thread, recordedAt: Math.max(recordedAt, changed.get(thread.toString())?.recordedAt ?? 0) });
+  const looked = await sideBySide([...posts.values()], async ({ id, recordedAt }) => ({ recordedAt, threads: await threadsEverOf(client, id, sayFault) }), progressed);
+  for (const { recordedAt, threads } of looked) {
+    for (const thread of threads) changed.set(thread.toString(), { thread, recordedAt: Math.max(recordedAt, changed.get(thread.toString())?.recordedAt ?? 0) });
   }
   return changed;
 }
@@ -119,11 +124,11 @@ async function threadsEverOf(client, id, sayFault) {
 }
 
 /** `threadPublished`, a fault met in the thread itself being said and the thread left as it was published, so it holds up no other. */
-async function publishedPastFaults(client, thread, recordedAt, sayFault) {
+async function publishedPastFaults(client, thread, recordedAt, { sayFault, progressed, threw }) {
   try {
-    return await threadPublished(client, thread, recordedAt, sayFault);
+    return await threadPublished(client, thread, recordedAt, { sayFault, progressed });
   } catch (error) {
-    if (isOfTheBoard(error)) throw error;
+    if (threw(error) || isOfTheBoard(error)) throw error;
     sayFault(`the thread ${thread}`, error);
     return true;
   }
@@ -138,56 +143,62 @@ async function publishedPastFaults(client, thread, recordedAt, sayFault) {
  *
  * @returns {Promise<boolean>} whether they are published; false where every try found the thread changing
  */
-async function threadPublished(client, thread, recordedAt, sayFault) {
+async function threadPublished(client, thread, recordedAt, run) {
   for (let tries = 0; tries < TRIES; tries += 1) {
     if (tries > 0) await client.clock.sleep(BETWEEN_TRIES_MS);
     const held = (await client.lastMessages(THREADS, SUBJECTS.entriesOfThread(thread))).map((entry) => ({ subject: entry.subject, seq: entry.seq, text: textOf(entry) }));
-    const { records, isWhole } = await recordsOfThread(client, thread, sayFault);
+    const { records, isWhole } = await recordsOfThread(client, thread, run);
     if (isWhole && records.every(({ place }) => place < recordedAt)) continue;
-    if (await isWritten(client, entriesToWrite(thread, entriesOf(thread, records), held))) return true;
+    if (await isWritten(client, entriesToWrite(thread, entriesOf(thread, records), held), run.progressed)) return true;
   }
   return false;
 }
 
-async function isWritten(client, { writes, superseded }) {
-  for (const { subject, of, after, text } of writes) if (await client.writeAfter(subject, text, { of, after }) === undefined) return false;
+async function isWritten(client, { writes, superseded }, progressed) {
+  for (const { subject, of, after, text } of writes) {
+    if (await client.writeAfter(subject, text, { of, after }) === undefined) return false;
+    await progressed();
+  }
   for (const seq of superseded) await client.jsm.streams.deleteMessage(THREADS, seq, false).catch(() => {});
   return true;
 }
 
 /** Every post that was ever in the thread and every fact about one, as `entriesOf` takes them, and whether the board says where each of them is. */
-async function recordsOfThread(client, thread, sayFault) {
+async function recordsOfThread(client, thread, { sayFault, progressed }) {
   const addresses = [];
   for (let from = 1; ;) {
     const indexed = await client.page(STREAM, SUBJECTS.postsEverIn(thread), { from, most: INDEXED_AT_ONCE });
     if (indexed.length === 0) break;
+    await progressed();
     from = indexed.at(-1).seq + 1;
     addresses.push(...indexed.map((entry) => readOr(entry.subject, () => SUBJECTS.parseAddress(entry.string()), sayFault).value));
   }
   const stored = [];
   const named = addresses.filter((address) => address !== undefined);
-  for (let at = 0; at < named.length; at += POSTS_AT_ONCE) stored.push(...await recordsAt(client, named.slice(at, at + POSTS_AT_ONCE)));
+  for (let at = 0; at < named.length; at += POSTS_AT_ONCE) stored.push(...await recordsAt(client, named.slice(at, at + POSTS_AT_ONCE), progressed));
   const records = stored.map((record) => heldRecord(record, sayFault)).filter((record) => record !== undefined);
   return { records, isWhole: records.length === stored.length && !addresses.includes(undefined) };
 }
 
 /** The records at `addresses`: asked for together, and where they are more than one answer holds, by halves, down to one post's facts a page at a time. */
-async function recordsAt(client, addresses) {
+async function recordsAt(client, addresses, progressed) {
+  await progressed();
   try {
     return await client.lastMessages(STREAM, addresses.flatMap((address) => [SUBJECTS.post(address), SUBJECTS.fact('*', address)]));
   } catch (error) {
     if (!isMoreThanOneAnswer(error)) throw error;
   }
-  if (addresses.length === 1) return recordsOfOnePost(client, addresses[0]);
+  if (addresses.length === 1) return recordsOfOnePost(client, addresses[0], progressed);
   const half = Math.ceil(addresses.length / 2);
-  return [...await recordsAt(client, addresses.slice(0, half)), ...await recordsAt(client, addresses.slice(half))];
+  return [...await recordsAt(client, addresses.slice(0, half), progressed), ...await recordsAt(client, addresses.slice(half), progressed)];
 }
 
-async function recordsOfOnePost(client, address) {
+async function recordsOfOnePost(client, address, progressed) {
   const records = await client.lastMessages(STREAM, SUBJECTS.post(address));
   for (let from = 1; ;) {
     const facts = await client.page(STREAM, SUBJECTS.fact('*', address), { from, most: INDEXED_AT_ONCE });
     if (facts.length === 0) return records;
+    await progressed();
     records.push(...facts);
     from = facts.at(-1).seq + 1;
   }

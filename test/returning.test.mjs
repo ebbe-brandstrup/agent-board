@@ -19,14 +19,14 @@ const CRITIC_RETIRED = grantsRetiring({ [critic]: lead });
 const NONE_RETIRED = grantsRetiring({});
 
 /**
- * One pass's walk, its asks answered from values: `unread`, the messages the board holds unread, and
+ * One pass's walk, its asks answered from values: `unread`, the messages the look answers, and
  * `written`, what the append answers. Gives the walk's result and each ask as text.
  */
-async function onePass({ grants, settled = settledRetirements(), unread = [], written = () => unread.length }) {
+async function onePass({ grants, settled = settledRetirements(), unread = [], written = () => unread.length, ...bound }) {
   const asks = [];
-  const result = await answeredWalk(returningPass({ grants, settled, now: NOW }), {
-    [RETURN_ASKS.unread]: ({ members }) => {
-      asks.push(`unread of ${members.join(', ')}`);
+  const result = await answeredWalk(returningPass({ grants, settled, now: NOW, ...bound }), {
+    [RETURN_ASKS.unread]: ({ members, most }) => {
+      asks.push(`unread of ${members.join(', ')}${most === Infinity ? '' : `, ${most} at most`}`);
       return unread;
     },
     [RETURN_ASKS.append]: ({ decided }) => {
@@ -64,6 +64,30 @@ test('a member whose returns were not appended is looked at again by the next pa
   };
   await assert.rejects(onePass({ grants: CRITIC_RETIRED, settled, unread: [{ id: P1, to: critic }], written: failing }), held);
   assert.deepEqual((await onePass({ grants: CRITIC_RETIRED, settled })).asks, ['unread of run/critic']);
+});
+
+test('a pass given a bound looks for no more messages than it, and settles its members only once a look finds fewer', async () => {
+  const settled = settledRetirements();
+  const aPass = (unread) => onePass({ grants: BOTH_RETIRED, settled, unread, most: 2 });
+  const returned = (id, by, successor) => `returned ${id} by ${by} to ${successor} at ${NOW}, of ${id}`;
+  const look = 'unread of run/builder, run/critic, 2 at most';
+  assert.deepEqual(await aPass([{ id: P1, to: critic }, { id: P2, to: builder }]), { result: 2, asks: [look, returned(P1, critic, lead), returned(P2, builder, other)] });
+  assert.deepEqual(await aPass([{ id: P3, to: critic }]), { result: 1, asks: [look, returned(P3, critic, lead)] });
+  assert.deepEqual(await aPass([]), { result: 0, asks: [] });
+});
+
+test("a member's messages are part-way returned from a pass that may have left some to the start of the next, whatever becomes of that one", async () => {
+  const settled = settledRetirements();
+  const failing = () => { throw new Error('the record is held'); };
+  const partWay = () => [critic, builder].map(settled.isPartWay);
+  const aPass = (more) => onePass({ grants: CRITIC_RETIRED, settled, unread: [{ id: P1, to: critic }], most: 1, ...more });
+  await aPass();
+  assert.deepEqual(partWay(), [true, false]);
+  await assert.rejects(aPass({ written: failing }));
+  assert.deepEqual(partWay(), [false, false], 'the next pass failed');
+  await aPass();
+  await aPass({ unread: [] });
+  assert.deepEqual(partWay(), [false, false], 'the next pass found none');
 });
 
 test('A68 a member whose retirement one pass finds undone is looked at again once it is retired again, to the same successor', async () => {

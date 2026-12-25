@@ -67,3 +67,13 @@ test('A68 a run says whom each message it finds posted is to, once, as it finds 
   await awaited.due(store, at30);
   assert.deepEqual(told, ['run/member-0', 'run/member-1', 'run/member-2']);
 });
+
+test('a message to a member whose messages are part-way returned is not due its undeliverable fact until they no longer are, and holds up no other', async () => {
+  const { store, progressed } = boardOfMessages(2);
+  let partWay = ['run/member-0'];
+  const awaited = awaitedMessages({ posted: () => {}, isPartWay: (to) => partWay.includes(to.toString()) });
+  const due = async () => (await awaited.due(store, { now: at(30), bound: BOUND, sayFault: () => {}, progressed })).map(({ to }) => to.toString());
+  assert.deepEqual(await due(), ['run/member-1']);
+  partWay = [];
+  assert.deepEqual(await due(), ['run/member-0', 'run/member-1']);
+});
