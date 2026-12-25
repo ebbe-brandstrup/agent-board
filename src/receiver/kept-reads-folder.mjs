@@ -1,7 +1,7 @@
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ULID_SOURCE } from '../ids.mjs';
-import { isStale, keptReadsFolders } from './kept-reads.mjs';
+import { boardName, isStale, keptReadsFolders } from './kept-reads.mjs';
 
 const KEPT_ID = new RegExp(`^${ULID_SOURCE}$`);
 
@@ -10,15 +10,17 @@ const KEPT_ID = new RegExp(`^${ULID_SOURCE}$`);
  * (`keptReadsFolders`), when it was kept being the file's modification time. One file per id lets a
  * door and the member's receiver keep and let go ids at once without either losing the other's.
  *
- * `letGoStale` lets go every read of the board kept for `KEPT_FOR_MS` (`isStale`), for any member,
+ * `letGoStale` lets go every read of the board kept for its `keptReadsFor` (`isStale`), for any member,
  * so a member that never runs on this machine again leaves no read kept for ever.
  *
- * @param {{ stateFolder: string, board: string, member: { toString: () => string } }} place as
- *   `keptReadsFolders` takes it
+ * @param {Readonly<import('../config.mjs').LocalBoard | import('../config.mjs').NatsBoard> & { stateFolder: string }} config
+ *   the board's configuration as `readConfig` answers it, which names the board (`boardName`), where
+ *   this run keeps what it keeps, and how long a read is kept, its `keptReadsFor`
+ * @param {{ toString: () => string }} member
  * @returns {import('./read-door.mjs').KeptReads}
  */
-export function keptReadsIn(place) {
-  const folders = keptReadsFolders(place);
+export function keptReadsIn(config, member) {
+  const folders = keptReadsFolders({ stateFolder: config.stateFolder, board: boardName(config), member });
   return {
     held: async () => (await heldIn(folders.member)).map(({ id }) => id),
     keep: async (ids) => {
@@ -32,7 +34,7 @@ export function keptReadsIn(place) {
     letGoStale: async (now) => {
       for (const member of await entriesOf(folders.board)) {
         const folder = path.join(folders.board, member);
-        for (const { id, keptAt } of await heldIn(folder)) if (isStale(keptAt, now)) await rm(path.join(folder, id), { force: true });
+        for (const { id, keptAt } of await heldIn(folder)) if (isStale(keptAt, now, config.keptReadsFor)) await rm(path.join(folder, id), { force: true });
       }
     },
   };

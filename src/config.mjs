@@ -4,7 +4,7 @@ import { kinded } from './shape.mjs';
 import { checkedLeases } from './timing.mjs';
 
 /** The board's settings, which every adapter's configuration takes. */
-const SETTINGS = { wakeInterval: 'milliseconds?', leases: 'object?' };
+const SETTINGS = { wakeInterval: 'milliseconds?', keptReadsFor: 'milliseconds?', leases: 'object?' };
 
 /** The fields each adapter's configuration takes besides `adapter`. */
 const ADAPTERS = {
@@ -17,6 +17,13 @@ const ADAPTERS = {
  * wake is a model turn, so a run of messages costs a turn per interval rather than per message.
  */
 export const DEFAULT_WAKE_INTERVAL_MS = 10_000;
+
+/**
+ * How long a read the board has not answered is kept on this machine to be asked for again, where a
+ * configuration sets none: a year. It is a horizon past which a read is given up, not a lease: no
+ * holder renews it and nothing waits on it, so it is compared with a time and never given to a timer.
+ */
+export const DEFAULT_KEPT_READS_FOR_MS = 365 * 24 * 60 * 60_000;
 
 const REFUSAL = { code: 'bad-config', what: 'the board configuration' };
 
@@ -41,8 +48,8 @@ const PLATFORMS = {
 };
 
 /**
- * @typedef {{ adapter: 'local', folder: string, wakeInterval: number, leases?: object }} LocalBoard
- * @typedef {{ adapter: 'nats', server: string, issuer: string, ca?: string, wakeInterval: number, leases?: object }} NatsBoard
+ * @typedef {{ adapter: 'local', folder: string, wakeInterval: number, keptReadsFor: number, leases?: object }} LocalBoard
+ * @typedef {{ adapter: 'nats', server: string, issuer: string, ca?: string, wakeInterval: number, keptReadsFor: number, leases?: object }} NatsBoard
  */
 
 /**
@@ -62,7 +69,9 @@ const PLATFORMS = {
  * of the account its members' credentials are issued for, and, for `tls://` or `nats://`, where its
  * server's certificate authority is not one the system trusts, that authority's file as `ca`.
  * Either board's `wakeInterval` is the shortest time, in milliseconds, between two wakes of a
- * member's session, `DEFAULT_WAKE_INTERVAL_MS` where it sets none. Either board's optional `leases`
+ * member's session, `DEFAULT_WAKE_INTERVAL_MS` where it sets none, and its `keptReadsFor` how long, in
+ * milliseconds, a read the board has not answered is kept on this machine to be asked for again,
+ * `DEFAULT_KEPT_READS_FOR_MS` where it sets none. Either board's optional `leases`
  * sets the length in milliseconds of any of the leases `timingOf` names; it is returned as set.
  * Either is returned with `stateFolder`, where this run's commands keep what they keep on this machine.
  *
@@ -76,7 +85,7 @@ const PLATFORMS = {
  * @throws {BoardRefusal} `bad-config` for a `BOARD_CONFIG` without an absolute `BOARD_STATE`, a
  *   `BOARD_STATE` without `BOARD_CONFIG`, a local board named by `BOARD_CONFIG` with no `folder`, a `BOARD_CONFIG` naming no file, a file that cannot be
  *   read or is not JSON, an unknown adapter or key, a missing or empty field, or a `folder` that is
- *   not an absolute path, a `wakeInterval` or a lease that is not a whole number of milliseconds above
+ *   not an absolute path, a `wakeInterval`, a `keptReadsFor` or a lease that is not a whole number of milliseconds above
  *   0, a lease that is unknown, a NATS
  *   `issuer` that is not an account's public key, a NATS `server` that is not reached encrypted or not
  *   on this machine, or a `ca` with a WebSocket server
@@ -92,6 +101,7 @@ export function readConfig({ env, platform, readFile, homedir }) {
     ...board,
     stateFolder: place.state,
     wakeInterval: configured.wakeInterval ?? DEFAULT_WAKE_INTERVAL_MS,
+    keptReadsFor: configured.keptReadsFor ?? DEFAULT_KEPT_READS_FOR_MS,
     ...(leases === undefined ? {} : { leases: Object.freeze(checkedLeases(leases)) }),
   });
 }

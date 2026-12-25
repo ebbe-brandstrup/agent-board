@@ -716,17 +716,26 @@ files run the same paths on each real board and folder, which bounds that. It is
 fixture is found answering as no board does: the unit would then be steps that ask for values, as the receiver's walk
 and the read step are.
 
-## A read the board never answers is let go after seven days
+## A read the board never answers is let go in the end
 
 A read a session's model was shown is kept on the machine where it was shown, before anything waits on the board, and
 asked for again by a later read step of the same member there: a door's, or that member's receiver's once it is armed
-and after each renewal of its lease. Where no such step reaches the board within seven days, as for a member that never
+and after each renewal of its lease. Where no such step reaches the board within its
+`keptReadsFor`, a year where the configuration sets none, as for a member that never
 runs there again or a board out of reach all that time, the read is let go by the next read step of any member of the
 board there, after that step's own asks, and its sender's undeliverable fact says no session was in reach to read the
 message, though a model read it. A read neither kept nor answered is lost, and so, on Claude Code and Codex, whose
 prompt no later event shows again, is one whose step fails before it reads what was shown, as where the configuration
 cannot be read. The session's user is told, but for agy's. Revisit when something that outlives a member's sessions on a
 machine, such as the local forwarder or a door of its own, can carry a kept read to the board.
+
+## pi can both run a wake and put it back into the editor
+
+Where pi's model answers just as Escape is pressed, pi 1.11.0 both enters a queued wake into the conversation and puts
+its text into the editor. The board records one read and does not hand the message again, as it entered the
+conversation, but a user who sends what the editor holds shows it to the model a second time. Only pi can keep a
+message it has run out of the editor; taking it out from the board's extension would mean editing what the user is
+typing. The owner has accepted this. Revisit when a pi release no longer does both.
 
 ## A lost answer to a release can hand a pi session one message twice
 

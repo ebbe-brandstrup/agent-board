@@ -29,7 +29,9 @@ A local board's file names the board's folder by absolute path. In the user's ow
 ```
 
 On either board the configuration may also set `wakeInterval`, the fewest milliseconds between two wakes of a member's session (see
-[Messages reaching a session](#messages-reaching-a-session)), and `leases`, the length in milliseconds of any of the
+[Messages reaching a session](#messages-reaching-a-session)); `keptReadsFor`, how many milliseconds a read the board has not
+answered is kept on the machine to be asked for again (31536000000, a year, where it is not set;
+of two configurations of one board that share a state folder, the shorter applies to both); and `leases`, the length in milliseconds of any of the
 leases the board keeps. Each lease tells one state from another by time: `forwarder`, a forwarder making progress from
 one that is not (10 s); `idle`, a board in use from one that is not (5 min), the idle length the board gives a local forwarder it starts, where
 `board forward --idle <ms>` sets one for a forwarder run by hand; `presence`, a member whose receiver runs from one whose receiver does not (30 s);
@@ -438,7 +440,8 @@ Codex do in a hook the prompt waits on for 5 seconds at most, or, as pi's door d
 carried once the model has answered it; a harness whose events carry only what was typed, as agy's do, reads the steps
 the model was shown from the session's transcript. A read the board cannot record yet, as while no forwarder runs, waits among the
 member's requests until it is. One the board could not be asked for is kept on the machine, its message's id alone, under
-`agent-board` in the state folder, and asked for again for up to seven days.
+`agent-board` in the state folder, and asked for again for as long as
+`keptReadsFor` says, a year where the configuration sets none.
 
 **An answer that carries a fact or a state says what it means.** An agent learns the board from its answers, not
 from this document. Where the board holds that no session of a message's recipient was in reach to read it, `board facts`

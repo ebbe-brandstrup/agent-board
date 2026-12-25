@@ -10,14 +10,6 @@ import path from 'node:path';
  */
 
 /**
- * How long an id is kept with no answer: past it, the read is let go by the next read step of any
- * member of the board on this machine, after that step's own asks, so a member's own stale read is
- * asked for a last time where its step reaches it before its deadline. It bounds what a member's
- * kept reads hold where the board is never reached again, or the member never runs again.
- */
-export const KEPT_FOR_MS = 7 * 24 * 60 * 60_000;
-
-/**
  * @typedef {{ id: string, answered: 'read' | 'queued' } | { id: string, refused: string, message: string, ofTheMessage: boolean } | { id: string, failed: string } | { id: string, unanswered: string, gaveUp?: true }} ReadAnswer
  *   what one ask to mark a message read came to: recorded read, or held by the board for its
  *   forwarder; refused, with the refusal's code, its own words and whether its maker marked it as
@@ -65,12 +57,19 @@ export function settles(answer) {
 }
 
 /**
- * @param {number} keptAt milliseconds since the epoch at which the id was kept
+ * How long an id is kept with no answer is the board's `keptReadsFor`, given as `keptFor`: past it,
+ * the read is let go by the next read step of any member of the board on this machine, after that
+ * step's own asks, so a member's own stale read is asked for a last time where its step reaches it
+ * before its deadline. It bounds what a member's kept reads hold where the board is never reached
+ * again, or the member never runs again.
+ *
+ * @param {number} keptAt when the id was kept, in milliseconds since the epoch
  * @param {number} now
- * @returns {boolean} whether the id has been kept for `KEPT_FOR_MS`, so it is let go
+ * @param {number} keptFor the board's `keptReadsFor`, in milliseconds
+ * @returns {boolean} whether the id has been kept for `keptFor`, so it is let go
  */
-export function isStale(keptAt, now) {
-  return now - keptAt >= KEPT_FOR_MS;
+export function isStale(keptAt, now, keptFor) {
+  return now - keptAt >= keptFor;
 }
 
 function digest(text) {

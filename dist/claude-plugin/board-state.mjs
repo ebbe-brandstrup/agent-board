@@ -4070,12 +4070,13 @@ function checkedLeases(settings) {
 }
 
 // src/config.mjs
-var SETTINGS = { wakeInterval: "milliseconds?", leases: "object?" };
+var SETTINGS = { wakeInterval: "milliseconds?", keptReadsFor: "milliseconds?", leases: "object?" };
 var ADAPTERS = {
   local: { folder: "text?", ...SETTINGS },
   nats: { server: "text", issuer: "text", ca: "text?", ...SETTINGS }
 };
 var DEFAULT_WAKE_INTERVAL_MS = 1e4;
+var DEFAULT_KEPT_READS_FOR_MS = 365 * 24 * 60 * 6e4;
 var REFUSAL7 = { code: "bad-config", what: "the board configuration" };
 var PLATFORMS = {
   win32: {
@@ -4103,6 +4104,7 @@ function readConfig({ env, platform, readFile: readFile6, homedir: homedir2 }) {
     ...board,
     stateFolder: place.state,
     wakeInterval: configured.wakeInterval ?? DEFAULT_WAKE_INTERVAL_MS,
+    keptReadsFor: configured.keptReadsFor ?? DEFAULT_KEPT_READS_FOR_MS,
     ...leases === void 0 ? {} : { leases: Object.freeze(checkedLeases(leases)) }
   });
 }
@@ -20475,7 +20477,6 @@ import path18 from "node:path";
 // src/receiver/kept-reads.mjs
 import { createHash as createHash4 } from "node:crypto";
 import path17 from "node:path";
-var KEPT_FOR_MS = 7 * 24 * 60 * 6e4;
 function keptReadsFolders({ stateFolder, board, member }) {
   const boardFolder2 = path17.join(stateFolder, "agent-board", "kept-reads", digest2(board));
   return { board: boardFolder2, member: path17.join(boardFolder2, digest2(member.toString())) };
@@ -20486,8 +20487,8 @@ function boardName(config) {
 function settles(answer) {
   return "answered" in answer || "refused" in answer && answer.ofTheMessage;
 }
-function isStale(keptAt, now) {
-  return now - keptAt >= KEPT_FOR_MS;
+function isStale(keptAt, now, keptFor) {
+  return now - keptAt >= keptFor;
 }
 function digest2(text2) {
   return createHash4("sha256").update(text2).digest("hex").slice(0, 32);
@@ -20495,8 +20496,8 @@ function digest2(text2) {
 
 // src/receiver/kept-reads-folder.mjs
 var KEPT_ID = new RegExp(`^${ULID_SOURCE}$`);
-function keptReadsIn(place) {
-  const folders = keptReadsFolders(place);
+function keptReadsIn(config, member) {
+  const folders = keptReadsFolders({ stateFolder: config.stateFolder, board: boardName(config), member });
   return {
     held: async () => (await heldIn2(folders.member)).map(({ id }) => id),
     keep: async (ids) => {
@@ -20508,9 +20509,9 @@ function keptReadsIn(place) {
       for (const id of ids) await rm6(path18.join(folders.member, id), { force: true });
     },
     letGoStale: async (now) => {
-      for (const member of await entriesOf2(folders.board)) {
-        const folder = path18.join(folders.board, member);
-        for (const { id, keptAt } of await heldIn2(folder)) if (isStale(keptAt, now)) await rm6(path18.join(folder, id), { force: true });
+      for (const member2 of await entriesOf2(folders.board)) {
+        const folder = path18.join(folders.board, member2);
+        for (const { id, keptAt } of await heldIn2(folder)) if (isStale(keptAt, now, config.keptReadsFor)) await rm6(path18.join(folder, id), { force: true });
       }
     }
   };
@@ -20658,7 +20659,7 @@ function processIo() {
       });
     },
     clock: systemClock,
-    keptReads: async (member) => keptReadsIn({ stateFolder: config().stateFolder, board: boardName(config()), member }),
+    keptReads: async (member) => keptReadsIn(config(), member),
     readFile: (file) => readFile5(file, "utf8"),
     writeFile: async (file, text2) => {
       await mkdir3(path19.dirname(file), { recursive: true });

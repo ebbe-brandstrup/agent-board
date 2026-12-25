@@ -10,6 +10,7 @@ const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.co
 
 /** The interval a board's receivers wait between waking their sessions where its configuration sets none. */
 const DEFAULT_WAKE_INTERVAL = 10_000;
+const A_YEAR = 365 * 24 * 60 * 60_000;
 
 function noFile(path) {
   throw Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), { code: 'ENOENT' });
@@ -30,14 +31,14 @@ const posix = (overrides = {}) => ({ env: {}, platform: 'linux', homedir: posixH
 
 test('with no configuration file the board is the local board in the default state folder', () => {
   const { readFile, asked } = filesReader({});
-  assert.deepEqual(readConfig(posix({ readFile })), { adapter: 'local', folder: '/home/member/.local/state/board', stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(posix({ readFile })), { adapter: 'local', folder: '/home/member/.local/state/board', stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL, keptReadsFor: A_YEAR });
   assert.deepEqual(asked, ['/home/member/.config/board/config.json']);
 });
 
 test('the XDG variables move both the configuration file and the default folder', () => {
   const { readFile, asked } = filesReader({});
   const env = { XDG_CONFIG_HOME: '/xdg/config', XDG_STATE_HOME: '/xdg/state' };
-  assert.deepEqual(readConfig(posix({ env, readFile })), { adapter: 'local', folder: '/xdg/state/board', stateFolder: '/xdg/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(posix({ env, readFile })), { adapter: 'local', folder: '/xdg/state/board', stateFolder: '/xdg/state', wakeInterval: DEFAULT_WAKE_INTERVAL, keptReadsFor: A_YEAR });
   assert.deepEqual(asked, ['/xdg/config/board/config.json']);
 });
 
@@ -47,7 +48,7 @@ for (const env of [
 ]) {
   test(`empty or relative XDG variables are ignored, as the XDG specification says: ${JSON.stringify(env)}`, () => {
     const { readFile, asked } = filesReader({});
-    assert.deepEqual(readConfig(posix({ env, readFile })), { adapter: 'local', folder: '/home/member/.local/state/board', stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL });
+    assert.deepEqual(readConfig(posix({ env, readFile })), { adapter: 'local', folder: '/home/member/.local/state/board', stateFolder: '/home/member/.local/state', wakeInterval: DEFAULT_WAKE_INTERVAL, keptReadsFor: A_YEAR });
     assert.deepEqual(asked, ['/home/member/.config/board/config.json']);
   });
 }
@@ -63,6 +64,7 @@ test('BOARD_CONFIG names the configuration file in place of the standard locatio
     issuer: ISSUER,
     stateFolder: '/runs/one/state',
     wakeInterval: DEFAULT_WAKE_INTERVAL,
+    keptReadsFor: A_YEAR,
   });
   assert.deepEqual(asked, ['/elsewhere/board.json']);
 });
@@ -100,16 +102,16 @@ const withFile = (content) => {
 };
 
 test('a folder field names the local board folder', () => {
-  assert.deepEqual(readConfig(withFile({ adapter: 'local', folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', stateFolder: STATE, wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(withFile({ adapter: 'local', folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', stateFolder: STATE, wakeInterval: DEFAULT_WAKE_INTERVAL, keptReadsFor: A_YEAR });
 });
 
 test('a configuration with no adapter is the local board', () => {
-  assert.deepEqual(readConfig(withFile({ folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', stateFolder: STATE, wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(withFile({ folder: '/srv/board' })), { adapter: 'local', folder: '/srv/board', stateFolder: STATE, wakeInterval: DEFAULT_WAKE_INTERVAL, keptReadsFor: A_YEAR });
 });
 
 test('a nats configuration keeps its certificate authority', () => {
   const nats = { adapter: 'nats', server: 'tls://board.example', issuer: ISSUER, ca: '/etc/board/ca.pem' };
-  assert.deepEqual(readConfig(withFile(nats)), { ...nats, stateFolder: STATE, wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(withFile(nats)), { ...nats, stateFolder: STATE, wakeInterval: DEFAULT_WAKE_INTERVAL, keptReadsFor: A_YEAR });
 });
 
 test('a nats server is reached encrypted, or unencrypted only on this machine', () => {
@@ -123,7 +125,16 @@ test("a board's wake interval is its configuration's whole number of millisecond
   assert.equal(readConfig(withFile({ adapter: 'nats', server: 'tls://board.example', issuer: ISSUER, wakeInterval: 1 })).wakeInterval, 1);
 });
 
+test("how long a board keeps a read it has not answered is its configuration's whole number of milliseconds, on either adapter, a year where it sets none", () => {
+  assert.equal(readConfig(withFile({ adapter: 'local', folder: '/srv/board', keptReadsFor: 2 * A_YEAR })).keptReadsFor, 2 * A_YEAR);
+  assert.equal(readConfig(withFile({ adapter: 'nats', server: 'tls://board.example', issuer: ISSUER, keptReadsFor: 1 })).keptReadsFor, 1);
+  assert.equal(readConfig(withFile({ folder: '/srv/board' })).keptReadsFor, A_YEAR);
+});
+
 const refusals = {
+  'a time to keep reads of 0': { keptReadsFor: 0 },
+  'a time to keep reads with a fraction of a millisecond': { keptReadsFor: 1.5 },
+  'a time to keep reads that is text': { keptReadsFor: '1y' },
   'a wake interval of 0': { wakeInterval: 0 },
   'a negative wake interval': { wakeInterval: -5 },
   'a wake interval with a fraction of a millisecond': { wakeInterval: 1.5 },
@@ -165,14 +176,14 @@ const windows = (overrides) => ({ env: {}, platform: 'win32', homedir: 'C:\\Home
 test('on Windows the configuration is under APPDATA and the default folder under LOCALAPPDATA', () => {
   const { readFile, asked } = filesReader({});
   const env = { APPDATA: 'D:\\Roaming', LOCALAPPDATA: 'E:\\Local' };
-  assert.deepEqual(readConfig(windows({ env, readFile })), { adapter: 'local', folder: 'E:\\Local\\board', stateFolder: 'E:\\Local', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(windows({ env, readFile })), { adapter: 'local', folder: 'E:\\Local\\board', stateFolder: 'E:\\Local', wakeInterval: DEFAULT_WAKE_INTERVAL, keptReadsFor: A_YEAR });
   assert.deepEqual(asked, ['D:\\Roaming\\board\\config.json']);
 });
 
 for (const env of [{}, { APPDATA: '', LOCALAPPDATA: 'Local' }, { APPDATA: 'Roaming', LOCALAPPDATA: '' }]) {
   test(`on Windows an unset, empty or relative APPDATA or LOCALAPPDATA falls back under the home folder: ${JSON.stringify(env)}`, () => {
     const { readFile, asked } = filesReader({});
-    assert.deepEqual(readConfig(windows({ env, readFile })), { adapter: 'local', folder: 'C:\\Home\\m\\AppData\\Local\\board', stateFolder: 'C:\\Home\\m\\AppData\\Local', wakeInterval: DEFAULT_WAKE_INTERVAL });
+    assert.deepEqual(readConfig(windows({ env, readFile })), { adapter: 'local', folder: 'C:\\Home\\m\\AppData\\Local\\board', stateFolder: 'C:\\Home\\m\\AppData\\Local', wakeInterval: DEFAULT_WAKE_INTERVAL, keptReadsFor: A_YEAR });
     assert.deepEqual(asked, ['C:\\Home\\m\\AppData\\Roaming\\board\\config.json']);
   });
 }
@@ -180,7 +191,7 @@ for (const env of [{}, { APPDATA: '', LOCALAPPDATA: 'Local' }, { APPDATA: 'Roami
 test('on Windows a folder field must be a Windows absolute path', () => {
   const env = { BOARD_CONFIG: 'C:\\c.json', BOARD_STATE: 'F:\\run\\state' };
   const absolute = filesReader({ 'C:\\c.json': JSON.stringify({ folder: 'D:\\board' }) });
-  assert.deepEqual(readConfig(windows({ env, readFile: absolute.readFile })), { adapter: 'local', folder: 'D:\\board', stateFolder: 'F:\\run\\state', wakeInterval: DEFAULT_WAKE_INTERVAL });
+  assert.deepEqual(readConfig(windows({ env, readFile: absolute.readFile })), { adapter: 'local', folder: 'D:\\board', stateFolder: 'F:\\run\\state', wakeInterval: DEFAULT_WAKE_INTERVAL, keptReadsFor: A_YEAR });
   for (const folder of ['board', '/board']) {
     const relative = filesReader({ 'C:\\c.json': JSON.stringify({ folder }) });
     assert.throws(() => readConfig(windows({ env, readFile: relative.readFile })), refusedAs('bad-config'), folder);

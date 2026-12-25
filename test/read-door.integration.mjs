@@ -28,7 +28,7 @@ const messageSaying = (text) => {
 };
 
 /** The critic's kept reads, in a state folder of the case's own. */
-const keptHere = async () => keptReadsIn({ stateFolder: await scratch(), board: 'local /srv/board', member: critic });
+const keptHere = async () => keptReadsIn({ adapter: 'local', folder: '/srv/board', stateFolder: await scratch(), keptReadsFor: 60_000 }, critic);
 
 /** A board that refuses each read in `refusals` with the refusal it holds for the id, and records every other. */
 function boardRefusing(refusals = {}) {

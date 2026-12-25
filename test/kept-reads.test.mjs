@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { MemberId } from '../src/member-id.mjs';
-import { boardName, isStale, KEPT_FOR_MS, keptReadsFolders, settles } from '../src/receiver/kept-reads.mjs';
+import { boardName, isStale, keptReadsFolders, settles } from '../src/receiver/kept-reads.mjs';
 
 const [critic, builder] = [MemberId.parse('run/critic'), MemberId.parse('run/builder')];
 
@@ -11,8 +11,10 @@ test('an answer about the message settles its read, and one about the board, the
   assert.deepEqual([settling.map(settles), keeping.map(settles)], [settling.map(() => true), keeping.map(() => false)]);
 });
 
-test('a read kept for the whole of its time is stale, and one kept a moment less is not', () => {
-  assert.deepEqual([isStale(0, KEPT_FOR_MS - 1), isStale(0, KEPT_FOR_MS)], [false, true]);
+test('a read kept for the whole of the time its board keeps reads is stale, and one kept a moment less is not, a year as well as a minute', () => {
+  const A_YEAR = 365 * 24 * 60 * 60_000;
+  assert.deepEqual([isStale(0, A_YEAR - 1, A_YEAR), isStale(0, A_YEAR, A_YEAR)], [false, true]);
+  assert.deepEqual([isStale(0, 59_999, 60_000), isStale(0, 60_000, 60_000)], [false, true]);
 });
 
 test('the reads of two boards on one machine, or two members of one board, are kept apart, and those of one board under one folder', () => {

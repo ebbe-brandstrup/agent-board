@@ -12,8 +12,8 @@ import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from './step-wait.
  * @property {() => Promise<string[]>} held each id kept
  * @property {(ids: string[]) => Promise<void>} keep keeps each id, where it is not kept already
  * @property {(ids: string[]) => Promise<void>} letGo lets each id go, where it is kept
- * @property {(now: number) => Promise<void>} letGoStale lets go each read of the board kept for
- *   `KEPT_FOR_MS` by any member (`isStale`)
+ * @property {(now: number) => Promise<void>} letGoStale lets go each read of the board kept by any
+ *   member for the board's `keptReadsFor` (`isStale`)
  */
 
 /**

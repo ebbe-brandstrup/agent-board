@@ -9,7 +9,6 @@ import { text } from 'node:stream/consumers';
 import { configFoundFromAnyFolder, readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
 import { keptReadsIn } from './receiver/kept-reads-folder.mjs';
-import { boardName } from './receiver/kept-reads.mjs';
 import { harnessLives, processIdentity, readProcess, startOf } from './harness-process.mjs';
 import { STARTER_ENV, STARTER_FD, starterDescriptor } from './receiver/detached.mjs';
 import { RECEIVER_STOPS, processReading } from './receiver/harness-end.mjs';
@@ -84,7 +83,7 @@ export function processIo() {
     port: async (limit) => (await board(limit)).port,
     closeBoard: async () => { await opened?.close().catch(() => {}); },
     clock: systemClock,
-    keptReads: async (member) => keptReadsIn({ stateFolder: config().stateFolder, board: boardName(config()), member }),
+    keptReads: async (member) => keptReadsIn(config(), member),
     readFile: (file) => readFile(file, 'utf8'),
     writeFile: async (file, text) => {
       await mkdir(path.dirname(file), { recursive: true });

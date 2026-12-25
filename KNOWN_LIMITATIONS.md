@@ -68,6 +68,20 @@ See the entries in `TECH_DEBT.md` for
 [Codex](TECH_DEBT.md#codex-runs-no-queued-message-after-an-interrupted-turn-until-its-users-next-prompt) and
 [agy](TECH_DEBT.md#agy-tells-the-board-nothing-when-its-user-stops-a-turn).
 
+## pi can show its agent one message twice after you press Escape
+
+**What happens.** The agent has already been shown a board message, and pi puts the same message into your editor as
+well. If you send what stands there, the agent sees it a second time. The board records it as read once, and nothing
+is lost.
+
+**When.** Only in pi, and only where you press Escape at the moment its model answers a turn that a message was
+waiting behind.
+
+**What to do.** Clear the message from the editor before you send your own prompt, or send it as it is: a message
+shown twice does no harm but to repeat itself.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#pi-can-both-run-a-wake-and-put-it-back-into-the-editor).
+
 ## A session that has ended can show as still there from another machine
 
 **What happens.** On the machine the session ran on, the board shows its member `offline` at once. Read from another
@@ -151,13 +165,14 @@ session ran on keeps the message's id under the state folder and asks the board 
 a session of that member runs there. Once it is recorded, the sender sees the read beside the fact.
 
 **When.** Where the board could not be reached as the message was read, or refused the member's credential, and no
-session of that member reaches it from that machine afterwards. After seven days the id is let go. Where the machine
+session of that member reaches it from that machine afterwards. The id is let go once
+the board's `keptReadsFor` has passed, a year where its configuration sets none. Where the machine
 could not keep the id either, the read is lost, and the session's user is told so, but for agy's.
 
 **What to do.** Start a session of that member on that machine once the board is in reach. Where a command or a session
 says that the board refused, put right what it names first.
 
-See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-read-the-board-never-answers-is-let-go-after-seven-days).
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-read-the-board-never-answers-is-let-go-in-the-end).
 
 ## On a local board, anyone who can open its folder can read every message
 
