@@ -293,7 +293,7 @@ credential over 1 MiB, which no setting changes, so the board asks an installati
 (`max_control_line`) and the issuer refuses a credential longer than 4 KiB under it (`too-large`). Measured by encoding
 the credential the issuer mints for a reader of every other member: with ids of 14 characters such as `team/member-07` a
 recorder reads at most 763 members, and with ids of 7 characters such as `a/b-007`, about 820; most of each permission is
-the subject around the id, so shorter ids gain little. A member that may post lists fewer filters, and reads up to about
+the subject around the id, so shortening an id that is already short gains little. A member that may post lists fewer filters, and reads up to about
 1,380 with the 14-character ids. Reading a member's inbox as well costs more than reading its posts: with the inbox and the
 posts of every other member granted, a recorder with those ids holds 314 members.
 
@@ -304,8 +304,7 @@ A coordinator that may post to its agents and is granted their inboxes, measured
 | 28 and 47 characters | 369 | 579 |
 | 9 and 15 characters | 490 | 765 |
 
-How many depends on the length of the agents' ids and on what is granted for each; which of them the coordinator may
-post to adds nothing.
+Which of its agents the coordinator may post to adds nothing.
 
 What is owed is what a long line and a long credential cost, measured on nats-server 2.15.3:
 
