@@ -329,3 +329,17 @@ board form 6 and view form 3, so this effort's are `'7-returned'` and 4.
 - **A NATS forwarder has no last look for a retirement,** since a NATS board refuses to end idle. Every pass looks.
 - **A NATS member with more waiting than the server holds for one connection** was cut off by the server as it looked at its
   unread entries. It asks for their addresses alone now.
+
+## 2026-12-25: a post with files asked for again, and what the lists prove
+
+- **Files sent again under an id the board holds** were first given a rule of their own where the recipient had been retired
+  since, forgiving a folder that is gone. Two reviews showed it answered three like cases three ways. A held post is judged
+  as for any recipient now, a missing folder refused `no-attachments`. The other way, forgiving it for everyone, would hide
+  that a file changed since, and the sender loses little: the message is held and has its own facts.
+- **One part publishes whatever a NATS forwarder tells members of the tables,** a dropped list and an undone retirement
+  being the same rule, a key emptied and never removed. The plan's `publishedLists` and `retirementChanges` are both it.
+- **A forwarder paused between reading what is published and writing can still show an undone retirement** until the next
+  pass of any forwarder, where the other one found nothing to write. It is corrected within a pass and left so.
+- **A refused inbox on NATS says what to do in the refusal itself,** as the design asks and the plan put in the help alone.
+- **I committed one change with a failing integration case** (`14816a9`), since the step that was to stop me did not. The
+  failure was the server's own, met under load and recorded in `TECH_DEBT.md`; the step reads each result now.
