@@ -272,3 +272,12 @@ the plan's T8.
 - **A listing costs the server more with a longer credential,** seen by the reviewer: 10 ms at about 850 KiB. It weighs
   on a recorder of hundreds of members and on nothing else here, and is stated so that what fits is not read as what
   serves.
+
+## 2026-12-25: review round 13 found nothing meaningful, and the planning ends again
+
+Its nits were folded in: contracts a task makes false are in its files, a listed size is always a number, and an
+unanswered step of the request walk is said and the walk begun again at the next pass.
+
+Open for the captain: approving the plan; accepting that a member which only listens has what it handled returned as
+unread; whether a running keeper takes a replacement credential, which is not in this plan. Where the documentation goes
+waits for the readme session.

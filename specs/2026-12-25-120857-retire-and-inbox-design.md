@@ -165,7 +165,8 @@ Each is the post as `board posts` lists it, with its `facts` as `board facts` gi
   text, then the messages and their facts in groups of bounded size. A server closes a connection it has 64 MiB waiting
   for, so an inbox asked for whole would, once it grew past that, never be listed again.
 - **It changes nothing.** Reading an inbox marks nothing read, acknowledges nothing, and hands nothing to a session.
-- **A message the board holds and cannot read** keeps its place as its id and why, as in every other list.
+- **A message whose post or facts the board cannot read** keeps its place as its id and why, since without its facts an
+  inbox cannot say what became of it. `board show` still gives a post that can be read.
 
 **The rule for who may be shown a message gains one clause:** whoever may read its recipient's inbox. Every answer about
 a message follows that one rule, so `board show` and `board facts` answer a coordinator about its agents' messages, a

@@ -113,7 +113,7 @@ can be made to take, and issuing one proves that the server takes it.
 
 ### T2: A returned fact, and the order of outcomes (P-RETURNED, P-FORM, A52, A59, A60)
 
-**Files:** create `src/outcomes.mjs`; modify `src/records.mjs`, `src/board-form.mjs`, `src/nats/undeliverable.mjs`, `src/local/undeliverable.mjs`,
+**Files:** create `src/outcomes.mjs`; modify `src/adapter.mjs` (what `facts` resolves to), `src/records.mjs`, `src/board-form.mjs`, `src/nats/undeliverable.mjs`, `src/local/undeliverable.mjs`,
 `src/unreadable.mjs`, `src/recorder/view.mjs`, `src/recorder/rows.mjs`, `src/recorder/spans.mjs`,
 `src/subcommands.mjs` (what `facts` prints), `README.md` (its row, the paragraph on a message's outcome, and the
 recorder's list of kinds and of what a span carries); tests `test/records.test.mjs`,
@@ -188,7 +188,8 @@ modify `src/local/forwarding.mjs`, `src/local/undeliverable.mjs`, `src/local/rec
 included, and one it gave stays unread until its caller marks it read), `TESTING.md` (its
 fixture table); tests `test/returning.test.mjs`, `test/receiver-wakes.test.mjs`,
 `test/support/places/local/decided-records.mjs`, `test/board-port-local.integration.mjs`,
-`test/local-forwarder-idle.integration.mjs`; and `TECH_DEBT.md`, `src/forwarder/run.mjs`, `src/forwarder/undeliverable-pass.mjs`.
+`test/local-forwarder-idle.integration.mjs`; and `src/adapter.mjs`, `src/wake-record.mjs` (their
+contracts say only a read takes a message off the unread), `TECH_DEBT.md`, `src/forwarder/run.mjs`, `src/forwarder/undeliverable-pass.mjs`.
 
 **Consumes:** T1's `retiredMembers`; T2's records. **Produces:**
 
@@ -258,7 +259,8 @@ step, and the pass publishes again where either wrote.
 **Consumes:** T4's `returnedToSenders`, `ReturnStore` and suite. **Produces:** `natsReturnStore(client, sayFault)`;
 `appendOutcome(client, { fact, address }) -> Promise<boolean>` in `src/nats/undeliverable.mjs`, used by both steps;
 and two options of `listing` in `src/nats/stream-views.mjs`: more than one filter, and `headersOnly`, which gives each
-message's address and its size, from the `Nats-Msg-Size` header, and not its text. T9 uses the second. `following` takes
+message's address and its size, from the `Nats-Msg-Size` header or, where that cannot be read, `MAX_PAYLOAD_BYTES`, and
+not its text. T9 uses the second. `following` takes
 `headersOnly` too, and the member's look at its unread entries and `liveAddresses` ask with it, since they use an entry's
 key and place alone.
 
@@ -269,7 +271,9 @@ already ask), and where there is none the pass has nothing to decide. So members
 from ending, and a request that stays in its slot, as a deferred one does, holds up no other. A request's owner is the member
 whose digest its subject names (`SUBJECTS.requestOwner(subject) -> string`, the digest), among those `membersToDecide`
 gives; one of no such member is passed over, as it is not looked at now. `requestsOf` goes. The existing cases on one
-member's slots that cannot be read become cases on the walk: a request that cannot be read holds up no other.
+member's slots that cannot be read become cases on the walk: a request that cannot be read holds up no other. Where the
+server leaves a step of the walk unanswered, that is said, what was decided is kept, the pass's later steps run, and the
+next pass walks from the start.
 
 `append` writes the fact, then removes the message's unread entry whether or not the write was taken, since either way a
 read or a return is held. An entry whose key names no message is said and passed. `take` does not change. The unread walk settles, and the count leaves out, an entry whose read or return is held, so an entry
