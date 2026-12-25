@@ -303,3 +303,17 @@ board form 6 and view form 3, so this effort's are `'7-returned'` and 4.
     a session still running.
 - **One publisher for what a NATS board tells its members of the tables.** The part that publishes whom each may address
   already keeps the guarantee a retirement needs against a paused forwarder, so T6 makes it serve both.
+
+## 2026-12-25: decisions the build took, none visible to a user of the board unless said
+
+- **The grants table is read in a part of its own** (`src/grants-table.mjs`), because a retirement in it is refused by rules
+  that would have taken the grants' module past the size a file is kept to.
+- **The kinds that end a message are listed once** (`src/outcomes.mjs`). A fact's own answer no longer says it is the
+  outcome; the message's facts together do, since a later read outranks a return.
+- **On NATS one constant names the outcome a recipient writes,** in place of a guard per kind.
+- **A retirement is asked after the check for a post already recorded and before the thread's checks,** so a post sent
+  again is answered as the one it was, and a refusal names the successor first.
+- **A post with `--attach` to a retired member** can still be refused for its files, or have them copied, before the board is
+  asked. Found in the review of the refusal. The command asks for the files first, so it is closed with the commands.
+- **Two holes in the proof of the longer credential,** found in review: that a credential is recorded as issued before the
+  server is tried with it, and that a look-up which fails is not taken for an absence. Both have cases now.
