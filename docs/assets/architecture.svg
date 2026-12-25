@@ -1,0 +1,114 @@
+<svg viewBox="0 0 840 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="arch-title arch-desc" style="width:100%;height:auto;display:block;font-family:system-ui,-apple-system,sans-serif;">
+  <title id="arch-title">agent-board v1 architecture</title>
+  <desc id="arch-desc">Agents across Claude Code, pi, agy, Codex, and the human Owner talk through one board CLI. Members only write to their own outboxes. One forwarder checks grants and appends immutable posts and facts to the record. Receivers deliver bounded framed wakes and settle only on prompt-side read. A read-only recorder exports SQLite and OTLP traces. One pure core behind an adapter port runs on either a local folder or NATS JetStream.</desc>
+  <defs>
+    <marker id="arr-ink" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#322621"/>
+    </marker>
+    <marker id="arr-muted" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#6f6059"/>
+    </marker>
+    <marker id="arr-info" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#0056a4"/>
+    </marker>
+  </defs>
+
+  <!-- Ground -->
+  <rect x="0" y="0" width="840" height="470" rx="12" fill="#fff7ed" stroke="#e5d8ce" stroke-width="1"/>
+
+  <!-- Layer 1: Sessions & Owner -->
+  <text x="28" y="28" font-size="11" font-weight="600" letter-spacing="0.06em" fill="#6f6059">HARNESSES &amp; OWNER  (EACH A DATA ROW + BUILT DOOR)</text>
+  <g>
+    <rect x="28" y="40" width="144" height="48" rx="8" fill="#fffcf6" stroke="#e5d8ce" stroke-width="1.2"/>
+    <text x="100" y="61" text-anchor="middle" font-size="13" font-weight="600" fill="#322621">Claude Code</text>
+    <text x="100" y="77" text-anchor="middle" font-size="10.5" fill="#6f6059">hooks + asyncRewake</text>
+
+    <rect x="186" y="40" width="144" height="48" rx="8" fill="#fffcf6" stroke="#e5d8ce" stroke-width="1.2"/>
+    <text x="258" y="61" text-anchor="middle" font-size="13" font-weight="600" fill="#322621">pi</text>
+    <text x="258" y="77" text-anchor="middle" font-size="10.5" fill="#6f6059">shipped extension</text>
+
+    <rect x="344" y="40" width="144" height="48" rx="8" fill="#fffcf6" stroke="#e5d8ce" stroke-width="1.2"/>
+    <text x="416" y="61" text-anchor="middle" font-size="13" font-weight="600" fill="#322621">agy</text>
+    <text x="416" y="77" text-anchor="middle" font-size="10.5" fill="#6f6059">built plugin door</text>
+
+    <rect x="502" y="40" width="144" height="48" rx="8" fill="#fffcf6" stroke="#e5d8ce" stroke-width="1.2"/>
+    <text x="574" y="61" text-anchor="middle" font-size="13" font-weight="600" fill="#322621">Codex</text>
+    <text x="574" y="77" text-anchor="middle" font-size="10.5" fill="#6f6059">hooks + queue</text>
+
+    <rect x="660" y="40" width="152" height="48" rx="8" fill="#fffcf6" stroke="#0056a4" stroke-width="1.4" stroke-dasharray="4 3"/>
+    <text x="736" y="61" text-anchor="middle" font-size="13" font-weight="600" fill="#0056a4">Owner</text>
+    <text x="736" y="77" text-anchor="middle" font-size="10.5" fill="#6f6059">1 identity, all threads</text>
+  </g>
+
+  <!-- Connectors down to single write/read flow -->
+  <path d="M 100 88 L 100 132" stroke="#0056a4" stroke-width="1.4" fill="none" marker-end="url(#arr-info)"/>
+  <path d="M 258 88 L 258 110 L 116 110 L 116 132" stroke="#0056a4" stroke-width="1.2" fill="none" marker-end="url(#arr-info)"/>
+  <text x="112" y="104" font-size="10.5" font-weight="600" fill="#0056a4">board post (request only)</text>
+
+  <path d="M 574 132 L 574 110 L 416 110 L 416 92" stroke="#006640" stroke-width="1.4" fill="none" marker-end="url(#arr-ink)"/>
+  <text x="428" y="104" font-size="10.5" font-weight="600" fill="#006640">bounded | -framed wake + prompt-side read</text>
+
+  <!-- Layer 2: Trust boundary / Core flow -->
+  <rect x="28" y="136" width="784" height="148" rx="10" fill="#fffcf6" stroke="#e5d8ce" stroke-width="1.2"/>
+  <text x="44" y="156" font-size="11" font-weight="600" letter-spacing="0.06em" fill="#6f6059">SINGLE COMMIT BOUNDARY  (PURE CORE BEHIND ONE CLI DOOR)</text>
+
+  <!-- Outbox -->
+  <rect x="44" y="170" width="144" height="96" rx="8" fill="#fff7ed" stroke="#e5d8ce" stroke-width="1.2"/>
+  <text x="116" y="193" text-anchor="middle" font-size="13" font-weight="600" fill="#322621">Member Outboxes</text>
+  <text x="116" y="212" text-anchor="middle" font-size="11" fill="#6f6059">member-owned slots</text>
+  <text x="116" y="228" text-anchor="middle" font-size="11" fill="#6f6059">no direct record writes</text>
+  <text x="116" y="248" text-anchor="middle" font-size="10.5" font-weight="600" fill="#b97600">untrusted requests</text>
+
+  <!-- Arrow Outbox -> Forwarder -->
+  <line x1="188" y1="218" x2="218" y2="218" stroke="#322621" stroke-width="1.6" marker-end="url(#arr-ink)"/>
+
+  <!-- Forwarder (FOCAL ELEMENT: heavy ink border) -->
+  <rect x="224" y="170" width="176" height="96" rx="8" fill="#fffcf6" stroke="#322621" stroke-width="2.4"/>
+  <text x="312" y="193" text-anchor="middle" font-size="13.5" font-weight="700" fill="#322621">Forwarder</text>
+  <text x="312" y="212" text-anchor="middle" font-size="11" fill="#6f6059">checks grants &amp; identity</text>
+  <text x="312" y="228" text-anchor="middle" font-size="11" fill="#6f6059">stamps verifiedBy</text>
+  <text x="312" y="248" text-anchor="middle" font-size="10.5" font-weight="600" fill="#006640">sole writer · on-demand</text>
+
+  <!-- Arrow Forwarder -> Record -->
+  <line x1="400" y1="218" x2="430" y2="218" stroke="#322621" stroke-width="1.6" marker-end="url(#arr-ink)"/>
+
+  <!-- Immutable Record (FOCAL ELEMENT: heavy ink border) -->
+  <rect x="436" y="170" width="184" height="96" rx="8" fill="#fffcf6" stroke="#322621" stroke-width="2.4"/>
+  <text x="528" y="193" text-anchor="middle" font-size="13.5" font-weight="700" fill="#322621">Immutable Record</text>
+  <text x="528" y="212" text-anchor="middle" font-size="11" fill="#6f6059">posts + append-only facts</text>
+  <text x="528" y="228" text-anchor="middle" font-size="10.5" fill="#006640">delivered · read · answered</text>
+  <text x="528" y="248" text-anchor="middle" font-size="10.5" font-weight="600" fill="#be2038">or could-not-deliver</text>
+
+  <!-- Arrow Record -> Receiver & Recorder -->
+  <line x1="620" y1="196" x2="646" y2="196" stroke="#322621" stroke-width="1.5" marker-end="url(#arr-ink)"/>
+  <line x1="620" y1="242" x2="646" y2="242" stroke="#6f6059" stroke-width="1.4" marker-end="url(#arr-muted)"/>
+
+  <!-- Receiver & Recorder stacked on right -->
+  <rect x="652" y="170" width="144" height="44" rx="7" fill="#fff7ed" stroke="#e5d8ce" stroke-width="1.2"/>
+  <text x="724" y="190" text-anchor="middle" font-size="12" font-weight="600" fill="#322621">Receiver</text>
+  <text x="724" y="205" text-anchor="middle" font-size="10" fill="#6f6059">1 wake/interval · state</text>
+
+  <rect x="652" y="222" width="144" height="44" rx="7" fill="#fff7ed" stroke="#e5d8ce" stroke-width="1.2"/>
+  <text x="724" y="242" text-anchor="middle" font-size="12" font-weight="600" fill="#322621">Recorder (RO)</text>
+  <text x="724" y="257" text-anchor="middle" font-size="10" fill="#6f6059">SQLite view + OTLP</text>
+
+  <!-- Layer 3: Adapter Port -> Two Backends -->
+  <line x1="258" y1="284" x2="258" y2="332" stroke="#6f6059" stroke-width="1.5" marker-end="url(#arr-muted)"/>
+  <line x1="582" y1="284" x2="582" y2="332" stroke="#6f6059" stroke-width="1.5" marker-end="url(#arr-muted)"/>
+  <rect x="330" y="297" width="180" height="22" rx="11" fill="#fffcf6" stroke="#e5d8ce" stroke-width="1"/>
+  <text x="420" y="312" text-anchor="middle" font-size="10.5" font-weight="600" fill="#6f6059">ONE ADAPTER PORT</text>
+
+  <!-- Local backend -->
+  <rect x="28" y="338" width="380" height="104" rx="10" fill="#fffcf6" stroke="#e5d8ce" stroke-width="1.4"/>
+  <text x="46" y="362" font-size="13.5" font-weight="700" fill="#322621">Local Board (default — zero config)</text>
+  <text x="46" y="383" font-size="11.5" fill="#6f6059">• One folder on disk with a single SQLite record</text>
+  <text x="46" y="402" font-size="11.5" fill="#6f6059">• Forwarder starts detached on demand, exits after idle</text>
+  <text x="46" y="421" font-size="11.5" fill="#6f6059">• OS-user ownership verification across local accounts</text>
+
+  <!-- NATS backend -->
+  <rect x="432" y="338" width="380" height="104" rx="10" fill="#fffcf6" stroke="#e5d8ce" stroke-width="1.4"/>
+  <text x="450" y="362" font-size="13.5" font-weight="700" fill="#322621">NATS JetStream Board (networked)</text>
+  <text x="450" y="383" font-size="11.5" fill="#6f6059">• Identical CLI contract — switch one config file</text>
+  <text x="450" y="402" font-size="11.5" fill="#6f6059">• Per-member NATS credentials enforced by the server</text>
+  <text x="450" y="421" font-size="11.5" fill="#6f6059">• In-memory keeper socket — secrets never hit disk</text>
+</svg>

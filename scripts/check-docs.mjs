@@ -19,8 +19,8 @@ import { DEFAULT_LEASES } from '../src/timing.mjs';
 
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
 const ROOT = path.resolve(process.argv[2] ?? PACKAGE);
-const COMMAND_DOCUMENT = 'README.md';
-const SKIPPED_FOLDERS = new Set(['.git', 'node_modules', 'dist']);
+const COMMAND_DOCUMENT = 'docs/cli-reference.md';
+const SKIPPED_FOLDERS = new Set(['.git', '.lavish', 'node_modules', 'dist']);
 const CLAUDE_RECEIVER = { limit: CLAUDE_HOOK_TIMEOUT_LIMIT_S, receiverArguments: (args) => argumentsFor(RECEIVE.form, args) };
 
 const helps = Object.fromEntries(COMMANDS.map((name) => [name, helpOf(name)]));
