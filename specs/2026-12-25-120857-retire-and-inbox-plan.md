@@ -14,7 +14,7 @@ can be made to take, and issuing one proves that the server takes it.
 **Tech stack:** Node 24 ESM, `node --test`, SQLite and NATS JetStream as they are used now. No new dependency.
 
 **Spec:** [`2026-12-25-120857-retire-and-inbox-design.md`](2026-12-25-120857-retire-and-inbox-design.md). Its parts
-(P-…) and criteria (A50 to A64) are named here and not restated.
+(P-…) and criteria (A50 to A65) are named here and not restated.
 
 **Journal:** [`journal.md`](../efforts/2026-12-25-retire-and-inbox/journal.md).
 
@@ -124,7 +124,8 @@ recorder's list of kinds and of what a span carries); tests `test/records.test.m
 
 - `FACTS.returned`: `{ fields: { successor: 'text' }, means }`. `newFact({ fact: 'returned', about, by, at, successor })`
   takes and gives `successor` as a `MemberId`, and refuses text that is none, `bad-member`.
-- `meaningOfReturned(member, successor) -> string`, which says: the member was retired before it read this message; T1's
+- `meaningOfReturned(member, successor) -> string`, which says: the member was retired while the board held no
+  read of this message, though one that only listens may have handled it, so ask before giving the work out again; T1's
   `whereToWriteInstead`; the text stays, `board show` gives it; a session already handed it may still read it, and a read
   recorded later means it was read after all.
 - `src/outcomes.mjs`, which takes the outcomes out of `src/records.mjs`, near its 400 lines, its importers with them: one table of outcomes in rank
@@ -184,7 +185,7 @@ T1's `whereToWriteInstead`. `checkPost` asks it only where the board holds nothi
 modify `src/local/forwarding.mjs`, `src/local/undeliverable.mjs`, `src/local/record-schema.mjs`,
 `src/local/record-reads.mjs`, `src/local/wake-records.mjs` (`readAmong`), `src/receiver/receiver-walk.mjs`
 (`isReadAsFarAsKnown`), `src/subcommands.mjs` and `README.md` (`listen` gives a message whatever became of it, returned
-included), `TESTING.md` (its
+included, and one it gave stays unread until its caller marks it read), `TESTING.md` (its
 fixture table); tests `test/returning.test.mjs`, `test/receiver-wakes.test.mjs`,
 `test/support/places/local/decided-records.mjs`, `test/board-port-local.integration.mjs`,
 `test/retirement.test.mjs`, `test/local-forwarder-idle.integration.mjs`; and `src/retirement.mjs`,
@@ -194,15 +195,14 @@ fixture table); tests `test/returning.test.mjs`, `test/receiver-wakes.test.mjs`,
 
 - In `src/forwarder/returning.mjs`: `returnedFacts({ unread: { id: BoardId, to: MemberId }[], successor: MemberId, now:
   string }) -> Fact[]`, and `returnedToSenders(store, { grants, now: string, progressed }) -> Promise<number>`, how many
-  it wrote, which asks the store which retired members have anything unread, then takes each of those in turn and calls
-  `progressed` after it. `now` is the pass's time.
+  it wrote, which asks the store once for the unread messages of all retired members, and not at all where none is
+  retired, then appends each member's returns in turn and calls `progressed` after it. `now` is the pass's time.
 - `retireTheSame(one: Grants, other: Grants) -> boolean` in `src/retirement.mjs`: whether both retire the same members to
   the same successors. A run keeps the grants of the last pass whose return step ended, and its last look
   (`lookForRequests` in `src/local/forwarding.mjs`, renamed for what it then looks for, with the contract of `look()` in
   `src/forwarder/run.mjs`) also answers true where the tables it reads retire otherwise. The window between the look and the exit stays, as for
   requests, and its `TECH_DEBT.md` entry says it holds for a table's change too.
-- `ReturnStore`: `withUnread(members: MemberId[]) -> Promise<MemberId[]>`, those with anything unread, asked for all
-  together; `unreadOf(member, progressed) -> Promise<{ id, to, ... }[]>`, which calls `progressed` after each ask of
+- `ReturnStore`: `unreadOf(members: MemberId[], progressed) -> Promise<{ id, to, ... }[]>`, which calls `progressed` after each ask of
   the board that the messages' number makes grow, and `append(decided: { fact, message }[], progressed)
   -> Promise<number>`, which writes a fact only where no read of its message is held, and
   leaves no message whose fact it wrote, or whose read is held, on the member's unread list. A fact the board cannot take
@@ -219,8 +219,8 @@ the message left the unread, in the tests that read the column too. The step run
 step, and the pass publishes again where either wrote.
 
 - [ ] **Failing cases,** in `test/returning.test.mjs`: `A53 each unread message of a retired member is returned, by the
-  member, to its successor`, over `returnedFacts`; `no message gives no fact`; `a retired member with nothing unread is asked about once, with the others, and not
-  again`, over a store that counts what it is asked. In `test/retirement.test.mjs`: `tables retire the same where members
+  member, to its successor`, over `returnedFacts`; `no message gives no fact`; `all retired members are asked about at once, and nothing is asked where none is
+  retired`, over a store that counts what it is asked. In `test/retirement.test.mjs`: `tables retire the same where members
   and successors are the same`, with a retirement added, undone and given another successor each told apart.
 - [ ] **Failing case,** in `test/local-forwarder-idle.integration.mjs`: `a forwarder ending idle whose last look finds a
   member retired since its last pass takes its record again and returns its messages`, the table changed as the look
@@ -260,11 +260,14 @@ read or a return is held. An entry whose key names no message is said and passed
 left behind is never handed over, whether or not its member is still retired. In `forwardOnce` each of the two steps meets a fault as the undeliverable step does
 now, so a fault in one does not keep the other from running. Whether an entry's message is read or returned is asked in
 two requests made together; `TECH_DEBT.md`'s "On NATS, counting a member's waiting messages costs one request per unread
-entry" is corrected to two.
+entry" is corrected to two. The store's `unreadOf` is one listing of the retired members' entries by address alone, through
+one consumer over all their filters, named for the run and removed after it, which the forwarder's permissions admit on
+the `unread` bucket. `TECH_DEBT.md`'s "On NATS, an idle board still asks the server a few times a second" gains it: one
+such look a pass where any member is retired.
 
 - [ ] **Failing cases,** in `test/nats-returning.test.mjs`, over the wire's stand-in: `reading a retired member's unread
-  entries reports progress after each, however many there are`; `which retired members have anything unread is asked for
-  all of them at once`, the stand-in answering nothing until each was asked; `a fault in returning is said, and the undeliverable step
+  entries reports progress after each, however many there are`; `the unread entries of all retired members
+  are one listing, which asks for no message's text`; `a fault in returning is said, and the undeliverable step
   still runs`, over the pass's steps after its requests, which `src/nats/forwarding.mjs` exports for it as it does
   `decidedUnder`. In `test/nats-unread.test.mjs`: `A54 a returned message's entry is settled by the walk, and handed to
   nobody`.
@@ -375,18 +378,18 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
 **Consumes:** T1's `mayReadInbox`, T7's limit. **Produces:**
 
 - For each other member whose inbox it may read, a credential gets that member's posts and facts by recipient, and lists
-  those two filters and its unread entries. Every member lists its own posts and facts by recipient, as one that posts to
-  nobody does now. Each is listed under all of the member's view names, as every listing is, so `listing` and `following`
-  do not change. The existing case that a reader that may post lists no facts and no posts to it changes: it lists its
-  own, and still no facts of those it reads.
+  its posts and its unread entries. Every member lists the posts to itself, as one that posts to nobody does now. The
+  facts are listed only by a member that posts to nobody, whose `records` read every filter it may get. Each is listed under all of the member's view names, as every listing is, so `listing` and `following`
+  do not change. The existing case that a reader that may post lists no facts and no posts to it changes: it lists the
+  posts to it, and still no facts.
 - `inboxFilters(permissions, whose) -> { posts, facts, unread } | undefined`, undefined where the credential does not
   carry them.
 - `postFiltersUnder` gains the same posts, so the forwarder's look-up of a message follows the grant.
 
 - [ ] **Failing cases,** in `test/nats-permissions.test.mjs`: `A58 an inbox grant lets a member get and list one member's
-  messages, facts and unread entries, and nothing of another's`; `A58 a coordinator of a 28-character id with 200 agents of
+  messages and unread entries and get its facts, and nothing of another's`; `A58 a coordinator of a 28-character id with 200 agents of
   47-character ids, each addressing ids of two lengths, read and inbox both, has a credential the issuer mints`, below the
-  214 measured so that a later permission has room.
+  264 measured so that a later permission has room.
 - [ ] **Failing case,** in `test/nats-server-permissions.integration.mjs`: `A58 the server lets a member list an inbox it
   is granted, and refuses one it is not`.
 - [ ] **Run** both files; fail, implement, green; then `test/board-port-nats.integration.mjs` and
@@ -395,6 +398,7 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
 ### T9: `board inbox` (P-INBOX, A56, A57, A59)
 
 **Files:** create `src/inbox.mjs`, `src/local/inbox.mjs`, `src/nats/inbox.mjs`; modify `src/adapter.mjs`, both adapters,
+`src/nats/stream-views.mjs`, `TECH_DEBT.md`, `TESTING.md` (its real-system cases),
 `src/listing.mjs`, `src/local/history.mjs` (a recorder's sources), `src/subcommands.mjs` (`inbox`, whose `not-granted` says
 that on NATS a grant made since the credential was issued takes a new one, and in `show` and `facts` whom they answer), `README.md`; tests
 `test/inbox.test.mjs`, `test/listing.test.mjs`, the port suite, `test/board-command.integration.mjs`,
@@ -405,21 +409,21 @@ that on NATS a grant made since the credential was issued takes a new one, and i
 - The port operation `inbox(reader, whose, { unread: boolean }) -> Promise<InboxItem[]>`, oldest first in the board's
   order, `InboxItem` being a post with `facts`, or `{ id, unreadable }`.
 - `inboxItem({ id, post: () => Post, facts: () => object }) -> InboxItem` in `src/inbox.mjs`: the stand-in where either
-  cannot be read. `messagesOf(posts, facts)` joins the two lists a NATS board gives into such messages, and passes over a
-  fact whose post is not among them.
-- `refuseUnlessMayListInbox(reader, whose, mayRead)` in `src/listing.mjs`: `<reader> may not read the inbox of <whose>`.
+  cannot be read. - `refuseUnlessMayListInbox(reader, whose, mayRead)` in `src/listing.mjs`: `<reader> may not read the inbox of <whose>`.
 - The subcommand `inbox`, form `--as <id> [--of <id>] [--unread]`, printing `{ "inbox": [...] }`, refusing as `posts`.
 
 Locally `--unread` reads the ids the member's head lists and each message by its id, and the whole inbox reads the
 recipient's pages, all through one mark; the caller is checked as `posts` checks it. On NATS `--unread` lists the unread
-entries, gets the messages' records at the addresses the entries' keys give, seven messages at a time, each group's
-together, since a server closes a connection it has 64 MiB waiting for and a message may be 8 MiB, and keeps those `isUnread` holds for, since a receiver removes an entry after its
-read is held; the whole inbox lists the two filters. A recorder's local sources gain the posts to, and facts about, each
+entries and the whole inbox lists the posts, each by address and size alone (`headersOnly`, a new option of `listing` in
+`src/nats/stream-views.mjs`, whose size is the `Nats-Msg-Size` header). Both then get each message's post and facts at its
+address, a group's together, and `--unread` keeps those `isUnread` holds for, since a receiver removes an entry after its
+read is held. `inboxGroups(listed: { address, bytes }[]) -> { address, bytes }[][]` in `src/inbox.mjs` makes the groups:
+in order, at most 8 MiB and 500 messages each, a larger message alone. A recorder's local sources gain the posts to, and facts about, each
 member whose inbox it may read.
 
 - [ ] **Failing cases,** in `test/inbox.test.mjs`: `A57 an item is its post with its facts`; `A57 a message whose post or
-  a fact of whose cannot be read is its id and why`; `facts are given to the message they are about, and one about no
-  listed message is left out`. In `test/listing.test.mjs`, the refusal's wording.
+  a fact of whose cannot be read is its id and why`; `A65 messages are read in groups of bounded size and number, in
+  order, and one over the bound alone`. In `test/listing.test.mjs`, the refusal's wording.
 - [ ] **Failing cases,** in the port suite: `A56 a member lists its own inbox, and another's under a grant alone`, the
   refusal `not-granted`; `A57 unread leaves out a read and a returned message and keeps an undeliverable one, oldest
   first, and the whole inbox gives all with their facts`; `an inbox read changes nothing`: `unreadCount` and `take` answer
@@ -427,6 +431,11 @@ member whose inbox it may read.
   read`.
 - [ ] **Failing case,** in `test/board-command.integration.mjs`: `inbox prints the messages to its member, and --of and
   --unread are taken`.
+- [ ] **Failing real-system case,** in `test/nats-member-operations.integration.mjs`: `A65 an inbox of more than the server
+  keeps waiting for a connection is listed whole, with --unread and without`: eighty posts of 1 MiB, recorded as the
+  forwarder records them.
+- [ ] **TECH_DEBT:** `board posts` and a receiver's look at its unread entries list whole messages, so over 64 MiB of them
+  on one listing has the server close the connection. Revisit with `headersOnly`, which a look needs no more than.
 - [ ] **Failing case,** in `test/nats-member-operations.integration.mjs`: `an inbox granted after the credential was
   issued is refused not-granted until a new one is`.
 - [ ] **Run** those files on both boards; fail, implement, green; `node --run check:docs`. **Build. Commit.**

@@ -94,8 +94,11 @@ writes to it instead, which takes a grant.
 
 ### P-RETURNED: what becomes of its unread messages
 
-**A `returned` fact** says that the message's recipient was retired before it read the message. It is by the recipient,
-as an undeliverable fact is, and carries the successor's id and what it means for the sender.
+**A `returned` fact** says that the message's recipient was retired while the board held no read of the message. It is by
+the recipient, as an undeliverable fact is, and carries the successor's id and what it means for the sender. It does not
+say that nobody saw the message: a member that takes its messages with `listen` and marks none read may have done what
+one asked. What the fact means says so, so a sender asks before it gives the work out again, and `listen` says that a
+message is unread until its caller marks it read.
 
 **One rule orders a message's outcomes: read, then returned, then undeliverable.** The first one held is the outcome.
 
@@ -121,10 +124,10 @@ asking for its facts, and the command says so.
 **The forwarder returns messages in every pass,** after it has decided the pass's requests and before it looks for
 undeliverable messages. It asks for the unread messages of each retired member, rather than for what changed since it
 last looked, so it needs no memory of whom it has closed. A forwarder stopped part way is completed by the next one,
-and a post another forwarder recorded under older tables is returned at a later pass. A pass first asks which
-retired members have anything unread, for all of them together, and then works through those that do, so many members
-retired long ago cost one look between them. It reports its progress after each such member and each ask that a mailbox's
-length makes grow, so a long mailbox does not cost the forwarder its lease.
+and a post another forwarder recorded under older tables is returned at a later pass. A pass asks once,
+for all retired members together, where their unread messages are, and never for the messages themselves, so many members
+retired long ago cost one look between them and a large message costs none. It reports its progress as it writes, so a
+long mailbox does not cost the forwarder its lease.
 
 **A forwarder that ends idle looks once more, for requests and for a changed retirement:** whether the tables retire the
 same members to the same successors as when it last returned messages. It asks about the tables and not about what is
@@ -153,6 +156,9 @@ Each is the post as `board posts` lists it, with its `facts` as `board facts` gi
   grant, and is otherwise refused `not-granted`.
 - **`--unread` lists the messages with neither a read nor a return.** Its cost follows what is unread, not the
   member's history. Listing everything follows the history, as `board posts` does.
+- **On NATS it is read in two steps, one way for both forms:** first where the messages are and how large, without their
+  text, then the messages and their facts in groups of bounded size. A server closes a connection it has 64 MiB waiting
+  for, so an inbox asked for whole would, once it grew past that, never be listed again.
 - **It changes nothing.** Reading an inbox marks nothing read, acknowledges nothing, and hands nothing to a session.
 - **A message the board holds and cannot read** keeps its place as its id and why, as in every other list.
 
@@ -162,8 +168,9 @@ recorder granted an inbox records it, and a coordinator may reply in such a thre
 recipient's alone.
 
 **On NATS a grant is part of the credential,** so a coordinator is issued a new one when an agent is added, as `read`
-grants require now. An inbox is listed under every view name its reader has, as everything else it lists is, so nothing
-that lists asks which name it may use. Listing under one name alone would make a credential about half as long, and was
+grants require now. An inbox's posts and unread entries are listed under every view name its reader has, as everything
+else it lists is, so nothing that lists asks which name it may use. Its facts are got message by message, and listed only
+by a member that posts to nobody, for its records, as now. Listing under one name alone would make a credential about half as long, and was
 rejected: it is a rule of its own at every listing, and makes reads that need that name take turns.
 
 ### P-ROOM: how long a NATS credential may be
@@ -179,8 +186,8 @@ agents a coordinator's credential then holds, measured by issuing it:
 
 | Ids of the coordinator and its agents | Inbox and posts read, agents addressing ids of one length | The same, of two lengths | Inbox alone read |
 | --- | --- | --- | --- |
-| 28 and 47 characters | 274 | 214 | 381 |
-| 9 and 15 characters | 363 | 283 | 501 |
+| 28 and 47 characters | 361 | 264 | 573 |
+| 9 and 15 characters | 479 | 349 | 754 |
 
 A length is an id's number of segments: a `read` grant takes room for each length its member may address, as it does
 without this effort.
@@ -232,7 +239,7 @@ every change of form.
 | Existing flow | What it assumed | What holds now |
 | --- | --- | --- |
 | A receiver's hand-over, and the wake record's dropping of messages no longer unread | a message leaves the unread list by being read | it leaves by a read or a return, and both are dropped alike |
-| `listen` | every post to the member is given once, whatever became of it | unchanged, a returned one included |
+| `listen` | every post to the member is given once, whatever became of it | unchanged, a returned one included; one listened to and not marked read is returned as unread, and the fact says it may have been handled |
 | `board facts` on an undeliverable message with a later read | the undeliverable fact always carries its advice | the advice is given with the outcome alone |
 | A kept read asked for again after a return | the message is unread until its read is held | the read is recorded beside the return |
 | The undeliverable step, and a local forwarder's idle ending | a message waits until it is read or undeliverable | a returned message waits for nothing |
@@ -261,6 +268,7 @@ each new behaviour fails before its code.
 | A51 | A post to a retired member is refused `retired`, naming the successor, only to a sender that may address the member; a recorded post asked for again is judged as before the retirement; the advice holds for the successor as its reader | the reason lacks the successor, it tells the successor to write to itself, an ungranted sender is told of the retirement, or a retry is refused |
 | A52 | The outcome is read, then returned, then undeliverable; neither fact of the forwarder's is written once a read is held; only the outcome carries a `means` | a return stands over a read, or is written after one, or an outranked fact still gives its advice |
 | A53 | A pass returns every unread message of a retired member, an undeliverable one among them, and no other; a second pass writes nothing | one is left, a read one is returned, or a fact is written twice |
+| A65 | On NATS an inbox larger than the server keeps waiting for one connection is listed whole, and returning messages asks for no message's text | the server closes the connection |
 | A54 | On both boards a returned message is not handed over, to a session of any supported harness, nor counted as waiting; its text is still shown and its fact names the successor | any of them gives it, or the text is gone |
 | A55 | `state`, `present` and `heartbeat` give `retiredTo` and what it means, and stop once the table no longer retires the member | any of them still says to wait, or a retirement undone is still told |
 | A56 | `inbox` lists a member's own messages without a grant and another's under one, and is refused `not-granted` otherwise; `show` and `facts` follow the same grant, and marking read does not | a reader without the grant is shown a message, or one with it marks it read |

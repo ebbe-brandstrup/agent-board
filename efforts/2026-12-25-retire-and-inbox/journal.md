@@ -218,3 +218,15 @@ the plan's T8.
   A login over a slow link is named as a cause too.
 - An unread inbox is read seven messages at a time: 300 messages of 1 MiB asked at once had the server close the
   connection. `board posts` meets the same bound today, which this effort leaves as it is.
+
+## 2026-12-25: review round 8: two findings, both taken
+
+- **An inbox past 64 MiB would have disconnected its reader,** every time: a listing delivers whole messages, and an
+  unread entry holds its post. Round 7's groups guarded only the second step. Both forms now list addresses and sizes
+  and then read in bounded groups. Seen: 100 entries of 1 MB listed without their text over 200 members' filters in
+  22 ms, over 1,000 in 78 ms, a removed entry's mark still told apart.
+- That listing also answers for all retired members at once, so the forwarder's two asks became one.
+- Facts are got by message, so a coordinator no longer lists them: 264 agents in the costliest case, where it was 214.
+- **"Before it read the message" claimed too much.** A member that only listens marks nothing read, so what it did would
+  come back as undone. The fact says the board holds no read. Not returning what was listened to was considered: on NATS
+  only the listener's consumer knows it, and a message taken by an agent that then died would end in silence.
