@@ -98,3 +98,20 @@ tasks, rules first. Whichever of this effort and owner-threads reaches `main` se
 - **An undone retirement is written, not removed,** since a removal's marker lapses after a second.
 - `listen` on NATS would have spent its wait passing returned messages; the return step reported no progress; the
   commands' contracts did not name the new fact and reader; a successor may be one the sender cannot address.
+
+## 2026-12-25: review round 2, seven findings and the nits, all taken
+
+- **The advice told a coordinator to write to itself,** in the very case the effort is for: an agent retired to its
+  coordinator. One sentence, true whoever reads it, now serves the refusal and every `means`; choosing the wording by
+  the reader would have needed the reader in answers that do not have it.
+- **`listen` on NATS could run past its published bound** while it passed over returned messages. The contract now says
+  each may add to it, once. Bounding the skipping lost: it would answer "nothing" while a message waits.
+- **The credential numbers were a best case and named the wrong id length.** Issued through the real minting, a
+  coordinator holds 22 agents by read and inbox with long ids, and 14 where they address ids of two lengths.
+- **A successor whose entry is removed opens the retired member again.** Kept, and now stated, since a faulty retirement
+  retiring nobody was part of what the captain was shown with the choice. Refusing posts on a broken retirement was
+  considered: it would refuse on a statement the board cannot follow, and could name nobody to write to.
+- **A retirement is asked about only where the board holds nothing under the post's id,** which removes an exception for
+  a recorded post whose text is damaged.
+- Intended changes to the NATS permission cases and to A24's flow were unnamed, so a builder would have taken them for
+  regressions. One case in the flow every harness shares was added, as `CLAUDE.md` asks for each guarantee.

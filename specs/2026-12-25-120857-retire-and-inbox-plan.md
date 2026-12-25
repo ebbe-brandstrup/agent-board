@@ -50,7 +50,9 @@ step does. An inbox is one new port operation over what both boards already publ
    and its reads and posts are taken. T4, T5.
 5. **A message returned while a receiver gathers its wake, or by a forwarder that stopped before it took the message off
    the list, the retirement then undone:** it is neither handed over nor counted. T4, T5.
-6. **An inbox read by a coordinator whose credential predates the grant (NATS):** refused `not-granted` in the board's
+6. **A coordinator that retired its agent to itself, and posts to it or reads what became of its message:** it is told
+   it is the successor, not to write to itself. T1.
+7. **An inbox read by a coordinator whose credential predates the grant (NATS):** refused `not-granted` in the board's
    words, never an empty list. T8.
 
 ---
@@ -65,7 +67,11 @@ step does. An inbox is one new port operation over what both boards already publ
 - An entry takes `retiredTo` (one member id) and the list `inbox`. `Permissions` gains `mayReadInbox: Set<string>`.
 - `retirementsOf(stated: { table: string, member: string, successor: string }[], defined: Set<string>) -> { successors:
   Map<string, string>, faults: GrantsFault[] }` in `src/retirement.mjs`: each retired member with its last successor. A
-  fault's `members` is `[]`, since the members keep their grants.
+  member not in `defined` is neither retired nor followed through, and its statement is no second fault. A fault's
+  `members` is `[]`, since the members keep their grants.
+- `whereToWriteInstead(retired: MemberId, successor: MemberId) -> string` in `src/retirement.mjs`: `<successor> takes the
+  place of <retired>: any other member writes to <successor> instead, which takes a grant to address it`. The refusal and
+  both `means` are built on it.
 - In `src/grants.mjs`: `Grants` gains `retired: Map<string, MemberId>`; `successorOf(grants, member) -> MemberId |
   undefined`; `retiredMembers(grants) -> { member: MemberId, successor: MemberId }[]`; `mayReadInbox(grants, reader,
   whose) -> boolean`, true for a defined member's own; and `mayShow` true also where `mayReadInbox(grants, reader, to)`.
@@ -78,10 +84,13 @@ step does. An inbox is one new port operation over what both boards already publ
   - `A50 a chain that comes back to itself retires nobody on it or leading to it`: `a→b, b→a, c→a`, and `a→a`.
   - `A50 tables that name different successors for one member retire it by neither, and one fault names both`; the same
     successor in two tables is no fault.
+  - `A50 a member no table defines is not retired, whatever a table says of its successor`.
+  - `A51 the advice names the successor's place, and sends only other members to write to it`.
 - [ ] **Failing cases,** in `test/grants.test.mjs`: `A50 a faulty retirement leaves the member's address, read and inbox
   as they were`; `a member several tables define has the union of its inbox lists`; `an inbox grant naming a member no
   table defines is a fault`; `A56 a member reads its own inbox without a grant, another's only under one, and an
-  undefined member reads none`; `a retiredTo that is not a member id refuses its table`.
+  undefined member reads none`; `a retiredTo that is not a member id refuses its table`; `A50 a member
+  whose tables give it different users is not retired`; `A50 a table refused whole states no retirement, and another's stands`.
 - [ ] **Failing case,** in `test/message-shown.test.mjs`: `A56 an inbox grant shows a message to its recipient's reader,
   and does not let that reader mark it read`: `isShownTo` is true and `refuseMarkUnlessRecipient` throws `not-granted`.
 - [ ] **Run** `node --test test/retirement.test.mjs test/grants.test.mjs test/message-shown.test.mjs`; see them fail;
@@ -91,16 +100,17 @@ step does. An inbox is one new port operation over what both boards already publ
 
 **Files:** modify `src/records.mjs`, `src/board-form.mjs`, `src/nats/undeliverable.mjs`, `src/local/undeliverable.mjs`,
 `src/unreadable.mjs`, `src/recorder/view.mjs`, `src/recorder/rows.mjs`, `src/recorder/spans.mjs`,
-`src/subcommands.mjs` (what `facts` prints), `README.md` (its row); tests `test/records.test.mjs`,
-`test/recorder-rows.test.mjs`, `test/recorder-spans.test.mjs`, `test/recorder-view.integration.mjs`, and the tests
-that hold the stored forms.
+`src/subcommands.mjs` (what `facts` prints), `README.md` (its row, the paragraph on a message's outcome, and the
+recorder's list of kinds and of what a span carries); tests `test/records.test.mjs`,
+`test/recorder-rows.test.mjs`, `test/recorder-spans.test.mjs`, `test/recorder-view.integration.mjs`,
+`test/flows/could-not-deliver.flow.mjs`, and the tests that hold the stored forms.
 
 **Produces:**
 
 - `FACTS.returned`: `{ fields: { successor: 'text' }, means }`. `newFact({ fact: 'returned', about, by, at, successor })`
   takes and gives `successor` as a `MemberId`, and refuses text that is none, `bad-member`.
-- `meaningOfReturned(successor) -> string`, which says: the member was retired before it read this message; write to the
-  successor instead, which takes a grant; the text stays, `board show` gives it; a session already handed it may still read it, and a read
+- `meaningOfReturned(member, successor) -> string`, which says: the member was retired before it read this message; T1's
+  `whereToWriteInstead`; the text stays, `board show` gives it; a session already handed it may still read it, and a read
   recorded later means it was read after all.
 - One table of outcomes in rank order, from which the rest derive: `read` (written by the recipient, leaves the inbox's
   unread), `returned` (by the forwarder, leaves it), `undeliverable` (by the forwarder, stays). `OUTCOME_KINDS` and
@@ -121,12 +131,17 @@ that hold the stored forms.
   says what to do`: undeliverable beside returned, returned beside read, and undeliverable beside read each keep their
   fields and lose their `means`.
 - [ ] **Failing cases,** in the recorder's files: `A59 a returned fact's row, view and span carry its successor`; `A60 a
-  view of form 2 is refused bad-view and left as it is`.
+  view of form 2 is refused bad-view and left as it is`. In `test/local-folder-form.test.mjs`, the case that
+  refuses another form takes `'4'`, and what `main` holds by then, among its forms, and A60 in its title; the NATS board's
+  refusal of another form stands in `test/nats-provision.integration.mjs`.
+- [ ] **Update** A24 in `test/flows/could-not-deliver.flow.mjs`: after the read, the undeliverable fact is the earlier one
+  without its `means`.
 - [ ] **Update by hand** the held forms the failures name: `test/nats-record-form.test.mjs` (with a returned record),
   `test/stored-records-form.test.mjs` and `test/local-board-form.integration.mjs`.
 - [ ] **Run** `node --test test/records.test.mjs test/recorder-rows.test.mjs test/recorder-spans.test.mjs
   test/nats-record-form.test.mjs test/stored-records-form.test.mjs test/recorder-view.integration.mjs
-  test/local-board-form.integration.mjs`; fail, implement, green. **Build. Commit.**
+  test/local-board-form.integration.mjs test/local-folder-form.test.mjs`; fail, implement, green; `node --run
+  check:docs`. **Build,** then `BOARD_COMMANDS_FROM=dist node --test test/flows/could-not-deliver.flow.mjs`. **Commit.**
 
 ### T3: A post to a retired member is refused (P-REFUSED, A51)
 
@@ -134,13 +149,14 @@ that hold the stored forms.
 `post`), `README.md` (its row for `board post`); tests `test/forwarder.test.mjs`, `test/addressing.test.mjs`.
 
 **Consumes:** T1's `successorOf`. **Produces:** `refuseWhereRetired(to: MemberId, successor: MemberId | undefined)` in
-`src/addressing.mjs`, throwing `retired` with the reason `<to> is retired; write to <successor> instead, which
-takes a grant to address it`.
+`src/addressing.mjs`, throwing `retired` with the reason `<to> is retired and takes no posts; ` and then
+T1's `whereToWriteInstead`. `checkPost` asks it only where the board holds nothing under the id.
 
 - [ ] **Failing cases,** in `test/forwarder.test.mjs`: `A51 a post to a retired member is refused retired, naming its
   successor`; `A51 a sender that may not address a retired member is refused not-granted, and told nothing of the
   retirement`: the reason holds neither `retired` nor the successor; `A51 a recorded post asked for again after its
-  recipient was retired is settled`; `a reply to a retired member is refused, and records nothing about its parent`; `a
+  recipient was retired is settled`; `A51 a recorded post whose text cannot be read is told so when
+  asked for again, its recipient retired or not`; `a reply to a retired member is refused, and records nothing about its parent`; `a
   retired member's own post and read are decided as any member's`.
 - [ ] **Run** `node --test test/forwarder.test.mjs test/addressing.test.mjs`; fail, implement, green; `node --run
   check:docs`. **Build. Commit.**
@@ -158,13 +174,14 @@ fixture table); tests `test/returning.test.mjs`, `test/receiver-wakes.test.mjs`,
 
 - In `src/forwarder/returning.mjs`: `returnedFacts({ unread: { id: BoardId, to: MemberId }[], successor: MemberId, now:
   string }) -> Fact[]`, and `returnedToSenders(store, { grants, now: string, progressed }) -> Promise<number>`, how many
-  it wrote, which asks the store about retired members alone. `now` is the pass's time.
+  it wrote, which asks the store about retired members alone and calls `progressed` after each. `now` is the pass's
+  time.
 - `ReturnStore`: `unreadOf(member, progressed) -> Promise<{ id, to, ... }[]>`, which calls `progressed` after each ask of
   the board that the messages' number makes grow, and `append(decided: { fact, message }[], progressed)
   -> Promise<number>`, which writes a fact only where no read of its message is held, and leaves no message it was given
   on the member's unread or listening list.
 - `appendOutcomes(record, facts, sayFault)` in `src/local/undeliverable.mjs`, in place of `appendUndeliverable`, for
-  either of the forwarder's kinds.
+  either of the forwarder's kinds. It commits once, and the store's `append` calls `progressed` after it.
 - `readAmong` drops a hand-over, and `isReadAsFarAsKnown` leaves a message out of a wake, where `isUnread` is false of its
   facts. Both are renamed for that.
 
@@ -195,6 +212,7 @@ step, and the pass publishes again where either wrote.
 
 **Files:** create `src/nats/returning.mjs`; modify `src/nats/undeliverable.mjs`, `src/nats/forwarding.mjs`,
 `src/nats/permissions.mjs` (the forwarder may remove unread entries), `src/nats/adapter.mjs` (`take`),
+`src/adapter.mjs` and `src/subcommands.mjs` (how long `listen` may wait), `README.md` where it says the same,
 `src/nats/unread-walk.mjs`, `src/nats/unread.mjs`,
 `src/nats/layout.mjs`'s contract; tests `test/nats-returning.test.mjs`, `test/nats-permissions.test.mjs`,
 `test/support/places/nats/decided-records.mjs`, `test/board-port-nats.integration.mjs`.
@@ -204,24 +222,25 @@ step, and the pass publishes again where either wrote.
 
 `append` writes the fact, then removes the message's unread entry whether or not the write was taken, since either way a
 read or a return is held. An entry whose key names no message is said and passed. `take` acknowledges a message whose
-`returned` fact the board holds and looks again at once, with no pace and whatever is left of its wait, so only a look that
-finds nothing ends it. The unread walk settles, and the count leaves out, an entry whose read or return is held, so an entry
+`returned` fact the board holds and looks again at once, with no pace and at least one look's shortest pull, so only a look that
+finds nothing ends it. Each message is passed over once, being acknowledged. `listen`'s contract, the port's and `take`'s
+say that each may add as much again to the 10.25 seconds. The unread walk settles, and the count leaves out, an entry whose read or return is held, so an entry
 left behind is never handed over, whether or not its member is still retired. In `forwardOnce` each of the two steps meets a fault as the undeliverable step does
 now, so a fault in one does not keep the other from running.
 
 - [ ] **Failing cases,** in `test/nats-returning.test.mjs`, over the wire's stand-in: `reading a retired member's unread
-  entries reports progress after each, however many there are`; `a fault in returning is said, and the undeliverable step
+  entries reports progress after each, however many there are, and after a retired member with none`; `a fault in returning is said, and the undeliverable step
   still runs`. In `test/nats-unread.test.mjs`: `A54 a returned message's entry is settled by the walk, and handed to
   nobody`.
 - [ ] **Failing cases,** in `test/board-port-nats.integration.mjs`, the return recorded as `recordAsDecided` does, which
   leaves the entry: `A54 a returned message whose entry was left behind is neither counted nor handed over, its member not
   retired`; `A53 the next pass of a retired member's forwarder takes a left entry off the list`.
 - [ ] **Failing case,** in `test/nats-permissions.test.mjs`: `the forwarder removes unread entries, and writes no other
-  key of a member's`.
+  key of a member's`. The existing case that a forwarder holds no `$KV.unread` subject changes with it.
 - [ ] **Run** `node --test test/nats-returning.test.mjs test/nats-unread.test.mjs test/nats-permissions.test.mjs test/nats-undeliverable.test.mjs
   test/board-port-nats.integration.mjs`; fail, implement, green. **Build. Commit.**
 
-### T6: `state` and `present` say a member is retired (P-SAID, A55)
+### T6: `state`, `present` and `heartbeat` say a member is retired (P-SAID, A55)
 
 **Files:** create `src/nats/retirements.mjs`; modify `src/adapter.mjs`, `src/local/adapter.mjs`, `src/nats/adapter.mjs`,
 `src/nats/layout.mjs` (bucket `retired`), `src/nats/permissions.mjs`, `src/nats/forwarding.mjs`, `src/records.mjs`,
@@ -231,19 +250,19 @@ now, so a fault in one does not keep the other from running.
 **Consumes:** T1's `successorOf` and `retiredMembers`. **Produces:**
 
 - The port operation `successorOf(member) -> Promise<MemberId | undefined>`, for any caller.
-- `withRetirement(answer, successor)` in `src/member-state.mjs`: the answer as it is without a successor, otherwise with
-  `retiredTo` and `means` in place of any it had. `meaningOfRetirement(successor)` in `src/records.mjs` says: the member
-  is retired, a post to it is refused, what it had not read is returned to its senders, and write to the successor.
+- `withRetirement(answer, { member, successor })` in `src/member-state.mjs`: the answer as it is without a successor, otherwise with
+  `retiredTo` and `means` in place of any it had. `meaningOfRetirement(member, successor)` in `src/records.mjs` says: the member
+  is retired, a post to it is refused, what it had not read is returned to its senders, and T1's `whereToWriteInstead`.
 - `retirementChanges({ stated: Map<string, string>, published: Map<string, string> }) -> [string, string][]`, the keys to
   write with their values, an undone retirement's being empty, in `src/nats/retirements.mjs`, with what reads the bucket from where the run last read it, as
-  `issuedMembers` in `src/nats/forwarding.mjs` does.
+  `issuedMembers` in `src/nats/forwarding.mjs` does, reporting progress as it reads.
 
 The key is the member's, as in `presence`, and the value the successor's id, or empty. No key is removed, since a removal's
 marker lapses and a forwarder reading on from its place would miss it. A fault in publishing is said, and the pass goes on. A member's credential may get any key of the
 bucket and write none; the forwarder may write them all.
 
-- [ ] **Failing cases:** in `test/member-state.test.mjs`, `A55 a retired member's state and presence name its successor
-  and say to write to it, whatever its session is doing`, over a working, a deaf and an absent one; in
+- [ ] **Failing cases:** in `test/member-state.test.mjs`, `A55 a retired member's state, presence and heartbeat name its
+  successor and say to write to it, whatever its session is doing`, over a working, a deaf and an absent one; in
   `test/nats-retirements.test.mjs`, `what is published is made equal to the tables`: a new, a changed, an undone and an
   unchanged retirement, and one another forwarder undid; `a fault in publishing is said, and the requests are decided`; in `test/nats-permissions.test.mjs`, `a member looks up any retirement and writes none`; in the
   port suite, `A55 a member's successor is given to any member while the table names it, and not once it does not`.
@@ -261,6 +280,8 @@ bucket and write none; the forwarder may write them all.
 - For each other member whose inbox it may read, a credential gets that member's posts and facts by recipient, and lists
   those two filters and its unread entries, under the first of the member's view names alone. A member lists its own
   posts and facts by recipient under that name too; one that posts to nobody keeps listing them under all four.
+  The existing case that a reader that may post lists no facts and no posts to it changes: it lists its own, under one
+  name, and still no facts of those it reads.
 - `viewsAdmitted(permissions, stream, filter) -> string[]`: the view names a credential may list the filter under, which
   `listing` and `following` choose from in place of all four, so no caller names a view.
 - `inboxFilters(permissions, whose) -> { posts, facts, unread } | undefined`, undefined where the credential does not
@@ -269,8 +290,8 @@ bucket and write none; the forwarder may write them all.
 
 - [ ] **Failing cases,** in `test/nats-permissions.test.mjs`: `A58 an inbox grant lets a member get and list one member's
   messages, facts and unread entries, under one view name, and nothing of another's`; `a filter is listed only under the
-  names the credential admits`; `A58 a coordinator with 23 agents of 39-character ids, read and inbox both, has a
-  credential the issuer mints`.
+  names the credential admits`; `A58 a coordinator of a 28-character id with 14 agents of
+  47-character ids, each addressing ids of two lengths, read and inbox both, has a credential the issuer mints`.
 - [ ] **Failing case,** in `test/nats-server-permissions.integration.mjs`: `A58 the server lets a member list an inbox it
   is granted, and refuses one it is not`.
 - [ ] **Run** both files; fail, implement, green; then `test/board-port-nats.integration.mjs` and
@@ -315,21 +336,27 @@ member whose inbox it may read.
 
 ### T9: The flow and the documents (A61)
 
-**Files:** create `test/flows/retired-member.flow.mjs`; modify `README.md`, `TESTING.md` (the flow's row),
+**Files:** create `test/flows/retired-member.flow.mjs`; modify `test/support/places/real-harness/harness-flow.mjs`, `README.md`, `TESTING.md` (the flow's row),
 `TECH_DEBT.md`.
 
 - [ ] **Failing flow,** on both boards, through the shipped commands: `A61 a coordinator sees what its agent has not read,
-  retires it, and the sender learns whom to write to instead`. The lead's `inbox --of <builder> --unread` gives the
+  retires it, and the sender learns whom to write to instead`. The sender is a third member. The lead's `inbox --of <builder> --unread` gives the
   message; the table gains `retiredTo`; the sender's `facts` is awaited until `returned.successor` is the lead; its next
   post is refused `retired` with the lead in `why`; `state` gives `retiredTo`; the inbox is `[]` with `--unread`, and holds
   the message without it.
-- [ ] **README:** in the part on grants, what `retiredTo` and `inbox` do, that a returned message cannot be un-returned, that a post
+- [ ] **Failing case,** in the flow every harness shares, left out unless the harness offers `resume`: `A54 a message
+  returned while its member's session was ended is not handed to the session taken up, which reads the next post`. The
+  session ends; a message is posted; the member is retired and `returned` awaited; the retirement is undone; a second
+  message is posted; the session is taken up and is handed the second alone.
+- [ ] **README:** in the part on grants, what `retiredTo` and `inbox` do, that a successor's entry stays while a member
+  is retired to it and what happens where it does not, that a returned message cannot be un-returned, that a post
   refused meanwhile is posted again under a new id,
   and that on a local board a retirement takes effect once a forwarder runs, which any board command starts. The example
   table is `json`. The upgrade paragraph already tells a user of a changed form what to do; confirm it holds.
 - [ ] **TECH_DEBT:** in "On NATS, a recorder's credential reads at most about thirty members", what an inbox grant adds
-  and the measured numbers of agents.
-- [ ] **Run** `BOARD_COMMANDS_FROM=dist node --test test/flows/retired-member.flow.mjs` and `node --run check:docs`.
+  and the design's table of agents, with what it depends on.
+- [ ] **Run** `BOARD_COMMANDS_FROM=dist node --test test/flows/retired-member.flow.mjs`, the same for each installed harness's
+  flow file, and `node --run check:docs`.
   **Commit.**
 
 ### T10: The record, last
