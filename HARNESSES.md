@@ -50,7 +50,7 @@ What a harness does is measured, not read. A door's effect, a row's field or a g
 is first observed on the installed program, and its section here names the version and the conditions it depended on.
 A harness's documents, and what an earlier version did, are only a starting point. What the board then depends on is
 held by a case in that harness's flow, which uses the board through the real installed harness with only its model
-scripted, so a later version that behaves differently fails the full gate; [`TESTING.md`](TESTING.md) names the few
+scripted, so a later version that behaves differently fails the full gate; `TESTING.md` names the few
 facts held otherwise. The cases are few: one for each behaviour depended on, never one for a rule's variations.
 
 Each harness below has a section headed with the name of its row in the harness table. Its table names the harness's
