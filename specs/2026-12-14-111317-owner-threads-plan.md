@@ -189,7 +189,7 @@ a busy turn still posts its reply.
 `src/subcommands.mjs`, `src/receiver/frame.mjs`, `src/forwarder/submission.mjs`, `src/board-form.mjs`; the local board's
 record and views (`src/local/record-schema.mjs`, `record-rows.mjs`, `record-writes.mjs`, `record-reads.mjs`, `views.mjs`,
 `view-publication.mjs`, `member-requests.mjs`); the NATS board's (`src/nats/subjects.mjs`, `permissions.mjs`,
-`messages.mjs`, `record.mjs`); tests the units beside them, `test/support/places/board-port-suite.mjs`.
+`messages.mjs`, `record.mjs`); tests the units beside them, `test/support/places/threads-suite.mjs`.
 
 **Consumes:** T1 to T3. **Produces:**
 
@@ -202,13 +202,12 @@ record and views (`src/local/record-schema.mjs`, `record-rows.mjs`, `record-writ
   finish`, `board reopen` as P-READ gives them. `show`, `posts`, `listen`, `facts` and the frame's header show what a
   post carries.
 
-- [ ] **Failing unit cases** in `test/forwarder.test.mjs`: A34, A37, A38 and A46's refusals; `a thread between two
+- [x] **Failing unit cases** in `test/forwarder-threads.test.mjs`: A34, A37, A38 and A46's refusals; `a thread between two
   others is refused as one the board does not hold`; `a post again under its id with another thread or field is refused
   id-reused`.
-- [ ] **Failing port cases**, both boards: one post with every new field read back whole; the second of two `filed`
-  facts is the one read; one refusal of each new kind. A filing read before and after its post's others shows the board
-  gives a thread's posts and facts in the order it recorded them, which T3 rests on.
-- [ ] **Run**, see them fail, implement, run green. **Commit.**
+- [x] **Failing port cases**, both boards: one post with every new field read back whole; the second of two `filed`
+  facts is the one read; one refusal of each new kind; a post's filings are given in the order made.
+- [x] **Run**, see them fail, implement, run green. **Commit.**
 
 ### T7: `members` and addressing by prefix on both boards (P-MEMBER, A36, A45)
 
@@ -241,7 +240,11 @@ The forwarder rewrites `threadFor` of each thread `threadsTouched` names, for ea
 records the change, and with it the reader's counts of open threads by project, effort and kind, from the entry it
 replaces and the one it writes. Member state is added as the read answers, never stored.
 
-- [ ] **Failing cases:** A43 with agents of two efforts and no read grant; `limits combine`; `a listing with no kind
+T3 orders a thread's posts and facts together, as a post after a `finished` fact reopens the thread. The NATS stream
+gives that order. The local record numbers posts and facts apart, so two of them recorded in one commit have no order
+between them: give both one sequence first, which changes `BOARD_FORM`'s written forms.
+
+- [ ] **Failing cases:** `a post and a finish recorded in one commit are given in the order decided`, both boards; A43 with agents of two efforts and no read grant; `limits combine`; `a listing with no kind
   given lists no aside, and its total counts none`; `a listing limited to open
   threads reads no finished one, and its total is one read however many match`, counting reads in a unit case; `counts
   made again from the entries are those kept`, after a finish, a read, a placing, a move and a thread emptied; `a
@@ -260,7 +263,8 @@ fails posts nothing. The view keeps thread, fields, stamps and the new facts; an
 left it.
 
 - [ ] **Failing cases:** A47 in both its halves; `a file name cannot leave the member's folder`; `posting again under
-  one id copies to the same place`; `the view puts a moved post in its current thread`.
+  one id copies to the same place`; `the view puts a moved post in its current thread`; `the view keeps two facts of one
+  kind about one post`, since until then a recorder that reads a fact from a post's log stops on it.
 - [ ] **Run**, see them fail, implement, run green with `test/flows/recorder.flow.mjs`. **Commit.**
 
 ## Phase two: the terminal
