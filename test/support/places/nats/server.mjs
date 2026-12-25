@@ -61,8 +61,9 @@ export async function startNatsServer({ provisioned = true, tls = false } = {}) 
  * stream, bucket or subject with another case's: the accounts' JetStream and subjects are kept apart
  * by the server.
  *
- * @param {{ proofWait?: number }} [options] how long the server waits for a connection to prove its
- *   credential, in seconds, `PROOF_WAIT_S` by default
+ * @param {{ proofWait?: number, line?: number }} [options] how long the server waits for a connection to prove its
+ *   credential, in seconds, `PROOF_WAIT_S` by default; and its `max_control_line`, in bytes, which is what the
+ *   board asks of an installation by default
  * @returns {{ account: (options?: { provisioned?: boolean }) => Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, systemUserAllowed: (subjects: string[]) => Promise<string>, admin: string, stop: () => Promise<void> }>, url: () => Promise<string> }}
  *   whose `stop()` leaves the file's server running; and `url()`, the server's address, for a case
  *   that needs no account on it
@@ -93,7 +94,7 @@ export function natsServerPerFile(options) {
  * board-account user with no limits; `systemUserAllowed(subjects)` makes the credential of a
  * system-account user, named `narrowed`, that may publish to `subjects` alone.
  */
-async function startedServer({ proofWait = PROOF_WAIT_S, tls = false } = {}) {
+async function startedServer({ proofWait = PROOF_WAIT_S, line = MAX_CONTROL_LINE_BYTES, tls = false } = {}) {
   const folder = await mkdtemp(path.join(tmpdir(), 'board-nats-'));
   const [operator, system] = [createOperator(), createAccount()];
   const operatorJwt = await encodeOperator('board-test', operator, { system_account: system.getPublicKey() });
@@ -104,7 +105,7 @@ async function startedServer({ proofWait = PROOF_WAIT_S, tls = false } = {}) {
     'listen: 127.0.0.1:-1',
     `authorization: { timeout: ${proofWait} }`,
     `max_payload: ${MAX_PAYLOAD_BYTES}`,
-    `max_control_line: ${MAX_CONTROL_LINE_BYTES}`,
+    `max_control_line: ${line}`,
     `jetstream: { store_dir: ${JSON.stringify(path.join(folder, 'js'))} }`,
     `operator: ${JSON.stringify(path.join(folder, 'operator.jwt'))}`,
     `system_account: ${system.getPublicKey()}`,

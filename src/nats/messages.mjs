@@ -4,6 +4,7 @@ import { BoardRefusal } from '../refusal.mjs';
 import { heldFacts, heldLog, readOrStandIn, unreadableMessage } from '../unreadable.mjs';
 import { STREAM } from './layout.mjs';
 import { postFilters } from './permissions.mjs';
+import { heldUnderTheFirst } from './stored-messages.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 /**
@@ -26,14 +27,16 @@ import { SUBJECTS } from './subjects.mjs';
  *   held and cannot be read, as on every board
  */
 export async function readableMessage(client, id) {
-  for (const filter of postFilters(client.permissions)) {
-    const subject = SUBJECTS.withId(filter, id);
-    const post = await recordAt(client, subject, (stored) => postOf(stored, { id }));
-    if (post === undefined) continue;
-    const subjectOf = (key) => subject.replace('board.post.', `board.fact.${key}.`);
-    return { isToTheMember: filter === SUBJECTS.postsTo(client.member), subjectOf, post: given(id, post), facts: () => factsAt(client, id, subjectOf) };
-  }
-  return undefined;
+  return heldUnderTheFirst(postFilters(client.permissions), (filter) => messageUnder(client, filter, id));
+}
+
+/** The message `id` where the posts `filter` matches hold it, as `readableMessage` gives it; undefined where they do not. */
+async function messageUnder(client, filter, id) {
+  const subject = SUBJECTS.withId(filter, id);
+  const post = await recordAt(client, subject, (stored) => postOf(stored, { id }));
+  if (post === undefined) return undefined;
+  const subjectOf = (key) => subject.replace('board.post.', `board.fact.${key}.`);
+  return { isToTheMember: filter === SUBJECTS.postsTo(client.member), subjectOf, post: given(id, post), facts: () => factsAt(client, id, subjectOf) };
 }
 
 /**

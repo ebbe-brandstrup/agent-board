@@ -274,9 +274,9 @@ export const SUBCOMMANDS = commandTable({
   },
   issue: {
     form: '--as <id> --grants <name>',
-    does: 'Makes a credential for the member --as, under the grants tables in the folder --grants (NATS board only). It reads the account signing key from standard input.',
+    does: 'Makes a credential for the member --as, under the grants tables in the folder --grants (NATS board only). It reads the account signing key from standard input, and connects once with the credential, so one it gives is one the server took as it was then set.',
     prints: '{ member, credential }, a secret: give it to `board keep` on standard input.',
-    refuses: { ...INSTALLATION_REFUSALS, 'not-granted': 'the grants tables do not define the member', 'bad-grants': 'a grants table cannot be read as one', 'too-large': "the member's grants make a credential longer than a server takes; grant it fewer members" },
+    refuses: { ...INSTALLATION_REFUSALS, 'no-board': 'the server cannot be reached, or a connection with the new credential did not come about, and the credential is then not given; `why` says which, with its length and the server settings to look at', 'not-granted': 'the grants tables do not define the member, or the server refuses the signing key or the credential', 'bad-grants': 'a grants table cannot be read as one', 'too-large': "the member's grants make a credential longer than a server can be set to take; grant it fewer members" },
     run: async ({ as, grants }, io) => (await installationOf(io)).issue({ member: as, grants, input: await io.readStdin() }),
   },
   revoke: {

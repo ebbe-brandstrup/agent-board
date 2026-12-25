@@ -282,29 +282,42 @@ next message waits up to one interval for it. The commit cannot wait for that qu
 between the question and the commit would then be handed over again. The cost is one interval's delay, at most once
 per such race. Revisit if wakes are seen held back this way.
 
-## On NATS, a recorder's credential reads at most about thirty members
+## On NATS, a credential grows with each member it names, up to 1 MiB, and a long one costs the server
 
 A member's credential carries its permissions, and a listing's permission names both the consumer and its filter, so
 each filter a member lists costs one permission under each of its views. A member whose grants let it post to no one,
 as a recorder's do, lists every filter the board's records are read from: the posts of each member it may read and
-the facts about them. Its credential therefore grows by about 1.4 KiB for each member it may read, and the issuer
-refuses one longer than one protocol line takes (`too-large`), 61,440 bytes. Measured by encoding the credential the
-issuer mints for a reader of every member, each member granted to address all the others: with ids of 14 characters such as
-`team/member-07` such a reader reads at most 28 members, and with ids of 6 or 7 characters such as `run/07` or
-`a/b-007`, 31; most of each permission is the subject around the id, so shorter ids gain little. A member that may
-post lists only posts, and reads up to 54 with the 14-character ids. An installation with more members than that
-cannot record them all from one credential. Listing under one consumer name rather than
-under each view would shrink the growth, at the cost of two recorders of one member contending for that name;
-wildcarding the name would let a member take another's. Revisit with grants by prefix or group, when a reader's
-permissions can name a group of senders in one filter.
+the facts about them. Its credential therefore grows by about 1.3 KiB for each member it may read. A server refuses a
+credential over 1 MiB, which no setting changes, so the board asks an installation for a protocol line of 1 MiB
+(`max_control_line`) and the issuer refuses a credential longer than 4 KiB under it (`too-large`). Measured by encoding
+the credential the issuer mints for a reader of every other member: with ids of 14 characters such as `team/member-07` a
+recorder reads at most 763 members, and with ids of 7 characters such as `a/b-007`, about 820; most of each permission is
+the subject around the id, so shorter ids gain little. A member that may post lists fewer filters, and reads up to about
+1,380 with the 14-character ids.
+
+What is owed is what a long line and a long credential cost, measured on nats-server 2.15.3:
+
+- Before login, whoever can reach the server can make it hold an unfinished line until its time to log in is up: 200 such
+  clients took it from 20 MiB to about 500 MiB of memory with a line of 1 MiB, and to about 70 MiB with one of 64 KiB.
+- Each connection costs the server about nine times its credential's length in memory, and each command makes one.
+- Each listing costs the server time that grows with the credential: to make, ask about and remove one, 0.6 ms with a
+  credential under 1 KiB, 4 ms with one of about 340 KiB and 10 ms with one of about 850 KiB. A recorder makes a listing
+  for each filter in every pass, so one that reads hundreds of members takes seconds a pass: 763 is what fits, not what
+  serves.
+
+Listing under one consumer name rather than under each view would shrink the growth, at the cost of two recorders of one
+member contending for that name; wildcarding the name would let a member take another's. Revisit with grants by prefix or
+group, when a reader's permissions can name a group of senders in one filter: the credential shortens, and the line can
+come down with it.
 
 ## On NATS, a watching recorder makes and removes consumers every interval, even when nothing changed
 
 Each pass of a recorder lists every filter of its grants from where its view got to, and on NATS each listing is a
 consumer made, read and removed: about 2(N+1) consumers a pass for a recorder reading N members, every `--watch`
-interval, whether or not the board changed. The member limit above bounds N. Revisit if a server's load from
-recorders is seen, or when recording more members than one credential reads; following the filters with one
-long-lived consumer each, as the listener does, would make an idle pass free.
+interval, whether or not the board changed. The length of a credential, above, bounds N at hundreds of members, which
+bounds little: each of those consumers costs the server milliseconds with a credential that long, so such a recorder
+takes seconds a pass. Revisit if a server's load from recorders is seen, or when recording hundreds of members;
+following the filters with one long-lived consumer each, as the listener does, would make an idle pass free.
 
 ## On NATS, counting a member's waiting messages costs one request per unread entry
 

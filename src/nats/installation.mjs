@@ -5,7 +5,7 @@ import { shaped } from '../shape.mjs';
 import { reasking, requestingBy } from './asking-again.mjs';
 import { settling } from './settled-requests.mjs';
 import { authenticatorOf, connectionLimits, connectWith, transportFor } from './connect.mjs';
-import { mintCredential, mintUser, userOf } from './credential.mjs';
+import { mintCredential, mintUser, refusalOfAnIssued, userOf } from './credential.mjs';
 import { closingOf, connecting, requestNotPermitted, whileOpenOn } from './failures.mjs';
 import { BUCKETS } from './layout.mjs';
 import { installationPermissions } from './permissions.mjs';
@@ -26,20 +26,33 @@ const REVOKING = { signingKey: 'text', operatorKey: 'text', system: 'text' };
  * `board issue`: mints a member's credential with an account signing key, read from standard input,
  * under the grants tables in a folder, read as the local board reads its own, and records the
  * credential's user key in the installation's `issued` bucket, so `board revoke` finds it by the
- * member's id.
+ * member's id. It then connects once with the credential, asking for nothing, and gives it only where
+ * the server took it: the server reached, as it is set then. The key is recorded first, so whatever
+ * was ever usable can be revoked, one refused for the connection included.
  *
  * @param {{ server: string, issuer: string, ca?: string }} config the NATS board's configuration
  * @param {{ member: import('../member-id.mjs').MemberId, grants: string, input: string }} request
  * @param {import('../timing.mjs').Timing} timing the connection lease the connect takes
  * @returns {Promise<{ member: string, credential: string }>}
  * @throws {BoardRefusal} as `mintCredential` refuses, `bad-grants` as `readGrants` does, and
- *   `no-board` where the server cannot be reached to record the issue
+ *   `no-board` where the server cannot be reached to record the issue, or, as `refusalOfAnIssued` says,
+ *   where it does not take the credential
  */
 export async function issue(config, { member, grants, input }, timing) {
   const signingSeed = input.trim();
-  const { credential, user } = await mintCredential({ account: config.issuer, signingSeed, grants: await readGrants(grants), member });
+  const { credential, user, bytes } = await mintCredential({ account: config.issuer, signingSeed, grants: await readGrants(grants), member });
   await asInstallation(config, signingSeed, async (client) => (await client.bucket(BUCKETS.issued)).put(SUBJECTS.issued(member, user), ''), timing);
+  await provenByConnecting(config, { member, credential, bytes }, timing);
   return { member: member.toString(), credential };
+}
+
+/** Connects once with a credential just issued, and closes; fails as `refusalOfAnIssued` says where the server does not take it. */
+async function provenByConnecting(config, { member, credential, bytes }, timing) {
+  try {
+    await (await connectWith(config, credential, timing)).close();
+  } catch (error) {
+    throw refusalOfAnIssued(error, { member, bytes });
+  }
 }
 
 /** How many connection leases a revocation may take once it has reached the server: one for a run before it that stopped, and one of its own. */

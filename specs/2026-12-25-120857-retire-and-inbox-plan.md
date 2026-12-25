@@ -385,17 +385,17 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
 - `natsServerPerFile({ line })` and `startedServer({ line })`: the server's `max_control_line`,
   `MAX_CONTROL_LINE_BYTES` by default.
 
-- [ ] **Failing cases,** in `test/nats-credential.test.mjs`: `A63 a credential the server did not take is refused with its
+- [x] **Failing cases,** in `test/nats-credential.test.mjs`: `A63 a credential the server did not take is refused with its
   length and the setting that bounds it`, over a `no-board` refusal, with the length in the reason and the setting only as a condition on
   that length;
   `a refusal of an issued credential for any other cause is given back as it is`, over `not-granted` and an error that is
   no refusal.
-- [ ] **Failing case,** in `test/nats-messages.test.mjs`, over the wire's stand-in, which answers nothing until every filter
+- [x] **Failing case,** in `test/nats-messages.test.mjs`, over the wire's stand-in, which answers nothing until every filter
   has been asked: `A64 a message is looked for under every filter at once, and the first that holds it is given`; the same
   over `postAmong`, through what the forwarder reads.
-- [ ] **Update** the case that a credential longer than a server's line is refused `too-large`: its reader reads and
+- [x] **Update** the case that a credential longer than a server's line is refused `too-large`: its reader reads and
   addresses 1,400 members where it had 600, which now fit.
-- [ ] **Failing real-system cases.** In `test/nats-connection.integration.mjs`: `A62 the server takes a credential as long
+- [x] **Failing real-system cases.** In `test/nats-connection.integration.mjs`: `A62 the server takes a credential as long
   as the issuer mints` (the fixture's server waits longer for a login than NATS's 2 seconds, so the case shows the length
   is taken and nothing of the time): `mintUser` with subjects added until the credential is within 1 KiB of `MAX_CREDENTIAL_BYTES`,
   which then connects. In `test/nats-doors.integration.mjs`, on a server with a line of 64 KiB, as the board asked
@@ -408,14 +408,14 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
   `max_connections` by the server's memory, leaving room for each member's receiver and commands, the forwarder,
   recorders and the server's other accounts, since a reload that lowers it closes connections; to let only trusted
   networks reach it; and that a member on a slow link with a long credential needs a longer `authorization` timeout.
-- [ ] **TECH_DEBT:** "On NATS, a recorder's credential reads at most about thirty members" is rewritten to what then holds.
+- [x] **TECH_DEBT:** "On NATS, a recorder's credential reads at most about thirty members" is rewritten to what then holds.
   A credential is bounded at 1 MiB by the server itself: a recorder reads at most 763 members with 14-character ids, and
   a member that may post 1,379, measured as the entry says. What stays owed is the design's cost of a long line, before
   login and for each connection. It is revisited with grants by prefix or group, which shorten the credential and let the
   line come down. It gives the design's cost of a listing too, and says that a recorder of hundreds of members takes
   seconds a pass, so 763 is what fits and not what serves. The entry after it, on a watching recorder's consumers, says "The member limit above bounds N", which
   now bounds little: it says so, with the same cost.
-- [ ] **Run** `node --test test/nats-credential.test.mjs test/nats-messages.test.mjs test/nats-connection.integration.mjs
+- [x] **Run** `node --test test/nats-credential.test.mjs test/nats-messages.test.mjs test/nats-connection.integration.mjs
   test/nats-doors.integration.mjs`; fail, implement, green; `node --run check:docs`. **Build. Commit.**
 
 ### T8: A NATS credential carries its inbox grants (P-INBOX, A58)

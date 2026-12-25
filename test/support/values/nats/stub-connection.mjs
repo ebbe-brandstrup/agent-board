@@ -62,7 +62,7 @@ export function connectionToSlowServer({ answer, manyAnswer = () => [noResults()
 
 const encoded = (text) => new TextEncoder().encode(text);
 /** A direct get's answer holding a stored message, as the server gives it. */
-const storedReply = (subject, text) => ({ data: encoded(text), headers: { code: 0, last: (name) => (name === 'Nats-Subject' ? subject : undefined), get: () => undefined, has: () => false, keys: () => [] }, string: () => text });
+export const storedReply = (subject, text) => ({ data: encoded(text), headers: { code: 0, last: (name) => (name === 'Nats-Subject' ? subject : undefined), get: () => undefined, has: () => false, keys: () => [] }, string: () => text });
 /** A consumer's information, as the server answers a request to make one or to ask about one. */
 const consumerInfo = (name, { pending, delivered }) => ({ type: 'io.nats.jetstream.api.v1.consumer_info_response', stream_name: 'KV_unread', name, created: '2026-12-08T10:00:00Z', config: { name }, delivered: { consumer_seq: delivered, stream_seq: delivered }, ack_floor: { consumer_seq: 0, stream_seq: 0 }, num_ack_pending: 0, num_redelivered: 0, num_waiting: 0, num_pending: pending });
 

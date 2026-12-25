@@ -5,7 +5,7 @@ import { createAccount, createUser, fromSeed } from '@nats-io/nkeys';
 import { grantsFrom } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
-import { credentialFrom, mintCredential } from '../src/nats/credential.mjs';
+import { credentialFrom, mintCredential, refusalOfAnIssued } from '../src/nats/credential.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
 const grants = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'], read: ['run/builder'] } } });
@@ -43,7 +43,23 @@ test("a credential is taken only whole, and only from the configured account", a
 });
 
 test("a credential longer than a server's protocol line must take is refused as too-large, so it is never issued to be refused at connection", async () => {
-  const many = Array.from({ length: 600 }, (_, index) => `run/member-${index}`);
+  const many = Array.from({ length: 1400 }, (_, index) => `run/member-${index}`);
   const wide = grantsFrom({ members: { 'run/reader': { read: many, address: many }, ...Object.fromEntries(many.map((id) => [id, { address: ['run/reader'] }])) } });
   await assert.rejects(mintCredential({ ...issuer, grants: wide, member: MemberId.parse('run/reader') }), refusedAs('too-large'));
+});
+
+test('A63 a credential the server did not take is refused with its length and the setting that bounds it', () => {
+  const seen = new BoardRefusal('no-board', 'the NATS board at tls://board.example cannot be reached: read ECONNRESET');
+  const refusal = refusalOfAnIssued(seen, { member: critic, bytes: 100_000 });
+  assert.ok(refusal instanceof BoardRefusal);
+  assert.equal(refusal.code, 'no-board');
+  assert.ok(refusal.message.includes('run/critic') && refusal.message.includes('100000 bytes') && refusal.message.includes(seen.message), refusal.message);
+  assert.match(refusal.message, /if the server's `max_control_line` is under 104096, raise it to at least that \(1048576 is the most any credential needs\) and reload/);
+  assert.match(refusal.message, /if what was seen says the login took too long, raise the timeout in the server's `authorization` settings/);
+});
+
+test('a refusal of an issued credential for any other cause is given back as it is', () => {
+  for (const error of [new BoardRefusal('not-granted', "the board's server refused the credential"), new TypeError('a fault of the code')]) {
+    assert.equal(refusalOfAnIssued(error, { member: critic, bytes: 100_000 }), error);
+  }
 });

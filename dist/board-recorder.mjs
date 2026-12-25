@@ -4714,9 +4714,9 @@ var SUBCOMMANDS = commandTable({
   },
   issue: {
     form: "--as <id> --grants <name>",
-    does: "Makes a credential for the member --as, under the grants tables in the folder --grants (NATS board only). It reads the account signing key from standard input.",
+    does: "Makes a credential for the member --as, under the grants tables in the folder --grants (NATS board only). It reads the account signing key from standard input, and connects once with the credential, so one it gives is one the server took as it was then set.",
     prints: "{ member, credential }, a secret: give it to `board keep` on standard input.",
-    refuses: { ...INSTALLATION_REFUSALS, "not-granted": "the grants tables do not define the member", "bad-grants": "a grants table cannot be read as one", "too-large": "the member's grants make a credential longer than a server takes; grant it fewer members" },
+    refuses: { ...INSTALLATION_REFUSALS, "no-board": "the server cannot be reached, or a connection with the new credential did not come about, and the credential is then not given; `why` says which, with its length and the server settings to look at", "not-granted": "the grants tables do not define the member, or the server refuses the signing key or the credential", "bad-grants": "a grants table cannot be read as one", "too-large": "the member's grants make a credential longer than a server can be set to take; grant it fewer members" },
     run: async ({ as, grants }, io2) => (await installationOf(io2)).issue({ member: as, grants, input: await io2.readStdin() })
   },
   revoke: {
@@ -19655,8 +19655,9 @@ var SLOTS = MAX_OUTBOX_ENTRIES;
 var HEADER_ROOM_BYTES = 1024;
 var MAX_REQUEST_MESSAGE_BYTES = MAX_REQUEST_BYTES + HEADER_ROOM_BYTES;
 var MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
-var MAX_CONTROL_LINE_BYTES = 64 * 1024;
-var MAX_CREDENTIAL_BYTES = MAX_CONTROL_LINE_BYTES - 4 * 1024;
+var MAX_CONTROL_LINE_BYTES = 1024 * 1024;
+var CONTROL_LINE_ROOM_BYTES = 4 * 1024;
+var MAX_CREDENTIAL_BYTES = MAX_CONTROL_LINE_BYTES - CONTROL_LINE_ROOM_BYTES;
 function streams() {
   const once = { max_age: 0, max_msgs_per_subject: 1, discard: "new", discard_new_per_subject: true, allow_direct: true, storage: "file" };
   return [
@@ -19819,6 +19820,10 @@ async function answeredAsStored(ask, { subject, placeOf = () => ({}) } = {}) {
     if (error instanceof UnreadableAnswer) return storedMessage(error.answer, at);
     throw error;
   }
+}
+async function heldUnderTheFirst(filters, look) {
+  const held = await Promise.all(filters.map((filter) => look(filter)));
+  return held.find((one) => one !== void 0 && one !== null);
 }
 async function lastOn(jsm, stream, subject) {
   const ask = async () => withItsHeaders(await jsm.direct.getMessage(stream, { last_by_subj: subject }));
@@ -20640,14 +20645,14 @@ function gettable(permissions, prefix) {
 
 // src/nats/messages.mjs
 async function readableMessage(client, id) {
-  for (const filter of postFilters(client.permissions)) {
-    const subject = SUBJECTS.withId(filter, id);
-    const post3 = await recordAt2(client, subject, (stored2) => postOf(stored2, { id }));
-    if (post3 === void 0) continue;
-    const subjectOf2 = (key) => subject.replace("board.post.", `board.fact.${key}.`);
-    return { isToTheMember: filter === SUBJECTS.postsTo(client.member), subjectOf: subjectOf2, post: given3(id, post3), facts: () => factsAt(client, id, subjectOf2) };
-  }
-  return void 0;
+  return heldUnderTheFirst(postFilters(client.permissions), (filter) => messageUnder(client, filter, id));
+}
+async function messageUnder(client, filter, id) {
+  const subject = SUBJECTS.withId(filter, id);
+  const post3 = await recordAt2(client, subject, (stored2) => postOf(stored2, { id }));
+  if (post3 === void 0) return void 0;
+  const subjectOf2 = (key) => subject.replace("board.post.", `board.fact.${key}.`);
+  return { isToTheMember: filter === SUBJECTS.postsTo(client.member), subjectOf: subjectOf2, post: given3(id, post3), facts: () => factsAt(client, id, subjectOf2) };
 }
 async function shownMessage(client, id) {
   const found = await readableMessage(client, id);
@@ -20876,11 +20881,21 @@ async function mintUser({ account, signingSeed, name, permissions }) {
   const user = createUser();
   const jwt = await encodeUser(name, user, account, permissions, { signer });
   refuseLongerThanALine(jwt, name);
-  return { credential: new TextDecoder().decode(fmtCreds(jwt, user)), user: user.getPublicKey() };
+  return { credential: new TextDecoder().decode(fmtCreds(jwt, user)), user: user.getPublicKey(), bytes: jwt.length };
 }
 function refuseLongerThanALine(jwt, name) {
   if (jwt.length <= MAX_CREDENTIAL_BYTES) return;
-  throw new BoardRefusal("too-large", `${name}'s grants make a credential of ${jwt.length} bytes, longer than the ${MAX_CREDENTIAL_BYTES} a server's protocol line takes; grant it fewer members to address or read`);
+  throw new BoardRefusal("too-large", `${name}'s grants make a credential of ${jwt.length} bytes, longer than the ${MAX_CREDENTIAL_BYTES} a server can be set to take; grant it fewer members to address or read`);
+}
+function refusalOfAnIssued(error, { member, bytes }) {
+  if (!(error instanceof BoardRefusal) || error.code !== "no-board") return error;
+  const line = bytes + CONTROL_LINE_ROOM_BYTES;
+  return new BoardRefusal("no-board", [
+    `the server was reached, but a connection with ${member}'s new credential, of ${bytes} bytes, did not come about, so the credential is not given; what was seen: ${error.message}`,
+    `if the server's \`max_control_line\` is under ${line}, raise it to at least that (${MAX_CONTROL_LINE_BYTES} is the most any credential needs) and reload the server's configuration`,
+    "if what was seen says the login took too long, raise the timeout in the server's `authorization` settings",
+    "otherwise issue again once the server takes connections"
+  ].join("; "));
 }
 async function credentialFrom(text2, { account }) {
   try {
@@ -21055,11 +21070,8 @@ async function postIndexed(client, id, address, sayFault) {
   return found;
 }
 async function postAmong(client, id, filters, sayFault) {
-  for (const filter of filters) {
-    const stored2 = await client.first(STREAM, SUBJECTS.withId(filter, id));
-    if (stored2 !== null) return postAddressed(client, SUBJECTS.parsePost(stored2.subject), sayFault);
-  }
-  return void 0;
+  const stored2 = await heldUnderTheFirst(filters, (filter) => client.first(STREAM, SUBJECTS.withId(filter, id)));
+  return stored2 === void 0 ? void 0 : postAddressed(client, SUBJECTS.parsePost(stored2.subject), sayFault);
 }
 async function postAddressed(client, address, sayFault) {
   const post3 = await storedAt(client, SUBJECTS.post(address), (text2) => parsePostOf(text2, address), sayFault);
@@ -22024,9 +22036,17 @@ async function askedOfServer(nc, { server, client }, request) {
 var REVOKING2 = { signingKey: "text", operatorKey: "text", system: "text" };
 async function issue(config, { member, grants, input }, timing) {
   const signingSeed = input.trim();
-  const { credential, user } = await mintCredential({ account: config.issuer, signingSeed, grants: await readGrants(grants), member });
+  const { credential, user, bytes } = await mintCredential({ account: config.issuer, signingSeed, grants: await readGrants(grants), member });
   await asInstallation(config, signingSeed, async (client) => (await client.bucket(BUCKETS.issued)).put(SUBJECTS.issued(member, user), ""), timing);
+  await provenByConnecting(config, { member, credential, bytes }, timing);
   return { member: member.toString(), credential };
+}
+async function provenByConnecting(config, { member, credential, bytes }, timing) {
+  try {
+    await (await connectWith(config, credential, timing)).close();
+  } catch (error) {
+    throw refusalOfAnIssued(error, { member, bytes });
+  }
 }
 var LEASES_TO_REVOKE = 2;
 var REVOKING_NEEDS = "a revocation takes a system user that may publish to `$SYS.REQ.>`";

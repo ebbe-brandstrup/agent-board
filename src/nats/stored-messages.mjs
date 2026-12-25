@@ -81,6 +81,20 @@ export async function answeredAsStored(ask, { subject, placeOf = () => ({}) } = 
   }
 }
 
+/**
+ * What is held under the first of `filters` that holds any, every filter asked at once, so it takes one
+ * round trip however many there are.
+ *
+ * @template T
+ * @param {string[]} filters
+ * @param {(filter: string) => Promise<T | null | undefined>} look gives what is held under one, null or undefined for nothing
+ * @returns {Promise<T | undefined>} undefined where none holds any; it fails where any look does
+ */
+export async function heldUnderTheFirst(filters, look) {
+  const held = await Promise.all(filters.map((filter) => look(filter)));
+  return held.find((one) => one !== undefined && one !== null);
+}
+
 /** @returns {Promise<Readonly<StoredMessage> | null>} the last message on `subject` in `stream`; null where it holds none */
 export async function lastOn(jsm, stream, subject) {
   const ask = async () => withItsHeaders(await jsm.direct.getMessage(stream, { last_by_subj: subject }));

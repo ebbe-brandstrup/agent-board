@@ -7,6 +7,7 @@ import { parsedJson, shaped } from '../shape.mjs';
 import { heldFacts, heldLog, unreadableMessage, unreadableRefusal } from '../unreadable.mjs';
 import { isWrittenOnce } from './stream-writes.mjs';
 import { STREAM } from './layout.mjs';
+import { heldUnderTheFirst } from './stored-messages.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 /**
@@ -101,11 +102,8 @@ async function postIndexed(client, id, address, sayFault) {
 
 /** The post of the message `id` among those `filters` match, undefined for none. */
 async function postAmong(client, id, filters, sayFault) {
-  for (const filter of filters) {
-    const stored = await client.first(STREAM, SUBJECTS.withId(filter, id));
-    if (stored !== null) return postAddressed(client, SUBJECTS.parsePost(stored.subject), sayFault);
-  }
-  return undefined;
+  const stored = await heldUnderTheFirst(filters, (filter) => client.first(STREAM, SUBJECTS.withId(filter, id)));
+  return stored === undefined ? undefined : postAddressed(client, SUBJECTS.parsePost(stored.subject), sayFault);
 }
 
 async function postAddressed(client, address, sayFault) {

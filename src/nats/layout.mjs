@@ -53,12 +53,19 @@ export const MAX_REQUEST_MESSAGE_BYTES = MAX_REQUEST_BYTES + HEADER_ROOM_BYTES;
 /** The most a NATS installation must take in one message: a request of the largest text, or the post it becomes. */
 export const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
 /**
- * The longest protocol line a NATS installation must take (its `max_control_line`). A member's
- * connection sends its credential's JWT on one line, and the JWT carries the member's grants.
+ * The longest protocol line the board asks a NATS installation to take (its `max_control_line`). A member's
+ * connection sends its credential's JWT on one line, and the JWT carries the member's grants. An
+ * installation may set a shorter one where every credential it issues fits in it.
  */
-export const MAX_CONTROL_LINE_BYTES = 64 * 1024;
-/** The longest credential JWT the issuer mints: the protocol line, less room for the rest of a connection's first line. */
-export const MAX_CREDENTIAL_BYTES = MAX_CONTROL_LINE_BYTES - 4 * 1024;
+export const MAX_CONTROL_LINE_BYTES = 1024 * 1024;
+/** The room a connection's first line has for what it says beside its credential's JWT. */
+export const CONTROL_LINE_ROOM_BYTES = 4 * 1024;
+/**
+ * The longest credential JWT the issuer mints: the protocol line, less the room for the rest of a
+ * connection's first line. A server refuses a JWT over 1 MiB whatever its line, so a longer line
+ * would admit no longer credential.
+ */
+export const MAX_CREDENTIAL_BYTES = MAX_CONTROL_LINE_BYTES - CONTROL_LINE_ROOM_BYTES;
 
 /** @returns {object[]} the configuration of the three streams, as JetStream takes it */
 export function streams() {
