@@ -191,3 +191,17 @@ the plan's T8.
   not yet run.
 - Not taken: the wording for a member whose credential lacks its own inbox. A new form takes a new account and new
   credentials, so no such credential reaches the board.
+
+## 2026-12-25: review round 6: four findings and a smaller one, all taken
+
+- **The line needs no restart.** This journal says above that it does; that was wrong. Seen on nats-server 2.15.3: a
+  reload applies `max_control_line` and `max_connections`, and a client connected before stays connected.
+- **An idle forwarder's last look asked about requests alone,** so a table changed after its last pass was missed. It
+  asks about messages to return too.
+- **A chain that leads into tables that disagree** had no case, and the likely wrong code would have returned messages
+  for good. The rule is now stated once: a chain retires only where it ends at a member with no successor stated.
+- **`inbox --unread` on NATS asks for all its messages' records together,** for the reason round 5's look-up does.
+- **A shorter line is allowed, and said,** since issuing proves the fit: an installation with few agents need not take
+  the exposure before login. 1 MiB stays what the board asks for.
+- Rounds 5 and 6 share one cause: a request for each item, awaited in turn, which the short credential had hidden. The
+  design's other reads were looked over for it; what is left is a recorder's listing, already recorded.

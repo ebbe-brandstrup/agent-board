@@ -95,6 +95,8 @@ can be made to take, and issuing one proves that the server takes it.
   - `A50 a successor no table defines retires nobody whose chain meets it`: `a→b, b→x` gives no successors, and faults
     naming `a` and `b`, one each.
   - `A50 a chain that comes back to itself retires nobody on it or leading to it`: `a→b, b→a, c→a`, and `a→a`.
+  - `A50 a chain that meets a member whose tables disagree retires nobody on it`: `a→b, b→c, b→d` gives no successors,
+    and a fault for `a` as for `b`.
   - `A50 tables that name different successors for one member retire it by neither, and one fault names both`; the same
     successor in two tables is no fault.
   - `A50 a member no table defines is not retired, whatever a table says of its successor`.
@@ -192,6 +194,11 @@ fixture table); tests `test/returning.test.mjs`, `test/receiver-wakes.test.mjs`,
   string }) -> Fact[]`, and `returnedToSenders(store, { grants, now: string, progressed }) -> Promise<number>`, how many
   it wrote, which asks the store about retired members alone and calls `progressed` after each. `now` is the pass's
   time.
+- `hasMessagesToReturn(store, { grants, progressed }) -> Promise<boolean>` in the same module: whether any retired member
+  has an unread message. A forwarder ending idle asks it in its last look (`lookForRequests` in
+  `src/local/forwarding.mjs`, renamed for what it then looks for) where it found no request, and carries on where it is
+  true, so a table changed after the last pass is not left. The window between the look and the exit stays, as for
+  requests, and its `TECH_DEBT.md` entry says it holds for a table's change too.
 - `ReturnStore`: `unreadOf(member, progressed) -> Promise<{ id, to, ... }[]>`, which calls `progressed` after each ask of
   the board that the messages' number makes grow, and `append(decided: { fact, message }[], progressed)
   -> Promise<number>`, which writes a fact only where no read of its message is held, and leaves no message it was given on the member's unread list.
@@ -203,18 +210,21 @@ fixture table); tests `test/returning.test.mjs`, `test/receiver-wakes.test.mjs`,
 
 The record keeps a returned message off the member's unread list by the trigger that does so for a read: a `returned` fact
 sets `read_in` where it is null, and leaves `acknowledged_in` alone. Rename `read_in` for what it then holds, the commit at which
-the message left the unread. The step runs in `forwardOnce` after the first publication and before the undeliverable
+the message left the unread, in the tests that read the column too. The step runs in `forwardOnce` after the first publication and before the undeliverable
 step, and the pass publishes again where either wrote.
 
 - [ ] **Failing cases,** in `test/returning.test.mjs`: `A53 each unread message of a retired member is returned, by the
-  member, to its successor`, over `returnedFacts`; `no message gives no fact`.
+  member, to its successor`, over `returnedFacts`; `no message gives no fact`; `there is something to return where a retired
+  member has an unread message, and not where only others have`.
+- [ ] **Failing case,** in `test/local-forwarder-idle.integration.mjs`: `a forwarder ending idle whose last look finds a
+  retired member's unread message takes its record again and returns it`, the table changed as the look begins.
 - [ ] **Failing case,** in `test/receiver-wakes.test.mjs`: `A54 a message returned after it was gathered is left out of
   the wake`.
 - [ ] **Failing cases,** in the returned suite, run on the local board here and on NATS by T5:
   - `A53 a pass returns what a retired member had not read, an undeliverable message among them, and leaves a read one`:
     three messages, and one to a member that is not
     retired, the table changed, and `facts` awaited; the last is still unread and holds `delivered` alone; then `returned.successor` is the successor on two, and the
-    third holds `delivered` and `read` alone.
+    third holds `delivered` and `read` alone; and a further whole pass changes none of them.
   - `A52 a return decided before its message was read and appended after the read is not written`.
   - `A52 a read recorded after a return stands beside it`.
   - `A54 a returned message is not waiting or handed over, while a later one is once the member is no longer retired`: three
@@ -304,7 +314,8 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
 - `refusalOfAnIssued(error, { member: MemberId, bytes: number }) -> unknown` in `src/nats/credential.mjs`: a `no-board`
   refusal becomes one of the same code that says only what is known: the server was reached, the connection with the
   member's new credential of `bytes` bytes did not come about, and what was seen. It then says what to do: where the
-  server's `max_control_line` is under `bytes` and 4 KiB more, set it to `MAX_CONTROL_LINE_BYTES` and restart the server;
+  server's `max_control_line` is under `bytes` and 4 KiB more, which it gives as a number, raise it to at least that, at
+  most `MAX_CONTROL_LINE_BYTES` being ever needed, and reload the server's configuration;
   otherwise issue again once the server takes connections. Any other error is given back as it is.
 - `issue` mints, records the user key, connects once with the credential through `connectWith`, closes, and only then
   answers. Recording comes first, so whatever was ever usable can be revoked, and so a server out of reach is
@@ -326,14 +337,15 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
 - [ ] **Update** the case that a credential longer than a server's line is refused `too-large`: its reader reads and
   addresses 1,400 members where it had 600, which now fit.
 - [ ] **Failing real-system cases.** In `test/nats-connection.integration.mjs`: `A62 the server takes a credential as long
-  as the issuer mints`: `mintUser` with subjects added until the credential is within 1 KiB of `MAX_CREDENTIAL_BYTES`,
+  as the issuer mints` (the fixture's server waits longer for a login than NATS's 2 seconds, so the case shows the length
+  is taken and nothing of the time): `mintUser` with subjects added until the credential is within 1 KiB of `MAX_CREDENTIAL_BYTES`,
   which then connects. In `test/nats-doors.integration.mjs`, on a server with a line of 64 KiB, as the board asked
   for before: `A63 issuing a credential longer than the server's line prints none and says which setting to raise, while a
   shorter one is issued`, for a member that reads and addresses 150 others, and for one of those. The server's end of the connection arrives as its own words or as a reset, so the case asserts the
   code, the setting and the length, never the server's text.
 - [ ] **README,** in setting up a NATS server: `max_control_line` of 1 MiB; that an installation with a shorter line sets
-  it and restarts the server before it issues credentials, which upgrading asks of it anyway, since the board's form
-  changes; what the line lets a client that has not logged in hold, for every account on the server; and so to set
+  it and reloads the server's configuration (`nats-server --signal reload`), which ends no connection, before it issues
+  credentials; that a shorter line does where every credential is 4 KiB shorter than it, and `board issue` says when not; what the line lets a client that has not logged in hold, for every account on the server; and so to set
   `max_connections` to what the members and the server's memory allow, and to let only trusted networks reach it.
 - [ ] **TECH_DEBT:** "On NATS, a recorder's credential reads at most about thirty members" is rewritten to what then holds.
   A credential is bounded at 1 MiB by the server itself: a recorder reads at most 732 members with 14-character ids, and
@@ -389,7 +401,7 @@ that on NATS a grant made since the credential was issued takes a new one, and i
 
 Locally `--unread` reads the ids the member's head lists and each message by its id, and the whole inbox reads the
 recipient's pages, all through one mark; the caller is checked as `posts` checks it. On NATS `--unread` lists the unread
-entries, gets each message's records, and keeps those `isUnread` holds for, since a receiver removes an entry after its
+entries, gets the records of all the messages together, each at the address its entry's key gives, and keeps those `isUnread` holds for, since a receiver removes an entry after its
 read is held; the whole inbox lists the two filters. A recorder's local sources gain the posts to, and facts about, each
 member whose inbox it may read.
 

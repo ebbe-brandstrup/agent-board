@@ -59,14 +59,14 @@ one kind of fact, one step to the forwarder's pass, and one command, and it rais
 ```
 
 - **`retiredTo`** retires the member and names its successor. A successor that is itself retired is followed to the
-  first that is not, and that one is the successor everywhere the board names one.
+  first that is not, and that one is the successor the board names. A fact keeps the one it was written with.
 - **`inbox`** lists the members whose inbox this one may read. It grants what was sent *to* them, as `read` grants what
   was sent *by* them.
 - **A member that several tables define** has the union of their inbox lists, and is retired where any of them
   retires it.
 - **A retirement that cannot be followed is a fault and retires nobody:** a successor no table defines, a chain that
-  comes back to itself, or tables that name different successors for one member. It holds for each member whose chain
-  meets the fault. The forwarder says it as it says every fault in the tables, and the member's other grants stand.
+  comes back to itself, or tables that name different successors for one member. A chain retires only where it ends at a
+  defined member of which no table states a successor, so the fault holds for each member whose chain meets it. The forwarder says it as it says every fault in the tables, and the member's other grants stand.
   Returning a message cannot be undone, so the board does it only on a statement it can follow to its end.
 - **A successor's entry therefore stays for as long as a member is retired to it.** Where it is removed, the retired
   member is open again: posts to it are taken and wait, nothing more is returned, and the forwarder says why. Once the
@@ -78,7 +78,7 @@ one kind of fact, one step to the forwarder's pass, and one command, and it rais
 ### P-REFUSED: a post to a retired member
 
 The forwarder refuses it `retired`, naming the successor in the reason. It is judged after whether the sender may
-address the member, so the refusal tells a sender that may not nothing of the retirement. A post the board already
+address the member, as every rule about a post is, so a sender that may not is told that alone. A post the board already
 holds is judged as it is for any recipient, whether or not that one has been retired since: the retirement is asked about
 only where the board holds nothing under the post's id.
 
@@ -177,7 +177,8 @@ A length is an id's number of segments: a `read` grant takes room for each lengt
 without this effort.
 
 **An installation changes its server before it issues longer credentials.** It sets `max_control_line` to 1 MiB and
-restarts the server. A server left at the 64 KiB the board asked for before still takes every credential that fits in
+reloads the server's configuration, which ends no connection. One whose credentials are all short may keep a shorter
+line, and its smaller exposure: a line takes any credential 4 KiB shorter than itself, and issuing says when it does not. A server left at the 64 KiB the board asked for before still takes every credential that fits in
 that, and ends the connection of a longer one, often with nothing said, so a member would be told only that the board
 cannot be reached.
 
@@ -228,7 +229,7 @@ every change of form.
 | `board issue` | a credential within the board's limit is one the server takes | the server has taken it once, or it is not given |
 | A server set up for the board, and every other account on it | a client that has not logged in can have it hold 64 KiB | 1 MiB, once the installation raises the line |
 | Finding a message by its id on NATS, for `show`, `facts` and a reply | a member reads few enough others to ask one after another | they are asked together |
-| A local board whose forwarder a system starts on a request | only a request gives the forwarder work | a change to the grants tables starts it too |
+| A local board whose forwarder a system starts on a request | only a request gives the forwarder work | a change to the grants tables starts it too, and a forwarder about to end idle looks for messages to return as it looks for requests |
 | An installation that keeps its 64 KiB line | every credential the board issues connects | those that fit still do, and a longer one is refused as it is issued |
 | The recorder | a reader's records are what it sent, was sent, and what those it reads sent | and what was sent to those whose inbox it reads |
 | Faults in the tables | a fault leaves a member without grants | a retirement's fault takes only the retirement |
