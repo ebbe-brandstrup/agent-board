@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { BoardRefusal } from '../refusal.mjs';
 import { SessionId } from '../session-id.mjs';
 import { jsonObjectOrUndefined } from '../receiver/json-object.mjs';
@@ -9,17 +10,23 @@ import { stepTells } from '../receiver/step-told.mjs';
 import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from '../receiver/step-wait.mjs';
 import { typedPrompts } from '../receiver/transcript.mjs';
 import { composeEventAnswer, serialiseAgyAnswer } from './event-answer.mjs';
+import { memberIdentity } from './member-brief.mjs';
+import { reachDecision } from './reach-decision.mjs';
 import { receiverCommand, stopInstruction } from './receiver-command.mjs';
-import { stopDecision } from './stop.mjs';
 
 /**
  * Each hook agy runs, by the name `board-agy-hook` is given: the agy event it is run for, how it
  * answers an event of its session's member as contribution(s) to `composeEventAnswer`, the part
- * credited if answering throws, and whether it records the turn in its own read step (`readStep`),
- * which keeps the reads shown before the turn waits on the board.
+ * credited if answering throws, whether it records the turn in its own read step (`readStep`),
+ * which keeps the reads shown before the turn waits on the board, and whether it records the turn
+ * after `answer` runs (`recordsTurnAfterAnswer`). `pre-invocation` sets `recordsTurnAfterAnswer` so
+ * `ownPresence` is read before `recordLayer('turn-started')`: recording `turn-started` first marks
+ * the member `working` (`present: true`), which would mask a missing receiver on a resumed
+ * conversation that had no `SessionStart`.
  */
 const HOOKS = {
-  'pre-invocation': { event: 'PreInvocation', errorPart: 'receiver', answer: async () => [] },
+  'session-start': { event: 'SessionStart', errorPart: 'receiver', answer: startConversation },
+  'pre-invocation': { event: 'PreInvocation', errorPart: 'receiver', answer: preInvocationReach, recordsTurnAfterAnswer: true },
   'post-invocation': { event: 'PostInvocation', errorPart: 'turn', answer: markFramedMessagesRead, recordsTurnInItsReadStep: true },
   stop: { event: 'Stop', errorPart: 'receiver', answer: sendBackToStartReceiver },
 };
@@ -36,7 +43,7 @@ const HOOKS = {
  * (`turnRecordedBy`) is reported there too, as `stepTells` says it, and the hook still answers. A session with no `BOARD_MEMBER` is not on the board, and a hook
  * in a subagent's conversation is not the session's: each prints `{}` and opens no board.
  *
- * @param {string} name `pre-invocation`, `post-invocation` or `stop`
+ * @param {string} name `session-start`, `pre-invocation`, `post-invocation` or `stop`
  * @param {object} input
  * @param {Record<string, string | undefined>} input.env the session's environment: `BOARD_MEMBER`,
  *   and `PLUGIN_ROOT`, the plugin's folder, which agy sets for its hooks
@@ -52,7 +59,7 @@ const HOOKS = {
  */
 export async function agyHook(name, { env, input, io }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal('bad-invocation', `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(', ')}`);
-  const { event: eventName, errorPart, answer, recordsTurnInItsReadStep = false } = HOOKS[name];
+  const { event: eventName, errorPart, answer, recordsTurnInItsReadStep = false, recordsTurnAfterAnswer = false } = HOOKS[name];
   const emptyStdout = serialiseAgyAnswer(eventName, composeEventAnswer([]));
   try {
     const member = sessionMember({ env });
@@ -70,15 +77,17 @@ export async function agyHook(name, { env, input, io }) {
       process: await io.harnessProcess(),
     });
     const until = stepDeadline(io.clock);
-    const turnRecorded = recordsTurnInItsReadStep ? {} : await turnRecordedBy(turn, until, io.clock);
-    const turnContribution = recordsTurnInItsReadStep
-      ? undefined
-      : {
-          part: 'turn',
-          stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow('agy'), eventName))),
-          ...(turnRecorded.gaveUp === true ? { gaveUp: true } : {}),
-        };
+    const recordTurnNow = async () => {
+      const turnRecorded = await turnRecordedBy(turn, until, io.clock);
+      return {
+        part: 'turn',
+        stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow('agy'), eventName))),
+        ...(turnRecorded.gaveUp === true ? { gaveUp: true } : {}),
+      };
+    };
+    const turnBefore = recordsTurnInItsReadStep || recordsTurnAfterAnswer ? undefined : await recordTurnNow();
     const contributions = await answeredOrFailure(name, errorPart, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, until }));
+    const turnContribution = recordsTurnAfterAnswer ? await recordTurnNow() : turnBefore;
     const composed = composeEventAnswer([turnContribution, ...contributions]);
     return {
       stdout: serialiseAgyAnswer(eventName, composed),
@@ -131,7 +140,67 @@ async function markFramedMessagesRead({ name, input, member, io, turn, until }) 
 }
 
 /**
- * Sends the agent back to start a receiver as `stopDecision` says, remembering in the conversation's
+ * Tells the agent its member identity once per run and asks it to start the board's receiver where
+ * `reachDecision` says this conversation needs one, recording the conversation as its process's
+ * newest run so any older conversation's receiver under the same process ends immediately.
+ */
+async function startConversation(context) {
+  return reachOnStart({ ...context, trigger: 'session-start' });
+}
+
+/**
+ * On a conversation's first model call (`invocationNum === 0`), runs the same conversation-reach
+ * logic as `session-start` so a resumed conversation with no `SessionStart` is told its identity
+ * and receiver instruction; subsequent model calls return nothing.
+ */
+async function preInvocationReach(context) {
+  if (context.event.invocationNum !== 0) return [];
+  return reachOnStart({ ...context, trigger: 'first-model-call' });
+}
+
+async function reachOnStart({ name, event, member, pluginRoot, io, until, trigger }) {
+  const record = sendBackRecordOf(event);
+  const harness = await io.harnessProcess();
+  const read = await byDeadline(io.port().then(async (port) => ({ port, presence: await port.ownPresence(member) })), until, io.clock);
+  if (read.late) return { part: 'receiver', stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
+  const { port, presence } = read.value;
+  if (harness !== undefined) {
+    try {
+      await byDeadline(port.startRun(member, SessionId.parse(event.conversationId), { holder: harness, keptForItsHolder: true }), until, io.clock);
+    } catch {
+      // Best-effort: superseding an older conversation's receiver must not block telling this one.
+    }
+  }
+  const prompts = await promptsTyped(io, event.transcriptPath);
+  const runKey = runKeyOf(event.conversationId, harness);
+  const now = { armed: presence.receiver?.toString() ?? null, prompts, runKey };
+  const last = await lastSendBack(io, record);
+  const lastReceiver = last?.receiver;
+  const needBrief = last?.briefRunKey !== runKey;
+  const needReceiver = reachDecision({ presence, here: { conversation: event.conversationId, harness }, trigger, now, last: lastReceiver }) === 'start';
+  if (!needBrief && !needReceiver) return [];
+  const root = requirePluginRoot(pluginRoot);
+  const contributions = [];
+  if (needBrief) {
+    contributions.push({
+      part: 'brief',
+      text: memberIdentity({ member, boardCommand: path.join(root, 'board.mjs') }),
+    });
+  }
+  if (needReceiver) {
+    const command = receiverCommand({ pluginRoot: root, member: member.toString() });
+    contributions.push({ part: 'receiver', text: stopInstruction(command) });
+  }
+  const next = {
+    ...(needBrief ? { briefRunKey: runKey } : last?.briefRunKey === undefined ? {} : { briefRunKey: last.briefRunKey }),
+    ...(needReceiver ? { receiver: now } : lastReceiver === undefined ? {} : { receiver: lastReceiver }),
+  };
+  await io.writeFile(record, JSON.stringify(next));
+  return contributions;
+}
+
+/**
+ * Sends the agent back to start a receiver as `reachDecision` says, remembering in the conversation's
  * own folder, which agy gives its hooks for their state, what stood when it did. The record is
  * written before the answer, so a send-back it could not record is never made. Only the read of the
  * board ends by the hook's deadline: once the hook has decided, the local write and the answer go on,
@@ -147,12 +216,30 @@ async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, un
   const read = await byDeadline(io.port().then((port) => port.ownPresence(member)), until, io.clock);
   if (read.late) return { part: 'receiver', stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
   const presence = read.value;
-  const here = { conversation: event.conversationId, harness: await io.harnessProcess() };
-  const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)) };
-  if (stopDecision({ presence, here, now, last: await lastSendBack(io, record) }) === 'nothing') return undefined;
+  const harness = await io.harnessProcess();
+  const here = { conversation: event.conversationId, harness };
+  const runKey = runKeyOf(event.conversationId, harness);
+  const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)), runKey };
+  const last = await lastSendBack(io, record);
+  if (reachDecision({ presence, here, trigger: 'turn-end', now, last: last?.receiver }) === 'nothing') return undefined;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString() });
-  await io.writeFile(record, JSON.stringify(now));
+  const next = { ...(last?.briefRunKey === undefined ? {} : { briefRunKey: last.briefRunKey }), receiver: now };
+  await io.writeFile(record, JSON.stringify(next));
   return { part: 'receiver', decision: 'continue', text: stopInstruction(command) };
+}
+
+function runKeyOf(conversationId, harness) {
+  return harness ? `${conversationId}@${harness.host}:${harness.pid}:${harness.startedAt}` : conversationId;
+}
+
+async function promptsTyped(io, transcriptPath) {
+  if (typeof transcriptPath !== 'string' || transcriptPath === '') return 0;
+  try {
+    return typedPrompts(await io.readFile(transcriptPath));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return 0;
+    throw error;
+  }
 }
 
 /** @throws {BoardRefusal} `bad-invocation` for an event without the conversation's own folder */
@@ -163,10 +250,17 @@ function sendBackRecordOf({ artifactDirectoryPath }) {
   return `${artifactDirectoryPath}/scratch/agent-board-send-back.json`;
 }
 
-/** @returns {Promise<{ armed: string | null, prompts: number } | undefined>} undefined where the conversation never sent the agent back */
+/** @returns {Promise<{ briefRunKey?: string, receiver?: { armed: string | null, prompts: number, runKey?: string } } | undefined>} undefined where the conversation never recorded a telling */
 async function lastSendBack(io, record) {
   try {
-    return JSON.parse(await io.readFile(record));
+    const parsed = JSON.parse(await io.readFile(record));
+    if (parsed && typeof parsed === 'object' && Object.hasOwn(parsed, 'armed') && !Object.hasOwn(parsed, 'receiver')) {
+      return {
+        ...(parsed.briefRunKey === undefined ? {} : { briefRunKey: parsed.briefRunKey }),
+        receiver: { armed: parsed.armed, prompts: parsed.prompts, ...(parsed.runKey === undefined ? {} : { runKey: parsed.runKey }) },
+      };
+    }
+    return parsed;
   } catch (error) {
     if (error?.code === 'ENOENT') return undefined;
     throw error;

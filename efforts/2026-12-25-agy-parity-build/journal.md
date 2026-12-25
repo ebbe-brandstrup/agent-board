@@ -17,3 +17,8 @@ Continues `efforts/2026-12-21-agy-parity/journal.md` for the implementation phas
 - **T9 (Real agy cases A22–A25):** `main` replaced `test/real/agy.real.mjs` / `node --run real-harnesses` with `test/flows/agy.flow.mjs` running real `agy` (1.6.4 installed here) against a deterministic loopback scripted model inside `full-gate`. A22–A25 move into `test/flows/agy.flow.mjs` (deterministic 1-of-1 with the scripted model rather than N=5 at 4/5 against a live LLM).
 - **T10 (Documents):** Add A26a (not-offered surfaces in `HARNESSES.md`) and A26 (no frame wording in `README.md`), checked by `check:docs`.
 - **T11 (Record):** `EFFORTS.md` entry and `CHART.md` `reviewed_for` use this workstream's slug `agy-parity-build` (linking this journal, the design, and the plan).
+
+## T7 decisions & surprises
+
+- **`PreInvocation` turn-recording order (`recordsTurnAfterAnswer`):** Running `recordLayer('turn-started')` before `ownPresence` marked the member `working` (`present: true`), which masked a missing receiver on the first model call of a resumed conversation (`PreInvocation`, `invocationNum: 0`). Caught by `test/board-agy-hook-command.integration.mjs` against a real local board. Fixed by reading `ownPresence` before recording `turn-started` on `pre-invocation`, while `composeEventAnswer` still orders `turn` before `receiver` on `stderr`.
+- **Separate `briefRunKey` and `receiver` in `agent-board-send-back.json`:** Review caught that emitting only `brief` (when a receiver is already present at `SessionStart` / `PreInvocation`) must not write receiver-telling state, or `Stop` would later suppress send-back if that receiver exited mid-turn with unchanged `armed` and `prompts`. Stored `{ briefRunKey?, receiver?: { armed, prompts, runKey } }` separately.

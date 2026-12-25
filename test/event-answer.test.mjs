@@ -2,6 +2,7 @@ import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { CONTRIBUTION_ORDER, composeEventAnswer, serialiseAgyAnswer } from '../src/agy/event-answer.mjs';
 import { agyHook } from '../src/agy/hooks.mjs';
+import { memberIdentity } from '../src/agy/member-brief.mjs';
 import { receiverCommand, stopInstruction } from '../src/agy/receiver-command.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -145,6 +146,7 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
   const port = {
     recordLayer: async () => {},
     ownPresence: async () => ({ present: false }),
+    startRun: async () => {},
     markRead: async (messageId, member) => { markedRead.push([messageId.toString(), member.toString()]); return { recorded: true }; },
   };
   const io = {
@@ -162,15 +164,21 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
   };
   const baseEvent = { conversationId, rootConversationId: conversationId, transcriptPath: '/transcript', artifactDirectoryPath: '/artifacts' };
 
+  const command = receiverCommand({ pluginRoot, member: critic.toString() });
+  const brief = memberIdentity({ member: critic, boardCommand: `${pluginRoot}/board.mjs` });
+
   const pre = await agyHook('pre-invocation', { env, input: JSON.stringify({ ...baseEvent, hookEventName: 'PreInvocation', initialNumSteps: 0, invocationNum: 0 }), io });
-  assert.deepEqual(pre, { stdout: '{}', stderr: '' });
+  assert.deepEqual([JSON.parse(pre.stdout), pre.stderr], [{ systemMessage: `${brief}\n\n${stopInstruction(command)}` }, '']);
+
+  const preLater = await agyHook('pre-invocation', { env, input: JSON.stringify({ ...baseEvent, hookEventName: 'PreInvocation', initialNumSteps: 1, invocationNum: 1 }), io });
+  assert.deepEqual(preLater, { stdout: '{}', stderr: '' });
 
   const post = await agyHook('post-invocation', { env, input: JSON.stringify({ ...baseEvent, hookEventName: 'PostInvocation', initialNumSteps: 2 }), io });
   assert.deepEqual(post, { stdout: '{}', stderr: '' });
   assert.deepEqual(markedRead, [[id.toString(), 'run/critic']]);
 
+  delete files['/artifacts/scratch/agent-board-send-back.json'];
   const stop = await agyHook('stop', { env, input: JSON.stringify({ ...baseEvent, hookEventName: 'Stop', continuationActive: false, fullyIdle: true }), io });
-  const command = receiverCommand({ pluginRoot, member: critic.toString() });
   assert.deepEqual([JSON.parse(stop.stdout), stop.stderr], [{ decision: 'continue', reason: stopInstruction(command) }, '']);
 
   const fault = async () => { throw new Error('board down'); };

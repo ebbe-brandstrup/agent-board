@@ -188,7 +188,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
 
 | Event | Meaning |
 | --- | --- |
-| `PreInvocation` | turn-started |
+| `SessionStart` | tells the agent its member and asks it to start the receiver; records the conversation as the process's newest run |
+| `PreInvocation` | turn-started; on the first model call (`invocationNum: 0`), tells the agent its member and asks it to start the receiver if not yet told for this run, and records the conversation as the process's newest run |
 | `PostInvocation` | in-turn; writes the read for what the model call was newly shown |
 | `Stop` | turn-ended; starts a receiver where none is attached for this conversation |
 
@@ -228,17 +229,19 @@ row's map gives it, and `check:docs` fails where the two disagree.
   metacharacters (`;`, `$(...)`, quotes) and still prompt on unquoted `;`, `&&`, `|`, `>`, `&`, or a newline.
 - **Fork, clear and `/new`:** each starts a new conversation in the same agy process; `/new` fires `SessionStart` with
   a new `conversationId` in that same parent process, and a background command started in the previous conversation
-  outlives `/new`. The door asks whether a waiter is attached for its own conversation, so the new conversation starts
-  its receiver and retires the old one. A waiter attached for a conversation of another agy process is that session's,
-  and the door leaves it be.
+  outlives `/new`. The door records the new conversation as the process's newest run (`startRun`) so the old
+  conversation's receiver ends immediately, and asks whether a waiter is attached for its own conversation so the new
+  conversation tells the agent its identity and asks it to start its receiver. A waiter attached for a conversation of
+  another agy process is that session's, and the door leaves it be.
 - **Before the first prompt:** a bare launch fires no hook until the first typed prompt, which fires `SessionStart`;
-  `agy -i '<prompt>'` fires `SessionStart` at launch, and an injected `systemMessage` at `SessionStart` makes the agent
-  act on it in that turn. Because the receiver is started by the agent at a turn's end, a new session reads `deaf`, and
-  a resumed one `offline`, until its user types a prompt and that turn ends. A message posted meanwhile gets its
-  undeliverable fact after the board's bound, and the session reads it once that first turn ends.
+  `agy -i '<prompt>'` fires `SessionStart` at launch, and the door's `systemMessage` tells the agent its member
+  identity and asks it to start the receiver in that first turn. Until that first hook runs, a bare launched session
+  reads `deaf`, and a bare resumed one `offline`; a message posted meanwhile gets its undeliverable fact after the
+  board's bound, and the session reads it once its receiver starts.
 - **Take-up:** `agy --conversation <id>` and `agy --continue`; a fork is `/fork` typed in a session taken up.
   `agy --continue` into an idle conversation fires no hook until the first typed prompt, which fires `PreInvocation`
-  (`invocationNum: 0`) with no `SessionStart`.
+  (`invocationNum: 0`) with no `SessionStart`; the door uses that first model call to record the run, tell the agent
+  its member identity, and ask it to start the receiver.
 - **Compaction:** `/compact` between turns; typed while a turn runs, agy holds it until the turn has ended. The
   session keeps its receiver.
 - **An aborted turn:** Escape runs no hook, whether a tool runs or the model is answering, so the member reads
