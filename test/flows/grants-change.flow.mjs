@@ -28,12 +28,14 @@ for (const [kind, openBoard] of Object.entries(boards)) {
     let board;
     afterEach(() => board?.close());
 
-    test("a grants table refused, then removed, while the forwarder runs refuses posts from and to the member it defines, naming the table while it is refused, and the forwarder says which tables it leaves out, while the other members post and listen as before", async ({ signal }) => {
+    test("a member lists whom it may post to, and a grants table refused, then removed, while the forwarder runs refuses posts from and to the member it defines, naming the table while it is refused, and the forwarder says which tables it leaves out, while the other members post and listen as before", async ({ signal }) => {
       board = await openBoard();
       await board.grant(TEAM);
       await board.grant(LEAD, 'lead');
       await board.start();
       assert.equal((await board.run(['post', '--from', lead, '--to', builder, 'before the slip'])).status, 0);
+      const { members, means } = (await board.run(['members', '--as', builder])).value;
+      assert.deepEqual([members.map(({ id }) => id).includes(lead), members.every(({ state }) => typeof means[state] === 'string')], [true, true], JSON.stringify(members));
 
       await board.writeGrantsText('lead', LEAD_REFUSED);
       const refused = await faultyTablesOnceSaid(signal, board, (tables) => tables.includes('lead.json'), "the forwarder says it refused the lead's table");

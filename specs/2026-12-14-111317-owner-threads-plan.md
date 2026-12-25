@@ -211,19 +211,22 @@ record and views (`src/local/record-schema.mjs`, `record-rows.mjs`, `record-writ
 
 ### T7: `members` and addressing by prefix on both boards (P-MEMBER, A36, A45)
 
-**Files:** modify `src/adapter.mjs`, `src/subcommands.mjs`, `src/local/adapter.mjs`, `src/nats/adapter.mjs`,
-`src/nats/layout.mjs`, `src/nats/permissions.mjs`, `src/nats/forwarding.mjs`; tests `test/nats-permissions.test.mjs`,
-the port suite.
+**Files:** `src/member-list.mjs` (the list, on both boards), `src/nats/member-lists.mjs` (its publishing), `src/adapter.mjs`,
+`src/subcommands.mjs`, `src/grants.mjs`, both boards' adapters, and on NATS `layout.mjs`, `subjects.mjs`,
+`permissions.mjs` and `forwarding.mjs`; tests `test/member-list.test.mjs`, `test/nats-permissions.test.mjs`,
+`test/nats-subjects.test.mjs`, and `test/support/places/members-suite.mjs` beside the port suite.
 
-**Produces:** port `members(reader)` gives `[{ id, project?, effort?, role?, files?, state, since }]`. On NATS the
-forwarder keeps one entry per reader, under a key only that reader's credential reads, and rewrites it when the grants
-change. A prefix compiles to one filter for each id length a member under it can have, so a member defined later needs
-no new credential. Decide whether a member is listed among those its own prefix covers, and whether one whose prefix
-covers nobody yet counts as one that may post.
+**Produces:** port `members(reader)` gives `[{ id, project?, effort?, role?, files?, state, since? }]`, whom the reader may
+address. On NATS the forwarder keeps one entry per reader, under a key only that reader's credential reads, and
+rewrites it when the grants change. A message's address on NATS writes its recipient as one token, so what one sender
+sent is one filter whoever it is to, and a prefix needs nothing of a credential: one filter for each id length was
+measured at over three times what a credential may hold. A member its own prefix covers is listed, and one granted a
+prefix that covers nobody yet counts as one that may post.
 
-- [ ] **Failing cases:** A36 and A45 on both boards; `a member's credential cannot read another's list`, against a real
-  server; `a list follows a change to the tables with no credential issued again`.
-- [ ] **Run**, see them fail, implement, run green with `test/flows/grants-change.flow.mjs`. **Commit.**
+- [x] **Failing cases:** A36 and A45 on both boards; `a member's credential gets nothing … from another member's … list of
+  whom it may address`, against a real server; the list and a post follow a change to the tables with no credential
+  issued again.
+- [x] **Run**, see them fail, implement, run green with `test/flows/grants-change.flow.mjs`. **Commit.**
 
 ### T8: `threads` and `thread` (P-READ, A38, A39, A43, A46)
 
