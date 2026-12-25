@@ -1,4 +1,4 @@
-import { outcomeOf } from '../records.mjs';
+import { mayRecordOutcome } from '../outcomes.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { memberRecordAsTheForwarderReadsIt } from './member-records.mjs';
 import { wakeRecordAsRead } from './wake-records.mjs';
@@ -34,10 +34,10 @@ export function localUndeliverableStore({ folder, record, sayFault }) {
 
 /**
  * Appends undeliverable facts the forwarder decided, in one transaction of the record, each only
- * where its message still has no outcome as the transaction reads it (`outcomeOf`): a read recorded
- * since the decision was made, or an undeliverable fact another pass wrote, leaves it unwritten. So
- * the record's commit boundary, not the moment the decision was made, settles which outcome a message
- * gets.
+ * where the facts held of its message as the transaction reads them let it be (`mayRecordOutcome`): a
+ * read or a return recorded since the decision was made, or an undeliverable fact another pass wrote,
+ * leaves it unwritten. So the record's commit boundary, not the moment the decision was made, settles
+ * which outcome a message gets.
  *
  * A fact the record does not take, as one whose message's rows are damaged, is said to `sayFault`
  * and left unwritten, the others written all the same.
@@ -50,7 +50,7 @@ export function localUndeliverableStore({ folder, record, sayFault }) {
  */
 export async function appendUndeliverable(record, facts, sayFault) {
   if (facts.length === 0) return 0;
-  const unlessDecided = (fact) => (held) => (outcomeOf(held.facts(fact.about)) === undefined ? { outcome: 'recorded', records: [fact] } : SETTLED);
+  const unlessDecided = (fact) => (held) => (mayRecordOutcome(fact.fact, held.facts(fact.about)) ? { outcome: 'recorded', records: [fact] } : SETTLED);
   const leftOut = (index, fault) => {
     sayFault(`the undeliverable fact of ${facts[index].about}`, fault);
     return SETTLED;

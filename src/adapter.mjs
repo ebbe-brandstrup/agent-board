@@ -149,7 +149,7 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   member is not present, and leaves it where it is, as a receiver armed and still listening. It
  *   resolves to the presence the record written gives then (`presenceOf`): `{ present: true, until }`,
  *   or `{ present: false }` for a lease of no length.
- * - `facts(reader, id)` resolves to `{ delivered?, read?, answered?, undeliverable?, filed? }`, as
+ * - `facts(reader, id)` resolves to `{ delivered?, read?, answered?, undeliverable?, returned?, filed? }`, as
  *   `factsAnswered` gives them, and to `{}` for a message
  *   the board does not hold and for one the reader may not read, the same answer for both. A message
  *   whose post alone cannot be read has its facts; one with a fact that cannot be read is refused `bad-record`.

@@ -1,3 +1,4 @@
+import { outcomeOf } from './outcomes.mjs';
 import { FACT_KINDS, factAnswer, handedMessage } from './records.mjs';
 import { BoardRefusal, isOfOneMessage, ofOneMessage } from './refusal.mjs';
 
@@ -75,17 +76,21 @@ export function unreadableRefusal({ owner, name }) {
 }
 
 /**
- * The facts a message has once, by their kinds, each answered as `factAnswer` says and read only where it is
- * asked for: a fact the board holds and cannot read is one of the facts held, and refuses whoever asks
- * for its answer.
+ * The facts a message has once, by their kinds, each answered as `factAnswer` says and read only where
+ * it is asked for. Which of them is the message's outcome (`outcomeOf`) is told from the kinds held, so
+ * a fact the board holds and cannot read is one of the facts held, and refuses whoever asks for its
+ * answer. Given only some of the facts held, it still says which kinds those are, and may take another
+ * than the outcome for it.
  *
  * @param {Iterable<[string, () => import('./records.mjs').Fact | import('./records.mjs').RecurringFact]>} held each fact
  *   the board holds of the message, by its key (`factKey`), and what reads it
- * @returns {{ delivered?: string, read?: string, answered?: string, undeliverable?: object }}
+ * @returns {{ delivered?: string, read?: string, answered?: string, returned?: object, undeliverable?: object }}
  */
 export function heldFacts(held) {
+  const readers = Object.fromEntries([...held].filter(([key]) => FACT_KINDS.includes(key)));
+  const outcome = outcomeOf(readers);
   const facts = {};
-  for (const [kind, read] of [...held].filter(([key]) => FACT_KINDS.includes(key))) Object.defineProperty(facts, kind, { get: () => factAnswer(read()), enumerable: true });
+  for (const [kind, read] of Object.entries(readers)) Object.defineProperty(facts, kind, { get: () => factAnswer(read(), { isOutcome: kind === outcome }), enumerable: true });
   return facts;
 }
 

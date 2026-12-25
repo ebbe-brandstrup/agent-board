@@ -1,6 +1,6 @@
 import { isDefined } from '../grants.mjs';
 import { harnessLives } from '../harness-process.mjs';
-import { outcomeOf } from '../records.mjs';
+import { outcomeOf } from '../outcomes.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { followedKey, mayBeDue, stillFollowed, undeliverableFacts } from './undeliverable.mjs';
 

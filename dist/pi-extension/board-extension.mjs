@@ -377,6 +377,27 @@ function describe(value) {
   return Array.isArray(value) ? "an array" : typeof value;
 }
 
+// src/retirement.mjs
+function whereToWriteInstead(retired, successor) {
+  return `${successor} takes the place of ${retired}: any other member writes to ${successor} instead, which takes a grant to address it`;
+}
+
+// src/outcomes.mjs
+var RECIPIENTS_OUTCOME = "read";
+var OUTCOMES = Object.freeze({
+  [RECIPIENTS_OUTCOME]: { endsUnread: true },
+  returned: { endsUnread: true },
+  undeliverable: { endsUnread: false }
+});
+var OUTCOME_KINDS = Object.freeze(Object.keys(OUTCOMES));
+var KINDS_ENDING_UNREAD = Object.freeze(OUTCOME_KINDS.filter((kind) => OUTCOMES[kind].endsUnread));
+function meaningOfReturned(member, successor) {
+  return `${member} was retired while the board held no read of this message, though one that only listens may have handled it, so ask before giving the work out again; ${whereToWriteInstead(member, successor)}; the text stays on the board, and \`board show\` gives it; a session already handed it may still read it, and a read recorded later means it was read after all.`;
+}
+function meaningOfUndeliverable(state) {
+  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
+}
+
 // src/short-line.mjs
 var MAX_SHORT_LINE_LENGTH = 256;
 var BREAKS_OR_CONTROLS = /[\p{Cc}\u2028\u2029]/u;
@@ -458,7 +479,8 @@ var FACTS = Object.freeze({
   delivered: { fields: {} },
   read: { fields: {} },
   answered: { fields: {} },
-  undeliverable: { fields: { state: "text", since: "time?" }, means: ({ state }) => meaningOfUndeliverable(state) }
+  undeliverable: { fields: { state: "text", since: "time?" }, means: ({ state }) => meaningOfUndeliverable(state) },
+  returned: { fields: { successor: "text" }, means: ({ by, successor }) => meaningOfReturned(by, successor) }
 });
 var FACT_KINDS = Object.freeze(Object.keys(FACTS));
 var RECURRING_FACTS = Object.freeze({
@@ -472,10 +494,6 @@ var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone", "recor
 var FILED_BY = Object.freeze(["agent", "default", "unfiled", "aside"]);
 var FACT = { id: "text", fact: "text", about: "text", by: "text", at: "time" };
 var NUMBERED = { ...FACT, number: "positive-integer" };
-var OUTCOME_KINDS = Object.freeze(["read", "undeliverable"]);
-function meaningOfUndeliverable(state) {
-  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
-}
 
 // src/receiver/frame.mjs
 var VOUCHED = Object.freeze({

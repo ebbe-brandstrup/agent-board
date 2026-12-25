@@ -1,7 +1,7 @@
 import { givenOr, readOr } from '../forwarder/faults-said.mjs';
 import { BoardId } from '../ids.mjs';
 import { MemberId } from '../member-id.mjs';
-import { OUTCOME_KINDS } from '../records.mjs';
+import { OUTCOME_KINDS } from '../outcomes.mjs';
 import { recordedRefusal } from '../refusal.mjs';
 import { heldFacts, heldLog, unreadableMessage } from '../unreadable.mjs';
 import { orUnavailable } from './record-hold.mjs';

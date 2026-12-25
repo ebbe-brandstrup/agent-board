@@ -17,7 +17,7 @@ const VIEW_APPLICATION_ID = 0x426f7264;
  * form is refused rather than read, as the view has no upgrade path: it is rebuilt from the board by
  * removing it. A change to what the view stores changes this value.
  */
-const VIEW_FORM = 3;
+const VIEW_FORM = 4;
 
 /**
  * The write-ahead log lets people and tools read the view while the recorder writes it, and a
@@ -46,7 +46,7 @@ const SCHEMA = `
     recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, recorded_by TEXT, project TEXT, effort TEXT,
     fields TEXT, attachments TEXT, filed_by TEXT, at TEXT NOT NULL, text TEXT NOT NULL);
   CREATE TABLE facts (id TEXT PRIMARY KEY, message TEXT NOT NULL, kind TEXT NOT NULL, number INTEGER, member TEXT NOT NULL,
-    at TEXT NOT NULL, state TEXT, since TEXT, thread TEXT, project TEXT, effort TEXT);
+    at TEXT NOT NULL, state TEXT, since TEXT, successor TEXT, thread TEXT, project TEXT, effort TEXT);
   CREATE INDEX facts_by_message ON facts (message, kind, number);
   CREATE VIEW messages AS SELECT id, place, coalesce((SELECT facts.thread FROM facts
     WHERE facts.message = posts.id AND facts.kind = 'filed' ORDER BY facts.number DESC LIMIT 1), posts.posted_in) AS thread,

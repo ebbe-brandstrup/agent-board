@@ -32,9 +32,9 @@ const CHANGE_THE_FORM = "the form of what a local board keeps in its folder chan
 
 const newScratch = scratchFolders('board-form-');
 
-/** The tables, indexes and trigger of a local board's record, as a board of the form `6` holds them: written by hand, so no change to what makes them changes these. */
+/** The tables, indexes and trigger of a local board's record, as a board of the form `7-returned` holds them: written by hand, so no change to what makes them changes these. */
 const HELD_RECORD = {
-  form: '6',
+  form: '7-returned',
   statements: [
     'CREATE INDEX acknowledged ON posts (acknowledged_in, recipient) WHERE acknowledged_in IS NOT NULL',
     'CREATE INDEX acknowledged_by ON posts (recipient, acknowledged_in)',
@@ -87,7 +87,7 @@ const FACTS_PAGE = PAGE(ENTRY('delivered', 226, 185, 2), ENTRY('undeliverable', 
 const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","first":"${POST_ID}","last":"${POST_ID}","lastFrom":"run/builder","unread":${unread},"finished":false,"filings":{"agent":0,"default":0,"unfiled":0,"aside":0},"kind":"conversation","participants":["run/builder","run/critic"]}`;
 
 /**
- * Every file a local board of the form `6` holds once a forwarder claims its lease, a post from the
+ * Every file a local board of the form `7-returned` holds once a forwarder claims its lease, a post from the
  * builder to the critic is requested, recorded with its delivered and undeliverable facts and
  * published with a refusal of another of the builder's requests, and the critic has beaten its heart and been woken with the post: its name,
  * and its text, a link's target, or `folder`. Written by hand, so no change to what writes them
@@ -95,9 +95,9 @@ const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","first":"${POST_ID}","last"
  * random, so it is held as its shape.
  */
 const HELD_FOLDER = {
-  form: '6',
+  form: '7-returned',
   files: {
-    'form': '6',
+    'form': '7-returned',
     'forwarders': 'folder',
     'forwarders/lease': 'folder',
     'forwarders/lease/0': 'folder',

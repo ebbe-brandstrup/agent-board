@@ -1,4 +1,4 @@
-import { outcomeOf } from '../records.mjs';
+import { outcomeOf } from '../outcomes.mjs';
 
 /**
  * Whether a message the run follows waits on the forwarder: its delivery was read, and `outcomeOf`

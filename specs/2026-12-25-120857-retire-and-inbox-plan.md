@@ -143,22 +143,22 @@ recorder's list of kinds and of what a span carries); tests `test/records.test.m
   view names a fact's columns by hand, in its schema, its insert and what applies a row, so each gains it.
   `VIEW_FORM` is `4`, and `BOARD_FORM` is `'7-returned'`.
 
-- [ ] **Failing cases,** in `test/records.test.mjs`: `A52 a message's outcome is read, then returned, then
+- [x] **Failing cases,** in `test/records.test.mjs`: `A52 a message's outcome is read, then returned, then
   undeliverable`, over every subset of the three; `A52 no outcome is recorded over itself or one that outranks it`:
   `mayRecordOutcome('returned', { undeliverable })` is true, and false beside `read` or `returned`; `a message is unread
   until it is read or returned, and an undeliverable one is unread`; `a returned fact round-trips with its successor, and
   is refused without one`; `a returned fact's answer names the successor and what it means`; `A52 only a message's outcome
   says what to do`: undeliverable beside returned, returned beside read, and undeliverable beside read each keep their
   fields and lose their `means`.
-- [ ] **Failing cases,** in the recorder's files: `A59 a returned fact's row, view and span carry its successor`; `A60 a
+- [x] **Failing cases,** in the recorder's files: `A59 a returned fact's row, view and span carry its successor`; `A60 a
   view of form 3 is refused bad-view and left as it is`. In `test/local-folder-form.test.mjs`, the case that
   refuses another form takes `'6'` among its forms, and A60 in its title; the NATS board's
   refusal of another form stands in `test/nats-provision.integration.mjs`.
-- [ ] **Update** A24 in `test/flows/could-not-deliver.flow.mjs`: after the read, the undeliverable fact is the earlier one
+- [x] **Update** A24 in `test/flows/could-not-deliver.flow.mjs`: after the read, the undeliverable fact is the earlier one
   without its `means`.
-- [ ] **Update by hand** the held forms the failures name: `test/nats-record-form.test.mjs` (with a returned record),
+- [x] **Update by hand** the held forms the failures name: `test/nats-record-form.test.mjs` (with a returned record),
   `test/stored-records-form.test.mjs` and `test/local-board-form.integration.mjs`.
-- [ ] **Run** `node --test test/records.test.mjs test/recorder-rows.test.mjs test/recorder-spans.test.mjs
+- [x] **Run** `node --test test/records.test.mjs test/recorder-rows.test.mjs test/recorder-spans.test.mjs
   test/nats-record-form.test.mjs test/stored-records-form.test.mjs test/recorder-view.integration.mjs
   test/local-board-form.integration.mjs test/local-folder-form.test.mjs`; fail, implement, green; `node --run
   check:docs`. **Build,** then `BOARD_COMMANDS_FROM=dist node --test test/flows/could-not-deliver.flow.mjs`. **Commit.**

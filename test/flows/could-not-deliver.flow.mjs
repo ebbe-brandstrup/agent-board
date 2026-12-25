@@ -32,7 +32,8 @@ for (const [kind, openBoard] of Object.entries(boards)) {
 
       assert.deepEqual(await board.run(['read', posted.id, '--as', critic]), { status: 0, value: { read: posted.id } });
       const after = await factsOf();
-      assert.deepEqual([Object.keys(after).sort(), after.undeliverable], [['delivered', 'read', 'undeliverable'], undeliverable]);
+      const { means, ...carried } = undeliverable;
+      assert.deepEqual([Object.keys(after).sort(), after.undeliverable], [['delivered', 'read', 'undeliverable'], carried]);
     });
 
     test('a message to a member dropped from the grants while it listens gets its undeliverable fact after the bound, as no session of it can be handed it', async ({ signal }) => {

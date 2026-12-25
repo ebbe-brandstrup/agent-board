@@ -14,7 +14,7 @@ const placed = (post, place) => Object.freeze({ ...post, place });
 /** What a message row holds of a post that carries nothing but its text. */
 const NOTHING_CARRIED = { recordedBy: null, project: null, effort: null, fields: null, attachments: null, filedBy: null };
 /** What a fact row holds of a fact that carries nothing of its own. */
-const NOTHING_KNOWN = { number: null, state: null, since: null, thread: null, project: null, effort: null };
+const NOTHING_KNOWN = { number: null, state: null, since: null, successor: null, thread: null, project: null, effort: null };
 const read = newFact({ fact: 'read', about: P1, by: critic, at: '2026-11-27T10:00:30.000Z' });
 
 test("a post is one message row with its place in the board's order, sender, recipient, thread, reply, what verified its sender, time and text", () => {
@@ -37,6 +37,11 @@ test('an undeliverable fact is one fact row carrying the state and since it was 
   const undeliverable = (since) => newFact({ fact: 'undeliverable', about: P1, by: critic, at: '2026-11-27T10:05:00.000Z', state: 'deaf', since });
   assert.deepEqual(rowsOf([undeliverable('2026-11-27T10:00:00.000Z')]).facts, [{ id: P1.factId('undeliverable'), message: P1.toString(), kind: 'undeliverable', by: 'run/critic', at: '2026-11-27T10:05:00.000Z', ...NOTHING_KNOWN, state: 'deaf', since: '2026-11-27T10:00:00.000Z' }]);
   assert.deepEqual(rowsOf([undeliverable(undefined)]).facts.map(({ state, since }) => [state, since]), [['deaf', null]]);
+});
+
+test("A59 a returned fact's row carries its successor", () => {
+  const returned = newFact({ fact: 'returned', about: P1, by: critic, at: '2026-11-27T10:06:00.000Z', successor: builder });
+  assert.deepEqual(rowsOf([returned]).facts, [{ id: P1.factId('returned'), message: P1.toString(), kind: 'returned', by: 'run/critic', at: '2026-11-27T10:06:00.000Z', ...NOTHING_KNOWN, successor: 'run/builder' }]);
 });
 
 test("a post's row carries who recorded it, its stamps and how it was filed, and its fields and attachments as JSON", () => {

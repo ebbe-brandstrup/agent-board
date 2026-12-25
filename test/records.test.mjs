@@ -1,9 +1,11 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { FACT_KINDS, factAnswer, factKey, isFactKey, isSettledAsRecorded, meaningOfState, meaningOfUndeliverable, newFact, newPost, newRecurringFact, outcomeOf, outcomesOutranking, parseFactOf, parseRecord, serialiseRecord } from '../src/records.mjs';
+import { FACT_KINDS, factAnswer, factKey, isFactKey, isSettledAsRecorded, meaningOfState, newFact, newPost, newRecurringFact, parseFactOf, parseRecord, serialiseRecord } from '../src/records.mjs';
+import { isUnread, mayRecordOutcome, meaningOfReturned, meaningOfUndeliverable, OUTCOME_KINDS, outcomeOf } from '../src/outcomes.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { heldFacts } from '../src/unreadable.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
@@ -252,12 +254,29 @@ test('a record made before these fields parses, as a post and as a fact', () => 
   assert.deepEqual([post, fact].map((line) => serialiseRecord(parseRecord(line))), [post, fact]);
 });
 
+/** Facts held of a message, by kind. */
+const holding = (...kinds) => Object.fromEntries(kinds.map((kind) => [kind, at]));
+
 const STATES = ['working', 'listening', 'deaf', 'offline'];
 const undeliverable = () => newFact({ fact: 'undeliverable', about: m1, by: critic, at: '2026-11-27T10:05:00.000Z', state: 'deaf', since: '2026-11-27T10:00:00.000Z' });
 
-test('an undeliverable fact is a fourth kind of fact, carrying the state and since of the member it could not be delivered to', () => {
-  assert.deepEqual([...FACT_KINDS].sort(), ['answered', 'delivered', 'read', 'undeliverable']);
+const returned = () => newFact({ fact: 'returned', about: m1, by: critic, at: '2026-11-27T10:06:00.000Z', successor: builder });
+
+test('an undeliverable fact is a kind of fact carrying the state and since of the member it could not be delivered to', () => {
+  assert.deepEqual([...FACT_KINDS].sort(), ['answered', 'delivered', 'read', 'returned', 'undeliverable']);
   assert.deepEqual((({ fact, id, state, since }) => [fact, id, state, since])(undeliverable()), ['undeliverable', m1.factId('undeliverable'), 'deaf', '2026-11-27T10:00:00.000Z']);
+});
+
+test('a returned fact round-trips with its successor, and is refused without one or with text that is no member id', () => {
+  assert.deepEqual(JSON.parse(serialiseRecord(returned())), {
+    kind: 'fact', id: m1.factId('returned'), fact: 'returned', about: m1.toString(), by: 'run/critic', at: '2026-11-27T10:06:00.000Z', successor: 'run/builder',
+  });
+  assert.deepStrictEqual(parseRecord(serialiseRecord(returned())), returned());
+  const given = { fact: 'returned', about: m1, by: critic, at };
+  assert.throws(() => newFact(given), refusedAs('bad-record'));
+  assert.throws(() => newFact({ ...given, successor: 'run/builder' }), refusedAs('bad-member'));
+  assert.throws(() => parseRecord(JSON.stringify({ ...JSON.parse(serialiseRecord(returned())), successor: 'a b' })), refusedAs('bad-member'));
+  assert.throws(() => newFact({ ...given, fact: 'read', successor: builder }), refusedAs('bad-record'));
 });
 
 test('an undeliverable fact round-trips with its state and since, and with no since where the state had none', () => {
@@ -291,9 +310,38 @@ test('a fact of any kind but undeliverable carrying a state or a since is refuse
 });
 
 test("a fact's answer is its time, and an undeliverable fact's is its time, state and since with what it means", () => {
-  assert.equal(factAnswer(read), '2026-11-27T10:01:00.000Z');
-  assert.deepEqual(factAnswer(undeliverable()), { at: '2026-11-27T10:05:00.000Z', state: 'deaf', since: '2026-11-27T10:00:00.000Z', means: meaningOfUndeliverable('deaf') });
-  assert.deepEqual(Object.keys(factAnswer(newFact({ fact: 'undeliverable', about: m1, by: critic, at: '2026-11-27T10:05:00.000Z', state: 'offline' }))), ['at', 'state', 'means']);
+  const outcome = { isOutcome: true };
+  assert.equal(factAnswer(read, outcome), '2026-11-27T10:01:00.000Z');
+  assert.deepEqual(factAnswer(undeliverable(), outcome), { at: '2026-11-27T10:05:00.000Z', state: 'deaf', since: '2026-11-27T10:00:00.000Z', means: meaningOfUndeliverable('deaf') });
+  assert.deepEqual(Object.keys(factAnswer(newFact({ fact: 'undeliverable', about: m1, by: critic, at: '2026-11-27T10:05:00.000Z', state: 'offline' }), outcome)), ['at', 'state', 'means']);
+});
+
+test("a returned fact's answer names the successor and what it means", () => {
+  assert.deepEqual(factAnswer(returned(), { isOutcome: true }), { at: '2026-11-27T10:06:00.000Z', successor: builder, means: meaningOfReturned(critic, builder) });
+  for (const part of [
+    /^run\/critic was retired while the board held no read of this message/, /only listens may have handled it, so ask before giving the work out again/,
+    /run\/builder takes the place of run\/critic: any other member writes to run\/builder instead/, /the text stays on the board, and `board show` gives it/,
+    /a session already handed it may still read it, and a read recorded later means it was read after all/,
+  ]) assert.match(meaningOfReturned(critic, builder), part);
+});
+
+const carried = {
+  undeliverable: { at: '2026-11-27T10:05:00.000Z', state: 'deaf', since: '2026-11-27T10:00:00.000Z' },
+  returned: { at: '2026-11-27T10:06:00.000Z', successor: builder },
+};
+const factsHeld = (...facts) => ({ ...heldFacts(facts.map((fact) => [factKey(fact), () => fact])) });
+
+test("A52 only a message's outcome says what to do", () => {
+  const means = { returned: meaningOfReturned(critic, builder), undeliverable: meaningOfUndeliverable('deaf') };
+  assert.deepEqual(factsHeld(undeliverable(), returned()), { undeliverable: carried.undeliverable, returned: { ...carried.returned, means: means.returned } });
+  assert.deepEqual(factsHeld(returned(), read), { returned: carried.returned, read: read.at });
+  assert.deepEqual(factsHeld(undeliverable(), read), { undeliverable: carried.undeliverable, read: read.at });
+  assert.deepEqual(factsHeld(undeliverable()), { undeliverable: { ...carried.undeliverable, means: means.undeliverable } });
+});
+
+test('A52 a fact held that cannot be read still outranks the ones below it', () => {
+  const facts = heldFacts([['read', () => { throw new BoardRefusal('bad-record', 'damaged'); }], ['undeliverable', undeliverable]]);
+  assert.deepEqual(facts.undeliverable, carried.undeliverable);
 });
 
 test("A32 an undeliverable message's meaning names the state it was written in", () => {
@@ -350,19 +398,26 @@ test("A32 no state's meaning promises a message to a session's next turn, which 
   for (const state of STATES) assert.doesNotMatch(meaningOfState(state), /next turn/, state);
 });
 
-test("a post's outcome is read where its read is held, otherwise undeliverable where that is held, and otherwise none yet", () => {
-  const at = '2026-11-27T10:05:00.000Z';
-  assert.equal(outcomeOf({ delivered: at, read: at, undeliverable: factAnswer(undeliverable()) }), 'read');
-  assert.equal(outcomeOf({ delivered: at, read: at }), 'read');
-  assert.equal(outcomeOf({ delivered: at, undeliverable: factAnswer(undeliverable()) }), 'undeliverable');
-  assert.equal(outcomeOf({ delivered: at, answered: at }), undefined);
-  assert.equal(outcomeOf({}), undefined);
+test("A52 a message's outcome is read, then returned, then undeliverable", () => {
+  const outcomes = [
+    [[], undefined], [['undeliverable'], 'undeliverable'], [['returned'], 'returned'], [['returned', 'undeliverable'], 'returned'],
+    [['read'], 'read'], [['read', 'undeliverable'], 'read'], [['read', 'returned'], 'read'], [['read', 'returned', 'undeliverable'], 'read'],
+  ];
+  for (const [held, outcome] of outcomes) assert.equal(outcomeOf({ ...holding(...held), delivered: at, answered: at }), outcome, held.join(' and '));
 });
 
-test('an undeliverable fact is outranked by a read alone, and a kind that is no outcome is refused', () => {
-  assert.deepEqual(outcomesOutranking('undeliverable'), ['read']);
-  assert.deepEqual(outcomesOutranking('read'), []);
-  assert.throws(() => outcomesOutranking('delivered'), RangeError);
+test('A52 no outcome is recorded over itself or one that outranks it', () => {
+  const recordable = (held) => OUTCOME_KINDS.filter((kind) => mayRecordOutcome(kind, holding('delivered', ...held)));
+  assert.deepEqual(recordable([]), ['read', 'returned', 'undeliverable']);
+  assert.deepEqual(recordable(['undeliverable']), ['read', 'returned']);
+  assert.deepEqual(recordable(['returned']), ['read']);
+  assert.deepEqual(recordable(['read']), []);
+  assert.throws(() => mayRecordOutcome('delivered', {}), RangeError);
+});
+
+test('a message is unread until it is read or returned, and an undeliverable one is unread', () => {
+  const heldAndUnread = [[[], true], [['delivered', 'answered'], true], [['undeliverable'], true], [['read'], false], [['returned'], false], [['returned', 'undeliverable'], false]];
+  for (const [held, unread] of heldAndUnread) assert.equal(isUnread(holding(...held)), unread, held.join(' and '));
 });
 
 test('a post its own recipient recorded is settled as it is recorded, and one posted to it by another is not, whoever that is', () => {

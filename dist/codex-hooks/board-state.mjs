@@ -2731,6 +2731,69 @@ function folded(name) {
   return name.normalize("NFC").toLowerCase();
 }
 
+// src/retirement.mjs
+function retirementsOf(stated, defined) {
+  const statements = Map.groupBy(stated.filter(({ member }) => defined.has(member)), ({ member }) => member);
+  const successors = /* @__PURE__ */ new Map();
+  const faults = [];
+  for (const member of statements.keys()) {
+    const { last, broken } = endOfChain(member, statements, defined);
+    if (broken === void 0) successors.set(member, last);
+    else faults.push(unfollowedFault(member, broken, statements));
+  }
+  return { successors, faults };
+}
+function whereToWriteInstead(retired, successor) {
+  return `${successor} takes the place of ${retired}: any other member writes to ${successor} instead, which takes a grant to address it`;
+}
+function endOfChain(member, statements, defined) {
+  const chain = /* @__PURE__ */ new Set([member]);
+  for (const current of chain) {
+    if (!statements.has(current)) return { last: current };
+    const [next, ...others] = new Set(statements.get(current).map(({ successor }) => successor));
+    if (others.length > 0) return { broken: { at: current, why: "the tables do not agree on one" } };
+    if (!defined.has(next)) return { broken: { at: current, why: `the grants do not define ${next}` } };
+    chain.add(next);
+  }
+  const at = [...chain].at(-1);
+  return { broken: { at, why: `the successors of ${at} lead back to it` } };
+}
+function unfollowedFault(member, { at, why }, statements) {
+  const chain = [.../* @__PURE__ */ new Set([member, at])].map((each) => inWords(statements.get(each))).join(", and ");
+  return {
+    table: statements.get(member).map(({ table }) => table).join(", "),
+    why: `${chain}, but ${why}, so ${member} is not retired and its other grants stand`,
+    members: []
+  };
+}
+function inWords(statements) {
+  return statements.map(({ table, member, successor }) => `${table} names ${successor} as the successor of ${member}`).join(" and ");
+}
+
+// src/outcomes.mjs
+var RECIPIENTS_OUTCOME = "read";
+var OUTCOMES = Object.freeze({
+  [RECIPIENTS_OUTCOME]: { endsUnread: true },
+  returned: { endsUnread: true },
+  undeliverable: { endsUnread: false }
+});
+var OUTCOME_KINDS = Object.freeze(Object.keys(OUTCOMES));
+var KINDS_ENDING_UNREAD = Object.freeze(OUTCOME_KINDS.filter((kind) => OUTCOMES[kind].endsUnread));
+function outcomeOf(facts3) {
+  return OUTCOME_KINDS.find((kind) => kind in facts3);
+}
+function mayRecordOutcome(kind, facts3) {
+  if (!OUTCOME_KINDS.includes(kind)) throw new RangeError(`${kind} is not one of the outcome kinds, ${OUTCOME_KINDS.join(", ")}`);
+  const held = outcomeOf(facts3);
+  return held === void 0 || OUTCOME_KINDS.indexOf(kind) < OUTCOME_KINDS.indexOf(held);
+}
+function meaningOfReturned(member, successor) {
+  return `${member} was retired while the board held no read of this message, though one that only listens may have handled it, so ask before giving the work out again; ${whereToWriteInstead(member, successor)}; the text stays on the board, and \`board show\` gives it; a session already handed it may still read it, and a read recorded later means it was read after all.`;
+}
+function meaningOfUndeliverable(state) {
+  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
+}
+
 // src/post-fields.mjs
 var MAX_FIELDS = 16;
 var MAX_FIELD_KEY_LENGTH = 64;
@@ -2792,7 +2855,8 @@ var FACTS = Object.freeze({
   delivered: { fields: {} },
   read: { fields: {} },
   answered: { fields: {} },
-  undeliverable: { fields: { state: "text", since: "time?" }, means: ({ state }) => meaningOfUndeliverable(state) }
+  undeliverable: { fields: { state: "text", since: "time?" }, means: ({ state }) => meaningOfUndeliverable(state) },
+  returned: { fields: { successor: "text" }, means: ({ by, successor }) => meaningOfReturned(by, successor) }
 });
 var FACT_KINDS = Object.freeze(Object.keys(FACTS));
 var RECURRING_FACTS = Object.freeze({
@@ -2824,7 +2888,7 @@ var POST = {
 var FACT = { id: "text", fact: "text", about: "text", by: "text", at: "time" };
 var NUMBERED = { ...FACT, number: "positive-integer" };
 var NUMBER = /^[1-9]\d*$/;
-var MEMBER_FIELDS = ["from", "to", "by", "recordedBy"];
+var MEMBER_FIELDS = ["from", "to", "by", "recordedBy", "successor"];
 var REFUSAL3 = { code: "bad-record", what: "a record" };
 function newPost({ id, from, to, text: text2, verifiedBy, recordedBy, thread: thread2, replyTo, fields, stamp = {}, attachments, filedBy, at, threadOf }) {
   const post3 = {
@@ -2848,10 +2912,10 @@ function newPost({ id, from, to, text: text2, verifiedBy, recordedBy, thread: th
   const inherited = replyTo === void 0 ? id : parentThread(replyTo, threadOf);
   return checkedRecord({ ...post3, thread: given4 ?? boardIdAsText(inherited) });
 }
-function newFact({ fact, about, by, at, state, since }) {
+function newFact({ fact, about, by, at, state, since, successor }) {
   const subject = requireBoardId(about);
   refuseOtherKinds(fact, FACT_KINDS);
-  return checkedRecord({ kind: "fact", id: typeof fact === "string" ? subject.factId(fact) : void 0, fact, about: subject.toString(), by: memberIdAsText(by), at, state, since });
+  return checkedRecord({ kind: "fact", id: typeof fact === "string" ? subject.factId(fact) : void 0, fact, about: subject.toString(), by: memberIdAsText(by), at, state, since, successor: whereGiven(successor, memberIdAsText) });
 }
 function newRecurringFact({ id, number, fact, about, by, at, thread: thread2, project, effort }) {
   refuseOtherKinds(fact, Object.keys(RECURRING_FACTS));
@@ -2863,32 +2927,20 @@ function factKey({ fact, number }) {
 function isFactKey(key) {
   return typeof key === "string" && (FACT_KINDS.includes(key) || NUMBER.test(key));
 }
-function factAnswer(fact) {
+function factAnswer(fact, { isOutcome }) {
   const { means } = FACTS[fact.fact];
   if (means === void 0) return fact.at;
   const carried = Object.fromEntries(carriedFields(fact.fact).filter((name) => fact[name] !== void 0).map((name) => [name, fact[name]]));
-  return { at: fact.at, ...carried, means: means(fact) };
+  return { at: fact.at, ...carried, ...isOutcome ? { means: means(fact) } : {} };
 }
 function carriedFields(kind) {
   return Object.keys(isRecurring(kind) ? RECURRING_FACTS[kind] : FACTS[kind].fields);
-}
-var OUTCOME_KINDS = Object.freeze(["read", "undeliverable"]);
-function outcomeOf(facts3) {
-  return OUTCOME_KINDS.find((kind) => kind in facts3);
-}
-function outcomesOutranking(kind) {
-  const rank = OUTCOME_KINDS.indexOf(kind);
-  if (rank === -1) throw new RangeError(`${kind} is not one of the outcome kinds, ${OUTCOME_KINDS.join(", ")}`);
-  return OUTCOME_KINDS.slice(0, rank);
 }
 function meaningOfState(state) {
   return STATE_MEANINGS[state];
 }
 function meaningOfQueued(asked, queued) {
   return `${QUEUED_MEANINGS[queued]} ${QUEUED_REQUESTS[asked]}`;
-}
-function meaningOfUndeliverable(state) {
-  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
 }
 function isSettledAsRecorded({ to, recordedBy }) {
   return recordedBy?.equals(to) === true;
@@ -3219,45 +3271,6 @@ async function listenOnce(port, member, wait2) {
   } catch {
   }
   return taken2.message;
-}
-
-// src/retirement.mjs
-function retirementsOf(stated, defined) {
-  const statements = Map.groupBy(stated.filter(({ member }) => defined.has(member)), ({ member }) => member);
-  const successors = /* @__PURE__ */ new Map();
-  const faults = [];
-  for (const member of statements.keys()) {
-    const { last, broken } = endOfChain(member, statements, defined);
-    if (broken === void 0) successors.set(member, last);
-    else faults.push(unfollowedFault(member, broken, statements));
-  }
-  return { successors, faults };
-}
-function whereToWriteInstead(retired, successor) {
-  return `${successor} takes the place of ${retired}: any other member writes to ${successor} instead, which takes a grant to address it`;
-}
-function endOfChain(member, statements, defined) {
-  const chain = /* @__PURE__ */ new Set([member]);
-  for (const current of chain) {
-    if (!statements.has(current)) return { last: current };
-    const [next, ...others] = new Set(statements.get(current).map(({ successor }) => successor));
-    if (others.length > 0) return { broken: { at: current, why: "the tables do not agree on one" } };
-    if (!defined.has(next)) return { broken: { at: current, why: `the grants do not define ${next}` } };
-    chain.add(next);
-  }
-  const at = [...chain].at(-1);
-  return { broken: { at, why: `the successors of ${at} lead back to it` } };
-}
-function unfollowedFault(member, { at, why }, statements) {
-  const chain = [.../* @__PURE__ */ new Set([member, at])].map((each) => inWords(statements.get(each))).join(", and ");
-  return {
-    table: statements.get(member).map(({ table }) => table).join(", "),
-    why: `${chain}, but ${why}, so ${member} is not retired and its other grants stand`,
-    members: []
-  };
-}
-function inWords(statements) {
-  return statements.map(({ table, member, successor }) => `${table} names ${successor} as the successor of ${member}`).join(" and ");
 }
 
 // src/addressing.mjs
@@ -4630,7 +4643,7 @@ var SUBCOMMANDS = commandTable({
   facts: {
     form: "<msg> --as <id>",
     does: "Shows what became of the message <msg>, to its recipient or to a member that may read its sender's posts.",
-    prints: "Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it: `means` says what to do. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.",
+    prints: "Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do, and only one fact has it: `read` where held, which has none, then `returned`, then `undeliverable`. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.",
     refuses: { ...BOARD_REFUSALS, "bad-record": "a fact of the message is held and cannot be read, or the board was made by another build" },
     run: async ({ msg, as }, io2) => (await io2.port()).facts(as, msg)
   },
@@ -5419,7 +5432,7 @@ import { lstat as lstat2, readdir as readdir3, stat as stat3 } from "node:fs/pro
 import { userInfo as userInfo3 } from "node:os";
 
 // src/board-form.mjs
-var BOARD_FORM = "6";
+var BOARD_FORM = "7-returned";
 
 // src/local/folder-form.mjs
 var START_ANEW = "this build does not read it, so start a new board folder";
@@ -6004,8 +6017,10 @@ function unreadableRefusal({ owner, name }) {
   return new BoardRefusal("bad-record", `the board refused ${owner}'s request ${name}, and cannot read the reason it recorded; a new request, such as a post under another id, is decided afresh`);
 }
 function heldFacts(held) {
+  const readers = Object.fromEntries([...held].filter(([key]) => FACT_KINDS.includes(key)));
+  const outcome2 = outcomeOf(readers);
   const facts3 = {};
-  for (const [kind, read2] of [...held].filter(([key]) => FACT_KINDS.includes(key))) Object.defineProperty(facts3, kind, { get: () => factAnswer(read2()), enumerable: true });
+  for (const [kind, read2] of Object.entries(readers)) Object.defineProperty(facts3, kind, { get: () => factAnswer(read2(), { isOutcome: kind === outcome2 }), enumerable: true });
   return facts3;
 }
 var factsRead = (facts3) => ({ ...facts3 });
@@ -8144,7 +8159,7 @@ var ROWS = {
     values: ({ owner, name, refusal }) => [owner.toString(), name, refusal.code, refusal.message, isOfOneMessage(refusal) ? 1 : 0]
   }
 };
-var OUTCOMES = {
+var OUTCOMES2 = {
   recorded: ({ records: records2 }) => records2.map((record) => [record.kind, record]),
   acknowledged: (decision) => [["acknowledgement", decision]],
   refused: (decision) => [["refusal", decision]],
@@ -8186,7 +8201,7 @@ function writerOf(database, { clock, signal, sayFault }) {
   const writtenWhole = (decision) => {
     database.exec("SAVEPOINT decision");
     try {
-      OUTCOMES[decision.outcome](decision).forEach(rowWritten);
+      OUTCOMES2[decision.outcome](decision).forEach(rowWritten);
       database.exec("RELEASE decision");
     } catch (error) {
       database.exec("ROLLBACK TO decision");
@@ -8677,7 +8692,7 @@ function localUndeliverableStore({ folder, record, sayFault }) {
 }
 async function appendUndeliverable(record, facts3, sayFault) {
   if (facts3.length === 0) return 0;
-  const unlessDecided = (fact) => (held) => outcomeOf(held.facts(fact.about)) === void 0 ? { outcome: "recorded", records: [fact] } : SETTLED;
+  const unlessDecided = (fact) => (held) => mayRecordOutcome(fact.fact, held.facts(fact.about)) ? { outcome: "recorded", records: [fact] } : SETTLED;
   const leftOut = (index, fault) => {
     sayFault(`the undeliverable fact of ${facts3[index].about}`, fault);
     return SETTLED;
@@ -21239,7 +21254,6 @@ function addressOrUndefined(key) {
 
 // src/nats/undeliverable.mjs
 var UNREAD_PREFIX = `$KV.${BUCKETS.unread}.`;
-var OUTRANKS_UNDELIVERABLE = onlyOne(outcomesOutranking("undeliverable"));
 function natsUndeliverableStore(client, sayFault) {
   return {
     postedSince: (next, progressed) => unreadSince(client, next ?? 1, { sayFault, progressed }),
@@ -21276,10 +21290,6 @@ async function outcomeFactsAt(client, address) {
   for (const kind of OUTCOME_KINDS) if (await isHeldAt(client, SUBJECTS.fact(kind, address))) facts3[kind] = true;
   return facts3;
 }
-function onlyOne(kinds) {
-  if (kinds.length !== 1) throw new RangeError(`an undeliverable fact is appended expecting one subject empty, and ${kinds.length} outcome kinds outrank it: ${kinds.join(", ")}`);
-  return kinds[0];
-}
 async function appendUndeliverable2(client, decided2, progressed = async () => {
 }) {
   let written = 0;
@@ -21290,7 +21300,7 @@ async function appendUndeliverable2(client, decided2, progressed = async () => {
   return written;
 }
 async function writtenUnlessRead(client, fact, address) {
-  const unlessRead = { expect: { lastSubjectSequence: 0, lastSubjectSequenceSubject: SUBJECTS.fact(OUTRANKS_UNDELIVERABLE, address) } };
+  const unlessRead = { expect: { lastSubjectSequence: 0, lastSubjectSequenceSubject: SUBJECTS.fact(RECIPIENTS_OUTCOME, address) } };
   try {
     return await client.writeOnce(SUBJECTS.fact("undeliverable", address), serialiseRecord(fact), unlessRead) !== void 0;
   } catch (error) {

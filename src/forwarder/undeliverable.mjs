@@ -1,5 +1,6 @@
 import { stateOf } from '../member-state.mjs';
-import { newFact, outcomeOf } from '../records.mjs';
+import { outcomeOf } from '../outcomes.mjs';
+import { newFact } from '../records.mjs';
 import { msOfTime, timeText } from '../time-forms.mjs';
 import { handedAt as handOversOf } from '../wake-record.mjs';
 
@@ -23,8 +24,8 @@ import { handedAt as handOversOf } from '../wake-record.mjs';
 /**
  * Whether the message gets its undeliverable fact now, and what it records.
  *
- * It does where the message has no outcome yet (`outcomeOf`: neither a read nor an undeliverable
- * fact), it is out of reach, its member is not `working`, and `now` is at least `bound` past the last
+ * It does where the message has no outcome yet (`outcomeOf`: neither a read, a return
+ * nor an undeliverable fact), it is out of reach, its member is not `working`, and `now` is at least `bound` past the last
  * moment it was in reach or held back: the latest of its delivery, the state's since, and its
  * hand-over to the run the waiter serves.
  *
