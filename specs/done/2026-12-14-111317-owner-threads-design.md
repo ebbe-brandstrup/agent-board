@@ -224,7 +224,8 @@ acting as the member, each change by compare-and-set. It holds the id minted for
 what the agent has said about filing, the texts programs declared, the posts a decided turn still has to make, the
 owner's latest asks, the turns filed last, and what the board refused and the user has not been told. It holds no
 prompt's text and no message handed over: those are read from the harness's own record when the turn has ended, so what
-a turn held has one source. The prompt door and `board ask` add to it. The turn's end is decided in one change, which
+a turn held has one source. A message of the owner's counts as handed over only where the board sent it to this member,
+so one pasted from another session is not answered. The prompt door and `board ask` add to it. The turn's end is decided in one change, which
 puts the turn's posts in the record and takes out what they used.
 
 Those processes are its doors, its agent, and a program that declares what it types, which runs `board typed` as the
@@ -281,7 +282,10 @@ reply (F4). This is a pure rule over those values, `filing(turn)`:
 A turn's end is decided once: its posts, with their ids, and the turn's id go into the turn record in one change, before
 any is made, so a retried hook posts the same posts. A door fails
 open as every door does: the session goes on, and its user is told by the harness's own means of showing a message,
-which agy has none of. What the board did not take stays in the turn record, and the next turn's end posts it.
+which agy has none of. A post leaves the turn record only once the board has answered for it: taken, or refused for
+good, which the user is told. One the board was out of reach for, or holds until a forwarder decides it, stays and is
+asked for again under its id at the next turn's end, before that turn is filed. Where the post a thread was to begin
+with is refused, the next post into it begins it.
 
 **A turn has ended when its harness's own record says so, not when a turn-end event fires.** Another hook can refuse
 the end, and the agent then ends the same turn again with another reply; hooks run side by side, so none of them knows.
@@ -290,7 +294,9 @@ holds the reply the turn ended with and never a draft. Claude Code's transcript 
 ends, and none for a refused or interrupted end. pi's `agent_settled` comes only once nothing continues the run. Codex writes
 `task_complete` or `turn_aborted`, and agy sets the conversation idle, only for a real end. A harness ends a turn only
 once its hooks have ended, so the hook starts the door apart from itself, and that process waits for the end. A turn
-whose end no hook tells is filed, without a reply, at the session's next turn's end. Rejected: an integrator running the door after a check
+whose end no hook tells is filed, without a reply, at the session's next turn's end. A turn that began while the board
+was out of reach is filed too: the prompt door keeps its name on the session's machine until a turn record holds it.
+Rejected: an integrator running the door after a check
 of its own, which leaves every other hook that refuses an end; and posting each end, which shows the owner drafts.
 
 **Text a program types is declared (the owner's ruling; F6).** A program that types into a terminal pane types as

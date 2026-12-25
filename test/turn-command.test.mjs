@@ -83,6 +83,28 @@ test("a prompt that is the board's messages alone takes no id, and the agent is 
   assert.deepEqual(await toldBeside({ prompt: wake, begins: false, record }), { kept: true, ids: [], called: ['changeTurn'] });
 });
 
+/** `board-turn` run apart for the end of pi's turn `t1`, by a member whose turn record holds a post and a board that `answers`; what it asked of the board in order, and the turn record it leaves. */
+async function turnEnded(answers) {
+  const [held, asked] = [{ id: '01JDQ0000000000000000R0009', from: 'agent', thread: '01JDQ0000000000000000R0009', text: 'held', filedBy: 'default' }, []];
+  let record = { ...EMPTY_TURN_RECORD, posts: [held] };
+  const port = {
+    members: async () => [{ id: MemberId.parse('owner'), recorded: true }], turn: async () => record,
+    changeTurn: async (_member, change) => { const before = record; record = await change(record); if (record.filed.length > before.filed.length) asked.push('file'); return record; },
+    post: async (request) => { asked.push(request.text); return answers(request); },
+  };
+  const effects = { serving: () => {}, now: () => 0, sleep: async () => {}, process: async () => ({ stopped: false, sessionEnded: false }) };
+  const turns = [{ id: 't1', prompts: [{ text: 'bump node', typed: true }], reply: 'done', ended: 'whole' }];
+  const begun = keptHeld(['t1']);
+  const io = { env: {}, clock: virtualClock(), readStdin: async () => JSON.stringify({ turns, turn: 't1' }), board: async () => ({ port }), receiverEffects: () => effects, begunTurns: async () => begun };
+  await runSingleCommand('board-turn', TURN, ['--as', 'run/critic', '--harness', 'pi', '--event', 'agent_settled', '--harness-process', JSON.stringify(Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1765000000.000001' }))], io);
+  return { asked, left: record.posts.map(({ text }) => text), begun: begun.ids };
+}
+
+test("at a turn's end the posts already held are made before the turn is filed, and where the board could not be asked for them the turn is filed and its posts are left", async () => {
+  assert.deepEqual(await turnEnded(async ({ id }) => ({ id })), { asked: ['held', 'file', 'bump node', 'done'], left: [], begun: [] });
+  assert.deepEqual(await turnEnded(refusing('no-board', 'not reached')), { asked: ['held', 'file'], left: ['held', 'bump node', 'done'], begun: [] });
+});
+
 test('an event within a turn opens no board', async () => {
   const { opened, value } = await turnOn('claude', 'PreToolUse', neverAnswers);
   assert.deepEqual([opened, value], [0, { kept: false }]);

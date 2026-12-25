@@ -799,3 +799,22 @@ reading `working` until its turn lease has passed, 10 minutes by default, so a m
 undeliverable fact that much later; a receiver that waits still hands it over. The session's user is told, but for
 agy's. It takes a board out of reach just as a turn ends, and no event after it. Revisit if a member is seen working
 long after its turn: the event would be kept on the machine and recorded later, as a read is.
+
+## A post costs more the longer its thread is
+
+Each post rewrites its thread's entry in the thread list whole. On the local board a post took 171 ms on an empty board,
+227 ms into a thread of 2000 posts and 357 ms into one of 6000. A thread is one ask, so most stay short. Revisit when a
+thread of thousands of posts is seen in use: the entry would then keep a summary and its posts apart.
+
+## On NATS, the owner's unread entries stay until something receives for the owner
+
+A member's unread entries are removed by its receiver's look, and the owner has no receiver. A starting forwarder walks
+them all: the first post after its start took 488 ms with 2000 entries and 39 ms with none. Revisit when a forwarder's
+start is seen to be slow on an owner's board: reading a message would then remove its entry.
+
+## What an agent said with `board ask` can be applied to an earlier turn
+
+The turn record keeps what the agent said without the turn it said it in. Where the prompt's step gave up on a slow
+board, an earlier turn may still be unfiled when the agent runs `board ask`, and that turn is then filed under the ask
+named, and the later one by default. Both can be put right with `board file`. Revisit if a thread is found so
+misfiled: `board ask` would then name the turn, which the prompt's note would have to tell the agent.
