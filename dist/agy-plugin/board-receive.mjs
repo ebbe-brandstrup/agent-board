@@ -4599,9 +4599,9 @@ function badInvocation(why, contract) {
 
 // src/process-io.mjs
 import { spawn as spawn2 } from "node:child_process";
-import { readFileSync as readFileSync2, writeSync } from "node:fs";
+import { readFileSync as readFileSync2, realpathSync, writeSync } from "node:fs";
 import { mkdir as mkdir4, readFile as readFile5, writeFile as writeFile2 } from "node:fs/promises";
-import path21 from "node:path";
+import path22 from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { isatty } from "node:tty";
@@ -14613,7 +14613,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path22 = url.pathname;
+  const path23 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -14633,7 +14633,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path22}${search}`;
+  return `${protocol}//${host}:${port}${path23}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -22090,6 +22090,29 @@ var systemClock = Object.freeze({
   sleep: (ms, { signal } = {}) => wait(ms, void 0, { signal })
 });
 
+// src/agy/idle.mjs
+import path21 from "node:path";
+var IDLE = "CASCADE_RUN_STATUS_IDLE";
+function idleEntries(listed2) {
+  return listed2?.status === IDLE ? [{ idleAt: listed2.step_count }] : [];
+}
+function agyIdleness({ conversationId, artifactDirectoryPath }) {
+  const file = path21.join(path21.dirname(path21.dirname(String(artifactDirectoryPath))), "conversation_summaries.db");
+  return async () => {
+    const { DatabaseSync: DatabaseSync2 } = await loadSqlite();
+    let list;
+    try {
+      list = new DatabaseSync2(file, { readOnly: true });
+      return idleEntries(list.prepare("SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?").get(conversationId));
+    } catch (error) {
+      if (error.code !== "ERR_SQLITE_ERROR") throw error;
+      return [];
+    } finally {
+      list?.close();
+    }
+  };
+}
+
 // src/turns/appended-entries.mjs
 import { open as open7 } from "node:fs/promises";
 
@@ -22181,19 +22204,20 @@ function processIo() {
     keptReads: async (member) => keptReadsIn(config(), member),
     readFile: (file) => readFile5(file, "utf8"),
     writeFile: async (file, text2) => {
-      await mkdir4(path21.dirname(file), { recursive: true });
+      await mkdir4(path22.dirname(file), { recursive: true });
       await writeFile2(file, text2);
     },
-    absolutePath: (file) => path21.resolve(file),
+    absolutePath: (file) => path22.resolve(file),
     copyFiles: copyAttachments,
     entriesOf: appendedEntries,
+    agyIdle: agyIdleness,
     readStdin: async () => isatty(0) ? "" : text(process.stdin),
     emit,
     env: process.env,
     stopSignal,
     harnessProcess,
     eventTime: () => started ??= harnessAboveThis().then((above2) => startOf(startedByTheHarness(above2, process.pid), systemClock.now)),
-    detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), "--harness-process", JSON.stringify(watching)], input),
+    detach: ({ input, harnessProcess: watching, command }) => startedApart([...commandApart(command), "--harness-process", JSON.stringify(watching)], input),
     receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
       const clock = { now: systemClock.now, sleep: systemClock.sleep };
@@ -22249,6 +22273,10 @@ function finish({ exitCode, value, stderr, stdout }, to = THIS_PROCESS) {
   to.stdout.write(stdout ?? jsonLine(value));
   if (stderr !== void 0) to.stderr.write(stderr);
   to.exitCode = exitCode;
+}
+function commandApart(command) {
+  const [, file, ...args] = process.argv;
+  return command === void 0 ? [file, ...args] : [path22.join(path22.dirname(realpathSync(file)), `${command.name}.mjs`), ...command.args];
 }
 function startedApart(args, input) {
   const copy2 = spawn2(process.execPath, args, { detached: true, env: { ...process.env, [STARTER_ENV]: String(STARTER_FD) }, stdio: ["pipe", "pipe", "pipe", "pipe"] });
@@ -22323,7 +22351,7 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
     hook: { waits: false, output: "systemMessage" },
-    turns: { kept: "claude", transcript: "transcript_path", turn: "prompt_id", prompt: "prompt" }
+    turns: { kept: "claude", prompted: ["UserPromptSubmit"] }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -22339,7 +22367,8 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
-    hook: { waits: false, output: "value" }
+    hook: { waits: false, output: "value" },
+    turns: { kept: "pi", prompted: ["before_agent_start", "input"] }
   }),
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", SESSION2, "--message", TEXT] },
@@ -22356,7 +22385,7 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: true, output: "systemMessage" },
-    turns: { kept: "codex", transcript: "transcript_path", turn: "turn_id", prompt: "prompt" }
+    turns: { kept: "codex", prompted: ["UserPromptSubmit"] }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
@@ -22372,7 +22401,8 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 9500,
     lineEndBytes: 2,
     longestWait: Infinity,
-    hook: { waits: false, output: "value" }
+    hook: { waits: false, output: "value" },
+    turns: { kept: "agy", prompted: ["PreInvocation"] }
   })
 });
 function harnessRow(name) {
@@ -22694,11 +22724,11 @@ async function readOf2(harness, input, effects = {}) {
   return READ_SOURCES[harness.read.by](harness.read, input, effects);
 }
 var NOTHING_READ_YET = Object.freeze({ asked: void 0, answered: Object.freeze(/* @__PURE__ */ new Set()) });
-async function transcriptText(readFile6, path22) {
+async function transcriptText(readFile6, path23) {
   try {
-    return await readFile6(path22);
+    return await readFile6(path23);
   } catch (error) {
-    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path22)}, cannot be read: ${error.message}`);
+    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path23)}, cannot be read: ${error.message}`);
   }
 }
 function shownText(message) {

@@ -13,17 +13,22 @@ const COMMAND_ARGUMENTS = /<command-args>([\s\S]*?)<\/command-args>/;
  * no command run in Claude Code alone, and is named by that entry's `promptId`, as its hooks name it (`prompt_id`). A prompt that joins a
  * turn is a `queued_command`. A turn has ended with its `turn_duration`, which Claude Code writes only
  * once no hook refused the end, whatever its `showTurnDuration` says; a request a person interrupted
- * and an error of the model's cut it off. Print mode writes no end, and says no person typed its prompt.
+ * and an error of the model's cut it off. A prompt a person aborts before any answer goes back into the editor, and the
+ * next one then follows the same entry as it did (`parentUuid`), so what is sent again is one turn, not two. Print mode writes no end, and says no person typed its prompt.
  *
  * @returns {{ take: (entry: object) => void, turns: () => import('../turn-end.mjs').HarnessTurn[] }}
  */
 export function claudeTurns() {
   const log = turnLog();
   const reply = replyOfMessages();
+  /** The entry the last turn's prompt followed. */
+  let followed;
   const kinds = {
     user: (entry) => {
       if (entry.interruptedMessageId !== undefined) log.end('cut');
       if (entry.turnOrigin === undefined) return;
+      if (entry.parentUuid !== undefined && entry.parentUuid === followed) log.takenBack();
+      followed = entry.parentUuid;
       log.begin(entry.promptId);
       log.given({ text: claudePrompt(textOf(entry.message?.content)), typed: isAPersons(entry.origin) });
     },

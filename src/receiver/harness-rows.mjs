@@ -137,9 +137,9 @@ const TEXT = '{text}';
  * 1 only that it failed, and fails one whose output holds a key it does not know; Claude Code gives a
  * prompt hook's other output to its model, and both give it what a prompt hook prints as `additionalContext`.
  *
- * `turns` is where the harness's own record of its turns is, which says what a person typed and which
- * turns ended: `kept` the kind of transcript (`TURN_READERS`), and the fields of its prompt and turn-end events that
- * hold the transcript's path, the name of the event's turn, and, for a prompt, its text.
+ * `turns` is how the harness keeps its own record of its turns, which says what a person typed and which
+ * turns ended: `kept` the kind of record (`TURN_SOURCES`), and `prompted` the events at which what a prompt
+ * needs is told to its agent.
  */
 export const HARNESS_ROWS = Object.freeze({
   claude: row({
@@ -157,7 +157,7 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
     hook: { waits: false, output: 'systemMessage' },
-    turns: { kept: 'claude', transcript: 'transcript_path', turn: 'prompt_id', prompt: 'prompt' },
+    turns: { kept: 'claude', prompted: ['UserPromptSubmit'] },
   }),
   pi: row({
     handOver: { by: 'exit', stream: 'stdout', status: 0 },
@@ -174,6 +174,7 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: false, output: 'value' },
+    turns: { kept: 'pi', prompted: ['before_agent_start', 'input'] },
   }),
   codex: row({
     handOver: { by: 'command', argv: ['codex', 'queue', '--thread', SESSION, '--message', TEXT] },
@@ -190,7 +191,7 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: true, output: 'systemMessage' },
-    turns: { kept: 'codex', transcript: 'transcript_path', turn: 'turn_id', prompt: 'prompt' },
+    turns: { kept: 'codex', prompted: ['UserPromptSubmit'] },
   }),
   agy: row({
     handOver: { by: 'exit', stream: 'stdout-alone', status: 0 },
@@ -207,6 +208,7 @@ export const HARNESS_ROWS = Object.freeze({
     lineEndBytes: 2,
     longestWait: Infinity,
     hook: { waits: false, output: 'value' },
+    turns: { kept: 'agy', prompted: ['PreInvocation'] },
   }),
 });
 

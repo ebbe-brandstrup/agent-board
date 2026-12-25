@@ -2,6 +2,7 @@ import { createRequire as __boardRequire } from 'node:module'; const require = _
 
 // plugins/pi/board-extension.mjs
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 // src/deep-frozen.mjs
@@ -58,7 +59,7 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
     hook: { waits: false, output: "systemMessage" },
-    turns: { kept: "claude", transcript: "transcript_path", turn: "prompt_id", prompt: "prompt" }
+    turns: { kept: "claude", prompted: ["UserPromptSubmit"] }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -74,7 +75,8 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
-    hook: { waits: false, output: "value" }
+    hook: { waits: false, output: "value" },
+    turns: { kept: "pi", prompted: ["before_agent_start", "input"] }
   }),
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", SESSION, "--message", TEXT] },
@@ -91,7 +93,7 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: true, output: "systemMessage" },
-    turns: { kept: "codex", transcript: "transcript_path", turn: "turn_id", prompt: "prompt" }
+    turns: { kept: "codex", prompted: ["UserPromptSubmit"] }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
@@ -107,7 +109,8 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 9500,
     lineEndBytes: 2,
     longestWait: Infinity,
-    hook: { waits: false, output: "value" }
+    hook: { waits: false, output: "value" },
+    turns: { kept: "agy", prompted: ["PreInvocation"] }
   })
 });
 var NEW_RUN = Object.freeze({ keptForItsHolder: false });
@@ -484,13 +487,14 @@ var REQUEST_EVENTS = /* @__PURE__ */ new Set([PI.read.request, PI.read.answered.
 var SESSION_START = "session_start";
 var MESSAGE_START = "message_start";
 var INPUT = "input";
-var PI_EVENTS = Object.freeze([.../* @__PURE__ */ new Set([SESSION_START, INPUT, MESSAGE_START, ...STATE_EVENTS, ...REQUEST_EVENTS])]);
+var TURN_BEGINS = "before_agent_start";
+var PI_EVENTS = Object.freeze([.../* @__PURE__ */ new Set([SESSION_START, INPUT, TURN_BEGINS, MESSAGE_START, ...STATE_EVENTS, ...REQUEST_EVENTS])]);
 function stepsOn(name, event, { handAgain = [] } = {}) {
   return [
     ...stepsBefore(name, event),
     ...REQUEST_EVENTS.has(name) ? [{ step: "read" }] : [],
     ...STATE_EVENTS.has(name) ? [recordState(handAgain)] : [],
-    ...TURN_ENDS.has(name) ? [{ step: "start-receiver", args: ["--event", name] }] : []
+    ...TURN_ENDS.has(name) ? [{ step: "start-receiver", args: ["--event", name] }, { step: "file-turn" }] : []
   ];
 }
 function recordState(handAgain) {
@@ -500,7 +504,11 @@ function stepsBefore(name, event) {
   if (name === SESSION_START) return [{ step: "start-receiver", args: ["--session-start", event?.reason] }];
   if (name === MESSAGE_START && armsReceiver(PI, JSON.stringify(event))) return [{ step: "start-receiver", args: [] }];
   if (name === PI.ends.name) return [{ step: "stop-receivers" }];
+  if (name === TURN_BEGINS || name === INPUT && joinsATurn(event)) return [{ step: "tell-prompt" }];
   return [];
+}
+function joinsATurn(event) {
+  return event?.source === "interactive" && event.streamingBehavior !== void 0;
 }
 function stepTaken(step, { sessionEnded }) {
   return !(sessionEnded && step.step === "start-receiver");
@@ -525,6 +533,12 @@ function stateEndMeans(ended) {
   const { released } = jsonOf(ended.stdout) ?? {};
   const told = ended.stderr.trim();
   return { ...Array.isArray(released) ? { released: released.map(String) } : {}, ...told === "" ? {} : { tell: `agent-board: ${told}` } };
+}
+function turnEndMeans(ended) {
+  if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
+  const { context } = jsonOf(ended.stdout) ?? {};
+  const told = ended.stderr.trim();
+  return { ...typeof context === "string" ? { context } : {}, ...told === "" ? {} : { tell: `agent-board: ${told}` } };
 }
 function whyNotAnswered({ stderr, signal }) {
   return `agent-board: ${stderr.trim() || `the command was ended by ${signal ?? "an unknown cause"}`}`;
@@ -595,6 +609,75 @@ function frozen({ sent, takenBack, asked, userStarted, aborted }) {
   return Object.freeze({ sent: Object.freeze(new Set(sent)), takenBack: Object.freeze(new Set(takenBack)), asked: Object.freeze(new Set(asked)), userStarted, aborted });
 }
 
+// src/turn-record.mjs
+var MAX_KEPT = 64;
+var MAX_KEPT_BYTES = 2 * MAX_TEXT_BYTES;
+var EMPTY_TURN_RECORD = deepFrozen({ prompts: [], said: { reply: [], messages: {} }, declared: [], posts: [], asks: [], filed: [], untold: [] });
+
+// src/turns/turn-log.mjs
+function turnLog() {
+  const turns = [];
+  const last = () => turns.at(-1);
+  const going = () => last()?.ended === void 0 ? last() : void 0;
+  const change = (turn, fields) => {
+    if (turn !== void 0) turns[turns.length - 1] = { ...turn, ...fields };
+  };
+  return {
+    begin: (id) => {
+      change(going(), { ended: "cut" });
+      turns.push({ id, prompts: [], reply: void 0, ended: void 0 });
+    },
+    given: (prompt) => change(going(), { prompts: [...going()?.prompts ?? [], prompt] }),
+    said: (reply) => change(last()?.ended === "whole" ? void 0 : last(), { reply, ended: void 0 }),
+    end: (ended) => change(going(), { ended }),
+    takenBack: () => {
+      if (going() !== void 0) turns.pop();
+    },
+    turns: () => [...turns]
+  };
+}
+
+// src/turns/pi.mjs
+function piTurns(newId) {
+  const log = turnLog();
+  let notTyped = [];
+  let failed = false;
+  const latest = () => log.turns().slice(-MAX_KEPT);
+  const kinds = {
+    input: ({ text, source }, { hasUI }) => {
+      if (source !== "interactive" || !hasUI) notTyped.push(text);
+    },
+    before_agent_start: () => {
+      failed = false;
+      log.begin(newId());
+    },
+    message_start: ({ message }) => {
+      if (message?.role !== "user") return;
+      const text = textOf(message.content);
+      const at = notTyped.indexOf(text);
+      if (at !== -1) notTyped = notTyped.toSpliced(at, 1);
+      log.given({ text, typed: at === -1 });
+    },
+    message_end: ({ message }) => {
+      if (message?.role !== "assistant") return;
+      failed = message.stopReason === "error" || message.stopReason === "aborted";
+      log.said(textOf(message.content));
+    },
+    agent_settled: ({ aborted }) => log.end(aborted === true || failed ? "cut" : "whole")
+  };
+  return {
+    take: (name, event, pi) => {
+      if (Object.hasOwn(kinds, name)) kinds[name](event, pi);
+    },
+    current: () => latest().at(-1)?.id,
+    turns: latest
+  };
+}
+function textOf(content) {
+  if (!Array.isArray(content)) return typeof content === "string" ? content : "";
+  return content.filter(({ type }) => type === "text").map(({ text }) => text).join("\n");
+}
+
 // plugins/pi/board-extension.mjs
 var PI3 = HARNESS_ROWS.pi;
 function boardExtension(pi) {
@@ -635,6 +718,21 @@ function boardExtension(pi) {
     if (means.released !== void 0) kept(afterReleased(taken, means.released));
     told(ctx, means);
   };
+  const turns = piTurns(randomUUID);
+  const runTurnDoor = async (name, fields, ctx) => {
+    const means = turnEndMeans(await run("board-turn", ["--event", name], JSON.stringify({ turns: turns.turns(), turn: turns.current(), ...fields })).ended);
+    told(ctx, means);
+    return means.context;
+  };
+  const tellPrompt = async (name, event, ctx) => {
+    const begins = event.streamingBehavior === void 0;
+    const content = await runTurnDoor(name, { prompt: begins ? event.prompt : event.text, begins }, ctx);
+    if (content === void 0) return void 0;
+    const message = { customType: "agent-board", content, display: false };
+    if (begins) return { message };
+    pi.sendMessage(message, { deliverAs: event.streamingBehavior });
+    return void 0;
+  };
   const stopReceivers = () => {
     sessionEnded = true;
     for (const child of receivers) stopAndLetGo(child);
@@ -643,15 +741,22 @@ function boardExtension(pi) {
     "stop-receivers": stopReceivers,
     "start-receiver": (_name, _event, ctx, { args }) => startReceiver(ctx, args),
     read: (name, event, ctx) => readWhenAnswered(name, event, ctx),
-    "record-state": (name, event, ctx, { args }) => recordState2(name, event, ctx, args)
+    "record-state": (name, event, ctx, { args }) => recordState2(name, event, ctx, args),
+    "tell-prompt": tellPrompt,
+    "file-turn": async (name, _event, ctx) => {
+      await runTurnDoor(name, {}, ctx);
+    }
   };
   for (const name of PI_EVENTS) {
     pi.on(name, async (event, ctx) => {
       const after = afterPiEvent(taken, { name, event, pending: ctx.hasPendingMessages(), entries: () => ctx.sessionManager.getBranch() });
       kept(after);
+      turns.take(name, event, ctx);
+      let answer;
       for (const step of stepsOn(name, event, after)) {
-        if (stepTaken(step, { sessionEnded })) await take[step.step](name, event, ctx, step);
+        if (stepTaken(step, { sessionEnded })) answer = await take[step.step](name, event, ctx, step) ?? answer;
       }
+      return answer;
     });
   }
 }

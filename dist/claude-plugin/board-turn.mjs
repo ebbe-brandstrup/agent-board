@@ -4739,9 +4739,9 @@ function badInvocation(why, contract) {
 
 // src/process-io.mjs
 import { spawn as spawn2 } from "node:child_process";
-import { readFileSync as readFileSync2, writeSync } from "node:fs";
+import { readFileSync as readFileSync2, realpathSync, writeSync } from "node:fs";
 import { mkdir as mkdir4, readFile as readFile5, writeFile as writeFile2 } from "node:fs/promises";
-import path21 from "node:path";
+import path22 from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { isatty } from "node:tty";
@@ -14753,7 +14753,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path22 = url.pathname;
+  const path23 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -14773,7 +14773,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path22}${search}`;
+  return `${protocol}//${host}:${port}${path23}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -19574,10 +19574,10 @@ var MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
 var MAX_CONTROL_LINE_BYTES = 64 * 1024;
 var MAX_CREDENTIAL_BYTES = MAX_CONTROL_LINE_BYTES - 4 * 1024;
 function streams() {
-  const once = { max_age: 0, max_msgs_per_subject: 1, discard: "new", discard_new_per_subject: true, allow_direct: true, storage: "file" };
+  const once2 = { max_age: 0, max_msgs_per_subject: 1, discard: "new", discard_new_per_subject: true, allow_direct: true, storage: "file" };
   return [
-    { ...once, name: STREAM, subjects: ["board.>"], allow_atomic: true, deny_delete: true, deny_purge: true, max_msg_size: MAX_PAYLOAD_BYTES },
-    { ...once, name: REQUESTS2, subjects: ["req.>"], max_msg_size: MAX_REQUEST_MESSAGE_BYTES },
+    { ...once2, name: STREAM, subjects: ["board.>"], allow_atomic: true, deny_delete: true, deny_purge: true, max_msg_size: MAX_PAYLOAD_BYTES },
+    { ...once2, name: REQUESTS2, subjects: ["req.>"], max_msg_size: MAX_REQUEST_MESSAGE_BYTES },
     { name: THREADS2, subjects: ["thread.>"], max_age: 0, max_msgs_per_subject: 1, allow_direct: true, storage: "file" }
   ];
 }
@@ -22239,6 +22239,29 @@ var systemClock = Object.freeze({
   sleep: (ms, { signal } = {}) => wait(ms, void 0, { signal })
 });
 
+// src/agy/idle.mjs
+import path21 from "node:path";
+var IDLE = "CASCADE_RUN_STATUS_IDLE";
+function idleEntries(listed2) {
+  return listed2?.status === IDLE ? [{ idleAt: listed2.step_count }] : [];
+}
+function agyIdleness({ conversationId, artifactDirectoryPath }) {
+  const file = path21.join(path21.dirname(path21.dirname(String(artifactDirectoryPath))), "conversation_summaries.db");
+  return async () => {
+    const { DatabaseSync: DatabaseSync2 } = await loadSqlite();
+    let list;
+    try {
+      list = new DatabaseSync2(file, { readOnly: true });
+      return idleEntries(list.prepare("SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?").get(conversationId));
+    } catch (error) {
+      if (error.code !== "ERR_SQLITE_ERROR") throw error;
+      return [];
+    } finally {
+      list?.close();
+    }
+  };
+}
+
 // src/turns/appended-entries.mjs
 import { open as open7 } from "node:fs/promises";
 
@@ -22330,19 +22353,20 @@ function processIo() {
     keptReads: async (member) => keptReadsIn(config(), member),
     readFile: (file) => readFile5(file, "utf8"),
     writeFile: async (file, text2) => {
-      await mkdir4(path21.dirname(file), { recursive: true });
+      await mkdir4(path22.dirname(file), { recursive: true });
       await writeFile2(file, text2);
     },
-    absolutePath: (file) => path21.resolve(file),
+    absolutePath: (file) => path22.resolve(file),
     copyFiles: copyAttachments,
     entriesOf: appendedEntries,
+    agyIdle: agyIdleness,
     readStdin: async () => isatty(0) ? "" : text(process.stdin),
     emit,
     env: process.env,
     stopSignal,
     harnessProcess,
     eventTime: () => started ??= harnessAboveThis().then((above2) => startOf(startedByTheHarness(above2, process.pid), systemClock.now)),
-    detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), "--harness-process", JSON.stringify(watching)], input),
+    detach: ({ input, harnessProcess: watching, command }) => startedApart([...commandApart(command), "--harness-process", JSON.stringify(watching)], input),
     receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
       const clock = { now: systemClock.now, sleep: systemClock.sleep };
@@ -22398,6 +22422,10 @@ function finish({ exitCode, value, stderr, stdout }, to = THIS_PROCESS) {
   to.stdout.write(stdout ?? jsonLine(value));
   if (stderr !== void 0) to.stderr.write(stderr);
   to.exitCode = exitCode;
+}
+function commandApart(command) {
+  const [, file, ...args] = process.argv;
+  return command === void 0 ? [file, ...args] : [path22.join(path22.dirname(realpathSync(file)), `${command.name}.mjs`), ...command.args];
 }
 function startedApart(args, input) {
   const copy2 = spawn2(process.execPath, args, { detached: true, env: { ...process.env, [STARTER_ENV]: String(STARTER_FD) }, stdio: ["pipe", "pipe", "pipe", "pipe"] });
@@ -22691,16 +22719,31 @@ async function valuesOf(names, valueOf2) {
 }
 
 // src/turn-note.mjs
-function noteBesidePrompt({ asks }, { id, text: text2, member, owner }) {
-  const mayBeTyped = withoutFrames(text2) !== "";
-  if (!mayBeTyped && asks.length === 0) return void 0;
+var holdsWords = (text2) => withoutFrames(text2) !== "";
+function noteBesidePrompt({ asks }, { prompts, member, owner }) {
+  if (prompts.length === 0 && asks.length === 0) return void 0;
   return [
     `agent-board keeps ${owner}'s conversations with you as threads, one for each ask, and files this turn when it ends.`,
-    ...mayBeTyped ? [`If ${owner} typed this prompt, its message id is ${id}. It starts a new ask, and your closing reply answers it there, unless you say otherwise.`] : [],
+    ...prompts.length === 1 ? [`If ${owner} typed this prompt, its message id is ${prompts[0].id}. It starts a new ask, and your closing reply answers it there, unless you say otherwise.`] : [],
+    ...prompts.length > 1 ? [`If ${owner} typed these prompts, they start one new ask, and your closing reply answers it there, unless you say otherwise. Their message ids:
+${prompts.map(({ id, text: text2 }) => `- ${id} ${JSON.stringify(startOf2(withoutFrames(text2)))}`).join("\n")}`] : [],
     ...asks.length === 0 ? [] : [`${owner}'s latest asks, each by its thread:
 ${asks.map(({ thread: thread2, line }) => `- ${thread2} ${JSON.stringify(line)}`).join("\n")}`],
-    `If this turn is for one of those asks, or for more than one, or for none, say so before you end it: board ask <thread|new|none> --as ${member}${mayBeTyped ? ` [--message ${id}]` : ""}. Without --message it says what your closing reply answers; with it, which ask that message belongs to.`
+    `If this turn is for one of those asks, or for more than one, or for none, say so before you end it: board ask <thread|new|none> --as ${member}${prompts.length === 0 ? "" : ` [--message ${prompts.length === 1 ? prompts[0].id : "<message id>"}]`}. Without --message it says what your closing reply answers; with it, which ask that message belongs to.`
   ].join("\n");
+}
+
+// src/agy/turn-starts.mjs
+function turnStartsFile({ artifactDirectoryPath }) {
+  return `${artifactDirectoryPath}/scratch/agent-board-turn-starts.json`;
+}
+async function keptTurnStarts(event, { readFile: readFile6 }) {
+  try {
+    return JSON.parse(await readFile6(turnStartsFile(event)));
+  } catch (error) {
+    if (error?.code === "ENOENT") return [];
+    throw error;
+  }
 }
 
 // src/turns/turn-log.mjs
@@ -22719,8 +22762,63 @@ function turnLog() {
     given: (prompt) => change2(going(), { prompts: [...going()?.prompts ?? [], prompt] }),
     said: (reply) => change2(last()?.ended === "whole" ? void 0 : last(), { reply, ended: void 0 }),
     end: (ended2) => change2(going(), { ended: ended2 }),
+    takenBack: () => {
+      if (going() !== void 0) turns.pop();
+    },
     turns: () => [...turns]
   };
+}
+
+// src/turns/agy.mjs
+var TYPED = /^<USER_REQUEST>\n([\s\S]*)\n<\/USER_REQUEST>/;
+var REFUSED_END = "Stop hook blocked termination:";
+var BY_A_HOOK = "SYSTEM_SDK";
+var AGY_COMMANDS = /* @__PURE__ */ new Set(["/compact"]);
+var MEANS = {
+  USER_INPUT: ({ content }) => {
+    const text2 = TYPED.exec(content)?.[1] ?? content;
+    return AGY_COMMANDS.has(text2.trim()) ? void 0 : { prompt: { text: text2, typed: true } };
+  },
+  SYSTEM_MESSAGE: ({ source, content }) => {
+    if (content.includes(REFUSED_END)) return {};
+    return source === BY_A_HOOK ? void 0 : { prompt: { text: content, typed: false } };
+  },
+  PLANNER_RESPONSE: ({ content = "", tool_calls: calls = [] }) => calls.length > 0 ? {} : { reply: content }
+};
+function agyTurns() {
+  const steps = [];
+  let starts = [];
+  let idleAt = 0;
+  return {
+    take: (entry) => {
+      if (entry.starts !== void 0) starts = entry.starts;
+      else if (entry.idleAt !== void 0) idleAt = entry.idleAt;
+      else steps.push(entry);
+    },
+    turns: () => turnsOf({ steps, starts, idleAt })
+  };
+}
+function turnsOf({ steps, starts, idleAt }) {
+  const log = turnLog();
+  let answered3 = false;
+  const end = () => log.end(answered3 ? "whole" : "cut");
+  const begin = (start) => {
+    end();
+    log.begin(String(start));
+    answered3 = false;
+  };
+  const left = [...starts];
+  for (const step of steps) {
+    while (left[0] <= step.step_index) begin(left.shift());
+    const means = MEANS[step.type]?.(step);
+    if (means === void 0) continue;
+    answered3 = means.reply !== void 0;
+    if (means.prompt !== void 0) log.given(means.prompt);
+    if (answered3) log.said(means.reply);
+  }
+  left.forEach(begin);
+  if (idleAt > Math.max(steps.at(-1)?.step_index ?? -1, starts.at(-1) ?? -1)) end();
+  return log.turns();
 }
 
 // src/turns/claude.mjs
@@ -22730,10 +22828,13 @@ var COMMAND_ARGUMENTS = /<command-args>([\s\S]*?)<\/command-args>/;
 function claudeTurns() {
   const log = turnLog();
   const reply = replyOfMessages();
+  let followed;
   const kinds = {
     user: (entry) => {
       if (entry.interruptedMessageId !== void 0) log.end("cut");
       if (entry.turnOrigin === void 0) return;
+      if (entry.parentUuid !== void 0 && entry.parentUuid === followed) log.takenBack();
+      followed = entry.parentUuid;
       log.begin(entry.promptId);
       log.given({ text: claudePrompt(textOf2(entry.message?.content)), typed: isAPersons(entry.origin) });
     },
@@ -22809,11 +22910,65 @@ function textOf3(content = []) {
   return content.filter(({ text: text2 }) => typeof text2 === "string").map(({ text: text2 }) => text2).join("\n");
 }
 
-// src/turns/readers.mjs
-var TURN_READERS = Object.freeze({
-  claude: Object.freeze({ turns: claudeTurns, prompt: claudePrompt }),
-  codex: Object.freeze({ turns: codexTurns, prompt: (text2) => text2 })
+// src/turns/sources.mjs
+var oneOf = (text2) => typeof text2 === "string" ? [text2] : [];
+var TURN_SOURCES = Object.freeze({
+  claude: Object.freeze({
+    reader: claudeTurns,
+    entries: (event, io2) => io2.entriesOf(event.transcript_path),
+    turn: (event) => event.prompt_id,
+    begins: () => true,
+    prompts: (event) => oneOf(event.prompt).map(claudePrompt)
+  }),
+  codex: Object.freeze({
+    reader: codexTurns,
+    entries: (event, io2) => io2.entriesOf(event.transcript_path),
+    turn: (event) => event.turn_id,
+    begins: () => true,
+    prompts: (event) => oneOf(event.prompt)
+  }),
+  agy: Object.freeze({
+    reader: agyTurns,
+    entries: agyEntries,
+    turn: (_event, turns) => turns.at(-1)?.id,
+    begins: ({ invocationNum }) => invocationNum === 0,
+    prompts: (_event, turns, record) => notHeld(turns.at(-1), record)
+  }),
+  pi: Object.freeze({
+    reader: wholeTurns,
+    entries: (event) => once(event.turns),
+    turn: (event) => event.turn,
+    begins: ({ begins }) => begins === true,
+    prompts: (event) => oneOf(event.prompt)
+  })
 });
+function agyEntries(event, io2) {
+  const [steps, idle] = [io2.entriesOf(event.transcriptPath), io2.agyIdle(event)];
+  return async () => {
+    const seen = await idle();
+    return [...await steps(), { starts: await keptTurnStarts(event, io2) }, ...seen];
+  };
+}
+function notHeld(turn2, record) {
+  const held = record.prompts.filter((prompt) => prompt.turn === turn2?.id).map(({ text: text2 }) => text2);
+  return (turn2?.prompts ?? []).filter(({ typed }) => typed).map(({ text: text2 }) => text2).filter((text2) => {
+    const at = held.indexOf(textKey(text2));
+    if (at !== -1) held.splice(at, 1);
+    return at === -1;
+  });
+}
+function wholeTurns() {
+  const turns = [];
+  return { take: (turn2) => turns.push(turn2), turns: () => [...turns] };
+}
+function once(entries = []) {
+  let left = entries;
+  return async () => {
+    const now = left;
+    left = [];
+    return now;
+  };
+}
 
 // src/receiver/harness-rows.mjs
 var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
@@ -22835,7 +22990,7 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
     hook: { waits: false, output: "systemMessage" },
-    turns: { kept: "claude", transcript: "transcript_path", turn: "prompt_id", prompt: "prompt" }
+    turns: { kept: "claude", prompted: ["UserPromptSubmit"] }
   }),
   pi: row({
     handOver: { by: "exit", stream: "stdout", status: 0 },
@@ -22851,7 +23006,8 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
     longestWait: Infinity,
-    hook: { waits: false, output: "value" }
+    hook: { waits: false, output: "value" },
+    turns: { kept: "pi", prompted: ["before_agent_start", "input"] }
   }),
   codex: row({
     handOver: { by: "command", argv: ["codex", "queue", "--thread", SESSION2, "--message", TEXT] },
@@ -22868,7 +23024,7 @@ var HARNESS_ROWS = Object.freeze({
     lineEndBytes: 1,
     longestWait: Infinity,
     hook: { waits: true, output: "systemMessage" },
-    turns: { kept: "codex", transcript: "transcript_path", turn: "turn_id", prompt: "prompt" }
+    turns: { kept: "codex", prompted: ["UserPromptSubmit"] }
   }),
   agy: row({
     handOver: { by: "exit", stream: "stdout-alone", status: 0 },
@@ -22884,7 +23040,8 @@ var HARNESS_ROWS = Object.freeze({
     maxBytes: 9500,
     lineEndBytes: 2,
     longestWait: Infinity,
-    hook: { waits: false, output: "value" }
+    hook: { waits: false, output: "value" },
+    turns: { kept: "agy", prompted: ["PreInvocation"] }
   })
 });
 function harnessRow(name) {
@@ -23114,11 +23271,11 @@ async function readOf2(harness, input, effects = {}) {
   return READ_SOURCES[harness.read.by](harness.read, input, effects);
 }
 var NOTHING_READ_YET = Object.freeze({ asked: void 0, answered: Object.freeze(/* @__PURE__ */ new Set()) });
-async function transcriptText(readFile6, path22) {
+async function transcriptText(readFile6, path23) {
   try {
-    return await readFile6(path22);
+    return await readFile6(path23);
   } catch (error) {
-    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path22)}, cannot be read: ${error.message}`);
+    throw new BoardRefusal("bad-invocation", `the transcript the event names, ${JSON.stringify(path23)}, cannot be read: ${error.message}`);
   }
 }
 function shownText(message) {
@@ -23714,15 +23871,14 @@ var TURN = harnessDoor({
     "At a prompt, it tells the agent the id the prompt takes on the board if the owner typed it, the owner's latest asks, and the command that says which of them the turn is for (`board ask`).",
     "At a turn's end it goes on apart from its harness, as --harness-process has it do, until the harness's own record says the turn ended, and then posts what the owner typed in it and the agent's closing reply. An end another hook refuses posts nothing. A turn whose end no event tells, such as one its user interrupts, is posted at the session's next turn's end, without a reply."
   ].join(" "),
-  prints: `At a prompt, { kept, id, context }: the id, and what the agent is told, which the harness gives it. Where the board does not answer within ${STEP_WAIT_MS / 1e3} seconds, or --timeout milliseconds where that is shorter, { kept: false, why }, and the turn is filed at its end all the same. Its user is told of each message the board refused since the last prompt.`,
+  prints: `At a prompt, { kept, ids, context }: the id of each prompt newly shown, and what the agent is told, which the harness gives it. Where the board does not answer within ${STEP_WAIT_MS / 1e3} seconds, or --timeout milliseconds where that is shorter, { kept: false, why }, and the turn is filed at its end all the same. Its user is told of each message the board refused since the last prompt.`,
   refuses: { "no-harness-process": "the hook of a turn's end cannot read the harness process to watch, so it could not tell that its session ended; the turn is filed at the session's next event" },
   run: async ({ member, harness, event: argument, timeout: timeout2, harnessProcess: watching }, io2) => {
     const input = await io2.readStdin();
     const name = requireEventName(harness, { input, argument });
-    const meaning = meaningOf(harness, name);
-    if (harness.turns === void 0 || !["turn-started", "turn-ended"].includes(meaning)) return new Answer(NOTHING_KEPT);
     const event = jsonObjectOrUndefined(input);
-    if (meaning === "turn-started") return promptKept({ member, harness, event, name, until: stepDeadline(io2.clock, timeout2) }, io2);
+    if (harness.turns.prompted.includes(name)) return promptKept({ member, harness, event, name, until: stepDeadline(io2.clock, timeout2) }, io2);
+    if (meaningOf(harness, name) !== "turn-ended") return new Answer(NOTHING_KEPT);
     if (watching === void 0) return hookAnswer(await io2.detach({ input, harnessProcess: harnessToWatch(await io2.harnessProcess()) }));
     return turnFiled({ member, harness, event, effects: io2.receiverEffects({ watching }) }, io2);
   }
@@ -23740,19 +23896,20 @@ async function besideThePrompt({ member, harness, event, name }, io2) {
   const { port } = await io2.board();
   const owner = ownerAmong(await port.members(member));
   if (owner === void 0) return new Answer(NOTHING_KEPT);
-  const read2 = turnsRead(harness, event, io2);
-  const current = event[harness.turns.turn];
-  const file = filingTurns({ port, member, owner, turns: await read2(), current, clock: io2.clock });
-  const id = BoardId.fresh(io2.clock).toString();
-  const text2 = TURN_READERS[harness.turns.kept].prompt(event[harness.turns.prompt]);
+  const source = TURN_SOURCES[harness.turns.kept];
+  const turns = await turnsRead(source, event, io2)();
+  const current = source.turn(event, turns);
+  const file = filingTurns({ port, member, owner, turns, current, clock: io2.clock });
+  let given4 = [];
   let untold = [];
   const record = await port.changeTurn(member, async (now) => {
     const filed = await file(now);
     untold = filed.untold;
-    return withPrompt(withAllTold(filed), { id, turn: current, text: text2 });
+    given4 = source.prompts(event, turns, filed).filter(holdsWords).map((text2) => ({ id: BoardId.fresh(io2.clock).toString(), text: text2 }));
+    return given4.reduce((held, { id, text: text2 }) => withPrompt(held, { id, turn: current, text: text2 }), withAllTold(filed));
   });
-  const context = noteBesidePrompt(record, { id, text: text2, member, owner });
-  return new Answer({ kept: true, id, ...context === void 0 ? {} : { context } }, {
+  const context = given4.length > 0 || source.begins(event) ? noteBesidePrompt(record, { prompts: given4, member, owner }) : void 0;
+  return new Answer({ kept: true, ids: given4.map(({ id }) => id), ...context === void 0 ? {} : { context } }, {
     ...context === void 0 ? {} : { context: { event: name, text: context } },
     ...untold.length === 0 ? {} : { told: untold.join("; ") }
   });
@@ -23762,26 +23919,30 @@ async function turnFiled({ member, harness, event, effects }, io2) {
   const { port } = await io2.board();
   const owner = ownerAmong(await port.members(member));
   if (owner === void 0) return new Answer(NOTHING_KEPT);
-  const current = event[harness.turns.turn];
-  const turns = await endedTurns({ read: turnsRead(harness, event, io2), current, effects });
-  if (turns === void 0) return new Answer(NOTHING_KEPT);
+  const source = TURN_SOURCES[harness.turns.kept];
+  const ended2 = await endedTurns({ source, event, read: turnsRead(source, event, io2), effects });
+  if (ended2 === void 0) return new Answer(NOTHING_KEPT);
+  const { turns, current } = ended2;
   const record = await port.changeTurn(member, filingTurns({ port, member, owner, turns, current, clock: io2.clock }));
   await makePosts({ port, member, owner, record });
   return new Answer({ kept: true });
 }
-async function endedTurns({ read: read2, current, effects }) {
+async function endedTurns({ source, event, read: read2, effects }) {
   const from = effects.now();
+  let current;
   for (; ; ) {
     const { stopped, sessionEnded: sessionEnded2 } = await effects.process();
-    const next = endOfTurn(await read2(), { current, harnessGone: sessionEnded2, waited: effects.now() - from });
-    if (next.file !== void 0) return next.file;
+    const turns = await read2();
+    current ??= source.turn(event, turns) ?? turns.at(-1)?.id;
+    const next = endOfTurn(turns, { current, harnessGone: sessionEnded2, waited: effects.now() - from });
+    if (next.file !== void 0) return { turns: next.file, current };
     if (stopped || next.leave) return void 0;
     await effects.sleep(TURN_END_LOOK_MS);
   }
 }
-function turnsRead(harness, event, io2) {
-  const reader = TURN_READERS[harness.turns.kept].turns();
-  const appended = io2.entriesOf(event[harness.turns.transcript]);
+function turnsRead(source, event, io2) {
+  const reader = source.reader();
+  const appended = source.entries(event, io2);
   return async () => {
     for (const entry of await appended()) reader.take(entry);
     return reader.turns();

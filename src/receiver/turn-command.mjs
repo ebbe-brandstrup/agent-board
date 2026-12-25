@@ -1,9 +1,9 @@
 import { Answer } from '../command.mjs';
 import { BoardId } from '../ids.mjs';
 import { endOfTurn, filingTurns, makePosts, ownerAmong, refusedForGood, TURN_END_LOOK_MS } from '../turn-door.mjs';
-import { noteBesidePrompt } from '../turn-note.mjs';
+import { holdsWords, noteBesidePrompt } from '../turn-note.mjs';
 import { withAllTold, withPrompt } from '../turn-record.mjs';
-import { TURN_READERS } from '../turns/readers.mjs';
+import { TURN_SOURCES } from '../turns/sources.mjs';
 import { harnessDoor } from './commands.mjs';
 import { harnessToWatch, hookAnswer } from './detached.mjs';
 import { meaningOf, requireEventName } from './harness-rows.mjs';
@@ -30,21 +30,40 @@ export const TURN = harnessDoor({
     'At a prompt, it tells the agent the id the prompt takes on the board if the owner typed it, the owner\'s latest asks, and the command that says which of them the turn is for (`board ask`).',
     "At a turn's end it goes on apart from its harness, as --harness-process has it do, until the harness's own record says the turn ended, and then posts what the owner typed in it and the agent's closing reply. An end another hook refuses posts nothing. A turn whose end no event tells, such as one its user interrupts, is posted at the session's next turn's end, without a reply.",
   ].join(' '),
-  prints: `At a prompt, { kept, id, context }: the id, and what the agent is told, which the harness gives it. Where the board does not answer within ${STEP_WAIT_MS / 1000} seconds, or --timeout milliseconds where that is shorter, { kept: false, why }, and the turn is filed at its end all the same. Its user is told of each message the board refused since the last prompt.`,
+  prints: `At a prompt, { kept, ids, context }: the id of each prompt newly shown, and what the agent is told, which the harness gives it. Where the board does not answer within ${STEP_WAIT_MS / 1000} seconds, or --timeout milliseconds where that is shorter, { kept: false, why }, and the turn is filed at its end all the same. Its user is told of each message the board refused since the last prompt.`,
   refuses: { 'no-harness-process': "the hook of a turn's end cannot read the harness process to watch, so it could not tell that its session ended; the turn is filed at the session's next event" },
   run: async ({ member, harness, event: argument, timeout, harnessProcess: watching }, io) => {
     const input = await io.readStdin();
     const name = requireEventName(harness, { input, argument });
-    const meaning = meaningOf(harness, name);
-    if (harness.turns === undefined || !['turn-started', 'turn-ended'].includes(meaning)) return new Answer(NOTHING_KEPT);
     const event = jsonObjectOrUndefined(input);
-    if (meaning === 'turn-started') return promptKept({ member, harness, event, name, until: stepDeadline(io.clock, timeout) }, io);
+    if (harness.turns.prompted.includes(name)) return promptKept({ member, harness, event, name, until: stepDeadline(io.clock, timeout) }, io);
+    if (meaningOf(harness, name) !== 'turn-ended') return new Answer(NOTHING_KEPT);
     if (watching === undefined) return hookAnswer(await io.detach({ input, harnessProcess: harnessToWatch(await io.harnessProcess()) }));
     return turnFiled({ member, harness, event, effects: io.receiverEffects({ watching }) }, io);
   },
 });
 
-async function promptKept({ member, harness, event, name, until }, io) {
+/**
+ * Starts `board-turn` apart from another command's hook, to file the turn once its harness has recorded its end.
+ *
+ * @param {{ input: string, harness: string, name: string }} ended the turn-end event, whole, the harness's row name and the event's name, which `--event` gives
+ * @param {object} io
+ * @returns {Promise<object>} how it began, as `hookAnswer` takes it
+ * @throws {import('../refusal.mjs').BoardRefusal} `no-harness-process` as `harnessToWatch` refuses
+ */
+export async function fileApart({ input, harness, name }, io) {
+  return io.detach({ input, harnessProcess: harnessToWatch(await io.harnessProcess()), command: { name: 'board-turn', args: ['--harness', harness, '--event', name] } });
+}
+
+/**
+ * Keeps what a prompt event shows the session was given, and answers what its agent is told beside it.
+ *
+ * @param {{ member: import('../member-id.mjs').MemberId, harness: object, event: object, name: string, until: number }} given `until` when the wait on the board ends
+ * @param {object} io
+ * @returns {Promise<Answer>} `context` where its agent is told something, `told` where its user is, and `gaveUp` where the board did not answer by `until`
+ * @throws {import('../refusal.mjs').BoardRefusal} what the board refused for good (`refusedForGood`)
+ */
+export async function promptKept({ member, harness, event, name, until }, io) {
   try {
     const done = await byDeadline(besideThePrompt({ member, harness, event, name }, io), until, io.clock);
     return done.late ? new Answer({ kept: false, why: GIVEN_UP }, { gaveUp: true }) : done.value;
@@ -58,19 +77,20 @@ async function besideThePrompt({ member, harness, event, name }, io) {
   const { port } = await io.board();
   const owner = ownerAmong(await port.members(member));
   if (owner === undefined) return new Answer(NOTHING_KEPT);
-  const read = turnsRead(harness, event, io);
-  const current = event[harness.turns.turn];
-  const file = filingTurns({ port, member, owner, turns: await read(), current, clock: io.clock });
-  const id = BoardId.fresh(io.clock).toString();
-  const text = TURN_READERS[harness.turns.kept].prompt(event[harness.turns.prompt]);
+  const source = TURN_SOURCES[harness.turns.kept];
+  const turns = await turnsRead(source, event, io)();
+  const current = source.turn(event, turns);
+  const file = filingTurns({ port, member, owner, turns, current, clock: io.clock });
+  let given = [];
   let untold = [];
   const record = await port.changeTurn(member, async (now) => {
     const filed = await file(now);
     untold = filed.untold;
-    return withPrompt(withAllTold(filed), { id, turn: current, text });
+    given = source.prompts(event, turns, filed).filter(holdsWords).map((text) => ({ id: BoardId.fresh(io.clock).toString(), text }));
+    return given.reduce((held, { id, text }) => withPrompt(held, { id, turn: current, text }), withAllTold(filed));
   });
-  const context = noteBesidePrompt(record, { id, text, member, owner });
-  return new Answer({ kept: true, id, ...(context === undefined ? {} : { context }) }, {
+  const context = given.length > 0 || source.begins(event) ? noteBesidePrompt(record, { prompts: given, member, owner }) : undefined;
+  return new Answer({ kept: true, ids: given.map(({ id }) => id), ...(context === undefined ? {} : { context }) }, {
     ...(context === undefined ? {} : { context: { event: name, text: context } }),
     ...(untold.length === 0 ? {} : { told: untold.join('; ') }),
   });
@@ -81,30 +101,34 @@ async function turnFiled({ member, harness, event, effects }, io) {
   const { port } = await io.board();
   const owner = ownerAmong(await port.members(member));
   if (owner === undefined) return new Answer(NOTHING_KEPT);
-  const current = event[harness.turns.turn];
-  const turns = await endedTurns({ read: turnsRead(harness, event, io), current, effects });
-  if (turns === undefined) return new Answer(NOTHING_KEPT);
+  const source = TURN_SOURCES[harness.turns.kept];
+  const ended = await endedTurns({ source, event, read: turnsRead(source, event, io), effects });
+  if (ended === undefined) return new Answer(NOTHING_KEPT);
+  const { turns, current } = ended;
   const record = await port.changeTurn(member, filingTurns({ port, member, owner, turns, current, clock: io.clock }));
   await makePosts({ port, member, owner, record });
   return new Answer({ kept: true });
 }
 
-/** The session's turns once the harness has recorded the end of `current`; undefined where it is left to a later event (`endOfTurn`). */
-async function endedTurns({ read, current, effects }) {
+/** The session's turns once the harness has recorded the end of the one the event is of, `current`; undefined where it is left to a later event (`endOfTurn`). */
+async function endedTurns({ source, event, read, effects }) {
   const from = effects.now();
+  let current;
   for (;;) {
     const { stopped, sessionEnded } = await effects.process();
-    const next = endOfTurn(await read(), { current, harnessGone: sessionEnded, waited: effects.now() - from });
-    if (next.file !== undefined) return next.file;
+    const turns = await read();
+    current ??= source.turn(event, turns) ?? turns.at(-1)?.id;
+    const next = endOfTurn(turns, { current, harnessGone: sessionEnded, waited: effects.now() - from });
+    if (next.file !== undefined) return { turns: next.file, current };
     if (stopped || next.leave) return undefined;
     await effects.sleep(TURN_END_LOOK_MS);
   }
 }
 
-/** Reads the session's turns as its harness's transcript gives them at each call. */
-function turnsRead(harness, event, io) {
-  const reader = TURN_READERS[harness.turns.kept].turns();
-  const appended = io.entriesOf(event[harness.turns.transcript]);
+/** Reads the session's turns as its harness's record gives them at each call. */
+function turnsRead(source, event, io) {
+  const reader = source.reader();
+  const appended = source.entries(event, io);
   return async () => {
     for (const entry of await appended()) reader.take(entry);
     return reader.turns();

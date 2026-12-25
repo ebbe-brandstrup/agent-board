@@ -8,12 +8,13 @@
  * - `said(text)` is the text the agent ended a message with, which takes the place of an earlier one's.
  *   A turn cut off that the agent then says more in had not ended.
  * - `end(how)` ends the turn that goes on, `whole` or `cut`.
+ * - `takenBack()` says the turn that goes on was never one: its harness gave its prompt back to its user before any answer.
  * - `turns()` gives them, oldest first.
  *
  * What comes where no turn goes on belongs to none, and is left out.
  *
  * @returns {{ begin: (id: string) => void, given: (prompt: { text: string, typed: boolean }) => void, said: (text: string) => void,
- *   end: (how: 'whole' | 'cut') => void, turns: () => import('../turn-end.mjs').HarnessTurn[] }}
+ *   end: (how: 'whole' | 'cut') => void, takenBack: () => void, turns: () => import('../turn-end.mjs').HarnessTurn[] }}
  */
 export function turnLog() {
   const turns = [];
@@ -30,6 +31,7 @@ export function turnLog() {
     given: (prompt) => change(going(), { prompts: [...(going()?.prompts ?? []), prompt] }),
     said: (reply) => change(last()?.ended === 'whole' ? undefined : last(), { reply, ended: undefined }),
     end: (ended) => change(going(), { ended }),
+    takenBack: () => { if (going() !== undefined) turns.pop(); },
     turns: () => [...turns],
   };
 }

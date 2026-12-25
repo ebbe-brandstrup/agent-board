@@ -205,14 +205,20 @@ export function harnessFlow(name) {
         .then((threads) => assert.deepEqual(threads, [[[OWNER, text], ...replies.map((reply) => [critic, reply])]]));
       await window.type('an ask of the owner');
       await kept('an ask of the owner', ['OK']);
+      const released = path.join(root, 'tmp', 'release-ask');
+      const cutShort = holdUntil(released);
+      await window.type(cutShort);
+      await eventually(signal, () => access(heldToolRuns(released)).then(() => true, () => false), (runs) => runs, 'the tool that holds the turn runs');
       const asked = harness.model.pause();
-      await window.type('an ask cut short');
-      await eventually(signal, () => asked.held, (held) => held.some(({ text }) => text.includes('an ask cut short')), 'the model is asked for its answer to the prompt');
+      await writeFile(released, '');
+      await eventually(signal, () => asked.held, (held) => held.some(({ carriesToolResult, running }) => carriesToolResult && running === undefined), "the model is asked for its answer to the tool's result, so its harness no longer gives the prompt back to its user");
       await harness.abort(window);
-      await asked.resume();
+      await eventually(signal, () => asked.givenUp.length, (givenUp) => givenUp > 0, 'the harness has aborted the turn, and waits for no answer');
+      asked.resume();
       await window.type('the ask after it');
-      await kept('the ask after it', ['OK']);
-      await kept('an ask cut short', []);
+      const answered = await eventually(signal, () => harness.model.turns.findLast(({ text }) => text.includes('the ask after it')), (turn) => turn !== undefined, 'the model answers the prompt after the abort');
+      await kept('the ask after it', [answered.decision.text]);
+      await kept(cutShort, []);
       await becomes(signal, 'listening');
     });
 

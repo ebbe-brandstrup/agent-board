@@ -2,6 +2,8 @@ import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { agyHook } from '../src/agy/hooks.mjs';
 import { receiverCommand, stopInstruction } from '../src/agy/receiver-command.mjs';
+import { EMPTY_TURN_RECORD } from '../src/turn-record.mjs';
+import { entrySplitter } from '../src/turns/appended-entries.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -47,17 +49,20 @@ const asRecorded = (arg) => (arg?.constructor === Object ? JSON.stringify(arg) :
  * thenable, as a port is not, so awaiting it gives the board itself. `markRead` answers each ask of
  * a read, where `refusal` does not refuse every call.
  */
-function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false, markRead = () => ({ recorded: true }) } = {}) {
+function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false, markRead = () => ({ recorded: true }), members = [] } = {}) {
   const calls = [];
+  const startedApart = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
   const answers = {
     ownPresence: () => ({ present, ...(present ? { session: presentFor, harness: presentIn } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
     markRead,
+    members: () => members,
+    changeTurn: (_member, change) => change(EMPTY_TURN_RECORD),
   };
   const operation = (name) => async (...args) => {
     calls.push([name, ...args.map(asRecorded)]);
     fail();
-    return answers[name]?.();
+    return answers[name]?.(...args);
   };
   const isAnOperation = (name) => typeof name === 'string' && name !== 'then';
   const port = new Proxy({}, { get: (_, name) => (isAnOperation(name) ? operation(name) : undefined) });
@@ -76,8 +81,11 @@ function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_
     },
     harnessProcess: async () => AGY_PROCESS,
     eventTime: async () => MADE,
+    entriesOf: (file) => async () => entrySplitter()(Buffer.from(files[file])),
+    agyIdle: () => async () => [],
+    detach: async (given) => { startedApart.push(given); return { serving: true }; },
   };
-  return { io, calls, files };
+  return { io, calls, files, startedApart };
 }
 
 const run = (name, event, reaches, environment = env) => agyHook(name, { env: environment, input: JSON.stringify(event), io: reaches.io });
@@ -163,12 +171,30 @@ test('a hook whose event is not a JSON object with its conversation, or whose bo
     }
   }
   const fault = async () => { throw new TypeError('a fault'); };
-  const broken = { board: fault, port: fault, clock: CLOCK, readFile: async () => '', writeFile: async () => {}, harnessProcess: async () => AGY_PROCESS, eventTime: async () => MADE };
+  const broken = { board: fault, port: fault, clock: CLOCK, readFile: async () => '', writeFile: async () => {}, harnessProcess: async () => AGY_PROCESS, eventTime: async () => MADE, detach: async () => ({ serving: true }) };
   assert.deepEqual(await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: broken }), { stdout: '{}', stderr: `board-agy-hook stop: the end of your turn was not recorded, as a fault; others see you working until your turn's claim lapses, unless a later event of yours is recorded first\nboard-agy-hook stop: a fault\n` });
 });
 
 test('an unknown hook name is refused, and answers nothing a hook would', async () => {
   await assert.rejects(agyHook('start', { env, input: '{}', io: reaching().io }), (error) => error instanceof BoardRefusal && error.code === 'bad-invocation');
+});
+
+test("A42: Stop has board-turn started apart from the hook with the event, to file the turn once agy has ended it, and says so where that failed", async () => {
+  const reaches = reaching({ present: true });
+  assert.deepEqual(await run('stop', EVENTS.stop, reaches), { stdout: '{}', stderr: '' });
+  assert.deepEqual(reaches.startedApart, [{ input: JSON.stringify(EVENTS.stop), harnessProcess: AGY_PROCESS, command: { name: 'board-turn', args: ['--harness', 'agy', '--event', 'Stop'] } }]);
+  const failing = { ...reaches.io, detach: async () => ({ status: 1, signal: null, stdout: '', stderr: 'board-turn: why\n' }) };
+  assert.deepEqual(await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: failing }), { stdout: '{}', stderr: 'board-turn: why\n' });
+});
+
+test("A42: before the model is first asked in a turn, the agent is told its prompt's message id in a step agy adds, and nothing where the member records nobody", async () => {
+  const prompt = JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\nbump node\n</USER_REQUEST>' });
+  const files = { '/transcript': `${prompt}\n` };
+  const { stdout, stderr } = await run('pre-invocation', EVENTS['pre-invocation'], reaching({ files, members: [{ id: MemberId.parse('owner'), recorded: true }] }));
+  const [{ systemMessage }] = JSON.parse(stdout).injectSteps;
+  assert.match(systemMessage.systemMessage, /its message id is \w{26}\./);
+  assert.equal(stderr, '');
+  assert.deepEqual(await run('pre-invocation', EVENTS['pre-invocation'], reaching({ files })), { stdout: '{}', stderr: '' });
 });
 
 test('Stop sends the agent back with the instruction naming the receiver command where the member is not present', async () => {

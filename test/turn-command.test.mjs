@@ -4,6 +4,8 @@ import { runSingleCommand } from '../src/command.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { STEP_WAIT_MS } from '../src/receiver/step-wait.mjs';
 import { TURN } from '../src/receiver/turn-command.mjs';
+import { EMPTY_TURN_RECORD } from '../src/turn-record.mjs';
+import { MemberId } from '../src/member-id.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { harnessEvent } from './support/values/harness-events.mjs';
 
@@ -38,6 +40,16 @@ for (const harness of ['claude', 'codex']) {
     assert.deepEqual([exitCode, JSON.parse(stdout)], [0, { systemMessage: 'agent-board: board-turn: bad-record: the turn record is damaged' }]);
   });
 }
+
+test("A42: at a prompt pi's extension gives, the answer holds the id the prompt takes and what the agent is told, and posts nothing", async () => {
+  const called = [];
+  const port = { members: () => [{ id: MemberId.parse('owner'), recorded: true }], changeTurn: (_member, change) => { called.push('changeTurn'); return change(EMPTY_TURN_RECORD); } };
+  const io = { env: {}, clock: virtualClock(), readStdin: async () => JSON.stringify({ turns: [], turn: 't1', prompt: 'bump node', begins: true }), board: async () => ({ port }) };
+  const { value } = await runSingleCommand('board-turn', TURN, ['--as', 'run/critic', '--harness', 'pi', '--event', 'before_agent_start'], io);
+  assert.equal(value.ids.length, 1);
+  assert.ok(value.context.includes(`its message id is ${value.ids[0]}.`));
+  assert.deepEqual(called, ['changeTurn']);
+});
 
 test('an event within a turn opens no board', async () => {
   const { opened, value } = await turnOn('claude', 'PreToolUse', neverAnswers);

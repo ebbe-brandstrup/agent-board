@@ -21,16 +21,20 @@ const SESSION_START = 'session_start';
 const MESSAGE_START = 'message_start';
 /** The event pi runs as a prompt arrives, from its user or from an extension, which tells who started a turn (`afterPiEvent`). */
 const INPUT = 'input';
+/** The event pi runs before a prompt begins a turn, whose handler may add a message for the model. */
+const TURN_BEGINS = 'before_agent_start';
 
 /** Every event the extension handles. */
-export const PI_EVENTS = Object.freeze([...new Set([SESSION_START, INPUT, MESSAGE_START, ...STATE_EVENTS, ...REQUEST_EVENTS])]);
+export const PI_EVENTS = Object.freeze([...new Set([SESSION_START, INPUT, TURN_BEGINS, MESSAGE_START, ...STATE_EVENTS, ...REQUEST_EVENTS])]);
 
 /**
- * @typedef {{ step: 'stop-receivers' } | { step: 'start-receiver', args: string[] } | { step: 'read' } | { step: 'record-state', args?: string[] }} Step
+ * @typedef {{ step: 'stop-receivers' } | { step: 'start-receiver', args: string[] } | { step: 'read' } | { step: 'record-state', args?: string[] } | { step: 'tell-prompt' } | { step: 'file-turn' }} Step
  *   `stop-receivers`: ask every receiver the extension runs to stop (`stepTaken` starts none after);
  *   `start-receiver`: run the session's receiver with `args` after its session;
  *   `read`: give the event to the session's reading (`afterRequestEvent`), and run `board-read` for what it reads;
- *   `record-state`: give the event to `board-state`, named as the event, with `args` where given
+ *   `record-state`: give the event to `board-state`, named as the event, with `args` where given;
+ *   `tell-prompt`: give the prompt to `board-turn`, and the model what it answers;
+ *   `file-turn`: give the session's turns to `board-turn`, which posts the one that ended
  */
 
 /**
@@ -50,7 +54,7 @@ export function stepsOn(name, event, { handAgain = [] } = {}) {
     ...stepsBefore(name, event),
     ...(REQUEST_EVENTS.has(name) ? [{ step: 'read' }] : []),
     ...(STATE_EVENTS.has(name) ? [recordState(handAgain)] : []),
-    ...(TURN_ENDS.has(name) ? [{ step: 'start-receiver', args: ['--event', name] }] : []),
+    ...(TURN_ENDS.has(name) ? [{ step: 'start-receiver', args: ['--event', name] }, { step: 'file-turn' }] : []),
   ];
 }
 
@@ -62,7 +66,13 @@ function stepsBefore(name, event) {
   if (name === SESSION_START) return [{ step: 'start-receiver', args: ['--session-start', event?.reason] }];
   if (name === MESSAGE_START && armsReceiver(PI, JSON.stringify(event))) return [{ step: 'start-receiver', args: [] }];
   if (name === PI.ends.name) return [{ step: 'stop-receivers' }];
+  if (name === TURN_BEGINS || (name === INPUT && joinsATurn(event))) return [{ step: 'tell-prompt' }];
   return [];
+}
+
+/** Whether an input was typed into a turn that goes on, for which pi runs no `before_agent_start`. */
+function joinsATurn(event) {
+  return event?.source === 'interactive' && event.streamingBehavior !== undefined;
 }
 
 /**
@@ -131,6 +141,20 @@ export function stateEndMeans(ended) {
   const { released } = jsonOf(ended.stdout) ?? {};
   const told = ended.stderr.trim();
   return { ...(Array.isArray(released) ? { released: released.map(String) } : {}), ...(told === '' ? {} : { tell: `agent-board: ${told}` }) };
+}
+
+/**
+ * What `board-turn`'s end means: what the model is told beside its prompt, where it is told something, and what
+ * the user is, a message the board refused or why the command did not answer.
+ *
+ * @param {Ended} ended
+ * @returns {{ context?: string, tell?: string }}
+ */
+export function turnEndMeans(ended) {
+  if (ended.status !== 0) return { tell: whyNotAnswered(ended) };
+  const { context } = jsonOf(ended.stdout) ?? {};
+  const told = ended.stderr.trim();
+  return { ...(typeof context === 'string' ? { context } : {}), ...(told === '' ? {} : { tell: `agent-board: ${told}` }) };
 }
 
 /** Why a command did not answer, as the user is told: what it printed on standard error, or the signal that ended it. */

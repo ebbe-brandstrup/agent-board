@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { PI_EVENTS, readEndMeans, receiverEndMeans, stateEndMeans, stepTaken, stepsOn } from '../src/pi/steps.mjs';
+import { PI_EVENTS, readEndMeans, receiverEndMeans, stateEndMeans, stepTaken, stepsOn, turnEndMeans } from '../src/pi/steps.mjs';
 import { NOT_ON_THE_BOARD } from '../src/receiver/session-member.mjs';
 import { recordingOf } from './support/values/harness-events.mjs';
 
@@ -9,8 +9,8 @@ const refused = (stderr) => ({ status: 1, signal: null, stdout: '', stderr });
 const killedBy = (signal) => ({ status: null, signal, stdout: '', stderr: '' });
 const userMessage = { message: { role: 'user', content: 'a prompt' } };
 
-test("the extension handles pi's session start, its input, its messages' start, the events pi's row maps, its end, and the events a read is decided on", () => {
-  assert.deepEqual([...PI_EVENTS].sort(), ['agent_settled', 'agent_start', 'context', 'input', 'message_end', 'message_start', 'session_shutdown', 'session_start', 'turn_start']);
+test("the extension handles pi's session start, its input, a turn's beginning, its messages' start, the events pi's row maps, its end, and the events a read is decided on", () => {
+  assert.deepEqual([...PI_EVENTS].sort(), ['agent_settled', 'agent_start', 'before_agent_start', 'context', 'input', 'message_end', 'message_start', 'session_shutdown', 'session_start', 'turn_start']);
 });
 
 test("a session's start runs its receiver with the reason pi gives, and records nothing", () => {
@@ -22,15 +22,15 @@ test("a user message entering the conversation runs the next receiver; a message
   assert.deepEqual(stepsOn('message_start', recordingOf('pi', 'message_start-system').event), []);
 });
 
-test("each event pi's row maps to the turn is recorded; the turn's end is recorded, and then its receiver runs, named for the event", () => {
+test("each event pi's row maps to the turn is recorded; the turn's end is recorded, and then its receiver runs, named for the event, and the turn is filed", () => {
   assert.deepEqual(stepsOn('agent_start', {}), [{ step: 'record-state' }]);
   assert.deepEqual(stepsOn('turn_start', {}), [{ step: 'record-state' }]);
-  assert.deepEqual(stepsOn('agent_settled', {}), [{ step: 'record-state' }, { step: 'start-receiver', args: ['--event', 'agent_settled'] }]);
+  assert.deepEqual(stepsOn('agent_settled', {}), [{ step: 'record-state' }, { step: 'start-receiver', args: ['--event', 'agent_settled'] }, { step: 'file-turn' }]);
 });
 
 test("the turn's end has board-state release the wakes to hand again, separated by commas, before its receiver runs, and only where there are some", () => {
-  assert.deepEqual(stepsOn('agent_settled', {}, { handAgain: ['m1', 'm2'] }), [{ step: 'record-state', args: ['--hand-again', 'm1,m2'] }, { step: 'start-receiver', args: ['--event', 'agent_settled'] }]);
-  assert.deepEqual(stepsOn('agent_settled', {}, { handAgain: [] }), [{ step: 'record-state' }, { step: 'start-receiver', args: ['--event', 'agent_settled'] }]);
+  assert.deepEqual(stepsOn('agent_settled', {}, { handAgain: ['m1', 'm2'] }), [{ step: 'record-state', args: ['--hand-again', 'm1,m2'] }, { step: 'start-receiver', args: ['--event', 'agent_settled'] }, { step: 'file-turn' }]);
+  assert.deepEqual(stepsOn('agent_settled', {}, { handAgain: [] }), [{ step: 'record-state' }, { step: 'start-receiver', args: ['--event', 'agent_settled'] }, { step: 'file-turn' }]);
 });
 
 test("board-state's answer names the wakes it released, and none where it named none", () => {
@@ -38,8 +38,18 @@ test("board-state's answer names the wakes it released, and none where it named 
   assert.deepEqual(stateEndMeans(ok('{"state":"listening"}')), {});
 });
 
-test("pi's input is no step of the board's", () => {
+test("a prompt is told of where it begins a turn, and where a person types it into one that goes on, which pi begins no turn for", () => {
+  assert.deepEqual(stepsOn('before_agent_start', {}), [{ step: 'tell-prompt' }]);
+  assert.deepEqual(stepsOn('input', { source: 'interactive', streamingBehavior: 'steer' }), [{ step: 'tell-prompt' }]);
   assert.deepEqual(stepsOn('input', { source: 'interactive' }), []);
+  assert.deepEqual(stepsOn('input', { source: 'extension', streamingBehavior: 'followUp' }), []);
+});
+
+test("board-turn's answer names what the model is told, and what it said on standard error, or why it refused, is told to the user", () => {
+  assert.deepEqual(turnEndMeans(ok('{"kept":true,"context":"your message id is M1"}')), { context: 'your message id is M1' });
+  assert.deepEqual(turnEndMeans(ok('{"kept":false}')), {});
+  assert.deepEqual(turnEndMeans({ ...ok('{"kept":true}'), stderr: 'board-turn: a post was refused\n' }), { tell: 'agent-board: board-turn: a post was refused' });
+  assert.deepEqual(turnEndMeans(refused('board-turn: bad-record: damaged\n')), { tell: 'agent-board: board-turn: bad-record: damaged' });
 });
 
 test("a model request and a message's end are given to the read, and nothing else", () => {

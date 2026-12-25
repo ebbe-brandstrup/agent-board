@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { readFileSync, writeSync } from 'node:fs';
+import { readFileSync, realpathSync, writeSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
@@ -16,6 +16,7 @@ import { RECEIVER_STOPS, processReading } from './receiver/harness-end.mjs';
 import { harnessAbove, startedByTheHarness } from './receiver/harness-parent.mjs';
 import { sessionEnded, sessionProcessId } from './receiver/session-parent.mjs';
 import { systemClock } from './system-clock.mjs';
+import { agyIdleness } from './agy/idle.mjs';
 import { appendedEntries } from './turns/appended-entries.mjs';
 
 /**
@@ -94,13 +95,14 @@ export function processIo() {
     absolutePath: (file) => path.resolve(file),
     copyFiles: copyAttachments,
     entriesOf: appendedEntries,
+    agyIdle: agyIdleness,
     readStdin: async () => (isatty(0) ? '' : text(process.stdin)),
     emit,
     env: process.env,
     stopSignal,
     harnessProcess,
     eventTime: () => (started ??= harnessAboveThis().then((above) => startOf(startedByTheHarness(above, process.pid), systemClock.now))),
-    detach: ({ input, harnessProcess: watching }) => startedApart([process.argv[1], ...process.argv.slice(2), '--harness-process', JSON.stringify(watching)], input),
+    detach: ({ input, harnessProcess: watching, command }) => startedApart([...commandApart(command), '--harness-process', JSON.stringify(watching)], input),
     receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
       const clock = { now: systemClock.now, sleep: systemClock.sleep };
@@ -207,8 +209,14 @@ export function finish({ exitCode, value, stderr, stdout }, to = THIS_PROCESS) {
   to.exitCode = exitCode;
 }
 
+/** What is started apart: this command as it was run, or the one named, from the file beside this one's. */
+function commandApart(command) {
+  const [, file, ...args] = process.argv;
+  return command === undefined ? [file, ...args] : [path.join(path.dirname(realpathSync(file)), `${command.name}.mjs`), ...command.args];
+}
+
 /**
- * Starts this command again as a process apart from this one, with `input` on its standard input,
+ * Starts a command as a process apart from this one, with `input` on its standard input,
  * and waits until it says it serves (`starterOf`) or ends first.
  *
  * It runs in a session of its own because Codex ends a hook's whole process group with SIGKILL at
@@ -216,7 +224,7 @@ export function finish({ exitCode, value, stderr, stdout }, to = THIS_PROCESS) {
  * to this process alone, so a harness that waits for this process's outputs to close, as Codex does,
  * is not held by it.
  *
- * @param {string[]} args this command's file and its arguments
+ * @param {string[]} args the command's file and its arguments
  * @param {string} input
  * @returns {Promise<{ serving: true } | { status: number | null, signal: string | null, stdout: string, stderr: string }>}
  *   `serving` once it serves, letting it go on alone; otherwise its exit status or the signal that

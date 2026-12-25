@@ -84,7 +84,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
   carries was handed to this run, so the receiver does not hand it again.
 - **Owner's conversation:** the transcript the event names. A prompt a person typed says so in its entry; `turn_duration`
   is written only once a turn has ended, 1 to 3 ms after its last `Stop` hook on Claude Code 2.1.358, also where the
-  user hides it, and a refused end writes none. Escape and a model error each leave an entry of their own. Print mode
+  user hides it, and a refused end writes none. Escape and a model error each leave an entry of their own. A prompt
+  Escape aborts before any answer goes back into the editor, and the next prompt's entry then follows the same entry as it did,
+  so it is posted with the turn it is sent in again. Print mode
   marks its prompt as no person's, so nothing of it is posted. The agent is told of its prompt as the
   `additionalContext` of `UserPromptSubmit`.
 - **A turn's end:** needs no receiver of its own. A wake is run even where Escape interrupts its turn, and its
@@ -135,12 +137,14 @@ row's map gives it, and `check:docs` fails where the two disagree.
 | Event | Meaning |
 | --- | --- |
 | `session_start` | arms the receiver, with its reason; `startup`, `new`, `resume` and `fork` start a new run |
+| `input` | for one its user types into a turn that goes on, tells the agent of it |
+| `before_agent_start` | tells the agent of the prompt that begins a turn |
 | `agent_start` | turn-started |
 | `turn_start` | in-turn |
 | `message_start` | for a user message, arms the receiver |
 | `context` | kept: the conversation the model request about to be made carries |
 | `message_end` | for an assistant message that answered, runs `board-read` on the kept conversation |
-| `agent_settled` | turn-ended; starts a receiver where none is attached for this session |
+| `agent_settled` | turn-ended; starts a receiver where none is attached for this session, and has the turn posted |
 | `session_shutdown` | ends the receiver; with reason `quit`, the harness's end |
 
 - **Hand-over:** the extension runs the receiver as its child; the receiver exits 0 with the message as `text` in its
@@ -187,6 +191,12 @@ row's map gives it, and `check:docs` fails where the two disagree.
   none, as the board hands it everything unread. Meanwhile the next post wakes the session as usual. Escape while the
   model answers a request that carried a message reads nothing; the message stays handed to the run, which is not
   handed it again, and the next answered request reads it.
+- **Owner's conversation:** the extension follows the turns itself, as pi's record of a session does not say who wrote a
+  prompt. `input` names its source, `interactive` for what a person typed and `extension` for a wake; print mode, which
+  has no window, names it `interactive` too, and nothing of it is posted. A prompt counts once it enters the conversation, so
+  one that Escape puts back into the editor belongs to the turn it is sent in. `agent_settled` comes only once nothing
+  goes on, and says whether the turn was aborted. The agent is told of a prompt in a message the extension adds, which pi
+  does not show its user: as the answer to `before_agent_start`, and for a prompt that joins a turn with `sendMessage`.
 - **Compaction:** `/compact` between turns keeps the session's receiver. Typed mid-turn, it aborts the turn to compact,
   and a wake already sent stays queued until the next turn, which the next post's wake starts.
 - **Door:** an extension, `dist/pi-extension/board-extension.mjs`, loaded with `pi -e`. It does nothing unless
@@ -197,9 +207,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
 
 | Event | Meaning |
 | --- | --- |
-| `PreInvocation` | turn-started |
+| `PreInvocation` | turn-started; tells the agent of its prompt |
 | `PostInvocation` | in-turn; writes the read for what the model call was newly shown |
-| `Stop` | turn-ended; starts a receiver where none is attached for this conversation |
+| `Stop` | turn-ended; has the turn posted, and starts a receiver where none is attached for this conversation |
 
 - **Hand-over:** the receiver runs as a background command and exits 0 having printed the message alone on standard
   output; agy shows the model what its background command printed, on standard output and standard error alike, so a
@@ -216,6 +226,14 @@ row's map gives it, and `check:docs` fails where the two disagree.
   where the board was last told of reads. The door keeps that point in the conversation's folder and moves it once
   it has kept each read the call showed, so a frame shown in a call whose `PostInvocation` never ran, as Escape or a
   failed model call leaves one, or whose hook failed before keeping it, is read by the next call's.
+- **Owner's conversation:** the transcript the event names, whose `USER_INPUT` steps are what a person typed; `/compact` is
+  one too, and no message. The transcript marks neither a turn's start nor its end. `PreInvocation` with `invocationNum` 0
+  is a turn's start, which the door keeps in the conversation's folder. A turn has ended once agy's own list of
+  conversations, `conversation_summaries.db` in its data folder, says the conversation is idle with every step the
+  transcript holds; it does so about half a second after the last `Stop` hook, and through a refused end it says the
+  conversation runs, on agy 1.6.4. That list also calls a conversation not fully idle while a background command runs, as the receiver
+  does, which says nothing of a turn. A prompt sent into a turn with alt+m joins it. The agent is told of its prompt in a step
+  `PreInvocation` answers with (`injectSteps`), which agy does not show its user.
 - **Harness process:** the background command's parent is the agy process. agy 1.6.3, exiting by `/exit` or a closed
   window, ends its background command and every process it started, one in a session of its own included, with no
   signal a process can catch first; a process whose parent had already exited, so that it no longer descends from agy,

@@ -129,12 +129,12 @@ See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-turns-end-the-board-could-not-t
 
 ## agy does not show you why the board failed
 
-**What happens.** Where the board refuses one of agy's hooks, or a read of your session's could not be recorded, nothing
-in the session says so. In Claude Code, Codex and pi a message does. Senders are told as ever whether a message was read
+**What happens.** Where the board refuses one of agy's hooks, a read of your session's could not be recorded, or the board
+will not take a message you typed or the agent's reply to it as a thread, nothing in the session says so. In Claude Code, Codex and pi a message does. Senders are told as ever whether a message was read
 or could not be delivered.
 
 **When.** In agy only, where the board cannot be opened or refuses the member, as with a wrong configuration, a missing
-board or a credential that no longer holds.
+board or a credential that no longer holds, or refuses the message itself.
 
 **What to do.** Where an agy session does not pick up messages, run `board state <member>` in a terminal with the
 session's own board configuration: a board that cannot be used refuses there and says why.

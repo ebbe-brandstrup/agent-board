@@ -9,19 +9,22 @@
  * the model beside a tool's response, such as a background command's end, into that response's
  * output or error, so a response's text is those; a canceled tool's response can carry such a notice
  * into the turn its user's next prompt starts. A prompt the user typed is its text alone, without the
- * context agy adds after it.
+ * context agy adds after it, and what a hook has agy tell the model beside a prompt is left out.
  *
  * @param {{ contents: { role?: string, parts?: object[] }[] }} request the request's body
  * @returns {{ carriesToolResult: boolean, text: string }}
  * @throws {Error} where the request holds no content
  */
 export function geminiTurn(request) {
-  const { contents } = request;
+  const contents = request.contents.filter((content) => !isAddedContext(content));
   if (contents.length === 0) throw new Error('a Gemini request holds a content');
   const turn = contents.slice(contents.findLastIndex(isModelAnswer) + 1);
   const parts = turn.flatMap(({ parts: held = [] }) => held);
   return { carriesToolResult: (contents.at(-1).parts ?? []).some(isResponse), text: parts.map(partText).filter((text) => text !== '').join('\n') };
 }
+
+/** Whether a content is a message a hook had agy add for its model. */
+const isAddedContext = ({ parts = [] }) => parts.length === 1 && /^The following system message was injected by a PreInvocation hook:$/m.test(parts[0].text ?? '');
 
 const isResponse = (part) => part.functionResponse !== undefined;
 

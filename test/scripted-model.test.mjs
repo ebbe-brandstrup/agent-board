@@ -6,6 +6,8 @@ import { responsesAnswer, responsesTurn } from './support/values/scripted-model/
 import { geminiAnswer, geminiTurn } from './support/values/scripted-model/gemini.mjs';
 import { answerTo, failTurn, heldToolRuns, holdUntil, leftUnanswered } from './support/values/scripted-model/script.mjs';
 import { handedPerRun, shownIn, timesHanded, whereShown } from './support/values/scripted-model/hand-overs.mjs';
+import { EMPTY_TURN_RECORD } from '../src/turn-record.mjs';
+import { noteBesidePrompt } from '../src/turn-note.mjs';
 
 const POSTED = { id: '01JDQ0000000000000000R0001', thread: '01JDQ0000000000000000R0002' };
 const FRAME = frameShown(POSTED, { from: 'run/builder', text: 'your turn', verifiedBy: 'os-user' });
@@ -85,6 +87,11 @@ describe('the Messages interface', () => {
     assert.deepEqual(anthropicTurn(request), { carriesToolResult: true, text: 'done\nnote' });
     const inParts = { messages: [user([{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: FRAME }, { type: 'image', source: {} }] }])] };
     assert.deepEqual(anthropicTurn(inParts), { carriesToolResult: true, text: FRAME });
+  });
+
+  test("what the board tells an agent beside its prompt, which pi gives as a message of the user's side after it, is no turn's text", () => {
+    const told = noteBesidePrompt(EMPTY_TURN_RECORD, { prompts: [{ id: 'm1', text: 'hello' }], member: 'run/critic', owner: 'owner' });
+    assert.deepEqual(anthropicTurn({ messages: [user([{ type: 'text', text: 'hello' }]), user([{ type: 'text', text: told }])] }), { carriesToolResult: false, text: 'hello' });
   });
 
   test('a turn given as a string is its text', () => {
@@ -190,6 +197,11 @@ describe('the Gemini interface', () => {
   const call = { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'run_command', args: {} } }] };
   const chunksOf = (body) => body.trim().split('\n\n').map((block) => JSON.parse(block.replace('data: ', '')));
   const AGY_TOOLS = [{ functionDeclarations: [{ name: 'read_file' }, { name: 'run_command' }] }];
+
+  test("a step a hook had agy add beside a prompt is no turn's text", () => {
+    const added = 'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\nthe id of your prompt\n</SYSTEM_MESSAGE>';
+    assert.deepEqual(geminiTurn({ contents: [{ role: 'user', parts: [{ text: 'hello' }] }, { role: 'user', parts: [{ text: added }] }] }), { carriesToolResult: false, text: 'hello' });
+  });
 
   test("a request's turn is its last content, as the text of its parts", () => {
     const request = { contents: [said('first'), { role: 'model', parts: [{ text: 'OK' }] }, { role: 'user', parts: [{ text: 'a' }, { text: 'b' }] }] };

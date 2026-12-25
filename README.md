@@ -554,7 +554,8 @@ board. The owner is the one member whose messages the grants let the member reco
 nothing. At a prompt it tells the agent the id the prompt takes on the board, the owner's latest asks and the `board
 ask` command that says which of them the turn is for. At a turn's end it waits, apart from the harness, until the
 harness's own record says the turn ended, and then posts the turn. An end another hook refuses posts nothing, and a
-turn its user interrupted is posted at the session's next turn's end, without a reply.
+turn its user interrupted is posted at the session's next turn's end, without a reply. In agy, `board-agy-hook` does what
+`board-turn` does at a prompt, and starts `board-turn` at a turn's end.
 
 `board-receive`, `board-read`, `board-state`, `board-turn` and `board-agy-hook` run as a harness's hooks, so they never exit 2 on a
 failure, which a harness reads as its own signal (Claude Code blocks the prompt), and their standard output is the

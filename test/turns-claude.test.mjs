@@ -39,6 +39,13 @@ test('a turn its user interrupts has ended with the entry that says so, before a
   assert.equal(read([started('one'), { type: 'user', interruptedMessageId: 'm1', message: { content: '[Request interrupted by user]' } }])[0].ended, 'cut');
 });
 
+test('a prompt aborted before any answer, which Claude Code puts back into the editor, belongs to the turn it is sent in again, and an earlier turn rewound to is kept', () => {
+  const [one, again] = [started('one', { parentUuid: null }), started('one and more', { promptId: 'p2', parentUuid: null })];
+  assert.deepEqual(read([one, again, said('m1', 'done'), ENDED]), [{ id: 'p2', prompts: [typed('one and more')], reply: 'done', ended: 'whole' }]);
+  assert.deepEqual(read([one, said('m1', 'done'), ENDED, again]).map(({ id }) => id), ['p1', 'p2']);
+  assert.deepEqual(read([one, { ...again, parentUuid: 'u1' }]).map(({ id, ended }) => [id, ended]), [['p1', 'cut'], ['p2', undefined]]);
+});
+
 test('the reply is the whole text of the last message, and none where that message is without text', () => {
   assert.equal(read([started('one'), said('m1', 'first'), said('m2', 'a'), said('m2', 'b'), ENDED])[0].reply, 'a\nb');
   assert.equal(read([started('one'), said('m1', 'first'), { type: 'assistant', message: { id: 'm2', content: [{ type: 'tool_use' }] } }, ENDED])[0].reply, '');
