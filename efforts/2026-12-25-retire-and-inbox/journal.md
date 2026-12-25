@@ -80,3 +80,8 @@ and the plan to be written on it, and raised no objection to the details propose
   at once wait for each other, which a listing already does when every name is held.
 - **A fault in a retirement takes only the retirement.** Leaving the member undefined, as two tables naming different
   users do, would have cut off a member at work because of a slip about its successor.
+
+## 2026-12-25: the plan written; a fresh builder had no question left on the design
+
+The builder check read the design against the code and returned "Nothing important left". The plan follows it in ten
+tasks, rules first. Whichever of this effort and owner-threads reaches `main` second merges the other's.
