@@ -78,9 +78,9 @@ const AT = '2026-12-08T10:00:00.000Z';
 const ENTRY = (kind, at, length, seq = 1) => `{"seq":${seq},"id":"${POST_ID}","kind":"${kind}","commit":1,"at":${at},"length":${length}}`;
 const PAGE = (...entries) => `{"commit":1,"entries":[${entries.join(',')}]}`;
 const POST_LINE = `{"seq":1,"record":{"kind":"post","id":"${POST_ID}","from":"run/builder","to":"run/critic","text":"a question","verifiedBy":"grants-alone","thread":"${POST_ID}","at":"${AT}"}}\n`;
-const FACT_LINE = `{"seq":1,"record":{"kind":"fact","id":"${POST_ID}.delivered","fact":"delivered","about":"${POST_ID}","by":"run/builder","at":"${AT}"}}\n`;
-const UNDELIVERABLE_LINE = `{"seq":2,"record":{"kind":"fact","id":"${POST_ID}.undeliverable","fact":"undeliverable","about":"${POST_ID}","by":"run/critic","at":"${AT}","state":"deaf"}}\n`;
-const FACTS_PAGE = PAGE(ENTRY('delivered', 226, 185), ENTRY('undeliverable', 412, 207, 2));
+const FACT_LINE = `{"seq":2,"record":{"kind":"fact","id":"${POST_ID}.delivered","fact":"delivered","about":"${POST_ID}","by":"run/builder","at":"${AT}"}}\n`;
+const UNDELIVERABLE_LINE = `{"seq":3,"record":{"kind":"fact","id":"${POST_ID}.undeliverable","fact":"undeliverable","about":"${POST_ID}","by":"run/critic","at":"${AT}","state":"deaf"}}\n`;
+const FACTS_PAGE = PAGE(ENTRY('delivered', 226, 185, 2), ENTRY('undeliverable', 412, 207, 3));
 
 /**
  * Every file a local board of the form `5` holds once a forwarder claims its lease, a post from the
@@ -121,9 +121,9 @@ const HELD_FOLDER = {
     'views/members/run': 'folder',
     'views/members/run/builder': 'folder',
     'views/members/run/builder/.facts-sender': 'folder',
-    'views/members/run/builder/.facts-sender/1': 'folder',
-    'views/members/run/builder/.facts-sender/1/0': 'folder',
-    'views/members/run/builder/.facts-sender/1/0/0.json': FACTS_PAGE,
+    'views/members/run/builder/.facts-sender/2': 'folder',
+    'views/members/run/builder/.facts-sender/2/0': 'folder',
+    'views/members/run/builder/.facts-sender/2/0/0.json': FACTS_PAGE,
     'views/members/run/builder/.posts-sender': 'folder',
     'views/members/run/builder/.posts-sender/1': 'folder',
     'views/members/run/builder/.posts-sender/1/0': 'folder',
@@ -132,9 +132,9 @@ const HELD_FOLDER = {
     [`views/members/run/builder/.refusals/${REFUSED_ID}.json`]: '{"commit":1,"code":"not-granted","why":"run/builder may not post to run/other","ofOneMessage":true}',
     'views/members/run/critic': 'folder',
     'views/members/run/critic/.facts-recipient': 'folder',
-    'views/members/run/critic/.facts-recipient/1': 'folder',
-    'views/members/run/critic/.facts-recipient/1/0': 'folder',
-    'views/members/run/critic/.facts-recipient/1/0/0.json': FACTS_PAGE,
+    'views/members/run/critic/.facts-recipient/2': 'folder',
+    'views/members/run/critic/.facts-recipient/2/0': 'folder',
+    'views/members/run/critic/.facts-recipient/2/0/0.json': FACTS_PAGE,
     'views/members/run/critic/.heads': 'folder',
     'views/members/run/critic/.heads/1': `{"commit":1,"unread":["${POST_ID}"],"unacknowledged":["${POST_ID}"]}`,
     'views/members/run/critic/.posts-recipient': 'folder',

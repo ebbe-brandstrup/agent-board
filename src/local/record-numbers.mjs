@@ -7,7 +7,8 @@
  * - A row's commit is a whole number from 1 to the board's last. Any other is taken for the first
  *   commit (`commitIn`), and a fraction between two commits for the lower, so every row is of a
  *   commit the board has.
- * - A row's `seq`, its place in its table, is a whole number from 1 that a JavaScript number holds.
+ * - A row's `seq`, its place in the one order posts and facts are recorded in, is a whole number from 1 that a
+ *   JavaScript number holds.
  * - A record's ordinal in a history is a whole number from 0, and lower than its `seq`, since a history
  *   holds some of its table's rows in their order.
  */
@@ -35,8 +36,13 @@ export const isOrdinal = (column) => `(${isSeq} AND typeof(${column}) = 'integer
 /** @returns {string} the row's ordinal in `column`, null where it is none it can have */
 export const ordinalIn = (column) => `(CASE WHEN ${isOrdinal(column)} THEN ${column} END)`;
 
-/** @returns {string} the `seq` the next row of `table` is recorded with: the place after the last place a row of it holds that a board reads */
-export const nextSeq = (table) => `(SELECT COALESCE(MAX(seq), 0) + 1 FROM ${table} WHERE ${isSeq})`;
+/** The tables whose rows share one order: a thread is read from its posts and facts together, in the order they were recorded. */
+const PLACED_TABLES = ['posts', 'facts'];
+
+const lastSeqIn = (table) => `SELECT COALESCE(MAX(seq), 0) AS last FROM ${table} WHERE ${isSeq}`;
+
+/** The `seq` the next post or fact is recorded with: the place after the last a board reads that a row of either holds. */
+export const NEXT_SEQ = `(SELECT MAX(last) + 1 FROM (${PLACED_TABLES.map(lastSeqIn).join(' UNION ALL ')}))`;
 
 /** @returns {boolean} whether `seq`, a row's place as SQLite gives it, is one a board reads its rows at */
 export const isPlaceRead = (seq) => Number(seq) >= 1 && Number(seq) < PAST_ANY_SEQ;

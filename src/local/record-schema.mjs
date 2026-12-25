@@ -6,6 +6,9 @@ import { orUnavailable } from './record-hold.mjs';
  * a fact, a post's read and its acknowledgement, and a refusal. So what the record held at any
  * commit, and what one commit changed, are read from the record as it is now.
  *
+ * Posts and facts take their places, `seq`, in one order, the order they were recorded in, as what a
+ * thread is depends on whether a post came before or after a fact about it.
+ *
  * Each post and fact also holds its ordinal in each source of a member's records it belongs to,
  * counted from 0 in the order they were recorded: a post its ordinal among its sender's posts and
  * among its recipient's, a fact its ordinal among the facts about its sender's posts and about its

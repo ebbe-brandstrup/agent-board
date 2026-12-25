@@ -49,7 +49,6 @@ const PAGES = Object.fromEntries(['sender', 'recipient'].flatMap((of) => {
 /** The last commit, through one, that recorded a post to a member, or a read or an acknowledgement of one: the commit of its head then. */
 const LAST_TOUCH = `SELECT MAX(touched) AS 'commit' FROM (${['recorded_in', 'acknowledged_in', 'read_in'].map((column) => lastCommitIn(column, 'recipient = ?1')).join(' UNION ALL ')})`;
 
-/** The posts without an outcome, oldest first: their read is not held and they hold no undeliverable fact. */
 /** The posts after one and up to another, by `seq`, that hold no fact of the kinds given as a JSON array. */
 const POSTED_BETWEEN = `SELECT id, sender, recipient FROM posts WHERE seq > ?1 AND seq <= ?2
   AND NOT EXISTS (SELECT 1 FROM facts WHERE facts.about = posts.id AND facts.kind IN (SELECT value FROM json_each(?3))) ORDER BY seq`;
