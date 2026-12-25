@@ -264,3 +264,11 @@ the plan's T8.
 - **The look for waiting requests** was planned on a consumer in round 10. The stream can be walked with the call the
   forwarder already makes, which needs no permission, no second read and no consumer that a server may refuse.
 - **What a fault in a step comes to** was said two ways. It is what the code does today for the undeliverable step.
+
+## 2026-12-25: review round 12: two findings, both taken
+
+- **A pass bounded by a count of requests could starve the board:** a deferred request stays in its slot, so enough of
+  them at the front would have held up everyone. The bound is the last request waiting as the pass begins.
+- **A listing costs the server more with a longer credential,** seen by the reviewer: 10 ms at about 850 KiB. It weighs
+  on a recorder of hundreds of members and on nothing else here, and is stated so that what fits is not read as what
+  serves.

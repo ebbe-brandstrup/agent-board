@@ -188,7 +188,7 @@ modify `src/local/forwarding.mjs`, `src/local/undeliverable.mjs`, `src/local/rec
 included, and one it gave stays unread until its caller marks it read), `TESTING.md` (its
 fixture table); tests `test/returning.test.mjs`, `test/receiver-wakes.test.mjs`,
 `test/support/places/local/decided-records.mjs`, `test/board-port-local.integration.mjs`,
-`test/local-forwarder-idle.integration.mjs`; and `src/forwarder/run.mjs`, `src/forwarder/undeliverable-pass.mjs`.
+`test/local-forwarder-idle.integration.mjs`; and `TECH_DEBT.md`, `src/forwarder/run.mjs`, `src/forwarder/undeliverable-pass.mjs`.
 
 **Consumes:** T1's `retiredMembers`; T2's records. **Produces:**
 
@@ -263,10 +263,12 @@ message's address and its size, from the `Nats-Msg-Size` header, and not its tex
 key and place alone.
 
 `decidedUnder` walks the waiting requests of the whole stream, as `issuedMembers` walks its bucket: `client.first(REQUESTS,
-'req.>', seq)` from the start until none is left, which gives each once, oldest first. A request's owner is the member
+'req.>', seq)` from the start up to the last request that waited as the pass began, which gives each once, oldest first.
+That last one is asked for first, of the stream's leader (`STREAM.MSG.GET` with `last_by_subj`, which the forwarder may
+already ask), and where there is none the pass has nothing to decide. So members that go on writing do not keep a pass
+from ending, and a request that stays in its slot, as a deferred one does, holds up no other. A request's owner is the member
 whose digest its subject names (`SUBJECTS.requestOwner(subject) -> string`, the digest), among those `membersToDecide`
-gives; one of no such member is passed over, as it is not looked at now. A pass decides at most 500 and leaves the rest
-to the next, so members that go on writing do not keep it from ending. `requestsOf` goes. The existing cases on one
+gives; one of no such member is passed over, as it is not looked at now. `requestsOf` goes. The existing cases on one
 member's slots that cannot be read become cases on the walk: a request that cannot be read holds up no other.
 
 `append` writes the fact, then removes the message's unread entry whether or not the write was taken, since either way a
@@ -287,9 +289,9 @@ the members. A run that starts lists all retired members at once, which took the
   are one listing, which asks for no message's text, and none is made where every one is settled`; `a fault of the board's own work in returning is said, and the undeliverable step
   still runs`, over the pass's steps after its requests, which `src/nats/forwarding.mjs` exports for it as it does
   `decidedUnder`. In `test/nats-unread.test.mjs`: `A54 a returned message's entry is settled by the walk, and handed to
-  nobody`. In `test/nats-forwarding.test.mjs`: `A66 a pass asks the server once where no request
-  waits, however many the members`; `requests are decided oldest first, whoever's they are, and a pass leaves those past
-  its bound to the next`.
+  nobody`. In `test/nats-forwarding.test.mjs`: `A66 a pass asks once for waiting requests where
+  there are none, however many the members`; `A66 a pass decides every request that waited as it began, oldest first, past
+  any that stay in their slots, and none written since`.
 - [ ] **Failing real-system case,** in `test/nats-member-operations.integration.mjs`: `A67 a member with more unread than
   the server keeps waiting for a connection is handed its oldest message`: eighty posts of 1 MiB, in a fixture A65 shares.
 - [ ] **Failing cases,** in `test/board-port-nats.integration.mjs`, the return recorded as `recordedAsDecided` does, which
@@ -390,8 +392,9 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
   A credential is bounded at 1 MiB by the server itself: a recorder reads at most 732 members with 14-character ids, and
   a member that may post 1,313, measured as the entry says. What stays owed is the design's cost of a long line, before
   login and for each connection. It is revisited with grants by prefix or group, which shorten the credential and let the
-  line come down. The entry after it, on a watching recorder's consumers, says "The member limit above bounds N", which
-  now bounds little: it says so.
+  line come down. It gives the design's cost of a listing too, and says that a recorder of hundreds of members takes
+  seconds a pass, so 732 is what fits and not what serves. The entry after it, on a watching recorder's consumers, says "The member limit above bounds N", which
+  now bounds little: it says so, with the same cost.
 - [ ] **Run** `node --test test/nats-credential.test.mjs test/nats-messages.test.mjs test/nats-connection.integration.mjs
   test/nats-doors.integration.mjs`; fail, implement, green; `node --run check:docs`. **Build. Commit.**
 

@@ -75,7 +75,7 @@ one kind of fact, one step to the forwarder's pass, and one command, and it rais
   has nothing returned. A table refused whole states nothing, a retirement included, and the other tables stand;
   where it held a later part of a chain, messages returned meanwhile name the last successor the others give.
 - **A retired member is cleared away in two steps.** Once the board says it is retired and its inbox shows nothing
-  unread, everything it had is returned,
+  unread that can be read, everything it had is returned,
   and other members' `read` and `inbox` lists may drop it, once they need its messages no more: a coordinator's credential
   then has room for the next agent, so the room is for the agents listed at one time, not for all there ever were. Its
   own entry, and its place in others' `address` lists, are what tell a sender of the successor, so they stay for as long
@@ -230,6 +230,11 @@ together. So all are asked together, and finding a message takes one round trip 
   full server also turns members away, so the limit bounds the memory and does not end the exposure.
 - **A connected member's memory follows its credential.** 100 connections with credentials of about 320 KiB took about
   290 MiB, and with 22 KiB about 25 MiB.
+- **Every request that makes, asks about or removes a listing costs the server time that grows with the credential:** for
+  the three together, 0.6 ms with a credential under 1 KiB, 4 ms with one of about 340 KiB and 10 ms with one of about
+  850 KiB. Getting a message by its address does not. A coordinator does not notice it. A recorder makes a listing for
+  each filter in every pass, so one that reads hundreds of members takes seconds a pass, and the most a credential holds
+  is not a size to plan a recorder for.
 - **Every connection sends the whole credential,** and each command makes one. The longest connected in under 40 ms on
   one machine, over TCP, TLS and WebSocket. To send 1 MiB within the server's 2 seconds takes about 4 Mbit/s. A
   member on a slower link is not let in, whatever the issuer's own link proved, so an installation with one raises the
@@ -253,7 +258,7 @@ every change of form.
 | A post retried under its id | the recorded post answers | unchanged, whoever has been retired since |
 | A reply to a message from a member retired since | the reply also marks its parent read and answered | the reply is refused and marks nothing; the recipient's own read still does |
 | A NATS member's credential | a member that posts lists what it sent and not what it was sent | it lists its own inbox as well, as one that posts to nobody does already, whatever words its tables use |
-| A NATS forwarder's look for requests | it asks each member's slots in turn, which few members kept short | it walks the waiting requests, oldest first, so a member that sends nothing, a retired one among them, costs a pass nothing |
+| A NATS forwarder's look for requests | it asks each member's slots in turn, which few members kept short | it walks the requests waiting as the pass starts, oldest first, so a member that sends nothing, a retired one among them, costs a pass nothing |
 | A receiver's look at its unread entries on NATS | they come with their messages' text, which a session past 64 MiB of them never gets through | they come without it |
 | A message `answered` | by its recipient, or by a member that may read its sender | by one that may read its recipient's inbox too |
 | `board issue` | a credential within the board's limit is one the server takes | the server has taken it once, or it is not given |
@@ -279,7 +284,7 @@ each new behaviour fails before its code.
 | A52 | The outcome is read, then returned, then undeliverable; neither fact of the forwarder's is written once a read is held; only the outcome carries a `means` | a return stands over a read, or is written after one, or an outranked fact still gives its advice |
 | A53 | A pass returns every unread message of a retired member, an undeliverable one among them, and no other; a second pass writes nothing | one is left, a read one is returned, or a fact is written twice |
 | A65 | On NATS an inbox larger than the server keeps waiting for one connection is listed whole, and returning messages asks for no message's text | the server closes the connection |
-| A66 | A NATS forwarder's pass asks the server once where no request waits, and once more for each that does, whatever the number of members | a member with none is asked about |
+| A66 | A NATS forwarder's pass asks once for waiting requests where there are none, whatever the number of members, and decides every one that waited as it started | a member with none is asked about, or requests that stay in their slots hold up a later one |
 | A68 | A run lists a retired member's unread once for each retirement, and again only after a message to it is posted | a settled member is listed at every pass, or a late post is never returned |
 | A67 | On NATS a member with more unread than the server keeps waiting for one connection is handed its oldest message | the server closes the connection |
 | A54 | On both boards a returned message is not handed over, to a session of any supported harness, nor counted as waiting; its text is still shown and its fact names the successor | any of them gives it, or the text is gone |
