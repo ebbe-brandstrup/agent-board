@@ -430,7 +430,7 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
   facts are listed only by a member that posts to nobody, whose `records` read every filter it may get. Each is listed under all of the member's view names, as every listing is, so `listing` and `following`
   do not change. The existing case that a reader that may post lists no facts and no posts to it changes: it lists the
   posts to it, and still no facts.
-- `inboxFilters(permissions, whose) -> { posts, facts, unread } | undefined`, undefined where the credential does not
+- `inboxFilters(permissions, reader, whose) -> { posts, facts, unread } | undefined`, undefined where the credential does not
   carry them.
 - `postFiltersUnder` gains the same posts, so the forwarder's look-up of a message follows the grant.
 

@@ -11,11 +11,11 @@ export const RECORDS_PER_SOURCE = 500;
  * The NATS board's `records`: the records a member's credential may read, listed one filter at a
  * time, each from its own place in `after`, a filter's place being the stream's sequence, which is
  * also the place each post is given with (`listedRecord`). Its filters are those its grants give it:
- * the posts to it and the facts about them, and the posts from each member it may read, itself
- * included, and the facts about them. Each filter is listed in
- * the stream's order on its own, so a record one filter's listing missed is never passed over by
- * another's, a member the credential is issued to read later is read from its start, and one it
- * no longer reads keeps its place in the position.
+ * the posts to it and to each member whose inbox it may read, the posts from each member it may
+ * read, itself included, and the facts about all of them. Each filter is listed in the stream's
+ * order on its own, so a record one filter's listing missed is never passed over by another's, a
+ * filter the credential is issued with later is read from its start, and one it no longer has keeps
+ * its place in the position.
  *
  * @param {object} client the member's client, with its `permissions`
  * @param {string | undefined} after a position `records` gave, undefined for the board's start

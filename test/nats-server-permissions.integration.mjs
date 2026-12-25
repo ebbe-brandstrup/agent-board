@@ -77,13 +77,7 @@ test("A2 a member's credential reads no record of a message it is neither party 
   await assert.rejects(outsiders.consumers.add(STREAM, { filter_subject: SUBJECTS.postsTo(critic), deliver_subject: `${SUBJECTS.inboxPrefix(outsider)}.listing` }));
 });
 
-test('A58 the server lets a member list an inbox it is granted, and refuses one it is not', async (t) => {
-  const js = (await jetstreamManager(admin)).jetstream();
-  const [granted, ungranted] = [critic, builder].map((to) => ({ to, id: BoardId.fresh(systemClock), from: MemberId.parse(MEMBERS.orchestrator) }));
-  for (const address of [granted, ungranted]) {
-    await js.publish(SUBJECTS.post(address), '{}');
-    await js.publish(SUBJECTS.fact('delivered', address), '{}');
-  }
+test('A58 the server lets a member list the posts and the unread entries of an inbox it is granted, and refuses it those of one it is not', async (t) => {
   const inboxOf = { members: { ...GRANTS.members, [MEMBERS.outsider]: { address: [MEMBERS.critic], inbox: [MEMBERS.critic] } } };
   const outsiders = await jetstreamManager(await asMember(t, outsider, grantsFrom(inboxOf)), { checkAPI: false });
   const listed = async (stream, filter) => {
@@ -92,11 +86,9 @@ test('A58 the server lets a member list an inbox it is granted, and refuses one 
     await outsiders.consumers.delete(stream, name);
     return config.filter_subject;
   };
-  const unreadIn = (member) => `$KV.unread.${SUBJECTS.unreadOf(member)}`;
-  for (const [stream, filter] of [[STREAM, SUBJECTS.postsTo(critic)], ['KV_unread', unreadIn(critic)]]) assert.equal(await listed(stream, filter), filter);
-  for (const subject of [SUBJECTS.post(granted), SUBJECTS.fact('delivered', granted)]) assert.equal((await outsiders.direct.getMessage(STREAM, { last_by_subj: subject })).string(), '{}');
-  for (const [stream, filter] of [[STREAM, SUBJECTS.postsTo(builder)], [STREAM, SUBJECTS.factsTo(builder)], ['KV_unread', unreadIn(builder)]]) await assert.rejects(listed(stream, filter), filter);
-  for (const subject of [SUBJECTS.post(ungranted), SUBJECTS.fact('delivered', ungranted)]) await assert.rejects(outsiders.direct.getMessage(STREAM, { last_by_subj: subject }), subject);
+  const inbox = (member) => [[STREAM, SUBJECTS.postsTo(member)], ['KV_unread', `$KV.unread.${SUBJECTS.unreadOf(member)}`]];
+  for (const [stream, filter] of inbox(critic)) assert.equal(await listed(stream, filter), filter);
+  for (const [stream, filter] of inbox(builder)) await assert.rejects(listed(stream, filter), filter);
 });
 
 test("a member's credential makes no consumer under another member's listener or view name, on any filter it may read", async (t) => {

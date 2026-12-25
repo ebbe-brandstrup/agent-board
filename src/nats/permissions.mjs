@@ -13,18 +13,20 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  * - **It writes only requests**, to its own slots, each named, and its own keys: its record, wake
  *   record, turn record and unread entries. Every record of the board is the forwarder's to write.
  * - **It reads under its grants**, by direct get by subject: the records of messages to it and to each
- *   member whose inbox it may read, and of messages from itself and from each member it may read; the refusals of its own requests; the list
- *   of whom it may address, published for it alone; and the forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
- *   consumers', so it learns no subject, id or entry beyond those. The
- *   stream sequences the server reports with what it reads and writes still show how much the board
- *   holds and when it grew, which the owner accepts (TECH_DEBT).
+ *   member whose inbox it may read, and of messages from itself and from each member it may read; the
+ *   refusals of its own requests; the list of whom it may address, published for it alone; and the
+ *   forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
+ *   consumers', so it learns no subject, id or entry beyond those. The stream sequences the server
+ *   reports with what it reads and writes still show how much the board holds and when it grew, which
+ *   the owner accepts (TECH_DEBT).
  * - **It lists** the posts from itself and from each member it may read, and the posts and the unread
- *   entries of its own inbox and of each it may read; a member whose grants let it post to no one, as a
- *   recorder's do, lists the facts it may get as well, which the board's `records` reads. Each listing
- *   permission names one view and one filter, so carrying the facts' only for that member keeps every
- *   other reader's credential shorter.
- * - **It reads and lists its own entries of threads**, published for it alone, and lists which posts to it and from
- *   it were ever in a thread, whatever the thread, which tells it of no post but its own.
+ *   entries of its own inbox and of each it may read; a member whose grants let it post to no one, as
+ *   a recorder's do, lists the facts it may get as well, which the board's `records` reads. Each
+ *   listing permission names one view and one filter, so carrying the facts' only for that member
+ *   keeps every other reader's credential shorter.
+ * - **It reads and lists its own entries of threads**, published for it alone, and lists which posts
+ *   to it and from it were ever in a thread, whatever the thread, which tells it of no post but its
+ *   own.
  * - Its **listener** is the one durable consumer named for it (`SUBJECTS.listener`), on the posts to
  *   it, and its listings and follows use the consumers named for it (`SUBJECTS.views`), each on a
  *   filter it may read; no other member's permissions admit any of those names, so none is secret.
@@ -168,14 +170,15 @@ export function installationPermissions() {
 
 /**
  * Whether the grants a credential was issued under let its member post to any member, read back from
- * what `permissionsFor` wrote: only a member that posts nothing may list the facts about its own messages by their sender.
+ * what `permissionsFor` wrote: only a member that posts nothing may list the facts about its own
+ * messages by their sender.
  *
  * @param {{ pub: { allow: string[] } }} permissions
  * @param {MemberId} member
  * @returns {boolean}
  */
 export function mayPostUnder(permissions, member) {
-  return !SUBJECTS.views(member).some((view) => permissions.pub.allow.includes(creating(STREAM, view, SUBJECTS.factsFrom(member))));
+  return !mayList(permissions, member, STREAM, SUBJECTS.factsFrom(member));
 }
 
 /**
@@ -191,7 +194,8 @@ export function postFilters(permissions) {
 
 /**
  * Every filter of facts a credential with these permissions may get by subject: those about
- * messages to it and to each member whose inbox it may read, and about messages from each member it may read.
+ * messages to it and to each member whose inbox it may read, and about messages from each member it
+ * may read.
  *
  * @param {{ pub: { allow: string[] } }} permissions
  * @returns {string[]}
@@ -205,22 +209,22 @@ export function factFilters(permissions) {
  * that takes: to get and list its posts, to get their facts and to list its unread entries.
  *
  * @param {{ pub: { allow: string[] } }} permissions
- * @param {MemberId} whose
+ * @param {MemberId} reader the member the credential was issued to
+ * @param {MemberId} whose the member whose inbox it is, the reader's own included
  * @returns {{ posts: string, facts: string, unread: string } | undefined} `posts` and `facts` in the
  *   board's record, `unread` in the unread bucket's stream; undefined where the credential lacks any of
  *   the permissions, as one issued before its member was granted the inbox does
  */
-export function inboxFilters(permissions, whose) {
+export function inboxFilters(permissions, reader, whose) {
   const [posts, facts, unread] = [SUBJECTS.postsTo(whose), SUBJECTS.factsTo(whose), unreadIn(whose)];
   const carries = postFilters(permissions).includes(posts) && factFilters(permissions).includes(facts)
-    && mayListInbox(permissions, whose, STREAM, posts) && mayListInbox(permissions, whose, `KV_${BUCKETS.unread}`, unread);
+    && mayList(permissions, reader, STREAM, posts) && mayList(permissions, reader, `KV_${BUCKETS.unread}`, unread);
   return carries ? { posts, facts, unread } : undefined;
 }
 
-/** Whether some consumer may be made on `filter`, besides the listener `whose` has on the posts to it, which serves no listing. */
-function mayListInbox({ pub }, whose, stream, filter) {
-  const asListener = creating(stream, SUBJECTS.listener(whose), filter);
-  return pub.allow.some((subject) => subject.startsWith(`${API}.CONSUMER.CREATE.${stream}.`) && subject.endsWith(`.${filter}`) && subject !== asListener);
+/** Whether a reader's credential lets it list `filter` in `stream` under every one of its views, as a listing may use any. */
+function mayList({ pub }, reader, stream, filter) {
+  return SUBJECTS.views(reader).every((view) => pub.allow.includes(creating(stream, view, filter)));
 }
 
 function gettable(permissions, prefix) {

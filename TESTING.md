@@ -152,6 +152,9 @@ the issuer mints connects to a server set up as the board asks, in `nats-connect
 gives none longer than the line of a server set to a shorter one, while it gives a shorter credential there, in
 `nats-doors.integration.mjs`.
 
+**What a NATS server refuses a member's credential** is a real-system case for each kind of access, in
+`nats-server-permissions.integration.mjs`: only the server shows that it keeps the permissions a credential carries.
+
 **What a NATS board publishes of threads** has two real-system cases, in `nats-thread-entries.integration.mjs`: a move
 recorded by a forwarder that ended before it published it, which the next publishes; and a thread with more facts than
 the server gives in one answer, whose entry is then written only on the last one held. One stand-in case there puts an

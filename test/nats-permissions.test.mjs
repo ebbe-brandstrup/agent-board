@@ -101,18 +101,18 @@ test("the posts a forwarder looks for a member's message under are those its cre
 
 test("a credential's inbox filters are those of its member's own inbox and of each it is granted, and none of another's", () => {
   const permissions = permissionsFor(inboxGrants, lead);
-  assert.deepEqual(inboxFilters(permissions, builder), BUILDERS_INBOX);
-  assert.deepEqual(inboxFilters(permissions, lead), { posts: 'board.post.run/lead.>', facts: 'board.fact.*.run/lead.>', unread: '$KV.unread.run/lead.>' });
-  assert.equal(inboxFilters(permissions, critic), undefined);
+  assert.deepEqual(inboxFilters(permissions, lead, builder), BUILDERS_INBOX);
+  assert.deepEqual(inboxFilters(permissions, lead, lead), { posts: 'board.post.run/lead.>', facts: 'board.fact.*.run/lead.>', unread: '$KV.unread.run/lead.>' });
+  assert.equal(inboxFilters(permissions, lead, critic), undefined);
 });
 
-test("a credential that lacks any of an inbox's permissions carries no filters of it, the member's own included where only its listener is on its posts", () => {
+test("a credential that lacks any of an inbox's permissions, a listing under one of its reader's views among them, carries no filters of it, the member's own included", () => {
   const { pub } = permissionsFor(inboxGrants, lead);
   const without = (dropped) => ({ pub: { allow: pub.allow.filter((subject) => !dropped(subject)) } });
-  const [listsPosts, listsUnread] = ['BOARD.view-', 'KV_unread.view-'].map((start) => (subject) => subject.startsWith(`$JS.API.CONSUMER.CREATE.${start}`));
+  const listsUnder = SUBJECTS.views(lead).flatMap((view) => ['BOARD', 'KV_unread'].map((stream) => (subject) => subject.startsWith(`$JS.API.CONSUMER.CREATE.${stream}.${view}.`)));
   const gets = (kind) => (subject) => subject.startsWith(`$JS.API.DIRECT.GET.BOARD.board.${kind}.`);
-  for (const dropped of [listsPosts, listsUnread, gets('post'), gets('fact')]) {
-    assert.deepEqual([lead, builder].map((whose) => inboxFilters(without(dropped), whose)), [undefined, undefined]);
+  for (const dropped of [...listsUnder, gets('post'), gets('fact')]) {
+    assert.deepEqual([lead, builder].map((whose) => inboxFilters(without(dropped), lead, whose)), [undefined, undefined]);
   }
 });
 
@@ -124,7 +124,8 @@ test('A58 a coordinator of a 28-character id with 200 agents of 47-character ids
   const { credential } = await mintCredential({ account: account.getPublicKey(), signingSeed: new TextDecoder().decode(account.getSeed()), grants: wide, member: MemberId.parse(coordinator) });
   const { permissions } = await credentialFrom(credential, { account: account.getPublicKey() });
   assert.deepEqual([coordinator.length, agents[0].length], [28, 47]);
-  assert.deepEqual(agents.filter((id) => inboxFilters(permissions, MemberId.parse(id)) === undefined), []);
+  const [reader, first, last] = [coordinator, agents[0], agents.at(-1)].map((id) => MemberId.parse(id));
+  assert.deepEqual([first, last].map((whose) => inboxFilters(permissions, reader, whose)?.posts), [first, last].map(SUBJECTS.postsTo));
 });
 
 test("a member lists its own record, wake record and turn record through the buckets' leaders, under each of its views, and no other member's", () => {

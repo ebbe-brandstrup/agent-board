@@ -29,8 +29,9 @@ const ID_TOKEN = { post: 3, fact: 4 };
  * concerns, `<to>.<id>.<from>`: `board.post.<address>` the post, and `board.fact.<key>.<address>`
  * each fact, under its key (`factKey`). The recipient is one token, its id as written with `/`, so the
  * records of one sender's messages are one filter whoever they are to, however many segments the
- * recipient's id has and whether or not it is defined yet. A reader's grants are therefore a few filters over addresses (`permissions.mjs`): the
- * records of messages to it, and of messages from each member it may read. Beside them the
+ * recipient's id has and whether or not it is defined yet. A reader's grants are therefore a few
+ * filters over addresses (`permissions.mjs`): the records of messages to it and to each member whose
+ * inbox it may read, and of messages from each member it may read. Beside them the
  * forwarder keeps, by id, `board.id.<id>`, the message's address, for itself alone, so a member
  * learns nothing of a message it may not read, not even that its id is on the board; and, by the
  * request they answer, `board.refused.<owner>.=.<request name>`, and `board.done.<owner>.=.<request name>`

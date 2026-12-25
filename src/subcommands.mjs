@@ -191,7 +191,7 @@ export const SUBCOMMANDS = commandTable({
   facts: {
     form: '<msg> --as <id>',
     does: "Shows what became of the message <msg>, to its recipient or to a member that may read its sender's posts.",
-    prints: 'Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do, and only one fact has it: `read` where held, which has none, then `returned`, then `undeliverable`. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.',
+    prints: 'Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do. It is given with `returned`, or with `undeliverable` where the message is not returned, and with neither once the message is read. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.',
     refuses: { ...BOARD_REFUSALS, 'bad-record': 'a fact of the message is held and cannot be read, or the board was made by another build' },
     run: async ({ msg, as }, io) => (await io.port()).facts(as, msg),
   },

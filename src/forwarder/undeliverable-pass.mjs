@@ -23,8 +23,10 @@ import { followedKey, mayBeDue, stillFollowed, undeliverableFacts } from './unde
  * @property {(member: import('../member-id.mjs').MemberId) => Promise<RecordAsRead>} memberRecordOf
  * @property {(member: import('../member-id.mjs').MemberId) => Promise<RecordAsRead>} wakeRecordOf
  * @property {(decided: { fact: import('../records.mjs').Fact, message: FollowedMessage }[], progressed: () => Promise<void>) => Promise<number>} append
- *   appends each fact at the board's commit boundary only where its message still has no outcome there,
- *   calling `progressed` after each commit, and answers how many it wrote
+ *   appends each fact at the board's commit boundary only where its message holds neither a read nor an
+ *   undeliverable fact there, calling `progressed` after each commit, and answers how many it wrote. A
+ *   return recorded since the fact was decided may leave it unwritten or stand beside it, as the board's
+ *   commit allows, and is the outcome either way (`outcomeOf`)
  */
 
 /**

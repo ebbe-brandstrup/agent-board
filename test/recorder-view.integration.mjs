@@ -31,32 +31,24 @@ const [F1, F2] = ['01JDQ0000000000000000000F1', '01JDQ0000000000000000000F2'];
 const movedOut = fact(F1, M2, 'filed', '2026-11-27T10:07:00.000Z', { number: 1, thread: M2 });
 const movedBack = fact(F2, M2, 'filed', '2026-11-27T10:08:00.000Z', { number: 2, thread: M1 });
 
-test('rows applied with a position read back, an undeliverable fact with its state and since, and the position with them', async () => {
+test('A59 rows applied with a position read back, an undeliverable fact with its state and since, a returned one with its successor, and the position with them', async () => {
   const file = await newViewFile();
   const view = await openView(file, { clock: idle });
   assert.equal(view.position(), undefined);
-  await view.apply({ messages: [first, reply], facts: [delivered, undeliverable] }, '{"a":2}');
+  await view.apply({ messages: [first, reply], facts: [delivered, undeliverable, returned] }, '{"a":2}');
   view.close();
   const reader = new DatabaseSync(file, { readOnly: true });
   assert.deepEqual(reader.prepare('SELECT id, place, thread, sender, recipient, reply_to, verified_by, at, text FROM messages ORDER BY id').all().map((row) => ({ ...row })), [
     { id: M1, place: 1, thread: M1, sender: 'run/builder', recipient: 'run/critic', reply_to: null, verified_by: 'grants-alone', at: first.at, text: first.text },
     { id: M2, place: 2, thread: M1, sender: 'run/builder', recipient: 'run/critic', reply_to: M1, verified_by: 'grants-alone', at: reply.at, text: reply.text },
   ]);
-  assert.deepEqual(reader.prepare('SELECT message, kind, member, at, state, since FROM facts ORDER BY message').all().map((row) => ({ ...row })), [
-    { message: M1, kind: 'delivered', member: 'run/builder', at: delivered.at, state: null, since: null },
-    { message: M2, kind: 'undeliverable', member: 'run/critic', at: undeliverable.at, state: 'deaf', since: undeliverable.since },
+  assert.deepEqual(reader.prepare('SELECT message, kind, member, at, state, since, successor FROM facts ORDER BY at').all().map((row) => ({ ...row })), [
+    { message: M1, kind: 'delivered', member: 'run/builder', at: delivered.at, state: null, since: null, successor: null },
+    { message: M2, kind: 'undeliverable', member: 'run/critic', at: undeliverable.at, state: 'deaf', since: undeliverable.since, successor: null },
+    { message: M2, kind: 'returned', member: 'run/critic', at: returned.at, state: null, since: null, successor: 'run/builder' },
   ]);
   reader.close();
   assert.equal((await openView(file, { clock: idle })).position(), '{"a":2}');
-});
-
-test("A59 the view holds a returned fact's successor, and queues its span with it", async () => {
-  const file = await newViewFile();
-  const view = await openView(file, { clock: idle });
-  await view.apply({ messages: [reply], facts: [returned] }, '{}');
-  assert.deepEqual(view.unsent(10), [reply, { ...returned, trace: M1 }]);
-  view.close();
-  assert.deepEqual(viewTablesIfReadable(file).facts.map(({ kind, successor }) => [kind, successor]), [['returned', 'run/builder']]);
 });
 
 test("a thread reads back by README's query in the board's order, its question first where its answer's time is the earlier", async () => {

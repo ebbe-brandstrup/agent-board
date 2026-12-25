@@ -4643,7 +4643,7 @@ var SUBCOMMANDS = commandTable({
   facts: {
     form: "<msg> --as <id>",
     does: "Shows what became of the message <msg>, to its recipient or to a member that may read its sender's posts.",
-    prints: "Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do, and only one fact has it: `read` where held, which has none, then `returned`, then `undeliverable`. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.",
+    prints: "Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do. It is given with `returned`, or with `undeliverable` where the message is not returned, and with neither once the message is read. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.",
     refuses: { ...BOARD_REFUSALS, "bad-record": "a fact of the message is held and cannot be read, or the board was made by another build" },
     run: async ({ msg, as }, io2) => (await io2.port()).facts(as, msg)
   },
@@ -20657,13 +20657,16 @@ function installationPermissions() {
   };
 }
 function mayPostUnder(permissions, member) {
-  return !SUBJECTS.views(member).some((view) => permissions.pub.allow.includes(creating(STREAM, view, SUBJECTS.factsFrom(member))));
+  return !mayList(permissions, member, STREAM, SUBJECTS.factsFrom(member));
 }
 function postFilters(permissions) {
   return gettable(permissions, "board.post.");
 }
 function factFilters(permissions) {
   return gettable(permissions, "board.fact.");
+}
+function mayList({ pub }, reader, stream, filter) {
+  return SUBJECTS.views(reader).every((view) => pub.allow.includes(creating(stream, view, filter)));
 }
 function gettable(permissions, prefix) {
   return permissions.pub.allow.filter((subject) => subject.startsWith(`${DIRECT}${prefix}`)).map((subject) => subject.slice(DIRECT.length));
