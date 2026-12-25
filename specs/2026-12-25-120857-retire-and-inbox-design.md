@@ -182,10 +182,16 @@ that, and ends the connection of a longer one, often with nothing said, so a mem
 cannot be reached.
 
 **So issuing proves the credential.** Once a credential is recorded as issued, so that it can be revoked, `board issue`
-connects with it once, asks for nothing, and answers only if the server took it. Otherwise it gives no credential, and
-its refusal names the credential's length and the setting. It asks the server rather than the installation's word for
-the setting, which a server does not tell its clients. A setting lowered after a credential was issued is not seen
-until its member connects.
+connects with it once, asks for nothing, and answers only if the server took it. Otherwise it gives no credential. A
+server that ends a connection does not reliably say why, so the refusal claims no cause: it gives the credential's
+length, what was seen, and the setting to raise if it is shorter than that credential takes. The proof is of the server
+that was reached, as it was set then: another server of a cluster, or a setting lowered since, is not seen until the
+member connects.
+
+**A message is looked for under every grant at once.** A member finds a message by its id under each filter its
+credential carries, since it may not ask by id alone. One after another, that takes a round trip for each member it may
+read, which the shorter credential kept few: for 600 filters over a link of 20 ms it took 13 seconds, and 0.1 asked
+together. So all are asked together, and finding a message takes one round trip however many members are granted.
 
 **What a longer line costs,** measured on nats-server 2.15.3:
 
@@ -221,6 +227,8 @@ every change of form.
 | A NATS member's credential | a member that posts lists what it sent and not what it was sent | it lists its own inbox as well, as one that posts to nobody does already, whatever words its tables use |
 | `board issue` | a credential within the board's limit is one the server takes | the server has taken it once, or it is not given |
 | A server set up for the board, and every other account on it | a client that has not logged in can have it hold 64 KiB | 1 MiB, once the installation raises the line |
+| Finding a message by its id on NATS, for `show`, `facts` and a reply | a member reads few enough others to ask one after another | they are asked together |
+| A local board whose forwarder a system starts on a request | only a request gives the forwarder work | a change to the grants tables starts it too |
 | An installation that keeps its 64 KiB line | every credential the board issues connects | those that fit still do, and a longer one is refused as it is issued |
 | The recorder | a reader's records are what it sent, was sent, and what those it reads sent | and what was sent to those whose inbox it reads |
 | Faults in the tables | a fault leaves a member without grants | a retirement's fault takes only the retirement |
@@ -247,7 +255,8 @@ each new behaviour fails before its code.
 | A59 | A recorder granted an inbox records it, and the view holds a returned fact's successor | the message or the successor is missing |
 | A60 | A board and a view of the earlier form are refused | either is read |
 | A62 | A server set up as the board asks takes the longest credential the issuer mints; a longer one is refused `too-large` | the server refuses one the issuer mints |
-| A63 | `board issue` gives a credential only once the server has taken it; one longer than the server's line is refused, naming its length and `max_control_line` | a credential the server ends the connection of is printed, or the refusal says only that the server cannot be reached |
+| A63 | `board issue` gives a credential only once the server has taken it; one longer than the server's line is refused, naming its length and `max_control_line` | a credential the server ends the connection of is printed, or the refusal says only that the server cannot be reached, or states as the cause what it cannot know |
+| A64 | On NATS a member finds a message by its id in one round trip, however many members it may read | a filter is asked only once another is answered |
 | A61 | Main flow, both boards: a coordinator sees its agent's unread message, retires the agent, the sender reads `returned` with the successor, a new post is refused `retired`, and the inbox shows nothing unread | any step differs |
 
 **Preserved:** a board whose tables use neither word behaves as before. The existing suites hold that, unchanged but

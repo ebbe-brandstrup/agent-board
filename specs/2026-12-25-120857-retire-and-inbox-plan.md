@@ -14,7 +14,7 @@ can be made to take, and issuing one proves that the server takes it.
 **Tech stack:** Node 24 ESM, `node --test`, SQLite and NATS JetStream as they are used now. No new dependency.
 
 **Spec:** [`2026-12-25-120857-retire-and-inbox-design.md`](2026-12-25-120857-retire-and-inbox-design.md). Its parts
-(P-…) and criteria (A50 to A63) are named here and not restated.
+(P-…) and criteria (A50 to A64) are named here and not restated.
 
 **Journal:** [`journal.md`](../efforts/2026-12-25-retire-and-inbox/journal.md).
 
@@ -23,6 +23,8 @@ can be made to take, and issuing one proves that the server takes it.
 - **Branch:** `implement/retire-and-inbox`, merging into `main`.
 - **Order:** T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11. T6 needs T1 and, for its NATS part, T5; T7 needs none; T8 needs T1
   and T7.
+- **A board made from a commit of this branch** is discarded once a later task changes what is stored: T2 names the form
+  once for the branch, and T4 and T6 change what it holds.
 - **Gates:** `node --run quick-gate` on each task, and the integration files the task names. The full gate runs once, at
   the final commit.
 - **Shared files.** The owner-threads effort changes `src/grants.mjs`, `src/records.mjs`, `src/forwarder/decisions.mjs`,
@@ -132,7 +134,8 @@ recorder's list of kinds and of what a span carries); tests `test/records.test.m
   subject of `RECIPIENTS_OUTCOME` empty, and its guard throws where the recipient writes more than one kind.
 - `factAnswer(fact, { isOutcome: boolean })` gives `means` only for the outcome, and `heldFacts` in `src/unreadable.mjs`
   says which that is from the kinds held, reading none.
-- `CARRIED_FIELDS` gains `successor`, so the recorder's row, column and span attribute `board.fact.successor` follow.
+- `CARRIED_FIELDS` gains `successor`, which the recorder's row and the span attribute `board.fact.successor` follow. The
+  view names a fact's columns by hand, in its schema, its insert and what applies a row, so each gains it.
   `VIEW_FORM` is `3`, or the first number above what `main` holds, and `BOARD_FORM` is `'5-returned'`.
 
 - [ ] **Failing cases,** in `test/records.test.mjs`: `A52 a message's outcome is read, then returned, then
@@ -238,7 +241,9 @@ step, and the pass publishes again where either wrote.
 `append` writes the fact, then removes the message's unread entry whether or not the write was taken, since either way a
 read or a return is held. An entry whose key names no message is said and passed. `take` does not change. The unread walk settles, and the count leaves out, an entry whose read or return is held, so an entry
 left behind is never handed over, whether or not its member is still retired. In `forwardOnce` each of the two steps meets a fault as the undeliverable step does
-now, so a fault in one does not keep the other from running.
+now, so a fault in one does not keep the other from running. Whether an entry's message is read or returned is asked in
+two requests made together; `TECH_DEBT.md`'s "On NATS, counting a member's waiting messages costs one request per unread
+entry" is corrected to two.
 
 - [ ] **Failing cases,** in `test/nats-returning.test.mjs`, over the wire's stand-in: `reading a retired member's unread
   entries reports progress after each, however many there are, and after a retired member with none`; `a fault in returning is said, and the undeliverable step
@@ -284,12 +289,12 @@ bucket and write none; the forwarder may write them all.
 - [ ] **Run** those files and `test/board-port-local.integration.mjs`, `test/board-port-nats.integration.mjs`,
   `test/nats-provision.integration.mjs`; fail, implement, green; `node --run check:docs`. **Build. Commit.**
 
-### T7: A credential as long as a server can take, proven as it is issued (P-ROOM, A62, A63)
+### T7: A credential as long as a server can take, proven as it is issued (P-ROOM, A62, A63, A64)
 
-**Files:** modify `src/nats/layout.mjs`, `src/nats/credential.mjs`, `src/nats/installation.mjs`, `src/subcommands.mjs`
-(what `issue` does and refuses), `README.md` (setting up a NATS server), `TESTING.md` (its real-system cases and the
+**Files:** modify `src/nats/layout.mjs`, `src/nats/credential.mjs`, `src/nats/installation.mjs`,
+`src/nats/messages.mjs`, `src/nats/record.mjs`, `src/subcommands.mjs` (what `issue` does and refuses), `README.md` (setting up a NATS server), `TESTING.md` (its real-system cases and the
 server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; tests `test/nats-credential.test.mjs`,
-`test/nats-connection.integration.mjs`, `test/nats-doors.integration.mjs`.
+`test/nats-messages.test.mjs`, `test/nats-connection.integration.mjs`, `test/nats-doors.integration.mjs`.
 
 **Produces:**
 
@@ -297,27 +302,34 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
   second bound: a server refuses a credential over 1 MiB whatever its line.
 - `mintCredential` also gives `bytes`, its JWT's length.
 - `refusalOfAnIssued(error, { member: MemberId, bytes: number }) -> unknown` in `src/nats/credential.mjs`: a `no-board`
-  refusal becomes one of the same code that says the server was reached and then did not take the member's credential of
-  `bytes` bytes, that a server whose `max_control_line` is under `MAX_CONTROL_LINE_BYTES` takes none this long, that the
-  installation sets it and restarts the server, then issues again, and what the server said. Any other error is given
-  back as it is.
+  refusal becomes one of the same code that says only what is known: the server was reached, the connection with the
+  member's new credential of `bytes` bytes did not come about, and what was seen. It then says what to do: where the
+  server's `max_control_line` is under `bytes` and 4 KiB more, set it to `MAX_CONTROL_LINE_BYTES` and restart the server;
+  otherwise issue again once the server takes connections. Any other error is given back as it is.
 - `issue` mints, records the user key, connects once with the credential through `connectWith`, closes, and only then
   answers. Recording comes first, so whatever was ever usable can be revoked, and so a server out of reach is
   refused before the credential is tried.
+- `readableMessage` asks under every filter at once and takes the first, in the filters' order, that holds the message.
+  `postAmong` in `src/nats/record.mjs`, which looks the same way where a message's index is damaged, does so too, so it
+  does not hold the forwarder past its lease.
 - `natsServerPerFile({ line })` and `startedServer({ line })`: the server's `max_control_line`,
   `MAX_CONTROL_LINE_BYTES` by default.
 
 - [ ] **Failing cases,** in `test/nats-credential.test.mjs`: `A63 a credential the server did not take is refused with its
-  length and the setting that bounds it`, over a `no-board` refusal, with `max_control_line` and the length in the reason;
+  length and the setting that bounds it`, over a `no-board` refusal, with the length in the reason and the setting only as a condition on
+  that length;
   `a refusal of an issued credential for any other cause is given back as it is`, over `not-granted` and an error that is
   no refusal.
+- [ ] **Failing case,** in `test/nats-messages.test.mjs`, over the wire's stand-in, which answers nothing until every filter
+  has been asked: `A64 a message is looked for under every filter at once, and the first that holds it is given`; the same
+  over `postAmong`, through what the forwarder reads.
 - [ ] **Update** the case that a credential longer than a server's line is refused `too-large`: its reader reads and
   addresses 1,400 members where it had 600, which now fit.
 - [ ] **Failing real-system cases.** In `test/nats-connection.integration.mjs`: `A62 the server takes a credential as long
   as the issuer mints`: `mintUser` with subjects added until the credential is within 1 KiB of `MAX_CREDENTIAL_BYTES`,
-  which then connects. In `test/nats-doors.integration.mjs`, on a server with a line of 16 KiB: `A63 issuing a credential
-  longer than the server's line prints none, and says which setting to raise`, for a member with ten to read, while one
-  with none is issued. The server's end of the connection arrives as its own words or as a reset, so the case asserts the
+  which then connects. In `test/nats-doors.integration.mjs`, on a server with a line of 64 KiB, as the board asked
+  for before: `A63 issuing a credential longer than the server's line prints none and says which setting to raise, while a
+  shorter one is issued`, for a member that reads and addresses 150 others, and for one of those. The server's end of the connection arrives as its own words or as a reset, so the case asserts the
   code, the setting and the length, never the server's text.
 - [ ] **README,** in setting up a NATS server: `max_control_line` of 1 MiB; that an installation with a shorter line sets
   it and restarts the server before it issues credentials, which upgrading asks of it anyway, since the board's form
@@ -329,7 +341,7 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
   login and for each connection. It is revisited with grants by prefix or group, which shorten the credential and let the
   line come down. The entry after it, on a watching recorder's consumers, says "The member limit above bounds N", which
   now bounds little: it says so.
-- [ ] **Run** `node --test test/nats-credential.test.mjs test/nats-connection.integration.mjs
+- [ ] **Run** `node --test test/nats-credential.test.mjs test/nats-messages.test.mjs test/nats-connection.integration.mjs
   test/nats-doors.integration.mjs`; fail, implement, green; `node --run check:docs`. **Build. Commit.**
 
 ### T8: A NATS credential carries its inbox grants (P-INBOX, A58)
@@ -360,8 +372,8 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
 ### T9: `board inbox` (P-INBOX, A56, A57, A59)
 
 **Files:** create `src/inbox.mjs`, `src/local/inbox.mjs`, `src/nats/inbox.mjs`; modify `src/adapter.mjs`, both adapters,
-`src/listing.mjs`, `src/local/history.mjs` (a recorder's sources), `src/subcommands.mjs` (`inbox`, and in `show` and
-`facts` whom they answer), `README.md`; tests
+`src/listing.mjs`, `src/local/history.mjs` (a recorder's sources), `src/subcommands.mjs` (`inbox`, whose `not-granted` says
+that on NATS a grant made since the credential was issued takes a new one, and in `show` and `facts` whom they answer), `README.md`; tests
 `test/inbox.test.mjs`, `test/listing.test.mjs`, the port suite, `test/board-command.integration.mjs`,
 `test/nats-member-operations.integration.mjs`.
 
@@ -414,7 +426,10 @@ member whose inbox it may read.
   is retired to it and what happens where it does not, that a returned message cannot be un-returned, that a post
   refused meanwhile is posted again under a new id,
   and that on a local board a retirement takes effect once a forwarder runs, which any board
-  command of the user who owns the board folder starts. The example
+  command of the user who owns the board folder starts. Where a system starts the forwarder on a request, both recipes
+  watch the board's `grants` folder beside the outboxes, so a change to a table starts it, and a table is changed by
+  renaming the new one over it, since a folder's watcher need not see a file rewritten in place. See each recipe start an
+  idle board's forwarder on such a change, on its own platform, and say in the journal which was not run. The example
   table is `json`. The upgrade paragraph already tells a user of a changed form what to do; confirm it holds.
 - [ ] **TECH_DEBT:** in the entry T7 rewrote on the length of a NATS credential, what an inbox grant adds
   and the design's table of agents, with what it depends on.

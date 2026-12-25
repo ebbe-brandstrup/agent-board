@@ -176,3 +176,18 @@ the plan's T8.
   1 MiB against 70 MiB at 64 KiB, held for the server's 2 seconds. `max_connections` counts such clients. The setting is
   the whole server's, which matters where the board shares one.
 - An open connection costs the server about nine times its credential's length in memory.
+
+## 2026-12-25: review round 5, on the longer credential: four findings, all taken
+
+- **A lookup by id asked one filter after another,** which only the short credential had kept bearable: 13.2 s for 600
+  filters over a 20 ms link, seen again here, and 94 ms asked together. The limit had been bounding more than the
+  credential, so what else it bounded was looked for: a recorder's listings, already in the technical debt, are the other.
+- **The refusal of an issued credential named a cause it could not know.** A full server would have been answered with
+  advice to raise a setting that was already right. It now gives what was seen and makes the setting a condition.
+- **The case for it used a line of 16 KiB,** about what a member's fixed permissions alone take. It uses the 64 KiB an
+  existing installation has, which is also the case worth proving.
+- **A table's change started no forwarder** where a system starts it on requests alone, so a retirement could wait
+  for an unrelated post. The recipes watch the grants folder too. That each platform's watcher sees a rename there is
+  not yet run.
+- Not taken: the wording for a member whose credential lacks its own inbox. A new form takes a new account and new
+  credentials, so no such credential reaches the board.
