@@ -11,12 +11,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXAMPLE_RECIPE_INPUT, agyLaunchRecipe } from '../src/agy/permissions.mjs';
+import { frameWording } from '../src/agy/member-brief.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { COMMANDS } from './commands.mjs';
 import { argumentsFor } from '../src/forms.mjs';
 import { RECEIVE } from '../src/receiver/commands.mjs';
 import { CAPABILITIES, CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
-import { agyRecipeFindings, brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, helpCommandForms, invocationFindings, jsonBlockFindings, supervisedForwarderFindings } from './docs-check.mjs';
+import { agyRecipeFindings, brokenLinks, claudeHookFindings, commandFormFindings, documentedCommandForms, frameWordingFindings, helpCommandForms, invocationFindings, jsonBlockFindings, supervisedForwarderFindings } from './docs-check.mjs';
 import { capabilityFindings, harnessContractFindings, testTitlesIn } from './harness-contract-check.mjs';
 import { DEFAULT_LEASES } from '../src/timing.mjs';
 
@@ -38,6 +39,7 @@ const testTitles = testFiles(path.join(PACKAGE, 'test')).flatMap((file) => testT
 const findings = [
   ...commandFormFindings(documentedCommandForms(commandDocument, COMMANDS), helpCommandForms(Object.values(helps))),
   ...agyRecipeFindings(commandDocument, agyLaunchRecipe(EXAMPLE_RECIPE_INPUT)).map((finding) => `${COMMAND_DOCUMENT}: ${finding}`),
+  ...frameWordingFindings(commandDocument, frameWording()).map((finding) => `${COMMAND_DOCUMENT}: ${finding}`),
   ...markdown.flatMap(({ path: file, text }) => [...invocationFindings(text, helps), ...supervisedForwarderFindings(text, { forwarderLease: DEFAULT_LEASES.forwarder }), ...jsonBlockFindings(text, (table) => grantsFrom(table).faults.map(({ why }) => why)), ...claudeHookFindings(text, CLAUDE_RECEIVER)].map((finding) => `${file}: ${finding}`)),
   ...brokenLinks(markdown, (file) => existsSync(path.join(ROOT, file))),
   ...capabilityFindings(HARNESS_ROWS, CAPABILITIES, testTitles).map((finding) => `HARNESS_ROWS: ${finding}`),

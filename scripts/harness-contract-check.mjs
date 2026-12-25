@@ -21,7 +21,38 @@ export function harnessContractFindings(markdown, rows) {
     ...[...sections].filter(([row]) => Object.hasOwn(rows, row)).flatMap(([row, said]) => turnEventFindings(row, rows[row].events, said)),
     ...rowFieldFindings(requiredFields(markdown), new Set(Object.values(rows).flatMap(Object.keys))),
     ...capabilityTableFindings(markdown, rows),
+    ...(Object.hasOwn(rows, 'agy') ? agyNotOfferedSurfacesFindings(markdown) : []),
   ];
+}
+
+const AGY_SECTION_HEADING = /^## [^\n]*`agy`[^\n]*$/m;
+const NOT_OFFERED_BULLET = /(?:^|\n)- \*\*Not offered:\*\*([\s\S]*?)(?=\n(?:- \*\*|## )|$)/;
+
+/**
+ * Checks that the `## agy (\`agy\`)` section of `HARNESSES.md` states both not-offered surfaces
+ * with their reasons under `Not offered:`:
+ * 1. Antigravity desktop app and IDE (no hooks / act-only).
+ * 2. agy's own `/swarm` (internal workers / no outside producer).
+ *
+ * @param {string} markdown
+ * @returns {string[]}
+ */
+export function agyNotOfferedSurfacesFindings(markdown) {
+  const headingMatch = markdown.match(AGY_SECTION_HEADING);
+  const section = headingMatch === null ? '' : markdown.slice(headingMatch.index + headingMatch[0].length).split('\n## ')[0];
+  const notOffered = (section.match(NOT_OFFERED_BULLET)?.[1] ?? '').replace(/\s+/g, ' ');
+  const findings = [];
+  const hasDesktopAndIde = /\bdesktop app\b/i.test(notOffered) && /\bIDE\b/.test(notOffered);
+  const hasDesktopIdeReason = /\bno hooks?\b/i.test(notOffered) || /\bact-only\b/i.test(notOffered);
+  if (!hasDesktopAndIde || !hasDesktopIdeReason) {
+    findings.push('the section for the "agy" row does not state that the Antigravity desktop app and IDE are not offered, with the reason');
+  }
+  const hasSwarm = /\/swarm\b/.test(notOffered);
+  const hasSwarmReason = /\binternal\b/i.test(notOffered) && (/\bworkers?\b/i.test(notOffered) || /\bno outside producer\b/i.test(notOffered));
+  if (!hasSwarm || !hasSwarmReason) {
+    findings.push('the section for the "agy" row does not state that agy\'s /swarm is not offered, with the reason');
+  }
+  return findings;
 }
 
 /**

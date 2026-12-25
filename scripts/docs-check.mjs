@@ -307,6 +307,39 @@ export function agyRecipeFindings(markdown, expectedRecipe) {
   return present ? [] : [`does not include the canonical agy launch recipe in a code block: ${expectedRecipe}`];
 }
 
+const MIN_FRAME_LINE_LENGTH = 25;
+
+/**
+ * Checks that `readmeMarkdown` does not duplicate distinctive prose lines of `frameText` (the
+ * shared frame wording owned by `board brief`). Lines inside fenced code blocks of `frameText`
+ * (such as the wire-format diagram) and short lines are excluded.
+ *
+ * @param {string} readmeMarkdown
+ * @param {string} frameText
+ * @returns {string[]} a finding for each distinctive frame wording line found verbatim in `readmeMarkdown`
+ */
+export function frameWordingFindings(readmeMarkdown, frameText) {
+  const distinctiveLines = proseLinesOutsideCodeBlocks(frameText)
+    .map((line) => line.trim())
+    .filter((line) => line.length >= MIN_FRAME_LINE_LENGTH);
+  return distinctiveLines
+    .filter((line) => readmeMarkdown.includes(line))
+    .map((line) => `duplicates frame wording from board brief instead of pointing to it: ${line}`);
+}
+
+function proseLinesOutsideCodeBlocks(markdown) {
+  const lines = [];
+  let inCode = false;
+  for (const line of markdown.split('\n')) {
+    if (/^```/.test(line.trim())) {
+      inCode = !inCode;
+    } else if (!inCode) {
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+
 /**
  * @param {Array<{ path: string, text: string }>} files Markdown files, by path relative to the package
  * @param {(file: string) => boolean} exists whether a path relative to the package names a file or folder

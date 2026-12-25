@@ -259,8 +259,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
   written; the sender still gets their answer
   ([KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md#agy-does-not-show-you-why-the-board-failed)).
 - **Not offered:** a session-end event; a command outside the session that wakes it (`/swarm` is agy's internal
-  orchestration of forked workers with no outside producer); a hook as a turn is aborted; a way to show its user a
-  door's message.
+  orchestration of forked workers with no outside producer); the Antigravity desktop app and IDE (no hooks the board
+  can use — an agent there can act through the `board` command only, and is not woken); a hook as a turn is aborted; a
+  way to show its user a door's message.
 
 ## Codex (`codex`)
 

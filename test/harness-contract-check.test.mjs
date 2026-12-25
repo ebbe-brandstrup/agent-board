@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { capabilityFindings, harnessContractFindings, testTitlesIn } from '../scripts/harness-contract-check.mjs';
+import { agyNotOfferedSurfacesFindings, capabilityFindings, harnessContractFindings, testTitlesIn } from '../scripts/harness-contract-check.mjs';
 
 /** Two harness rows, each mapping its turn's events, as the harness table holds them. */
 const ROWS = {
@@ -124,5 +124,43 @@ test('A5 a harness contract whose Capabilities table matches every row is no fin
   assert.deepEqual(harnessContractFindings(capContract(wrongKind), CAP_ROWS), [
     'the capabilities table says "woken-busy" for the "alpha" row is "events", but its row says "instructed"',
     'the capabilities table says "woken-busy" for the "beta" row is "events", but its row says "not offered"',
+  ]);
+});
+
+const agySection = (notOffered) => [
+  '## agy (`agy`)',
+  '',
+  '| Event | Meaning |',
+  '| --- | --- |',
+  '| `PreInvocation` | turn-started |',
+  '',
+  `- **Not offered:** ${notOffered}`,
+  '',
+].join('\n');
+
+test('A26a agyNotOfferedSurfacesFindings passes when both desktop app/IDE and /swarm are stated with reasons, and fails when either is omitted', () => {
+  const both = agySection(
+    "the Antigravity desktop app and IDE (no hooks the board can use — act-only through `board`);\n  a command outside the session that wakes it (`/swarm` is agy's internal\n  orchestration of forked workers with no outside producer).",
+  );
+  assert.deepEqual(agyNotOfferedSurfacesFindings(both), []);
+
+  const missingDesktopIde = agySection(
+    "a command outside the session that wakes it (`/swarm` is agy's internal orchestration of forked workers with no outside producer).",
+  );
+  assert.deepEqual(agyNotOfferedSurfacesFindings(missingDesktopIde), [
+    'the section for the "agy" row does not state that the Antigravity desktop app and IDE are not offered, with the reason',
+  ]);
+
+  const missingSwarm = agySection(
+    'the Antigravity desktop app and IDE (no hooks the board can use — act-only through `board`).',
+  );
+  assert.deepEqual(agyNotOfferedSurfacesFindings(missingSwarm), [
+    'the section for the "agy" row does not state that agy\'s /swarm is not offered, with the reason',
+  ]);
+
+  const missingReasons = agySection('the Antigravity desktop app and IDE; `/swarm`.');
+  assert.deepEqual(agyNotOfferedSurfacesFindings(missingReasons), [
+    'the section for the "agy" row does not state that the Antigravity desktop app and IDE are not offered, with the reason',
+    'the section for the "agy" row does not state that agy\'s /swarm is not offered, with the reason',
   ]);
 });
