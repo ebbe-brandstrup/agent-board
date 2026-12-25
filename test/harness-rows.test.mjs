@@ -254,6 +254,7 @@ test('A2 A3 every harness row states every capability in CAPABILITIES with a mec
     'bare-idle-launch',
     'bare-idle-resume',
     'told-identity',
+    'replying-without-approval',
     'run-known',
     'session-end-known',
   ]);

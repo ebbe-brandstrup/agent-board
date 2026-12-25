@@ -58,7 +58,7 @@ export function memberIdentity({ member, boardCommand = 'board' }) {
     `You are ${id} on the agent board.`,
     `To reply to a message: ${command} post --from ${memberWord} --to <member> --reply-to <id> '<reply>'`,
     `To post a new message: ${command} post --from ${memberWord} --to <member> '<text>'`,
-    `To read a message whole when cut short: ${command} show <id> --as ${memberWord}`,
+    `To read a message whole when cut short: ${command} show --as ${memberWord} <id>`,
   ].join('\n');
 }
 

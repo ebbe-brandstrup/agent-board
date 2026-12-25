@@ -27,7 +27,7 @@ test('A9 memberIdentity and memberBrief name the member and exact shell-quoted b
   assert.equal(defaulted.frame, frameWording());
   assert.ok(defaulted.identity.includes('run/critic'), 'names member');
   assert.ok(defaulted.identity.includes('board post --from run/critic'), 'defaults boardCommand to board for post');
-  assert.ok(defaulted.identity.includes('board show <id> --as run/critic'), 'defaults boardCommand to board for show');
+  assert.ok(defaulted.identity.includes('board show --as run/critic <id>'), 'defaults boardCommand to board for show');
   assert.equal(HARNESS_NAME.test(defaulted.identity), false, 'carries no harness name');
 
   const fromMemberId = memberIdentity({ member: MemberId.parse('run/critic') });
@@ -35,7 +35,7 @@ test('A9 memberIdentity and memberBrief name the member and exact shell-quoted b
 
   const mjsPath = memberIdentity({ member: 'run/builder', boardCommand: '/home/me/my plugin/board.mjs' });
   assert.ok(mjsPath.includes("node '/home/me/my plugin/board.mjs' post --from run/builder"), 'formats .mjs path as node single-quoted');
-  assert.ok(mjsPath.includes("node '/home/me/my plugin/board.mjs' show <id> --as run/builder"), 'formats .mjs show command');
+  assert.ok(mjsPath.includes("node '/home/me/my plugin/board.mjs' show --as run/builder <id>"), 'formats .mjs show command');
   assert.equal(HARNESS_NAME.test(mjsPath), false, 'carries no harness name');
 
   const quotedPath = memberIdentity({ member: 'run/builder', boardCommand: "/home/o'reilly/bin/board" });

@@ -50,6 +50,7 @@ var CAPABILITIES = Object.freeze([
   "bare-idle-launch",
   "bare-idle-resume",
   "told-identity",
+  "replying-without-approval",
   "run-known",
   "session-end-known"
 ]);
@@ -82,6 +83,7 @@ var HARNESS_ROWS = Object.freeze({
       "bare-idle-launch": { kind: "events", proofs: ["CAP1"] },
       "bare-idle-resume": { kind: "events", proofs: ["CAP1"] },
       "told-identity": { kind: "stated", proofs: ["A9"] },
+      "replying-without-approval": { kind: "stated", proofs: ["A19"] },
       "run-known": { kind: "events", proofs: ["A15"] },
       "session-end-known": { kind: "events", proofs: ["CAP1"] }
     }
@@ -111,6 +113,7 @@ var HARNESS_ROWS = Object.freeze({
       "bare-idle-launch": { kind: "events", proofs: ["CAP1"] },
       "bare-idle-resume": { kind: "events", proofs: ["CAP1"] },
       "told-identity": { kind: "stated", proofs: ["A9"] },
+      "replying-without-approval": { kind: "stated", proofs: ["A19"] },
       "run-known": { kind: "events", proofs: ["A15"] },
       "session-end-known": { kind: "events", proofs: ["CAP1"] }
     }
@@ -140,6 +143,7 @@ var HARNESS_ROWS = Object.freeze({
       "bare-idle-launch": { offered: false, reason: "Codex fires no hook on a bare launch until the first prompt" },
       "bare-idle-resume": { offered: false, reason: "Codex fires no hook on a bare resume until the first prompt" },
       "told-identity": { kind: "stated", proofs: ["A9"] },
+      "replying-without-approval": { kind: "stated", proofs: ["A19"] },
       "run-known": { kind: "stated", proofs: ["A15"] },
       "session-end-known": { kind: "events", proofs: ["CAP1"] }
     }
@@ -169,6 +173,7 @@ var HARNESS_ROWS = Object.freeze({
       "bare-idle-launch": { offered: false, reason: "agy fires no hook on a bare launch until the first prompt (R1)" },
       "bare-idle-resume": { offered: false, reason: "agy fires no hook on a bare resume until the first prompt (R2)" },
       "told-identity": { kind: "instructed", proofs: ["A9"] },
+      "replying-without-approval": { kind: "launch-rules", proofs: ["A19", "A19a", "A19b", "A20", "A21"] },
       "run-known": { kind: "events", proofs: ["A15", "A16", "A17", "A17b", "A17c"] },
       "session-end-known": { offered: false, reason: "agy runs no SessionEnd hook and ends its background commands with itself on /exit or closed window; kill -9 is caught by the receiver parent watch (KNOWN_LIMITATIONS.md)" }
     }

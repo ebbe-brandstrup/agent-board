@@ -296,6 +296,18 @@ function commandHooksIn(value) {
 }
 
 /**
+ * Checks that `markdown` includes the exact canonical agy launch recipe in a fenced code block.
+ *
+ * @param {string} markdown
+ * @param {string} expectedRecipe
+ * @returns {string[]} a finding when the canonical recipe is absent
+ */
+export function agyRecipeFindings(markdown, expectedRecipe) {
+  const present = codeBlocks(markdown).some(({ lines }) => lines.includes(expectedRecipe));
+  return present ? [] : [`does not include the canonical agy launch recipe in a code block: ${expectedRecipe}`];
+}
+
+/**
  * @param {Array<{ path: string, text: string }>} files Markdown files, by path relative to the package
  * @param {(file: string) => boolean} exists whether a path relative to the package names a file or folder
  * @returns {string[]} a finding for each relative link, outside code, whose target does not exist
