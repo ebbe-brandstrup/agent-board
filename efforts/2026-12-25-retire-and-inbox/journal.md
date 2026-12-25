@@ -85,3 +85,16 @@ and the plan to be written on it, and raised no objection to the details propose
 
 The builder check read the design against the code and returned "Nothing important left". The plan follows it in ten
 tasks, rules first. Whichever of this effort and owner-threads reaches `main` second merges the other's.
+
+## 2026-12-25: review round 1, nine findings, all taken
+
+- **"Is it unread" was asked in five places, each by looking for a read:** the receiver's commit of a wake, the local wake
+  record, the NATS walk, the NATS count and the inbox. One predicate now answers them all. Without it a returned message
+  could be handed over on NATS after a forwarder stopped half way and the retirement was undone.
+- **A sender would have been told to wait and to write elsewhere at once,** since every fact carries its advice. Advice now
+  goes with the outcome alone, which also changes an undeliverable message that was read later.
+- **`BOARD_FORM` collides silently** with owner-threads, which raises it to the same number on its branch. The value is
+  named in words, so the second merge conflicts instead of passing.
+- **An undone retirement is written, not removed,** since a removal's marker lapses after a second.
+- `listen` on NATS would have spent its wait passing returned messages; the return step reported no progress; the
+  commands' contracts did not name the new fact and reader; a successor may be one the sender cannot address.

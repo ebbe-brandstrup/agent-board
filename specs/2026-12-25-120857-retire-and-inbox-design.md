@@ -70,7 +70,8 @@ one kind of fact, one step to the forwarder's pass, and one command.
 ### P-REFUSED: a post to a retired member
 
 The forwarder refuses it `retired`, naming the successor in the reason. It is judged after whether the sender may
-address the member, so a sender that may not learns nothing of the retirement. A post the board already holds is
+address the member, so a sender that may not learns nothing of the retirement. The sender's grants may not reach the
+successor, so the reason, and every `means` that names a successor, says that writing to it takes a grant. A post the board already holds is
 settled as that post when it is asked for again, whether or not its recipient has been retired since.
 
 ### P-RETURNED: what becomes of its unread messages
@@ -83,20 +84,28 @@ as an undeliverable fact is, and carries the successor's id and what it means fo
 - A session that was already handed the message can still read it. That read is recorded beside the return, and is the
   outcome.
 - A message already undeliverable is returned as well, since the advice to wait no longer holds.
+- **Only the outcome says what to do.** A fact that a higher one outranks is still answered, with what it carries and
+  without its `means`, so a sender is never told to wait and to write elsewhere at once.
 - The forwarder writes neither of its two facts for a message whose read is held as the record takes the write.
 - Of the two, the forwarder writes no undeliverable fact for a message it finds returned. Two forwarders running at
   once may leave both on a NATS board, which takes one condition a write, and the order still gives one outcome.
 
-**A returned message leaves the member's mailbox.** It is no longer unread, so no receiver hands it over, and `listen`
-passes over it. It stays in the record, whole, to be shown to whoever may read it.
+**A returned message leaves the member's mailbox.** A message is unread while it has neither a read nor a return, and
+that one rule answers every place that asks: what a receiver is handed and what it leaves out as it commits a wake, how
+many messages wait, which hand-overs a wake record still keeps, and what an inbox lists as unread. So a message returned
+between a receiver's look and its wake is left out of the wake, as one read then is. One returned after the wake is
+committed has been handed over, and may still be read. `listen` passes over a returned message without spending its wait
+on it. The message stays in the record, whole, to be shown to whoever may read it.
 
 **The forwarder returns messages in every pass,** after it has decided the pass's requests and before it looks for
 undeliverable messages. It asks for the unread messages of each retired member, rather than for what changed since it
 last looked, so it needs no memory of whom it has closed. A forwarder stopped part way is completed by the next one,
 and a post another forwarder recorded under older tables is returned at a later pass. Its cost in a pass is one look for
-each retired member, in the same order as the look a pass already makes at each member's requests.
+each retired member, in the same order as the look a pass already makes at each member's requests. It reports its progress
+after each message, as every step does, so a long mailbox does not cost the forwarder its lease.
 
-**Retiring is undone** by removing `retiredTo`. Posts are taken again. What was returned stays returned.
+**Retiring is undone** by removing `retiredTo`. Posts are taken again, and what was returned stays
+returned. A post refused meanwhile stays refused under its id, as every refused post does, and is posted under a new one.
 
 ### P-SAID: who can see that a member is retired
 
@@ -106,7 +115,9 @@ session is doing is still given, since it can be running as its member is retire
 
 On the local board a command reads the tables. On NATS a member does not hold them, so the forwarder publishes each
 retired member with its successor, and every member may look one up by its id, as it may a member's presence. The
-forwarder makes what is published equal to the tables at the start of each pass.
+forwarder makes what is published equal to the tables at the start of each pass. An undone retirement is published as
+naming nobody rather than removed, so a second forwarder that was not looking still sees the change. A failure to publish
+is said and holds up no request.
 
 ### P-INBOX: reading an inbox
 
@@ -129,7 +140,7 @@ recipient's alone.
 grants require now. Listing under each of a member's four view names would fill a credential at 12 to 15 agents whose
 inbox and posts are both read. An inbox is therefore listed under one name, which holds 23 to 32 such agents, or 54 to
 73 where only the inbox is read. These are measured by encoding the permissions, with member ids of 39 and of 15
-characters, against the 61,440 bytes a credential may take. Two inbox reads by one member at once take turns.
+characters, against the 61,440 bytes a credential may take. Reads that need that name at once take turns.
 
 ### P-FORM: what is stored changes
 
@@ -143,6 +154,7 @@ every change of form.
 | --- | --- | --- |
 | A receiver's hand-over, and the wake record's dropping of messages no longer unread | a message leaves the unread list by being read | it leaves by a read or a return, and both are dropped alike |
 | `listen` | every post to the member is given once | a returned one is passed over |
+| `board facts` on an undeliverable message with a later read | the undeliverable fact always carries its advice | the advice is given with the outcome alone |
 | A kept read asked for again after a return | the message is unread until its read is held | the read is recorded beside the return |
 | The undeliverable step, and a local forwarder's idle ending | a message waits until it is read or undeliverable | a returned message waits for nothing |
 | A post retried under its id | the recorded post answers | unchanged, whoever has been retired since |
@@ -161,7 +173,7 @@ root, and by the full gate afterwards. At `e15bc0d` a table with `retiredTo` or 
 | --- | --- | --- |
 | A50 | `retiredTo` retires a member; a chain gives the last successor; an undefined successor, a cycle and tables that disagree are each a fault that retires nobody whose chain meets it and leaves the member's other grants | a faulty retirement retires, or takes another grant with it |
 | A51 | A post to a retired member is refused `retired`, naming the successor, only to a sender that may address the member; a recorded post asked for again is settled | the reason lacks the successor, an ungranted sender is told of the retirement, or a retry is refused |
-| A52 | The outcome is read, then returned, then undeliverable; neither fact of the forwarder's is written once a read is held | a return stands over a read, or is written after one |
+| A52 | The outcome is read, then returned, then undeliverable; neither fact of the forwarder's is written once a read is held; only the outcome carries a `means` | a return stands over a read, or is written after one, or an outranked fact still gives its advice |
 | A53 | A pass returns every unread message of a retired member, an undeliverable one among them, and no other; a second pass writes nothing | one is left, a read one is returned, or a fact is written twice |
 | A54 | On both boards a returned message is not handed over, counted as waiting, or listened to; its text is still shown and its fact names the successor | any of them gives it, or the text is gone |
 | A55 | `state` and `present` give `retiredTo` and what it means, and stop once the table no longer retires the member | either still says to wait, or a retirement undone is still told |
@@ -173,7 +185,7 @@ root, and by the full gate afterwards. At `e15bc0d` a table with `retiredTo` or 
 | A61 | Main flow, both boards: a coordinator sees its agent's unread message, retires the agent, the sender reads `returned` with the successor, a new post is refused `retired`, and the inbox shows nothing unread | any step differs |
 
 **Preserved:** a board whose tables use neither word behaves as before. The existing suites hold that, unchanged but for
-the form, the order of outcomes, and what lists the kinds of fact.
+the form, the order of outcomes, where an outranked fact's advice is asserted, and what lists the kinds of fact.
 
 ## 6. Left to the builder
 
