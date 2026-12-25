@@ -30,8 +30,8 @@ export async function changeWakeRecord(folder, member, change, timing) {
 
 /**
  * The ids among `ids` of messages the views show no longer unread (`isUnread`). An id the member's head
- * lists unread still is, so only the others are looked up: a member handed thousands of unread messages reads one
- * head, not thousands of messages.
+ * lists unread still is, so only the others are looked up: a member handed thousands of unread messages
+ * reads one head, not thousands of messages.
  */
 async function noLongerUnreadAmong(folder, member, ids) {
   return readViews(folder, async (views) => {

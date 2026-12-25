@@ -33,8 +33,8 @@ import { leaseSlice } from './liveness.mjs';
  * store judges them, measured from the last pass that was not, or the start): it lets its record go,
  * has the store look for work once more (`look()`), and where that look finds any
  * takes its record again and carries on, ending where the take is refused because another
- * forwarder's is live. So a request written as the forwarder ends, or a member retired then, is met by it or by the
- * forwarder that holds the record, not left unseen. Without `idle` the run ends only as `signal`
+ * forwarder's is live. So a request written as the forwarder ends, or a member retired then, is met by
+ * it or by the forwarder that holds the record, not left unseen. Without `idle` the run ends only as `signal`
  * aborts.
  *
  * A run with `idle` says no line for a pass: one that ends by itself is one nobody watches, such

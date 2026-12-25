@@ -63,6 +63,14 @@ test('the facts of a message are given to each reader it is shown to', () => {
   for (const reader of [builder, critic, orchestrator]) assert.deepEqual(factsShownTo(grants, reader, record, SENT), { delivered: at, read: at }, reader.toString());
 });
 
+test("A54 a returned message is shown whole to its sender's reader and to its recipient, its fact naming the successor", () => {
+  const returned = recordOf([post, newFact({ fact: 'returned', about: SENT, by: builder, at, successor: orchestrator })]);
+  for (const reader of [orchestrator, builder]) {
+    assert.equal(messageShownTo(grants, reader, returned.post(SENT), SENT).text, 'between us', reader.toString());
+    assert.deepEqual(factsShownTo(grants, reader, returned, SENT).returned?.successor, orchestrator, reader.toString());
+  }
+});
+
 test('the facts of a message its reader may not read are answered exactly as those of a message the board does not hold', () => {
   for (const reader of [outsider, undefinedReader]) {
     assert.deepEqual(factsShownTo(grants, reader, record, SENT), {}, reader.toString());

@@ -9,7 +9,8 @@ import { newFact, newPost } from '../src/records.mjs';
 import { writeInBoard } from './support/places/local/board-writes.mjs';
 import { RecordUnavailable } from '../src/local/record-hold.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
-import { acknowledgeRequest, ASKS, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
+import { facts } from '../src/local/shown-messages.mjs';
+import { acknowledgeRequest, ASKS, parseRequestFileName, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { timeText } from '../src/time-forms.mjs';
@@ -19,8 +20,8 @@ import { boardOf, builder, critic, IDLE_MS, liveHolderAt, WATCH_MS, writePost } 
 /*
  * A forwarder run with an idle length, as the local board ends it: not while another connection
  * holds the record, not for an acknowledgement nobody waits on, and not where its last look finds the
- * record held by a reader or a member newly retired;
- * and what a run does once it has returned a retired member's messages, as its passes go on until it ends idle.
+ * record held by a reader or a member newly retired; and what a run does of a retired member's
+ * messages, in its one pass and as its passes go on until it ends idle.
  */
 
 test('a forwarder whose record is held by another connection is not idle, however long it waits', async () => {
@@ -103,6 +104,17 @@ test('a forwarder ending idle whose last look finds a member retired since its l
   } finally {
     record.close();
   }
+});
+
+test('a single pass that returns a message counts it among what it recorded and leaves the return published', async () => {
+  const { root, folder, timing } = await boardOf();
+  const { name } = await writePost(folder);
+  const onePass = () => runForwarder(root, { emit: () => {}, timing });
+  await onePass();
+  await retireTheCritic(root, folder);
+  const { pass } = await onePass();
+  const shown = await facts(folder, builder, parseRequestFileName(name).message);
+  assert.deepEqual([pass, Object.keys(shown).sort()], [{ recorded: 1, acknowledged: 0, refused: 0 }, ['delivered', 'returned']]);
 });
 
 test("A68 a message to a retired member that another forwarder records once the run has settled the member is returned by the run's next pass", async () => {

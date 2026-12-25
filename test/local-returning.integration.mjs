@@ -6,7 +6,6 @@ import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { localReturnStore } from '../src/local/returning.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
-import { returnedFacts } from '../src/forwarder/returning.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { systemTiming } from './support/values/clock.mjs';
 
@@ -29,22 +28,28 @@ async function mailboxOf(count) {
   return { record, faults, store: localReturnStore({ record, sayFault: (at) => faults.push(at) }) };
 }
 
-test("a long mailbox is returned in commits of at most five hundred messages, the forwarder's progress told after each", async () => {
-  const { record, store } = await mailboxOf(1001);
-  const unread = await store.unreadOf([critic], async () => {});
-  const leftAtEachCommit = [];
-  const written = await store.append(returnedFacts({ unread, successor: lead, now: AT }).map((fact) => ({ fact })), async () => {
-    leftAtEachCommit.push([record.commitNumber(), record.unreadTo(critic).length]);
+/** The returned facts of the critic's messages `ids`, each with its message, as the forwarder's pass decides them. */
+const returnsOf = (ids) => ids.map((id) => ({ fact: newFact({ fact: 'returned', about: id, by: critic, at: AT, successor: lead }), message: { id, to: critic } }));
+
+test("the forwarder's progress is told after each member whose unread messages are listed, and after each commit of returns", async () => {
+  const { record, store } = await mailboxOf(501);
+  let listed = 0;
+  const unread = await store.unreadOf([critic, lead], async () => {
+    listed += 1;
   });
-  assert.deepEqual([written, leftAtEachCommit], [1001, [[2, 501], [3, 1], [4, 0]]]);
+  assert.deepEqual([listed, unread.length], [2, 501]);
+  const leftAtEachReport = [];
+  const written = await store.append(returnsOf(unread.map(({ id }) => id)), async () => {
+    leftAtEachReport.push([record.commitNumber(), record.unreadTo(critic).length]);
+  });
+  assert.deepEqual([written, leftAtEachReport], [501, [[2, 1], [3, 0]]]);
   record.close();
 });
 
 test('a return the record cannot take is said, and those beside it are recorded', async () => {
   const { record, faults, store } = await mailboxOf(2);
   const unheld = idOf(9);
-  const facts = returnedFacts({ unread: [idOf(0), unheld, idOf(1)].map((id) => ({ id, to: critic })), successor: lead, now: AT });
-  assert.equal(await store.append(facts.map((fact) => ({ fact })), async () => {}), 2);
+  assert.equal(await store.append(returnsOf([idOf(0), unheld, idOf(1)]), async () => {}), 2);
   assert.deepEqual([faults, record.unreadTo(critic)], [[`the returned fact of ${unheld}`], []]);
   record.close();
 });

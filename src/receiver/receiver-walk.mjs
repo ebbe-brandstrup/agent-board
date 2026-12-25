@@ -43,8 +43,8 @@ const keptReadsUntil = (until) => ({ ask: ASKS.keptReads, until });
  * this one knows of, records nothing, and the receiver looks again once the interval since the
  * member's last wake has passed. Where the board still holds the last wake the refused commit
  * followed, the refused commit's own time counts as the last wake, so the receiver looks again an
- * interval after it. A message no longer unread, as one read or returned to its sender, once the wake is committed is left out of
- * it.
+ * interval after it. A message no longer unread, as one read or returned to its sender, once the wake is
+ * committed is left out of it.
  *
  * **A receiver settles nothing**: a message stays unread until a session's own prompt-side event
  * marks it read. A run of a session is handed each message at most once, whether or not its read is
@@ -369,12 +369,14 @@ function* whyItMustEnd(receiver, session, holder) {
  * asks once its wake is committed: a message that is no longer unread never is again, and it leaves
  * what a run was handed only then, so a message seen unread whose hand-over went before this
  * receiver committed is seen no longer unread here. That keeps a run from being handed a message it has
- * read, or one returned to its sender,
- * whatever order the board's own reads come in, which is why the question cannot move before the
- * commit. Where the board refuses to answer, the message is taken as unread, since handing one
- * that is no longer unread again is at most a second read, which changes nothing, while leaving a committed message out
- * would strand it until the session's next run. Any other error is not the board's answer, such as
- * a fault in the code, and is thrown.
+ * read, or one returned to its sender, whatever order the board's own reads come in, which is why the
+ * question cannot move before the commit.
+ *
+ * Where the board refuses to answer, the message is taken as unread, since leaving a committed message
+ * out would strand it until the session's next run. Handing over one that is no longer unread costs
+ * less: one already read is read a second time, which changes nothing, and one returned may be read for
+ * the first time, a read that stands beside the return and is then the message's outcome. Any other
+ * error is not the board's answer, such as a fault in the code, and is thrown.
  */
 function* isUnreadAsFarAsKnown(member, id) {
   try {

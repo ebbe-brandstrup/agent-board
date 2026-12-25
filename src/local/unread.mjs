@@ -11,7 +11,8 @@ import { readWakeRecord } from './wake-records.mjs';
  * to `run`, a session's current run as the harness process `holder` holds it (`{ session, holder }`),
  * and is not in `except`. The head is read before the wake record,
  * so a message that left the unread and was dropped from the wake record between the two can be given
- * here; the receiver's look at its facts once its wake is committed is what keeps it out of the wake. One the board holds and cannot read is given as its stand-in, in its turn. Refused
+ * here; the receiver's look at its facts once its wake is committed is what keeps it out of the wake.
+ * One the board holds and cannot read is given as its stand-in, in its turn. Refused
  * `not-granted` for a member the grants do not define, as `unreadCount` is (`definedMembersFolders`).
  *
  * @param {import('./board-waits.mjs').Waiting} waiting

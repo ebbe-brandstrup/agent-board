@@ -4805,7 +4805,7 @@ var SUBCOMMANDS = commandTable({
   threads: {
     form: "--as <id> [--open] [--kind <kind>]... [--project <line>] [--effort <line>] [--after <text>] [--limit <count>]",
     does: `Lists the threads the member <id> has a message in, sent or received, the one with the latest message first. Every limit given applies together: --open, those not finished for <id>; --kind, as often as needed, those of a kind, \`conversation\`, \`unfiled\` (replies nobody has filed yet) or \`aside\` (replies an agent marked as no part of a conversation), the first two without it; --project and --effort, those of the project and effort they were placed in, or started from. --limit is how many to give, ${DEFAULT_THREADS} without it and ${MAX_THREADS} at most; 0 with --open gives the total alone. --after takes the \`next\` of the page before.`,
-    prints: "{ threads, next, total, means }: each thread { id, project, effort, first, last, lastFrom, unread, finished, filings, kind, participants }, `unread` being how many of its messages to <id> were not read, `finished` whether it is for <id>, `filings` how many of its messages were filed which way, and `participants` the others in it, each as `board members` lists one, with { id, unreadable } in the place of a thread the listing cannot be read of; `next` where more follow; `total`, { threads, unread }, on the first page with --open: how many threads match, and how many hold a message <id> has not read; `means` as `board members` gives it. On a NATS board what was just recorded shows a moment later.",
+    prints: "{ threads, next, total, means }: each thread { id, project, effort, first, last, lastFrom, unread, finished, filings, kind, participants }, `unread` being how many of its messages to <id> are unread, neither read nor returned to their sender, `finished` whether it is for <id>, `filings` how many of its messages were filed which way, and `participants` the others in it, each as `board members` lists one, with { id, unreadable } in the place of a thread the listing cannot be read of; `next` where more follow; `total`, { threads, unread }, on the first page with --open: how many threads match, and how many hold a message to <id> that is unread; `means` as `board members` gives it. On a NATS board what was just recorded shows a moment later.",
     refuses: { ...BOARD_REFUSALS, "not-granted": "the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential", "bad-position": "--after is not the `next` of a page" },
     run: async ({ as, open: open8, kind: kinds, project, effort, after, limit }, io2) => {
       const page = await (await io2.port()).threads(as, { open: open8, kinds, project, effort, after, limit });
@@ -10738,38 +10738,45 @@ async function olderViewsRemoved(folder, member, commit) {
 }
 
 // src/forwarder/returning.mjs
-function returnedFacts({ unread, successor, now }) {
-  return unread.map(({ id, to }) => newFact({ fact: "returned", about: id, by: to, at: now, successor }));
-}
 function settledRetirements() {
   const successors = /* @__PURE__ */ new Map();
   return {
-    toLookAt: (retired) => {
-      const stillRetired = new Set(retired.map(({ member }) => member.toString()));
-      for (const member of successors.keys()) if (!stillRetired.has(member)) successors.delete(member);
-      return retired.filter(({ member, successor }) => successors.get(member.toString()) !== successor.toString());
-    },
+    toLookAt: (retired) => retired.filter(({ member, successor }) => successors.get(member.toString()) !== successor.toString()),
     settle: ({ member, successor }) => {
       successors.set(member.toString(), successor.toString());
     },
     posted: (to) => {
       successors.delete(to.toString());
+    },
+    forgetAllBut: (retired) => {
+      const stillRetired = new Set(retired.map(({ member }) => member.toString()));
+      for (const member of successors.keys()) if (!stillRetired.has(member)) successors.delete(member);
     }
   };
 }
-async function returnedToSenders(store, { grants, settled, now, progressed }) {
-  const retirements = settled.toLookAt(retiredMembers(grants));
-  if (retirements.length === 0) return 0;
-  const unread = await store.unreadOf(retirements.map(({ member }) => member), progressed);
-  const unreadBy2 = Map.groupBy(unread, ({ to }) => to.toString());
-  let written = 0;
-  for (const { member, successor } of retirements) {
-    const messages = unreadBy2.get(member.toString()) ?? [];
-    const facts3 = returnedFacts({ unread: messages, successor, now });
-    written += await store.append(facts3.map((fact, index) => ({ fact, message: messages[index] })), progressed);
-    settled.settle({ member, successor });
-  }
+var RETURN_ASKS = Object.freeze({ unread: "unread", append: "append" });
+function* returningPass({ grants, settled, now }) {
+  const retired = retiredMembers(grants);
+  settled.forgetAllBut(retired);
+  const unsettled = settled.toLookAt(retired);
+  if (unsettled.length === 0) return 0;
+  const unread = yield { ask: RETURN_ASKS.unread, members: unsettled.map(({ member }) => member) };
+  const written = yield { ask: RETURN_ASKS.append, decided: returnsOf(unread, { retired: unsettled, now }) };
+  for (const retirement of unsettled) settled.settle(retirement);
   return written;
+}
+function returnsOf(unread, { retired, now }) {
+  const successors = new Map(retired.map(({ member, successor }) => [member.toString(), successor]));
+  return unread.map((message) => {
+    const { id, to } = message;
+    return { fact: newFact({ fact: "returned", about: id, by: to, at: now, successor: successors.get(to.toString()) }), message };
+  });
+}
+function returnedToSenders(store, { grants, settled, now, progressed }) {
+  return answeredWalk(returningPass({ grants, settled, now }), {
+    [RETURN_ASKS.unread]: ({ members }) => store.unreadOf(members, progressed),
+    [RETURN_ASKS.append]: ({ decided: decided2 }) => store.append(decided2, progressed)
+  }, "a pass over the retired members");
 }
 
 // src/forwarder/undeliverable.mjs
@@ -10889,6 +10896,45 @@ function isQuietPass({ taken: taken2, followed }) {
   return taken2 === 0 && !followed.some(waitsOnTheForwarder);
 }
 
+// src/local/outcome-commits.mjs
+var MOST_IN_A_COMMIT = 500;
+async function appendInCommits(record, facts3, { sayFault, progressed }) {
+  let written = 0;
+  for (const together of inCommits(facts3)) {
+    written += await appendOutcomes(record, together, sayFault);
+    await progressed();
+  }
+  return written;
+}
+function inCommits(facts3) {
+  return Array.from({ length: Math.ceil(facts3.length / MOST_IN_A_COMMIT) }, (_, index) => facts3.slice(index * MOST_IN_A_COMMIT, (index + 1) * MOST_IN_A_COMMIT));
+}
+async function appendOutcomes(record, facts3, sayFault) {
+  const unlessDecided = (fact) => (held) => mayRecordOutcome(fact.fact, held.facts(fact.about)) ? { outcome: "recorded", records: [fact] } : SETTLED;
+  const leftOut = (index, fault) => {
+    sayFault(`the ${facts3[index].fact} fact of ${facts3[index].about}`, fault);
+    return SETTLED;
+  };
+  const decisions = await record.decideAll(facts3.map(unlessDecided), { instead: leftOut });
+  return decisions.filter(({ outcome: outcome2 }) => outcome2 === "recorded").length;
+}
+var SETTLED = Object.freeze({ outcome: "settled" });
+
+// src/local/returning.mjs
+function localReturnStore({ record, sayFault }) {
+  return {
+    unreadOf: async (members, progressed) => {
+      const unread = [];
+      for (const member of members) {
+        for (const id of record.unreadTo(member)) unread.push({ id, to: member });
+        await progressed();
+      }
+      return unread;
+    },
+    append: (decided2, progressed) => appendInCommits(record, decided2.map(({ fact }) => fact), { sayFault, progressed })
+  };
+}
+
 // src/local/undeliverable.mjs
 function localUndeliverableStore({ folder, record, sayFault }) {
   return {
@@ -10903,26 +10949,6 @@ function localUndeliverableStore({ folder, record, sayFault }) {
     append: (decided2, progressed) => appendInCommits(record, decided2.map(({ fact }) => fact), { sayFault, progressed })
   };
 }
-var MOST_IN_A_COMMIT = 500;
-async function appendInCommits(record, facts3, { sayFault, progressed }) {
-  let written = 0;
-  for (let from = 0; from < facts3.length; from += MOST_IN_A_COMMIT) {
-    written += await appendOutcomes(record, facts3.slice(from, from + MOST_IN_A_COMMIT), sayFault);
-    await progressed();
-  }
-  return written;
-}
-async function appendOutcomes(record, facts3, sayFault) {
-  if (facts3.length === 0) return 0;
-  const unlessDecided = (fact) => (held) => mayRecordOutcome(fact.fact, held.facts(fact.about)) ? { outcome: "recorded", records: [fact] } : SETTLED;
-  const leftOut = (index, fault) => {
-    sayFault(`the ${facts3[index].fact} fact of ${facts3[index].about}`, fault);
-    return SETTLED;
-  };
-  const decisions = await record.decideAll(facts3.map(unlessDecided), { instead: leftOut });
-  return decisions.filter(({ outcome: outcome2 }) => outcome2 === "recorded").length;
-}
-var SETTLED = Object.freeze({ outcome: "settled" });
 function deliveryOf(record, id) {
   try {
     const { delivered } = record.facts(id);
@@ -10938,21 +10964,6 @@ async function readOrWhy(read2) {
   } catch (error) {
     return { unreadable: error?.message ?? String(error) };
   }
-}
-
-// src/local/returning.mjs
-function localReturnStore({ record, sayFault }) {
-  return {
-    unreadOf: async (members, progressed) => {
-      const unread = [];
-      for (const member of members) {
-        for (const id of record.unreadTo(member)) unread.push({ id, to: member });
-        await progressed();
-      }
-      return unread;
-    },
-    append: (decided2, progressed) => appendInCommits(record, decided2.map(({ fact }) => fact), { sayFault, progressed })
-  };
 }
 
 // src/local/forwarding.mjs
@@ -11048,20 +11059,23 @@ async function recordOnceAvailable(folder, watch, openRecord, { progressed, cloc
   }
 }
 async function forwardOnce(folder, run2, { progressed, stopped }) {
+  const { sayFault, record } = run2;
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
   const judged2 = await grantsAndUsers(folder, run2.userIds);
   try {
     const taken2 = await decideRequests(folder, run2, judged2, pass, progressed);
     await progressed();
-    await publish(folder, run2.record, { now: run2.clock.now, progressed });
-    const outcomes = localUndeliverableStore({ folder, record: run2.record, sayFault: run2.sayFault });
-    const returned = await returnedToSenders(localReturnStore({ record: run2.record, sayFault: run2.sayFault }), { grants: judged2.grants, settled: run2.settled, now: timeText(run2.clock.now()), progressed });
-    pass.recorded += returned;
-    const undeliverable = await undeliverableDecided(outcomes, run2.awaited, { grants: judged2.grants, timing: run2.timing, here: run2.here, sayFault: run2.sayFault, progressed });
-    pass.recorded += undeliverable;
+    await publish(folder, record, { now: run2.clock.now, progressed });
+    const outcomes = localUndeliverableStore({ folder, record, sayFault });
+    const appendsOutcomes = [
+      () => returnedToSenders(localReturnStore({ record, sayFault }), { grants: judged2.grants, settled: run2.settled, now: timeText(run2.clock.now()), progressed }),
+      () => undeliverableDecided(outcomes, run2.awaited, { grants: judged2.grants, timing: run2.timing, here: run2.here, sayFault, progressed })
+    ];
+    const recordedForRequests = pass.recorded;
+    for (const append2 of appendsOutcomes) pass.recorded += await append2();
     await progressed();
-    if (returned + undeliverable > 0) await publish(folder, run2.record, { now: run2.clock.now, progressed });
-    run2.lease.checked = await checkNext(folder, run2.record, run2.lease.checked, { now: run2.clock.now, progressed });
+    if (pass.recorded > recordedForRequests) await publish(folder, record, { now: run2.clock.now, progressed });
+    run2.lease.checked = await checkNext(folder, record, run2.lease.checked, { now: run2.clock.now, progressed });
     return { pass, faults: judged2.grants.faults, quiet: isQuietPass({ taken: taken2, followed: await run2.awaited.followedNow(outcomes, progressed) }) };
   } catch (error) {
     if (stopped(error)) return { pass, faults: judged2.grants.faults, stopped: true };

@@ -19,9 +19,9 @@ const CRITIC_RETIRED = { members: { ...GRANTS.members, [critic]: { ...GRANTS.mem
 
 /**
  * What every real board promises of the messages a forwarder returns: a pass over a retired member
- * writes the fact its commit boundary allows, and the message is from then on unread nowhere the port
- * says what is, while it is still there to be read. Which retirements a run looks at, and which outcome
- * of a message wins, are the cores' rules and are not proven again here.
+ * returns those it had not read, and a returned message is from then on unread nowhere the port says
+ * what is, while a listen still gives it. Which retirements a run looks at, which outcome of a message
+ * wins, and who is shown a message are the cores' rules and are not proven again here.
  *
  * Each case opens a board of its own, grants it `GRANTS` and starts its forwarder.
  *
@@ -59,8 +59,7 @@ export function returnedSuite(openBoard) {
       await board.appendUndeliverable([newFact({ fact: 'undeliverable', about: undelivered, by: critic, at: AT, state: 'offline' })], { from: builder, to: critic });
       await board.grant(CRITIC_RETIRED);
       for (const id of [unread, undelivered]) await isReturned(signal, id);
-      const all = async () => Promise.all([unread, undelivered, wasRead, toAnother].map(factsOf));
-      const facts = await all();
+      const facts = await Promise.all([unread, undelivered, wasRead, toAnother].map(factsOf));
       assert.deepEqual(facts.map((held) => [Object.keys(held).sort(), held.returned?.successor?.toString()]), [
         [['delivered', 'returned'], orchestrator.toString()],
         [['delivered', 'returned', 'undeliverable'], orchestrator.toString()],
@@ -68,22 +67,6 @@ export function returnedSuite(openBoard) {
         [['delivered'], undefined],
       ]);
       assert.equal(await portAs(studioCritic).unreadCount(studioCritic, session), 1);
-      await afterAPass();
-      assert.deepEqual(await all(), facts, 'a further pass writes nothing more of them');
-    });
-
-    test('A52 a return decided before its message was read and appended after the read is not written', async () => {
-      const id = await post('read between the decision and its append');
-      await read(id);
-      await returnNow(id);
-      assert.deepEqual(await kindsOf(id), ['delivered', 'read']);
-    });
-
-    test('A52 a read recorded after a return stands beside it', async () => {
-      const id = await post('read by a session it was handed to before');
-      await returnNow(id);
-      await read(id);
-      assert.deepEqual(await kindsOf(id), ['delivered', 'read', 'returned']);
     });
 
     test('A54 a returned message is not waiting or handed over, while a later one is once the member is no longer retired', async ({ signal }) => {
@@ -118,15 +101,6 @@ export function returnedSuite(openBoard) {
       assert.deepEqual(await handed(), [returned, kept].map(String), 'the record is as its last change left it');
       await wake([], second);
       assert.deepEqual(await handed(), [String(kept)]);
-    });
-
-    test("A54 a returned message is shown whole to its sender's reader and to its recipient", async () => {
-      const id = await post('the whole text');
-      await returnNow(id);
-      for (const reader of [orchestrator, critic]) {
-        const [shown, facts] = [await portAs(reader).show(reader, id), await portAs(reader).facts(reader, id)];
-        assert.deepEqual([shown.text, String(shown.from), String(shown.to), String(facts.returned.successor)], ['the whole text', 'run/builder', 'run/critic', 'run/orchestrator'], `to ${reader}`);
-      }
     });
 
     test('A54 a listing of threads counts a returned message as not unread', async ({ signal }) => {

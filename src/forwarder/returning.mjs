@@ -1,5 +1,6 @@
 import { retiredMembers } from '../grants.mjs';
 import { newFact } from '../records.mjs';
+import { answeredWalk } from '../walk.mjs';
 
 /**
  * @typedef {import('../ids.mjs').BoardId} BoardId
@@ -7,80 +8,109 @@ import { newFact } from '../records.mjs';
  * @typedef {{ member: MemberId, successor: MemberId }} Retirement
  * @typedef {{ id: BoardId, to: MemberId }} UnreadMessage a message by its id and recipient, with whatever
  *   else its board's store keeps of it
+ * @typedef {{ fact: import('../records.mjs').Fact, message: UnreadMessage }} Return a message and its
+ *   returned fact
  * @typedef {object} ReturnStore what a board answers of its members' unread messages, and where it appends
  *   their returned facts
  * @property {(members: MemberId[], progressed: () => Promise<void>) => Promise<UnreadMessage[]>} unreadOf
  *   the messages to `members` that are unread (`isUnread`), without their text, calling `progressed` after
- *   each ask of the board that the messages' number makes grow
- * @property {(decided: { fact: import('../records.mjs').Fact, message: UnreadMessage }[], progressed: () => Promise<void>) => Promise<number>} append
- *   appends each fact at the board's commit boundary only where no read of its message is held there, and
- *   leaves no message whose fact it wrote, or whose read is held, among its member's unread ones. It calls
- *   `progressed` as it goes, however many facts there are, and answers how many it wrote. A fact the board
- *   cannot take is said, and its message stays unread
+ *   each ask of the board that the messages' number makes grow. A board may also give a message that is no
+ *   longer unread but that it still lists, and `append` writes nothing more of it
+ * @property {(decided: Return[], progressed: () => Promise<void>) => Promise<number>} append
+ *   appends each fact at the board's commit boundary only where neither a read nor a return of its message
+ *   is held there, and leaves no message whose fact it wrote, or whose read or return is held, among its
+ *   member's unread ones. It calls `progressed` as it goes, however many facts there are, and answers how
+ *   many it wrote. A fact the board cannot take is said, and its message stays unread
  */
-
-/**
- * The returned facts of a retired member's unread messages, one for each, by its recipient.
- *
- * @param {{ unread: UnreadMessage[], successor: MemberId, now: string }} input `successor` takes the
- *   recipient's place; `now` is the facts' time, as `newFact` takes it
- * @returns {import('../records.mjs').Fact[]} in the order of `unread`
- */
-export function returnedFacts({ unread, successor, now }) {
-  return unread.map(({ id, to }) => newFact({ fact: 'returned', about: id, by: to, at: now, successor }));
-}
 
 /**
  * The retirements a forwarder's run has settled: those whose member's unread messages it has returned,
  * as far as the board takes a return of them. A run that starts has settled none.
  *
- * @returns {{ toLookAt: (retired: Retirement[]) => Retirement[], settle: (retirement: Retirement) => void, posted: (to: MemberId) => void }}
- *   `toLookAt`, given every retirement the grants state now, gives those not settled with that successor,
- *   and forgets each member that is no longer retired; `settle` settles one; `posted` says that a message
- *   to `to` was posted, so its retirement, where it has one, is to be looked at again
+ * @returns {{ toLookAt: (retired: Retirement[]) => Retirement[], settle: (retirement: Retirement) => void,
+ *   posted: (to: MemberId) => void, forgetAllBut: (retired: Retirement[]) => void }}
+ *   `toLookAt` gives those of `retired` not settled with that successor, and changes nothing; `settle`
+ *   settles one; `posted` says that a message to `to` was posted, so its retirement, where it has one, is
+ *   to be looked at again; and `forgetAllBut`, given every retirement the grants state now, forgets each
+ *   member that is no longer retired, so one retired again is looked at again
  */
 export function settledRetirements() {
   const successors = new Map();
   return {
-    toLookAt: (retired) => {
-      const stillRetired = new Set(retired.map(({ member }) => member.toString()));
-      for (const member of successors.keys()) if (!stillRetired.has(member)) successors.delete(member);
-      return retired.filter(({ member, successor }) => successors.get(member.toString()) !== successor.toString());
-    },
+    toLookAt: (retired) => retired.filter(({ member, successor }) => successors.get(member.toString()) !== successor.toString()),
     settle: ({ member, successor }) => {
       successors.set(member.toString(), successor.toString());
     },
     posted: (to) => {
       successors.delete(to.toString());
     },
+    forgetAllBut: (retired) => {
+      const stillRetired = new Set(retired.map(({ member }) => member.toString()));
+      for (const member of successors.keys()) if (!stillRetired.has(member)) successors.delete(member);
+    },
   };
 }
 
+/** The kinds of ask a pass over the retired members makes, each answered as `returningPass` says. */
+export const RETURN_ASKS = Object.freeze({ unread: 'unread', append: 'append' });
+
 /**
- * Returns the unread messages of each member the grants retire and the run has not settled, once a pass
- * and the same on every board, and settles each member once its returns are appended. It asks the store
- * nothing where every retirement is settled.
+ * One pass over the retired members, as the asks it makes of the board: it returns the unread messages
+ * of each member the grants retire and the run has not settled, and settles those members once the
+ * returns are appended. It asks nothing where every retirement is settled.
  *
- * @param {ReturnStore} store
  * @param {object} pass
  * @param {import('../grants.mjs').Grants} pass.grants
  * @param {ReturnType<typeof settledRetirements>} pass.settled held for the run
  * @param {string} pass.now the pass's time, as `newFact` takes it
+ * @returns {Generator<object, number, unknown>} whose result is how many facts were written. Its asks:
+ *   - `{ ask: RETURN_ASKS.unread, members }`: the messages to `members`, as `ReturnStore`'s `unreadOf`
+ *     gives them
+ *   - `{ ask: RETURN_ASKS.append, decided }`: appends `decided` as `ReturnStore`'s `append` does, and
+ *     answers how many facts it wrote
+ *   An ask that fails ends the pass with that error, no member settled.
+ */
+export function* returningPass({ grants, settled, now }) {
+  const retired = retiredMembers(grants);
+  settled.forgetAllBut(retired);
+  const unsettled = settled.toLookAt(retired);
+  if (unsettled.length === 0) return 0;
+  const unread = yield { ask: RETURN_ASKS.unread, members: unsettled.map(({ member }) => member) };
+  const written = yield { ask: RETURN_ASKS.append, decided: returnsOf(unread, { retired: unsettled, now }) };
+  for (const retirement of unsettled) settled.settle(retirement);
+  return written;
+}
+
+/**
+ * The return of each unread message, by its recipient and naming that recipient's successor. A message
+ * to a member that is not among `retired` is refused, as `newFact` refuses a return with no successor.
+ *
+ * @returns {Return[]} in the order of `unread`
+ */
+function returnsOf(unread, { retired, now }) {
+  const successors = new Map(retired.map(({ member, successor }) => [member.toString(), successor]));
+  return unread.map((message) => {
+    const { id, to } = message;
+    return { fact: newFact({ fact: 'returned', about: id, by: to, at: now, successor: successors.get(to.toString()) }), message };
+  });
+}
+
+/**
+ * Makes one `returningPass`, once a forwarder's pass and the same on every board, its asks answered by
+ * the board's store.
+ *
+ * @param {ReturnStore} store
+ * @param {object} pass `grants`, `settled` and `now` as `returningPass` takes them
+ * @param {import('../grants.mjs').Grants} pass.grants
+ * @param {ReturnType<typeof settledRetirements>} pass.settled
+ * @param {string} pass.now
  * @param {() => Promise<void>} pass.progressed as `ReturnStore` calls it
  * @returns {Promise<number>} how many facts it wrote
- * @throws what the store raised, and what `progressed` throws, the member in hand and those after it left unsettled
+ * @throws what the store raised, and what `progressed` throws, no member settled by this pass
  */
-export async function returnedToSenders(store, { grants, settled, now, progressed }) {
-  const retirements = settled.toLookAt(retiredMembers(grants));
-  if (retirements.length === 0) return 0;
-  const unread = await store.unreadOf(retirements.map(({ member }) => member), progressed);
-  const unreadBy = Map.groupBy(unread, ({ to }) => to.toString());
-  let written = 0;
-  for (const { member, successor } of retirements) {
-    const messages = unreadBy.get(member.toString()) ?? [];
-    const facts = returnedFacts({ unread: messages, successor, now });
-    written += await store.append(facts.map((fact, index) => ({ fact, message: messages[index] })), progressed);
-    settled.settle({ member, successor });
-  }
-  return written;
+export function returnedToSenders(store, { grants, settled, now, progressed }) {
+  return answeredWalk(returningPass({ grants, settled, now }), {
+    [RETURN_ASKS.unread]: ({ members }) => store.unreadOf(members, progressed),
+    [RETURN_ASKS.append]: ({ decided }) => store.append(decided, progressed),
+  }, 'a pass over the retired members');
 }

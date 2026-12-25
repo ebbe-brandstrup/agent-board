@@ -1,4 +1,4 @@
-import { appendInCommits } from './undeliverable.mjs';
+import { appendInCommits } from './outcome-commits.mjs';
 
 /**
  * The local board's unread messages as its forwarder returns them: the store `returnedToSenders` takes.

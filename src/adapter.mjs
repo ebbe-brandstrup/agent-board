@@ -5,12 +5,11 @@ import { requireWithinLimit } from './text-limit.mjs';
  * arguments are `MemberId` values; message ids are text.
  *
  * A message is settled two ways, for two kinds of consumer. A consumer that listens settles what
- * it takes by acknowledging it (`take`), whatever became of the message. A member's receiver settles nothing: a
- * message is settled for its member once it is no longer unread (`isUnread`): by its read, which only the
- * session's own prompt-side event writes, or by its return to its sender, which the forwarder writes where
- * the member is retired. A receiver
- * commits each wake whole, with the messages it hands to its session's run, before making it
- * (`commitWake`), and never takes a message already handed to that run (`nextUnread`). A run is the session
+ * it takes by acknowledging it (`take`), whatever became of the message. A member's receiver settles
+ * nothing: a message is settled for its member once it is no longer unread (`isUnread`): by its read,
+ * which only the session's own prompt-side event writes, or by its return to its sender, which the
+ * forwarder writes where the member is retired. A receiver commits each wake whole, with the messages
+ * it hands to its session's run, before making it (`commitWake`), and never takes a message already handed to that run (`nextUnread`). A run is the session
  * as one holder keeps it, such as one process of its harness, and a new run starts with none of the
  * earlier runs were handed (`startRun`), since what was handed into a holder that has ended may have
  * ended with it. So a message is handed to each run of the member's sessions at most once, apart from a run's
@@ -21,8 +20,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  * A message the board holds and cannot read, as where its record was damaged, harms only those it
  * concerns. Where the board gives messages one after another (`take`, `nextUnread`, `posts`, `records`),
  * it gives in the message's place `{ id, unreadable }`, `unreadable` saying so without quoting anything
- * stored, and goes on to the next; it is acknowledged and marked read or returned as any other, and given until it
- * is. A request that names the one message and needs what cannot be read is refused `bad-record`, as
+ * stored, and goes on to the next; it is acknowledged and marked read or returned as any other, and
+ * given until it is. A request that names the one message and needs what cannot be read is refused `bad-record`, as
  * of the one message (`ofOneMessage`), at once, where the member may read the message, and is otherwise answered
  * as of a message the board does not hold. A fact the board holds and cannot read is held: a message
  * whose read cannot be read has been read, and one whose return cannot be read has been returned.
@@ -74,8 +73,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   `timeout` milliseconds where given; `undefined` when the wait ends with none. Acknowledgements do
  *   not count: only a read or a return settles a message here.
  * - `unreadCount(member, session, holder?)` resolves to how many messages `nextUnread` would give the
- *   current run of `session`, as `holder` holds it, now, one after another: those to the member that are unread
- *   and were not handed to the run.
+ *   current run of `session`, as `holder` holds it, now, one after another: those to the member that are
+ *   unread and were not handed to the run.
  * - `startRun(member, session, { holder, keptForItsHolder })` resolves once a new run of the member's
  *   `session` has started: the run was handed nothing, so `nextUnread` for it gives again each
  *   message that is unread. Where `keptForItsHolder` and the run is held by the

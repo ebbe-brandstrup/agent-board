@@ -288,6 +288,14 @@ test("the recipient's read is recorded by the recipient under the message's read
   assert.deepEqual(decided.records.map(({ id, fact, about, by, at }) => [id, fact, about.toString(), by.toString(), at]), [[P1.factId('read'), 'read', P1.toString(), 'run/critic', now]]);
 });
 
+test("A52 the recipient's read of a returned message is recorded beside the return, and is the message's outcome", () => {
+  const returned = newFact({ fact: 'returned', about: P1, by: critic, at: earlier, successor: lead });
+  const decided = decide(recordOf([logged, loggedDelivered, returned]), readEntry(critic, P1), { given: criticRetired });
+  assert.deepEqual(decided.records?.map(({ fact }) => fact), ['read']);
+  const { facts } = recordOf([logged, loggedDelivered, returned, ...decided.records]);
+  assert.deepEqual([Object.keys(facts(P1)).sort(), outcomeOf(facts(P1))], [['delivered', 'read', 'returned'], 'read']);
+});
+
 test('a read by a member that may read the message and was not sent it is refused as not-granted, and of a message the board does not hold as unknown-message', () => {
   assert.equal(refusedWith(decide(withLoggedPost(), readEntry(builder, P1))), 'not-granted');
   assert.equal(refusedWith(decide(withLoggedPost(), readEntry(critic, P2))), 'unknown-message');

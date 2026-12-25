@@ -18,8 +18,9 @@ export const THREAD_KINDS = Object.freeze(['conversation', ...UNCLAIMED]);
  *   filings: { agent: number, default: number, unfiled: number, aside: number },
  *   kind: 'conversation' | 'unfiled' | 'aside', participants: MemberId[] }>} Thread
  *   one thread as one member has it: what it is about; its first post, the one it is named for while
- *   that is in it, and its last, and who wrote the last; how many posts to the member are unread (`isUnread`); whether it is finished for the member; how
- *   many posts stand where each way of filing a turn put them; its kind, `unfiled` or `aside` while it
+ *   that is in it, and its last, and who wrote the last; how many posts to the member are unread
+ *   (`isUnread`); whether it is finished for the member; how many posts stand where each way of filing a
+ *   turn put them; its kind, `unfiled` or `aside` while it
  *   holds nothing but replies of that one mark that nobody has moved, and `conversation` otherwise, so a
  *   reader can keep those apart from the conversations; and the members its posts are from
  *   and to, the member included, in id order
@@ -45,7 +46,8 @@ export function currentThread(post, records) {
  * @param {MemberId} member
  * @param {{ id: BoardId, records: (Post | Fact | RecurringFact)[] }} thread its id, and in the
  *   board's order every post posted in it or filed into it at any time, with every fact that
- *   ends a post's being unread (`KINDS_ENDING_UNREAD`), every filing of those posts and every fact about the thread; records of other threads change nothing
+ *   ends a post's being unread (`KINDS_ENDING_UNREAD`), every filing of those posts and every fact about
+ *   the thread; records of other threads change nothing
  * @returns {Thread | undefined} undefined where no post from or to the member is in the thread
  */
 export function threadFor(member, { id, records }) {

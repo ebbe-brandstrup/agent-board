@@ -7,8 +7,8 @@ export const endsUnread = (column) => `${column} IN (${KINDS_ENDING_UNREAD.map((
 
 /**
  * Every change a decision records is stamped with the number of the commit that recorded it: a post,
- * a fact, a post's leaving its recipient's unread messages and its acknowledgement, and a refusal. So what the record held at any
- * commit, and what one commit changed, are read from the record as it is now.
+ * a fact, a post's leaving its recipient's unread messages and its acknowledgement, and a refusal. So
+ * what the record held at any commit, and what one commit changed, are read from the record as it is now.
  *
  * Posts and facts take their places, `seq`, in one order, the order they were recorded in, as what a
  * thread is depends on whether a post came before or after a fact about it.
@@ -19,8 +19,8 @@ export const endsUnread = (column) => `${column} IN (${KINDS_ENDING_UNREAD.map((
  * recipient's. A fact's `kind` is the key it is held under (`factKey`): its kind, or its number in its message's log. A post
  * holds the thread it was posted in, and a fact that files a post the thread it filed it in, so the
  * posts that were ever in a thread are read by key. A post's `left_unread_in` is the commit of the first fact
- * recorded of it that ends its being unread (`endsUnread`), which recording the fact sets. So a page of a source, a run of ordinals, is read by key, at a cost bounded by the page
- * and not by the member's history.
+ * recorded of it that ends its being unread (`endsUnread`), which recording the fact sets. So a page of a
+ * source, a run of ordinals, is read by key, at a cost bounded by the page and not by the member's history.
  */
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS posts (

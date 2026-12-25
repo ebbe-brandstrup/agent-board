@@ -38,8 +38,9 @@ const REFUSAL = { code: 'bad-record', what: "a member's wake record" };
  * whole, as it reads any run for a question that names no process.
  *
  * A record is a value: every change gives a new record and leaves the one it was given as it was.
- * Every change (`WAKE_RECORD_CHANGES`) first drops the messages the board holds as no longer unread, read or
- * returned, which no receiver asks about again, since neither is ever undone, so a record holds only what is unread.
+ * Every change (`WAKE_RECORD_CHANGES`) first drops the messages the board holds as no longer unread,
+ * read or returned, which no receiver asks about again, since neither is ever undone, so a record holds
+ * only what is unread.
  *
  * @typedef {Readonly<{ state: 'handed' | 'released', since: number }>} HandOver `since` in
  *   milliseconds since the epoch
