@@ -8,18 +8,18 @@ import { ownRecordOf } from './own-records.mjs';
  *
  * @param {object} client a member's client
  * @param {import('../member-id.mjs').MemberId} member
- * @param {(ids: string[]) => Promise<Set<string>>} readAmong which of the ids the record holds the
- *   board holds read
+ * @param {(ids: string[]) => Promise<Set<string>>} noLongerUnreadAmong which of the ids the
+ *   record holds are of messages no longer unread
  */
-export function wakeRecordsOf(client, member, readAmong) {
+export function wakeRecordsOf(client, member, noLongerUnreadAmong) {
   const { read, change } = ownRecordOf(client, member, { bucket: BUCKETS.wakes, empty: EMPTY_WAKE_RECORD, parse: parseWakeRecord, serialise: serialiseWakeRecord });
   return {
     read,
     /**
-     * @param {(record: object, read: Set<string>) => object | undefined} changeOf the record changed, given
-     *   the ids it holds that are read; undefined refuses the change
+     * @param {(record: object, noLongerUnread: Set<string>) => object | undefined} changeOf the record changed, given
+     *   the ids it holds of messages no longer unread; undefined refuses the change
      * @returns {Promise<boolean>} whether the record is as the change makes it
      */
-    change: async (changeOf) => (await change(async (record) => changeOf(record, await readAmong(handedIds(record))))) !== undefined,
+    change: async (changeOf) => (await change(async (record) => changeOf(record, await noLongerUnreadAmong(handedIds(record))))) !== undefined,
   };
 }

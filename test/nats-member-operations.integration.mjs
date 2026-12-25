@@ -23,6 +23,7 @@ import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/mem
 import { systemTiming } from './support/values/clock.mjs';
 import { memberRecordOf } from './support/places/nats/decided-records.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
+import { largeMailbox } from './support/places/nats/large-mailbox.mjs';
 
 /** The instant the case's wake is stamped with, taken from no clock. */
 const AT_MS = 1_700_000_000_000;
@@ -36,7 +37,7 @@ const RECORD_AT_MS = 4_102_444_800_000;
 /** A redelivery lease other than the board's default, as an installation that sets `leases.redelivery` has. */
 const CHANGED_REDELIVERY_MS = 45_000;
 
-const [builder, critic, recorder] = [MEMBERS.builder, MEMBERS.critic, RECORDER].map((id) => MemberId.parse(id));
+const [builder, critic, studioCritic, recorder] = [MEMBERS.builder, MEMBERS.critic, MEMBERS.studioCritic, RECORDER].map((id) => MemberId.parse(id));
 
 /**
  * Every operation of the NATS board's port, run against a real server as the member whose
@@ -129,6 +130,12 @@ describe("the NATS board's operations under each member's issued credential", ()
       recorders.post({ from: recorder, to: critic, text: 'hello?' }),
       (error) => error instanceof BoardRefusal && error.code === 'not-granted' && error.message === `${recorder} may not post to ${critic}`,
     );
+  });
+
+  test('A67 a member with more unread than the server keeps waiting for a connection is handed its oldest message', async () => {
+    const [oldest] = await largeMailbox(board.server, { from: builder, to: studioCritic });
+    const handed = await portOf(studioCritic).nextUnread(studioCritic, { session: SessionId.parse('a-large-mailbox') });
+    assert.equal(handed.id.toString(), oldest.toString());
   });
 
   const listenerOf = (member) => asAdmin((jsm) => jsm.consumers.info(STREAM, SUBJECTS.listener(member)));

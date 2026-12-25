@@ -5,13 +5,13 @@ import { askedAgain, reasking } from './asking-again.mjs';
 import { clockWhileOpen, closingOf, whileOpenOn } from './failures.mjs';
 import { bucketOptions, MARKER_TTL, STREAM } from './layout.mjs';
 import { publishedAndFlushed, pullOne, stateConsumer } from './listener-consumer.mjs';
-import { firstFrom, lastMessages, lastOn, pageFrom } from './stored-messages.mjs';
+import { firstFrom, lastMessages, lastOf, lastOn, pageFrom } from './stored-messages.mjs';
 import { following, listing } from './stream-views.mjs';
 import { atomicBatch, isWrittenOnce, isWrongLastSequence } from './stream-writes.mjs';
 
 /**
  * The client over a connection `connecting` made, and the few ways the board uses it: a get by
- * subject, a listing by filter, a page of what follows a place, a write
+ * subject, the first and the last on a filter, a listing by filter, a page of what follows a place, a write
  * once, one on the last message of a filter, an atomic batch, a pull of one message, a key-value
  * bucket. `whileOpen(work)` is the one way to run them: it gives what fails as a board refusal, and
  * ends with the connection (`whileOpenOn`).
@@ -48,8 +48,9 @@ export async function clientOver(nc, { server, inboxPrefix, views = () => [`view
     whileOpen,
     get: (stream, subject) => lastOn(jsm, stream, subject),
     first: (stream, filter, seq = 1) => firstFrom(jsm, stream, filter, seq),
+    last: (stream, filter) => lastOf(jsm, stream, filter),
     list: (stream, filter, options) => listing({ nc, jsm, inboxPrefix, views, clock }, stream, filter, options),
-    follow: (stream, filter, onEntry, deadline) => following({ nc, jsm, inboxPrefix, views, clock }, stream, filter, onEntry, deadline),
+    follow: (stream, filter, onEntry, deadline, options) => following({ nc, jsm, inboxPrefix, views, clock }, stream, filter, onEntry, deadline, options),
     /**
      * Writes to a subject that takes one message; resolves to undefined where it holds one already.
      * `unanswered()` is called for each ask the server leaves unanswered in time, which may have

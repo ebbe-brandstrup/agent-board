@@ -53,7 +53,7 @@ function boardOfMessages(count) {
 test('a pass over many followed messages reports progress after each message and each recipient, so no step of it grows with the board between two reports', async () => {
   const { store, asks, progressed } = boardOfMessages(40);
   const timing = { clock: { now: () => at(30) }, leases: { undeliverable: BOUND } };
-  const written = await undeliverableDecided(store, awaitedMessages(), { grants: NO_GRANTS, timing, here: NOWHERE, sayFault: () => {}, progressed });
+  const written = await undeliverableDecided(store, awaitedMessages({ posted: () => {} }), { grants: NO_GRANTS, timing, here: NOWHERE, sayFault: () => {}, progressed });
   assert.equal(written, 40);
   assert.ok(asks.most <= 2, `at most two asks of the board between two reports of progress, and there were ${asks.most}`);
 });

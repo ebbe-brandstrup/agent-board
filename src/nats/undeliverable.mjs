@@ -71,14 +71,8 @@ async function outcomeFactsAt(client, address) {
 }
 
 /**
- * Appends undeliverable facts the forwarder decided, each at the subject its identity gives it and
- * only where the board holds no read of its message by the moment the stream takes it: the write
- * expects no message on the subject of the outcome the recipient records (`RECIPIENTS_OUTCOME`), so a
- * read recorded since the decision was made leaves it unwritten, and the stream takes one message
- * per subject, so a fact another pass wrote leaves it unwritten too. So the stream's commit boundary, not
- * the moment the decision was made, settles whether a message read is given one. A write can expect one
- * subject empty, so a return recorded since the decision leaves both held, and `outcomeOf` gives the
- * return.
+ * Appends undeliverable facts the forwarder decided, each as `appendOutcome` does. A return recorded since
+ * the decision leaves both held, and `outcomeOf` gives the return.
  *
  * @param {object} client a forwarder's client
  * @param {{ fact: import('../records.mjs').Fact, address: { to: object, id: object, from: object } }[]} decided
@@ -90,16 +84,31 @@ async function outcomeFactsAt(client, address) {
 export async function appendUndeliverable(client, decided, progressed = async () => {}) {
   let written = 0;
   for (const { fact, address } of decided) {
-    if (await writtenUnlessRead(client, fact, address)) written += 1;
+    if (await appendOutcome(client, { fact, address })) written += 1;
     await progressed();
   }
   return written;
 }
 
-async function writtenUnlessRead(client, fact, address) {
+/**
+ * Appends an outcome the forwarder decided, at the subject its identity gives it and
+ * only where the board holds no read of its message by the moment the stream takes it: the write
+ * expects no message on the subject of the outcome the recipient records (`RECIPIENTS_OUTCOME`), so a
+ * read recorded since the decision was made leaves it unwritten, and the stream takes one message
+ * per subject, so a fact another pass wrote leaves it unwritten too. So the stream's commit boundary, not
+ * the moment the decision was made, settles whether a message read is given one. A write can expect one
+ * subject empty, so another of the forwarder's outcomes held of the message does not stop it.
+ *
+ * @param {object} client a forwarder's client
+ * @param {{ fact: import('../records.mjs').Fact, address: { to: object, id: object, from: object } }} decided
+ *   a fact of a kind in `OUTCOME_KINDS`, with the address of its message
+ * @returns {Promise<boolean>} whether it wrote it
+ * @throws what the server or the connection raised
+ */
+export async function appendOutcome(client, { fact, address }) {
   const unlessRead = { expect: { lastSubjectSequence: 0, lastSubjectSequenceSubject: SUBJECTS.fact(RECIPIENTS_OUTCOME, address) } };
   try {
-    return await client.writeOnce(SUBJECTS.fact('undeliverable', address), serialiseRecord(fact), unlessRead) !== undefined;
+    return await client.writeOnce(SUBJECTS.fact(fact.fact, address), serialiseRecord(fact), unlessRead) !== undefined;
   } catch (error) {
     if (isWrongLastSequence(error)) return false;
     throw error;

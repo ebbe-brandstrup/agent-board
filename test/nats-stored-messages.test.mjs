@@ -4,6 +4,7 @@ import { clientOver } from '../src/nats/board-client.mjs';
 import { settlingEveryRequest } from '../src/nats/settled-requests.mjs';
 import { headerOf, heldUnderTheFirst, lastMessages, textOf } from '../src/nats/stored-messages.mjs';
 import { isLive } from '../src/nats/stream-views.mjs';
+import { MAX_PAYLOAD_BYTES } from '../src/nats/layout.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -33,6 +34,7 @@ async function clientOfUnreadable() {
 const READS = {
   'the last on a subject': (client) => client.get('BOARD', 'board.post.x'),
   'the first on a filter': (client) => client.first('REQUESTS', 'req.a.*'),
+  'the last on a filter': (client) => client.last('REQUESTS', 'req.>'),
   'a listing': async (client) => (await client.list('KV_unread', '$KV.unread.x'))[0],
   'a follow': async (client) => {
     const given = [];
@@ -76,4 +78,13 @@ test('a look under several filters, one of which fails while the others hold not
     return filter === 'a' ? null : undefined;
   };
   await assert.rejects(heldUnderTheFirst(['a', 'b', 'c'], look), (error) => error === lost);
+});
+
+test("a listing without text gives each message's size as its header says it, and the most a message holds where the header is not there or is no size, and one with text gives none", async () => {
+  const saying = (size) => ({ get: (name) => (name === 'Nats-Msg-Size' ? size : '') });
+  const entries = [saying('1048576'), undefined, saying('many')].map((headers, index) => ({ subject: `$KV.unread.${index}`, seq: index + 1, headers }));
+  const client = await clientOver(connectionToUnreadBucket({ entries }), { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, systemClock));
+  const sizes = async (options) => (await client.list('KV_unread', '$KV.unread.>', options)).map(({ size }) => size);
+  assert.deepEqual(await sizes({ headersOnly: true }), [1048576, MAX_PAYLOAD_BYTES, MAX_PAYLOAD_BYTES]);
+  assert.deepEqual(await sizes(), [undefined, undefined, undefined]);
 });

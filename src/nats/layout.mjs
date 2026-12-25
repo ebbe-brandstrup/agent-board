@@ -21,7 +21,9 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  *   read by any member directly, and by the member itself also through the stream's leader, so its
  *   read after a write sees that write or a later one.
  * - `unread`: one entry per post, which the server copies from `BOARD` itself, keyed by the post's
- *   address; a member's receivers remove an entry once its read is held.
+ *   address; a member's receivers and the board's forwarders remove an entry once a read or a return of its
+ *   message is held. The two are not changed in one write, so an entry may stand for a message no longer
+ *   unread, and a reader asks the record whether it is.
  * - `wakes`: each member's wake record (`wake-record.mjs`) under its key, committed whole against
  *   the revision it was changed from, so a change made on an older revision is refused; read through
  *   the stream's leader, never a replica, so a read after a commit sees it.

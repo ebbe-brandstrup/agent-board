@@ -188,8 +188,18 @@ test("the forwarder writes and reads every member's list", () => {
 test("the forwarder writes the board and removes requests, and the installation's doors touch only the record of issued keys", () => {
   const forwarder = forwarderPermissions().pub.allow;
   assert.ok(forwarder.includes('board.>') && forwarder.includes('$JS.API.STREAM.MSG.DELETE.REQUESTS'));
-  assert.ok(!forwarder.some((subject) => subject.startsWith('req.') || subject.includes('$KV.unread') || subject.includes('STREAM.CREATE')));
+  assert.ok(!forwarder.some((subject) => subject.startsWith('req.') || subject.includes('STREAM.CREATE')));
   assert.ok(installationPermissions().pub.allow.every((subject) => subject.includes('issued')));
+});
+
+test("the forwarder removes unread entries, and writes no other key of a member's", () => {
+  const written = forwarderPermissions().pub.allow.filter((subject) => subject.startsWith('$KV.'));
+  assert.deepEqual(new Set(written), new Set(['$KV.forwarders.>', '$KV.addressable.>', '$KV.unread.>']));
+});
+
+test('the forwarder lists unread entries, and makes a consumer on nothing else', () => {
+  const ofConsumers = forwarderPermissions().pub.allow.filter((subject) => subject.includes('.CONSUMER.'));
+  assert.deepEqual(new Set(ofConsumers), new Set(['$JS.API.CONSUMER.CREATE.KV_unread', '$JS.API.CONSUMER.INFO.KV_unread.*', '$JS.API.CONSUMER.DELETE.KV_unread.*']));
 });
 
 test('the forwarder may read which members were issued credentials, and write nothing there', () => {

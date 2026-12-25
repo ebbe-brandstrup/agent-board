@@ -43,8 +43,9 @@ import { followedKey, mayBeDue, stillFollowed, undeliverableFacts } from './unde
  * Each look calls `progressed` after each message it reads of the store, so a look's length between
  * two calls does not grow with the number of messages followed.
  *
- * @param {{ posted?: (to: import('../member-id.mjs').MemberId) => void }} [told] `posted` is told the
- *   recipient of each message the store gives as posted, once, as the look that finds it does
+ * @param {{ posted: (to: import('../member-id.mjs').MemberId) => void }} told `posted` is told the
+ *   recipient of each message the store gives as posted, once, as the look that finds it does: the run's
+ *   `settledRetirements`, which returns no message posted to a retired member after it was settled unless told
  * @returns {{ due: (store: UndeliverableStore, at: { now: number, bound: number, sayFault: import('./faults-said.mjs').SayFault, progressed: () => Promise<void> }) => Promise<(FollowedMessage & { at: string, facts: Record<string, unknown> })[]>,
  *   settled: (message: FollowedMessage) => void, followedNow: (store: UndeliverableStore, progressed: () => Promise<void>) => Promise<(FollowedMessage & { at: string | undefined, facts: Record<string, unknown> })[]> }}
  *   `due` gives the messages followed that have no outcome and may be due their fact now, each with
@@ -53,7 +54,7 @@ import { followedKey, mayBeDue, stillFollowed, undeliverableFacts } from './unde
  *   outcome facts the store holds of it now. Both stop following each message whose facts they read
  *   holds its outcome.
  */
-export function awaitedMessages({ posted: toldOf = () => {} } = {}) {
+export function awaitedMessages({ posted: toldOf }) {
   let followed = new Map();
   let cursor;
   return {

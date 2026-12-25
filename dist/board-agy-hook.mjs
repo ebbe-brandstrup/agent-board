@@ -8277,17 +8277,17 @@ function publishedMessage(files, mark) {
   };
 }
 function lookUpOf({ member, head, messages, refusals }) {
-  const messageOf2 = (id) => messages.get(id.toString()) ?? NOT_SHOWN;
+  const messageOf3 = (id) => messages.get(id.toString()) ?? NOT_SHOWN;
   const addressed = (id) => {
-    const { address } = messageOf2(id);
+    const { address } = messageOf3(id);
     if (address === void 0) return void 0;
     return { ...address, acknowledged: address.to?.equals(member) === true && !head.unacknowledged.includes(id.toString()) };
   };
   return {
-    post: (id) => messageOf2(id).post(),
+    post: (id) => messageOf3(id).post(),
     addressed,
-    facts: (id) => messageOf2(id).facts(),
-    log: (id) => messageOf2(id).log(),
+    facts: (id) => messageOf3(id).facts(),
+    log: (id) => messageOf3(id).log(),
     refusal: (owner, name) => owner.equals(member) ? refusals.get(name) : void 0
   };
 }
@@ -10817,8 +10817,7 @@ function stillFollowed(followed, read2) {
 }
 
 // src/forwarder/undeliverable-pass.mjs
-function awaitedMessages({ posted: toldOf = () => {
-} } = {}) {
+function awaitedMessages({ posted: toldOf }) {
   let followed = /* @__PURE__ */ new Map();
   let cursor;
   return {
@@ -22035,11 +22034,12 @@ function statusOf(message) {
 // src/nats/stored-messages.mjs
 var [STORED_ON, STORED_AT2] = ["Nats-Subject", "Nats-Sequence"];
 function storedMessage(message, place = {}) {
-  const { seq, time } = place;
+  const { seq, time, size } = place;
   return Object.freeze({
     subject: "subject" in place ? place.subject : message.subject,
     seq,
     time,
+    size,
     reply: message.reply,
     data: message.data,
     get headers() {
@@ -22085,7 +22085,13 @@ async function lastOn(jsm, stream, subject) {
   return await answeredAsStored(ask, { subject, placeOf: ({ seq }) => ({ seq }) }) ?? null;
 }
 async function firstFrom(jsm, stream, filter, seq) {
-  const message = await jsm.streams.getMessage(stream, { next_by_subj: filter, seq });
+  return askedOfTheLeader(jsm, stream, { next_by_subj: filter, seq });
+}
+async function lastOf(jsm, stream, filter) {
+  return askedOfTheLeader(jsm, stream, { last_by_subj: filter });
+}
+async function askedOfTheLeader(jsm, stream, query) {
+  const message = await jsm.streams.getMessage(stream, query);
   return message === null ? null : storedMessage(withItsHeaders(message), { seq: message.seq });
 }
 async function lastMessages(nc, stream, filter, how) {
@@ -22146,6 +22152,7 @@ var LAPSE_MS = 5e3;
 var CONSUMER_EXISTS = 10148;
 var CATCH_UP_POLL_MS = 10;
 var VIEW_RETRY_MS = 50;
+var SIZE = "Nats-Msg-Size";
 async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter, { deliverPolicy, startSeq, headersOnly = false, onMessage, deadline: deadline2 }) {
   const inbox = createInbox(inboxPrefix);
   let received2 = 0;
@@ -22158,7 +22165,7 @@ async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter
   });
   let name;
   try {
-    name = await createdOnAFreeName(jsm, stream, views(), { filter_subject: filter, deliver_subject: inbox, ack_policy: "none", deliver_policy: deliverPolicy, ...startSeq === void 0 ? {} : { opt_start_seq: startSeq }, ...headersOnly ? { headers_only: true } : {}, inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline: deadline2 });
+    name = await createdOnAFreeName(jsm, stream, views(), { ...filteredBy(filter), deliver_subject: inbox, ack_policy: "none", deliver_policy: deliverPolicy, ...startSeq === void 0 ? {} : { opt_start_seq: startSeq }, ...headersOnly ? { headers_only: true } : {}, inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline: deadline2 });
   } finally {
     if (name === void 0) subscription.unsubscribe();
   }
@@ -22171,6 +22178,9 @@ async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter
       });
     }
   };
+}
+function filteredBy(filter) {
+  return Array.isArray(filter) ? { filter_subjects: filter } : { filter_subject: filter };
 }
 async function createdOnAFreeName(jsm, stream, names, config, { clock, deadline: deadline2 }) {
   for (; ; ) {
@@ -22200,12 +22210,12 @@ function isHeld2(error) {
   const code = error?.api_error?.err_code ?? error?.code;
   return code === CONSUMER_EXISTS;
 }
-async function listing(connection, stream, filter, { lastPerSubject = false, after, most = Infinity, headersOnly } = {}) {
+async function listing(connection, stream, filter, { lastPerSubject = false, after, most = Infinity, headersOnly = false } = {}) {
   const messages = [];
   const view = await delivering(connection, stream, filter, {
     ...deliveryFrom({ lastPerSubject, after }),
     headersOnly,
-    onMessage: (message) => messages.push(stored(message)),
+    onMessage: (message) => messages.push(stored(message, { headersOnly })),
     deadline: Infinity
   });
   try {
@@ -22219,13 +22229,18 @@ function deliveryFrom({ lastPerSubject, after }) {
   if (lastPerSubject) return { deliverPolicy: "last_per_subject" };
   return after === void 0 ? { deliverPolicy: "all" } : { deliverPolicy: "by_start_sequence", startSeq: after + 1 };
 }
-async function following(connection, stream, filter, onEntry, deadline2) {
-  return delivering(connection, stream, filter, { deliverPolicy: "last_per_subject", onMessage: (message) => onEntry(stored(message)), deadline: deadline2 });
+async function following(connection, stream, filter, onEntry, deadline2, { headersOnly = false } = {}) {
+  return delivering(connection, stream, filter, { deliverPolicy: "last_per_subject", headersOnly, onMessage: (message) => onEntry(stored(message, { headersOnly })), deadline: deadline2 });
 }
-function stored(message) {
+function stored(message, { headersOnly }) {
   const tokens2 = message.reply.split(".");
   const at = tokens2.length === 9 ? 5 : 7;
-  return storedMessage(message, { seq: Number(tokens2[at]), time: dateAt(Number(BigInt(tokens2[at + 2]) / 1000000n)) });
+  const place = { seq: Number(tokens2[at]), time: dateAt(Number(BigInt(tokens2[at + 2]) / 1000000n)) };
+  return storedMessage(message, headersOnly ? { ...place, size: sizeSaid(message) } : place);
+}
+function sizeSaid(message) {
+  const said2 = headerOf(storedMessage(message), SIZE);
+  return /^\d+$/.test(said2 ?? "") ? Number(said2) : MAX_PAYLOAD_BYTES;
 }
 function isLive3(message) {
   const operation = headerOf(message, "KV-Operation");
@@ -22294,8 +22309,9 @@ async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid
     whileOpen,
     get: (stream, subject) => lastOn(jsm, stream, subject),
     first: (stream, filter, seq = 1) => firstFrom(jsm, stream, filter, seq),
+    last: (stream, filter) => lastOf(jsm, stream, filter),
     list: (stream, filter, options) => listing({ nc, jsm, inboxPrefix, views, clock }, stream, filter, options),
-    follow: (stream, filter, onEntry, deadline2) => following({ nc, jsm, inboxPrefix, views, clock }, stream, filter, onEntry, deadline2),
+    follow: (stream, filter, onEntry, deadline2, options) => following({ nc, jsm, inboxPrefix, views, clock }, stream, filter, onEntry, deadline2, options),
     /**
      * Writes to a subject that takes one message; resolves to undefined where it holds one already.
      * `unanswered()` is called for each ask the server leaves unanswered in time, which may have
@@ -22679,6 +22695,8 @@ var SUBJECTS = Object.freeze({
   labelIn: (subject) => subject.split(".").slice(2).join("."),
   memberIn: (subject) => subject.split(".")[1],
   request: (owner, slot) => `req.${digest2(owner)}.${slot}`,
+  requests: "req.>",
+  requestOwner: (subject) => subject.split(".")[1],
   parsePost: (subject) => {
     if (typeof subject !== "string" || !subject.startsWith("board.post.")) throw notA("post subject", subject);
     return parseAddress(subject.slice("board.post.".length), "post subject");
@@ -22873,6 +22891,9 @@ function forwarderPermissions() {
         "thread.>",
         `$KV.${BUCKETS.forwarders}.>`,
         `$KV.${BUCKETS.addressable}.>`,
+        `$KV.${BUCKETS.unread}.>`,
+        `${API}.CONSUMER.CREATE.KV_${BUCKETS.unread}`,
+        ...["INFO", "DELETE"].map((verb) => `${API}.CONSUMER.${verb}.KV_${BUCKETS.unread}.*`),
         `${API}.STREAM.INFO.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}.>`,
@@ -23481,7 +23502,7 @@ function requireOwn(client, member, what) {
 }
 
 // src/nats/unread-walk.mjs
-var ASKS3 = Object.freeze({ timeLeft: "time-left", read: "read", settle: "settle", post: "post" });
+var ASKS3 = Object.freeze({ timeLeft: "time-left", noLongerUnread: "no-longer-unread", settle: "settle", post: "post" });
 function* lookWalk(entries, passing) {
   let worked = false;
   for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
@@ -23489,7 +23510,7 @@ function* lookWalk(entries, passing) {
     if (address !== void 0 && passing.has(address.id.toString())) continue;
     if (worked && !(yield { ask: ASKS3.timeLeft })) return void 0;
     worked = true;
-    if (address === void 0 || (yield { ask: ASKS3.read, address })) {
+    if (address === void 0 || (yield { ask: ASKS3.noLongerUnread, address })) {
       yield { ask: ASKS3.settle, key };
       continue;
     }
@@ -23550,15 +23571,15 @@ async function appendUndeliverable(client, decided2, progressed = async () => {
 }) {
   let written = 0;
   for (const { fact, address } of decided2) {
-    if (await writtenUnlessRead(client, fact, address)) written += 1;
+    if (await appendOutcome(client, { fact, address })) written += 1;
     await progressed();
   }
   return written;
 }
-async function writtenUnlessRead(client, fact, address) {
+async function appendOutcome(client, { fact, address }) {
   const unlessRead = { expect: { lastSubjectSequence: 0, lastSubjectSequenceSubject: SUBJECTS.fact(RECIPIENTS_OUTCOME, address) } };
   try {
-    return await client.writeOnce(SUBJECTS.fact("undeliverable", address), serialiseRecord(fact), unlessRead) !== void 0;
+    return await client.writeOnce(SUBJECTS.fact(fact.fact, address), serialiseRecord(fact), unlessRead) !== void 0;
   } catch (error) {
     if (isWrongLastSequence(error)) return false;
     throw error;
@@ -23577,6 +23598,34 @@ async function wakeRecordAsRead2(client, member) {
   }
 }
 
+// src/nats/returning.mjs
+var UNREAD_PREFIX2 = `$KV.${BUCKETS.unread}.`;
+function natsReturnStore(client, sayFault) {
+  return {
+    unreadOf: async (members, progressed) => {
+      const entries = await client.list(`KV_${BUCKETS.unread}`, members.map((member) => `${UNREAD_PREFIX2}${SUBJECTS.unreadOf(member)}`), { lastPerSubject: true, headersOnly: true });
+      await progressed();
+      return entries.filter(isLive3).map((entry) => messageOf2(entry, sayFault)).filter((message) => message !== void 0);
+    },
+    append: async (decided2, progressed) => {
+      let written = 0;
+      for (const { fact, message: { address } } of decided2) {
+        if (await appendOutcome(client, { fact, address })) written += 1;
+        await client.removeKey(BUCKETS.unread, keyOf2(address));
+        await progressed();
+      }
+      return written;
+    }
+  };
+}
+function messageOf2({ subject }, sayFault) {
+  const address = addressOrUndefined(subject.slice(UNREAD_PREFIX2.length));
+  if (address !== void 0) return { id: address.id, to: address.to, address };
+  sayFault(subject, new BoardRefusal("bad-record", "its key names no message"));
+  return void 0;
+}
+var keyOf2 = (address) => SUBJECTS.post(address).slice("board.post.".length);
+
 // src/forwarder/step-fault.mjs
 function stepFaultComesTo({ stop, fromReportingProgress, ofTheBoard }) {
   if (stop) return "stopped";
@@ -23591,7 +23640,8 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
   const holder = randomBytes7(8).toString("hex");
   const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server);
   const issued = issuedMembers();
-  const awaited = awaitedMessages();
+  const settled = settledRetirements();
+  const awaited = awaitedMessages(settled);
   const lists = publishedLists();
   const sayFault = sayingOnce(emit2);
   const putRecord = () => connection.whileOpen(async (client) => {
@@ -23608,7 +23658,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
     },
     open: async () => {
     },
-    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsFolder: grants, issued, awaited, lists, sayFault, progressed, stopped }, timing)),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsFolder: grants, issued, settled, awaited, lists, sayFault, progressed, stopped }, timing)),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
@@ -23636,7 +23686,7 @@ async function forwarderRecords(client) {
   }
   return found;
 }
-async function forwardOnce2(client, { grantsFolder, issued, awaited, lists, sayFault, progressed, stopped }, timing) {
+async function forwardOnce2(client, { grantsFolder, issued, settled, awaited, lists, sayFault, progressed, stopped }, timing) {
   const reported = reportedSteps(progressed);
   const step = (at, work) => steppedPast(work, { at, sayFault, stopped, reported });
   const theLists = "the lists of whom each member may address";
@@ -23646,11 +23696,24 @@ async function forwardOnce2(client, { grantsFolder, issued, awaited, lists, sayF
   if (followed.stopped || (await step(theLists, () => lists.publish(client, grants, reported.progressed))).stopped) return { ...nothing, stopped: true };
   const decided2 = { ...await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) }), faults: grants.faults };
   if (decided2.stopped) return decided2;
-  const undeliverable = await step("the messages no session was in reach to read", () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed: reported.progressed }));
-  if (undeliverable.stopped) return { ...decided2, stopped: true };
-  decided2.pass.recorded += undeliverable.value ?? 0;
-  const published = await step("the entries of threads", () => threadsPublished(client, { sayFault, progressed: reported.progressed }));
-  return published.stopped ? { ...decided2, stopped: true } : decided2;
+  const { recorded: recorded2, ...ended2 } = await stepsAfterRequests(client, { grants, settled, awaited, sayFault, progressed, stopped }, timing);
+  decided2.pass.recorded += recorded2;
+  return { ...decided2, ...ended2 };
+}
+async function stepsAfterRequests(client, { grants, settled, awaited, sayFault, progressed, stopped }, timing) {
+  const reported = reportedSteps(progressed);
+  const steps = [
+    ["the messages of retired members", () => returnedToSenders(natsReturnStore(client, sayFault), { grants, settled, now: timeText(timing.clock.now()), progressed: reported.progressed })],
+    ["the messages no session was in reach to read", () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed: reported.progressed })],
+    ["the entries of threads", () => threadsPublished(client, { sayFault, progressed: reported.progressed })]
+  ];
+  let recorded2 = 0;
+  for (const [at, work] of steps) {
+    const made = await steppedPast(work, { at, sayFault, stopped, reported });
+    if (made.stopped) return { recorded: recorded2, stopped: true };
+    recorded2 += made.value ?? 0;
+  }
+  return { recorded: recorded2 };
 }
 async function steppedPast(work, { at, sayFault, stopped, reported }) {
   try {
@@ -23681,20 +23744,37 @@ async function decidedUnder(client, { grants, issued, sayFault, progressed, stop
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
   const run2 = { grants, sayFault, now };
   try {
+    const last = await lastWaiting(client, sayFault);
+    if (last === null) return { pass };
     const fromIssued = await ofAReadPastFaults(() => issued.since(client, sayFault), { at: "whom credentials were issued to", sayFault, otherwise: () => [] });
-    for (const owner of membersToDecide(requesters(grants), fromIssued)) {
-      const requests = await ofAReadPastFaults(() => requestsOf2(client, owner), { at: `the requests of ${owner}`, sayFault, otherwise: () => [] });
-      for (const request of requests) {
-        const outcome2 = await settledPastFaults(client, request, owner, run2);
-        if (Object.hasOwn(pass, outcome2)) pass[outcome2] += 1;
-        await progressed();
-      }
+    const owners = byDigest(membersToDecide(requesters(grants), fromIssued));
+    for await (const request of waitingThrough(client, last.seq, sayFault)) {
+      const owner = owners.get(SUBJECTS.requestOwner(request.subject));
+      const outcome2 = owner === void 0 ? void 0 : await settledPastFaults(client, request, owner, run2);
+      if (Object.hasOwn(pass, outcome2)) pass[outcome2] += 1;
+      await progressed();
     }
   } catch (error) {
     if (!stopped(error)) throw error;
     return { pass, stopped: true };
   }
   return { pass };
+}
+var endingTheWalk = (sayFault) => ({ at: "the requests that wait", sayFault, otherwise: () => null });
+function lastWaiting(client, sayFault) {
+  return ofAReadPastFaults(() => client.last(REQUESTS2, SUBJECTS.requests), endingTheWalk(sayFault));
+}
+async function* waitingThrough(client, through, sayFault) {
+  for (let from = 1; from <= through; ) {
+    const place = from;
+    const request = await ofAReadPastFaults(() => client.first(REQUESTS2, SUBJECTS.requests, place), endingTheWalk(sayFault));
+    if (request === null || request.seq > through) return;
+    yield request;
+    from = request.seq + 1;
+  }
+}
+function byDigest(members) {
+  return new Map(members.map((member) => [SUBJECTS.requestOwner(SUBJECTS.request(member, 0)), member]));
 }
 async function settledPastFaults(client, request, owner, { grants, sayFault, now }) {
   const met = { at: `a request of ${owner}`, sayFault };
@@ -23759,20 +23839,9 @@ function nameOf(request, { owner, sayFault }) {
     return name;
   }, sayFault).value ?? "";
 }
-async function requestsOf2(client, owner) {
-  const requests = [];
-  let seq = 1;
-  while (requests.length < SLOTS) {
-    const next = await client.first(REQUESTS2, SUBJECTS.requestsOf(owner), seq);
-    if (next === null) break;
-    requests.push(next);
-    seq = next.seq + 1;
-  }
-  return requests;
-}
 
 // src/nats/request-slots.mjs
-function requestsOf3(connection, clock, { held, posted }) {
+function requestsOf2(connection, clock, { held, posted }) {
   const step = (work) => async (...args) => {
     const client = await connection.open();
     return client.whileOpen(work(client, ...args));
@@ -23866,7 +23935,7 @@ async function thread(client, id) {
 // src/nats/unread.mjs
 function unreadOf(client, member, wakes) {
   const { clock } = client;
-  const isRead = (address) => isHeldAt(client, SUBJECTS.fact("read", address));
+  const isNoLongerUnread = async (address) => (await Promise.all(KINDS_ENDING_UNREAD.map((kind) => isHeldAt(client, SUBJECTS.fact(kind, address))))).includes(true);
   const handedToRun = async ({ session, holder }) => handedTo((await wakes.read()).record, session, holder);
   async function next(run2, deadline2, except) {
     const entries = /* @__PURE__ */ new Map();
@@ -23878,7 +23947,7 @@ function unreadOf(client, member, wakes) {
       if (isLive3(entry)) entries.set(key, entry.seq);
       else entries.delete(key);
       changed2();
-    }, deadline2);
+    }, deadline2, { headersOnly: true });
     if (view === void 0) return void 0;
     try {
       await view.caughtUp();
@@ -23909,7 +23978,7 @@ function unreadOf(client, member, wakes) {
   function firstNotIn(passing, entries, deadline2) {
     return answeredWalk(lookWalk(entries, passing), {
       [ASKS3.timeLeft]: () => clock.now() < deadline2,
-      [ASKS3.read]: ({ address }) => isRead(address),
+      [ASKS3.noLongerUnread]: ({ address }) => isNoLongerUnread(address),
       [ASKS3.settle]: async ({ key }) => {
         await client.removeKey(BUCKETS.unread, key);
         entries.delete(key);
@@ -23925,26 +23994,26 @@ function unreadOf(client, member, wakes) {
     let waiting = 0;
     for (const address of await liveAddresses()) {
       if (known.has(address.id.toString())) continue;
-      if (!await isRead(address)) waiting += 1;
+      if (!await isNoLongerUnread(address)) waiting += 1;
     }
     return waiting;
   }
-  async function readAmong(ids) {
+  async function noLongerUnreadAmong2(ids) {
     if (ids.length === 0) return /* @__PURE__ */ new Set();
     const live = new Map((await liveAddresses()).map((address) => [address.id.toString(), address]));
-    const read2 = /* @__PURE__ */ new Set();
+    const noLongerUnread = /* @__PURE__ */ new Set();
     for (const id of ids) {
       const address = live.get(id);
-      if (address === void 0 || await isRead(address)) read2.add(id);
+      if (address === void 0 || await isNoLongerUnread(address)) noLongerUnread.add(id);
     }
-    return read2;
+    return noLongerUnread;
   }
   async function liveAddresses() {
     const prefix = `$KV.${BUCKETS.unread}.`;
-    const listed2 = await client.list(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true });
+    const listed2 = await client.list(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true, headersOnly: true });
     return listed2.filter(isLive3).map(({ subject }) => addressOrUndefined(subject.slice(prefix.length))).filter((address) => address !== void 0);
   }
-  return { next, count, readAmong };
+  return { next, count, noLongerUnreadAmong: noLongerUnreadAmong2 };
 }
 
 // src/nats/own-records.mjs
@@ -23973,16 +24042,16 @@ function ownRecordOf(client, member, { bucket, empty, parse, serialise }) {
 }
 
 // src/nats/wake-records.mjs
-function wakeRecordsOf(client, member, readAmong) {
+function wakeRecordsOf(client, member, noLongerUnreadAmong2) {
   const { read: read2, change: change2 } = ownRecordOf(client, member, { bucket: BUCKETS.wakes, empty: EMPTY_WAKE_RECORD, parse: parseWakeRecord, serialise: serialiseWakeRecord });
   return {
     read: read2,
     /**
-     * @param {(record: object, read: Set<string>) => object | undefined} changeOf the record changed, given
-     *   the ids it holds that are read; undefined refuses the change
+     * @param {(record: object, noLongerUnread: Set<string>) => object | undefined} changeOf the record changed, given
+     *   the ids it holds of messages no longer unread; undefined refuses the change
      * @returns {Promise<boolean>} whether the record is as the change makes it
      */
-    change: async (changeOf) => await change2(async (record) => changeOf(record, await readAmong(handedIds(record)))) !== void 0
+    change: async (changeOf) => await change2(async (record) => changeOf(record, await noLongerUnreadAmong2(handedIds(record)))) !== void 0
   };
 }
 
@@ -24035,7 +24104,7 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
 }
 function withReceiversParts(made) {
   const unreadRef = {};
-  const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
+  const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.noLongerUnreadAmong(ids));
   unreadRef.unread = unreadOf(made, made.member, wakes);
   const turns = ownRecordOf(made, made.member, { bucket: BUCKETS.turns, empty: EMPTY_TURN_RECORD, parse: parseTurnRecord, serialise: serialiseTurnRecord });
   return { ...made, unread: unreadRef.unread, wakes, turns };
@@ -24051,7 +24120,7 @@ async function post2(client, connection, { from, to, text: text2, id, recordedBy
   const request = postRequest({ to, text: text2, ...given4, recordFrom: recordedBy === void 0 ? void 0 : from });
   const asked = { message: id ?? BoardId.fresh(timing.clock) };
   const address = { to: request.to, id: asked.message, from };
-  const door = requestsOf3(connection, timing.clock, {
+  const door = requestsOf2(connection, timing.clock, {
     held: (now) => postAt(now, address),
     posted: async (now) => (await readableMessage(now, asked.message))?.post()
   });
@@ -24064,14 +24133,14 @@ async function markRead2(client, connection, id, reader, timing) {
   const found = await client.whileOpen(shownMessage(client, message));
   refuseUnlessRecipient({ to: found.isToTheMember ? client.member : void 0 }, reader, message);
   const asked = { message, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
-  const door = requestsOf3(connection, timing.clock, { held: async (now) => await isHeldAt(now, found.subjectOf("read")) || void 0 });
+  const door = requestsOf2(connection, timing.clock, { held: async (now) => await isHeldAt(now, found.subjectOf("read")) || void 0 });
   return submitRead(door, asked, readRequest(), { timing, reachWithin: timing.leases.connection });
 }
 async function recordInTheLog2(client, connection, member, { about, request }, timing) {
   requireCaller(client, member);
   const asked = { message: about, fact: ASKS[request.kind], attempt: BoardId.fresh(timing.clock) };
   const outcome2 = SUBJECTS.done(member, requestFileName(asked));
-  const door = requestsOf3(connection, timing.clock, { held: async (now) => await isHeldAt(now, outcome2) || void 0 });
+  const door = requestsOf2(connection, timing.clock, { held: async (now) => await isHeldAt(now, outcome2) || void 0 });
   return submitRead(door, asked, request, { timing, reachWithin: timing.leases.connection });
 }
 async function listFor(client, reader) {
@@ -24139,11 +24208,11 @@ async function unreadCount2(client, member, session, holder) {
 }
 async function commitWake(client, member, { session, ids, at, follows, holder }) {
   requireCaller(client, member);
-  return client.wakes.change((record, read2) => withWake(record, { session, ids, at, follows, holder }, read2));
+  return client.wakes.change((record, noLongerUnread) => withWake(record, { session, ids, at, follows, holder }, noLongerUnread));
 }
 async function releaseHandOver(client, member, { session, ids, holder }) {
   requireCaller(client, member);
-  await client.wakes.change((record, read2) => withHandOverReleased(record, { session, ids, holder }, read2));
+  await client.wakes.change((record, noLongerUnread) => withHandOverReleased(record, { session, ids, holder }, noLongerUnread));
 }
 async function lastWake(client, member) {
   requireCaller(client, member);
@@ -24159,7 +24228,7 @@ async function changeTurn(client, member, change2) {
 }
 async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
   requireCaller(client, member);
-  await client.wakes.change((record, read2) => withRunStarted(record, { session, holder, keptForItsHolder }, read2));
+  await client.wakes.change((record, noLongerUnread) => withRunStarted(record, { session, holder, keptForItsHolder }, noLongerUnread));
 }
 async function runSuperseded(client, member, session, holder) {
   requireCaller(client, member);

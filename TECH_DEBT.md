@@ -25,10 +25,11 @@ streams of that member's own, so a sequence counts only what the member may read
 A waiting receiver looks for its member's unread messages and checks that it is still the armed receiver once a slice,
 twice a second; each look makes, reads and removes a consumer of the member's own, so a view's name is held no longer
 than the look, and each check reads the member's record the same way, through a consumer the stream's leader answers, so
-it sees the receiver's own arming. A forwarder asks once a pass, for each member the grants define, whether its slots
-hold a request. The cost follows the number of waiting receivers and members, never the board's history. Revisit when an
-installation has enough members that this load shows on its server: a receiver would then wait on a subscription the
-server wakes, and a forwarder on one consumer of every slot.
+it sees the receiver's own arming. A forwarder asks once a pass whether any request waits, however many members there
+are, and once for each other thing it follows, such as what was posted since. The cost follows the number of waiting
+receivers and of forwarders, never the board's history. Revisit when an
+installation has enough waiting receivers that this load shows on its server: a receiver would then wait on a
+subscription the server wakes, and a forwarder on one consumer of every slot.
 
 ## Where members are distinct operating-system users, one member can claim a post id another queued
 
@@ -320,10 +321,11 @@ bounds little: each of those consumers costs the server milliseconds with a cred
 takes seconds a pass. Revisit if a server's load from recorders is seen, or when recording hundreds of members;
 following the filters with one long-lived consumer each, as the listener does, would make an idle pass free.
 
-## On NATS, counting a member's waiting messages costs one request per unread entry
+## On NATS, counting a member's waiting messages costs two requests per unread entry
 
 When a receiver wakes a session it says how many more messages wait, and on NATS that count asks the server about
-each of the member's unread entries not handed to the run, with no time bound. Entries whose read the board holds
+each of the member's unread entries not handed to the run, whether its message was read and whether it was returned,
+the two asked together, with no time bound. Entries whose read or return the board holds
 are counted out but not removed, so until looks drain them the count's cost grows with that backlog. A look itself is
 bounded by its deadline and removes what it passes, so the backlog shrinks with each wait, and the count runs once
 per wake. Revisit if a wake is seen to lag on a member with a large backlog; the count could stop at the frame's

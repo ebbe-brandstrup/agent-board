@@ -74,29 +74,37 @@ const KEYS_OF_UNREAD = '$KV.unread.';
  * once and records each request's subject in `asked`, in order, so a case counts what a NATS module
  * asks of the server. A get by subject answers the record stored there, or that there is none. A
  * write to one of the bucket's keys, as a key's removal is, is taken, and the key it names is added
- * to `removed`. Any other request is answered that nothing is there. A view made on the bucket is
+ * to `removed`. A write of a record of the board's is taken into `stored`. Each view made is noted in
+ * `made`, by the configuration it was made with. Any other request is answered that nothing is there. A view made on the bucket is
  * handed its first `handedAtOnce` entries as it is made, and the rest once it is asked about, whose
  * answer says until then that they are pending, as a server does whose messages are still on their
  * way to the view.
  *
- * @param {{ entries: { subject: string, seq: number }[], stored?: Map<string, string>, handedAtOnce?: number }} held
+ * @param {{ entries: { subject: string, seq: number, headers?: object }[], stored?: Map<string, string>, handedAtOnce?: number }} held
  */
 export function connectionToUnreadBucket({ entries, stored = new Map(), handedAtOnce = entries.length }) {
   const asked = [];
   const removed = [];
+  const made = [];
   const deliveries = new Map();
   const views = new Map();
   const handOver = (view, part) => {
-    for (const { subject, seq } of part) {
+    for (const { subject, seq, headers } of part) {
       view.delivered += 1;
-      deliveries.get(view.inbox)?.({ subject, reply: `$JS.ACK.KV_unread.${view.name}.1.${seq}.${view.delivered}.1765188000000000000.0`, headers: undefined, data: encoded(''), string: () => '' });
+      deliveries.get(view.inbox)?.({ subject, reply: `$JS.ACK.KV_unread.${view.name}.1.${seq}.${view.delivered}.1765188000000000000.0`, headers, data: encoded(''), string: () => '' });
     }
   };
-  const answer = (subject, body) => {
+  const answer = (subject, data) => {
+    if (subject.startsWith('board.')) {
+      stored.set(subject, data);
+      return apiReply({ stream: 'BOARD', seq: stored.size });
+    }
+    const body = data?.length > 0 ? JSON.parse(new TextDecoder().decode(data)) : undefined;
     const [, , kind, verb, , name] = subject.split('.');
     if (kind === 'CONSUMER' && verb === 'CREATE') {
       const view = { name: body.config.name, inbox: body.config.deliver_subject, delivered: 0, held: entries.slice(handedAtOnce) };
       views.set(view.name, view);
+      made.push(body.config);
       handOver(view, entries.slice(0, handedAtOnce));
       return apiReply(consumerInfo(view.name, { pending: view.held.length, delivered: view.delivered }));
     }
@@ -120,6 +128,7 @@ export function connectionToUnreadBucket({ entries, stored = new Map(), handedAt
   return {
     asked,
     removed,
+    made,
     options: { inboxPrefix: '_INBOX' },
     features: { get: () => ({ min: '0', ok: true }) },
     isClosed: () => false,
@@ -132,7 +141,7 @@ export function connectionToUnreadBucket({ entries, stored = new Map(), handedAt
     },
     request: async (subject, data) => {
       asked.push(subject);
-      return answer(subject, data?.length > 0 ? JSON.parse(new TextDecoder().decode(data)) : undefined);
+      return answer(subject, data);
     },
   };
 }

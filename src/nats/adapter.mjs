@@ -119,7 +119,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
 /** A connection's client, with the member's unread messages, wake record and turn record kept over it. */
 function withReceiversParts(made) {
   const unreadRef = {};
-  const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
+  const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.noLongerUnreadAmong(ids));
   unreadRef.unread = unreadOf(made, made.member, wakes);
   const turns = ownRecordOf(made, made.member, { bucket: BUCKETS.turns, empty: EMPTY_TURN_RECORD, parse: parseTurnRecord, serialise: serialiseTurnRecord });
   return { ...made, unread: unreadRef.unread, wakes, turns };
@@ -272,12 +272,12 @@ async function unreadCount(client, member, session, holder) {
 
 async function commitWake(client, member, { session, ids, at, follows, holder }) {
   requireCaller(client, member);
-  return client.wakes.change((record, read) => withWake(record, { session, ids, at, follows, holder }, read));
+  return client.wakes.change((record, noLongerUnread) => withWake(record, { session, ids, at, follows, holder }, noLongerUnread));
 }
 
 async function releaseHandOver(client, member, { session, ids, holder }) {
   requireCaller(client, member);
-  await client.wakes.change((record, read) => withHandOverReleased(record, { session, ids, holder }, read));
+  await client.wakes.change((record, noLongerUnread) => withHandOverReleased(record, { session, ids, holder }, noLongerUnread));
 }
 
 async function lastWake(client, member) {
@@ -297,7 +297,7 @@ async function changeTurn(client, member, change) {
 
 async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
   requireCaller(client, member);
-  await client.wakes.change((record, read) => withRunStarted(record, { session, holder, keptForItsHolder }, read));
+  await client.wakes.change((record, noLongerUnread) => withRunStarted(record, { session, holder, keptForItsHolder }, noLongerUnread));
 }
 
 async function runSuperseded(client, member, session, holder) {

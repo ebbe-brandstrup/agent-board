@@ -295,7 +295,7 @@ still asks the server a few times a second" is corrected: a forwarder asks once 
 the members. A run that starts lists all retired members at once, which took the server about 4 ms for 200 of them and
 65 ms for 1,000.
 
-- [ ] **Failing cases,** in `test/nats-returning.test.mjs`, over the wire's stand-in: `returning a member's messages
+- [x] **Failing cases,** in `test/nats-returning.test.mjs`, over the wire's stand-in: `returning a member's messages
   reports progress after each, however many there are`; `A65 the unread entries of all retired members
   are one listing, which asks for no message's text, and none is made where every one is settled`; `a fault of the board's own work in returning is said, and the undeliverable step
   still runs`, over the pass's steps after its requests, which `src/nats/forwarding.mjs` exports for it as it does
@@ -303,15 +303,15 @@ the members. A run that starts lists all retired members at once, which took the
   nobody`. In `test/nats-forwarding.test.mjs`: `A66 a pass asks once for waiting requests where
   there are none, however many the members`; `A66 a pass decides every request that waited as it began, oldest first, past
   any that stay in their slots, and none written since`.
-- [ ] **Failing real-system case,** in `test/nats-member-operations.integration.mjs`: `A67 a member with more unread than
+- [x] **Failing real-system case,** in `test/nats-member-operations.integration.mjs`: `A67 a member with more unread than
   the server keeps waiting for a connection is handed its oldest message`: eighty posts of 1 MiB, in a fixture A65 shares.
-- [ ] **Failing cases,** in `test/board-port-nats.integration.mjs`, the return recorded as `recordedAsDecided` does, which
+- [x] **Failing cases,** in `test/board-port-nats.integration.mjs`, the return recorded as `recordedAsDecided` does, which
   leaves the entry: `A54 a returned message whose entry was left behind is neither counted nor handed over, its member not
   retired`; `A53 the next forwarder's first pass takes a retired member's left entry off the list`; `A68 a message another forwarder
   recorded for a member after its retirement was settled is returned`.
-- [ ] **Failing case,** in `test/nats-permissions.test.mjs`: `the forwarder removes unread entries, and writes no other
+- [x] **Failing case,** in `test/nats-permissions.test.mjs`: `the forwarder removes unread entries, and writes no other
   key of a member's`. The existing case that a forwarder holds no `$KV.unread` subject changes with it.
-- [ ] **Run** `node --test test/nats-returning.test.mjs test/nats-unread.test.mjs test/nats-permissions.test.mjs test/nats-undeliverable.test.mjs
+- [x] **Run** `node --test test/nats-returning.test.mjs test/nats-unread.test.mjs test/nats-permissions.test.mjs test/nats-undeliverable.test.mjs
   test/nats-forwarding.test.mjs test/nats-member-operations.integration.mjs test/board-port-nats.integration.mjs`; fail,
   implement, green. **Build. Commit.**
 

@@ -61,6 +61,8 @@ const ID_TOKEN = { post: 3, fact: 4 };
  *   entry of one thread whatever its label (`threadEntryOf`), and those of the labels `labels` admits, each part
  *   not given being any (`threadEntriesListed`). `entriesOfThread(id)` is every member's entry of one
  *   thread; `labelIn(subject)` and `memberIn(subject)` read an entry's subject back. `threadsFollowed` is the cursor's subject.
+ * - `requests`: the filter of every member's slots; `requestOwner(subject)` reads the digest of the member
+ *   whose slot such a subject is.
  * - `requestsOf(member)`, `refusalsOf(member)`, `doneOf(member)`: a member's slots, the refusals of its
  *   requests, and those of its requests that were recorded and leave their outcome there.
  * - `memberKey(member)`: a member's key in the `presence`, `wakes` and `addressable` buckets.
@@ -96,6 +98,8 @@ export const SUBJECTS = Object.freeze({
   labelIn: (subject) => subject.split('.').slice(2).join('.'),
   memberIn: (subject) => subject.split('.')[1],
   request: (owner, slot) => `req.${digest(owner)}.${slot}`,
+  requests: 'req.>',
+  requestOwner: (subject) => subject.split('.')[1],
   parsePost: (subject) => {
     if (typeof subject !== 'string' || !subject.startsWith('board.post.')) throw notA('post subject', subject);
     return parseAddress(subject.slice('board.post.'.length), 'post subject');
