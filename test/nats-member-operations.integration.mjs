@@ -4,6 +4,7 @@ import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { PORT_OPERATIONS } from '../src/adapter.mjs';
 import { grantsFrom } from '../src/grants.mjs';
+import { finishRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { credentialFrom, mintUser } from '../src/nats/credential.mjs';
@@ -90,6 +91,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.deepEqual([own.present, own.receiver?.toString(), own.session], [true, receiver.toString(), 'composition']);
 
     assert.deepEqual(await critics.markRead(first.id, critic), { recorded: true });
+    assert.deepEqual(await critics.recordInTheLog(critic, { about: BoardId.parse(first.id), request: finishRequest() }), { recorded: true });
     assert.deepEqual(Object.keys(await critics.facts(critic, first.id)).sort(), ['delivered', 'read']);
     assert.equal((await critics.show(critic, first.id)).text, 'first');
     assert.deepEqual((await critics.posts(critic, builder)).map((post) => post.id.toString()), [first.id, second.id]);

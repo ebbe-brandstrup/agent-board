@@ -1,8 +1,10 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { acknowledgeRequest, ASKS, MAX_REQUEST_BYTES, postRequest, readRequest, serialiseRequest, parseRequest, requestFileName, parseRequestFileName } from '../src/forwarder/requests.mjs';
+import { acknowledgeRequest, ASKS, fileRequest, finishRequest, MAX_REQUEST_BYTES, placeRequest, postRequest, readRequest, reopenRequest, serialiseRequest, parseRequest, requestFileName, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { longestMemberId, MemberId } from '../src/member-id.mjs';
+import { MAX_FIELD_KEY_LENGTH, MAX_FIELDS } from '../src/post-fields.mjs';
+import { MAX_SHORT_LINE_LENGTH } from '../src/short-line.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
@@ -16,6 +18,33 @@ test('a post request reads back with its recipient, text and parent', () => {
   assert.ok(parsed.to.equals(critic));
   assert.equal(parsed.text, 'ready');
   assert.ok(parsed.replyTo.equals(parent));
+});
+
+test('a post request reads back with the thread, the fields, the filing and the member it is recorded from that its sender gave it', () => {
+  const given = { to: critic, text: 'ready', thread: parent, fields: { topic: 'naming', question: { source: 'decisions', id: '7' } }, filedBy: 'agent', recordFrom: MemberId.parse('owner') };
+  const { kind, ...parsed } = parseRequest(serialiseRequest(postRequest(given)));
+  assert.equal(kind, 'post');
+  assert.deepStrictEqual(parsed, given);
+});
+
+test('a post request with a thread that is no message id, a malformed field, or a filing the board has none of is refused before it is written, and so is its text', () => {
+  const plain = { kind: 'post', to: 'run/critic', text: 'x' };
+  for (const [broken, code] of [[{ thread: 'm1' }, 'bad-record'], [{ fields: { Topic: 'x' } }, 'bad-field'], [{ fields: { effort: 'x' } }, 'bad-field'], [{ filedBy: 'owner' }, 'bad-record'], [{ recordFrom: 'run.owner' }, 'bad-member']]) {
+    assert.throws(() => postRequest({ to: critic, text: 'x', ...broken }), refusedAs(broken.recordFrom === undefined ? code : 'bad-member'), JSON.stringify(broken));
+    assert.throws(() => parseRequest(JSON.stringify({ ...plain, ...broken })), refusedAs(code), JSON.stringify(broken));
+  }
+});
+
+test('a request to file a post names the thread, one to place a thread its project, its effort or both, and one to finish or reopen a thread nothing', () => {
+  const made = [fileRequest({ thread: parent }), placeRequest({ project: 'agent-board' }), placeRequest({ effort: 'x' }), placeRequest({ project: 'agent-board', effort: 'x' }), finishRequest(), reopenRequest()];
+  assert.deepEqual(made.map((request) => JSON.parse(serialiseRequest(request))), [
+    { kind: 'file', thread: parent.toString() }, { kind: 'place', project: 'agent-board' }, { kind: 'place', effort: 'x' }, { kind: 'place', project: 'agent-board', effort: 'x' }, { kind: 'finish' }, { kind: 'reopen' },
+  ]);
+  for (const request of made) assert.deepStrictEqual(parseRequest(serialiseRequest(request)), request);
+});
+
+test('a request to place a thread nowhere, or in an effort of two lines, or to file a post with no thread, is refused as bad-record', () => {
+  for (const make of [() => placeRequest({}), () => placeRequest({ effort: 'a\nb' }), () => parseRequest('{"kind":"place"}'), () => parseRequest('{"kind":"file"}')]) assert.throws(make, refusedAs('bad-record'));
 });
 
 test('a read request carries nothing but its kind, since its file names the message', () => {
@@ -108,6 +137,15 @@ for (const name of [
 test('the largest post request a member can write, to the longest member id, fits in the most bytes a request file holds', () => {
   const worst = serialiseRequest(postRequest({ to: longestMemberId(), text: '\u0001'.repeat(MAX_TEXT_BYTES), replyTo: parent }));
   assert.ok(Buffer.byteLength(worst) <= MAX_REQUEST_BYTES, `${Buffer.byteLength(worst)} bytes`);
+});
+
+test('the largest post request with every field a sender may give fits too, each character of them in the longest form JSON gives one', () => {
+  const lone = '\ud800'.repeat(MAX_SHORT_LINE_LENGTH);
+  const reference = { source: lone, id: lone };
+  const keys = Array.from({ length: MAX_FIELDS - 2 }, (_, index) => `k${String(index).padStart(MAX_FIELD_KEY_LENGTH - 1, '0')}`);
+  const fields = { ...Object.fromEntries(keys.map((key) => [key, lone])), question: reference, typed: Array.from({ length: MAX_FIELDS }, () => reference) };
+  const worst = serialiseRequest(postRequest({ to: longestMemberId(), text: '\u0001'.repeat(MAX_TEXT_BYTES), replyTo: parent, thread: parent, fields, filedBy: 'unfiled', recordFrom: longestMemberId() }));
+  assert.ok(Buffer.byteLength(worst) <= MAX_REQUEST_BYTES, `${Buffer.byteLength(worst)} bytes, over ${MAX_REQUEST_BYTES}`);
 });
 
 for (const [what, text] of [

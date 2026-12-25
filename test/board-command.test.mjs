@@ -73,3 +73,37 @@ test("board state prints the member's state and since as the port gives them, fo
   const { exitCode, value } = await runCommand(['state', 'run/critic'], { port: async () => port });
   assert.deepEqual([exitCode, value, asked], [0, { state: 'listening', since: '2026-12-01T10:00:00.000Z' }, ['run/critic']]);
 });
+
+const [POST, THREAD] = ['01ARYZ6S41TSV4RRFFQ69G5FAV', '01ARYZ6S41TSV4RRFFQ69G5FAW'];
+
+test('board post gives the port the thread, the fields and the question it was given', async () => {
+  const posted = [];
+  const port = { post: async (message) => { posted.push(message); return { id: POST, thread: THREAD }; } };
+  const { exitCode } = await runCommand(['post', '--from', 'run/critic', '--to', 'owner', '--thread', THREAD, '--field', 'status=done', '--question', 'tracker:7', 'hi'], { port: async () => port });
+  assert.deepEqual([exitCode, String(posted[0]?.thread), posted[0]?.fields], [0, THREAD, { status: 'done', question: { source: 'tracker', id: '7' } }]);
+});
+
+test('each word on a post or a thread is asked of the port as what it is, and is answered by what was asked for, with what a wait means', async () => {
+  for (const [args, about, request, named] of [
+    [['file', POST, THREAD], POST, { kind: 'file', thread: THREAD }, { filed: POST, thread: THREAD }],
+    [['file', POST, 'new'], POST, { kind: 'file', thread: POST }, { filed: POST, thread: POST }],
+    [['place', THREAD, '--project', 'p', '--effort', 'e'], THREAD, { kind: 'place', project: 'p', effort: 'e' }, { placed: THREAD, project: 'p', effort: 'e' }],
+    [['finish', THREAD], THREAD, { kind: 'finish' }, { finished: THREAD }],
+    [['reopen', THREAD], THREAD, { kind: 'reopen' }, { reopened: THREAD }],
+  ]) {
+    const asked = [];
+    const answers = [{ recorded: true }, { recorded: false, queued: 'no-forwarder' }];
+    const port = { recordInTheLog: async (member, given) => { asked.push([String(member), String(given.about), JSON.parse(JSON.stringify(given.request))]); return answers.shift(); } };
+    const [held, waiting] = [await runCommand([...args, '--as', 'owner'], { port: async () => port }), await runCommand([...args, '--as', 'owner'], { port: async () => port })];
+    assert.deepEqual(asked[0], ['owner', about, request], args.join(' '));
+    assert.deepEqual([held.exitCode, JSON.parse(JSON.stringify(held.value))], [0, named], args.join(' '));
+    assert.deepEqual(JSON.parse(JSON.stringify(waiting.value)), { ...named, queued: 'no-forwarder', means: waiting.value.means }, args.join(' '));
+    assert.match(waiting.value.means ?? '', /fact is recorded once a forwarder takes/, args.join(' '));
+  }
+});
+
+test('board place given neither a project nor an effort is a bad invocation, with nothing asked of the board', async () => {
+  const { exitCode, value } = await runCommand(['place', THREAD, '--as', 'owner'], { port: async () => assert.fail('the board was reached') });
+  assert.deepEqual([exitCode, value.refused], [2, 'bad-invocation']);
+  assert.match(value.why, /--project/);
+});

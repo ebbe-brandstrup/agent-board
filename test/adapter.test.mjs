@@ -17,6 +17,7 @@ function recordingPort({ taken } = {}) {
     },
     take: async () => taken,
     markRead: async () => {},
+    recordInTheLog: async () => undefined,
     heartbeat: async () => ({}),
     recordBaseline: async () => undefined,
     recordLayer: async () => undefined,
@@ -49,7 +50,15 @@ test('a port is the operations alone, and an implementation missing one is refus
 test('a post goes through to the port and answers with its id and thread', async () => {
   const { port, calls } = recordingPort();
   assert.deepEqual(await postMessage(port, { from: builder, to: critic, text: 'hi' }), { id: 'm1', thread: 'm1' });
-  assert.deepEqual(calls, [['post', { from: builder, to: critic, text: 'hi', replyTo: undefined, id: undefined }]]);
+  assert.deepEqual(calls, [['post', { from: builder, to: critic, text: 'hi' }]]);
+});
+
+test('a post goes through to the port with every field its caller gives, and none it does not', async () => {
+  const { port, calls } = recordingPort();
+  const given = { from: builder, to: critic, text: 'hi', thread: BoardId.parse('01ARYZ6S41TSV4RRFFQ69G5FAV'), fields: { status: 'done' }, filedBy: 'recorder', recordedBy: critic };
+  await postMessage(port, given);
+  await postMessage(port, { from: builder, to: critic, text: 'hi' });
+  assert.deepEqual(calls, [['post', given], ['post', { from: builder, to: critic, text: 'hi' }]]);
 });
 
 test('a post over the size limit is refused as too-large before the port is reached', async () => {
@@ -62,7 +71,7 @@ test('a post under its caller\'s own id goes through to the port with that id, a
   const { port, calls } = recordingPort();
   const id = BoardId.parse('01ARYZ6S41TSV4RRFFQ69G5FAV');
   await postMessage(port, { from: builder, to: critic, text: 'hi', id });
-  assert.deepEqual(calls, [['post', { from: builder, to: critic, text: 'hi', replyTo: undefined, id }]]);
+  assert.deepEqual(calls, [['post', { from: builder, to: critic, text: 'hi', id }]]);
   const waiting = asPort({ ...Object.fromEntries(PORT_OPERATIONS.map((name) => [name, async () => undefined])), post: async () => ({ id: 'm1', queued: 'no-forwarder' }) });
   assert.deepEqual(await postMessage(waiting, { from: builder, to: critic, text: 'hi' }), { id: 'm1', queued: 'no-forwarder' });
 });

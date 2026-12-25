@@ -1,4 +1,4 @@
-import { FACT_KINDS, recordFromJson } from '../records.mjs';
+import { FACT_KINDS, factKey, isFactKey, recordFromJson } from '../records.mjs';
 import { BoardId } from '../ids.mjs';
 import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
@@ -13,7 +13,8 @@ import { standInFor } from '../unreadable.mjs';
  *   record's place in the record (`seq`) and its text as the record holds it. One the forwarder could
  *   not read has no line: what points at it points at no bytes (`isHeldUnread`). It is named by the
  *   commit and written once.
- * - A record's link, named by its message's id and its kind (`linkName`), says where in a commit
+ * - A record's link, named by its message's id and its kind, or for a fact that can happen again
+ *   its number in the message's log (`linkName`), says where in a commit
  *   file the record sits (`pointerText`, in `view-publication.mjs`): the commit and the record's line, as a byte offset and
  *   length, so a reader reads that line alone; and whom its message is between, so who may know of
  *   the message is known whatever its line holds. Each is written once.
@@ -40,10 +41,10 @@ export const NO_MARK = Object.freeze({ commit: 0 });
 /** The head of a member no commit has changed. */
 export const NO_HEAD = Object.freeze({ commit: 0, unread: Object.freeze([]), unacknowledged: Object.freeze([]) });
 
-/** The kinds of record a message has: its post, and each kind of fact about it. */
+/** The records a message has at most one of, by kind: its post, and each fact it has once. */
 export const RECORD_KINDS = Object.freeze(['post', ...FACT_KINDS]);
 
-/** @param {{ toString: () => string }} id a message's id @param {string} kind one of `RECORD_KINDS` @returns {string} the name of the record's link */
+/** @param {{ toString: () => string }} id a message's id @param {string} kind `post`, or the key a fact is held under (`factKey`) @returns {string} the name of the record's link */
 export function linkName(id, kind) {
   return `${id}.${kind}`;
 }
@@ -125,7 +126,7 @@ export function recordInLine(text, { id, kind }) {
   const plain = parsedJson(text);
   const seq = wholeNumber(plain?.seq, 'seq');
   const record = asView(() => recordFromJson(plain.record), 'a line of a commit file is a record');
-  const [heldId, heldKind] = record.kind === 'post' ? [record.id.toString(), 'post'] : [record.about.toString(), record.fact];
+  const [heldId, heldKind] = record.kind === 'post' ? [record.id.toString(), 'post'] : [record.about.toString(), factKey(record)];
   if (heldId !== id || heldKind !== kind) throw badView(`a link or page names the ${kind} of ${id}, and the line it points at holds another record`);
   return { seq, record };
 }
@@ -226,8 +227,10 @@ function nextOf(next) {
   return { commit: wholeNumber(next.commit, 'next commit'), token: next.token };
 }
 
+const isRecordKind = (kind) => kind === 'post' || isFactKey(kind);
+
 function pageEntry(entry) {
-  if (entry === null || typeof entry !== 'object' || typeof entry.id !== 'string' || !RECORD_KINDS.includes(entry.kind)) throw badView(`a page's pointer names a message and a kind of record, and this does not`);
+  if (entry === null || typeof entry !== 'object' || typeof entry.id !== 'string' || !isRecordKind(entry.kind)) throw badView(`a page's pointer names a message and a kind of record, and this does not`);
   const [seq, commit, at, length] = ['seq', 'commit', 'at', 'length'].map((name) => wholeNumber(entry[name], name));
   return { seq, id: entry.id, kind: entry.kind, commit, at, length };
 }

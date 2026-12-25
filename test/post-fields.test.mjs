@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { MAX_FIELDS, MAX_FIELD_KEY_LENGTH, postFields } from '../src/post-fields.mjs';
+import { fieldsGiven, MAX_FIELDS, MAX_FIELD_KEY_LENGTH, postFields } from '../src/post-fields.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { MAX_SHORT_LINE_LENGTH } from '../src/short-line.mjs';
 
@@ -78,5 +78,17 @@ test('a key, a value and the number of fields are each taken at their bound and 
   postFields(some(MAX_FIELDS));
   for (const past of [{ ['k'.repeat(MAX_FIELD_KEY_LENGTH + 1)]: 'v' }, { k: 'v'.repeat(MAX_SHORT_LINE_LENGTH + 1) }, some(MAX_FIELDS + 1)]) {
     assert.throws(() => postFields(past), badField);
+  }
+});
+
+test('the fields a command is given one by one are one set, with its question among them, and none where it gives none', () => {
+  const question = { source: 'tracker', id: '7' };
+  assert.deepEqual(fieldsGiven([['status', 'done'], ['note', 'x']], question), { status: 'done', note: 'x', question });
+  assert.equal(fieldsGiven(undefined, undefined), undefined);
+});
+
+test('a field given twice is refused, rather than one of the two dropped', () => {
+  for (const [pairs, question] of [[[['a', '1'], ['a', '2']], undefined], [[['question', 'x']], { source: 'tracker', id: '7' }]]) {
+    assert.throws(() => fieldsGiven(pairs, question), ({ code }) => code === 'bad-field');
   }
 });

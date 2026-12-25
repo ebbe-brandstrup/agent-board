@@ -344,6 +344,13 @@ function isJsonObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+// src/post-fields.mjs
+var MAX_FIELDS = 16;
+var MAX_FIELD_KEY_LENGTH = 64;
+var MAX_ESCAPED_BYTES = 6;
+var MAX_REFERENCE_BYTES = JSON.stringify({ source: "", id: "" }).length + 2 * MAX_SHORT_LINE_LENGTH * MAX_ESCAPED_BYTES + ",".length;
+var MAX_FIELDS_BYTES = '{"typed":[]}'.length + MAX_FIELDS * (MAX_FIELD_KEY_LENGTH + '"":,'.length) + 2 * MAX_FIELDS * MAX_REFERENCE_BYTES;
+
 // src/records.mjs
 var STATE_MEANINGS = Object.freeze({
   working: "The member's session is in a turn; a message posted to it now reaches the session where its receiver is attached, and otherwise waits on the board unread for the member's next session or run; it need not be posted again.",
@@ -356,6 +363,7 @@ var QUEUED_MEANINGS = Object.freeze({
   unreachable: "The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives."
 });
 var QUEUED_REQUESTS = Object.freeze({
+  fact: "The fact is recorded once a forwarder takes the request, unless it refuses it, and need not be asked for again; where it stays unrecorded, tell whoever runs the board.",
   post: "The post is delivered once a forwarder takes it, unless it refuses it, and need not be posted again: posting it again makes a second message, unless --id gives its id. `board facts` shows it `delivered` once it is; where it stays undelivered, tell whoever runs the board.",
   read: "The read is recorded once a forwarder takes it, unless it refuses it, and need not be asked for again. `board facts` shows the message `read` once it is; where it stays unread, tell whoever runs the board."
 });
@@ -375,6 +383,8 @@ var RECURRING_FACTS = Object.freeze({
 });
 var VERIFIED_BY = Object.freeze(["os-user", "credential", "grants-alone", "recorded"]);
 var FILED_BY = Object.freeze(["agent", "default", "unfiled", "aside"]);
+var FACT = { id: "text", fact: "text", about: "text", by: "text", at: "time" };
+var NUMBERED = { ...FACT, number: "positive-integer" };
 var OUTCOME_KINDS = Object.freeze(["read", "undeliverable"]);
 function meaningOfUndeliverable(state) {
   return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
@@ -388,7 +398,10 @@ var VOUCHED = Object.freeze({
   recorded: "not verified, recorded by the member whose session it was typed into"
 });
 var UNREADABLE = "cannot be read";
-var HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join("|")}), \\d+ characters follow|${UNREADABLE}):\\n`, "g");
+var JSON_STRING = '"(?:[^"\\\\]|\\\\.)*"';
+var JSON_FIELDS = '\\{"[a-z][^\\n]*\\}';
+var CARRIED = `(?:, project ${JSON_STRING})?(?:, effort ${JSON_STRING})?(?:, its sender's fields ${JSON_FIELDS})?`;
+var HEADER = new RegExp(`Message (?<id>${ULID_SOURCE}) (?:on thread ${ULID_SOURCE} from (?<from>${MEMBER_ID_SOURCE}), (?:${Object.values(VOUCHED).join("|")})${CARRIED}, \\d+ characters follow|${UNREADABLE}):\\n`, "g");
 var BETWEEN_FRAMES = "\n\n";
 function waitingLine(waiting) {
   return waiting === 1 ? "[1 more message is waiting on the board; it comes in a wake that follows.]" : `[${waiting} more messages are waiting on the board; they come in the wakes that follow.]`;

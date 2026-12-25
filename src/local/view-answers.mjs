@@ -1,5 +1,5 @@
 import { recordedRefusal } from '../refusal.mjs';
-import { heldFacts } from '../unreadable.mjs';
+import { heldFacts, heldLog } from '../unreadable.mjs';
 
 /**
  * What a member reads from the local board's published views (`views.mjs`), as values. A message's
@@ -10,7 +10,7 @@ import { heldFacts } from '../unreadable.mjs';
  */
 
 /** A message the board does not hold, or does not show yet. */
-const NOT_SHOWN = Object.freeze({ address: undefined, post: () => undefined, facts: () => ({}) });
+const NOT_SHOWN = Object.freeze({ address: undefined, post: () => undefined, facts: () => ({}), log: () => [] });
 
 /**
  * @param {{ post: { commit: number, address: { from?: object, to?: object } | undefined, record: () => object } | undefined,
@@ -18,8 +18,8 @@ const NOT_SHOWN = Object.freeze({ address: undefined, post: () => undefined, fac
  *   links name them, each with the commit it was published from and what gives its record, or throws
  *   why it cannot be read
  * @param {{ commit: number }} mark the publication mark
- * @returns {{ address: { from?: object, to?: object } | undefined, post: () => object | undefined, facts: () => ReturnType<typeof heldFacts> }}
- *   whom the message is between, and what reads its post and its facts (`heldFacts`), of the records
+ * @returns {{ address: { from?: object, to?: object } | undefined, post: () => object | undefined, facts: () => ReturnType<typeof heldFacts>, log: () => ReturnType<typeof heldLog> }}
+ *   whom the message is between, and what reads its post, its facts (`heldFacts`) and its log (`heldLog`), of the records
  *   the mark covers; none of them where it does not cover the post's. Where the post's link does not
  *   say whom the message is between, `address` is undefined, and nobody may know of it. `post()`
  *   throws where the post cannot be read
@@ -27,10 +27,12 @@ const NOT_SHOWN = Object.freeze({ address: undefined, post: () => undefined, fac
 export function publishedMessage(files, mark) {
   const covered = (file) => file !== undefined && file.commit <= mark.commit;
   if (!covered(files.post)) return NOT_SHOWN;
+  const held = files.facts.filter(covered).map(({ kind, record }) => [kind, record]);
   return {
     address: files.post.address,
     post: () => files.post.record(),
-    facts: () => heldFacts(files.facts.filter(covered).map(({ kind, record }) => [kind, record])),
+    facts: () => heldFacts(held),
+    log: () => heldLog(held),
   };
 }
 
@@ -56,6 +58,7 @@ export function lookUpOf({ member, head, messages, refusals }) {
     post: (id) => messageOf(id).post(),
     addressed,
     facts: (id) => messageOf(id).facts(),
+    log: (id) => messageOf(id).log(),
     refusal: (owner, name) => (owner.equals(member) ? refusals.get(name) : undefined),
   };
 }

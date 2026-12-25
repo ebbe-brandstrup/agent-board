@@ -11,7 +11,7 @@ import { lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../w
 import { changeWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { take } from './listening.mjs';
-import { markRead, post } from './member-requests.mjs';
+import { markRead, post, recordInTheLog } from './member-requests.mjs';
 import { tidyOutbox } from './outbox-requests.mjs';
 import { facts, posts, show } from './shown-messages.mjs';
 import { nextUnread, unreadCount } from './unread.mjs';
@@ -92,6 +92,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     post: (message) => post(folder, message, timingAndStarter),
     take: (member, { timeout } = {}) => take(folder, member, timeout, waiting),
     markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
+    recordInTheLog: (member, asked) => recordInTheLog(folder, member, asked, timingAndStarter),
     heartbeat: async (member, ttl) => {
       await tidyOutbox(folder, await ownFoldersOf(folder, member), timing);
       return members.heartbeat(member, ttl);

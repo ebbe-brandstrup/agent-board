@@ -24,25 +24,31 @@ const stars = (length) => '*.'.repeat(length);
  * subject tokens, one per segment.
  *
  * The board's records are written by its forwarder alone, each at the **address** of the message it
- * concerns, `<to>.=.<id>.<from>`: `board.post.<address>` the post, and `board.fact.<kind>.<address>`
- * each fact. A reader's grants are therefore a few filters over addresses (`permissions.mjs`): the
+ * concerns, `<to>.=.<id>.<from>`: `board.post.<address>` the post, and `board.fact.<key>.<address>`
+ * each fact, under its key (`factKey`). A reader's grants are therefore a few filters over addresses (`permissions.mjs`): the
  * records of messages to it, and of messages from each member it may read. Beside them the
  * forwarder keeps, by id, `board.id.<id>`, the message's address, for itself alone, so a member
  * learns nothing of a message it may not read, not even that its id is on the board; and, by the
- * request they answer, `board.refused.<owner>.=.<request name>`. `board.form` is the board's first record, which names
+ * request they answer, `board.refused.<owner>.=.<request name>`, and `board.done.<owner>.=.<request name>`
+ * for a fact that can happen again: a member may be unable to read the first post of a thread it was
+ * handed, whose address its fact is at. For the forwarder alone too, `board.thread.<thread>.<id>.<to>.<from>`
+ * is each post that was ever in a thread, its members by digest, so whether a member had a post in one
+ * is two gets. `board.form` is the board's first record, which names
  * the form of the others (`form.mjs`). A member writes nothing there: its requests
  * go to its own slots, `req.<digest of the member>.<slot>`, named by a digest so a member's grants
  * can name each of its slots and stay one size whatever the length of its id.
  *
- * - `post`, `fact(kind, address)`, `id`, `refused(owner, name)`, `request(owner, slot)`:
+ * - `post`, `fact(key, address)`, `id`, `refused(owner, name)`, `done(owner, name)`, `request(owner, slot)`, `inThread(thread, address)`:
  *   single subjects.
  * - `form`: the one subject that names the form of the board's records.
- * - `parsePost(subject)`, `parseFact(subject)`, `parseAddress(text)`: what they name, read back, a fact's with its `kind`.
+ * - `parsePost(subject)`, `parseFact(subject)`, `parseAddress(text)`: what they name, read back, a fact's with its `key`.
  * - `postsTo`, `factsTo`, `postsFrom(from, length)`, `factsFrom(from, length)`: the filters of the
  *   records of messages to one member, and of one sender's messages to every recipient whose id has
  *   `length` segments; `=` is never a segment or an id, so another length never matches.
  *   `withId(filter, id)` narrows one of those post or fact filters to one message id.
- * - `requestsOf(member)`, `refusalsOf(member)`: a member's slots, and the refusals of its requests.
+ * - `ofMemberInThread(thread, member)`: the filters of the posts to it and from it that were ever in the thread.
+ * - `requestsOf(member)`, `refusalsOf(member)`, `doneOf(member)`: a member's slots, the refusals of its
+ *   requests, and those of its requests that were recorded and leave their outcome there.
  * - `memberKey(member)`: a member's key in the `presence` and `wakes` buckets.
  * - `unreadOf(member)`: a member's entries in the `unread` bucket, keyed by their message's address.
  * - `issued(member, user)`, `issuedTo(member)`: the installation's record of the user keys issued to
@@ -58,17 +64,20 @@ const stars = (length) => '*.'.repeat(length);
 export const SUBJECTS = Object.freeze({
   form: 'board.form',
   post: (address) => `board.post.${addressText(address)}`,
-  fact: (kind, address) => `board.fact.${kind}.${addressText(address)}`,
+  fact: (key, address) => `board.fact.${key}.${addressText(address)}`,
   id: (id) => `board.id.${id}`,
   refused: (owner, name) => `board.refused.${tokens(owner)}.${END}.${name}`,
+  done: (owner, name) => `board.done.${tokens(owner)}.${END}.${name}`,
+  inThread: (thread, { to, id, from }) => `board.thread.${thread}.${id}.${digest(to)}.${digest(from)}`,
+  ofMemberInThread: (thread, member) => [`board.thread.${thread}.*.${digest(member)}.*`, `board.thread.${thread}.*.*.${digest(member)}`],
   request: (owner, slot) => `req.${digest(owner)}.${slot}`,
   parsePost: (subject) => {
     if (typeof subject !== 'string' || !subject.startsWith('board.post.')) throw notA('post subject', subject);
     return parseAddress(subject.slice('board.post.'.length), 'post subject');
   },
   parseFact: (subject) => {
-    const [, kind, address] = /^board\.fact\.([^.]+)\.(.*)$/.exec(subject) ?? [];
-    return { kind, ...parseAddress(address, 'fact subject') };
+    const [, key, address] = /^board\.fact\.([^.]+)\.(.*)$/.exec(subject) ?? [];
+    return { key, ...parseAddress(address, 'fact subject') };
   },
   parseAddress: (text) => parseAddress(text, 'message address'),
   postsTo: (member) => `board.post.${tokens(member)}.${END}.>`,
@@ -78,6 +87,7 @@ export const SUBJECTS = Object.freeze({
   withId: (filter, id) => (filter.endsWith(`.${END}.>`) ? `${filter.slice(0, -1)}${id}.>` : filter.replace(`.${END}.*.`, `.${END}.${id}.`)),
   requestsOf: (member) => `req.${digest(member)}.*`,
   refusalsOf: (member) => `board.refused.${tokens(member)}.${END}.>`,
+  doneOf: (member) => `board.done.${tokens(member)}.${END}.>`,
   memberKey: (member) => tokens(member),
   unreadOf: (member) => `${tokens(member)}.${END}.>`,
   issued: (member, user) => `${tokens(member)}.${END}.${user}`,

@@ -1,7 +1,9 @@
 import { listenOnce, postMessage } from './adapter.mjs';
 import { commandTable, contractStated } from './contract.mjs';
-import { answerOfRead } from './forwarder/submission.mjs';
+import { fileRequest, finishRequest, placeRequest, reopenRequest } from './forwarder/requests.mjs';
+import { answerOfFact, answerOfRead } from './forwarder/submission.mjs';
 import { answerOfPresence } from './member-state.mjs';
+import { fieldsGiven } from './post-fields.mjs';
 import { BoardRefusal } from './refusal.mjs';
 
 /** What any command that opens the board may be refused for. */
@@ -25,6 +27,10 @@ export const REQUEST_REFUSALS = Object.freeze({
   'outbox-full': 'the member has as many requests waiting for the forwarder as it may; wait for it to take them',
 });
 
+/** How a command that asks for a fact about a post or a thread says that its request waits. */
+const WAITS = "Where the request waits on the board, `queued` and `means` beside it: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.";
+const NOT_ITS_THREAD = 'the board holds no such thread, or no message to or from <id> was ever in it';
+
 /** What the doors of a NATS board's installation may be refused for. */
 const INSTALLATION_REFUSALS = Object.freeze({
   'not-supported': 'the configured board is not a NATS board',
@@ -47,19 +53,19 @@ export const BOARD = contractStated({
  */
 export const SUBCOMMANDS = commandTable({
   post: {
-    form: '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>',
-    does: 'Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. --id is the id to post under: posting again under it with the same sender, recipient, parent and text is the same post, never a second one.',
+    form: '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] <text>',
+    does: 'Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --id is the id to post under: posting again under it with the same sender, recipient, parent, thread, fields and text is the same post, never a second one.',
     prints: "{ id, thread } once delivered. { id, queued, means } where the request waits on the board: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.",
-    refuses: { ...REQUEST_REFUSALS, 'too-large': "the text is over the board's limit; `why` gives it", 'unknown-parent': '--reply-to names a message the board does not hold or the sender may not read', 'id-reused': 'the board holds a different post under --id', unconfirmed: 'the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries' },
-    run: async ({ from, to, id, replyTo, text }, io) => {
-      const message = { from, to, id, replyTo, text: text === '-' ? await io.readStdin() : text };
+    refuses: { ...REQUEST_REFUSALS, 'too-large': "the text is over the board's limit; `why` gives it", 'unknown-parent': '--reply-to names a message the board does not hold or the sender may not read', 'unknown-thread': "--thread names a thread the board does not hold, or whose first message is neither to nor from the post's sender or recipient", 'bad-field': 'a field is malformed, given twice, or `project` or `effort`, which the grants give; `why` says which', 'id-reused': 'the board holds a different post under --id', unconfirmed: 'the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries' },
+    run: async ({ from, to, id, replyTo, thread, field, question, text }, io) => {
+      const message = { from, to, id, replyTo, thread, fields: fieldsGiven(field, question), text: text === '-' ? await io.readStdin() : text };
       return postMessage(await io.port(), message);
     },
   },
   listen: {
     form: '--as <id> [--timeout <ms>]',
     does: 'Waits for the next message to <id> that no listen has taken yet, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. On a NATS board the wait may run up to 10.25 seconds past --timeout, and the time to reach the server is not counted in it.',
-    prints: '{ id, from, thread, text, verifiedBy }; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.',
+    prints: '{ id, from, thread, text, verifiedBy }, with the `project` and `effort` the grants place it under and the `fields` its sender gave it, where it has them; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.',
     refuses: MEMBER_REFUSALS,
     run: async ({ as, timeout }, io) => listenOnce(await io.port({ timeout }), as, { timeout }),
   },
@@ -69,6 +75,40 @@ export const SUBCOMMANDS = commandTable({
     prints: "{ read } once recorded, naming the message. { read, queued, means } where the request waits on the board: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.",
     refuses: { ...REQUEST_REFUSALS, 'unknown-message': 'the board holds no such message, or <id> may not read it', 'not-granted': "<id> may read the message and is not its recipient, or this operating-system user or the credential is not the member's" },
     run: async ({ msg, as }, io) => answerOfRead(msg, await (await io.port()).markRead(msg, as)),
+  },
+  file: {
+    form: '<msg> <into> --as <id>',
+    does: "Moves the message <msg> into the thread <into>, or, for `new`, into a thread of its own that it heads. The message stays as it was posted; the thread it was moved to last is the one it is in. Its sender may move it, the member that recorded it, and its recipient where its sender may record what that recipient says.",
+    prints: `{ filed, thread }, the message and the thread it is in from then on, once recorded. ${WAITS}`,
+    refuses: { ...REQUEST_REFUSALS, 'unknown-message': 'the board holds no such message, or <id> may not read it', 'not-granted': "<id> may read the message and not move it, or this operating-system user or the credential is not the member's", 'unknown-thread': "the board holds no such thread, or its first message is neither to nor from the message's sender or recipient" },
+    run: async ({ msg, into, as }, io) => {
+      const thread = into === 'new' ? msg : into;
+      return logged(io, as, msg, fileRequest({ thread }), { filed: msg, thread });
+    },
+  },
+  place: {
+    form: '<thread> --as <id> [--project <line>] [--effort <line>]',
+    does: 'Says which project and effort the thread <thread> belongs to from now on, at least one of them, in place of what its messages were posted under.',
+    prints: `{ placed, project, effort }, the thread and what was given, once recorded. ${WAITS}`,
+    refuses: { ...REQUEST_REFUSALS, 'unknown-thread': NOT_ITS_THREAD },
+    run: async ({ thread, as, project, effort }, io) => {
+      if (project === undefined && effort === undefined) throw new BoardRefusal('bad-invocation', 'needs --project or --effort, or both');
+      return logged(io, as, thread, placeRequest({ project, effort }), { placed: thread, project, effort });
+    },
+  },
+  finish: {
+    form: '<thread> --as <id>',
+    does: 'Records that the thread <thread> is finished for the member <id>, and for no other. `board reopen` takes it back.',
+    prints: `{ finished }, the thread, once recorded. ${WAITS}`,
+    refuses: { ...REQUEST_REFUSALS, 'unknown-thread': NOT_ITS_THREAD },
+    run: async ({ thread, as }, io) => logged(io, as, thread, finishRequest(), { finished: thread }),
+  },
+  reopen: {
+    form: '<thread> --as <id>',
+    does: 'Records that the thread <thread>, finished for the member <id>, no longer is.',
+    prints: `{ reopened }, the thread, once recorded. ${WAITS}`,
+    refuses: { ...REQUEST_REFUSALS, 'unknown-thread': NOT_ITS_THREAD },
+    run: async ({ thread, as }, io) => logged(io, as, thread, reopenRequest(), { reopened: thread }),
   },
   heartbeat: {
     form: '--as <id> [--ttl <ms>]',
@@ -83,7 +123,7 @@ export const SUBCOMMANDS = commandTable({
   facts: {
     form: '<msg> --as <id>',
     does: "Shows what became of the message <msg>, to its recipient or to a member that may read its sender's posts.",
-    prints: 'Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it: `means` says what to do. { } for a message the board does not hold or <id> may not read.',
+    prints: 'Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it: `means` says what to do. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.',
     refuses: { ...BOARD_REFUSALS, 'bad-record': 'a fact of the message is held and cannot be read, or the board was made by another build' },
     run: async ({ msg, as }, io) => (await io.port()).facts(as, msg),
   },
@@ -158,6 +198,11 @@ export const SUBCOMMANDS = commandTable({
     run: async (_, io) => (await installationOf(io)).provision({ input: await io.readStdin() }),
   },
 });
+
+/** Asks the board to record the member's word `request` on a post or a thread, answered as `named`. */
+async function logged(io, member, about, request, named) {
+  return answerOfFact(named, await (await io.port()).recordInTheLog(member, { about, request }));
+}
 
 async function installationOf(io) {
   const { installation } = await io.board();

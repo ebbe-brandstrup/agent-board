@@ -1,6 +1,6 @@
 import { mayRead } from '../grants.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
-import { factsRead } from '../unreadable.mjs';
+import { factsAnswered } from '../unreadable.mjs';
 import { ownFoldersOf } from './board-folders.mjs';
 import { isShownTo, messageShownTo } from './forwarder.mjs';
 import { readGrants } from './grants-folder.mjs';
@@ -21,7 +21,7 @@ import { readMessage, readViews } from './view-reads.mjs';
 export async function facts(folder, reader, id) {
   const grants = await readGrants(folder.grants);
   const message = await readViews(folder, (views) => views.messageAsSeenBy(reader, id));
-  return isShownTo(grants, reader, message.address) ? factsRead(message.facts()) : {};
+  return isShownTo(grants, reader, message.address) ? factsAnswered(message.facts(), message.log()) : {};
 }
 
 /** @returns {Promise<object>} the message, refused as `messageShownTo` says, and `bad-record` where the reader may read it and it cannot be read */

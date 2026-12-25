@@ -1,4 +1,4 @@
-import { mayPost, mayPostAny, mayRead, refuseUnlessDefined } from '../grants.mjs';
+import { mayPost, mayPostAny, mayRead, mayRecord, refuseUnlessDefined } from '../grants.mjs';
 import { MemberId } from '../member-id.mjs';
 import { BUCKETS, REQUESTS, SLOTS, STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -57,7 +57,7 @@ export function permissionsFor(grants, member) {
     `$KV.${BUCKETS.presence}.${key}`,
     `$KV.${BUCKETS.wakes}.${key}`,
     `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`,
-    ...[...records, SUBJECTS.refusalsOf(member)].map((filter) => `${DIRECT}${filter}`),
+    ...[...records, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member)].map((filter) => `${DIRECT}${filter}`),
     ...listings.flatMap(([stream, filter]) => views.map((view) => `${API}.CONSUMER.CREATE.${stream}.${view}.${filter}`)),
     ...[...new Set(listings.map(([stream]) => stream))].flatMap((stream) => views.flatMap((view) => [`${API}.CONSUMER.INFO.${stream}.${view}`, `${API}.CONSUMER.DELETE.${stream}.${view}`])),
     `${API}.CONSUMER.CREATE.${STREAM}.${listener}.${SUBJECTS.postsTo(member)}`,
@@ -71,12 +71,12 @@ export function permissionsFor(grants, member) {
   return { pub: { allow }, sub: { allow: [`${SUBJECTS.inboxPrefix(member)}.>`] } };
 }
 
-/** Whose messages a member may read, besides those to it: each such sender, with each length of the ids it may address. */
+/** Whose messages a member may read, besides those to it: each such sender, with each length of the ids it may address, or that may record what it says. */
 function sourcesRead(grants, member) {
   const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
   const lengths = (members) => [...new Set(members.map((one) => one.segments.length))].sort((a, b) => a - b);
   return defined.filter((from) => mayRead(grants, member, from))
-    .flatMap((from) => lengths(defined.filter((to) => mayPost(grants, from, to))).map((length) => ({ from, length })));
+    .flatMap((from) => lengths(defined.filter((to) => mayPost(grants, from, to) || mayRecord(grants, to, from))).map((length) => ({ from, length })));
 }
 
 /**

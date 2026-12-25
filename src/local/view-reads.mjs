@@ -77,7 +77,7 @@ export async function unlessTheViewsCannotBeRead(read, otherwise) {
  * @property {{ commit: number }} mark
  * @property {(member: object) => Promise<typeof NO_HEAD>} head the member's head as of the mark
  * @property {(id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} message
- *   the message as `publishedMessage` gives it, of its records of `kinds` alone, every kind where not given
+ *   the message as `publishedMessage` gives it, of its records of `kinds` alone, every record of it where not given
  * @property {(member: object, id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} messageAsSeenBy
  *   the message as `message` gives it, read for `member`: where it has no post while the member's
  *   head lists it as one of its own, its link is lost, and the read is refused `bad-record` rather
@@ -90,7 +90,7 @@ export async function unlessTheViewsCannotBeRead(read, otherwise) {
  */
 function viewsAt(folder, mark, afterListingTheHeads) {
   const head = (member) => headAtMark(folder, member, mark, afterListingTheHeads);
-  const message = async (id, kinds = RECORD_KINDS) => publishedMessage(await messageFiles(folder, id.toString(), kinds), mark);
+  const message = async (id, kinds) => publishedMessage(await messageFiles(folder, id.toString(), kinds), mark);
   return {
     mark,
     head,
@@ -210,13 +210,20 @@ async function viewText(file) {
   return read?.text;
 }
 
-/** The records of `kinds` a message's links name, as `publishedMessage` takes them. */
+/**
+ * The records of `kinds` a message's links name, as `publishedMessage` takes them; where none are
+ * given, every record of the message, its log read from its first fact up to the first number no
+ * link has, since the forwarder numbers a log without a gap.
+ */
 async function messageFiles(folder, id, kinds) {
   const files = [];
-  for (const kind of kinds) {
+  const added = async (kind) => {
     const target = await linkTarget(path.join(folder.views.links, linkName(id, kind)));
     if (target !== undefined) files.push(await fileLinked(folder, target, { id, kind }));
-  }
+    return target !== undefined;
+  };
+  for (const kind of kinds ?? RECORD_KINDS) await added(kind);
+  for (let number = 1; kinds === undefined && await added(String(number)); number += 1);
   return { post: files.find(({ kind }) => kind === 'post'), facts: files.filter(({ kind }) => kind !== 'post') };
 }
 

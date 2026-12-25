@@ -9,7 +9,9 @@ import { orUnavailable } from './record-hold.mjs';
  * Each post and fact also holds its ordinal in each source of a member's records it belongs to,
  * counted from 0 in the order they were recorded: a post its ordinal among its sender's posts and
  * among its recipient's, a fact its ordinal among the facts about its sender's posts and about its
- * recipient's. So a page of a source, a run of ordinals, is read by key, at a cost bounded by the page
+ * recipient's. A fact's `kind` is the key it is held under (`factKey`): its kind, or its number in its message's log. A post
+ * holds the thread it was posted in, and a fact that files a post the thread it filed it in, so the
+ * posts that were ever in a thread are read by key. So a page of a source, a run of ordinals, is read by key, at a cost bounded by the page
  * and not by the member's history.
  */
 const SCHEMA = `
@@ -19,6 +21,7 @@ const SCHEMA = `
     sender TEXT NOT NULL,
     recipient TEXT NOT NULL,
     reply_to TEXT,
+    thread TEXT NOT NULL,
     record TEXT NOT NULL,
     recorded_in INTEGER NOT NULL,
     acknowledged_in INTEGER,
@@ -36,14 +39,16 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS received_in ON posts (recipient, recorded_in);
   CREATE INDEX IF NOT EXISTS read_by ON posts (recipient, read_in);
   CREATE INDEX IF NOT EXISTS acknowledged_by ON posts (recipient, acknowledged_in);
+  CREATE INDEX IF NOT EXISTS posted_in ON posts (thread);
   CREATE TABLE IF NOT EXISTS facts (
-    seq INTEGER PRIMARY KEY, about TEXT NOT NULL, kind TEXT NOT NULL, record TEXT NOT NULL, recorded_in INTEGER NOT NULL,
+    seq INTEGER PRIMARY KEY, about TEXT NOT NULL, kind TEXT NOT NULL, thread TEXT, record TEXT NOT NULL, recorded_in INTEGER NOT NULL,
     sender TEXT NOT NULL, recipient TEXT NOT NULL, sender_ordinal INTEGER NOT NULL, recipient_ordinal INTEGER NOT NULL,
     UNIQUE (about, kind)
   );
   CREATE INDEX IF NOT EXISTS facts_by_commit ON facts (recorded_in);
   CREATE INDEX IF NOT EXISTS facts_sent ON facts (sender, sender_ordinal);
   CREATE INDEX IF NOT EXISTS facts_received ON facts (recipient, recipient_ordinal);
+  CREATE INDEX IF NOT EXISTS filed_in ON facts (thread) WHERE thread IS NOT NULL;
   CREATE TRIGGER IF NOT EXISTS a_read_settles_its_post AFTER INSERT ON facts WHEN NEW.kind = 'read'
     BEGIN UPDATE posts SET read_in = NEW.recorded_in WHERE id = NEW.about AND read_in IS NULL; END;
   CREATE TABLE IF NOT EXISTS refusals (owner TEXT NOT NULL, request TEXT NOT NULL, code TEXT NOT NULL, why TEXT NOT NULL, of_one_message INTEGER NOT NULL, recorded_in INTEGER NOT NULL, PRIMARY KEY (owner, request)) WITHOUT ROWID;

@@ -3,6 +3,7 @@ import { boardPortSuite } from './support/places/board-port-suite.mjs';
 import { damagedRecordsSuite, damagedUndeliverableSuite } from './support/places/damaged-records-suite.mjs';
 import { undeliverableSuite } from './support/places/undeliverable-suite.mjs';
 import { recordsSuite } from './support/places/records-suite.mjs';
+import { threadsSuite } from './support/places/threads-suite.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { damagesOnDisk, damageFact, placeDamaged } from './support/places/local/damaged-record.mjs';
 import { placeInOutbox } from './support/places/local/outbox-files.mjs';
@@ -40,6 +41,7 @@ async function openLocalBoard(options) {
 boardPortSuite(openLocalBoard, { capabilities: newLocalBoard.capabilities, verifiesSenders: newLocalBoard.verifiesSenders });
 a22State(openLocalBoard);
 recordsSuite(openLocalBoard);
+threadsSuite(openLocalBoard);
 undeliverableSuite(openLocalBoard);
 damagedRecordsSuite(openLocalBoard, damagesOnDisk);
 damagedUndeliverableSuite(openLocalBoard, damagesOnDisk);

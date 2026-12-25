@@ -1,5 +1,5 @@
 import { whileBusy } from '../busy.mjs';
-import { serialiseRecord } from '../records.mjs';
+import { factKey, serialiseRecord } from '../records.mjs';
 import { isOfOneMessage } from '../refusal.mjs';
 import { isHeld, orUnavailable, whileHeld } from './record-hold.mjs';
 import { isPlaceRead, nextOrdinal, nextSeq } from './record-numbers.mjs';
@@ -23,17 +23,17 @@ const COUNTING_CHANGES = 1;
  */
 const ROWS = {
   post: {
-    sql: `INSERT INTO posts (seq, id, sender, recipient, reply_to, record, recorded_in, sent_ordinal, received_ordinal)
-      VALUES (${nextSeq('posts')}, ?1, ?2, ?3, ?4, ?5, ${THIS_COMMIT}, ${nextOrdinal('posts', 'sent_ordinal', 'sender', '?2')}, ${nextOrdinal('posts', 'received_ordinal', 'recipient', '?3')})`,
-    values: (post) => [post.id.toString(), post.from.toString(), post.to.toString(), post.replyTo?.toString() ?? null, serialiseRecord(post)],
+    sql: `INSERT INTO posts (seq, id, sender, recipient, reply_to, thread, record, recorded_in, sent_ordinal, received_ordinal)
+      VALUES (${nextSeq('posts')}, ?1, ?2, ?3, ?4, ?5, ?6, ${THIS_COMMIT}, ${nextOrdinal('posts', 'sent_ordinal', 'sender', '?2')}, ${nextOrdinal('posts', 'received_ordinal', 'recipient', '?3')})`,
+    values: (post) => [post.id.toString(), post.from.toString(), post.to.toString(), post.replyTo?.toString() ?? null, post.thread.toString(), serialiseRecord(post)],
     placed: true,
   },
   fact: {
-    sql: `INSERT INTO facts (seq, about, kind, record, recorded_in, sender, recipient, sender_ordinal, recipient_ordinal)
-      SELECT ${nextSeq('facts')}, ?1, ?2, ?3, ${THIS_COMMIT}, posts.sender, posts.recipient,
+    sql: `INSERT INTO facts (seq, about, kind, thread, record, recorded_in, sender, recipient, sender_ordinal, recipient_ordinal)
+      SELECT ${nextSeq('facts')}, ?1, ?2, ?3, ?4, ${THIS_COMMIT}, posts.sender, posts.recipient,
         ${nextOrdinal('facts', 'sender_ordinal', 'sender', 'posts.sender')}, ${nextOrdinal('facts', 'recipient_ordinal', 'recipient', 'posts.recipient')}
       FROM posts WHERE posts.id = ?1`,
-    values: (fact) => [fact.about.toString(), fact.fact, serialiseRecord(fact)],
+    values: (fact) => [fact.about.toString(), factKey(fact), fact.thread?.toString() ?? null, serialiseRecord(fact)],
     placed: true,
   },
   acknowledgement: {

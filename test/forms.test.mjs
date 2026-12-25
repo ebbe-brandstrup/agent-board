@@ -113,3 +113,31 @@ for (const [name, text] of [['no id', ''], ['an id that is not a board id', `${M
     assert.throws(() => argumentsFor(handAgain, ['--hand-again', text]), refusedAs('bad-invocation'));
   });
 }
+
+const M3 = '01ARYZ6S41TSV4RRFFQ69G5FAX';
+
+test('an option that may be given again is read as every value given for it, in order, and is absent where none is', () => {
+  const fields = formOf('[--field <field>]... <text>');
+  assert.deepEqual(argumentsFor(fields, ['--field', 'status=done', '--field', 'note=a=b', 'hi']).field, [['status', 'done'], ['note', 'a=b']]);
+  assert.equal(argumentsFor(fields, ['hi']).field, undefined);
+  assert.throws(() => argumentsFor(fields, ['--field', 'status', 'hi']), refusedAs('bad-invocation'));
+});
+
+test("a reference is read as a source and an id there, split at the first colon", () => {
+  const asking = formOf('[--question <reference>]');
+  assert.deepEqual(argumentsFor(asking, ['--question', 'tracker:7:b']).question, { source: 'tracker', id: '7:b' });
+  for (const text of ['tracker', ':7', 'tracker:']) assert.throws(() => argumentsFor(asking, ['--question', text]), refusedAs('bad-invocation'), text);
+});
+
+test('where a post is moved is a thread, or `new`', () => {
+  const file = formOf('<msg> <into>');
+  assert.equal(String(argumentsFor(file, [M1, M3]).into), M3);
+  assert.equal(argumentsFor(file, [M1, 'new']).into, 'new');
+  assert.throws(() => argumentsFor(file, [M1, 'newer']), refusedAs('bad-invocation'));
+});
+
+test('a line is read as the text it is, and one the board would not carry is a bad invocation', () => {
+  const place = formOf('[--project <line>]');
+  assert.equal(argumentsFor(place, ['--project', 'agent board']).project, 'agent board');
+  for (const text of ['', 'two\nlines', 'a'.repeat(257)]) assert.throws(() => argumentsFor(place, ['--project', text]), refusedAs('bad-invocation'), JSON.stringify(text));
+});

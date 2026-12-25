@@ -30,15 +30,17 @@ const CHANGE_THE_FORM = "the form of what a local board keeps in its folder chan
 
 const newScratch = scratchFolders('board-form-');
 
-/** The tables, indexes and trigger of a local board's record, as a board of the form `4` holds them: written by hand, so no change to what makes them changes these. */
+/** The tables, indexes and trigger of a local board's record, as a board of the form `5` holds them: written by hand, so no change to what makes them changes these. */
 const HELD_RECORD = {
-  form: '4',
+  form: '5',
   statements: [
     'CREATE INDEX acknowledged ON posts (acknowledged_in, recipient) WHERE acknowledged_in IS NOT NULL',
     'CREATE INDEX acknowledged_by ON posts (recipient, acknowledged_in)',
     'CREATE INDEX facts_by_commit ON facts (recorded_in)',
     'CREATE INDEX facts_received ON facts (recipient, recipient_ordinal)',
     'CREATE INDEX facts_sent ON facts (sender, sender_ordinal)',
+    'CREATE INDEX filed_in ON facts (thread) WHERE thread IS NOT NULL',
+    'CREATE INDEX posted_in ON posts (thread)',
     'CREATE INDEX posts_by_commit ON posts (recorded_in)',
     'CREATE INDEX read ON posts (read_in, recipient) WHERE read_in IS NOT NULL',
     'CREATE INDEX read_by ON posts (recipient, read_in)',
@@ -49,8 +51,8 @@ const HELD_RECORD = {
     'CREATE INDEX unacknowledged ON posts (recipient, seq) WHERE acknowledged_in IS NULL',
     'CREATE INDEX unread ON posts (recipient, seq) WHERE read_in IS NULL',
     'CREATE TABLE commits (only INTEGER PRIMARY KEY CHECK (only = 1), number INTEGER NOT NULL)',
-    'CREATE TABLE facts (seq INTEGER PRIMARY KEY, about TEXT NOT NULL, kind TEXT NOT NULL, record TEXT NOT NULL, recorded_in INTEGER NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, sender_ordinal INTEGER NOT NULL, recipient_ordinal INTEGER NOT NULL, UNIQUE (about, kind))',
-    'CREATE TABLE posts (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, sender TEXT NOT NULL, recipient TEXT NOT NULL, reply_to TEXT, record TEXT NOT NULL, recorded_in INTEGER NOT NULL, acknowledged_in INTEGER, read_in INTEGER, sent_ordinal INTEGER NOT NULL, received_ordinal INTEGER NOT NULL)',
+    'CREATE TABLE facts (seq INTEGER PRIMARY KEY, about TEXT NOT NULL, kind TEXT NOT NULL, thread TEXT, record TEXT NOT NULL, recorded_in INTEGER NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, sender_ordinal INTEGER NOT NULL, recipient_ordinal INTEGER NOT NULL, UNIQUE (about, kind))',
+    'CREATE TABLE posts (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, sender TEXT NOT NULL, recipient TEXT NOT NULL, reply_to TEXT, thread TEXT NOT NULL, record TEXT NOT NULL, recorded_in INTEGER NOT NULL, acknowledged_in INTEGER, read_in INTEGER, sent_ordinal INTEGER NOT NULL, received_ordinal INTEGER NOT NULL)',
     'CREATE TABLE refusals (owner TEXT NOT NULL, request TEXT NOT NULL, code TEXT NOT NULL, why TEXT NOT NULL, of_one_message INTEGER NOT NULL, recorded_in INTEGER NOT NULL, PRIMARY KEY (owner, request)) WITHOUT ROWID',
     'CREATE TABLE tokens (number INTEGER PRIMARY KEY, token TEXT NOT NULL)',
     "CREATE TRIGGER a_read_settles_its_post AFTER INSERT ON facts WHEN NEW.kind = 'read' BEGIN UPDATE posts SET read_in = NEW.recorded_in WHERE id = NEW.about AND read_in IS NULL; END",
@@ -81,7 +83,7 @@ const UNDELIVERABLE_LINE = `{"seq":2,"record":{"kind":"fact","id":"${POST_ID}.un
 const FACTS_PAGE = PAGE(ENTRY('delivered', 226, 185), ENTRY('undeliverable', 412, 207, 2));
 
 /**
- * Every file a local board of the form `4` holds once a forwarder claims its lease, a post from the
+ * Every file a local board of the form `5` holds once a forwarder claims its lease, a post from the
  * builder to the critic is requested, recorded with its delivered and undeliverable facts and
  * published with a refusal of another of the builder's requests, and the critic has beaten its heart and been woken with the post: its name,
  * and its text, a link's target, or `folder`. Written by hand, so no change to what writes them
@@ -89,9 +91,9 @@ const FACTS_PAGE = PAGE(ENTRY('delivered', 226, 185), ENTRY('undeliverable', 412
  * random, so it is held as its shape.
  */
 const HELD_FOLDER = {
-  form: '4',
+  form: '5',
   files: {
-    'form': '4',
+    'form': '5',
     'forwarders': 'folder',
     'forwarders/lease': 'folder',
     'forwarders/lease/0': 'folder',

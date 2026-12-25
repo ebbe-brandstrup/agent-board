@@ -14,7 +14,7 @@ const STAMP = { project: 'agent-board', effort: 'owner-threads' };
 const asks = (post, thread = post, more = {}) => newPost({ id: post, from: owner, to: agent, text: 'x', verifiedBy: 'credential', thread, stamp: STAMP, at: AT, threadOf: () => undefined, ...more });
 const answers = (post, thread, more = {}) => asks(post, thread, { from: agent, to: owner, ...more });
 let facts = 0;
-const fact = (kind, about, more = {}) => newRecurringFact({ id: BoardId.parse(`01JDQ1000000000000000${String(facts += 1).padStart(5, '0')}`), fact: kind, about, by: owner, at: AT, ...more });
+const fact = (kind, about, more = {}) => newRecurringFact({ id: BoardId.parse(`01JDQ1000000000000000${String(facts += 1).padStart(5, '0')}`), number: facts, fact: kind, about, by: owner, at: AT, ...more });
 const filed = (post, thread, more) => fact('filed', post, { thread, ...more });
 const read = (post, by = owner) => newFact({ fact: 'read', about: post, by, at: AT });
 const thread = (which, records, member = owner) => threadFor(member, { id: which, records });

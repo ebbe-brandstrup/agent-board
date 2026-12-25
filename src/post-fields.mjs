@@ -1,5 +1,6 @@
 import { BoardRefusal } from './refusal.mjs';
 import { shaped } from './shape.mjs';
+import { MAX_SHORT_LINE_LENGTH } from './short-line.mjs';
 
 /** The most fields one post carries. */
 export const MAX_FIELDS = 16;
@@ -14,6 +15,14 @@ const STAMPED = ['project', 'effort'];
 const REFUSAL = { code: 'bad-field', what: "a post's fields" };
 const REFERENCE = { source: 'line', id: 'line' };
 const REFERENCES = { question: 'object', typed: 'list' };
+
+/** The most bytes JSON takes for one character of a line: `\uXXXX`, which it writes a lone surrogate as. */
+const MAX_ESCAPED_BYTES = 6;
+
+const MAX_REFERENCE_BYTES = JSON.stringify({ source: '', id: '' }).length + 2 * MAX_SHORT_LINE_LENGTH * MAX_ESCAPED_BYTES + ','.length;
+
+/** The most bytes a post's fields take as JSON: `typed` with the most references it holds, and each other field one more. */
+export const MAX_FIELDS_BYTES = '{"typed":[]}'.length + MAX_FIELDS * (MAX_FIELD_KEY_LENGTH + '"":,'.length) + 2 * MAX_FIELDS * MAX_REFERENCE_BYTES;
 
 /**
  * @typedef {Readonly<{ source: string, id: string }>} Reference where some other system keeps a thing,
@@ -57,4 +66,19 @@ function refuseKeys(keys) {
   const malformed = keys.find((key) => !KEY.test(key) || key.length > MAX_FIELD_KEY_LENGTH);
   if (malformed !== undefined) throw new BoardRefusal('bad-field', `a field's key is lower-case letters, digits and "-", begins with a letter and is at most ${MAX_FIELD_KEY_LENGTH} characters, unlike ${JSON.stringify(malformed)}`);
   if (keys.length > MAX_FIELDS) throw new BoardRefusal('bad-field', `a post has at most ${MAX_FIELDS} fields, not ${keys.length}`);
+}
+
+/**
+ * The fields a command is given one at a time, as the one set `postFields` takes.
+ *
+ * @param {[key: string, value: string][] | undefined} pairs each field given by its key
+ * @param {Reference | undefined} question the question given beside them
+ * @returns {object | undefined} undefined where neither is given
+ * @throws {BoardRefusal} `bad-field` for a key given twice, `question` as a field beside a question included
+ */
+export function fieldsGiven(pairs = [], question) {
+  const given = [...pairs, ...(question === undefined ? [] : [['question', question]])];
+  const twice = given.find(([key], index) => given.findIndex(([earlier]) => earlier === key) !== index);
+  if (twice !== undefined) throw new BoardRefusal('bad-field', `a post has one value for each field, and ${JSON.stringify(twice[0])} is given twice`);
+  return given.length === 0 ? undefined : Object.fromEntries(given);
 }

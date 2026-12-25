@@ -1,7 +1,7 @@
 import { asPort } from '../adapter.mjs';
 import { refuseUnlessMayAddress } from '../addressing.mjs';
 import { refuseUnlessRecipient } from '../forwarder/message-shown.mjs';
-import { ASKS, postRequest, readRequest } from '../forwarder/requests.mjs';
+import { ASKS, postRequest, readRequest, requestFileName } from '../forwarder/requests.mjs';
 import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
 import { BoardId } from '../ids.mjs';
 import { requireMemberId } from '../member-id.mjs';
@@ -13,7 +13,7 @@ import { grantedToPost, readRecords } from './history.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { STREAM } from './layout.mjs';
 import { requestsOf } from './request-slots.mjs';
-import { factsRead, handedItem } from '../unreadable.mjs';
+import { factsAnswered, handedItem } from '../unreadable.mjs';
 import { isHeldAt, itemOf, postAt, readableMessage, shownMessage } from './messages.mjs';
 import { readableFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -82,6 +82,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     post: submitting((client, message) => post(client, connection, message, timing)),
     take: as((client, member, options) => take(client, member, options, timing)),
     markRead: submitting((client, id, reader) => markRead(client, connection, id, reader, timing)),
+    recordInTheLog: submitting((client, member, asked) => recordInTheLog(client, connection, member, asked, timing)),
     heartbeat: members.heartbeat,
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
@@ -119,17 +120,18 @@ function requireCaller(client, member) {
   }
 }
 
-async function post(client, connection, { from, to, text, replyTo, id }, timing) {
-  requireCaller(client, from);
-  const request = postRequest({ to, text, replyTo });
+async function post(client, connection, { from, to, text, id, recordedBy, ...given }, timing) {
+  const writer = recordedBy ?? from;
+  requireCaller(client, writer);
+  const request = postRequest({ to, text, ...given, recordFrom: recordedBy === undefined ? undefined : from });
   const asked = { message: id ?? BoardId.fresh(timing.clock) };
   const address = { to: request.to, id: asked.message, from };
-  refuseUnlessAddressable(client, address);
+  if (recordedBy === undefined) refuseUnlessAddressable(client, address);
   const door = requestsOf(connection, timing.clock, {
     held: (now) => postAt(now, address),
     posted: async (now) => (await readableMessage(now, asked.message))?.post(),
   });
-  const settled = await submitPost(door, asked, request, { from, timing, reachWithin: timing.leases.connection });
+  const settled = await submitPost(door, asked, request, { from: writer, timing, reachWithin: timing.leases.connection });
   return answerOfPost(asked.message.toString(), settled);
 }
 
@@ -157,10 +159,20 @@ async function markRead(client, connection, id, reader, timing) {
   return submitRead(door, asked, readRequest(), { timing, reachWithin: timing.leases.connection });
 }
 
+async function recordInTheLog(client, connection, member, { about, request }, timing) {
+  requireCaller(client, member);
+  const asked = { message: about, fact: ASKS[request.kind], attempt: BoardId.fresh(timing.clock) };
+  const outcome = SUBJECTS.done(member, requestFileName(asked));
+  const door = requestsOf(connection, timing.clock, { held: async (now) => await isHeldAt(now, outcome) || undefined });
+  return submitRead(door, asked, request, { timing, reachWithin: timing.leases.connection });
+}
+
 async function facts(client, reader, id) {
   requireCaller(client, reader);
   const found = await readableMessage(client, BoardId.parse(String(id)));
-  return found === undefined ? {} : factsRead(await found.facts());
+  if (found === undefined) return {};
+  const { facts: held, log } = await found.facts();
+  return factsAnswered(held, log());
 }
 
 async function show(client, reader, id) {
