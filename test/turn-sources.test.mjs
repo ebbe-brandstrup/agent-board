@@ -31,9 +31,9 @@ test("agy's idleness is looked at before the steps, so a turn begun between the 
     agyIdle: () => async () => { looked.push('idle'); return [{ idleAt: 2 }]; },
     readFile: async (file) => { if (file.startsWith('/kept')) return '[1]'; throw missing; },
   };
-  assert.deepEqual(await agy.entries({ artifactDirectoryPath: '/kept' }, io)(), [{ step_index: 2 }, { starts: [1] }, { idleAt: 2 }]);
+  assert.deepEqual(await agy.entries({ artifactDirectoryPath: '/kept', conversationId: 'c' }, io)(), [{ step_index: 2 }, { starts: [1], conversation: 'c' }, { idleAt: 2 }]);
   assert.deepEqual(looked, ['idle', 'steps']);
-  assert.deepEqual((await agy.entries({ artifactDirectoryPath: '/none' }, io)())[1], { starts: [] });
+  assert.deepEqual((await agy.entries({ artifactDirectoryPath: '/none', conversationId: 'c' }, io)())[1], { starts: [], conversation: 'c' });
 });
 
 test("agy is idle in a conversation where its list says so, though a command there still runs in the background, as the board's receiver does", () => {

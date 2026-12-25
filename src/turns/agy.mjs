@@ -26,7 +26,8 @@ const MEANS = {
  * Reads an agy conversation's turns from its transcript, one step a line, where its turns begin and when agy was last idle.
  *
  * The transcript marks neither a turn's start nor its end. A turn begins at the first step from one of the starts
- * the board's hook kept (`{ starts }`, `agy/turn-starts.mjs`), and is named by that start; what came before the first is of
+ * the board's hook kept (`{ starts, conversation }`, `agy/turn-starts.mjs`), and is named by its conversation and that start, as every
+ * conversation numbers its own steps from the first; what came before the first is of
  * no turn. It has ended once the next begins, or agy says it is idle with every step of it
  * (`{ idleAt: <steps> }`, `agy/idle.mjs`): whole where its last step is an answer that calls no tool, and otherwise cut off, as
  * agy keeps no step for an answer that was aborted or failed. What a hook told the model is no prompt.
@@ -38,24 +39,25 @@ const MEANS = {
 export function agyTurns() {
   const steps = [];
   let starts = [];
+  let conversation;
   let idleAt = 0;
   return {
     take: (entry) => {
-      if (entry.starts !== undefined) starts = entry.starts;
+      if (entry.starts !== undefined) ({ starts, conversation } = entry);
       else if (entry.idleAt !== undefined) idleAt = entry.idleAt;
       else steps.push(entry);
     },
-    turns: () => turnsOf({ steps, starts, idleAt }),
+    turns: () => turnsOf({ steps, starts, conversation, idleAt }),
   };
 }
 
-function turnsOf({ steps, starts, idleAt }) {
+function turnsOf({ steps, starts, conversation, idleAt }) {
   const log = turnLog();
   let answered = false;
   const end = () => log.end(answered ? 'whole' : 'cut');
   const begin = (start) => {
     end();
-    log.begin(String(start));
+    log.begin(`${conversation}/${start}`);
     answered = false;
   };
   const left = [...starts];

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { NEW_ASK, NO_ASK } from '../src/filing.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
-import { EMPTY_TURN_RECORD, isAThreadOfTheBoard, MAX_ASKS, MAX_KEPT, MAX_KEPT_BYTES, parseTurnRecord, serialiseTurnRecord, startOf, textKey, withAllTold, withDeclared, withoutPosts, withPrompt, withSaid, withTurnFiled } from '../src/turn-record.mjs';
+import { EMPTY_TURN_RECORD, isAThreadOfTheBoard, MAX_ASKS, MAX_KEPT, MAX_KEPT_BYTES, parseTurnRecord, serialiseTurnRecord, startOf, textKey, withAllTold, withDeclared, withPostAnswered, withPrompt, withSaid, withTurnFiled } from '../src/turn-record.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 const id = (letters) => letters.padStart(26, '0');
@@ -14,6 +14,7 @@ const given = (...prompts) => prompts.reduce((record, each) => withPrompt(record
 const promptIds = ({ prompts }) => prompts.map((each) => each.id);
 const reply = { text: 'done', ids: [R1, R2, R3] };
 const end = (record, more = {}) => withTurnFiled(record, { turn: 't1', taken: promptIds(record), asked: [], othersHandedOver: false, latest: {}, reply, ...more });
+const taken = (record, ...posts) => posts.reduce((held, post) => withPostAnswered(held, post, { taken: true }), record);
 const made = ({ posts }) => posts.map(({ id: post, thread }) => [post, thread]);
 
 test('a prompt is kept with its turn, at most the latest of them, and by what matches its text, which the record does not hold', () => {
@@ -91,24 +92,47 @@ test('a message handed over that the board holds an answer to is not answered ag
 
 test('a turn with no message of the owner posts its reply only once the owner has ever written to the member', () => {
   assert.deepEqual(made(end(EMPTY_TURN_RECORD)), []);
-  const known = withoutPosts(end(EMPTY_TURN_RECORD, { asked: [handed] }), [{ id: R1 }]);
+  const known = taken(end(EMPTY_TURN_RECORD, { asked: [handed] }), R1);
   assert.deepEqual(made(end(known, { turn: 't2', reply: { text: 'more', ids: [R2] } })), [[R2, R2]]);
 });
 
 test('the posts of a turn the board did not take are made before those of the next, and each goes once the board has it', () => {
-  const first = withoutPosts(end(EMPTY_TURN_RECORD, { asked: [prompt(M1, 'one')] }), [{ id: M1 }]);
+  const first = taken(end(EMPTY_TURN_RECORD, { asked: [prompt(M1, 'one')] }), M1);
   const second = end(first, { turn: 't2', asked: [prompt(M2, 'two')], reply: { text: 'also', ids: [R2, R3] } });
   assert.deepEqual(made(second), [[R1, M1], [M2, M2], [R2, M2]]);
 });
 
 test('a post the board will never take leaves the record, and its user is told which it was and why, once', () => {
   const ended = end(EMPTY_TURN_RECORD, { asked: [prompt(M1, 'one\ntwo')] });
-  const refused = withoutPosts(ended, [{ id: M1 }, { id: R1, refused: 'it is too long' }]);
+  const refused = withPostAnswered(taken(ended, M1), R1, { refused: 'it is too long' });
   assert.deepEqual([refused.posts, refused.untold], [[], ['the board refused the agent\'s reply "done", so no reader has it: it is too long']]);
-  assert.match(withoutPosts(ended, [{ id: M1, refused: 'x' }]).untold[0], /your message "one"/);
+  assert.match(withPostAnswered(ended, M1, { refused: 'x' }, [R2]).untold[0], /your message "one"/);
   assert.deepEqual(end(refused, { turn: 't2' }).untold, refused.untold, 'kept until told');
   assert.deepEqual(withAllTold(refused).untold, []);
   assert.equal(withAllTold(ended), ended);
+});
+
+test('where the board refuses the post a thread was to begin with, the next post into it begins it under a new id, answering nothing refused, and the ask is known by it', () => {
+  const ended = withSaid(end(EMPTY_TURN_RECORD, { asked: [prompt(M1, 'one'), handed] }), { ask: M1 });
+  assert.deepEqual(made(ended), [[M1, M1], [R1, M1], [R2, A]]);
+  const refused = withPostAnswered(ended, M1, { refused: 'too long' }, [M2, M3]);
+  assert.deepEqual(refused.posts.map(({ id: of, thread, replyTo }) => [of, thread, replyTo]), [[M2, M2, undefined], [R2, A, H1]]);
+  assert.deepEqual([refused.asks.map(({ thread }) => thread), refused.said.reply], [[M2, A], [M2]]);
+});
+
+test('an ask whose only post the board refused is none any more, and what the agent said of it is of a new one', () => {
+  const ended = withSaid(end(EMPTY_TURN_RECORD, { asked: [prompt(M1, 'one')], reply: undefined }), { ask: M1 });
+  const refused = withPostAnswered(ended, M1, { refused: 'too long' });
+  assert.deepEqual([refused.posts, refused.asks, refused.said.reply], [[], [], [NEW_ASK]]);
+});
+
+test('a post the board failed in deciding is held under a new id with all that names it, its user told only where asked to, and an answer about a post not held changes nothing', () => {
+  const ended = end(EMPTY_TURN_RECORD, { asked: [prompt(M1, 'one')] });
+  const failed = withPostAnswered(ended, M1, { failed: 'a fault' }, [M2, R2]);
+  assert.deepEqual(failed.posts.map(({ id: of, thread, replyTo, text }) => [of, thread, replyTo, text]), [[M2, M2, undefined, 'one'], [R2, M2, M2, 'done']]);
+  assert.deepEqual([failed.asks[0].thread, failed.untold], [M2, []]);
+  assert.match(withPostAnswered(ended, M1, { failed: 'a fault', tell: true }, [M2, R2]).untold[0], /failed to take your message "one".*: a fault$/);
+  assert.equal(withPostAnswered(failed, M1, { failed: 'a fault' }, [M3, R3]), failed);
 });
 
 test('the asks kept are the latest the owner wrote in, the latest first, each under the start of what the owner first wrote', () => {

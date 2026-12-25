@@ -22,14 +22,14 @@ import { isAThreadOfTheBoard, startOf, textKey, withTurnFiled } from './turn-rec
 /**
  * @param {import('./turn-record.mjs').TurnRecord} record
  * @param {HarnessTurn[]} turns the turns of one session, oldest first
- * @param {string} current the turn the event is of
+ * @param {{ current: string, begun?: readonly string[] }} seen the turn the event is of, and those this machine saw begin that no record is known to have filed
  * @returns {HarnessTurn[]} those to file now: the ended ones after the last the record has filed. Where it has filed none of
- *   this session, they start at the first turn the record holds a prompt of, or at the event's, since those before
+ *   this session, they start at the first turn this machine saw begin or the record holds a prompt of, or at the event's, since those before
  *   it came before the member kept a turn record of the session.
  */
-export function turnsToFile(record, turns, current) {
+export function turnsToFile(record, turns, { current, begun = [] }) {
   const lastFiled = turns.findLastIndex(({ id }) => record.filed.includes(id));
-  const known = new Set([...record.prompts.map(({ turn }) => turn), current]);
+  const known = new Set([...record.prompts.map(({ turn }) => turn), ...begun, current]);
   const first = lastFiled === -1 ? turns.findIndex(({ id }) => known.has(id)) : lastFiled + 1;
   return first === -1 ? [] : turns.slice(first).filter(({ ended }) => ended !== undefined);
 }
@@ -73,14 +73,14 @@ export function idsNeeded(record, turn) {
  * @param {import('./member-id.mjs').MemberId} known.owner
  * @param {string[]} known.ids `idsNeeded` new ids
  * @param {Record<string, { text: string, answered: boolean }>} known.messages each message of `messagesToRead` the board
- *   gave: its text, and whether the board holds an answer to it
+ *   sent the member: its text, and whether the board holds an answer to it. Any other was not handed over, as one pasted from another session
  * @param {Record<string, string>} known.latest the owner's latest message in each thread of `threadsToRead` that has one
  * @returns {import('./turn-record.mjs').TurnRecord}
  */
 export function withEndedTurn(record, turn, { owner, ids, messages, latest }) {
   const given = promptsTaken(record, turn, ids);
   const asked = given.flatMap((prompt) => [
-    ...framedMessages(prompt.text).filter(isFrom(owner)).map((message) => asHanded(message, messages)),
+    ...framedMessages(prompt.text).filter(isFrom(owner)).filter(({ id }) => Object.hasOwn(messages, id.toString())).map((message) => asHanded(message, messages)),
     ...(prompt.typed && isWords(prompt.text) ? [{ id: prompt.id, text: withoutFrames(prompt.text) }] : []),
   ]);
   return withTurnFiled(record, {
@@ -118,6 +118,6 @@ function isWords(text) {
 const isFrom = (member) => ({ from }) => from !== undefined && from.equals(member);
 
 function asHanded({ id, thread }, messages) {
-  const { text = '', answered = false } = messages[id.toString()] ?? {};
+  const { text, answered } = messages[id.toString()];
   return { id: id.toString(), thread: thread.toString(), line: startOf(text), answered };
 }

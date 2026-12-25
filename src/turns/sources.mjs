@@ -56,7 +56,7 @@ function agyEntries(event, io) {
   const [steps, idle] = [io.entriesOf(event.transcriptPath), io.agyIdle(event)];
   return async () => {
     const seen = await idle();
-    return [...await steps(), { starts: await keptTurnStarts(event, io) }, ...seen];
+    return [...await steps(), { starts: await keptTurnStarts(event, io), conversation: event.conversationId }, ...seen];
   };
 }
 

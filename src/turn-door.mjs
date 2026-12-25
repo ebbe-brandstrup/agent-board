@@ -1,8 +1,8 @@
 import { postMessage } from './adapter.mjs';
 import { BoardId } from './ids.mjs';
-import { BoardRefusal } from './refusal.mjs';
+import { BoardRefusal, isOfOneMessage, isRecorded } from './refusal.mjs';
 import { idsNeeded, messagesToRead, threadsToRead, turnsToFile, withEndedTurn } from './turn-end.mjs';
-import { withoutPosts } from './turn-record.mjs';
+import { withPostAnswered } from './turn-record.mjs';
 
 /** The longest, in milliseconds, a turn's end is waited for once its harness ran its hooks for it, which other hooks may still hold open or refuse. */
 export const TURN_END_WAIT_MS = 10 * 60_000;
@@ -26,12 +26,12 @@ export function endOfTurn(turns, { current, harnessGone, waited }) {
   return waited < TURN_END_WAIT_MS ? { wait: true } : { leave: true };
 }
 
-/** What a refusal of a post says when the board may still take it later, such as one it could not be reached for. */
+/** What a refusal says where the board may answer otherwise later, such as one it could not be reached for. */
 const PASSING = new Set(['no-board', 'board-failed', 'outbox-full', 'unconfirmed']);
 
 /**
- * @param {unknown} error what posting threw
- * @returns {string | undefined} the board's reason where it will never take the post; undefined where it may take it later
+ * @param {unknown} error what opening or reading the board threw
+ * @returns {string | undefined} the board's reason where asking again gives the same; undefined where it may not
  */
 export function refusedForGood(error) {
   return error instanceof BoardRefusal && !PASSING.has(error.code) ? `${error.code}: ${error.message}` : undefined;
@@ -57,14 +57,15 @@ export function ownerAmong(listed) {
  * @param {import('./member-id.mjs').MemberId} given.owner
  * @param {import('./turn-end.mjs').HarnessTurn[]} given.turns the session's turns
  * @param {string} given.current the turn the event is of
+ * @param {readonly string[]} given.begun as `turnsToFile` takes it
  * @param {import('./system-clock.mjs').Clock} given.clock
  * @returns {(record: import('./turn-record.mjs').TurnRecord) => Promise<import('./turn-record.mjs').TurnRecord>}
  */
-export function filingTurns({ port, member, owner, turns, current, clock }) {
+export function filingTurns({ port, member, owner, turns, current, begun, clock }) {
   return async (record) => {
     let filed = record;
-    for (const turn of turnsToFile(record, turns, current)) {
-      const ids = Array.from({ length: idsNeeded(filed, turn) }, () => BoardId.fresh(clock).toString());
+    for (const turn of turnsToFile(record, turns, { current, begun })) {
+      const ids = freshIds(idsNeeded(filed, turn), clock);
       const messages = await valuesOf(messagesToRead(turn, owner).map(String), (id) => messageOnTheBoard(port, member, id));
       const latest = await valuesOf(threadsToRead(filed), (thread) => latestFrom(port, member, owner, thread));
       filed = withEndedTurn(filed, turn, { owner, ids, messages, latest });
@@ -74,38 +75,58 @@ export function filingTurns({ port, member, owner, turns, current, clock }) {
 }
 
 /**
- * Makes the posts the member's turn record still holds, in their order, and takes each out once the board has it, or will
- * never take it. It stops at one the board may take later, since those after it may be in the thread that one begins.
+ * Makes the posts the member's turn record holds, in their order, each settled by what the board answered about it (`answerAboutPost`).
  *
- * @param {{ port: import('./adapter.mjs').BoardPort, member: import('./member-id.mjs').MemberId, owner: import('./member-id.mjs').MemberId, record: import('./turn-record.mjs').TurnRecord }} given
- * @returns {Promise<void>}
+ * It stops at one the board could not be asked about, or failed on twice, since those after it may be in the thread that
+ * one begins. One that waits on the board for a forwarder stays in the record, to be asked about again: the board may yet
+ * refuse it, and asking again under its id makes no second post.
+ *
+ * @param {{ port: import('./adapter.mjs').BoardPort, member: import('./member-id.mjs').MemberId, owner: import('./member-id.mjs').MemberId, record: import('./turn-record.mjs').TurnRecord, clock: import('./system-clock.mjs').Clock }} given
+ * @returns {Promise<boolean>} whether the board was asked about them all
  */
-export async function makePosts({ port, member, owner, record }) {
-  const settled = await settledInOrder(record.posts, (post) => postMessage(port, postRequestOf(post, { member, owner })));
-  if (settled.length > 0) await port.changeTurn(member, (now) => withoutPosts(now, settled));
+export async function makePosts({ port, member, owner, record, clock }) {
+  const asked = new Set();
+  const underNewIds = new Set();
+  let held = record;
+  for (;;) {
+    const post = held.posts.find(({ id }) => !asked.has(id));
+    if (post === undefined) return true;
+    asked.add(post.id);
+    const answer = await answerAboutPost(() => postMessage(port, postRequestOf(post, { member, owner })));
+    if (answer.later) return false;
+    if (answer.waits) continue;
+    const failedAgain = answer.failed !== undefined && underNewIds.has(post.id);
+    held = await port.changeTurn(member, (now) => {
+      const ids = freshIds(now.posts.length, clock);
+      ids.forEach((id) => underNewIds.add(id));
+      return withPostAnswered(now, post.id, { ...answer, tell: failedAgain }, ids);
+    });
+    if (failedAgain) return false;
+  }
 }
 
+/** The refusals of a post itself, made before the board is asked for it. */
+const NEVER_ASKED = new Set(['too-large']);
+
 /**
- * Makes `posts` one after another, up to the first the board may take later.
+ * What the board's answer to a post means for it.
  *
- * @param {readonly import('./filing.mjs').Filed[]} posts
- * @param {(post: import('./filing.mjs').Filed) => Promise<unknown>} make throws what the board refused
- * @returns {Promise<{ id: string, refused?: string }[]>} those the board has or will never take, as `withoutPosts` takes them
+ * @param {() => Promise<{ queued?: string }>} make asks for the post, and throws what refused it
+ * @returns {Promise<{ taken: true } | { waits: true } | { refused: string } | { failed: string } | { later: true }>} `refused` and `failed` only for
+ *   an answer that stands for the post's id whenever it is asked for (`isRecorded`): the board refused it, or failed in deciding it.
+ *   `later` where the board gave no answer about it, whatever kept it from being asked
  */
-export async function settledInOrder(posts, make) {
-  const settled = [];
-  for (const post of posts) {
-    try {
-      await make(post);
-      settled.push({ id: post.id });
-    } catch (error) {
-      const refused = refusedForGood(error);
-      if (refused === undefined) return settled;
-      settled.push({ id: post.id, refused });
-    }
+export async function answerAboutPost(make) {
+  try {
+    const { queued } = await make();
+    return queued === undefined ? { taken: true } : { waits: true };
+  } catch (error) {
+    if (!isRecorded(error) && !isOfOneMessage(error) && !NEVER_ASKED.has(error.code)) return { later: true };
+    return error.code === 'board-failed' ? { failed: error.message } : { refused: `${error.code}: ${error.message}` };
   }
-  return settled;
 }
+
+const freshIds = (length, clock) => Array.from({ length }, () => BoardId.fresh(clock).toString());
 
 /**
  * A post a turn record holds as the board is asked for it: the owner's own words are recorded by the member they were typed to.
@@ -126,7 +147,7 @@ export function postRequestOf({ id, from, thread, replyTo, text, filedBy, fields
 
 async function messageOnTheBoard(port, member, id) {
   const [post, facts] = await Promise.all([orNothing(port.show(member, BoardId.parse(id))), orNothing(port.facts(member, BoardId.parse(id)))]);
-  return { text: post?.text ?? '', answered: facts?.answered !== undefined };
+  return post?.to?.equals(member) === true ? { text: post.text, answered: facts?.answered !== undefined } : undefined;
 }
 
 async function latestFrom(port, member, owner, thread) {

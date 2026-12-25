@@ -40,7 +40,7 @@ const REFUSAL = { code: 'bad-record', what: "a member's turn record" };
  * A turn's end is decided once. `withTurnFiled` takes what the turn used out of the record and puts
  * the posts it makes in, each with its id, in one change, and keeps the turn's id, so an end told
  * again, or late, changes nothing of the turn that follows. Posting is then only making those posts and
- * taking each out once the board has it (`withoutPosts`), so an end that is run twice, or one
+ * taking each out once the board answered about it (`withPostAnswered`), so an end that is run twice, or one
  * another process finishes after a crash, makes the same posts.
  *
  * A record is a value: every change gives a new one and leaves the one it was given as it was.
@@ -158,16 +158,52 @@ export function withTurnFiled(record, { turn, taken, asked, othersHandedOver, la
 }
 
 /**
- * The record once the board took some of the posts it holds, or refused them for good.
+ * The record once the board answered about a post it holds.
+ *
+ * - `taken`: the board has it, and it goes.
+ * - `refused`, the board's reason: the board will never take it, so it goes and the user is to be told. Where a thread
+ *   was to begin with it, the next post into that thread begins it instead.
+ * - `failed`, the board's reason: the board failed in deciding it, and answers the same for that id for good, so it stays under a
+ *   new one. With `tell`, the user is to be told too.
+ *
+ * A post that named one refused or renamed is another post from then on, and the board may already have refused it as it
+ * was, so it takes a new id as well.
  *
  * @param {TurnRecord} record
- * @param {{ id: string, refused?: string }[]} posts each with the reason the board gave where it will never take it, which the user is then to be told
- * @returns {TurnRecord} the record without those posts
+ * @param {string} id the post's
+ * @param {{ taken: true } | { refused: string } | { failed: string, tell?: boolean }} answer
+ * @param {string[]} [ids] new ids, as many as the record holds posts
+ * @returns {TurnRecord} the same record where it does not hold the post
  */
-export function withoutPosts(record, posts) {
-  const gone = new Map(posts.map(({ id, refused }) => [id, refused]));
-  const untold = record.posts.filter(({ id }) => gone.get(id) !== undefined).map(({ id, from, text }) => `the board refused ${from === 'owner' ? 'your message' : "the agent's reply"} "${startOf(text)}", so no reader has it: ${gone.get(id)}`);
-  return deepFrozen({ ...record, posts: record.posts.filter(({ id }) => !gone.has(id)), untold: [...record.untold, ...untold].slice(-MAX_KEPT) });
+export function withPostAnswered(record, id, answer, ids = []) {
+  const post = record.posts.find((each) => each.id === id);
+  if (post === undefined) return record;
+  const stays = answer.failed !== undefined;
+  const posts = stays ? record.posts : record.posts.filter((each) => each !== post);
+  if (answer.taken) return deepFrozen({ ...record, posts });
+  const changed = posts.filter((each) => [each.id, each.thread, each.replyTo].includes(id));
+  const renamed = new Map(changed.map((each, index) => [each.id, ids[index]]));
+  const begins = changed.find(({ thread }) => thread === id);
+  if (!stays && begins !== undefined) renamed.set(id, renamed.get(begins.id));
+  const named = (name) => renamed.get(name) ?? name;
+  const isGone = (name) => name === id && !renamed.has(id);
+  return deepFrozen({
+    ...record,
+    posts: posts.map(({ replyTo, ...each }) => ({ ...each, id: named(each.id), thread: named(each.thread), ...(replyTo === undefined || (replyTo === id && !stays) ? {} : { replyTo: named(replyTo) }) })),
+    asks: record.asks.filter(({ thread }) => !isGone(thread)).map((ask) => ({ ...ask, thread: named(ask.thread) })),
+    said: withAsksNamed(record.said, (ask) => (isGone(ask) ? NEW_ASK : named(ask))),
+    untold: [...record.untold, ...untoldOf(post, answer)].slice(-MAX_KEPT),
+  });
+}
+
+function withAsksNamed({ reply, messages }, named) {
+  return { reply: [...new Set(reply.map(named))], messages: Object.fromEntries(Object.entries(messages).map(([message, ask]) => [message, named(ask)])) };
+}
+
+function untoldOf({ from, text }, { refused, failed, tell = false }) {
+  const which = `${from === 'owner' ? 'your message' : "the agent's reply"} "${startOf(text)}"`;
+  if (refused !== undefined) return [`the board refused ${which}, so no reader has it: ${refused}`];
+  return tell ? [`the board failed to take ${which}, which is asked of it again when this session's next turn ends: ${failed}`] : [];
 }
 
 /** @param {TurnRecord} record @returns {TurnRecord} the record once its user was told all of `untold` */

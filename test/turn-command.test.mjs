@@ -7,14 +7,15 @@ import { TURN } from '../src/receiver/turn-command.mjs';
 import { EMPTY_TURN_RECORD } from '../src/turn-record.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { frameShown } from './support/values/frames.mjs';
+import { keptHeld } from './support/values/receiver/kept-reads.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { harnessEvent } from './support/values/harness-events.mjs';
 
 /** `board-turn` run for `harness`'s `event`, where opening the board does as `board` does; resolves to its answer, how long it took and how often the board was opened. */
-async function turnOn(harness, event, board, args = ['--as', 'run/critic']) {
+async function turnOn(harness, event, board, { args = ['--as', 'run/critic'], begun = keptHeld() } = {}) {
   const clock = virtualClock();
   let opened = 0;
-  const io = { env: {}, clock, readStdin: async () => harnessEvent(harness, event), board: () => { opened += 1; return board(); }, harnessProcess: async () => undefined };
+  const io = { env: {}, clock, readStdin: async () => harnessEvent(harness, event), board: () => { opened += 1; return board(); }, harnessProcess: async () => undefined, entriesOf: () => async () => [], begunTurns: async () => begun };
   const startedAt = clock.now();
   const answer = await runSingleCommand('board-turn', TURN, [...args, '--harness', harness], io);
   return { ...answer, took: clock.now() - startedAt, opened };
@@ -23,9 +24,24 @@ async function turnOn(harness, event, board, args = ['--as', 'run/critic']) {
 const refusing = (code, why) => async () => { throw new BoardRefusal(code, why); };
 const neverAnswers = () => new Promise(() => {});
 
+test('a turn whose prompt came while the board was out of reach is kept on this machine, to be filed later, and none where the member records nobody', async () => {
+  const begun = keptHeld();
+  await turnOn('claude', 'UserPromptSubmit', refusing('no-board', 'not reached'), { begun });
+  assert.deepEqual(begun.ids, [JSON.parse(harnessEvent('claude', 'UserPromptSubmit')).prompt_id]);
+  await turnOn('claude', 'UserPromptSubmit', async () => ({ port: { members: async () => [] } }), { begun });
+  assert.deepEqual(begun.ids, []);
+});
+
+test('a machine that cannot keep the turns that begin tells the agent of its prompt all the same', async () => {
+  const cannot = async () => { throw new Error('EACCES'); };
+  const port = { members: async () => [{ id: MemberId.parse('owner'), recorded: true }], changeTurn: async (_member, change) => change(EMPTY_TURN_RECORD) };
+  const { value } = await turnOn('claude', 'UserPromptSubmit', async () => ({ port }), { begun: { keep: cannot, held: cannot, letGo: cannot, letGoStale: cannot } });
+  assert.equal(value.kept, true);
+});
+
 for (const harness of ['claude', 'codex']) {
   test(`A42: without a member, board-turn on ${harness} opens no board and prints nothing`, async () => {
-    const { opened, exitCode, stdout } = await turnOn(harness, 'UserPromptSubmit', neverAnswers, []);
+    const { opened, exitCode, stdout } = await turnOn(harness, 'UserPromptSubmit', neverAnswers, { args: [] });
     assert.deepEqual([opened, exitCode, stdout], [0, 0, '']);
   });
 
@@ -46,7 +62,7 @@ for (const harness of ['claude', 'codex']) {
 async function toldBeside({ prompt, begins, record = EMPTY_TURN_RECORD }) {
   const called = [];
   const port = { members: () => [{ id: MemberId.parse('owner'), recorded: true }], changeTurn: (_member, change) => { called.push('changeTurn'); return change(record); } };
-  const io = { env: {}, clock: virtualClock(), readStdin: async () => JSON.stringify({ turns: [], turn: 't1', prompt, begins }), board: async () => ({ port }) };
+  const io = { env: {}, clock: virtualClock(), readStdin: async () => JSON.stringify({ turns: [], turn: 't1', prompt, begins }), board: async () => ({ port }), begunTurns: async () => keptHeld() };
   const { value } = await runSingleCommand('board-turn', TURN, ['--as', 'run/critic', '--harness', 'pi', '--event', begins ? 'before_agent_start' : 'input'], io);
   return { ...value, called };
 }

@@ -155,6 +155,7 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
     board: async () => ({ port, timing: { clock: virtualClock(start), leases: { turn: 600_000 } } }),
     port: async () => port,
     keptReads: async () => keptHeld(),
+    begunTurns: async () => keptHeld(),
     clock,
     readFile: async (file) => {
       if (files[file] !== undefined) return files[file];

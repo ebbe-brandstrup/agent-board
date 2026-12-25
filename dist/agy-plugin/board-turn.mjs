@@ -2289,9 +2289,14 @@ function ofOneMessage(refusal) {
   OF_ONE_MESSAGE.add(refusal);
   return refusal;
 }
+var RECORDED = /* @__PURE__ */ new WeakSet();
 function recordedRefusal({ code, why, ofOneMessage: isOfTheMessage }) {
   const refusal = new BoardRefusal(code, why);
+  RECORDED.add(refusal);
   return isOfTheMessage ? ofOneMessage(refusal) : refusal;
+}
+function isRecorded(error) {
+  return RECORDED.has(error);
 }
 function isOfOneMessage(error) {
   return OF_ONE_MESSAGE.has(error);
@@ -4393,10 +4398,33 @@ function withTurnFiled(record, { turn: turn2, taken: taken2, asked, othersHanded
     filed: [...record.filed, turn2].slice(-MAX_KEPT)
   });
 }
-function withoutPosts(record, posts3) {
-  const gone = new Map(posts3.map(({ id, refused: refused2 }) => [id, refused2]));
-  const untold = record.posts.filter(({ id }) => gone.get(id) !== void 0).map(({ id, from, text: text2 }) => `the board refused ${from === "owner" ? "your message" : "the agent's reply"} "${startOf2(text2)}", so no reader has it: ${gone.get(id)}`);
-  return deepFrozen({ ...record, posts: record.posts.filter(({ id }) => !gone.has(id)), untold: [...record.untold, ...untold].slice(-MAX_KEPT) });
+function withPostAnswered(record, id, answer, ids = []) {
+  const post3 = record.posts.find((each) => each.id === id);
+  if (post3 === void 0) return record;
+  const stays = answer.failed !== void 0;
+  const posts3 = stays ? record.posts : record.posts.filter((each) => each !== post3);
+  if (answer.taken) return deepFrozen({ ...record, posts: posts3 });
+  const changed2 = posts3.filter((each) => [each.id, each.thread, each.replyTo].includes(id));
+  const renamed = new Map(changed2.map((each, index) => [each.id, ids[index]]));
+  const begins = changed2.find(({ thread: thread2 }) => thread2 === id);
+  if (!stays && begins !== void 0) renamed.set(id, renamed.get(begins.id));
+  const named = (name) => renamed.get(name) ?? name;
+  const isGone = (name) => name === id && !renamed.has(id);
+  return deepFrozen({
+    ...record,
+    posts: posts3.map(({ replyTo, ...each }) => ({ ...each, id: named(each.id), thread: named(each.thread), ...replyTo === void 0 || replyTo === id && !stays ? {} : { replyTo: named(replyTo) } })),
+    asks: record.asks.filter(({ thread: thread2 }) => !isGone(thread2)).map((ask) => ({ ...ask, thread: named(ask.thread) })),
+    said: withAsksNamed(record.said, (ask) => isGone(ask) ? NEW_ASK : named(ask)),
+    untold: [...record.untold, ...untoldOf(post3, answer)].slice(-MAX_KEPT)
+  });
+}
+function withAsksNamed({ reply, messages }, named) {
+  return { reply: [...new Set(reply.map(named))], messages: Object.fromEntries(Object.entries(messages).map(([message, ask]) => [message, named(ask)])) };
+}
+function untoldOf({ from, text: text2 }, { refused: refused2, failed, tell = false }) {
+  const which = `${from === "owner" ? "your message" : "the agent's reply"} "${startOf2(text2)}"`;
+  if (refused2 !== void 0) return [`the board refused ${which}, so no reader has it: ${refused2}`];
+  return tell ? [`the board failed to take ${which}, which is asked of it again when this session's next turn ends: ${failed}`] : [];
 }
 function withAllTold(record) {
   return record.untold.length === 0 ? record : deepFrozen({ ...record, untold: [] });
@@ -7273,10 +7301,10 @@ function refuseUnlessMayRecord(grants, recorder, { recordFrom, to }) {
 }
 function decidePost({ record, grants, owner, verifiedBy, id, request, now }) {
   const { recordedBy, ...given4 } = givenPost(id, owner, request);
-  const isRecorded = recordedBy !== void 0;
+  const isRecorded2 = recordedBy !== void 0;
   const threadOf2 = (parent) => isShownTo(grants, owner, record.addressed(parent)) ? currentThread(record.post(parent), record.log(parent)) : void 0;
-  const post3 = newPost({ id, ...given4, recordedBy, verifiedBy: isRecorded ? "recorded" : verifiedBy, stamp: stampFor(grants, given4.from, given4.to), at: now, threadOf: threadOf2 });
-  const facts3 = ["delivered", ...isRecorded ? ["read"] : []].map((fact) => newFact({ fact, about: id, by: owner, at: now }));
+  const post3 = newPost({ id, ...given4, recordedBy, verifiedBy: isRecorded2 ? "recorded" : verifiedBy, stamp: stampFor(grants, given4.from, given4.to), at: now, threadOf: threadOf2 });
+  const facts3 = ["delivered", ...isRecorded2 ? ["read"] : []].map((fact) => newFact({ fact, about: id, by: owner, at: now }));
   return { outcome: "recorded", records: [post3, ...facts3, ...factsAboutTheParent(record, post3)] };
 }
 var FACTS_A_REPLY_RECORDS = Object.freeze([
@@ -22268,8 +22296,14 @@ import path22 from "node:path";
 // src/receiver/kept-reads.mjs
 import { createHash as createHash7 } from "node:crypto";
 import path21 from "node:path";
-function keptReadsFolders({ stateFolder, board, member }) {
-  const boardFolder2 = path21.join(stateFolder, "agent-board", "kept-reads", digest2(board));
+function keptReadsFolders(input) {
+  return keptFolders("kept-reads", input);
+}
+function begunTurnsFolders(input) {
+  return keptFolders("begun-turns", input);
+}
+function keptFolders(kind, { stateFolder, board, member }) {
+  const boardFolder2 = path21.join(stateFolder, "agent-board", kind, digest2(board));
   return { board: boardFolder2, member: path21.join(boardFolder2, digest2(member.toString())) };
 }
 function boardName(config) {
@@ -22287,30 +22321,38 @@ function digest2(text2) {
 
 // src/receiver/kept-reads-folder.mjs
 var KEPT_ID = new RegExp(`^${ULID_SOURCE}$`);
+var READS = { nameOf: (id) => id, idOf: (name) => KEPT_ID.test(name) ? name : void 0 };
+var TURNS = { nameOf: (id) => `turn-${encodeURIComponent(id)}`, idOf: (name) => name.startsWith("turn-") ? decodeURIComponent(name.slice("turn-".length)) : void 0 };
 function keptReadsIn(config, member) {
-  const folders = keptReadsFolders({ stateFolder: config.stateFolder, board: boardName(config), member });
+  return keptIn(keptReadsFolders({ stateFolder: config.stateFolder, board: boardName(config), member }), READS, config.keptReadsFor);
+}
+function begunTurnsIn(config, member) {
+  return keptIn(begunTurnsFolders({ stateFolder: config.stateFolder, board: boardName(config), member }), TURNS, config.keptReadsFor);
+}
+function keptIn(folders, naming, keptFor) {
+  const { nameOf: nameOf2 } = naming;
   return {
-    held: async () => (await heldIn2(folders.member)).map(({ id }) => id),
+    held: async () => (await heldIn2(folders.member, naming)).map(({ id }) => id),
     keep: async (ids) => {
       if (ids.length === 0) return;
       await mkdir3(folders.member, { recursive: true });
-      for (const id of ids) await writeFile(path22.join(folders.member, id), "", { flag: "a" });
+      for (const id of ids) await writeFile(path22.join(folders.member, nameOf2(id)), "", { flag: "a" });
     },
     letGo: async (ids) => {
-      for (const id of ids) await rm7(path22.join(folders.member, id), { force: true });
+      for (const id of ids) await rm7(path22.join(folders.member, nameOf2(id)), { force: true });
     },
     letGoStale: async (now) => {
-      for (const member2 of await entriesOf3(folders.board)) {
-        const folder = path22.join(folders.board, member2);
-        for (const { id, keptAt } of await heldIn2(folder)) if (isStale(keptAt, now, config.keptReadsFor)) await rm7(path22.join(folder, id), { force: true });
+      for (const member of await entriesOf3(folders.board)) {
+        const folder = path22.join(folders.board, member);
+        for (const { id, keptAt } of await heldIn2(folder, naming)) if (isStale(keptAt, now, keptFor)) await rm7(path22.join(folder, nameOf2(id)), { force: true });
       }
     }
   };
 }
-async function heldIn2(folder) {
+async function heldIn2(folder, { nameOf: nameOf2, idOf }) {
   const held = [];
-  for (const id of (await entriesOf3(folder)).filter((name) => KEPT_ID.test(name))) {
-    const kept = await stat6(path22.join(folder, id)).catch(() => void 0);
+  for (const id of (await entriesOf3(folder)).map(idOf).filter((each) => each !== void 0)) {
+    const kept = await stat6(path22.join(folder, nameOf2(id))).catch(() => void 0);
     if (kept !== void 0) held.push({ id, keptAt: kept.mtimeMs });
   }
   return held;
@@ -22526,6 +22568,7 @@ function processIo() {
     },
     clock: systemClock,
     keptReads: async (member) => keptReadsIn(config(), member),
+    begunTurns: async (member) => begunTurnsIn(config(), member),
     readFile: (file) => readFile5(file, "utf8"),
     writeFile: async (file, text2) => {
       await mkdir4(path24.dirname(file), { recursive: true });
@@ -22761,9 +22804,9 @@ function startWithin(text2, bytes, lineEndBytes) {
 }
 
 // src/turn-end.mjs
-function turnsToFile(record, turns, current) {
+function turnsToFile(record, turns, { current, begun = [] }) {
   const lastFiled = turns.findLastIndex(({ id }) => record.filed.includes(id));
-  const known = /* @__PURE__ */ new Set([...record.prompts.map(({ turn: turn2 }) => turn2), current]);
+  const known = /* @__PURE__ */ new Set([...record.prompts.map(({ turn: turn2 }) => turn2), ...begun, current]);
   const first = lastFiled === -1 ? turns.findIndex(({ id }) => known.has(id)) : lastFiled + 1;
   return first === -1 ? [] : turns.slice(first).filter(({ ended: ended2 }) => ended2 !== void 0);
 }
@@ -22780,7 +22823,7 @@ function idsNeeded(record, turn2) {
 function withEndedTurn(record, turn2, { owner, ids, messages, latest: latest2 }) {
   const given4 = promptsTaken(record, turn2, ids);
   const asked = given4.flatMap((prompt) => [
-    ...framedMessages(prompt.text).filter(isFrom(owner)).map((message) => asHanded(message, messages)),
+    ...framedMessages(prompt.text).filter(isFrom(owner)).filter(({ id }) => Object.hasOwn(messages, id.toString())).map((message) => asHanded(message, messages)),
     ...prompt.typed && isWords(prompt.text) ? [{ id: prompt.id, text: withoutFrames(prompt.text) }] : []
   ]);
   return withTurnFiled(record, {
@@ -22810,7 +22853,7 @@ function isWords(text2) {
 }
 var isFrom = (member) => ({ from }) => from !== void 0 && from.equals(member);
 function asHanded({ id, thread: thread2 }, messages) {
-  const { text: text2 = "", answered: answered3 = false } = messages[id.toString()] ?? {};
+  const { text: text2, answered: answered3 } = messages[id.toString()];
   return { id: id.toString(), thread: thread2.toString(), line: startOf2(text2), answered: answered3 };
 }
 
@@ -22831,11 +22874,11 @@ function ownerAmong(listed2) {
   const recorded2 = listed2.filter((each) => each.recorded === true);
   return recorded2.length === 1 ? recorded2[0].id : void 0;
 }
-function filingTurns({ port, member, owner, turns, current, clock }) {
+function filingTurns({ port, member, owner, turns, current, begun, clock }) {
   return async (record) => {
     let filed = record;
-    for (const turn2 of turnsToFile(record, turns, current)) {
-      const ids = Array.from({ length: idsNeeded(filed, turn2) }, () => BoardId.fresh(clock).toString());
+    for (const turn2 of turnsToFile(record, turns, { current, begun })) {
+      const ids = freshIds(idsNeeded(filed, turn2), clock);
       const messages = await valuesOf(messagesToRead(turn2, owner).map(String), (id) => messageOnTheBoard(port, member, id));
       const latest2 = await valuesOf(threadsToRead(filed), (thread2) => latestFrom(port, member, owner, thread2));
       filed = withEndedTurn(filed, turn2, { owner, ids, messages, latest: latest2 });
@@ -22843,24 +22886,37 @@ function filingTurns({ port, member, owner, turns, current, clock }) {
     return filed;
   };
 }
-async function makePosts({ port, member, owner, record }) {
-  const settled = await settledInOrder(record.posts, (post3) => postMessage(port, postRequestOf(post3, { member, owner })));
-  if (settled.length > 0) await port.changeTurn(member, (now) => withoutPosts(now, settled));
-}
-async function settledInOrder(posts3, make) {
-  const settled = [];
-  for (const post3 of posts3) {
-    try {
-      await make(post3);
-      settled.push({ id: post3.id });
-    } catch (error) {
-      const refused2 = refusedForGood(error);
-      if (refused2 === void 0) return settled;
-      settled.push({ id: post3.id, refused: refused2 });
-    }
+async function makePosts({ port, member, owner, record, clock }) {
+  const asked = /* @__PURE__ */ new Set();
+  const underNewIds = /* @__PURE__ */ new Set();
+  let held = record;
+  for (; ; ) {
+    const post3 = held.posts.find(({ id }) => !asked.has(id));
+    if (post3 === void 0) return true;
+    asked.add(post3.id);
+    const answer = await answerAboutPost(() => postMessage(port, postRequestOf(post3, { member, owner })));
+    if (answer.later) return false;
+    if (answer.waits) continue;
+    const failedAgain = answer.failed !== void 0 && underNewIds.has(post3.id);
+    held = await port.changeTurn(member, (now) => {
+      const ids = freshIds(now.posts.length, clock);
+      ids.forEach((id) => underNewIds.add(id));
+      return withPostAnswered(now, post3.id, { ...answer, tell: failedAgain }, ids);
+    });
+    if (failedAgain) return false;
   }
-  return settled;
 }
+var NEVER_ASKED = /* @__PURE__ */ new Set(["too-large"]);
+async function answerAboutPost(make) {
+  try {
+    const { queued } = await make();
+    return queued === void 0 ? { taken: true } : { waits: true };
+  } catch (error) {
+    if (!isRecorded(error) && !isOfOneMessage(error) && !NEVER_ASKED.has(error.code)) return { later: true };
+    return error.code === "board-failed" ? { failed: error.message } : { refused: `${error.code}: ${error.message}` };
+  }
+}
+var freshIds = (length, clock) => Array.from({ length }, () => BoardId.fresh(clock).toString());
 function postRequestOf({ id, from, thread: thread2, replyTo, text: text2, filedBy, fields }, { member, owner }) {
   return {
     ...from === "owner" ? { from: owner, to: member, recordedBy: member } : { from: member, to: owner },
@@ -22874,7 +22930,7 @@ function postRequestOf({ id, from, thread: thread2, replyTo, text: text2, filedB
 }
 async function messageOnTheBoard(port, member, id) {
   const [post3, facts3] = await Promise.all([orNothing(port.show(member, BoardId.parse(id))), orNothing(port.facts(member, BoardId.parse(id)))]);
-  return { text: post3?.text ?? "", answered: facts3?.answered !== void 0 };
+  return post3?.to?.equals(member) === true ? { text: post3.text, answered: facts3?.answered !== void 0 } : void 0;
 }
 async function latestFrom(port, member, owner, thread2) {
   const posts3 = await orNothing(port.thread(member, BoardId.parse(thread2)));
@@ -22963,23 +23019,24 @@ var MEANS = {
 function agyTurns() {
   const steps = [];
   let starts = [];
+  let conversation;
   let idleAt = 0;
   return {
     take: (entry) => {
-      if (entry.starts !== void 0) starts = entry.starts;
+      if (entry.starts !== void 0) ({ starts, conversation } = entry);
       else if (entry.idleAt !== void 0) idleAt = entry.idleAt;
       else steps.push(entry);
     },
-    turns: () => turnsOf({ steps, starts, idleAt })
+    turns: () => turnsOf({ steps, starts, conversation, idleAt })
   };
 }
-function turnsOf({ steps, starts, idleAt }) {
+function turnsOf({ steps, starts, conversation, idleAt }) {
   const log = turnLog();
   let answered3 = false;
   const end = () => log.end(answered3 ? "whole" : "cut");
   const begin = (start) => {
     end();
-    log.begin(String(start));
+    log.begin(`${conversation}/${start}`);
     answered3 = false;
   };
   const left = [...starts];
@@ -23121,7 +23178,7 @@ function agyEntries(event, io2) {
   const [steps, idle] = [io2.entriesOf(event.transcriptPath), io2.agyIdle(event)];
   return async () => {
     const seen = await idle();
-    return [...await steps(), { starts: await keptTurnStarts(event, io2) }, ...seen];
+    return [...await steps(), { starts: await keptTurnStarts(event, io2), conversation: event.conversationId }, ...seen];
   };
 }
 function notHeld(turn2, record) {
@@ -24167,13 +24224,18 @@ async function promptKept({ member, harness, event, name, until, boardCommand = 
   }
 }
 async function besideThePrompt({ member, harness, event, name, boardCommand }, io2) {
-  const { port } = await io2.board();
-  const owner = ownerAmong(await port.members(member));
-  if (owner === void 0) return new Answer(NOTHING_KEPT);
   const source = TURN_SOURCES[harness.turns.kept];
   const turns = await turnsRead(source, event, io2)();
   const current = source.turn(event, turns);
-  const file = filingTurns({ port, member, owner, turns, current, clock: io2.clock });
+  const begun = await begunTurns(member, io2);
+  await begun.keep(current);
+  const { port } = await io2.board();
+  const owner = ownerAmong(await port.members(member));
+  if (owner === void 0) {
+    await begun.letGo(await begun.held());
+    return new Answer(NOTHING_KEPT);
+  }
+  const file = filingTurns({ port, member, owner, turns, current, begun: await begun.held(), clock: io2.clock });
   let given4 = [];
   let untold = [];
   const record = await port.changeTurn(member, async (now) => {
@@ -24182,6 +24244,7 @@ async function besideThePrompt({ member, harness, event, name, boardCommand }, i
     given4 = source.prompts(event, turns, filed).filter(holdsWords).map((text2) => ({ id: BoardId.fresh(io2.clock).toString(), text: text2 }));
     return given4.reduce((held, { id, text: text2 }) => withPrompt(held, { id, turn: current, text: text2 }), withAllTold(filed));
   });
+  await begun.letGo(record.filed);
   const context = given4.length > 0 || source.begins(event) ? noteBesidePrompt(record, { prompts: given4, member, owner, board: boardCommand }) : void 0;
   return new Answer({ kept: true, ids: given4.map(({ id }) => id), ...context === void 0 ? {} : { context } }, {
     ...context === void 0 ? {} : { context: { event: name, text: context } },
@@ -24197,9 +24260,24 @@ async function turnFiled({ member, harness, event, effects }, io2) {
   const ended2 = await endedTurns({ source, event, read: turnsRead(source, event, io2), effects });
   if (ended2 === void 0) return new Answer(NOTHING_KEPT);
   const { turns, current } = ended2;
-  const record = await port.changeTurn(member, filingTurns({ port, member, owner, turns, current, clock: io2.clock }));
-  await makePosts({ port, member, owner, record });
+  const { clock } = io2;
+  const wayIsClear = await makePosts({ port, member, owner, record: await port.turn(member), clock });
+  const begun = await begunTurns(member, io2);
+  const record = await port.changeTurn(member, filingTurns({ port, member, owner, turns, current, begun: await begun.held(), clock }));
+  await begun.letGo(record.filed);
+  if (wayIsClear) await makePosts({ port, member, owner, record, clock });
   return new Answer({ kept: true });
+}
+async function begunTurns(member, { begunTurns: keptBegun, clock }) {
+  const kept = await keptBegun(member);
+  const orNone = (done, none) => done.catch(() => none);
+  return {
+    keep: async (turn2) => {
+      if (turn2 !== void 0) await orNone(kept.keep([turn2]).then(() => kept.letGoStale(clock.now())));
+    },
+    held: () => orNone(kept.held(), []),
+    letGo: (turns) => orNone(kept.letGo(turns))
+  };
 }
 async function endedTurns({ source, event, read: read2, effects }) {
   const from = effects.now();

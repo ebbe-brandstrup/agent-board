@@ -2298,8 +2298,10 @@ function ofOneMessage(refusal) {
   OF_ONE_MESSAGE.add(refusal);
   return refusal;
 }
+var RECORDED = /* @__PURE__ */ new WeakSet();
 function recordedRefusal({ code, why, ofOneMessage: isOfTheMessage }) {
   const refusal = new BoardRefusal(code, why);
+  RECORDED.add(refusal);
   return isOfTheMessage ? ofOneMessage(refusal) : refusal;
 }
 function isOfOneMessage(error) {
@@ -22128,8 +22130,14 @@ import path22 from "node:path";
 // src/receiver/kept-reads.mjs
 import { createHash as createHash6 } from "node:crypto";
 import path21 from "node:path";
-function keptReadsFolders({ stateFolder, board, member }) {
-  const boardFolder2 = path21.join(stateFolder, "agent-board", "kept-reads", digest2(board));
+function keptReadsFolders(input) {
+  return keptFolders("kept-reads", input);
+}
+function begunTurnsFolders(input) {
+  return keptFolders("begun-turns", input);
+}
+function keptFolders(kind, { stateFolder, board, member }) {
+  const boardFolder2 = path21.join(stateFolder, "agent-board", kind, digest2(board));
   return { board: boardFolder2, member: path21.join(boardFolder2, digest2(member.toString())) };
 }
 function boardName(config) {
@@ -22147,30 +22155,38 @@ function digest2(text2) {
 
 // src/receiver/kept-reads-folder.mjs
 var KEPT_ID = new RegExp(`^${ULID_SOURCE}$`);
+var READS = { nameOf: (id) => id, idOf: (name) => KEPT_ID.test(name) ? name : void 0 };
+var TURNS = { nameOf: (id) => `turn-${encodeURIComponent(id)}`, idOf: (name) => name.startsWith("turn-") ? decodeURIComponent(name.slice("turn-".length)) : void 0 };
 function keptReadsIn(config, member) {
-  const folders = keptReadsFolders({ stateFolder: config.stateFolder, board: boardName(config), member });
+  return keptIn(keptReadsFolders({ stateFolder: config.stateFolder, board: boardName(config), member }), READS, config.keptReadsFor);
+}
+function begunTurnsIn(config, member) {
+  return keptIn(begunTurnsFolders({ stateFolder: config.stateFolder, board: boardName(config), member }), TURNS, config.keptReadsFor);
+}
+function keptIn(folders, naming, keptFor) {
+  const { nameOf: nameOf2 } = naming;
   return {
-    held: async () => (await heldIn2(folders.member)).map(({ id }) => id),
+    held: async () => (await heldIn2(folders.member, naming)).map(({ id }) => id),
     keep: async (ids) => {
       if (ids.length === 0) return;
       await mkdir3(folders.member, { recursive: true });
-      for (const id of ids) await writeFile(path22.join(folders.member, id), "", { flag: "a" });
+      for (const id of ids) await writeFile(path22.join(folders.member, nameOf2(id)), "", { flag: "a" });
     },
     letGo: async (ids) => {
-      for (const id of ids) await rm7(path22.join(folders.member, id), { force: true });
+      for (const id of ids) await rm7(path22.join(folders.member, nameOf2(id)), { force: true });
     },
     letGoStale: async (now) => {
-      for (const member2 of await entriesOf3(folders.board)) {
-        const folder = path22.join(folders.board, member2);
-        for (const { id, keptAt } of await heldIn2(folder)) if (isStale(keptAt, now, config.keptReadsFor)) await rm7(path22.join(folder, id), { force: true });
+      for (const member of await entriesOf3(folders.board)) {
+        const folder = path22.join(folders.board, member);
+        for (const { id, keptAt } of await heldIn2(folder, naming)) if (isStale(keptAt, now, keptFor)) await rm7(path22.join(folder, nameOf2(id)), { force: true });
       }
     }
   };
 }
-async function heldIn2(folder) {
+async function heldIn2(folder, { nameOf: nameOf2, idOf }) {
   const held = [];
-  for (const id of (await entriesOf3(folder)).filter((name) => KEPT_ID.test(name))) {
-    const kept = await stat6(path22.join(folder, id)).catch(() => void 0);
+  for (const id of (await entriesOf3(folder)).map(idOf).filter((each) => each !== void 0)) {
+    const kept = await stat6(path22.join(folder, nameOf2(id))).catch(() => void 0);
     if (kept !== void 0) held.push({ id, keptAt: kept.mtimeMs });
   }
   return held;
@@ -22377,6 +22393,7 @@ function processIo() {
     },
     clock: systemClock,
     keptReads: async (member) => keptReadsIn(config(), member),
+    begunTurns: async (member) => begunTurnsIn(config(), member),
     readFile: (file) => readFile5(file, "utf8"),
     writeFile: async (file, text2) => {
       await mkdir4(path24.dirname(file), { recursive: true });

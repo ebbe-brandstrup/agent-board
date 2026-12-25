@@ -7,7 +7,7 @@ import { recordingOf } from './support/values/harness-events.mjs';
 
 const read = (entries) => entries.reduce((reader, entry) => (reader.take(entry), reader), agyTurns()).turns();
 const typed = (text) => ({ text, typed: true });
-const startsAt = (...starts) => ({ starts });
+const startsAt = (...starts) => ({ starts, conversation: 'c' });
 const step = (index, type, content, more = {}) => ({ step_index: index, type, status: 'DONE', content, ...more });
 const asked = (index, text) => step(index, 'USER_INPUT', `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: now.\n</ADDITIONAL_METADATA>`);
 const answered = (index, text) => step(index, 'PLANNER_RESPONSE', text);
@@ -40,18 +40,23 @@ test('the last turn has ended once agy is idle with every step of it, and not by
   assert.equal(read([...steps, idleAt(1)])[0].ended, undefined);
   assert.equal(read([...steps, idleAt(2)])[0].ended, 'whole');
   assert.equal(read([startsAt(0), asked(0, 'one'), calls(1), idleAt(2)])[0].ended, 'cut');
-  assert.deepEqual(read([...steps, startsAt(0, 2), idleAt(2)]).map(({ id, ended }) => [id, ended]), [['0', 'whole'], ['2', undefined]]);
+  assert.deepEqual(read([...steps, startsAt(0, 2), idleAt(2)]).map(({ id, ended }) => [id, ended]), [['c/0', 'whole'], ['c/2', undefined]]);
 });
 
 test('what agy tells its model begins a turn where agy began one, as a wake does, at the first step from its start, and joins the turn that goes on otherwise; what a hook adds is none', () => {
   const turns = read([startsAt(0, 4), asked(0, 'one'), calls(1), told(2, 'in the turn'), answered(3, 'a'), told(5, 'a wake'), answered(6, 'b')]);
-  assert.deepEqual(turns.map(({ id, prompts, reply }) => [id, prompts.length, reply]), [['0', 2, 'a'], ['4', 1, 'b']]);
+  assert.deepEqual(turns.map(({ id, prompts, reply }) => [id, prompts.length, reply]), [['c/0', 2, 'a'], ['c/4', 1, 'b']]);
   assert.deepEqual([turns[1].prompts[0].typed, turns[1].prompts[0].text.includes('a wake')], [false, true]);
   assert.deepEqual(shape(read([startsAt(0), asked(0, 'one'), { ...told(1, 'what a hook adds'), source: 'SYSTEM_SDK' }, answered(2, 'a')])), [[[typed('one')], 'a', undefined]]);
 });
 
+test('turns that begin at the same step of two conversations have names of their own', () => {
+  const [one, other] = ['one', 'other'].map((conversation) => read([{ starts: [0], conversation }, asked(0, 'hello')])[0].id);
+  assert.notEqual(one, other);
+});
+
 test('what came before the first start known is of no turn', () => {
-  assert.deepEqual(read([startsAt(2), asked(0, 'one'), answered(1, 'a'), asked(2, 'two')]).map(({ id }) => id), ['2']);
+  assert.deepEqual(read([startsAt(2), asked(0, 'one'), answered(1, 'a'), asked(2, 'two')]).map(({ id }) => id), ['c/2']);
 });
 
 test("a turn begins with what was typed since the last one began, and with the step to come where nothing typed ends the transcript", () => {

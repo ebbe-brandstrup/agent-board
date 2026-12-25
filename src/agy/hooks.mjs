@@ -51,8 +51,8 @@ const HOOKS = {
  * @param {Record<string, string | undefined>} input.env the session's environment: `BOARD_MEMBER`,
  *   and `PLUGIN_ROOT`, the plugin's folder, which agy sets for its hooks
  * @param {string} input.input the event, a JSON object on standard input
- * @param {{ board: () => Promise<{ port: object, timing: object }>, port: () => Promise<object>, keptReads: (member: import('../member-id.mjs').MemberId) => Promise<import('../receiver/read-door.mjs').KeptReads>, clock: import('../system-clock.mjs').Clock, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number> }} input.io
- *   the board and its port, opened where a hook needs them, the reads kept on this machine for a member, the files of the conversation: its
+ * @param {{ board: () => Promise<{ port: object, timing: object }>, port: () => Promise<object>, keptReads: (member: import('../member-id.mjs').MemberId) => Promise<import('../receiver/read-door.mjs').KeptReads>, begunTurns: (member: import('../member-id.mjs').MemberId) => Promise<import('../receiver/read-door.mjs').KeptReads>, clock: import('../system-clock.mjs').Clock, readFile: (path: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number> }} input.io
+ *   the board and its port, opened where a hook needs them, the reads and the turns begun kept on this machine for a member, the files of the conversation: its
  *   transcript, and the records the hooks keep, whose folder `writeFile` makes where it is missing; and
  *   the agy process the hook runs in, its parent, undefined where it cannot be read; and when the
  *   event was made, as the hook's process started

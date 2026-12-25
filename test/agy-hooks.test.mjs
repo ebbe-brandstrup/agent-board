@@ -72,6 +72,7 @@ function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_
     board: async () => { calls.push(['open']); return { port, timing: { clock: virtualClock(START), leases: { turn: TURN_LEASE } } }; },
     port: async () => { calls.push(['open']); return port; },
     keptReads: async () => keptHeld(),
+    begunTurns: async () => keptHeld(),
     clock: CLOCK,
     readFile: async (file) => {
       if (files[file] !== undefined) return files[file];

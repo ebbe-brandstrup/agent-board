@@ -74,13 +74,18 @@ export async function promptKept({ member, harness, event, name, until, boardCom
 }
 
 async function besideThePrompt({ member, harness, event, name, boardCommand }, io) {
-  const { port } = await io.board();
-  const owner = ownerAmong(await port.members(member));
-  if (owner === undefined) return new Answer(NOTHING_KEPT);
   const source = TURN_SOURCES[harness.turns.kept];
   const turns = await turnsRead(source, event, io)();
   const current = source.turn(event, turns);
-  const file = filingTurns({ port, member, owner, turns, current, clock: io.clock });
+  const begun = await begunTurns(member, io);
+  await begun.keep(current);
+  const { port } = await io.board();
+  const owner = ownerAmong(await port.members(member));
+  if (owner === undefined) {
+    await begun.letGo(await begun.held());
+    return new Answer(NOTHING_KEPT);
+  }
+  const file = filingTurns({ port, member, owner, turns, current, begun: await begun.held(), clock: io.clock });
   let given = [];
   let untold = [];
   const record = await port.changeTurn(member, async (now) => {
@@ -89,6 +94,7 @@ async function besideThePrompt({ member, harness, event, name, boardCommand }, i
     given = source.prompts(event, turns, filed).filter(holdsWords).map((text) => ({ id: BoardId.fresh(io.clock).toString(), text }));
     return given.reduce((held, { id, text }) => withPrompt(held, { id, turn: current, text }), withAllTold(filed));
   });
+  await begun.letGo(record.filed);
   const context = given.length > 0 || source.begins(event) ? noteBesidePrompt(record, { prompts: given, member, owner, board: boardCommand }) : undefined;
   return new Answer({ kept: true, ids: given.map(({ id }) => id), ...(context === undefined ? {} : { context }) }, {
     ...(context === undefined ? {} : { context: { event: name, text: context } }),
@@ -105,9 +111,29 @@ async function turnFiled({ member, harness, event, effects }, io) {
   const ended = await endedTurns({ source, event, read: turnsRead(source, event, io), effects });
   if (ended === undefined) return new Answer(NOTHING_KEPT);
   const { turns, current } = ended;
-  const record = await port.changeTurn(member, filingTurns({ port, member, owner, turns, current, clock: io.clock }));
-  await makePosts({ port, member, owner, record });
+  const { clock } = io;
+  const wayIsClear = await makePosts({ port, member, owner, record: await port.turn(member), clock });
+  const begun = await begunTurns(member, io);
+  const record = await port.changeTurn(member, filingTurns({ port, member, owner, turns, current, begun: await begun.held(), clock }));
+  await begun.letGo(record.filed);
+  if (wayIsClear) await makePosts({ port, member, owner, record, clock });
   return new Answer({ kept: true });
+}
+
+/**
+ * The turns this machine saw begin (`begunTurnsIn`). They only help where the board was out of reach as a session began, so a
+ * machine that cannot keep them files every other turn all the same.
+ */
+async function begunTurns(member, { begunTurns: keptBegun, clock }) {
+  const kept = await keptBegun(member);
+  const orNone = (done, none) => done.catch(() => none);
+  return {
+    keep: async (turn) => {
+      if (turn !== undefined) await orNone(kept.keep([turn]).then(() => kept.letGoStale(clock.now())));
+    },
+    held: () => orNone(kept.held(), []),
+    letGo: (turns) => orNone(kept.letGo(turns)),
+  };
 }
 
 /** The session's turns once the harness has recorded the end of the one the event is of, `current`; undefined where it is left to a later event (`endOfTurn`). */

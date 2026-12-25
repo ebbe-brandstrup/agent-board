@@ -9,7 +9,7 @@ import { text } from 'node:stream/consumers';
 import { copyAttachments } from './attachment-files.mjs';
 import { configFoundFromAnyFolder, readConfig } from './config.mjs';
 import { openBoard } from './open-board.mjs';
-import { keptReadsIn } from './receiver/kept-reads-folder.mjs';
+import { begunTurnsIn, keptReadsIn } from './receiver/kept-reads-folder.mjs';
 import { harnessLives, processIdentity, readProcess, startOf } from './harness-process.mjs';
 import { STARTER_ENV, STARTER_FD, starterDescriptor } from './receiver/detached.mjs';
 import { RECEIVER_STOPS, processReading } from './receiver/harness-end.mjs';
@@ -56,7 +56,7 @@ const STOPPING = {
  * command's file and this process's environment, which a local board starts its forwarder from
  * (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
  *
- * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, keptReads: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, clock: import('./system-clock.mjs').Clock, closeBoard: () => Promise<void> }}
+ * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, keptReads: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, begunTurns: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, clock: import('./system-clock.mjs').Clock, closeBoard: () => Promise<void> }}
  */
 export function processIo() {
   makeTerminalOutputsNow();
@@ -87,6 +87,7 @@ export function processIo() {
     closeBoard: async () => { await opened?.close().catch(() => {}); },
     clock: systemClock,
     keptReads: async (member) => keptReadsIn(config(), member),
+    begunTurns: async (member) => begunTurnsIn(config(), member),
     readFile: (file) => readFile(file, 'utf8'),
     writeFile: async (file, text) => {
       await mkdir(path.dirname(file), { recursive: true });

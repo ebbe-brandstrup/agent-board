@@ -22,14 +22,25 @@ const names = (turns) => turns.map((each) => each.id);
 
 test('the turns to file are those that ended after the last one filed, though no event told of their end', () => {
   const turns = [turn('t1', [typed('a')]), turn('t2', [typed('b')], { ended: 'cut', reply: undefined }), turn('t3', [typed('c')]), turn('t4', [typed('d')], { ended: undefined })];
-  assert.deepEqual(names(turnsToFile(end(EMPTY_TURN_RECORD, turns[0]), turns, 't4')), ['t2', 't3']);
+  assert.deepEqual(names(turnsToFile(end(EMPTY_TURN_RECORD, turns[0]), turns, { current: 't4' })), ['t2', 't3']);
 });
 
 test('where no turn of the session was filed, they start at the first the record was told of or, told of none, at the one of the event, so no turn from before the member kept a record is filed', () => {
   const turns = ['t1', 't2', 't3', 't4'].map((of) => turn(of, [typed(of)]));
-  assert.deepEqual(names(turnsToFile(prompted([M1, 't2', 't2']), turns, 't4')), ['t2', 't3', 't4']);
-  assert.deepEqual(names(turnsToFile(EMPTY_TURN_RECORD, turns, 't4')), ['t4']);
-  assert.deepEqual(names(turnsToFile(EMPTY_TURN_RECORD, turns, 't5')), []);
+  assert.deepEqual(names(turnsToFile(prompted([M1, 't2', 't2']), turns, { current: 't4' })), ['t2', 't3', 't4']);
+  assert.deepEqual(names(turnsToFile(EMPTY_TURN_RECORD, turns, { current: 't4' })), ['t4']);
+  assert.deepEqual(names(turnsToFile(EMPTY_TURN_RECORD, turns, { current: 't5' })), []);
+});
+
+test('where no turn of the session was filed, one this machine saw begin while the board was out of reach is filed too, and one filed since is not filed again', () => {
+  const turns = ['t1', 't2', 't3', 't4'].map((of) => turn(of, [typed(of)]));
+  assert.deepEqual(names(turnsToFile(EMPTY_TURN_RECORD, turns, { current: 't4', begun: ['another session', 't2'] })), ['t2', 't3', 't4']);
+  assert.deepEqual(names(turnsToFile(end(EMPTY_TURN_RECORD, turns[2]), turns, { current: 't4', begun: ['t2'] })), ['t4']);
+});
+
+test("a message of the owner's the board did not send this member, as one pasted from another session, is not answered in its thread", () => {
+  const ended = end(EMPTY_TURN_RECORD, turn('t1', [typed(`${frame(H1, A, owner)}\n\nwhat does this mean?`)]));
+  assert.deepEqual(ended.posts.map(({ from, thread }) => [from, thread]), [['owner', N1], ['agent', N1]]);
 });
 
 test('a typed prompt takes the id it was given as it came, and one no event told of takes a new one', () => {
@@ -94,6 +105,6 @@ test('the ids said to be enough for a turn are, where it holds typed prompts, me
   assert.equal(N2, ids[1]);
   const apart = withSaid(prompted([M1, 't2', 'one'], [M2, 't2', 'two']), { ask: 'new', message: M2 });
   const inThree = turn('t2', [typed('one'), typed('two'), given(frame(H1, A, owner))]);
-  const replies = end(apart, inThree, { ids: IDS.slice(0, idsNeeded(apart, inThree)) }).posts.filter(({ from }) => from === 'agent');
+  const replies = end(apart, inThree, { ids: IDS.slice(0, idsNeeded(apart, inThree)), messages: { [H1]: { text: 'an ask', answered: false } } }).posts.filter(({ from }) => from === 'agent');
   assert.deepEqual([replies.length, replies.every((each) => each.id !== undefined)], [3, true]);
 });
