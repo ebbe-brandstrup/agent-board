@@ -147,6 +147,11 @@ where it may is one case over the commands `package.json` names, in `command-hel
 - **An event no flow makes a harness send,** such as Claude Code's `SessionEnd` with reason `other`, is held by a unit
   case over a recording, and a change in it is not seen.
 
+**What a NATS board publishes of threads** has two real-system cases, in `nats-thread-entries.integration.mjs`: a move
+recorded by a forwarder that ended before it published it, which the next publishes; and a thread with more facts than
+the server gives in one answer, whose entry is then written only on the last one held. One stand-in case there puts an
+entry nobody can read in a thread's place, which no program of the board's writes.
+
 **A receiver's end has two real-system cases of its own.** A receiver in a terminal whose owner is killed outright ends
 by itself, with its member's end recorded: macOS alone shows it failing, since opening a revoked terminal again hangs
 there and does not on Linux, so a green run on Linux says nothing of the hang. And a receiver sent a second hangup

@@ -331,7 +331,8 @@ var TYPES = {
   object: { accepts: isJsonObject, described: "a JSON object" },
   time: { accepts: isTime, described: "a UTC time as Date#toISOString writes it, with a four-digit year" },
   milliseconds: { accepts: isPositiveInteger, described: "a whole number of milliseconds above 0" },
-  "positive-integer": { accepts: isPositiveInteger, described: "a whole number above 0" }
+  "positive-integer": { accepts: isPositiveInteger, described: "a whole number above 0" },
+  count: { accepts: (value) => Number.isSafeInteger(value) && value >= 0, described: "a whole number from 0" }
 };
 var TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 function isTime(value) {

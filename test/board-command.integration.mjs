@@ -121,6 +121,8 @@ describe('the board command on a board with members', () => {
       [['facts', id, '--as', MEMBERS.critic], (value) => typeof value.delivered === 'string'],
       [['listen', '--as', MEMBERS.critic], (value) => value.id === id],
       [['read', id, '--as', MEMBERS.critic], (value) => value.read === id],
+      [['thread', id, '--as', MEMBERS.critic], (value) => value.posts.some((one) => one.id === id && typeof one.facts.read === 'string')],
+      [['threads', '--as', MEMBERS.critic, '--open'], (value) => value.threads[0].id === id && value.total.threads === 1 && typeof value.means[value.threads[0].participants[0].state] === 'string'],
       [['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder], (value) => value.posts.some((one) => one.id === id)],
     ];
     for (const [args, answered] of answers) {

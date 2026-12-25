@@ -107,3 +107,24 @@ test('board place given neither a project nor an effort is a bad invocation, wit
   assert.deepEqual([exitCode, value.refused], [2, 'bad-invocation']);
   assert.match(value.why, /--project/);
 });
+
+test('board threads asks the port for the threads its options name, and says beside its answer what each state of those in them means', async () => {
+  const asked = [];
+  const given = { threads: [{ id: THREAD, participants: [{ id: 'run/critic', state: 'deaf' }, { id: 'run/builder', state: 'working' }] }, { id: POST, unreadable: 'why' }], next: '7', total: { threads: 3, unread: 1 } };
+  const io = { port: async () => ({ threads: async (reader, listing) => { asked.push([String(reader), listing]); return given; } }) };
+  const all = await runCommand(['threads', '--as', 'owner', '--open', '--kind', 'aside', '--kind', 'conversation', '--project', 'p', '--effort', 'e', '--after', '9', '--limit', '0'], io);
+  await runCommand(['threads', '--as', 'owner'], io);
+  assert.deepEqual(asked, [
+    ['owner', { open: true, kinds: ['aside', 'conversation'], project: 'p', effort: 'e', after: '9', limit: 0 }],
+    ['owner', { open: false, kinds: undefined, project: undefined, effort: undefined, after: undefined, limit: undefined }],
+  ]);
+  const { means, ...answer } = all.value;
+  assert.deepEqual([all.exitCode, answer, Object.keys(means).sort()], [0, given, ['deaf', 'working']]);
+});
+
+test("board thread prints the posts the port gives of the thread, for the member named", async () => {
+  const asked = [];
+  const port = { thread: async (reader, id) => { asked.push([String(reader), String(id)]); return [{ id: POST }]; } };
+  const { exitCode, value } = await runCommand(['thread', THREAD, '--as', 'owner'], { port: async () => port });
+  assert.deepEqual([exitCode, value, asked], [0, { posts: [{ id: POST }] }, [['owner', THREAD]]]);
+});

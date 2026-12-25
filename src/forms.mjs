@@ -4,11 +4,14 @@ import { MemberId } from './member-id.mjs';
 import { harnessProcessOf } from './process-identity.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { isShortLine, MAX_SHORT_LINE_LENGTH } from './short-line.mjs';
+import { THREAD_KINDS } from './threads.mjs';
 
 /** What each placeholder of a form reads its value as. */
 const KINDS = {
   id: (text) => MemberId.parse(text),
   ms: wholeMilliseconds,
+  count: wholeCount,
+  kind: threadKind,
   msg: boardIdFromInvocation,
   msgs: boardIdsFromInvocation,
   thread: boardIdFromInvocation,
@@ -32,7 +35,7 @@ const UNITS = /\[--(?<optionalName>[a-z-]+)(?: <(?<optionalKind>[a-z]+)>)?\](?<r
  * Reads a subcommand's form as its help writes it, such as `<msg> --as <id> [--timeout <ms>]`:
  * `--name <kind>` is a required option, `[--name <kind>]` an optional one, `[--name <kind>]...` one that may be given again, `[--name]` a flag and
  * `<kind>` a positional named for its kind. The kinds are `id` (a member id), `ms` (a whole number
- * of milliseconds), `msg` (a message's board id), `msgs` (board ids separated by commas, each kept once), `thread` (a thread's id, which is its first message's), `into` (a thread's id, or `new`), `line` (a short line,
+ * of milliseconds), `count` (a whole number, 0 among them), `kind` (a kind of thread, of `THREAD_KINDS`), `msg` (a message's board id), `msgs` (board ids separated by commas, each kept once), `thread` (a thread's id, which is its first message's), `into` (a thread's id, or `new`), `line` (a short line,
  * `isShortLine`), `field` (`<key>=<value>`, split at the first `=`), `reference` (`<source>:<id>`, split at the first `:`), `text`, `name` (non-empty text naming
  * something outside the board, such as a harness or its session), and `process` (a harness process's
  * identity, `{ host, pid, startedAt }` as JSON, as a receiver records it).
@@ -127,6 +130,16 @@ function valueOf({ kind, repeated }, value) {
 function wholeMilliseconds(text) {
   if (!/^\d+$/.test(text)) throw new BoardRefusal('bad-invocation', `milliseconds are a whole number, not ${JSON.stringify(text)}`);
   return Number(text);
+}
+
+function wholeCount(text) {
+  if (!/^\d+$/.test(text)) throw new BoardRefusal('bad-invocation', `how many is a whole number, not ${JSON.stringify(text)}`);
+  return Number(text);
+}
+
+function threadKind(text) {
+  if (!THREAD_KINDS.includes(text)) throw new BoardRefusal('bad-invocation', `a kind of thread is one of ${THREAD_KINDS.join(', ')}, not ${JSON.stringify(text)}`);
+  return text;
 }
 
 function nonEmptyText(text) {

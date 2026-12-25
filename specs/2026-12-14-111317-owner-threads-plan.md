@@ -239,19 +239,22 @@ total? }`, the latest activity first. Every limit given applies, before paging; 
 kinds, `conversation` and `unfiled` where it is not given. `total` is `{ threads, unread }`, on the first page of a listing limited to `open`:
 how many threads match, and how many of them hold a post unread by the reader. `thread(reader, id)` gives its posts.
 
-The forwarder rewrites `threadFor` of each thread `threadsTouched` names, for each participant, in the publication that
-records the change, and with it the reader's counts of open threads by project, effort and kind, from the entry it
-replaces and the one it writes. Member state is added as the read answers, never stored.
+The forwarder publishes `threadFor` of every thread a recorded post was ever in, for each participant, as an entry whose
+name says all a listing chooses, orders and counts by. A listing reads the names, and the texts of the entries it gives
+alone, so its total comes from the names and no count is kept beside them. On a local board the entries are published
+with the commit that records the change; on NATS a stream of their own holds them, published from the record's facts
+from a place the forwarder keeps, so one that ends early leaves the rest to the next. Member state is added as the
+read answers, never stored.
 
 T3 orders a thread's posts and facts together, as a post after a `finished` fact reopens the thread. The NATS stream
 gives that order. The local record numbers posts and facts apart, so two of them recorded in one commit have no order
 between them: give both one sequence first, which changes `BOARD_FORM`'s written forms.
 
-- [ ] **Failing cases:** `a post and a finish recorded in one commit are given in the order decided`, both boards; A43 with agents of two efforts and no read grant; `limits combine`; `a listing with no kind
+- [ ] **Failing cases:** `a post and a finish recorded in one commit are given in the order decided`, on the local board, where alone one commit holds several decisions; A43 with agents of two efforts and no read grant; `limits combine`; `a listing with no kind
   given lists no aside, and its total counts none`; `a listing limited to open
-  threads reads no finished one, and its total is one read however many match`, counting reads in a unit case; `counts
-  made again from the entries are those kept`, after a finish, a read, a placing, a move and a thread emptied; `a
-  listing reads one entry a thread however many posts it holds`, counting reads in a unit case; `a page goes on from the last and repeats none when nothing has
+  threads reads the text of no finished one, and its total comes from the names it already read`; `a
+  listing follows a finish, a read, a placing, a move and a thread emptied`; `a
+  listing reads one entry a thread however many posts it holds`; `a page goes on from the last and repeats none when nothing has
   changed`; `a forwarder killed before it published a move publishes it when the next one runs`.
 - [ ] **Run**, see them fail, implement, run green. **Commit.**
 

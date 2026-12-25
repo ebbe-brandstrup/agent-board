@@ -141,3 +141,10 @@ test('a line is read as the text it is, and one the board would not carry is a b
   assert.equal(argumentsFor(place, ['--project', 'agent board']).project, 'agent board');
   for (const text of ['', 'two\nlines', 'a'.repeat(257)]) assert.throws(() => argumentsFor(place, ['--project', text]), refusedAs('bad-invocation'), JSON.stringify(text));
 });
+
+test('a kind of thread is read as one the board has, and a count as a whole number, and anything else is a bad invocation', () => {
+  const threads = formOf('[--kind <kind>]... [--limit <count>]');
+  const values = argumentsFor(threads, ['--kind', 'aside', '--kind', 'conversation', '--limit', '0']);
+  assert.deepEqual([values.kind, values.limit], [['aside', 'conversation'], 0]);
+  for (const args of [['--kind', 'other'], ['--kind', ''], ['--limit', '-1'], ['--limit', '1.5'], ['--limit', '']]) assert.throws(() => argumentsFor(threads, args), refusedAs('bad-invocation'), args.join(' '));
+});

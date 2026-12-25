@@ -6,6 +6,7 @@ import { statesSaid } from './member-list.mjs';
 import { answerOfPresence } from './member-state.mjs';
 import { fieldsGiven } from './post-fields.mjs';
 import { BoardRefusal } from './refusal.mjs';
+import { DEFAULT_THREADS, MAX_THREADS } from './thread-listing.mjs';
 
 /** What any command that opens the board may be refused for. */
 export const BOARD_REFUSALS = Object.freeze({
@@ -110,6 +111,23 @@ export const SUBCOMMANDS = commandTable({
     prints: `{ reopened }, the thread, once recorded. ${WAITS}`,
     refuses: { ...REQUEST_REFUSALS, 'unknown-thread': NOT_ITS_THREAD },
     run: async ({ thread, as }, io) => logged(io, as, thread, reopenRequest(), { reopened: thread }),
+  },
+  threads: {
+    form: '--as <id> [--open] [--kind <kind>]... [--project <line>] [--effort <line>] [--after <text>] [--limit <count>]',
+    does: `Lists the threads the member <id> has a message in, sent or received, the one with the latest message first. Every limit given applies together: --open, those not finished for <id>; --kind, as often as needed, those of a kind, \`conversation\`, \`unfiled\` (replies nobody has filed yet) or \`aside\` (replies an agent marked as no part of a conversation), the first two without it; --project and --effort, those of the project and effort they were placed in, or started from. --limit is how many to give, ${DEFAULT_THREADS} without it and ${MAX_THREADS} at most; 0 with --open gives the total alone. --after takes the \`next\` of the page before.`,
+    prints: '{ threads, next, total, means }: each thread { id, project, effort, first, last, lastFrom, unread, finished, filings, kind, participants }, `unread` being how many of its messages to <id> were not read, `finished` whether it is for <id>, `filings` how many of its messages were filed which way, and `participants` the others in it, each as `board members` lists one, with { id, unreadable } in the place of a thread the listing cannot be read of; `next` where more follow; `total`, { threads, unread }, on the first page with --open: how many threads match, and how many hold a message <id> has not read; `means` as `board members` gives it. On a NATS board what was just recorded shows a moment later.',
+    refuses: { ...BOARD_REFUSALS, 'not-granted': 'the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential', 'bad-position': '--after is not the `next` of a page' },
+    run: async ({ as, open, kind: kinds, project, effort, after, limit }, io) => {
+      const page = await (await io.port()).threads(as, { open, kinds, project, effort, after, limit });
+      return { ...page, means: statesSaid(page.threads.flatMap(({ participants = [] }) => participants)) };
+    },
+  },
+  thread: {
+    form: '<thread> --as <id>',
+    does: 'Shows the messages to and from the member <id> that are in the thread <thread> now, whole.',
+    prints: '{ posts }, oldest first, each as `board show` gives it with its `facts` as `board facts` gives them, and { id, unreadable } in the place of one the board holds and cannot read.',
+    refuses: { ...BOARD_REFUSALS, 'unknown-thread': 'the board holds no such thread, or no message to or from <id> is in it now' },
+    run: async ({ thread, as }, io) => ({ posts: await (await io.port()).thread(as, thread) }),
   },
   heartbeat: {
     form: '--as <id> [--ttl <ms>]',
