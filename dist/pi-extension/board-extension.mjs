@@ -660,7 +660,7 @@ function piTurns(newId) {
     },
     message_end: ({ message }) => {
       if (message?.role !== "assistant") return;
-      failed = message.stopReason === "error" || message.stopReason === "aborted";
+      failed = message.stopReason === "error";
       log.said(textOf(message.content));
     },
     agent_settled: ({ aborted }) => log.end(aborted === true || failed ? "cut" : "whole")

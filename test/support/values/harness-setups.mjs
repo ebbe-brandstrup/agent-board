@@ -229,8 +229,8 @@ export const HARNESS_SETUPS = Object.freeze({
 /** The rule agy's settings take, as the README tells a user to write it, that lets the receiver command of the plugin in `door`, a path with no single quote in it, run. */
 const agyReceiverAllowed = (door) => [`command(node '${path.join(door, 'board-receive.mjs')}')`];
 
-/** The rules that let the scripted model's own commands run in agy: its replies through the plugin's `board` and its held tool runs. None covers the receiver. */
-const SCRIPTED_COMMANDS_ALLOWED = (door) => [`command(node ${path.join(door, 'board.mjs')} post)`, 'command(touch)', 'command(sleep)', 'command([)'];
+/** The rules that let the scripted model's own commands run in agy: its replies and what it says of a turn through the plugin's `board` and its held tool runs. None covers the receiver. */
+const SCRIPTED_COMMANDS_ALLOWED = (door) => [`command(node ${path.join(door, 'board.mjs')} post)`, `command(node ${path.join(door, 'board.mjs')} ask)`, 'command(touch)', 'command(sleep)', 'command([)'];
 
 /** The state agy keeps of its first start, past its welcome and setup, so it starts ready for a prompt. */
 const AGY_ONBOARDED = [

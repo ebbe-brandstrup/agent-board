@@ -6,6 +6,7 @@ import { STEP_WAIT_MS } from '../src/receiver/step-wait.mjs';
 import { TURN } from '../src/receiver/turn-command.mjs';
 import { EMPTY_TURN_RECORD } from '../src/turn-record.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { frameShown } from './support/values/frames.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { harnessEvent } from './support/values/harness-events.mjs';
 
@@ -41,14 +42,29 @@ for (const harness of ['claude', 'codex']) {
   });
 }
 
-test("A42: at a prompt pi's extension gives, the answer holds the id the prompt takes and what the agent is told, and posts nothing", async () => {
+/** What `board-turn` answers pi's extension for `prompt`, where the member's turn record is `record`; and what it asked of the board. */
+async function toldBeside({ prompt, begins, record = EMPTY_TURN_RECORD }) {
   const called = [];
-  const port = { members: () => [{ id: MemberId.parse('owner'), recorded: true }], changeTurn: (_member, change) => { called.push('changeTurn'); return change(EMPTY_TURN_RECORD); } };
-  const io = { env: {}, clock: virtualClock(), readStdin: async () => JSON.stringify({ turns: [], turn: 't1', prompt: 'bump node', begins: true }), board: async () => ({ port }) };
-  const { value } = await runSingleCommand('board-turn', TURN, ['--as', 'run/critic', '--harness', 'pi', '--event', 'before_agent_start'], io);
-  assert.equal(value.ids.length, 1);
-  assert.ok(value.context.includes(`its message id is ${value.ids[0]}.`));
+  const port = { members: () => [{ id: MemberId.parse('owner'), recorded: true }], changeTurn: (_member, change) => { called.push('changeTurn'); return change(record); } };
+  const io = { env: {}, clock: virtualClock(), readStdin: async () => JSON.stringify({ turns: [], turn: 't1', prompt, begins }), board: async () => ({ port }) };
+  const { value } = await runSingleCommand('board-turn', TURN, ['--as', 'run/critic', '--harness', 'pi', '--event', begins ? 'before_agent_start' : 'input'], io);
+  return { ...value, called };
+}
+
+test("A42: at a prompt pi's extension gives, the answer holds the id the prompt takes and what the agent is told, and posts nothing", async () => {
+  const { ids, context, called } = await toldBeside({ prompt: 'bump node', begins: true });
+  assert.equal(ids.length, 1);
+  assert.ok(context.includes(`its message id is ${ids[0]}.`));
   assert.deepEqual(called, ['changeTurn']);
+});
+
+test("a prompt that is the board's messages alone takes no id, and the agent is told of the owner's asks beside one that begins a turn, and nothing within one", async () => {
+  const thread = '01JDQ0000000000000000R0002';
+  const record = { ...EMPTY_TURN_RECORD, asks: [{ thread, line: 'bump node' }] };
+  const wake = frameShown({ id: '01JDQ0000000000000000R0001', thread }, { from: 'run/builder', text: 'your turn', verifiedBy: 'os-user' });
+  const begun = await toldBeside({ prompt: wake, begins: true, record });
+  assert.deepEqual([begun.ids, begun.context.includes(thread)], [[], true]);
+  assert.deepEqual(await toldBeside({ prompt: wake, begins: false, record }), { kept: true, ids: [], called: ['changeTurn'] });
 });
 
 test('an event within a turn opens no board', async () => {

@@ -4,7 +4,7 @@ import { frameShown } from './support/values/frames.mjs';
 import { anthropicAnswer, anthropicTurn } from './support/values/scripted-model/anthropic.mjs';
 import { responsesAnswer, responsesTurn } from './support/values/scripted-model/openai-responses.mjs';
 import { geminiAnswer, geminiTurn } from './support/values/scripted-model/gemini.mjs';
-import { answerTo, failTurn, heldToolRuns, holdUntil, leftUnanswered } from './support/values/scripted-model/script.mjs';
+import { answerTo, failTurn, filedUnder, heldToolRuns, holdUntil, leftUnanswered } from './support/values/scripted-model/script.mjs';
 import { handedPerRun, shownIn, timesHanded, whereShown } from './support/values/scripted-model/hand-overs.mjs';
 import { EMPTY_TURN_RECORD } from '../src/turn-record.mjs';
 import { noteBesidePrompt } from '../src/turn-note.mjs';
@@ -67,6 +67,10 @@ describe('the scripted model answers a turn by its script', () => {
   test('a turn whose text ends asking to fail is refused, and one where more follows, as a harness joins a refused prompt to the next, is answered as the rest asks', () => {
     assert.deepEqual(answerTo({ carriesToolResult: false, text: `${holdUntil('/tmp/x')}\n\n${failTurn()}` }, { reply: REPLY }), { refuse: 'the scripted model refuses this request' });
     assert.deepEqual(answerTo({ carriesToolResult: false, text: `${failTurn()}\n\nhello` }, { reply: REPLY }), { text: 'OK' });
+  });
+
+  test('a turn that says which ask it is for has the model say so with board ask, as the member the session is', () => {
+    assert.deepEqual(answerTo({ carriesToolResult: false, text: filedUnder('01JDQ0000000000000000R0002') }, { reply: REPLY }), { shell: 'node /tmp/door/board.mjs ask 01JDQ0000000000000000R0002 --as run/critic' });
   });
 
   test('any other turn is answered with OK', () => {

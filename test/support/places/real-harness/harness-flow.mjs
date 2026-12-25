@@ -7,8 +7,8 @@ import { scratchFolders } from '../scratch.mjs';
 import { allInTurn } from '../run-board.mjs';
 import { HARNESS_SETUPS } from '../../values/harness-setups.mjs';
 import { leftOutUnlessOffered, leftOutWhereOffered } from '../../values/harness-offers.mjs';
-import { MEMBERS, OWNER, OWNER_GRANTS } from '../../values/members.mjs';
-import { failTurn, heldToolRuns, holdUntil, leftUnanswered } from '../../values/scripted-model/script.mjs';
+import { CRITICS_PLACE, MEMBERS, OWNER, OWNER_GRANTS } from '../../values/members.mjs';
+import { failTurn, filedUnder, heldToolRuns, holdUntil, leftUnanswered } from '../../values/scripted-model/script.mjs';
 import { installedHarness, startRealHarness } from './real-harness.mjs';
 import { whatStood } from './what-stood.mjs';
 
@@ -195,7 +195,7 @@ export function harnessFlow(name) {
       assert.equal((await factsOf(posted)).answered, undefined, 'the session did not reply, so its own read is what recorded it');
     });
 
-    test('what its owner types is a thread on the board with the closing reply in it, and what they typed in a turn they aborted is one with no reply, once the next turn ends', { skip: leftOutUnlessOffered(setup, 'ownerThreads') }, async ({ signal }) => {
+    test('A44 what its owner types is a thread on the board where their agent works, with the closing reply in it; what the agent files under it with `board ask` joins it, and what they typed in a turn they aborted is one with no reply, once the next turn ends', { skip: leftOutUnlessOffered(setup, 'ownerThreads') }, async ({ signal }) => {
       const saidInThreadOf = async (text) => {
         const { threads } = (await board.run(['threads', '--as', OWNER])).value;
         const all = await Promise.all(threads.map(async ({ id }) => (await board.run(['thread', id, '--as', OWNER])).value.posts));
@@ -205,6 +205,11 @@ export function harnessFlow(name) {
         .then((threads) => assert.deepEqual(threads, [[[OWNER, text], ...replies.map((reply) => [critic, reply])]]));
       await window.type('an ask of the owner');
       await kept('an ask of the owner', ['OK']);
+      const [{ id: thread, project, effort }] = (await board.run(['threads', '--as', OWNER])).value.threads;
+      assert.deepEqual({ project, effort }, CRITICS_PLACE);
+      await window.type(filedUnder(thread));
+      const joined = await eventually(signal, async () => (await board.run(['thread', thread, '--as', OWNER])).value.posts, ({ length }) => length === 4, 'what the agent filed under the first ask, and its reply, join its thread');
+      assert.deepEqual(joined.slice(2).map(({ from, text }) => [from, text]), [[OWNER, filedUnder(thread)], [critic, 'DONE']]);
       const released = path.join(root, 'tmp', 'release-ask');
       const cutShort = holdUntil(released);
       await window.type(cutShort);

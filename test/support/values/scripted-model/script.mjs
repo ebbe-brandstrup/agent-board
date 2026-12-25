@@ -39,6 +39,11 @@ export function leftUnanswered() {
   return 'LEAVE-UNANSWERED';
 }
 
+/** What a case types to have the model say, with `board ask`, that the turn is for the ask `thread`, before it ends the turn. */
+export function filedUnder(thread) {
+  return `FILED-UNDER ${thread}`;
+}
+
 /** agy's request that the session start the board's receiver: the command line on a line of its own after a blank one. */
 const RECEIVER_REQUEST = /Start the agent board's receiver now[\s\S]*?\n\n(?<command>node [^\n]+)\n/;
 
@@ -55,6 +60,7 @@ const RECEIVER_REQUEST = /Start the agent board's receiver now[\s\S]*?\n\n(?<com
  * - A turn whose text asks for `holdUntil(file)` calls the shell with a command that writes
  *   `heldToolRuns(file)` and then ends once `file` exists; where it asks more than once, as a turn's
  *   text after a compaction was seen holding an earlier ask, the last ask decides.
+ * - A turn whose text ends asking for `filedUnder(thread)` runs `board ask` for that thread, where `reply` says as whom.
  * - A turn whose text carries a frame of the board's replies to the framed message with `board post`,
  *   as the board's rules tell a session to, where `reply` says how this session posts; it is answered
  *   with text where it does not, and where the text carries `leftUnanswered()`.
@@ -75,11 +81,15 @@ export function answerTo({ carriesToolResult, running, text }, { reply } = {}) {
   if (text.trimEnd().endsWith(failTurn())) return { refuse: 'the scripted model refuses this request' };
   const hold = [...text.matchAll(/HOLD-UNTIL (?<file>\S+)/g)].at(-1);
   if (hold) return { shell: `touch ${shellWord(heldToolRuns(hold.groups.file))} && until [ -e ${shellWord(hold.groups.file)} ]; do sleep 0.1; done` };
+  const filed = /FILED-UNDER (?<thread>\S+)\s*$/.exec(text);
+  if (filed && reply) return { shell: boardCommand(reply, ['ask', filed.groups.thread, '--as', reply.as]) };
   const receiver = RECEIVER_REQUEST.exec(text);
   if (receiver) return { shell: receiver.groups.command, background: true };
   return replied ?? { text: 'OK' };
 }
 
-function replyCommand({ board, as }, { id, from }) {
-  return ['node', board, 'post', '--from', as, '--to', from.toString(), '--reply-to', id.toString(), 'seen'].map(shellWord).join(' ');
+function replyCommand(reply, { id, from }) {
+  return boardCommand(reply, ['post', '--from', reply.as, '--to', from.toString(), '--reply-to', id.toString(), 'seen']);
 }
+
+const boardCommand = ({ board }, args) => ['node', board, ...args].map(shellWord).join(' ');
