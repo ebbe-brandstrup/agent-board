@@ -51,6 +51,12 @@ test('a member granted to address anyone, a prefix that covers no one yet includ
   assert.deepEqual(['owner', 'run/builder', 'run/watcher'].map((id) => MemberId.parse(id)).map((member) => mayPostUnder(permissionsFor(told, member), member)), [true, true, false]);
 });
 
+test('a member that may post still reads as one that may where its credential also lists what is posted to it', () => {
+  const { pub } = permissionsFor(grants, builder);
+  const ownInbox = [SUBJECTS.postsTo(builder), SUBJECTS.factsTo(builder)].map((filter) => `$JS.API.CONSUMER.CREATE.BOARD.${SUBJECTS.views(builder)[0]}.${filter}`);
+  assert.equal(mayPostUnder({ pub: { allow: [...pub.allow, ...ownInbox] } }, builder), true);
+});
+
 test("a member lists its own record and wake record through the buckets' leaders, under each of its views, and no other member's", () => {
   const listings = (member) => allowedOf(member).map((subject) => /^\$JS\.API\.CONSUMER\.CREATE\.(KV_(?:presence|wakes))\.([^.]+)\.(.+)$/.exec(subject)).filter(Boolean).map(([, stream, view, filter]) => `${stream} ${view} ${filter}`);
   const views = SUBJECTS.views(critic);

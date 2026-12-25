@@ -138,14 +138,14 @@ export function installationPermissions() {
 
 /**
  * Whether the grants a credential was issued under let its member post to any member, read back from
- * what `permissionsFor` wrote: only a member that posts nothing may list what is posted to it.
+ * what `permissionsFor` wrote: only a member that posts nothing may list the facts about its own messages by their sender.
  *
  * @param {{ pub: { allow: string[] } }} permissions
  * @param {MemberId} member
  * @returns {boolean}
  */
 export function mayPostUnder(permissions, member) {
-  return !SUBJECTS.views(member).some((view) => permissions.pub.allow.includes(`${API}.CONSUMER.CREATE.${STREAM}.${view}.${SUBJECTS.postsTo(member)}`));
+  return !SUBJECTS.views(member).some((view) => permissions.pub.allow.includes(`${API}.CONSUMER.CREATE.${STREAM}.${view}.${SUBJECTS.factsFrom(member)}`));
 }
 
 /**

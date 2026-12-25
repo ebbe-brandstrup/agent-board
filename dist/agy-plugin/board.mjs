@@ -19754,7 +19754,7 @@ function installationPermissions() {
   };
 }
 function mayPostUnder(permissions, member) {
-  return !SUBJECTS.views(member).some((view) => permissions.pub.allow.includes(`${API}.CONSUMER.CREATE.${STREAM}.${view}.${SUBJECTS.postsTo(member)}`));
+  return !SUBJECTS.views(member).some((view) => permissions.pub.allow.includes(`${API}.CONSUMER.CREATE.${STREAM}.${view}.${SUBJECTS.factsFrom(member)}`));
 }
 function postFilters(permissions) {
   return gettable(permissions, "board.post.");
