@@ -15,13 +15,14 @@ const signer = createAccount();
 const issuer = { account: account.getPublicKey(), signingSeed: new TextDecoder().decode(signer.getSeed()) };
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
-test("a member's credential is its member id's user, signed by the account's signing key, with its grants as permissions", async () => {
+test("a member's credential is its member id's user, signed by the account's signing key, with its grants as permissions, and its length is its JWT's", async () => {
   const minted = await mintCredential({ ...issuer, grants, member: critic });
   const credential = await credentialFrom(minted.credential, { account: issuer.account });
   const claims = decode(credential.jwt);
   assert.deepEqual([claims.name, claims.iss, claims.nats.issuer_account, claims.sub, minted.user], ['run/critic', signer.getPublicKey(), account.getPublicKey(), credential.user.getPublicKey(), credential.user.getPublicKey()]);
   assert.ok(claims.nats.pub.allow.includes(SUBJECTS.request(MemberId.parse('run/critic'), 0)));
   assert.equal(credential.member.toString(), 'run/critic');
+  assert.equal(minted.bytes, credential.jwt.length);
 });
 
 test("each mint gives the member a user key of its own, so one credential is revoked without the others", async () => {

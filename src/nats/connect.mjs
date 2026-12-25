@@ -35,8 +35,10 @@ export async function connectBoard(config, keeper, timing) {
 }
 
 /**
- * One connection to the NATS board as the installation's own user whose credential is given, such
- * as its forwarder.
+ * One connection to the NATS board as the user whose credential is given: one of the installation's
+ * own, such as its forwarder, or a member whose credential is only being tried. Answers come under the
+ * installation's own inbox prefix, which no member's credential admits, so a client for a member's
+ * work is made by `connectBoard`.
  *
  * @param {{ server: string, ca?: string }} config
  * @param {string} credential a credentials file's text

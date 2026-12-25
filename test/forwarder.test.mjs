@@ -95,6 +95,11 @@ test('A51 a post to a retired member is refused retired, naming its successor', 
   assert.deepEqual([refusedWith(decided), decided.refusal?.message], ['retired', 'run/critic is retired and takes no posts; run/lead takes the place of run/critic: any other member writes to run/lead instead, which takes a grant to address it']);
 });
 
+test('A51 a post to a retired member is refused retired though it names a thread the board does not hold and a file not copied to the board', () => {
+  const text = serialiseRequest(postRequest({ to: critic, text: 'x', thread: P3, attachments: ['/elsewhere/plan.md'] }));
+  assert.deepEqual([grants, criticRetired].map((given) => refusedWith(decide(recordOf([]), postEntry(builder, P2, text), { given })) === 'retired'), [false, true]);
+});
+
 test('A51 a sender that may not address a retired member is refused not-granted, and told nothing of the retirement', () => {
   const strangers = grantsFrom({ members: { 'run/builder': {}, 'run/critic': { retiredTo: 'run/lead' }, 'run/lead': {} } });
   const decided = decide(recordOf([]), postEntry(builder, P2, postText(critic, 'x')), { given: strangers });

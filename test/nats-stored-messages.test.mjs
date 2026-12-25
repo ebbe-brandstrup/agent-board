@@ -2,7 +2,7 @@ import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { clientOver } from '../src/nats/board-client.mjs';
 import { settlingEveryRequest } from '../src/nats/settled-requests.mjs';
-import { headerOf, lastMessages, textOf } from '../src/nats/stored-messages.mjs';
+import { headerOf, heldUnderTheFirst, lastMessages, textOf } from '../src/nats/stored-messages.mjs';
 import { isLive } from '../src/nats/stream-views.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { systemClock } from '../src/system-clock.mjs';
@@ -67,4 +67,13 @@ test("the last on each subject of a filter is at the subject and place its heade
   const nc = { requestStored: async () => [answer, unreadable(answer)] };
   const [whole, damaged] = await lastMessages(nc, 'KV_forwarders', '$KV.forwarders.*', { clock: systemClock, within: 1000 });
   assert.deepEqual([whole.subject, whole.seq, damaged.subject, damaged.seq], ['$KV.forwarders.a', 7, undefined, undefined]);
+});
+
+test('a look under several filters, one of which fails while the others hold nothing, fails with that error rather than saying nothing is held', async () => {
+  const lost = new BoardRefusal('no-board', 'the connection went');
+  const look = async (filter) => {
+    if (filter === 'b') throw lost;
+    return filter === 'a' ? null : undefined;
+  };
+  await assert.rejects(heldUnderTheFirst(['a', 'b', 'c'], look), (error) => error === lost);
 });

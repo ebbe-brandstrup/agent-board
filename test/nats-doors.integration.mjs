@@ -50,7 +50,7 @@ test("an issued credential, kept by `board keep`, lets the member's commands pos
   await assert.rejects(stat(path.dirname(kept.first.keeper)), { code: 'ENOENT' });
 });
 
-test("A63 issuing a credential longer than the server's line prints none and says which setting to raise, while a shorter one is issued", async (t) => {
+test("A63 issuing a credential longer than the server's line prints none, says which setting to raise and leaves it recorded for revoking, while a shorter one is issued", async (t) => {
   const { server, run, grants } = await installationOfAShorterLine(t);
   const others = Array.from({ length: 150 }, (_, index) => `run/member-${index}`);
   const members = { [critic]: { address: others, read: others }, ...Object.fromEntries(others.map((id) => [id, { address: [critic] }])) };
@@ -61,6 +61,8 @@ test("A63 issuing a credential longer than the server's line prints none and say
   assert.ok(Number(bytes) > 64 * 1024 && tooLong.value.why.includes(`\`max_control_line\` is under ${Number(bytes) + 4 * 1024}`), tooLong.value.why);
   const short = await run(['issue', '--as', others[0], '--grants', grants], server.signingSeed);
   assert.deepEqual([short.status, short.value.member, typeof short.value.credential], [0, others[0], 'string'], JSON.stringify(short.value));
+  const revoked = await run(['revoke', '--as', critic], JSON.stringify({ signingKey: server.signingSeed, operatorKey: server.operatorSeed, system: server.system }));
+  assert.deepEqual([revoked.status, revoked.value.users?.length], [0, 1], JSON.stringify(revoked.value));
 });
 
 test('a forwarder stopped while the server leaves a read unanswered, over a connection that stays open, ends as stopped rather than once the server answers', async (t) => {
