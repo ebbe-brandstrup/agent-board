@@ -97,19 +97,7 @@ test('a row applied again changes nothing, and counts as nothing new', async () 
   const view = await openView(await newViewFile(), { clock: idle });
   assert.equal(await view.apply({ messages: [first], facts: [delivered] }, '{}'), 2);
   assert.equal(await view.apply({ messages: [{ ...first, text: 'another text' }], facts: [delivered] }, '{}'), 0);
-  assert.deepEqual(view.newestOfEachSender(), [M1]);
-  view.close();
-});
-
-test("each sender's newest message in the board's order, newest first, and with no message the newest fact's message", async () => {
-  const view = await openView(await newViewFile(), { clock: idle });
-  assert.deepEqual(view.newestOfEachSender(), []);
-  await view.apply({ messages: [], facts: [delivered] }, '{}');
-  assert.deepEqual(view.newestOfEachSender(), [M1]);
-  const M3 = '01JDQ0000000000000000000M3';
-  const fromCritic = { ...message(M3, 3, '2026-11-27T10:00:30.000Z'), sender: 'run/critic', recipient: 'run/builder' };
-  await view.apply({ messages: [reply, first, fromCritic], facts: [] }, '{}');
-  assert.deepEqual(view.newestOfEachSender(), [M3, M2]);
+  assert.deepEqual(view.unsent(10).map(({ id }) => id), [M1, delivered.id]);
   view.close();
 });
 
@@ -232,7 +220,7 @@ test('a write to the view waits however long another connection holds it, on the
     holder.close();
   }
   assert.ok(clock.now() >= release);
-  assert.deepEqual(view.newestOfEachSender(), [M1]);
+  assert.deepEqual(view.unsent(10).map(({ id }) => id), [M1]);
   view.close();
   waiting.close();
 });

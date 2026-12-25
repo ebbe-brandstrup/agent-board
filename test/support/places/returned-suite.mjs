@@ -92,6 +92,14 @@ export function returnedSuite(openBoard) {
       assert.deepEqual(given, [[String(returned), 'returned'], [String(next), 'not returned']]);
     });
 
+    test("a read recorded after a message was returned is recorded as any read is, and the message's facts give both", async () => {
+      const id = await post('read as it was returned');
+      await returnNow(id);
+      await read(id);
+      const facts = await factsOf(id);
+      assert.deepEqual([Object.keys(facts).sort(), String(facts.returned.successor)], [['delivered', 'read', 'returned'], String(orchestrator)]);
+    });
+
     test('A54 a wake record drops a returned message', async () => {
       const [returned, kept] = [await post('returned'), await post('still unread')];
       const wake = async (ids, at) => assert.equal(await portAs().commitWake(critic, { session, ids, at, follows: await portAs().lastWake(critic) }), true);

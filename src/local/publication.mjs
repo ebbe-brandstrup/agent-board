@@ -63,7 +63,7 @@ import { badView, headsBefore, isReplacedBy, linkName, nextToCheck, parseMark, p
  *   the clock that stamps the writes' temporaries; `progressed`, called after each write and each read
  *   of the record, as a forwarder's pass reports its progress; and `syncFolder`, as `writerInBoard`
  *   takes it, which a case passes to observe the syncs
- * @returns {Promise<{ commit: number, token?: string }>} the mark it leaves
+ * @returns {Promise<{ commit: number, token?: string, board?: string }>} the mark it leaves
  * @throws {import('./record-hold.mjs').RecordUnavailable} where another connection holds the record,
  *   no view written
  * @throws {BoardRefusal} `bad-record` where a view of the board cannot be read by this process, or a
@@ -88,8 +88,11 @@ async function publishedWhileHeld(folder, record, { now, progressed = async () =
   return markOf(record, last);
 }
 
+/** A commit of the record's history, with the record's token for it. */
+const tokened = (record, commit) => ({ commit, token: record.commitToken(commit) });
+
 /** The mark naming `commit` of the record's history. */
-const markOf = (record, commit) => ({ commit, token: record.commitToken(commit) });
+const markOf = (record, commit) => ({ ...tokened(record, commit), board: record.commitToken(0) });
 
 /**
  * Makes the board's record where there is none, published as `publish` publishes before the record is
@@ -149,7 +152,7 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
     return wrote;
   };
   const markMoved = async (commit, touched) => {
-    await made(() => ownedViewWritten(writer, folder.views.mark, { commit, text: markText(commit, markOf(record, commit).token) }, now));
+    await made(() => ownedViewWritten(writer, folder.views.mark, { commit, text: markText(markOf(record, commit)) }, now));
     for (const member of touched) await made(() => olderViewsRemoved(folder, member, commit));
   };
   /**
@@ -224,7 +227,7 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
       for (const name of await namesInFolder(folder.root)) if (name.startsWith(SET_ASIDE)) await removedWithProgress(path.join(folder.root, name), progressed);
     },
     commitPublished: async (commit) => {
-      await made(() => ownedViewWritten(writer, folder.views.mark, { commit: commit - 1, text: markText(commit - 1, markOf(record, commit - 1).token, markOf(record, commit)) }, now));
+      await made(() => ownedViewWritten(writer, folder.views.mark, { commit: commit - 1, text: markText({ ...markOf(record, commit - 1), next: tokened(record, commit) }) }, now));
       const { touched } = await commitMadeEqual(commit, commit);
       await markMoved(commit, touched);
     },
@@ -266,7 +269,7 @@ function pointersIn({ text, damaged }) {
 }
 
 /**
- * The mark, the commit it names and the record's token for it; undefined where it is lost or damaged:
+ * The mark as `parseMark` gives it; undefined where it is lost or damaged:
  * where its place holds no mark, no whole version, or text that is no mark.
  *
  * @throws {BoardRefusal} `bad-record` where this process may not read it

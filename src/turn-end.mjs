@@ -73,7 +73,7 @@ export function idsNeeded(record, turn) {
  * @param {import('./member-id.mjs').MemberId} known.owner
  * @param {string[]} known.ids `idsNeeded` new ids
  * @param {Record<string, { text: string, answered: boolean }>} known.messages each message of `messagesToRead` the board
- *   sent the member: its text, and whether the board holds an answer to it. Any other was not handed over, as one pasted from another session
+ *   sent the member: its text, and whether the board holds the member's own reply to it. Any other was not handed over, as one pasted from another session
  * @param {Record<string, string>} known.latest the owner's latest message in each thread of `threadsToRead` that has one
  * @returns {import('./turn-record.mjs').TurnRecord}
  */

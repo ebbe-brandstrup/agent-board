@@ -6131,7 +6131,7 @@ function boardIdOrUndefined(text2) {
 }
 
 // src/local/view-answers.mjs
-var NOT_SHOWN = Object.freeze({ address: void 0, post: () => void 0, facts: () => ({}), log: () => [] });
+var NOT_SHOWN = Object.freeze({ address: void 0, post: () => void 0, place: () => void 0, facts: () => ({}), log: () => [] });
 function publishedMessage(files, mark) {
   const covered = (file) => file !== void 0 && file.commit <= mark.commit;
   if (!covered(files.post)) return NOT_SHOWN;
@@ -6139,6 +6139,7 @@ function publishedMessage(files, mark) {
   return {
     address: files.post.address,
     post: () => files.post.record(),
+    place: () => files.post.place(),
     facts: () => heldFacts(held),
     log: () => heldLog(held)
   };
@@ -6175,7 +6176,7 @@ function linkName(id, kind) {
 }
 function describesTheRecord(mark, tokenOf2) {
   const vouched = ({ commit, token }) => token !== void 0 && token === tokenOf2(commit);
-  return vouched(mark) && (mark.next === void 0 || vouched(mark.next));
+  return vouched(mark) && vouched({ commit: 0, token: mark.board }) && (mark.next === void 0 || vouched(mark.next));
 }
 function isReplacedBy(written, { commit, text: text2 }) {
   if (written === void 0 || written === text2) return written === void 0;
@@ -6236,10 +6237,10 @@ function parsePage(text2) {
 }
 function parseMark(text2) {
   if (text2 === void 0) return NO_MARK;
-  const { commit, token, next } = parsedView(text2, []);
-  if (token !== void 0 && typeof token !== "string") throw badView(`a mark's token is text, and this is not`);
-  const announced = next === void 0 ? {} : { next: nextOf(next) };
-  return token === void 0 ? { commit, ...announced } : { commit, token, ...announced };
+  const { commit, token, board, next } = parsedView(text2, []);
+  const tokens2 = Object.fromEntries(Object.entries({ token, board }).filter(([, each]) => each !== void 0));
+  if (Object.values(tokens2).some((each) => typeof each !== "string")) throw badView(`a mark's tokens are text, and these are not`);
+  return { commit, ...tokens2, ...next === void 0 ? {} : { next: nextOf(next) } };
 }
 function headAt(names, commit) {
   return wholeNumbersAmong(names).filter((each) => each <= commit).map(String).at(-1);
@@ -6428,25 +6429,24 @@ async function fileLinked(folder, target, { id, kind }) {
     pointer = parsePointer(target);
   } catch (error) {
     if (!(error instanceof ViewNotRead)) throw error;
-    return { kind, commit: 0, address: void 0, record: () => {
-      throw error;
-    } };
+    return { kind, commit: 0, address: void 0, ...refusedAs(error) };
   }
   const { from, to, ...where } = pointer;
-  return { kind, commit: where.commit, address: { from, to }, record: await recordAsHeld(folder, where, { id, kind }) };
+  return { kind, commit: where.commit, address: { from, to }, ...await recordAsHeld(folder, where, { id, kind }) };
 }
 async function recordAsHeld(folder, where, { id, kind }) {
   try {
-    const { record } = await recordAt(folder, where, { id, kind });
-    return () => {
-      if (isStandIn(record)) throw unreadableMessage(id);
-      return record;
-    };
+    const { seq, record } = await recordAt(folder, where, { id, kind });
+    return isStandIn(record) ? refusedAs(unreadableMessage(id)) : { record: () => record, place: () => seq };
   } catch (error) {
-    return () => {
-      throw error;
-    };
+    return refusedAs(error);
   }
+}
+function refusedAs(error) {
+  const refuse = () => {
+    throw error;
+  };
+  return { record: refuse, place: refuse };
 }
 async function recordsAfter(folder, source, range) {
   const read2 = [];
@@ -6944,30 +6944,35 @@ async function wakeRecordAsRead(folder, member) {
 
 // src/position.mjs
 var Position = class _Position {
+  #board;
   #places;
   /** Not for callers: a position is made by `parse` or `movedTo`. */
-  constructor(places) {
+  constructor(board, places) {
+    this.#board = board;
     this.#places = places;
     Object.freeze(this);
   }
   /**
    * @param {string | undefined} text a position's text, or undefined for the board's start
-   * @returns {Position}
-   * @throws {BoardRefusal} `bad-position` for text that is not a position's: a JSON object whose
-   *   every value is a whole number from 0
+   * @param {string | undefined} board what tells the board that reads it from every other; undefined
+   *   for one that nothing is recorded on yet
+   * @returns {Position} the position on `board`
+   * @throws {BoardRefusal} `bad-position` for text that is no position's (`toString`), and for a position
+   *   with a place that `board` did not give
    */
-  static parse(text2) {
-    if (text2 === void 0) return new _Position(/* @__PURE__ */ new Map());
+  static parse(text2, board) {
+    if (text2 === void 0) return new _Position(board, /* @__PURE__ */ new Map());
     let plain;
     try {
       plain = JSON.parse(text2);
     } catch {
       throw notAPosition(text2);
     }
-    if (plain === null || typeof plain !== "object" || Array.isArray(plain)) throw notAPosition(text2);
-    const places = Object.entries(plain);
+    if (!isPlain(plain) || !isPlain(plain.places) || !["string", "undefined"].includes(typeof plain.board)) throw notAPosition(text2);
+    const places = Object.entries(plain.places);
     if (!places.every(([, place]) => Number.isSafeInteger(place) && place >= 0)) throw notAPosition(text2);
-    return new _Position(new Map(places));
+    if (places.length > 0 && (board === void 0 || plain.board !== board)) throw new BoardRefusal("bad-position", "another board gave this position, or an earlier one at the same place");
+    return new _Position(board, new Map(places));
   }
   /** @param {string} source @returns {number} the place of the last record given from `source`, 0 for none */
   of(source) {
@@ -6978,13 +6983,16 @@ var Position = class _Position {
    * @returns {Position} this position with those sources moved on, and every other where it was
    */
   movedTo(moved) {
-    return new _Position(new Map([...this.#places, ...moved].filter(([, place]) => place > 0)));
+    return new _Position(this.#board, new Map([...this.#places, ...moved].filter(([, place]) => place > 0)));
   }
   /** @returns {string} the text `parse` reads back, its sources in order */
   toString() {
-    return JSON.stringify(Object.fromEntries([...this.#places].sort(([a], [b]) => a < b ? -1 : 1)));
+    return JSON.stringify({ board: this.#board, places: Object.fromEntries([...this.#places].sort(([a], [b]) => a < b ? -1 : 1)) });
   }
 };
+function isPlain(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 function notAPosition(text2) {
   return new BoardRefusal("bad-position", `${JSON.stringify(text2)} is not a position this board's records gave`);
 }
@@ -6992,15 +7000,15 @@ function notAPosition(text2) {
 // src/local/history.mjs
 var RECORDS_PER_SOURCE = 500;
 async function readRecords(folder, reader, after) {
-  const position = Position.parse(after);
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, reader);
   refuseRecordsToAPoster(reader, mayPostAny(grants, reader));
   const sources = sourcesOf(grants, reader);
-  const read2 = await readViews(folder, async (views) => {
+  const { position, read: read2 } = await readViews(folder, async (views) => {
+    const position2 = Position.parse(after, views.mark.board);
     const bySource = [];
-    for (const source of sources) bySource.push([source.key, await views.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]);
-    return bySource;
+    for (const source of sources) bySource.push([source.key, await views.recordsAfter(source, position2.of(source.key), RECORDS_PER_SOURCE)]);
+    return { position: position2, read: bySource };
   });
   const moved = new Map(read2.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
   return {
@@ -7559,14 +7567,18 @@ async function facts(folder, reader, id) {
   return isShownTo(grants, reader, message.address) ? factsAnswered(message.facts(), message.log()) : {};
 }
 async function show(folder, reader, id) {
+  return (await messageShown2(folder, reader, id)).post();
+}
+async function messageShown2(folder, reader, id) {
   const message = await readMessage(folder, id, reader);
   messageShownTo(await readGrants(folder.grants), reader, message.address, id);
-  return message.post();
+  return message;
 }
-async function posts(folder, reader, from, timing) {
+async function posts(folder, reader, from, { after } = {}, timing) {
   await tidyOutbox(folder, await definedMembersFolders(folder, reader), timing);
   refuseUnlessMayListPosts(reader, from, mayRead(await readGrants(folder.grants), reader, from));
-  const sent = await readViews(folder, (views) => views.recordsAfter({ records: "posts", of: "sender", member: from }, 0, Infinity));
+  const place = after === void 0 ? 0 : (await messageShown2(folder, reader, after)).place();
+  const sent = await readViews(folder, (views) => views.recordsAfter({ records: "posts", of: "sender", member: from }, place, Infinity));
   return sent.map(({ record }) => record);
 }
 
@@ -7649,7 +7661,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
     ownPresence: members.ownPresence,
-    posts: (reader, from) => posts(folder, reader, from, timing),
+    posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
     inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
     nextUnread: (member, { session, holder, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout2, new Set(except.map(String)), waiting),
     startRun: async (member, session, { holder, keptForItsHolder } = {}) => {
@@ -8188,14 +8200,13 @@ function readerOf(database, sayFault) {
     close: () => database.close()
   };
 }
-function publicationRows({ publication: statements, token }, commit, sayFault, headKept) {
+function publicationRows({ publication: statements }, commit, sayFault, headKept) {
   const named = (rows, nameOf2) => rows.filter((row2) => isNamed(...nameOf2(row2), sayFault));
   const postsIn = (rows) => named(rows, ({ id }) => [id, "post"]);
   const outstanding = (statement, member) => postsIn(statement.all(member.toString(), commit)).map(({ id }) => id);
   const touched = statements.touched.all(commit).map(({ recipient }) => readOr("a recipient in the posts", () => MemberId.parse(recipient), sayFault).value);
   return {
     commit,
-    token: token.get(commit)?.token,
     posts: postsIn(statements.posts.all(commit)).map((row2) => publishedPost(row2, sayFault)),
     facts: named(statements.facts.all(commit), ({ about, kind }) => [about, kind]).map((row2) => publishedFact(row2, sayFault)),
     refusals: statements.refusals.all(commit).map((row2) => publishedRefusal(row2, sayFault)).filter((refusal) => refusal !== void 0),
@@ -8404,8 +8415,7 @@ function publicationOf(rows) {
     heads: headsOf(rows),
     threads: rows.threads.map(({ member, label, text: entry }) => ({ member, name: entryName(rows.commit, label), text: entry })),
     joined: rows.joined.map((post3) => ({ thread: post3.thread, name: placedName(post3) })),
-    refusals: refusalsOf(rows),
-    mark: markText(rows.commit, rows.token)
+    refusals: refusalsOf(rows)
   };
 }
 function pageOf2(entries) {
@@ -8430,8 +8440,8 @@ function placedRecords(rows) {
   return { text: lines.map((line) => `${line}
 `).join(""), placed };
 }
-function markText(commit, token, next) {
-  return viewText2({ commit, token, ...next === void 0 ? {} : { next } });
+function markText({ commit, token, board, next }) {
+  return viewText2({ commit, token, board, ...next === void 0 ? {} : { next } });
 }
 var pageEntryOf = ({ seq, id, kind, commit, at, length }) => ({ seq, id, kind, commit, at, length });
 function linksOf(placed) {
@@ -8479,7 +8489,8 @@ async function publishedWhileHeld(folder, record, { now, progressed = async () =
   await views.markMoved(last, touched);
   return markOf(record, last);
 }
-var markOf = (record, commit) => ({ commit, token: record.commitToken(commit) });
+var tokened = (record, commit) => ({ commit, token: record.commitToken(commit) });
+var markOf = (record, commit) => ({ ...tokened(record, commit), board: record.commitToken(0) });
 async function recordMadeWhereThereIsNone(folder, { clock, progressed }) {
   await makeRecordWhereThereIsNone(folder.record, (record) => publishedWhileHeld(folder, record, { now: clock.now, progressed }));
 }
@@ -8503,7 +8514,7 @@ function viewsOf(folder, record, { now, progressed = async () => {
     return wrote;
   };
   const markMoved = async (commit, touched) => {
-    await made(() => ownedViewWritten(writer, folder.views.mark, { commit, text: markText(commit, markOf(record, commit).token) }, now));
+    await made(() => ownedViewWritten(writer, folder.views.mark, { commit, text: markText(markOf(record, commit)) }, now));
     for (const member of touched) await made(() => olderViewsRemoved(folder, member, commit));
   };
   const commitMadeEqual = async (commit, asOf) => {
@@ -8565,7 +8576,7 @@ function viewsOf(folder, record, { now, progressed = async () => {
       for (const name of await namesInFolder(folder.root)) if (name.startsWith(SET_ASIDE)) await removedWithProgress(path17.join(folder.root, name), progressed);
     },
     commitPublished: async (commit) => {
-      await made(() => ownedViewWritten(writer, folder.views.mark, { commit: commit - 1, text: markText(commit - 1, markOf(record, commit - 1).token, markOf(record, commit)) }, now));
+      await made(() => ownedViewWritten(writer, folder.views.mark, { commit: commit - 1, text: markText({ ...markOf(record, commit - 1), next: tokened(record, commit) }) }, now));
       const { touched } = await commitMadeEqual(commit, commit);
       await markMoved(commit, touched);
     }
@@ -20028,7 +20039,7 @@ async function heldUnderTheFirst(filters, look) {
 }
 async function lastOn(jsm, stream, subject) {
   const ask = async () => withItsHeaders(await jsm.direct.getMessage(stream, { last_by_subj: subject }));
-  return await answeredAsStored(ask, { subject, placeOf: ({ seq }) => ({ seq }) }) ?? null;
+  return await answeredAsStored(ask, { subject, placeOf: ({ seq, time }) => ({ seq, time }) }) ?? null;
 }
 async function firstFrom(jsm, stream, filter, seq) {
   return askedOfTheLeader(jsm, stream, { next_by_subj: filter, seq });
@@ -20058,6 +20069,7 @@ function withItsHeaders(message) {
   return {
     subject: message.subject,
     seq: message.seq,
+    time: message.time,
     data: message.data,
     get headers() {
       return message.header;
@@ -20768,6 +20780,40 @@ function reconnecting(connect2, where) {
   };
 }
 
+// src/nats/form.mjs
+var STREAM_NOT_FOUND = 10059;
+async function nameFormOfWholeBoard(nc) {
+  try {
+    await askedAgain(nc, () => jetstream(nc).publish(SUBJECTS.form, BOARD_FORM, { expect: { lastSequence: 0 } }));
+  } catch (error) {
+    if (!isWrongLastSequence(error)) throw error;
+  }
+}
+async function refuseToServeAnotherForm(jsm, server) {
+  const held = await heldBy(jsm);
+  if (held.form !== BOARD_FORM) throw anotherForm(server, held, "run `board provision`, which finishes a board that holds nothing yet, and for one another build made says how to start a new board");
+}
+async function refuseToProvisionAnotherForm(jsm, server) {
+  const held = await heldBy(jsm);
+  if (held.records > 0 && held.form !== BOARD_FORM) throw anotherForm(server, held, "another build made it and this build does not read it, so start a new board: make a new account, name it as `issuer` in the configuration of every member and of the installation, run `board provision` as a user of it, give the forwarder its signing key, and give each member a credential from `board issue` under it, held by a `board keep` started anew");
+}
+async function heldBy(jsm) {
+  try {
+    const { state } = await jsm.streams.info(STREAM);
+    return { records: state.messages, form: (await lastOn(jsm, STREAM, SUBJECTS.form))?.string() };
+  } catch (error) {
+    if (error instanceof JetStreamApiError && error.code === STREAM_NOT_FOUND) return { records: 0 };
+    throw error;
+  }
+}
+async function boardNamed(client) {
+  return (await client.get(STREAM, SUBJECTS.form))?.time?.toISOString();
+}
+function anotherForm(server, { form }, advice) {
+  const says = form === void 0 ? "does not name the form of its records" : `names the form ${JSON.stringify(form)} for its records, not ${JSON.stringify(BOARD_FORM)}`;
+  return new BoardRefusal("bad-record", `the board at ${server} ${says}: ${advice}`);
+}
+
 // src/nats/permissions.mjs
 var API = "$JS.API";
 var DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
@@ -20781,7 +20827,8 @@ function permissionsFor(grants, member) {
   const listener = SUBJECTS.listener(member);
   const views = SUBJECTS.views(member);
   const ownUnread = unreadIn(member);
-  const listed2 = mayPostAny(grants, member) ? posts3 : [...posts3, ...facts3];
+  const readsRecords = !mayPostAny(grants, member);
+  const listed2 = readsRecords ? [...posts3, ...facts3] : posts3;
   const ofThreads = SUBJECTS.threadEntriesOf(member);
   const listings = [
     ...[...listed2, ...SUBJECTS.ofMemberInThread("*", member)].map((filter) => [STREAM, filter]),
@@ -20797,7 +20844,7 @@ function permissionsFor(grants, member) {
     `$KV.${BUCKETS.wakes}.${key}`,
     `$KV.${BUCKETS.turns}.${key}`,
     ownUnread,
-    ...[...posts3, ...facts3, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member)].map((filter) => `${DIRECT}${filter}`),
+    ...[...posts3, ...facts3, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member), ...readsRecords ? [SUBJECTS.form] : []].map((filter) => `${DIRECT}${filter}`),
     ...listings.flatMap(([stream, filter]) => views.map((view) => creating(stream, view, filter))),
     ...[...new Set(listings.map(([stream]) => stream))].flatMap((stream) => views.flatMap((view) => [`${API}.CONSUMER.INFO.${stream}.${view}`, `${API}.CONSUMER.DELETE.${stream}.${view}`])),
     creating(STREAM, listener, SUBJECTS.postsTo(member)),
@@ -20879,7 +20926,7 @@ function factFilters(permissions) {
 function inboxFilters(permissions, reader, whose) {
   const [posts3, facts3, unread] = [SUBJECTS.postsTo(whose), SUBJECTS.factsTo(whose), unreadIn(whose)];
   const carries = postFilters(permissions).includes(posts3) && factFilters(permissions).includes(facts3) && mayList(permissions, reader, STREAM, posts3) && mayList(permissions, reader, `KV_${BUCKETS.unread}`, unread);
-  return carries ? { posts: posts3, facts: facts3, unread } : void 0;
+  return carries ? { posts: posts3, unread } : void 0;
 }
 function mayList({ pub }, reader, stream, filter) {
   return SUBJECTS.views(reader).every((view) => pub.allow.includes(creating(stream, view, filter)));
@@ -20894,10 +20941,10 @@ async function readableMessage(client, id) {
 }
 async function messageUnder(client, filter, id) {
   const subject = SUBJECTS.withId(filter, id);
-  const post3 = await recordAt2(client, subject, (stored2) => postOf(stored2, { id }));
-  if (post3 === void 0) return void 0;
+  const stored2 = await client.get(STREAM, subject);
+  if (stored2 === null) return void 0;
   const subjectOf2 = (key) => subject.replace("board.post.", `board.fact.${key}.`);
-  return { isToTheMember: filter === SUBJECTS.postsTo(client.member), subjectOf: subjectOf2, post: given3(id, post3), facts: () => factsAt(client, id, subjectOf2) };
+  return { isToTheMember: filter === SUBJECTS.postsTo(client.member), subjectOf: subjectOf2, place: stored2.seq, post: given3(id, read(() => postOf(stored2, { id }))), facts: () => factsAt(client, id, subjectOf2) };
 }
 async function shownMessage(client, id) {
   const found = await readableMessage(client, id);
@@ -20963,8 +21010,8 @@ var given3 = (id, { value, refused: refused2 }) => () => {
 // src/nats/history.mjs
 var RECORDS_PER_SOURCE2 = 500;
 async function readRecords2(client, after) {
-  const position = Position.parse(after);
   refuseRecordsToAPoster(client.member, grantedToPost2(client));
+  const position = Position.parse(after, await boardNamed(client));
   const sources = [...postFilters(client.permissions), ...factFilters(client.permissions)];
   const read2 = [];
   for (const filter of sources) read2.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE2 })]);
@@ -21228,37 +21275,6 @@ function accountKey(seed) {
   } catch (error) {
     throw new BoardRefusal("bad-credential", `the signing key is not an account's signing key: ${error.message}`);
   }
-}
-
-// src/nats/form.mjs
-var STREAM_NOT_FOUND = 10059;
-async function nameFormOfWholeBoard(nc) {
-  try {
-    await askedAgain(nc, () => jetstream(nc).publish(SUBJECTS.form, BOARD_FORM, { expect: { lastSequence: 0 } }));
-  } catch (error) {
-    if (!isWrongLastSequence(error)) throw error;
-  }
-}
-async function refuseToServeAnotherForm(jsm, server) {
-  const held = await heldBy(jsm);
-  if (held.form !== BOARD_FORM) throw anotherForm(server, held, "run `board provision`, which finishes a board that holds nothing yet, and for one another build made says how to start a new board");
-}
-async function refuseToProvisionAnotherForm(jsm, server) {
-  const held = await heldBy(jsm);
-  if (held.records > 0 && held.form !== BOARD_FORM) throw anotherForm(server, held, "another build made it and this build does not read it, so start a new board: make a new account, name it as `issuer` in the configuration of every member and of the installation, run `board provision` as a user of it, give the forwarder its signing key, and give each member a credential from `board issue` under it, held by a `board keep` started anew");
-}
-async function heldBy(jsm) {
-  try {
-    const { state } = await jsm.streams.info(STREAM);
-    return { records: state.messages, form: (await lastOn(jsm, STREAM, SUBJECTS.form))?.string() };
-  } catch (error) {
-    if (error instanceof JetStreamApiError && error.code === STREAM_NOT_FOUND) return { records: 0 };
-    throw error;
-  }
-}
-function anotherForm(server, { form }, advice) {
-  const says = form === void 0 ? "does not name the form of its records" : `names the form ${JSON.stringify(form)} for its records, not ${JSON.stringify(BOARD_FORM)}`;
-  return new BoardRefusal("bad-record", `the board at ${server} ${says}: ${advice}`);
 }
 
 // src/nats/issued-members.mjs
@@ -22155,10 +22171,11 @@ async function facts2(client, reader, id) {
 async function show2(client, reader, id) {
   return (await shownMessage(client, BoardId.parse(String(id)))).post();
 }
-async function posts2(client, reader, from) {
+async function posts2(client, reader, from, { after } = {}) {
   const filter = SUBJECTS.postsFrom(requireMemberId(from));
   refuseUnlessMayListPosts(reader, from, postFilters(client.permissions).includes(filter));
-  return (await client.list(STREAM, filter)).map(itemOf).filter((item) => item !== void 0);
+  const place = after === void 0 ? void 0 : (await shownMessage(client, after)).place;
+  return (await client.list(STREAM, filter, { after: place })).map(itemOf).filter((item) => item !== void 0);
 }
 async function take2(client, member, { timeout: timeout2 } = {}, { leases }) {
   const { clock } = client;

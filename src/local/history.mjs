@@ -23,18 +23,18 @@ export const RECORDS_PER_SOURCE = 500;
  * @param {string | undefined} after a position `records` gave, undefined for the board's start
  * @returns {Promise<{ records: object[], position: string }>}
  * @throws {BoardRefusal} `not-granted` for a reader the grants do not define or let post;
- *   `bad-position` for an `after` that is not a position's text
+ *   `bad-position` for an `after` that is not a position's text, or that another board gave
  */
 export async function readRecords(folder, reader, after) {
-  const position = Position.parse(after);
   const grants = await readGrants(folder.grants);
   refuseUnlessDefined(grants, reader);
   refuseRecordsToAPoster(reader, mayPostAny(grants, reader));
   const sources = sourcesOf(grants, reader);
-  const read = await readViews(folder, async (views) => {
+  const { position, read } = await readViews(folder, async (views) => {
+    const position = Position.parse(after, views.mark.board);
     const bySource = [];
     for (const source of sources) bySource.push([source.key, await views.recordsAfter(source, position.of(source.key), RECORDS_PER_SOURCE)]);
-    return bySource;
+    return { position, read: bySource };
   });
   const moved = new Map(read.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
   return {

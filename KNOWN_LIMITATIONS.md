@@ -255,12 +255,14 @@ removes the record.
    though their senders were told they were delivered, or under a file the copy was written over, which can damage it.
 2. Put the copy in place of `record.sqlite`, and remove `record.sqlite-journal` beside it if there is one. A journal
    left from the record before would be applied to the copy the next time it is opened.
-3. Remove the board folder's `views` folder.
+3. Remove the board folder's `views` folder. Remove each recorder's view of the board too, with the `-wal` and `-shm`
+   files beside it. The copy is the same board to a recorder, so one that had read past the copy would go on from
+   there: it would keep messages the copy does not hold, and miss what the board records until it is past that place.
 4. Start the board's sessions and forwarder again. Commands are refused, or wait, until a forwarder has published the
    restored record, and none reads what the record before held.
 
-To start over with an empty record instead, take step 1, remove `record.sqlite`, `record.sqlite-journal` and the
-`views` folder, and start the board again.
+To start over with an empty record instead, take step 1, remove `record.sqlite`, `record.sqlite-journal`, the
+`views` folder and each recorder's view, which its recorder refuses otherwise, and start the board again.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#members-read-the-views-of-another-record-until-a-forwarders-first-pass-after-it-is-put-in-place).
 

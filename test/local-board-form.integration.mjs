@@ -91,8 +91,8 @@ const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","first":"${POST_ID}","last"
  * builder to the critic is requested, recorded with its delivered and undeliverable facts and
  * published with a refusal of another of the builder's requests, and the critic has beaten its heart and been woken with the post: its name,
  * and its text, a link's target, or `folder`. Written by hand, so no change to what writes them
- * changes these. The record is held by the case above; the publication mark's token is made at
- * random, so it is held as its shape.
+ * changes these. The record is held by the case above; the tokens of the publication mark are made at
+ * random, so each is held as its shape.
  */
 const HELD_FOLDER = {
   form: '7-returned',
@@ -158,14 +158,14 @@ const HELD_FOLDER = {
     [`views/messages/${POST_ID}.undeliverable`]: '-> 1.412.207:run/builder:run/critic',
     'views/published': 'folder',
     'views/published/0': 'folder',
-    'views/published/0/0.json': '{"commit":1,"token":"<32 hex digits>"}',
+    'views/published/0/0.json': '{"commit":1,"token":"<32 hex digits>","board":"<32 hex digits>"}',
     'views/threads': 'folder',
     [`views/threads/${POST_ID}`]: 'folder',
     [`views/threads/${POST_ID}/1.${POST_ID}`]: '',
   },
 };
 
-/** Each entry under `root` by its path inside it: a file's text, a link's target after `-> `, or `folder`; the record and a random token named for what they are. */
+/** Each entry under `root` by its path inside it: a file's text, a link's target after `-> `, or `folder`; the record and each random token named for what they are. */
 async function heldUnder(root) {
   const held = {};
   for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
@@ -174,7 +174,7 @@ async function heldUnder(root) {
     if (entry.isDirectory()) held[name] = 'folder';
     else if (entry.isSymbolicLink()) held[name] = `-> ${await readlink(file)}`;
     else if (name === 'record.sqlite') held[name] = 'the record';
-    else held[name] = (await readFile(file, 'utf8')).replace(/"token":"[0-9a-f]{32}"/, '"token":"<32 hex digits>"');
+    else held[name] = (await readFile(file, 'utf8')).replace(/"(token|board)":"[0-9a-f]{32}"/g, '"$1":"<32 hex digits>"');
   }
   return held;
 }

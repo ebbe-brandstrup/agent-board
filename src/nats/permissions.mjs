@@ -21,9 +21,9 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  *   the board holds and when it grew, which the owner accepts (TECH_DEBT).
  * - **It lists** the posts from itself and from each member it may read, and the posts and the unread
  *   entries of its own inbox and of each it may read; a member whose grants let it post to no one, as
- *   a recorder's do, lists the facts it may get as well, which the board's `records` reads. Each
- *   listing permission names one view and one filter, so carrying the facts' only for that member
- *   keeps every other reader's credential shorter.
+ *   a recorder's do, lists the facts it may get as well, and gets the board's first record, which the
+ *   board's `records` reads. Each listing permission names one view and one filter, so carrying the
+ *   facts' only for that member keeps every other reader's credential shorter.
  * - **It reads and lists its own entries of threads**, published for it alone, and lists which posts
  *   to it and from it were ever in a thread, whatever the thread, which tells it of no post but its
  *   own.
@@ -49,7 +49,8 @@ export function permissionsFor(grants, member) {
   const listener = SUBJECTS.listener(member);
   const views = SUBJECTS.views(member);
   const ownUnread = unreadIn(member);
-  const listed = mayPostAny(grants, member) ? posts : [...posts, ...facts];
+  const readsRecords = !mayPostAny(grants, member);
+  const listed = readsRecords ? [...posts, ...facts] : posts;
   const ofThreads = SUBJECTS.threadEntriesOf(member);
   const listings = [
     ...[...listed, ...SUBJECTS.ofMemberInThread('*', member)].map((filter) => [STREAM, filter]),
@@ -65,7 +66,7 @@ export function permissionsFor(grants, member) {
     `$KV.${BUCKETS.wakes}.${key}`,
     `$KV.${BUCKETS.turns}.${key}`,
     ownUnread,
-    ...[...posts, ...facts, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member)].map((filter) => `${DIRECT}${filter}`),
+    ...[...posts, ...facts, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member), ...(readsRecords ? [SUBJECTS.form] : [])].map((filter) => `${DIRECT}${filter}`),
     ...listings.flatMap(([stream, filter]) => views.map((view) => creating(stream, view, filter))),
     ...[...new Set(listings.map(([stream]) => stream))].flatMap((stream) => views.flatMap((view) => [`${API}.CONSUMER.INFO.${stream}.${view}`, `${API}.CONSUMER.DELETE.${stream}.${view}`])),
     creating(STREAM, listener, SUBJECTS.postsTo(member)),
@@ -218,15 +219,15 @@ export function factFilters(permissions) {
  * @param {{ pub: { allow: string[] } }} permissions
  * @param {MemberId} reader the member the credential was issued to
  * @param {MemberId} whose the member whose inbox it is, the reader's own included
- * @returns {{ posts: string, facts: string, unread: string } | undefined} `posts` and `facts` in the
- *   board's record, `unread` in the unread bucket's stream; undefined where the credential lacks any of
- *   the permissions, as one issued before its member was granted the inbox does
+ * @returns {{ posts: string, unread: string } | undefined} `posts` in the board's record, `unread` in the
+ *   unread bucket's stream; undefined where the credential lacks any of the permissions, as one issued
+ *   before its member was granted the inbox does
  */
 export function inboxFilters(permissions, reader, whose) {
   const [posts, facts, unread] = [SUBJECTS.postsTo(whose), SUBJECTS.factsTo(whose), unreadIn(whose)];
   const carries = postFilters(permissions).includes(posts) && factFilters(permissions).includes(facts)
     && mayList(permissions, reader, STREAM, posts) && mayList(permissions, reader, `KV_${BUCKETS.unread}`, unread);
-  return carries ? { posts, facts, unread } : undefined;
+  return carries ? { posts, unread } : undefined;
 }
 
 /** Whether a reader's credential lets it list `filter` in `stream` under every one of its views, as a listing may use any. */

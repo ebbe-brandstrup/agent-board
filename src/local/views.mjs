@@ -29,7 +29,8 @@ import { standInFor } from '../unreadable.mjs';
  *   counts them, run from `n * PAGE_SIZE`, and is named by the place in the record (`seq`) of its first. Only a
  *   source's last page grows, and it is replaced only by one from a later commit.
  * - The publication mark names the last commit whose every view is written. A reader counts a view
- *   only where the mark covers its commit, so it reads the board as of that one commit.
+ *   only where the mark covers its commit, so it reads the board as of that one commit. It names the
+ *   board too, by the token its record was made with, which a position in the records carries (`Position`).
  */
 
 /** How many pointers one page of a source holds. */
@@ -54,20 +55,20 @@ export function linkName(id, kind) {
  * views up to the commit it names, by that commit's token, and for the views past it, which only a
  * publication of the next commit writes, by the token of the commit it says is being published
  * (`next`). The views describe the record only where each token the mark gives is the record's for
- * its commit. A mark naming commit 0 gives the token the record was made with, and vouches for no
+ * its commit, and the board it names is the record. A mark naming commit 0 gives the token the record was made with, and vouches for no
  * views but those of the commit it announces. A mark without a token, with another token, or naming a
  * commit the record does not hold describes another history: one of a copy of the record taken
  * earlier and put back under views published from a later one, or one of a record that was removed,
  * the new one made in its place holding none of its tokens.
  *
- * @param {{ commit: number, token?: string, next?: { commit: number, token: string } }} mark
+ * @param {{ commit: number, token?: string, board?: string, next?: { commit: number, token: string } }} mark
  * @param {(commit: number) => string | undefined} tokenOf the record's token for a commit; undefined
  *   where it holds none
  * @returns {boolean}
  */
 export function describesTheRecord(mark, tokenOf) {
   const vouched = ({ commit, token }) => token !== undefined && token === tokenOf(commit);
-  return vouched(mark) && (mark.next === undefined || vouched(mark.next));
+  return vouched(mark) && vouched({ commit: 0, token: mark.board }) && (mark.next === undefined || vouched(mark.next));
 }
 
 /**
@@ -176,15 +177,15 @@ export function parsePage(text) {
 
 /**
  * @param {string | undefined} text the mark's text, undefined for none
- * @returns {{ commit: number, token?: string, next?: { commit: number, token: string } }} the commit it
- *   names, the record's token for it where it says one, and the commit it says is being published
+ * @returns {{ commit: number, token?: string, board?: string, next?: { commit: number, token: string } }} the commit it
+ *   names, the record's token for it and the board where it says them, and the commit it says is being published
  */
 export function parseMark(text) {
   if (text === undefined) return NO_MARK;
-  const { commit, token, next } = parsedView(text, []);
-  if (token !== undefined && typeof token !== 'string') throw badView(`a mark's token is text, and this is not`);
-  const announced = next === undefined ? {} : { next: nextOf(next) };
-  return token === undefined ? { commit, ...announced } : { commit, token, ...announced };
+  const { commit, token, board, next } = parsedView(text, []);
+  const tokens = Object.fromEntries(Object.entries({ token, board }).filter(([, each]) => each !== undefined));
+  if (Object.values(tokens).some((each) => typeof each !== 'string')) throw badView(`a mark's tokens are text, and these are not`);
+  return { commit, ...tokens, ...(next === undefined ? {} : { next: nextOf(next) }) };
 }
 
 /**

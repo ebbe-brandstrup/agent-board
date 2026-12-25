@@ -107,7 +107,6 @@ const COUNT = 'SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM t
  *   as far as it can be read: a row that does not say what it is of is left out, and one whose text is
  *   not the record it should be, or whose commit is none the board has, is there without its text
  * @property {number} commit
- * @property {string} token the token the record made for the commit (`commitToken`)
  * @property {{ seq: number, commit: number, id: string, kind: 'post', sender?: MemberId, recipient?: MemberId, text?: string, ordinals: { sender?: number, recipient?: number } }[]} posts
  *   the posts it recorded, each with its text as the record holds it and its ordinals in its sender's
  *   and its recipient's posts
@@ -199,14 +198,13 @@ export function readerOf(database, sayFault) {
 }
 
 /** What the commit numbered `commit` changed, and every record whose commit is out of the board's range (`ofCommitOrNone`). */
-function publicationRows({ publication: statements, token }, commit, sayFault, headKept) {
+function publicationRows({ publication: statements }, commit, sayFault, headKept) {
   const named = (rows, nameOf) => rows.filter((row) => isNamed(...nameOf(row), sayFault));
   const postsIn = (rows) => named(rows, ({ id }) => [id, 'post']);
   const outstanding = (statement, member) => postsIn(statement.all(member.toString(), commit)).map(({ id }) => id);
   const touched = statements.touched.all(commit).map(({ recipient }) => readOr('a recipient in the posts', () => MemberId.parse(recipient), sayFault).value);
   return {
     commit,
-    token: token.get(commit)?.token,
     posts: postsIn(statements.posts.all(commit)).map((row) => publishedPost(row, sayFault)),
     facts: named(statements.facts.all(commit), ({ about, kind }) => [about, kind]).map((row) => publishedFact(row, sayFault)),
     refusals: statements.refusals.all(commit).map((row) => publishedRefusal(row, sayFault)).filter((refusal) => refusal !== undefined),

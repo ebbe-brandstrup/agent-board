@@ -48,6 +48,23 @@ export function recordsSuite(openBoard) {
       await assert.rejects(port.records(recorder, { after: 'not a position' }), refusedAs('bad-position'));
     });
 
+    test('a position another board gave is refused bad-position, saying it is another board\'s, by a board that holds records and by one that holds none', async () => {
+      await board.grant(RECORDER_GRANTS, 'recorder');
+      const another = await openBoard();
+      try {
+        for (const each of [GRANTS, RECORDER_GRANTS]) await another.grant(each, each === GRANTS ? undefined : 'recorder');
+        await another.start();
+        await post('here');
+        const { position } = await drained(portAs(recorder));
+        const refusal = (error) => refusedAs('bad-position')(error) && /another board/.test(error.message);
+        await assert.rejects(another.portAs(recorder).records(recorder, { after: position }), refusal);
+        await another.portAs(builder).post({ from: builder, to: critic, text: 'there' });
+        await assert.rejects(another.portAs(recorder).records(recorder, { after: position }), refusal);
+      } finally {
+        await another.close();
+      }
+    });
+
     test("each post the records give carries its place in the board's order of posts, greater for each post the board stored later, and the same whether it is given with its sender's posts or its recipient's", async () => {
       await board.grant({ members: { ...RECORDER_GRANTS.members, [builder]: { address: [recorder] } } }, 'recorder');
       const question = await post('the question, to the recorder too', { to: recorder });

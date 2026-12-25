@@ -77,7 +77,7 @@ export async function unlessTheViewsCannotBeRead(read, otherwise) {
 
 /**
  * @typedef {object} ViewsAtMark the views as of one mark
- * @property {{ commit: number }} mark
+ * @property {{ commit: number, board?: string }} mark the commit they are of, and the board, undefined where nothing is published
  * @property {(member: object) => Promise<typeof NO_HEAD>} head the member's head as of the mark
  * @property {(id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} message
  *   the message as `publishedMessage` gives it, of its records of `kinds` alone, every record of it where not given
@@ -287,23 +287,26 @@ async function fileLinked(folder, target, { id, kind }) {
     pointer = parsePointer(target);
   } catch (error) {
     if (!(error instanceof ViewNotRead)) throw error;
-    return { kind, commit: 0, address: undefined, record: () => { throw error; } };
+    return { kind, commit: 0, address: undefined, ...refusedAs(error) };
   }
   const { from, to, ...where } = pointer;
-  return { kind, commit: where.commit, address: { from, to }, record: await recordAsHeld(folder, where, { id, kind }) };
+  return { kind, commit: where.commit, address: { from, to }, ...await recordAsHeld(folder, where, { id, kind }) };
 }
 
-/** What gives the record a link names, or throws why it cannot be read, so whoever reads it first judges whom it may be told to. */
+/** What gives the record a link names and its place in the record, or throws why it cannot be read, so whoever reads it first judges whom it may be told to. */
 async function recordAsHeld(folder, where, { id, kind }) {
   try {
-    const { record } = await recordAt(folder, where, { id, kind });
-    return () => {
-      if (isStandIn(record)) throw unreadableMessage(id);
-      return record;
-    };
+    const { seq, record } = await recordAt(folder, where, { id, kind });
+    return isStandIn(record) ? refusedAs(unreadableMessage(id)) : { record: () => record, place: () => seq };
   } catch (error) {
-    return () => { throw error; };
+    return refusedAs(error);
   }
+}
+
+/** A record that cannot be read, by why. */
+function refusedAs(error) {
+  const refuse = () => { throw error; };
+  return { record: refuse, place: refuse };
 }
 
 /** Reads each record of the source that `pointersAfter` finds. */

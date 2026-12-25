@@ -15,7 +15,7 @@ import { BoardId } from '../src/ids.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { timeText } from '../src/time-forms.mjs';
 import { boundedClock } from './support/values/clock.mjs';
-import { boardOf, builder, critic, IDLE_MS, liveHolderAt, WATCH_MS, writePost } from './support/places/local/forwarder-lease-board.mjs';
+import { boardOf, builder, critic, IDLE_MS, liveHolderAt, UNDELIVERABLE_MS, WATCH_MS, writePost } from './support/places/local/forwarder-lease-board.mjs';
 
 /*
  * A forwarder run with an idle length, as the local board ends it: not while another connection
@@ -115,6 +115,17 @@ test('a single pass that returns a message counts it among what it recorded and 
   const { pass } = await onePass();
   const shown = await facts(folder, builder, parseRequestFileName(name).message);
   assert.deepEqual([pass, Object.keys(shown).sort()], [{ recorded: 1, acknowledged: 0, refused: 0 }, ['delivered', 'returned']]);
+});
+
+test('a message to a member retired since, whose bound for being undeliverable passed while no forwarder ran, is returned by the next pass and not told as undeliverable too', async () => {
+  const { root, folder, clock, timing } = await boardOf();
+  const { name } = await writePost(folder);
+  const onePass = () => runForwarder(root, { emit: () => {}, timing });
+  await onePass();
+  clock.advance(UNDELIVERABLE_MS);
+  await retireTheCritic(root, folder);
+  await onePass();
+  assert.deepEqual(Object.keys(await facts(folder, builder, parseRequestFileName(name).message)).sort(), ['delivered', 'returned']);
 });
 
 test("A68 a message to a retired member that another forwarder records once the run has settled the member is returned by the run's next pass", async () => {

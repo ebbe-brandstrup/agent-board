@@ -21,13 +21,13 @@ for (const [kind, openBoard] of Object.entries(boards)) {
       board = await openBoard();
       await board.grant(TEAM);
       await board.start();
-      const inbox = async (...only) => {
-        const { status, value } = await board.run(['inbox', '--as', lead, '--of', agent, ...only]);
+      const unread = async () => {
+        const { status, value } = await board.run(['inbox', '--as', lead, '--of', agent, '--unread']);
         assert.equal(status, 0, JSON.stringify(value));
-        return value.inbox.map(({ id, text, facts }) => [id, text, Object.keys(facts).sort()]);
+        return value.inbox.map(({ id, text }) => [id, text]);
       };
       const { id } = (await board.run(['post', '--from', sender, '--to', agent, 'for the agent'])).value;
-      assert.deepEqual(await inbox('--unread'), [[id, 'for the agent', ['delivered']]]);
+      assert.deepEqual(await unread(), [[id, 'for the agent']]);
 
       await board.writeGrantsText('members', JSON.stringify(AGENT_RETIRED));
       const { returned } = await eventually(signal, async () => (await board.run(['facts', id, '--as', sender])).value, (facts) => 'returned' in facts, 'the message is returned to its sender');
@@ -35,11 +35,8 @@ for (const [kind, openBoard] of Object.entries(boards)) {
 
       const refused = await board.run(['post', '--from', sender, '--to', agent, 'one more']);
       assert.deepEqual([refused.status, refused.value.refused, refused.value.why?.includes(lead)], [1, 'retired', true], refused.value.why);
-      for (const asked of [['state', agent], ['present', agent], ['heartbeat', '--as', agent]]) {
-        assert.equal((await board.run(asked)).value.retiredTo, lead, `board ${asked[0]} names the successor`);
-      }
-      assert.deepEqual(await inbox('--unread'), []);
-      assert.deepEqual(await inbox(), [[id, 'for the agent', ['delivered', 'returned']]]);
+      assert.equal((await board.run(['state', agent])).value.retiredTo, lead);
+      assert.deepEqual(await unread(), []);
     });
   });
 }

@@ -77,15 +77,12 @@ const BUSY_CODES = new Set([5, 6]);
  * Each message row keeps its place in the board's order of posts, by which a thread reads back in
  * the order the board took it, whatever the clocks that wrote its times said.
  *
- * `newestOfEachSender` gives the id of each sender's newest message in the board's order, newest
- * first, or, in a view holding facts and no message, the message of its newest fact.
- *
  * Its writes wait for another connection holding the view as `whileBusy` says.
  *
  * @param {string} file where the view is, made where there is no file
  * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock the
  *   waits are made on, and the signal that ends them
- * @returns {Promise<{ file: string, position: () => string | undefined, apply: (rows: object, position: string) => Promise<number>, newestOfEachSender: () => string[],
+ * @returns {Promise<{ file: string, position: () => string | undefined, apply: (rows: object, position: string) => Promise<number>,
  *   unsent: (most: number) => (import('./rows.mjs').MessageRow | import('./spans.mjs').FactSpanRow)[], sent: (ids: string[]) => Promise<void>, close: () => void }>}
  * @throws {BoardRefusal} `bad-view` for a file that is not a recorder's view, or is one of another
  *   form than this recorder writes, which it leaves as it is
@@ -101,8 +98,6 @@ export async function openView(file, { clock, signal }) {
     queue: database.prepare('INSERT OR IGNORE INTO unsent_spans (span, message, kind) VALUES (?, ?, ?)'),
     held: database.prepare('SELECT 1 FROM posts WHERE id = ?'),
     factsOf: database.prepare('SELECT id, kind FROM facts WHERE message = ? ORDER BY rowid'),
-    newestOfEachSender: database.prepare('SELECT id, max(place) AS place FROM posts GROUP BY sender ORDER BY place DESC'),
-    newestFact: database.prepare('SELECT message FROM facts ORDER BY at DESC, message DESC LIMIT 1'),
     unsent: database.prepare('SELECT span, message, kind FROM unsent_spans ORDER BY seq LIMIT ?'),
     postOf: database.prepare(selectOf('posts', POST_COLUMNS)),
     factOf: database.prepare(selectOf('facts', FACT_COLUMNS)),
@@ -135,11 +130,6 @@ export async function openView(file, { clock, signal }) {
       statements.setPosition.run(position);
       return added;
     })),
-    newestOfEachSender: () => {
-      const ids = statements.newestOfEachSender.all().map(({ id }) => id);
-      const fact = statements.newestFact.get()?.message;
-      return ids.length > 0 || fact === undefined ? ids : [fact];
-    },
     unsent: (most) => statements.unsent.all(most).map((queued) => queuedRow(statements, queued)),
     sent: (ids) => writing(() => inTransaction(database, () => {
       for (const id of ids) statements.sent.run(id);

@@ -352,3 +352,21 @@ board form 6 and view form 3, so this effort's are `'7-returned'` and 4.
   asks nothing about retirement and the rule is whole in one core. It costs one read, and a look-up that fails refuses the post.
 - **An id the board holds for another post** is refused `retired` before files are copied for a retired member, and
   `id-reused` by the forwarder where there are none. Left so: both refuse it, and each names something to put right.
+
+## 2026-12-26: the final review of the whole branch
+
+Three readers took the branch whole: one its correctness, one its conventions, one the flows it meets and does not touch.
+The third found what no task's review could, two faults with one cause: code that took who may see or act on a message from
+its sender or its recipient alone, where the inbox grant adds a third party.
+
+- **An agent's answer to its owner was lost** once its coordinator had replied to the owner's message, since the turn's
+  filing asked whether the message was answered and not whether the agent had answered it. It asks for the agent's own reply
+  now, among what it posted since, which the port's `posts` gives at a cost that does not follow its history.
+- **A recorder refused its own view** once a retired agent left its inbox list, since it knew its board by being shown one
+  message of each sender. A position names its board now: a local record by the token it was made with, a NATS board by when
+  the server stored its first record. A rejected way was to ask for a message of each sender and recipient, which still
+  refuses a recorder whose only listed member left. What it costs: an older copy of a local record put back is the same
+  board, so a recorder's view is removed with it, as `KNOWN_LIMITATIONS.md` says.
+- **The stored forms keep the values this branch gave them,** as no build of it was released. A board or a recorder's view
+  made by an earlier build of the branch is not one this build reads.
+- **`README.md` describes the old check of a recorder's view.** Its correction is held with the rest it owes.

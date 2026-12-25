@@ -76,6 +76,15 @@ async function heldBy(jsm) {
   }
 }
 
+/**
+ * @param {object} client a client whose credential may get the board's first record (`permissionsFor`)
+ * @returns {Promise<string | undefined>} what tells the board from every other: when the server stored
+ *   its first record, the form, which is written once and stays; undefined for a board that names no form
+ */
+export async function boardNamed(client) {
+  return (await client.get(STREAM, SUBJECTS.form))?.time?.toISOString();
+}
+
 function anotherForm(server, { form }, advice) {
   const says = form === undefined ? 'does not name the form of its records' : `names the form ${JSON.stringify(form)} for its records, not ${JSON.stringify(BOARD_FORM)}`;
   return new BoardRefusal('bad-record', `the board at ${server} ${says}: ${advice}`);

@@ -19,12 +19,12 @@ import { SUBJECTS } from './subjects.mjs';
  *
  * @param {object} client the member's client, with its `permissions`
  * @param {import('../ids.mjs').BoardId} id
- * @returns {Promise<{ isToTheMember: boolean, subjectOf: (key: string) => string, post: () => import('../records.mjs').Post,
+ * @returns {Promise<{ isToTheMember: boolean, subjectOf: (key: string) => string, place: number, post: () => import('../records.mjs').Post,
  *   facts: () => Promise<{ facts: ReturnType<typeof heldFacts>, log: () => ReturnType<typeof heldLog> }> } | undefined>} undefined
  *   where the board holds none, or one the member may not read, which the member cannot tell apart.
- *   `subjectOf(key)` matches the fact of it under that key alone. `post()` gives the post and `facts()` the
- *   facts it has once (`heldFacts`) and its log (`heldLog`), each refused as it is read, as `unreadableMessage` says, for what is
- *   held and cannot be read, as on every board
+ *   `subjectOf(key)` matches the fact of it under that key alone, and `place` is the post's in the board's
+ *   order. `post()` gives the post and `facts()` the facts it has once (`heldFacts`) and its log (`heldLog`),
+ *   each refused as it is read, as `unreadableMessage` says, for what is held and cannot be read, as on every board
  */
 export async function readableMessage(client, id) {
   return heldUnderTheFirst(postFilters(client.permissions), (filter) => messageUnder(client, filter, id));
@@ -33,10 +33,10 @@ export async function readableMessage(client, id) {
 /** The message `id` where the posts `filter` matches hold it, as `readableMessage` gives it; undefined where they do not. */
 async function messageUnder(client, filter, id) {
   const subject = SUBJECTS.withId(filter, id);
-  const post = await recordAt(client, subject, (stored) => postOf(stored, { id }));
-  if (post === undefined) return undefined;
+  const stored = await client.get(STREAM, subject);
+  if (stored === null) return undefined;
   const subjectOf = (key) => subject.replace('board.post.', `board.fact.${key}.`);
-  return { isToTheMember: filter === SUBJECTS.postsTo(client.member), subjectOf, post: given(id, post), facts: () => factsAt(client, id, subjectOf) };
+  return { isToTheMember: filter === SUBJECTS.postsTo(client.member), subjectOf, place: stored.seq, post: given(id, read(() => postOf(stored, { id }))), facts: () => factsAt(client, id, subjectOf) };
 }
 
 /**

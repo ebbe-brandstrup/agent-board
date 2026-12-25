@@ -1,5 +1,6 @@
 import { Position } from '../position.mjs';
 import { listedRecord, refuseRecordsToAPoster } from '../listing.mjs';
+import { boardNamed } from './form.mjs';
 import { STREAM } from './layout.mjs';
 import { itemOf } from './messages.mjs';
 import { factFilters, mayPostUnder, postFilters } from './permissions.mjs';
@@ -22,11 +23,11 @@ export const RECORDS_PER_SOURCE = 500;
  * @returns {Promise<{ records: object[], position: string }>} each record, or the stand-in of the message
  *   it is of where it cannot be read (`itemOf`), which the position passes as it passes the others
  * @throws {BoardRefusal} `not-granted` for a member its credential lets post; `bad-position` for an
- *   `after` that is not a position's text
+ *   `after` that is not a position's text, or that another board gave
  */
 export async function readRecords(client, after) {
-  const position = Position.parse(after);
   refuseRecordsToAPoster(client.member, grantedToPost(client));
+  const position = Position.parse(after, await boardNamed(client));
   const sources = [...postFilters(client.permissions), ...factFilters(client.permissions)];
   const read = [];
   for (const filter of sources) read.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE })]);

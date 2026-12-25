@@ -10,19 +10,19 @@ import { heldFacts, heldLog } from '../unreadable.mjs';
  */
 
 /** A message the board does not hold, or does not show yet. */
-const NOT_SHOWN = Object.freeze({ address: undefined, post: () => undefined, facts: () => ({}), log: () => [] });
+const NOT_SHOWN = Object.freeze({ address: undefined, post: () => undefined, place: () => undefined, facts: () => ({}), log: () => [] });
 
 /**
- * @param {{ post: { commit: number, address: { from?: object, to?: object } | undefined, record: () => object } | undefined,
+ * @param {{ post: { commit: number, address: { from?: object, to?: object } | undefined, record: () => object, place?: () => number } | undefined,
  *   facts: { kind: string, commit: number, record: () => object }[] }} files a message's records as its
  *   links name them, each with the commit it was published from and what gives its record, or throws
  *   why it cannot be read
  * @param {{ commit: number }} mark the publication mark
- * @returns {{ address: { from?: object, to?: object } | undefined, post: () => object | undefined, facts: () => ReturnType<typeof heldFacts>, log: () => ReturnType<typeof heldLog> }}
+ * @returns {{ address: { from?: object, to?: object } | undefined, post: () => object | undefined, place: () => number | undefined, facts: () => ReturnType<typeof heldFacts>, log: () => ReturnType<typeof heldLog> }}
  *   whom the message is between, and what reads its post, its facts (`heldFacts`) and its log (`heldLog`), of the records
  *   the mark covers; none of them where it does not cover the post's. Where the post's link does not
  *   say whom the message is between, `address` is undefined, and nobody may know of it. `post()`
- *   throws where the post cannot be read
+ *   throws where the post cannot be read, and so does `place()`, the post's place in the record
  */
 export function publishedMessage(files, mark) {
   const covered = (file) => file !== undefined && file.commit <= mark.commit;
@@ -31,6 +31,7 @@ export function publishedMessage(files, mark) {
   return {
     address: files.post.address,
     post: () => files.post.record(),
+    place: () => files.post.place(),
     facts: () => heldFacts(held),
     log: () => heldLog(held),
   };

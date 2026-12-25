@@ -20,7 +20,6 @@ const delivered = newFact({ fact: 'delivered', about: ID, by: builder, at: AT })
 /** What a record's `publication` reads for commit 3, which recorded one post and its delivered fact. */
 const commitOfOnePost = ({ heads = [], refusals = [], threads = [], joined = [] } = {}) => ({
   commit: 3,
-  token: 'c0ffee',
   posts: [{ seq: 7, commit: 3, id: ID.toString(), kind: 'post', sender: builder, recipient: critic, text: serialiseRecord(post), ordinals: { sender: 0, recipient: PAGE_SIZE + 3 } }],
   facts: [{ seq: 9, commit: 3, id: ID.toString(), kind: 'delivered', sender: builder, recipient: critic, text: serialiseRecord(delivered), ordinals: { sender: 2 * PAGE_SIZE - 1, recipient: 4 } }],
   refusals,
@@ -122,8 +121,7 @@ test('each refusal the commit recorded is written under its request, with the co
   ]);
 });
 
-test('the mark names the commit published, and a board with no mark reads as covering none', () => {
-  assert.deepEqual(parseMark(publicationOf(commitOfOnePost()).mark), { commit: 3, token: 'c0ffee' });
+test('a board with no mark reads as covering no commit', () => {
   assert.deepEqual(parseMark(undefined), NO_MARK);
 });
 
@@ -137,35 +135,39 @@ test('a view is replaced by one from a later commit, or from its own commit wher
   assert.deepEqual([isReplacedBy(undefined, { commit: 1, text: '{"commit":1}' }), isReplacedBy('garbage', { commit: 1, text: '{"commit":1}' })], [true, true]);
 });
 
-test("the views describe the record's history where the mark's token, and the token of the commit it says is being published, are the record's for those commits, commit 0 included, and another history otherwise", () => {
+test("the views describe the record's history where the mark's token, and the token of the commit it says is being published, are the record's for those commits, commit 0 included, and its board is the record's, and another history otherwise", () => {
   const tokens = new Map([[0, '0d0d'], [4, 'b6f1'], [5, '5a5a']]);
   const tokenOf = (commit) => tokens.get(commit);
   assert.deepEqual(
     [
+      describesTheRecord({ board: '0d0d', commit: 4, token: 'b6f1' }, tokenOf),
+      describesTheRecord({ board: '0d0d', commit: 4, token: '07aa' }, tokenOf),
+      describesTheRecord({ board: '0d0d', commit: 9, token: 'b6f1' }, tokenOf),
+      describesTheRecord({ board: '0d0d', commit: 4 }, tokenOf),
+      describesTheRecord({ board: '0d0d', commit: 9 }, tokenOf),
+      describesTheRecord({ board: '0d0d', commit: 0, token: '0d0d' }, tokenOf),
+      describesTheRecord({ board: '0d0d', commit: 0 }, tokenOf),
+      describesTheRecord({ board: '0d0d', commit: 0, token: '07aa' }, tokenOf),
+      describesTheRecord({ board: '07aa', commit: 4, token: 'b6f1' }, tokenOf),
       describesTheRecord({ commit: 4, token: 'b6f1' }, tokenOf),
-      describesTheRecord({ commit: 4, token: '07aa' }, tokenOf),
-      describesTheRecord({ commit: 9, token: 'b6f1' }, tokenOf),
-      describesTheRecord({ commit: 4 }, tokenOf),
-      describesTheRecord({ commit: 9 }, tokenOf),
-      describesTheRecord({ commit: 0, token: '0d0d' }, tokenOf),
-      describesTheRecord({ commit: 0 }, tokenOf),
-      describesTheRecord({ commit: 0, token: '07aa' }, tokenOf),
     ],
-    [true, false, false, false, false, true, false, false],
+    [true, false, false, false, false, true, false, false, false, false],
   );
   assert.deepEqual(
     [
-      describesTheRecord({ commit: 4, token: 'b6f1', next: { commit: 5, token: '5a5a' } }, tokenOf),
-      describesTheRecord({ commit: 4, token: 'b6f1', next: { commit: 5, token: 'beef' } }, tokenOf),
-      describesTheRecord({ commit: 0, token: '0d0d', next: { commit: 1, token: 'beef' } }, tokenOf),
+      describesTheRecord({ board: '0d0d', commit: 4, token: 'b6f1', next: { commit: 5, token: '5a5a' } }, tokenOf),
+      describesTheRecord({ board: '0d0d', commit: 4, token: 'b6f1', next: { commit: 5, token: 'beef' } }, tokenOf),
+      describesTheRecord({ board: '0d0d', commit: 0, token: '0d0d', next: { commit: 1, token: 'beef' } }, tokenOf),
     ],
     [true, false, false],
   );
 });
 
-test("a publication mark carries the token of the commit it names, and of the commit it says is being published, and one written without a token reads as naming none", () => {
-  assert.deepEqual([parseMark(markText(3, 'b6f1')), parseMark('{"commit":3}')], [{ commit: 3, token: 'b6f1' }, { commit: 3 }]);
-  assert.deepEqual(parseMark(markText(3, 'b6f1', { commit: 4, token: '5a5a' })), { commit: 3, token: 'b6f1', next: { commit: 4, token: '5a5a' } });
+test("a publication mark carries its board, the token of the commit it names, and of the commit it says is being published, and one written without them reads as naming none", () => {
+  const mark = { commit: 3, token: 'b6f1', board: '0d0d' };
+  assert.deepEqual([parseMark(markText(mark)), parseMark('{"commit":3}')], [mark, { commit: 3 }]);
+  const announcing = { ...mark, next: { commit: 4, token: '5a5a' } };
+  assert.deepEqual(parseMark(markText(announcing)), announcing);
 });
 
 test('the commits below the mark are checked one at a time, from the mark down to the first, and then from the mark again', () => {
@@ -181,6 +183,7 @@ test('a view whose text the forwarder did not publish is refused bad-record', ()
     [parseMark, 'not json'],
     [parseMark, JSON.stringify({})],
     [parseMark, JSON.stringify({ commit: 1.5 })],
+    [parseMark, JSON.stringify({ commit: 1, token: 'b6f1', board: 7 })],
     [parseHead, head({ unread: 'x' })],
     [parseHead, head({ unacknowledged: [1] })],
     [parseHead, JSON.stringify({ commit: 1, unread: [] })],

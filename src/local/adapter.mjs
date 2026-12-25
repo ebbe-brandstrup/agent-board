@@ -115,7 +115,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
     ownPresence: members.ownPresence,
-    posts: (reader, from) => posts(folder, reader, from, timing),
+    posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
     inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
     nextUnread: (member, { session, holder, timeout, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout, new Set(except.map(String)), waiting),
     startRun: async (member, session, { holder, keptForItsHolder } = {}) => {

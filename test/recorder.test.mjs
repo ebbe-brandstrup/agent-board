@@ -6,7 +6,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { standInFor, unreadableMessage } from '../src/unreadable.mjs';
+import { standInFor } from '../src/unreadable.mjs';
 import { answeredWalk } from '../src/walk.mjs';
 import { msOfTime, timeText } from '../src/time-forms.mjs';
 
@@ -26,15 +26,14 @@ const WHERE = '/the/board';
 
 /**
  * A recorder's walk, its asks answered from values: the board gives `records` two at a time from a
- * position that counts them, and shows the recorder only the messages `shows` lets through; the view
- * holds `position`, which each apply moves on unless it `keepsPosition`, the ids of each sender's
- * newest message (`newest`) and the message rows queued for their spans (`queued`), from which each
- * `sent` drops its spans unless it `keepsQueued`. `fail` gives the error an ask of a kind fails with, by its count of
- * that kind, where it fails. Every ask is logged in `asks` as its kind, with the position a read is
+ * position that counts them; the view holds `position`, which each apply moves on unless it
+ * `keepsPosition`, and the message rows queued for their spans (`queued`), from which each `sent`
+ * drops its spans unless it `keepsQueued`. `fail` gives the error an ask of a kind fails with, by its
+ * count of that kind, where it fails. Every ask is logged in `asks` as its kind, with the position a read is
  * made after and the number of spans a send carries; every line said in `lines`. A board that
  * `ignoresAfter` reads from its start every time. A walk that asks more than `MOST_ASKS` times fails.
  */
-async function walkOf({ records = [], position, keepsPosition = false, keepsQueued = false, ignoresAfter = false, newest = [], queued = [], mayPost = false, shows = () => true, fail = {}, watching = false, sending = false, passes = 1 }, { asks = [], lines = [] } = {}) {
+async function walkOf({ records = [], position, keepsPosition = false, keepsQueued = false, ignoresAfter = false, queued = [], mayPost = false, fail = {}, watching = false, sending = false, passes = 1 }, { asks = [], lines = [] } = {}) {
   const view = { position, queued: [...queued], applied: [] };
   const counts = {};
   const failing = (kind) => {
@@ -52,12 +51,6 @@ async function walkOf({ records = [], position, keepsPosition = false, keepsQueu
   const result = await answeredWalk(recorderWalk({ member: recorder, where: WHERE, file: FILE, watching, sending }), bounded({
     [ASKS.mayPost]: () => (asks.push('mayPost'), mayPost),
     [ASKS.open]: () => void asks.push('open'),
-    [ASKS.newest]: () => (asks.push('newest'), newest),
-    [ASKS.show]: ({ id }) => {
-      asks.push(`show ${id}`);
-      if (!shows(id)) throw new BoardRefusal('unknown-message', 'no such message');
-      failing('show');
-    },
     [ASKS.say]: ({ line }) => void lines.push(line),
     [ASKS.position]: () => (asks.push('position'), view.position),
     [ASKS.records]: ({ after }) => {
@@ -112,11 +105,6 @@ test('a message the board cannot read makes no row, is said once a run by its id
   assert.deepEqual(lines.slice(1), [{ unreadable: { message: idOf(2).toString(), why: damaged.unreadable } }]);
 });
 
-test("a view whose newest message the board holds and cannot read is the board's view", async () => {
-  const { result } = await walkOf({ newest: [idOf(1)], fail: { show: () => unreadableMessage(idOf(1)) } });
-  assert.deepEqual(result, { pass: { recorded: 0, sent: 0 } });
-});
-
 test('a pass asks the view for its position once, and reads on from the position each read gave, so it ends with the board\'s records whatever the view answers', async () => {
   const records = [postAt(1), postAt(2), postAt(3), postAt(4), postAt(5)];
   const { result, asks } = await walkOf({ records, keepsPosition: true });
@@ -133,39 +121,19 @@ test('a pass ends its reading when the board gives a position the pass already h
 
 test("a recorder started again goes on from where its view got to, and reads nothing again", async () => {
   const records = [postAt(1), postAt(2), postAt(3)];
-  const { result, asks } = await walkOf({ records, position: '3', newest: [idOf(3).toString()] });
+  const { result, asks } = await walkOf({ records, position: '3' });
   assert.deepEqual(result, { pass: { recorded: 0, sent: 0 } });
   assert.deepEqual(reads(asks), ['records 3']);
 });
 
-test("a view whose newest message is from a sender the board no longer shows the recorder is kept, where it shows another sender's newest", async () => {
-  const [fromBuilder, fromCritic] = [idOf(2), idOf(1)].map(String);
-  const { result, asks } = await walkOf({ newest: [fromBuilder, fromCritic], shows: (id) => id !== fromBuilder, position: '2', records: [postAt(1, critic, builder), postAt(2)] });
-  assert.deepEqual(result, { pass: { recorded: 0, sent: 0 } });
-  assert.deepEqual(asks.filter((ask) => ask.startsWith('show')), [`show ${fromBuilder}`, `show ${fromCritic}`]);
-});
-
-test("a view of which the board shows the recorder no sender's newest message is refused as bad-view, and the board's records are not read", async () => {
-  const kept = idOf(1).toString();
-  const log = { asks: [], lines: [] };
-  await assert.rejects(walkOf({ newest: [kept], shows: () => false, records: [postAt(2)] }, log), (error) => refusedAs('bad-view')(error) && error.message.includes(FILE) && error.message.includes(kept));
-  assert.deepEqual([reads(log.asks), log.lines], [[], []]);
-});
-
-test('a view that holds no message is taken as the board\'s, and read from the board\'s start', async () => {
-  const { asks } = await walkOf({ records: [postAt(1)] });
-  assert.deepEqual(asks.filter((ask) => ask.startsWith('show')), []);
-  assert.deepEqual(reads(asks), ['records undefined', 'records 1']);
-});
-
-test("a show the board refuses other than as unknown-message fails the recorder, and is not taken for another board's view", async () => {
-  const failing = walkOf({ newest: [idOf(1).toString()], fail: { show: () => new BoardRefusal('no-board', 'the board went away') } });
-  await assert.rejects(failing, refusedAs('no-board'));
-});
-
-test("a position the board refuses is the view's: refused as bad-view, naming the view", async () => {
-  const failing = walkOf({ position: 'elsewhere', fail: { records: () => new BoardRefusal('bad-position', 'not a position of this board') } });
-  await assert.rejects(failing, (error) => refusedAs('bad-view')(error) && error.message.includes(FILE) && error.message.includes('not a position of this board'));
+test("a position the board refuses is the view's: refused as bad-view, naming the view and the board's reason, watching or not, with nothing recorded in it", async () => {
+  for (const watching of [true, false]) {
+    const log = { asks: [], lines: [] };
+    const failing = walkOf({ position: 'elsewhere', watching, passes: 3, fail: { records: () => new BoardRefusal('bad-position', 'not a position of this board') } }, log);
+    await assert.rejects(failing, (error) => refusedAs('bad-view')(error) && error.message.includes(FILE) && error.message.includes('not a position of this board'));
+    assert.deepEqual(reads(log.asks), ['records elsewhere']);
+    await assert.rejects(failing, /name another file, or remove it/);
+  }
 });
 
 test('a pass with a trace receiver sends the queued spans oldest first, at most SPANS_PER_SEND to a request, and marks each request\'s spans sent once it went through', async () => {

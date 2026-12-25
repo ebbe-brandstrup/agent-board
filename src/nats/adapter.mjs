@@ -186,10 +186,11 @@ async function show(client, reader, id) {
   return (await shownMessage(client, BoardId.parse(String(id)))).post();
 }
 
-async function posts(client, reader, from) {
+async function posts(client, reader, from, { after } = {}) {
   const filter = SUBJECTS.postsFrom(requireMemberId(from));
   refuseUnlessMayListPosts(reader, from, postFilters(client.permissions).includes(filter));
-  return (await client.list(STREAM, filter)).map(itemOf).filter((item) => item !== undefined);
+  const place = after === undefined ? undefined : (await shownMessage(client, after)).place;
+  return (await client.list(STREAM, filter, { after: place })).map(itemOf).filter((item) => item !== undefined);
 }
 
 /**

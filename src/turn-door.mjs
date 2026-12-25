@@ -146,8 +146,16 @@ export function postRequestOf({ id, from, thread, replyTo, text, filedBy, fields
 }
 
 async function messageOnTheBoard(port, member, id) {
-  const [post, facts] = await Promise.all([orNothing(port.show(member, BoardId.parse(id))), orNothing(port.facts(member, BoardId.parse(id)))]);
-  return post?.to?.equals(member) === true ? { text: post.text, answered: facts?.answered !== undefined } : undefined;
+  const message = BoardId.parse(id);
+  const post = await orNothing(port.show(member, message));
+  if (post?.to?.equals(member) !== true) return undefined;
+  return { text: post.text, answered: await isAnsweredBy(member, message, port) };
+}
+
+/** Whether the member itself replied to a message to it. The message's `answered` fact does not say, as it is the first reply's, whoever sent that. */
+async function isAnsweredBy(member, message, port) {
+  const sentSince = await orNothing(port.posts(member, member, { after: message }));
+  return sentSince?.some(({ replyTo }) => replyTo?.equals(message) === true) === true;
 }
 
 async function latestFrom(port, member, owner, thread) {

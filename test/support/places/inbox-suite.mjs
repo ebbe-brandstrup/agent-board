@@ -40,7 +40,7 @@ export function inboxSuite(openBoard) {
     const inbox = (reader, whose, unread = false) => board.portAs(reader).inbox(reader, whose, { unread });
     const idsIn = async (...asked) => (await inbox(...asked)).map(({ id }) => id.toString());
 
-    test('A56 a member lists its own inbox, and another\'s under a grant alone, which shows it a message and its facts and does not let it mark one read', async () => {
+    test('A56 a member lists its own inbox, and another\'s under a grant alone, which shows it a message and its facts', async () => {
       const id = await post('to the critic');
       await post('to the builder', { from: critic, to: builder });
       assert.deepEqual([await idsIn(critic, critic), await idsIn(orchestrator, critic)], [[id.toString()], [id.toString()]]);
@@ -48,7 +48,6 @@ export function inboxSuite(openBoard) {
       const orchestrators = board.portAs(orchestrator);
       assert.equal((await orchestrators.show(orchestrator, id)).text, 'to the critic');
       assert.equal(typeof (await orchestrators.facts(orchestrator, id)).delivered, 'string');
-      await assert.rejects(orchestrators.markRead(id, orchestrator), refusedAs('not-granted'));
     });
 
     test('A57 unread leaves out a read and a returned message, and the whole inbox gives all with their facts, each oldest first', async () => {

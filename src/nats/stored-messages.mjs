@@ -103,7 +103,7 @@ export async function heldUnderTheFirst(filters, look) {
 /** @returns {Promise<Readonly<StoredMessage> | null>} the last message on `subject` in `stream`; null where it holds none */
 export async function lastOn(jsm, stream, subject) {
   const ask = async () => withItsHeaders(await jsm.direct.getMessage(stream, { last_by_subj: subject }));
-  return (await answeredAsStored(ask, { subject, placeOf: ({ seq }) => ({ seq }) })) ?? null;
+  return (await answeredAsStored(ask, { subject, placeOf: ({ seq, time }) => ({ seq, time }) })) ?? null;
 }
 
 /**
@@ -167,6 +167,7 @@ function withItsHeaders(message) {
   return {
     subject: message.subject,
     seq: message.seq,
+    time: message.time,
     data: message.data,
     get headers() {
       return message.header;

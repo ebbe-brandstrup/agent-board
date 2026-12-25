@@ -169,8 +169,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   reads it, so a member's look after its own arming sees that arming or a later one. A member
  *   acting as itself asks it, as a receiver or a hook does deciding whether its session needs a
  *   receiver of its own; a board may refuse `not-granted` to a caller that is not the member.
- * - `posts(reader, from)` resolves to the posts `from` sent, oldest first; refuses a reader not
- *   granted the traffic of `from`.
+ * - `posts(reader, from, { after }?)` resolves to the posts `from` sent, oldest first; given a message's id
+ *   as `after`, to those alone that the board stored after that message, at a cost that follows those and not
+ *   all `from` sent. It refuses a reader not granted the traffic of `from`, and `unknown-message` as `show`
+ *   does for an `after` the reader may not read.
  * - `inbox(reader, whose, { unread })` resolves to the messages sent to `whose`, oldest first, each whole
  *   with its `facts` as `facts` gives them, and `{ id, unreadable }` in the place of one whose post or
  *   facts cannot be read; where `unread` is true, those alone that are unread (`isUnread`). It marks nothing read,
@@ -191,7 +193,7 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   gives its records only to a reader whose grants let it post to no one, as a recorder's do, so
  *   only such a reader's credential carries what reading them takes. Refuses `not-granted` for a
  *   reader the grants do not define or let post, and `bad-position` for an `after` that is not a
- *   position's text. A member the reader stops reading, for a while or for good, keeps its place in
+ *   position's text, or that another board gave: a position names its board. A member the reader stops reading, for a while or for good, keeps its place in
  *   the position, and is read on from there once the reader may read it again; what was given
  *   before stays the reader's.
  * - `threads(reader, { open?, kinds?, project?, effort?, after?, limit? })` resolves to

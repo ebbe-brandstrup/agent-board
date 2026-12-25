@@ -5,36 +5,43 @@ import { BoardRefusal } from './refusal.mjs';
  * last record it was given, a source being one stream of records in the board's own order, such as
  * the posts one member sent. A source it has not read from is at its start, place 0. A source the
  * reader does not read for a while, because a grant was narrowed or a grants table refused, keeps
- * its place, so the reader reads on from there once it reads that source again. Its text is the
- * board's to give and take back; a reader keeps it as it is.
+ * its place, so the reader reads on from there once it reads that source again.
+ *
+ * Places mean nothing on any other board, so a position that has any names the board that gave them, and
+ * no other takes it. Its text is the board's to give and take back; a reader keeps it as it is.
  */
 export class Position {
+  #board;
   #places;
 
   /** Not for callers: a position is made by `parse` or `movedTo`. */
-  constructor(places) {
+  constructor(board, places) {
+    this.#board = board;
     this.#places = places;
     Object.freeze(this);
   }
 
   /**
    * @param {string | undefined} text a position's text, or undefined for the board's start
-   * @returns {Position}
-   * @throws {BoardRefusal} `bad-position` for text that is not a position's: a JSON object whose
-   *   every value is a whole number from 0
+   * @param {string | undefined} board what tells the board that reads it from every other; undefined
+   *   for one that nothing is recorded on yet
+   * @returns {Position} the position on `board`
+   * @throws {BoardRefusal} `bad-position` for text that is no position's (`toString`), and for a position
+   *   with a place that `board` did not give
    */
-  static parse(text) {
-    if (text === undefined) return new Position(new Map());
+  static parse(text, board) {
+    if (text === undefined) return new Position(board, new Map());
     let plain;
     try {
       plain = JSON.parse(text);
     } catch {
       throw notAPosition(text);
     }
-    if (plain === null || typeof plain !== 'object' || Array.isArray(plain)) throw notAPosition(text);
-    const places = Object.entries(plain);
+    if (!isPlain(plain) || !isPlain(plain.places) || !['string', 'undefined'].includes(typeof plain.board)) throw notAPosition(text);
+    const places = Object.entries(plain.places);
     if (!places.every(([, place]) => Number.isSafeInteger(place) && place >= 0)) throw notAPosition(text);
-    return new Position(new Map(places));
+    if (places.length > 0 && (board === undefined || plain.board !== board)) throw new BoardRefusal('bad-position', 'another board gave this position, or an earlier one at the same place');
+    return new Position(board, new Map(places));
   }
 
   /** @param {string} source @returns {number} the place of the last record given from `source`, 0 for none */
@@ -47,13 +54,17 @@ export class Position {
    * @returns {Position} this position with those sources moved on, and every other where it was
    */
   movedTo(moved) {
-    return new Position(new Map([...this.#places, ...moved].filter(([, place]) => place > 0)));
+    return new Position(this.#board, new Map([...this.#places, ...moved].filter(([, place]) => place > 0)));
   }
 
   /** @returns {string} the text `parse` reads back, its sources in order */
   toString() {
-    return JSON.stringify(Object.fromEntries([...this.#places].sort(([a], [b]) => (a < b ? -1 : 1))));
+    return JSON.stringify({ board: this.#board, places: Object.fromEntries([...this.#places].sort(([a], [b]) => (a < b ? -1 : 1))) });
   }
+}
+
+function isPlain(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function notAPosition(text) {

@@ -1,4 +1,3 @@
-import { BoardId } from '../ids.mjs';
 import { answeredWalk } from '../walk.mjs';
 import { sleptUnlessStopped } from '../watch.mjs';
 import { ASKS, recorderWalk } from './recorder-walk.mjs';
@@ -41,8 +40,6 @@ export async function recordBoard({ port, member, file, where, send, watch, emit
     return await answeredWalk(recorderWalk({ member, where, file, watching: watch !== undefined, sending: send !== undefined }), {
       [ASKS.mayPost]: () => port.mayPost(member),
       [ASKS.open]: async () => { opened.view = await openView(file, { clock, signal }); },
-      [ASKS.newest]: () => opened.view.newestOfEachSender(),
-      [ASKS.show]: ({ id }) => port.show(member, BoardId.parse(id)),
       [ASKS.say]: ({ line }) => emit(line),
       [ASKS.position]: () => opened.view.position(),
       [ASKS.records]: ({ after }) => port.records(member, { after }),
