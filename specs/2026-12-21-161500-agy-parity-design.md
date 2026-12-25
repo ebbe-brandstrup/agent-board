@@ -111,9 +111,11 @@ model call. Neither is hidden behind a mechanism that merely mitigates it.
 ## 6. How it is established
 
 The rules are tested in process, exhaustively and quickly. Each event the door handles has one sunshine case across
-the real command. A few runs in a real agy, in the real-harness suite, prove what the door assumes: a launch with a
+the real command. A few runs in a real agy, in `test/flows/agy.flow.mjs` (part of `full-gate`, running real `agy`
+against the deterministic loopback scripted model), prove what the door assumes: a launch with a
 prompt is told its member and starts its receiver, a resumed conversation is told at its first model call, a reply
 runs unprompted under the generated rules while a chained command still prompts, and a new conversation in a live
-process is handed its own wakes. A model's compliance with an injected instruction is probabilistic, so each such
-case asserts over several runs at a stated rate, and the turn-end send-back remains the fallback that restarts a
-receiver an agent failed to start.
+process is handed its own wakes while the old conversation's receiver exits. The turn-end send-back remains the
+fallback that restarts a receiver an agent failed to start. Accepted harness gaps (no hook on Escape, no `SessionEnd`
+on `/exit` or closed window, no hook before the first prompt of a bare launch/resume, no user-visible hook output) are
+recorded in `KNOWN_LIMITATIONS.md` as `AGENTS.md` requires.
