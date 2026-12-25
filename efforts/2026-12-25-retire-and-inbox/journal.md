@@ -135,3 +135,17 @@ the flow runs `present` and `heartbeat` too; and an unread message to a member t
 
 Over the four rounds the findings that repeated came from one mechanism, `listen` made to depend on outcomes, and ended
 when it was taken out rather than when it was handled better.
+
+## 2026-12-25: what bounds a credential, asked by the captain; the plan is not approved yet
+
+- **The 64 KiB line and the 60 KiB credential are the board's own choices** (`max_control_line` as the README asks an
+  installation to set it, and `MAX_CREDENTIAL_BYTES`, 4 KiB below). NATS's default line is 4 KiB; the setting takes any
+  value up to 2^31-1 and needs a restart to change.
+- **The hard bound is 1 MiB a credential,** fixed in the server's token library (`MaxTokenSize`, jwt/v2 2.8.3), not in a
+  setting. Seen against nats-server 2.15.3 with the line set to 8 MiB: a token of 1,048,546 bytes was accepted and one of
+  1,048,597 refused. With a line of 1 MiB, a coordinator of 100 agents in the design's costliest case (320,848 bytes)
+  connected in about 10 ms; by the growth measured, about 340 such agents fit in 1 MiB.
+- Not measured: a server's memory and speed with many such credentials. A longer line also lets a client that has not yet
+  authenticated send that much.
+- **Where the documentation goes is open.** The README is being rewritten in another session, so the plan's README steps
+  wait for the answer on placement. `check:docs` ties the command forms to `README.md`.
