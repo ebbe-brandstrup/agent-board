@@ -279,10 +279,10 @@ is recorded. An ordinary post that was read and not acknowledged is still taken,
 fails posts nothing. The view keeps thread, fields, stamps and the new facts; an old view is answered as never-silent
 left it.
 
-- [ ] **Failing cases:** A47 in both its halves; `a file name cannot leave the member's folder`; `posting again under
+- [x] **Failing cases:** A47 in both its halves; `a file name cannot leave the member's folder`; `posting again under
   one id copies to the same place`; `the view puts a moved post in its current thread`; `the view keeps two facts of one
   kind about one post`, since until then a recorder that reads a fact from a post's log stops on it.
-- [ ] **Run**, see them fail, implement, run green with `test/flows/recorder.flow.mjs`. **Commit.**
+- [x] **Run**, see them fail, implement, run green with `test/flows/recorder.flow.mjs`. **Commit.**
 
 ## Phase two: the terminal
 
