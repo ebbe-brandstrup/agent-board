@@ -36,6 +36,12 @@ test("a member reads only the records of messages to it, from it, and from whom 
   assert.ok(!gets.some((subject) => subject.endsWith('run.orchestrator') || subject.includes('board.id.') || subject.includes('board.known.')), gets.join(' '));
 });
 
+test('a member reads a post recorded from it by a member it may not address, at the length of id that member has', () => {
+  const recording = grantsFrom({ members: { owner: { address: ['run/critic'] }, 'run/critic': {}, 'studio/agent-board/critic': { address: ['owner'], record: ['owner'] } } });
+  const owner = MemberId.parse('owner');
+  assert.deepEqual(readableFilters(permissionsFor(recording, owner), owner), ['board.post.*.*.=.*.owner', 'board.post.*.*.*.=.*.owner']);
+});
+
 test("a member lists its own record and wake record through the buckets' leaders, under each of its views, and no other member's", () => {
   const listings = (member) => allowedOf(member).map((subject) => /^\$JS\.API\.CONSUMER\.CREATE\.(KV_(?:presence|wakes))\.([^.]+)\.(.+)$/.exec(subject)).filter(Boolean).map(([, stream, view, filter]) => `${stream} ${view} ${filter}`);
   const views = SUBJECTS.views(critic);
