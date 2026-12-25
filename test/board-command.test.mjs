@@ -97,12 +97,15 @@ test('board post gives the port the thread, the fields and the question it was g
   assert.deepEqual([exitCode, String(posted[0]?.thread), posted[0]?.fields], [0, THREAD, { status: 'done', question: { source: 'tracker', id: '7' } }]);
 });
 
-/** A command's io over a board whose critic has a folder for files, and is retired to `retiredTo` where that is given, which holds the posts `held`, keeping in order each copy and each post asked of it. */
-function attachingIo({ copy = async () => {}, retiredTo, held = [] } = {}) {
+/**
+ * A command's io over a board whose critic has a folder for files, and is retired to `retiredTo` where that is
+ * given, and whose look-up of a post is `show`, keeping in order each copy and each post asked of it.
+ */
+function attachingIo({ copy = async () => {}, retiredTo, show = async () => { throw new BoardRefusal('unknown-message', 'why'); } } = {}) {
   const asked = [];
   const port = {
     members: async () => [{ id: MemberId.parse('run/critic'), files: { at: '/shared', seen: '/inbox' }, retiredTo }],
-    show: async (_, id) => { if (!held.includes(String(id))) throw new BoardRefusal('unknown-message', 'why'); },
+    show,
     post: async ({ id, attachments }) => { asked.push(['post', String(id), attachments]); return { id: POST, thread: POST }; },
   };
   const copyFiles = async (folder, copies) => { asked.push(['copy', folder, copies]); await copy(); };
@@ -142,13 +145,17 @@ test('files for a retired member are neither copied nor posted, and the refusal 
   }
 });
 
-test('a post with files the board already holds is asked for again after its recipient was retired, though the folder is gone, and refused where the file is now another', async () => {
-  const retired = { retiredTo: MemberId.parse('run/lead'), held: [POST] };
-  const again = async (code) => {
-    const { asked, io } = attachingIo({ ...retired, copy: async () => { if (code !== undefined) throw new BoardRefusal(code, 'why'); } });
+test("files sent again under the id of the sender's own post, whose recipient was retired since, are copied and posted, and nothing is posted where the copy or the look-up is refused", async () => {
+  const [from, to, retiredTo] = ['run/builder', 'run/critic', 'run/lead'].map((id) => MemberId.parse(id));
+  const refusal = (code) => async () => { throw new BoardRefusal(code, 'why'); };
+  const show = async (reader, id) => (reader.equals(from) && String(id) === POST ? { from, to } : refusal('unknown-message')());
+  const again = async (given) => {
+    const { asked, io } = attachingIo({ retiredTo, show, ...given });
     return [(await runCommand(ATTACHING, io)).value.refused, asked.map(([kind]) => kind)];
   };
-  assert.deepEqual([await again(), await again('no-attachments'), await again('id-reused')], [[undefined, ['copy', 'post']], [undefined, ['copy', 'post']], ['id-reused', ['copy']]]);
+  assert.deepEqual(await again(), [undefined, ['copy', 'post']]);
+  for (const code of ['no-attachments', 'id-reused']) assert.deepEqual(await again({ copy: refusal(code) }), [code, ['copy']]);
+  assert.deepEqual(await again({ show: refusal('bad-record') }), ['bad-record', []]);
 });
 
 test('each word on a post or a thread is asked of the port as what it is, and is answered by what was asked for, with what a wait means', async () => {

@@ -62,8 +62,9 @@ export function threadStandIn(id) {
  *
  * @param {MemberId} reader
  * @param {(import('./threads.mjs').Thread | StandIn)[]} threads
- * @param {{ listed: import('./member-list.mjs').ListedMember[], lookUps: import('./member-list.mjs').MemberLookUps }} members
- *   whom the reader may address, whose fields it is shown, and what is asked of each member shown
+ * @param {{ listed: import('./member-list.mjs').ListedMember[],
+ *   lookUps: import('./member-list.mjs').MemberLookUps }} members whom the reader may address, whose
+ *   fields it is shown, and what is asked of each member shown
  * @returns {Promise<object[]>} a stand-in as it is
  */
 export async function threadsShown(reader, threads, { listed, lookUps }) {

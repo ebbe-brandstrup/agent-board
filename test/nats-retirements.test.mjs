@@ -5,7 +5,7 @@ import { settledRetirements } from '../src/forwarder/returning.mjs';
 import { awaitedMessages } from '../src/forwarder/undeliverable-pass.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { stepsAfterRequests } from '../src/nats/forwarding.mjs';
+import { forwardOnce, stepsAfterRequests } from '../src/nats/forwarding.mjs';
 import { BUCKETS } from '../src/nats/layout.mjs';
 import { keysToWrite, publishedKeys } from '../src/nats/published-keys.mjs';
 import { publishedSuccessorOf, retirementsGiven } from '../src/nats/retirements.mjs';
@@ -17,16 +17,22 @@ import { virtualClock } from './support/values/clock.mjs';
 const retiring = (members) => grantsFrom({ members: { 'run/lead': {}, owner: {}, ...Object.fromEntries(Object.entries(members).map(([id, retiredTo]) => [id, retiredTo === undefined ? {} : { retiredTo }])) } });
 const wrongLastSequence = () => Object.assign(new Error('wrong last sequence'), { code: 10071 });
 
-/** A client of a server whose `retired` bucket holds what `entries` lists, a write refused where its key's last entry is another than it names. */
+/**
+ * A client of a server that holds what `entries` lists, each at its subject in its bucket, and nothing else. A
+ * write is refused where its key's last entry is another than it names.
+ */
 function clientOf(entries) {
-  const lastOf = (key) => entries.findLast(({ subject }) => subject === `$KV.retired.${key}`)?.seq ?? 0;
-  const put = (key, text) => { entries.push({ subject: `$KV.retired.${key}`, seq: entries.length + 1, string: () => text }); };
+  const put = (bucket, key, text) => { entries.push({ subject: `$KV.${bucket}.${key}`, seq: entries.length + 1, string: () => text }); };
   return {
     put,
-    first: async (stream, _, from) => (stream === 'KV_retired' ? entries.find(({ seq }) => seq >= from) ?? null : null),
-    bucket: async () => ({ put: async (key, text, { previousSeq }) => {
-      if (previousSeq !== lastOf(key)) throw wrongLastSequence();
-      put(key, text);
+    first: async (stream, filter, from) => entries.find(({ subject, seq }) => subject.startsWith(filter.replace('>', '')) && seq >= from) ?? null,
+    last: async () => null,
+    get: async () => null,
+    list: async () => [],
+    page: async () => [],
+    bucket: async (bucket) => ({ put: async (key, text, { previousSeq }) => {
+      if (previousSeq !== (entries.findLast(({ subject }) => subject === `$KV.${bucket}.${key}`)?.seq ?? 0)) throw wrongLastSequence();
+      put(bucket, key, text);
     } }),
   };
 }
@@ -56,7 +62,7 @@ test('a forwarder that read what is published before another wrote it leaves wha
   const published = publishedKeys(BUCKETS.retired);
   const under = (grants) => published.publish(client, retirementsGiven(grants), progressed);
   await published.follow(client, progressed);
-  client.put('run.a', 'owner');
+  client.put('retired', 'run.a', 'owner');
   await under(retiring({ 'run/a': 'run/lead' }));
   assert.deepEqual([entries.map((entry) => entry.string()), reports], [['owner'], [1]]);
   await published.follow(client, progressed);
@@ -64,6 +70,26 @@ test('a forwarder that read what is published before another wrote it leaves wha
   await under(retiring({ 'run/a': 'owner' }));
   await under(retiring({ 'run/a': undefined }));
   assert.deepEqual(entries.map((entry) => entry.string()), ['owner', '']);
+});
+
+test('a pass puts the list and the retirement its tables give in the place of those held as it began, and not of one another forwarder published as it read them', async () => {
+  const entries = [];
+  const client = clientOf(entries);
+  const publishedByAnother = (key, text) => [BUCKETS.addressable, BUCKETS.retired].forEach((bucket) => client.put(bucket, key, text));
+  publishedByAnother('run.b', 'from older tables');
+  const lines = [];
+  const settled = settledRetirements();
+  const grantsNow = async () => {
+    publishedByAnother('run.a', 'from newer tables');
+    return retiring({ 'run/a': 'run/lead', 'run/b': 'run/lead' });
+  };
+  await forwardOnce(client, {
+    grantsNow, issued: { since: async () => [] }, settled, awaited: awaitedMessages(settled), lists: publishedKeys(BUCKETS.addressable), retirements: publishedKeys(BUCKETS.retired),
+    sayFault: sayingOnce((line) => lines.push(line)), progressed: async () => {}, stopped: () => false,
+  }, timingOf(undefined, virtualClock()));
+  const publishedOf = (key) => [BUCKETS.addressable, BUCKETS.retired].map((bucket) => entries.filter(({ subject }) => subject === `$KV.${bucket}.${key}`).map((entry) => entry.string()));
+  assert.deepEqual([publishedOf('run.a'), lines], [[['from newer tables'], ['from newer tables']], []]);
+  assert.deepEqual(publishedOf('run.b'), [['from older tables', '{"members":[]}'], ['from older tables', 'run/lead']]);
 });
 
 test("a fault of the board's own work in publishing is said, and the messages are returned", async () => {

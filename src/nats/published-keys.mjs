@@ -1,7 +1,10 @@
 import { writtenOnRevision } from './key-revisions.mjs';
 import { textOf } from './stored-messages.mjs';
 
-/** What a key holds that the grants give nothing for any longer. A key is emptied rather than removed, so every forwarder that reads on from its place sees the change. */
+/**
+ * What a key holds that the grants give nothing for any longer. A key is emptied rather than removed, so
+ * every forwarder that reads on from its place sees the change.
+ */
 export const NOTHING = '';
 
 /** What a write whose answer never came is taken to have done: nothing known, so the next pass reads what is held. */
@@ -18,7 +21,8 @@ const unknown = async () => ({ text: undefined, revision: 0 });
  *
  * @param {Map<string, string>} given the text of each key
  * @param {HeldKeys} held
- * @returns {{ key: string, text: string, revision: number }[]} each on the revision held, 0 for a key that holds nothing
+ * @returns {{ key: string, text: string, revision: number }[]} each on the revision held, 0 for a key that
+ *   holds nothing
  */
 export function keysToWrite(given, held) {
   const dropped = [...held.keys()].filter((key) => !given.has(key)).map((key) => [key, NOTHING]);
@@ -42,7 +46,8 @@ export function keysToWrite(given, held) {
  * and its next pass reads what came first.
  *
  * @param {string} bucket one of `BUCKETS`
- * @returns {{ follow: (client: object, progressed: () => Promise<void>) => Promise<void>, publish: (client: object, given: Map<string, string>, progressed: () => Promise<void>) => Promise<void> }}
+ * @returns {{ follow: (client: object, progressed: () => Promise<void>) => Promise<void>,
+ *   publish: (client: object, given: Map<string, string>, progressed: () => Promise<void>) => Promise<void> }}
  */
 export function publishedKeys(bucket) {
   const prefix = `$KV.${bucket}.`;

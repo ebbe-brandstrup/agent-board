@@ -348,3 +348,7 @@ board form 6 and view form 3, so this effort's are `'7-returned'` and 4.
   in `TECH_DEBT.md` with what closes them, and told to the captain, since the second touches a rule of `CLAUDE.md`.
 - **On NATS a return ends "unread" twice,** by the fact and by the entry removed, so breaking either alone leaves the flow
   green there. Each has its own cases.
+- **A post with files looks up the id it is sent under before anything is copied,** whoever its recipient is, so the command
+  asks nothing about retirement and the rule is whole in one core. It costs one read, and a look-up that fails refuses the post.
+- **An id the board holds for another post** is refused `retired` before files are copied for a retired member, and
+  `id-reused` by the forwarder where there are none. Left so: both refuse it, and each names something to put right.

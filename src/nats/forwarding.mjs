@@ -92,7 +92,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
       await putRecord();
     },
     open: async () => {},
-    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsFolder: grants, issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing)),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsNow: () => readGrants(grants), issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing)),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
@@ -139,15 +139,23 @@ const [THE_LISTS, THE_RETIREMENTS] = ['the lists of whom each member may address
  * that wait as it begins and makes the steps that follow them (`decidedAndFollowed`), and says what the
  * grants left out. A pass the connection's closing cuts short keeps what it decided, and the next pass goes
  * on from there; each record is written once, so a decision cut short is made again whole.
+ *
+ * @param {object} client a forwarder's client
+ * @param {object} pass what `decidedAndFollowed` takes but the grants, with `grantsNow`, which reads the grants
+ *   tables, and `lists`, whom each member may address, held for the run as `retirements` is
+ * @param {import('../timing.mjs').Timing} timing
+ * @returns {Promise<{ pass: object, faults: import('../grants.mjs').GrantsFault[], stopped?: true }>} as
+ *   `decidedAndFollowed` gives it, with the faults of the grants
+ * @throws what `decidedAndFollowed` and `grantsNow` throw
  */
-async function forwardOnce(client, { grantsFolder, issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing) {
+export async function forwardOnce(client, { grantsNow, issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing) {
   const reported = reportedSteps(progressed);
   const met = { sayFault, stopped, reported };
   const followed = await madeInTurn([
     [THE_LISTS, () => lists.follow(client, reported.progressed)],
     [THE_RETIREMENTS, () => retirements.follow(client, reported.progressed)],
   ], met);
-  const grants = await readGrants(grantsFolder);
+  const grants = await grantsNow();
   const nothing = { pass: { recorded: 0, acknowledged: 0, refused: 0 }, faults: grants.faults };
   if (followed.stopped || (await madeInTurn([[THE_LISTS, () => lists.publish(client, listsGiven(grants), reported.progressed)]], met)).stopped) return { ...nothing, stopped: true };
   return { ...await decidedAndFollowed(client, { grants, issued, settled, awaited, retirements, sayFault, progressed, stopped }, timing), faults: grants.faults };
@@ -207,7 +215,8 @@ export async function stepsAfterRequests(client, { grants, settled, awaited, ret
 /**
  * Makes steps of a pass one after another, each stepping past a fault of its own work (`steppedPast`).
  *
- * @param {[at: string, work: () => Promise<number | void>][]} steps each with what its fault is said to be at, and giving how many facts it wrote, if any
+ * @param {[at: string, work: () => Promise<number | void>][]} steps each with what its fault is said to be
+ *   at, and giving how many facts it wrote, if any
  * @returns {Promise<{ recorded: number, stopped?: true }>} as `stepsAfterRequests` gives it
  * @throws what ends the pass
  */

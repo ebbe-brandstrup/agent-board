@@ -382,7 +382,7 @@ function whereToWriteInstead(retired, successor) {
   return `${successor} takes the place of ${retired}: any other member writes to ${successor} instead, which takes a grant to address it`;
 }
 var WHAT_RETIRING_DOES = "is retired: a message posted to it is refused, and what it had not read is returned to its senders";
-var MEANING_OF_THE_RETIRED = `A member with a \`retiredTo\` ${WHAT_RETIRING_DOES}; \`retiredTo\` names the successor that takes its place: any other member writes to the successor instead, which takes a grant to address it.`;
+var MEANING_OF_THE_RETIRED = `A member with a \`retiredTo\` ${WHAT_RETIRING_DOES}; ${whereToWriteInstead("that member", "the successor in `retiredTo`")}.`;
 
 // src/outcomes.mjs
 var RECIPIENTS_OUTCOME = "read";

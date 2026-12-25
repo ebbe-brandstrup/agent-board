@@ -73,7 +73,7 @@ test('A55 a retired member is listed with its successor, and what its state mean
   assert.deepEqual(plain(listed), [{ id: 'run/a', state: 'working', retiredTo: 'run/b' }, { id: 'run/b', state: 'deaf' }, { id: 'run/c', state: 'offline', retiredTo: 'owner' }]);
   const { retired, ...others } = statesSaid(listed);
   assert.deepEqual(others, { deaf: meaningOfState('deaf') });
-  assert.match(retired, /`retiredTo` is retired: a message posted to it is refused.*`retiredTo` names the successor/);
+  assert.match(retired, /`retiredTo` is retired: a message posted to it is refused.*; the successor in `retiredTo` takes the place of that member: any other member writes to the successor in `retiredTo` instead, which takes a grant to address it\.$/);
 });
 
 test("the lists the forwarder writes are those that differ from what is held, each on the revision it was read at, with an empty one for a member the grants no longer define", () => {

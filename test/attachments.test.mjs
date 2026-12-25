@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { MAX_PATH_LENGTH } from '../src/absolute-path.mjs';
-import { attachmentPlan, MAX_ATTACHMENTS } from '../src/attachments.mjs';
+import { attachmentPlan, attachmentsTaken, MAX_ATTACHMENTS } from '../src/attachments.mjs';
 import { decideRequest } from '../src/forwarder/decisions.mjs';
 import { parseRequest, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { grantsFrom } from '../src/grants.mjs';
@@ -43,6 +43,35 @@ test('a post carries at most as many files as the board takes', () => {
   const paths = Array.from({ length: MAX_ATTACHMENTS + 1 }, (_, index) => `/work/${index}`);
   assert.equal(planned(paths.slice(1)).length, MAX_ATTACHMENTS);
   assert.throws(() => planned(paths), refusedAs('bad-invocation'));
+});
+
+/** What the builder sending `plan.md` to the critic under `POST` comes to, given the critic's list entry and what looking `POST` up gave: the folder copied into, or the refusal's code. */
+const sentTo = (critics, lookUp) => {
+  try {
+    return attachmentsTaken({ from: builder, to: critic, post: POST, listed: critics === undefined ? [] : [{ id: critic, files: FILES, ...critics }], lookUp, paths: ['/work/plan.md'] }).folder;
+  } catch (error) {
+    return error.code;
+  }
+};
+const shown = (post) => ({ status: 'fulfilled', value: { from: builder, to: critic, ...post } });
+const refusedLookUp = (code) => ({ status: 'rejected', reason: new BoardRefusal(code, 'why') });
+const lead = MemberId.parse('run/lead');
+
+test("A51 files under an id the board holds as the sender's own post to the recipient are judged alike, the recipient retired since or not", () => {
+  for (const retiredTo of [undefined, lead]) {
+    assert.deepEqual([sentTo({ retiredTo }, shown()), sentTo({ retiredTo, files: undefined }, shown())], [FILES.at, 'no-attachments'], `retired to ${retiredTo}`);
+  }
+});
+
+test('A51 files for a retired member are refused retired under no id, an id the board does not hold, and the id of a post of another sender or to another member', () => {
+  const notHeld = [undefined, refusedLookUp('unknown-message'), shown({ from: lead }), shown({ to: lead })];
+  assert.deepEqual(notHeld.map((lookUp) => sentTo({ retiredTo: lead }, lookUp)), ['retired', 'retired', 'retired', 'retired']);
+  assert.deepEqual(notHeld.map((lookUp) => sentTo({}, lookUp)), [FILES.at, FILES.at, FILES.at, FILES.at]);
+});
+
+test('files under an id whose look-up fails are refused with the reason it failed for, and a sender that may not address the recipient is told that alone', () => {
+  assert.deepEqual([sentTo({ retiredTo: lead }, refusedLookUp('bad-record')), sentTo({}, refusedLookUp('no-board'))], ['bad-record', 'no-board']);
+  assert.equal(sentTo(undefined, refusedLookUp('bad-record')), 'not-granted');
 });
 
 const grants = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { files: FILES } } });

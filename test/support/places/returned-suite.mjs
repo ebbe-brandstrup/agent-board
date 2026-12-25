@@ -103,14 +103,16 @@ export function returnedSuite(openBoard) {
       assert.deepEqual(await handed(), [String(kept)]);
     });
 
-    test("A55 a member's successor is given to any member while the table names it, and not once it does not", async ({ signal }) => {
-      const given = async () => (await Promise.all([builder, studioCritic, critic].map((reader) => portAs(reader).successorOf(critic)))).map((successor) => successor && String(successor));
-      const until = (successor) => eventually(signal, given, (all) => all.every((each) => each === successor), `each is given ${successor}`);
-      assert.deepEqual(await given(), [undefined, undefined, undefined]);
+    test("A55 a retired member's successor is given of the member itself, in the list of members and in the list of threads", async ({ signal }) => {
+      const isTheCritic = ({ id }) => id.equals(critic);
+      await post('one that puts the critic in a thread of the builder');
+      const given = async () => {
+        const port = portAs(builder);
+        const [successor, members, { threads }] = await Promise.all([port.successorOf(critic), port.members(builder), port.threads(builder, {})]);
+        return [successor, ...[members, threads.flatMap(({ participants }) => participants)].map((list) => list.find(isTheCritic)?.retiredTo)].map(String);
+      };
       await board.grant(CRITIC_RETIRED);
-      await until(String(orchestrator));
-      await board.grant(GRANTS);
-      await until(undefined);
+      await eventually(signal, given, (all) => all.every((each) => each === String(orchestrator)), 'each names the orchestrator');
     });
 
     test('A54 a listing of threads counts a returned message as not unread', async ({ signal }) => {

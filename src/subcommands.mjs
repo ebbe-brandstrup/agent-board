@@ -1,6 +1,5 @@
 import { listenOnce, postMessage, saidOfMember } from './adapter.mjs';
-import { refuseUnlessTaken } from './addressing.mjs';
-import { attachmentPlan } from './attachments.mjs';
+import { attachmentsTaken } from './attachments.mjs';
 import { memberBrief } from './agy/member-brief.mjs';
 import { agyLaunchRecipe, agyPermissionRules, agySettings } from './agy/permissions.mjs';
 import { commandTable, contractStated } from './contract.mjs';
@@ -56,38 +55,20 @@ export const BOARD = contractStated({
 });
 
 /**
- * Copies the files a post is sent with to where its recipient reads them, and none for a post the recipient does not
- * take (`refuseUnlessTaken`). A post the board already holds under `id` had its files copied as it was first sent, so
- * where its recipient was retired since and the folder is gone with it, the post is asked for again without them.
+ * Copies the files a post is sent with to where its recipient reads them, and none for a post refused before that
+ * (`attachmentsTaken`).
  *
  * @returns {Promise<{ id: BoardId, attachments: string[] }>} the id to post under, which the copies are
  *   filed under, and each file as the recipient sees it
  */
 async function attached(port, { from, to, id, files }, io) {
   const post = id ?? BoardId.fresh(io.clock);
-  const recipient = (await port.members(from)).find((member) => member.id.equals(to));
-  const successor = recipient?.retiredTo;
-  const isHeld = successor !== undefined && id !== undefined && await isShown(port, from, id);
-  refuseUnlessTaken({ from, to, mayAddress: recipient !== undefined, successor, isHeld });
-  const plan = attachmentPlan({ post, files: recipient.files, paths: files.map(io.absolutePath) });
-  await io.copyFiles(recipient.files.at, plan.map(({ copy }) => copy)).catch((error) => {
-    if (!isHeld || !isRefusedAs(error, 'no-attachments')) throw error;
-  });
+  const listed = await port.members(from);
+  const [lookUp] = await Promise.allSettled(id === undefined ? [] : [port.show(from, id)]);
+  const { folder, plan } = attachmentsTaken({ from, to, post, listed, lookUp, paths: files.map(io.absolutePath) });
+  await io.copyFiles(folder, plan.map(({ copy }) => copy));
   return { id: post, attachments: plan.map(({ seen }) => seen) };
 }
-
-/** Whether the board shows its reader a message under `id`, as it does a post of the reader's own that it holds. */
-async function isShown(port, reader, id) {
-  try {
-    await port.show(reader, id);
-    return true;
-  } catch (error) {
-    if (isRefusedAs(error, 'unknown-message')) return false;
-    throw error;
-  }
-}
-
-const isRefusedAs = (error, code) => error instanceof BoardRefusal && error.code === code;
 
 /**
  * The `board` command's subcommands: the form each takes, its contract, and how it answers the

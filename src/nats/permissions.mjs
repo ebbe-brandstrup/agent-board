@@ -15,10 +15,10 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  * - **It reads under its grants**, by direct get by subject: the records of messages to it and to each
  *   member whose inbox it may read, and of messages from itself and from each member it may read; the
  *   refusals of its own requests; the list of whom it may address, published for it alone; which members
- *   are retired and to whom; and the forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
- *   consumers', so it learns no subject, id or entry beyond those. The stream sequences the server
- *   reports with what it reads and writes still show how much the board holds and when it grew, which
- *   the owner accepts (TECH_DEBT).
+ *   are retired and to whom; and the forwarders' records. It may not ask for a stream's or a
+ *   consumer's information beyond its own consumers', so it learns no subject, id or entry beyond
+ *   those. The stream sequences the server reports with what it reads and writes still show how much
+ *   the board holds and when it grew, which the owner accepts (TECH_DEBT).
  * - **It lists** the posts from itself and from each member it may read, and the posts and the unread
  *   entries of its own inbox and of each it may read; a member whose grants let it post to no one, as
  *   a recorder's do, lists the facts it may get as well, which the board's `records` reads. Each

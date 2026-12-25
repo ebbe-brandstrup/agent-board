@@ -34,8 +34,8 @@ export function retirementsOf(stated, defined) {
 /**
  * Where to write instead of to a retired member. True whoever reads it, the successor itself included.
  *
- * @param {MemberId} retired
- * @param {MemberId} successor
+ * @param {MemberId | string} retired the member, or words for it where the sentence is of more than one
+ * @param {MemberId | string} successor likewise
  * @returns {string}
  */
 export function whereToWriteInstead(retired, successor) {
@@ -46,8 +46,8 @@ export function whereToWriteInstead(retired, successor) {
 const WHAT_RETIRING_DOES = 'is retired: a message posted to it is refused, and what it had not read is returned to its senders';
 
 /**
- * What it means that a member is retired, and what to do: what an answer about the member says in the place of what its
- * state would mean.
+ * What it means that a member is retired, and what to do: what an answer about the member says in the
+ * place of what its state would mean.
  *
  * @param {MemberId} member
  * @param {MemberId} successor
@@ -57,8 +57,8 @@ export function meaningOfRetirement(member, successor) {
   return `${member} ${WHAT_RETIRING_DOES}; ${whereToWriteInstead(member, successor)}.`;
 }
 
-/** What being retired means, said once for a list whose retired members each name their own successor as `retiredTo`. */
-export const MEANING_OF_THE_RETIRED = `A member with a \`retiredTo\` ${WHAT_RETIRING_DOES}; \`retiredTo\` names the successor that takes its place: any other member writes to the successor instead, which takes a grant to address it.`;
+/** What being retired means, said once for a list whose retired members each name their successor as `retiredTo`. */
+export const MEANING_OF_THE_RETIRED = `A member with a \`retiredTo\` ${WHAT_RETIRING_DOES}; ${whereToWriteInstead('that member', 'the successor in `retiredTo`')}.`;
 
 /**
  * The last member of the chain from `member`, or, in `broken`, at which member it cannot be followed and why.

@@ -2699,7 +2699,7 @@ var WHAT_RETIRING_DOES = "is retired: a message posted to it is refused, and wha
 function meaningOfRetirement(member, successor) {
   return `${member} ${WHAT_RETIRING_DOES}; ${whereToWriteInstead(member, successor)}.`;
 }
-var MEANING_OF_THE_RETIRED = `A member with a \`retiredTo\` ${WHAT_RETIRING_DOES}; \`retiredTo\` names the successor that takes its place: any other member writes to the successor instead, which takes a grant to address it.`;
+var MEANING_OF_THE_RETIRED = `A member with a \`retiredTo\` ${WHAT_RETIRING_DOES}; ${whereToWriteInstead("that member", "the successor in `retiredTo`")}.`;
 function endOfChain(member, statements, defined) {
   const chain = /* @__PURE__ */ new Set([member]);
   for (const current of chain) {
@@ -2753,6 +2753,14 @@ function meaningOfUndeliverable(state) {
 
 // src/attachments.mjs
 import path from "node:path";
+
+// src/addressing.mjs
+function refuseUnlessTaken({ from, to, mayAddress, successor, isHeld: isHeld3 }) {
+  if (!mayAddress) throw new BoardRefusal("not-granted", `${from} may not post to ${to}`);
+  if (successor !== void 0 && !isHeld3) throw new BoardRefusal("retired", `${to} is retired and takes no posts; ${whereToWriteInstead(to, successor)}`);
+}
+
+// src/attachments.mjs
 var MAX_ATTACHMENTS = 16;
 var MAX_ESCAPED_BYTES = 6;
 var MAX_ATTACHMENTS_BYTES = '"attachments":[],'.length + MAX_ATTACHMENTS * (MAX_PATH_LENGTH * MAX_ESCAPED_BYTES + '"",'.length);
@@ -2766,6 +2774,21 @@ function attachmentPlan({ post: post3, files, paths }) {
     if (!isAbsolutePath(seen)) throw new BoardRefusal("bad-invocation", `the name of ${JSON.stringify(from)} is not one line, or makes a path of over ${MAX_PATH_LENGTH} characters`);
     return { copy: { from, to: attachedPath(files.at, post3, names[index]) }, seen };
   });
+}
+function attachmentsTaken({ from, to, post: post3, listed: listed2, lookUp, paths }) {
+  const recipient = listed2.find(({ id }) => id.equals(to));
+  const mayAddress = recipient !== void 0;
+  refuseUnlessTaken({ from, to, mayAddress, successor: recipient?.retiredTo, isHeld: mayAddress && isOwnPost(messageShown(lookUp), { from, to }) });
+  const plan = attachmentPlan({ post: post3, files: recipient.files, paths });
+  return { folder: recipient.files.at, plan };
+}
+function messageShown(lookUp) {
+  if (lookUp?.status !== "rejected") return lookUp?.value;
+  if (lookUp.reason instanceof BoardRefusal && lookUp.reason.code === "unknown-message") return void 0;
+  throw lookUp.reason;
+}
+function isOwnPost(message, { from, to }) {
+  return message !== void 0 && message.from.equals(from) && message.to.equals(to);
 }
 function refuseUnlessAttached({ post: post3, files, attachments }) {
   const isAttached = (seen) => files !== void 0 && isFileName(path.posix.basename(seen)) && seen === attachedPath(files.seen, post3, path.posix.basename(seen));
@@ -3426,18 +3449,6 @@ async function listenOnce(port, member, wait2) {
   } catch {
   }
   return taken2.message;
-}
-
-// src/addressing.mjs
-function refuseUnlessMayAddress(from, to, mayAddress) {
-  if (!mayAddress) throw new BoardRefusal("not-granted", `${from} may not post to ${to}`);
-}
-function refuseUnlessTaken({ from, to, mayAddress, successor, isHeld: isHeld3 }) {
-  refuseUnlessMayAddress(from, to, mayAddress);
-  if (!isHeld3) refuseWhereRetired(to, successor);
-}
-function refuseWhereRetired(to, successor) {
-  if (successor !== void 0) throw new BoardRefusal("retired", `${to} is retired and takes no posts; ${whereToWriteInstead(to, successor)}`);
 }
 
 // src/agy/receiver-command.mjs
@@ -4559,26 +4570,12 @@ var BOARD = contractStated({
 });
 async function attached(port, { from, to, id, files }, io2) {
   const post3 = id ?? BoardId.fresh(io2.clock);
-  const recipient = (await port.members(from)).find((member) => member.id.equals(to));
-  const successor = recipient?.retiredTo;
-  const isHeld3 = successor !== void 0 && id !== void 0 && await isShown(port, from, id);
-  refuseUnlessTaken({ from, to, mayAddress: recipient !== void 0, successor, isHeld: isHeld3 });
-  const plan = attachmentPlan({ post: post3, files: recipient.files, paths: files.map(io2.absolutePath) });
-  await io2.copyFiles(recipient.files.at, plan.map(({ copy: copy2 }) => copy2)).catch((error) => {
-    if (!isHeld3 || !isRefusedAs(error, "no-attachments")) throw error;
-  });
+  const listed2 = await port.members(from);
+  const [lookUp] = await Promise.allSettled(id === void 0 ? [] : [port.show(from, id)]);
+  const { folder, plan } = attachmentsTaken({ from, to, post: post3, listed: listed2, lookUp, paths: files.map(io2.absolutePath) });
+  await io2.copyFiles(folder, plan.map(({ copy: copy2 }) => copy2));
   return { id: post3, attachments: plan.map(({ seen }) => seen) };
 }
-async function isShown(port, reader, id) {
-  try {
-    await port.show(reader, id);
-    return true;
-  } catch (error) {
-    if (isRefusedAs(error, "unknown-message")) return false;
-    throw error;
-  }
-}
-var isRefusedAs = (error, code) => error instanceof BoardRefusal && error.code === code;
 var SUBCOMMANDS = commandTable({
   post: {
     form: "--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... <text>",
@@ -6780,6 +6777,12 @@ async function stillAt(place, version4) {
   return (await readOwnedRecord(place)).version === version4;
 }
 
+// src/local/members-shown.mjs
+async function membersShownTo(folder, reader, memberState) {
+  const grants = await readGrants(folder.grants);
+  return { listed: memberListOf(grants, reader), lookUps: { memberState, successorOf: async (member) => successorOf(grants, member) } };
+}
+
 // src/wake-record.mjs
 var RECORD4 = { last: "time?", runs: "object", holders: "object?", newest: "object?" };
 var HAND_OVER = { state: "text", since: "time" };
@@ -7614,10 +7617,9 @@ async function threadGiven(folder, reader, thread2) {
 }
 async function threads(folder, reader, given4, memberState) {
   const asked = listingAsked(given4);
-  const grants = await readGrants(folder.grants);
-  const listed2 = memberListOf(grants, reader);
+  const members = await membersShownTo(folder, reader, memberState);
   const page = await threadsGiven(folder, reader, asked);
-  return { ...page, threads: await threadsShown(reader, page.threads, { listed: listed2, lookUps: { memberState, successorOf: async (member) => successorOf(grants, member) } }) };
+  return { ...page, threads: await threadsShown(reader, page.threads, members) };
 }
 
 // src/local/adapter.mjs
@@ -7641,8 +7643,8 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     memberState: members.memberState,
     successorOf: async (member) => successorOf(await readGrants(folder.grants), member),
     members: async (reader) => {
-      const grants = await readGrants(folder.grants);
-      return withStates(memberListOf(grants, reader), { memberState: members.memberState, successorOf: async (member) => successorOf(grants, member) });
+      const { listed: listed2, lookUps } = await membersShownTo(folder, reader, members.memberState);
+      return withStates(listed2, lookUps);
     },
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
@@ -21667,7 +21669,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
     },
     open: async () => {
     },
-    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsFolder: grants, issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing)),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsNow: () => readGrants(grants), issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing)),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
@@ -21696,14 +21698,14 @@ async function forwarderRecords(client) {
   return found;
 }
 var [THE_LISTS, THE_RETIREMENTS] = ["the lists of whom each member may address", "the successors of retired members"];
-async function forwardOnce2(client, { grantsFolder, issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing) {
+async function forwardOnce2(client, { grantsNow, issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing) {
   const reported = reportedSteps(progressed);
   const met = { sayFault, stopped, reported };
   const followed = await madeInTurn([
     [THE_LISTS, () => lists.follow(client, reported.progressed)],
     [THE_RETIREMENTS, () => retirements.follow(client, reported.progressed)]
   ], met);
-  const grants = await readGrants(grantsFolder);
+  const grants = await grantsNow();
   const nothing = { pass: { recorded: 0, acknowledged: 0, refused: 0 }, faults: grants.faults };
   if (followed.stopped || (await madeInTurn([[THE_LISTS, () => lists.publish(client, listsGiven(grants), reported.progressed)]], met)).stopped) return { ...nothing, stopped: true };
   return { ...await decidedAndFollowed(client, { grants, issued, settled, awaited, retirements, sayFault, progressed, stopped }, timing), faults: grants.faults };
