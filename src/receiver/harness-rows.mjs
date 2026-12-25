@@ -18,6 +18,8 @@ export const CAPABILITIES = Object.freeze([
   'bare-idle-launch',
   'bare-idle-resume',
   'told-identity',
+  'run-known',
+  'session-end-known',
 ]);
 
 /** The distinct mechanism kinds an offered capability may name. */
@@ -186,6 +188,8 @@ export const HARNESS_ROWS = Object.freeze({
       'bare-idle-launch': { kind: 'events', proofs: ['CAP1'] },
       'bare-idle-resume': { kind: 'events', proofs: ['CAP1'] },
       'told-identity': { kind: 'stated', proofs: ['A9'] },
+      'run-known': { kind: 'events', proofs: ['A15'] },
+      'session-end-known': { kind: 'events', proofs: ['CAP1'] },
     },
   }),
   pi: row({
@@ -213,6 +217,8 @@ export const HARNESS_ROWS = Object.freeze({
       'bare-idle-launch': { kind: 'events', proofs: ['CAP1'] },
       'bare-idle-resume': { kind: 'events', proofs: ['CAP1'] },
       'told-identity': { kind: 'stated', proofs: ['A9'] },
+      'run-known': { kind: 'events', proofs: ['A15'] },
+      'session-end-known': { kind: 'events', proofs: ['CAP1'] },
     },
   }),
   codex: row({
@@ -240,6 +246,8 @@ export const HARNESS_ROWS = Object.freeze({
       'bare-idle-launch': { offered: false, reason: 'Codex fires no hook on a bare launch until the first prompt' },
       'bare-idle-resume': { offered: false, reason: 'Codex fires no hook on a bare resume until the first prompt' },
       'told-identity': { kind: 'stated', proofs: ['A9'] },
+      'run-known': { kind: 'stated', proofs: ['A15'] },
+      'session-end-known': { kind: 'events', proofs: ['CAP1'] },
     },
   }),
   agy: row({
@@ -267,6 +275,8 @@ export const HARNESS_ROWS = Object.freeze({
       'bare-idle-launch': { offered: false, reason: 'agy fires no hook on a bare launch until the first prompt (R1)' },
       'bare-idle-resume': { offered: false, reason: 'agy fires no hook on a bare resume until the first prompt (R2)' },
       'told-identity': { kind: 'instructed', proofs: ['A9'] },
+      'run-known': { kind: 'events', proofs: ['A15', 'A16', 'A17', 'A17b', 'A17c'] },
+      'session-end-known': { offered: false, reason: 'agy runs no SessionEnd hook and ends its background commands with itself on /exit or closed window; kill -9 is caught by the receiver parent watch (KNOWN_LIMITATIONS.md)' },
     },
   }),
 });
@@ -362,7 +372,11 @@ const RUN_SOURCES = {
  * @throws {BoardRefusal} `bad-invocation` where `--session-start` is given to a row that does not take it
  */
 export function runStartOf(harness, given) {
-  return RUN_SOURCES[harness.run.from](harness.run, given);
+  const from = harness?.run?.from;
+  if (!Object.hasOwn(RUN_SOURCES, from)) {
+    throw new BoardRefusal('bad-invocation', `unknown run source ${JSON.stringify(from)}`);
+  }
+  return RUN_SOURCES[from](harness.run, given);
 }
 
 /** Whether each way a row names runs a receiver beside a session with the given environment. */

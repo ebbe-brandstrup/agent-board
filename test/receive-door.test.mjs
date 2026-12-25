@@ -76,6 +76,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     startRun: async (member, session) => {
       for (const key of [...recorded]) if (key.startsWith(`${session}/`)) recorded.delete(key);
     },
+    runSuperseded: async () => false,
     commitWake: async (member, { session, ids, at }) => {
       if (commitFailure !== undefined) throw commitFailure;
       if (ids.some((id) => recorded.has(`${session}/${id}`))) return false;

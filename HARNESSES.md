@@ -334,6 +334,8 @@ Each supported harness states, for each capability a member relies on, the mecha
 | `bare-idle-launch` | `events` | `events` | `not offered` — Codex fires no hook on a bare launch until the first prompt | `not offered` — agy fires no hook on a bare launch until the first prompt (R1) |
 | `bare-idle-resume` | `events` | `events` | `not offered` — Codex fires no hook on a bare resume until the first prompt | `not offered` — agy fires no hook on a bare resume until the first prompt (R2) |
 | `told-identity` | `stated` | `stated` | `stated` | `instructed` |
+| `run-known` | `events` | `events` | `stated` | `events` |
+| `session-end-known` | `events` | `events` | `events` | `not offered` — agy runs no SessionEnd hook and ends its background commands with itself on /exit or closed window; kill -9 is caught by the receiver parent watch (KNOWN_LIMITATIONS.md) |
 
 ## What a new harness must offer
 

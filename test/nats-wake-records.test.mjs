@@ -37,7 +37,7 @@ function bucketAnswering({ late }) {
   return { client, puts, held: () => held };
 }
 
-const wakeOf = (last) => ({ last, runs: {}, holders: {} });
+const wakeOf = (last) => ({ last, runs: {}, holders: {}, newest: {} });
 
 test('a wake commit whose answer came too late, the server having taken it, is committed, not refused as a write another came before', async () => {
   const { client, puts, held } = bucketAnswering({ late: 1 });

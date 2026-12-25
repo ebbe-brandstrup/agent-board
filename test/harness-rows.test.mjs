@@ -113,6 +113,17 @@ test('--session-start given to a receiver whose row does not take it is refused 
   for (const name of ['codex', 'agy']) assert.throws(() => runStartOf(HARNESS_ROWS[name], { input: '', sessionStart: 'startup' }), (error) => refusedAs('bad-invocation')(error) && /one run/.test(error.message), name);
 });
 
+test('A18 runStartOf refuses an unknown, prototype, or missing run from kind as a bad invocation', () => {
+  for (const from of ['unknown', 'toString', '__proto__', undefined]) {
+    assert.throws(
+      () => runStartOf({ ...HARNESS_ROWS.agy, run: { from } }, { input: '' }),
+      refusedAs('bad-invocation'),
+      String(from),
+    );
+  }
+  assert.throws(() => runStartOf({ ...HARNESS_ROWS.agy, run: undefined }, { input: '' }), refusedAs('bad-invocation'));
+});
+
 test("claude's receivers are armed by the session's events and read the event first; pi's, codex's and agy's read nothing, pi's reads coming from its model's answered requests", () => {
   assert.deepEqual([HARNESS_ROWS.claude.armedByEvents, HARNESS_ROWS.pi.armedByEvents, HARNESS_ROWS.codex.armedByEvents, HARNESS_ROWS.agy.armedByEvents], [true, false, false, false]);
 });
@@ -243,6 +254,8 @@ test('A2 A3 every harness row states every capability in CAPABILITIES with a mec
     'bare-idle-launch',
     'bare-idle-resume',
     'told-identity',
+    'run-known',
+    'session-end-known',
   ]);
   for (const [name, row] of Object.entries(HARNESS_ROWS)) {
     for (const cap of CAPABILITIES) {

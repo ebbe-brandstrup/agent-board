@@ -370,3 +370,28 @@ test("a receiver asks for its member's kept reads once armed and after each rene
   const askedUntilTheRenewal = { until: presence / RENEWALS_PER_LEASE };
   assert.deepEqual(writesAndAsks, ['waiter-armed', askedUntilTheRenewal, ...Array(renewals).fill(['renewed', askedUntilTheRenewal]).flat(), 'waiter-ended']);
 });
+
+test('A17c a receiver whose run is kept for its harness process ends as superseded when a newer conversation starts under the same process, with no message arriving, and stays when not superseded', async () => {
+  const asks = [];
+  const outcome = await walked(
+    { harness: HARNESS_ROWS.agy, runStart: { keptForItsHolder: true } },
+    { unread: [], harnessProcess: () => HARNESS, superseded: (_ask, { looks }) => looks > 0 },
+    asks,
+  );
+  assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'superseded' });
+  assert.ok(asks.some(({ ask, session: s, holder }) => ask === ASKS.superseded && s.equals(session) && holder === HARNESS));
+  assert.deepEqual(commits(asks), []);
+
+  const notSupersededAsks = [];
+  const stayed = await walked(
+    { harness: HARNESS_ROWS.agy, runStart: { keptForItsHolder: true }, timeout: 1000 },
+    { unread: [], harnessProcess: () => HARNESS, superseded: () => false },
+    notSupersededAsks,
+  );
+  assert.equal(stayed.ended, 'timeout');
+  assert.ok(notSupersededAsks.some(({ ask }) => ask === ASKS.superseded));
+
+  const noHolderAsks = [];
+  await walked({ harness: HARNESS_ROWS.claude, timeout: 1000 }, { unread: [], superseded: () => true }, noHolderAsks);
+  assert.equal(noHolderAsks.some(({ ask }) => ask === ASKS.superseded), false);
+});

@@ -2723,7 +2723,7 @@ function requireWithinLimit(text2) {
 }
 
 // src/adapter.mjs
-var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "commitWake", "releaseHandOver", "markRead", "heartbeat", "recordBaseline", "recordLayer", "memberState", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "records", "mayPost"]);
+var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "runSuperseded", "commitWake", "releaseHandOver", "markRead", "heartbeat", "recordBaseline", "recordLayer", "memberState", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "records", "mayPost"]);
 function asPort(implementation) {
   const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== "function");
   if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(", ")}`);
@@ -4661,7 +4661,7 @@ import { lstat as lstat2, readdir as readdir3, stat as stat2 } from "node:fs/pro
 import { userInfo as userInfo3 } from "node:os";
 
 // src/board-form.mjs
-var BOARD_FORM = "4";
+var BOARD_FORM = "5";
 
 // src/local/folder-form.mjs
 var START_ANEW = "this build does not read it, so start a new board folder";
@@ -5869,11 +5869,11 @@ function deepFrozen(value) {
 }
 
 // src/wake-record.mjs
-var RECORD3 = { last: "time?", runs: "object", holders: "object?" };
+var RECORD3 = { last: "time?", runs: "object", holders: "object?", newest: "object?" };
 var HAND_OVER = { state: "text", since: "time" };
 var HAND_OVER_STATES = /* @__PURE__ */ new Set(["handed", "released"]);
 var REFUSAL8 = { code: "bad-record", what: "a member's wake record" };
-var EMPTY_WAKE_RECORD = Object.freeze({ last: void 0, runs: Object.freeze({}), holders: Object.freeze({}) });
+var EMPTY_WAKE_RECORD = Object.freeze({ last: void 0, runs: Object.freeze({}), holders: Object.freeze({}), newest: Object.freeze({}) });
 function lastWakeOf(record) {
   return record.last;
 }
@@ -5893,14 +5893,24 @@ var withWake = change((record, { session, ids, at, follows, holder }) => {
   if (ids.some((id) => run2[id]?.state === "handed")) return void 0;
   const handed = Object.fromEntries(ids.map((id) => [id, { state: "handed", since: run2[id]?.since ?? at }]));
   const holders = holder === void 0 ? record.holders : { ...record.holders, [session.toString()]: holder };
-  return frozenRecord(at, { ...record.runs, [session.toString()]: { ...run2, ...handed } }, holders);
+  return frozenRecord(at, { ...record.runs, [session.toString()]: { ...run2, ...handed } }, holders, record.newest);
 });
 var withRunStarted = change((record, { session, holder, keptForItsHolder = false }) => {
   if (keptForItsHolder && holder === void 0) throw new BoardRefusal("bad-record", "a run kept for the harness process holding it names that process");
-  if (keptForItsHolder && isRunOf(record, session, holder)) return frozenRecord(record.last, record.runs, record.holders);
+  const newest = holder === void 0 ? record.newest : { ...record.newest, [processKeyOf(holder)]: session.toString() };
+  if (keptForItsHolder && isRunOf(record, session, holder)) return frozenRecord(record.last, record.runs, record.holders, newest);
   const { [session.toString()]: _started, ...others } = record.runs;
-  return frozenRecord(record.last, others, record.holders);
+  return frozenRecord(record.last, others, record.holders, newest);
 });
+function isRunSuperseded(record, session, holder) {
+  const id = requireSessionId(session).toString();
+  if (holder === void 0) return false;
+  const current = record.newest[processKeyOf(holder)];
+  return current !== void 0 && current !== id;
+}
+function processKeyOf(holder) {
+  return `${holder.host}\0${holder.pid}\0${holder.startedAt}`;
+}
 function isRunOf(record, session, holder) {
   return isSameProcess(record.holders[session.toString()], holder);
 }
@@ -5910,20 +5920,25 @@ function runAsHeldBy(record, session, process2) {
 var withHandOverReleased = change((record, { session, ids, holder }) => {
   const run2 = runAsHeldBy(record, session, holder);
   const released = Object.fromEntries(ids.filter((id) => run2[id] !== void 0).map((id) => [id, { state: "released", since: run2[id].since }]));
-  return frozenRecord(record.last, { ...record.runs, [session.toString()]: { ...runOf(record, session), ...released } }, record.holders);
+  return frozenRecord(record.last, { ...record.runs, [session.toString()]: { ...runOf(record, session), ...released } }, record.holders, record.newest);
 });
 var WAKE_RECORD_CHANGES = Object.freeze({ withWake, withRunStarted, withHandOverReleased });
 function serialiseWakeRecord(record) {
   const runs = Object.fromEntries(Object.entries(record.runs).map(([session, run2]) => [session, Object.fromEntries(Object.entries(run2).map(([id, { state, since }]) => [id, { state, since: timeText(since) }]))]));
   const holders = Object.keys(record.holders).length === 0 ? {} : { holders: record.holders };
-  return JSON.stringify({ ...record.last === void 0 ? {} : { last: timeText(record.last) }, runs, ...holders });
+  const newest = Object.keys(record.newest).length === 0 ? {} : { newest: record.newest };
+  return JSON.stringify({ ...record.last === void 0 ? {} : { last: timeText(record.last) }, runs, ...holders, ...newest });
 }
 function parseWakeRecord(text2) {
-  const { last, runs, holders = {} } = shaped(parsedJson(text2, REFUSAL8), RECORD3, REFUSAL8);
+  const { last, runs, holders = {}, newest = {} } = shaped(parsedJson(text2, REFUSAL8), RECORD3, REFUSAL8);
   const lastMs = last === void 0 ? void 0 : msOfTime(last);
   const parsedRuns = Object.entries(runs).map(([session, run2]) => [sessionKey(session), parsedRun(run2)]);
   const parsedHolders = Object.entries(holders).map(([session, holder]) => [sessionKey(session), harnessProcessOf(holder)]);
-  return frozenRecord(lastMs, Object.fromEntries(parsedRuns), Object.fromEntries(parsedHolders));
+  const parsedNewest = Object.entries(newest).map(([key, session]) => {
+    if (key.length === 0) throw new BoardRefusal("bad-record", "a process key in a member's wake record must be non-empty");
+    return [key, sessionKey(session)];
+  });
+  return frozenRecord(lastMs, Object.fromEntries(parsedRuns), Object.fromEntries(parsedHolders), Object.fromEntries(parsedNewest));
 }
 var sessionKey = (session) => holding(REFUSAL8, () => SessionId.parse(session)).toString();
 function parsedRun(run2) {
@@ -5946,12 +5961,12 @@ function runOf(record, session) {
 }
 function withoutRead(record, read2) {
   const runs = Object.entries(record.runs).map(([session, run2]) => [session, Object.fromEntries(Object.entries(run2).filter(([id]) => !read2.has(id)))]);
-  return { last: record.last, runs: Object.fromEntries(runs), holders: record.holders };
+  return { last: record.last, runs: Object.fromEntries(runs), holders: record.holders, newest: record.newest };
 }
-function frozenRecord(last, runs, holders) {
+function frozenRecord(last, runs, holders, newest = {}) {
   const heldRuns = Object.fromEntries(Object.entries(runs).filter(([, run2]) => Object.keys(run2).length > 0));
   const holdersOfHeldRuns = Object.fromEntries(Object.entries(holders).filter(([session]) => Object.hasOwn(heldRuns, session)));
-  return deepFrozen({ last, runs: heldRuns, holders: holdersOfHeldRuns });
+  return deepFrozen({ last, runs: heldRuns, holders: holdersOfHeldRuns, newest });
 }
 
 // src/local/wake-records.mjs
@@ -6341,6 +6356,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     startRun: async (member, session, { holder, keptForItsHolder } = {}) => {
       await changeWakeRecord(folder, member, (record, read2) => withRunStarted(record, { session, holder, keptForItsHolder }, read2), timing);
     },
+    runSuperseded: async (member, session, holder) => isRunSuperseded((await readWakeRecord(await ownFoldersOf(folder, member))).record, requireSessionId(session), holder),
     commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read2) => withWake(record, { session, ids, at, follows, holder }, read2), timing),
     releaseHandOver: async (member, { session, ids, holder }) => {
       await changeWakeRecord(folder, member, (record, read2) => withHandOverReleased(record, { session, ids, holder }, read2), timing);
@@ -20152,6 +20168,7 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     show: as(show2),
     nextUnread: as(nextUnread2),
     startRun: as(startRun),
+    runSuperseded: as(runSuperseded),
     commitWake: as(commitWake),
     releaseHandOver: as(releaseHandOver),
     armedReceiver: members.armedReceiver,
@@ -20271,6 +20288,10 @@ async function lastWake(client, member) {
 async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
   requireCaller(client, member);
   await client.wakes.change((record, read2) => withRunStarted(record, { session, holder, keptForItsHolder }, read2));
+}
+async function runSuperseded(client, member, session, holder) {
+  requireCaller(client, member);
+  return isRunSuperseded((await client.wakes.read()).record, requireSessionId(session), holder);
 }
 async function records(client, reader, { after } = {}) {
   requireCaller(client, reader);
