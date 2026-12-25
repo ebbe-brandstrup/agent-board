@@ -42,6 +42,24 @@ export function whereToWriteInstead(retired, successor) {
   return `${successor} takes the place of ${retired}: any other member writes to ${successor} instead, which takes a grant to address it`;
 }
 
+/** What being retired does to a member's messages, to go on with where to write instead. */
+const WHAT_RETIRING_DOES = 'is retired: a message posted to it is refused, and what it had not read is returned to its senders';
+
+/**
+ * What it means that a member is retired, and what to do: what an answer about the member says in the place of what its
+ * state would mean.
+ *
+ * @param {MemberId} member
+ * @param {MemberId} successor
+ * @returns {string}
+ */
+export function meaningOfRetirement(member, successor) {
+  return `${member} ${WHAT_RETIRING_DOES}; ${whereToWriteInstead(member, successor)}.`;
+}
+
+/** What being retired means, said once for a list whose retired members each name their own successor as `retiredTo`. */
+export const MEANING_OF_THE_RETIRED = `A member with a \`retiredTo\` ${WHAT_RETIRING_DOES}; \`retiredTo\` names the successor that takes its place: any other member writes to the successor instead, which takes a grant to address it.`;
+
 /**
  * The last member of the chain from `member`, or, in `broken`, at which member it cannot be followed and why.
  * The chain is a set, which visits each member once however it is added to, so a chain that comes back to itself ends.

@@ -5,7 +5,8 @@ import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { endsTurn, harnessEndOf, recordHarnessEnd, recordTurn, recordTurnBeside, turnOf } from '../src/receiver/state-door.mjs';
 import { applyLayer } from '../src/member-events.mjs';
-import { runSingleCommand } from '../src/command.mjs';
+import { runCommand, runSingleCommand } from '../src/command.mjs';
+import { withRetirement } from '../src/member-state.mjs';
 import { STATE } from '../src/receiver/commands.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { msOfTime, timeText } from '../src/time-forms.mjs';
@@ -94,11 +95,21 @@ test("beside a door's own work, a mapped event is recorded as its turn event, at
 
 test('board-state records the turn event its harness event means at the time the event was made, which its process gives, claimed by the harness process it runs under, and prints the state', async () => {
   const { board, calls } = boardRecordingTurns();
-  const port = { ...(await board()).port, memberState: async () => ({ state: 'working' }) };
+  const port = { ...(await board()).port, memberState: async () => ({ state: 'working' }), successorOf: async () => undefined };
   const claude = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
   const io = { env: {}, clock: virtualClock(), board, port: async () => port, readStdin: async () => harnessEvent('claude', 'PreToolUse'), eventTime: async () => MADE, harnessProcess: async () => claude };
   const { exitCode, value } = await runSingleCommand('board-state', STATE, ['--as', 'run/critic', '--harness', 'claude'], io);
   assert.deepEqual([exitCode, value, calls.slice(1)], [0, { state: 'working' }, [['open'], ['recordLayer', 'run/critic', 'in-turn', recordedSession('claude'), MADE, TURN_LEASE, claude]]]);
+});
+
+test('A55 board-state prints a retired member as board state does', async () => {
+  const { board } = boardRecordingTurns();
+  const [critic, lead] = ['run/critic', 'run/lead'].map((id) => MemberId.parse(id));
+  const port = { ...(await board()).port, memberState: async () => ({ state: 'working', means: 'of the state' }), successorOf: async () => lead };
+  const io = { env: {}, clock: virtualClock(), board, port: async () => port, readStdin: async () => harnessEvent('claude', 'PreToolUse'), eventTime: async () => MADE, harnessProcess: async () => undefined };
+  const { value } = await runSingleCommand('board-state', STATE, ['--as', 'run/critic', '--harness', 'claude'], io);
+  assert.deepEqual(value, withRetirement({ state: 'working' }, { member: critic, successor: lead }));
+  assert.deepEqual(value, (await runCommand(['state', 'run/critic'], io)).value);
 });
 
 /** A board whose port applies each layer event to one record (`applyLayer`), as a board's port does, its clock reading `reads` once a door opens it. */

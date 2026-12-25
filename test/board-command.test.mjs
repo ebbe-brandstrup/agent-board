@@ -5,6 +5,7 @@ import { BoardRefusal } from '../src/refusal.mjs';
 import { runCommand } from '../src/command.mjs';
 import { answerOfRead } from '../src/forwarder/submission.mjs';
 import { answerOfPresence } from '../src/member-state.mjs';
+import { meaningOfRetirement } from '../src/retirement.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -41,7 +42,7 @@ test("a keeper and the installation's doors run only on a NATS board: elsewhere 
 
 test("a heartbeat without --ttl keeps its member present for the board's presence lease, and with --ttl for that time", async () => {
   const asked = [];
-  const io = { board: async () => ({ port: { heartbeat: async (as, ttl) => { asked.push([String(as), ttl]); return { until: 'later' }; } }, timing: timingOf({ presence: 4321 }, virtualClock()) }) };
+  const io = { board: async () => ({ port: { heartbeat: async (as, ttl) => { asked.push([String(as), ttl]); return { until: 'later' }; }, successorOf: async () => undefined }, timing: timingOf({ presence: 4321 }, virtualClock()) }) };
   await runCommand(['heartbeat', '--as', 'run/critic'], io);
   await runCommand(['heartbeat', '--as', 'run/critic', '--ttl', '99'], io);
   assert.deepEqual(asked, [['run/critic', 4321], ['run/critic', 99]]);
@@ -49,14 +50,14 @@ test("a heartbeat without --ttl keeps its member present for the board's presenc
 
 test('board heartbeat prints the presence the port answers, whatever it is, and nothing it asked for', async () => {
   for (const answered of [{ present: true, until: '2026-12-01T10:00:00.000Z' }, { present: false }]) {
-    const io = { board: async () => ({ port: { heartbeat: async () => answered }, timing: timingOf({}, virtualClock()) }) };
+    const io = { board: async () => ({ port: { heartbeat: async () => answered, successorOf: async () => undefined }, timing: timingOf({}, virtualClock()) }) };
     assert.deepEqual(await runCommand(['heartbeat', '--as', 'run/critic'], io), { exitCode: 0, value: answerOfPresence(answered) }, JSON.stringify(answered));
   }
 });
 
 test('board present prints whether the member is present and what an absence means, and nothing of its receiver or session', async () => {
   for (const present of [true, false]) {
-    const port = { present: async () => ({ present, receiver: 'r', session: 's', harness: {} }) };
+    const port = { present: async () => ({ present, receiver: 'r', session: 's', harness: {} }), successorOf: async () => undefined };
     assert.deepEqual(await runCommand(['present', 'run/critic'], { port: async () => port }), { exitCode: 0, value: answerOfPresence({ present }) });
   }
 });
@@ -71,9 +72,20 @@ test('board read prints a read that waits with why and what it means, and one th
 
 test("board state prints the member's state and since as the port gives them, for the member named", async () => {
   const asked = [];
-  const port = { memberState: async (member) => { asked.push(String(member)); return { state: 'listening', since: '2026-12-01T10:00:00.000Z' }; } };
+  const port = { memberState: async (member) => { asked.push(String(member)); return { state: 'listening', since: '2026-12-01T10:00:00.000Z' }; }, successorOf: async () => undefined };
   const { exitCode, value } = await runCommand(['state', 'run/critic'], { port: async () => port });
   assert.deepEqual([exitCode, value, asked], [0, { state: 'listening', since: '2026-12-01T10:00:00.000Z' }, ['run/critic']]);
+});
+
+test('A55 board state, board present and board heartbeat ask who the member named is retired to, and say it', async () => {
+  const successors = { 'run/critic': MemberId.parse('run/lead') };
+  const port = { memberState: async () => ({ state: 'deaf' }), present: async () => ({ present: true }), heartbeat: async () => ({ present: false }), successorOf: async (member) => successors[member] };
+  const io = { port: async () => port, board: async () => ({ port, timing: timingOf({}, virtualClock()) }) };
+  for (const args of [['state', 'run/critic'], ['present', 'run/critic'], ['heartbeat', '--as', 'run/critic']]) {
+    const { value } = await runCommand(args, io);
+    assert.deepEqual([String(value.retiredTo), value.means], ['run/lead', meaningOfRetirement(MemberId.parse('run/critic'), successors['run/critic'])], args[0]);
+    assert.equal('retiredTo' in (await runCommand(args.with(-1, 'run/builder'), io)).value, false, args[0]);
+  }
 });
 
 const [POST, THREAD] = ['01ARYZ6S41TSV4RRFFQ69G5FAV', '01ARYZ6S41TSV4RRFFQ69G5FAW'];
@@ -85,11 +97,12 @@ test('board post gives the port the thread, the fields and the question it was g
   assert.deepEqual([exitCode, String(posted[0]?.thread), posted[0]?.fields], [0, THREAD, { status: 'done', question: { source: 'tracker', id: '7' } }]);
 });
 
-/** A command's io over a board whose critic has a folder for files, keeping in order each copy and each post asked of it. */
-function attachingIo({ copy = async () => {} } = {}) {
+/** A command's io over a board whose critic has a folder for files, and is retired to `retiredTo` where that is given, which holds the posts `held`, keeping in order each copy and each post asked of it. */
+function attachingIo({ copy = async () => {}, retiredTo, held = [] } = {}) {
   const asked = [];
   const port = {
-    members: async () => [{ id: MemberId.parse('run/critic'), files: { at: '/shared', seen: '/inbox' } }],
+    members: async () => [{ id: MemberId.parse('run/critic'), files: { at: '/shared', seen: '/inbox' }, retiredTo }],
+    show: async (_, id) => { if (!held.includes(String(id))) throw new BoardRefusal('unknown-message', 'why'); },
     post: async ({ id, attachments }) => { asked.push(['post', String(id), attachments]); return { id: POST, thread: POST }; },
   };
   const copyFiles = async (folder, copies) => { asked.push(['copy', folder, copies]); await copy(); };
@@ -118,6 +131,24 @@ test('a copy that fails posts nothing, and files for a member the sender may not
   const other = attachingIo();
   assert.equal((await runCommand(ATTACHING.map((word) => (word === 'run/critic' ? 'run/outsider' : word)), other.io)).value.refused, 'not-granted');
   assert.deepEqual(other.asked, []);
+});
+
+test('files for a retired member are neither copied nor posted, and the refusal names its successor, whether or not an id was given', async () => {
+  for (const args of [ATTACHING, ATTACHING.filter((word) => word !== '--id' && word !== POST)]) {
+    const { asked, io } = attachingIo({ retiredTo: MemberId.parse('run/lead') });
+    const { value } = await runCommand(args, io);
+    assert.deepEqual([value.refused, asked], ['retired', []]);
+    assert.match(value.why, /writes to run\/lead instead/);
+  }
+});
+
+test('a post with files the board already holds is asked for again after its recipient was retired, though the folder is gone, and refused where the file is now another', async () => {
+  const retired = { retiredTo: MemberId.parse('run/lead'), held: [POST] };
+  const again = async (code) => {
+    const { asked, io } = attachingIo({ ...retired, copy: async () => { if (code !== undefined) throw new BoardRefusal(code, 'why'); } });
+    return [(await runCommand(ATTACHING, io)).value.refused, asked.map(([kind]) => kind)];
+  };
+  assert.deepEqual([await again(), await again('no-attachments'), await again('id-reused')], [[undefined, ['copy', 'post']], [undefined, ['copy', 'post']], ['id-reused', ['copy']]]);
 });
 
 test('each word on a post or a thread is asked of the port as what it is, and is answered by what was asked for, with what a wait means', async () => {

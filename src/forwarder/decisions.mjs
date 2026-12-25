@@ -1,4 +1,4 @@
-import { refuseUnlessMayAddress, refuseWhereRetired } from '../addressing.mjs';
+import { refuseUnlessTaken } from '../addressing.mjs';
 import { refuseUnlessAttached } from '../attachments.mjs';
 import { filesOf, mayPost, mayRecord, refuseUnlessDefined, stampFor, successorOf } from '../grants.mjs';
 import { newFact, newPost } from '../records.mjs';
@@ -323,11 +323,10 @@ export function kindAsking(asks) {
 
 function checkPost({ record, grants, owner, id, request }) {
   const given = givenPost(id, owner, request);
-  if (request.recordFrom === undefined) refuseUnlessMayAddress(owner, request.to, mayPost(grants, owner, request.to));
-  else refuseUnlessMayRecord(grants, owner, request);
   const held = record.addressed(id);
+  if (request.recordFrom !== undefined) refuseUnlessMayRecord(grants, owner, request);
+  else refuseUnlessTaken({ from: owner, to: request.to, mayAddress: mayPost(grants, owner, request.to), successor: successorOf(grants, request.to), isHeld: held !== undefined });
   if (held === undefined) {
-    if (request.recordFrom === undefined) refuseWhereRetired(request.to, successorOf(grants, request.to));
     if (request.attachments !== undefined) refuseUnlessAttached({ post: id, files: filesOf(grants, request.to), attachments: request.attachments });
     if (request.thread !== undefined) refuseUnlessMayJoin(record, request.thread, { id, ...given });
     return;

@@ -1,5 +1,5 @@
-import { listenOnce, postMessage } from './adapter.mjs';
-import { refuseUnlessMayAddress } from './addressing.mjs';
+import { listenOnce, postMessage, saidOfMember } from './adapter.mjs';
+import { refuseUnlessTaken } from './addressing.mjs';
 import { attachmentPlan } from './attachments.mjs';
 import { memberBrief } from './agy/member-brief.mjs';
 import { agyLaunchRecipe, agyPermissionRules, agySettings } from './agy/permissions.mjs';
@@ -55,7 +55,9 @@ export const BOARD = contractStated({
 });
 
 /**
- * Copies the files a post is sent with to where its recipient reads them.
+ * Copies the files a post is sent with to where its recipient reads them, and none for a post the recipient does not
+ * take (`refuseUnlessTaken`). A post the board already holds under `id` had its files copied as it was first sent, so
+ * where its recipient was retired since and the folder is gone with it, the post is asked for again without them.
  *
  * @returns {Promise<{ id: BoardId, attachments: string[] }>} the id to post under, which the copies are
  *   filed under, and each file as the recipient sees it
@@ -63,11 +65,28 @@ export const BOARD = contractStated({
 async function attached(port, { from, to, id, files }, io) {
   const post = id ?? BoardId.fresh(io.clock);
   const recipient = (await port.members(from)).find((member) => member.id.equals(to));
-  refuseUnlessMayAddress(from, to, recipient !== undefined);
+  const successor = recipient?.retiredTo;
+  const isHeld = successor !== undefined && id !== undefined && await isShown(port, from, id);
+  refuseUnlessTaken({ from, to, mayAddress: recipient !== undefined, successor, isHeld });
   const plan = attachmentPlan({ post, files: recipient.files, paths: files.map(io.absolutePath) });
-  await io.copyFiles(recipient.files.at, plan.map(({ copy }) => copy));
+  await io.copyFiles(recipient.files.at, plan.map(({ copy }) => copy)).catch((error) => {
+    if (!isHeld || !isRefusedAs(error, 'no-attachments')) throw error;
+  });
   return { id: post, attachments: plan.map(({ seen }) => seen) };
 }
+
+/** Whether the board shows its reader a message under `id`, as it does a post of the reader's own that it holds. */
+async function isShown(port, reader, id) {
+  try {
+    await port.show(reader, id);
+    return true;
+  } catch (error) {
+    if (isRefusedAs(error, 'unknown-message')) return false;
+    throw error;
+  }
+}
+
+const isRefusedAs = (error, code) => error instanceof BoardRefusal && error.code === code;
 
 /**
  * The `board` command's subcommands: the form each takes, its contract, and how it answers the
@@ -181,11 +200,11 @@ export const SUBCOMMANDS = commandTable({
   heartbeat: {
     form: '--as <id> [--ttl <ms>]',
     does: "Keeps a member that no harness runs listening for --ttl milliseconds, or for the board's presence lease without it. A member whose receiver is listening or whose session is working is left as it is.",
-    prints: '{ present: true, until }, or { present: false, means } where the member is not present after it, as with a --ttl of 0; `means` says what to do.',
+    prints: '{ present: true, until }, or { present: false, means } where the member is not present after it, as with a --ttl of 0; `means` says what to do. Either with `retiredTo`, the successor, where the member is retired, and `means` then says that it is and to write to the successor.',
     refuses: MEMBER_REFUSALS,
     run: async ({ as, ttl }, io) => {
       const { port, timing } = await io.board();
-      return answerOfPresence(await port.heartbeat(as, ttl ?? timing.leases.presence));
+      return saidOfMember(port, as, answerOfPresence(await port.heartbeat(as, ttl ?? timing.leases.presence)));
     },
   },
   facts: {
@@ -198,24 +217,28 @@ export const SUBCOMMANDS = commandTable({
   present: {
     form: '<id>',
     does: 'Looks whether the member <id> is present: in a turn, or listening.',
-    prints: '{ present: true }, or { present: false, means }, `means` saying what that means for a message posted to the member and what to do.',
+    prints: '{ present: true }, or { present: false, means }, `means` saying what that means for a message posted to the member and what to do. Either with `retiredTo`, the successor, where the member is retired, and `means` then says that it is and to write to the successor.',
     refuses: BOARD_REFUSALS,
     run: async ({ id }, io) => {
-      const { present } = await (await io.port()).present(id);
-      return answerOfPresence({ present });
+      const port = await io.port();
+      const { present } = await port.present(id);
+      return saidOfMember(port, id, answerOfPresence({ present }));
     },
   },
   state: {
     form: '<id>',
     does: 'Looks up what the member <id> is doing, to judge what becomes of a message posted to it.',
-    prints: '{ state, since, means }: `working` in a turn, `listening` for messages, `deaf` with neither, or `offline` once its harness has ended; `since` is left out where it is unknown; `means` says what the state means for a message posted now, and what to do.',
+    prints: '{ state, since, means }: `working` in a turn, `listening` for messages, `deaf` with neither, or `offline` once its harness has ended; `since` is left out where it is unknown; `means` says what the state means for a message posted now, and what to do. With `retiredTo`, the successor, where the member is retired, whatever its session is doing, and `means` then says that it is and to write to the successor.',
     refuses: BOARD_REFUSALS,
-    run: async ({ id }, io) => (await io.port()).memberState(id),
+    run: async ({ id }, io) => {
+      const port = await io.port();
+      return saidOfMember(port, id, await port.memberState(id));
+    },
   },
   members: {
     form: '--as <id>',
     does: 'Lists the members that <id> may post to, to choose a recipient by who it is and by whether it is there to read. A grant of a prefix covers every member under it, one defined later and <id> itself included.',
-    prints: '{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, recorded, state, since }, where a field its grants entry does not give is left out, as is `since` where it is unknown; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `recorded` is true where the grants let you record its messages, as a session does what its owner types; `state` is as `board state` gives it, and `means` says once, for each state among them, what it means for a message posted now, and what to do.',
+    prints: '{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, recorded, state, since, retiredTo }, where a field its grants entry does not give is left out, as is `since` where it is unknown and `retiredTo` where the member is not retired; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `recorded` is true where the grants let you record its messages, as a session does what its owner types; `state` is as `board state` gives it; `retiredTo` is the successor of a retired member; and `means` says once, for each state among those not retired, what it means for a message posted now, and what to do, and under `retired`, where any is, what being retired means.',
     refuses: { ...BOARD_REFUSALS, 'not-granted': 'the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential' },
     run: async ({ as }, io) => {
       const members = await (await io.port()).members(as);

@@ -18,16 +18,16 @@ const READ_AT_ONCE = 50;
  *
  * @param {object} client the member's client
  * @param {object} given as `listingAsked` takes it
- * @param {(member: import('../member-id.mjs').MemberId) => Promise<object>} memberState the port's
+ * @param {import('../member-list.mjs').MemberLookUps} lookUps the port's
  * @returns {Promise<{ threads: object[], next?: string, total?: { threads: number, unread: number } }>}
  */
-export async function threads(client, given, memberState) {
+export async function threads(client, given, lookUps) {
   const asked = listingAsked(given);
   const listed = await publishedListFor(client);
   const labels = await labelsListed(client, asked);
   const { given: page, next } = pageOf(labels, asked);
   const entries = (await Promise.all(page.map(({ id }) => entryOf(client, id)))).filter((entry) => entry !== undefined);
-  return { threads: await threadsShown(client.member, entries, { listed, memberState }), ...(next === undefined ? {} : { next }), ...(asked.counted ? { total: totalOf(labels, asked) } : {}) };
+  return { threads: await threadsShown(client.member, entries, { listed, lookUps }), ...(next === undefined ? {} : { next }), ...(asked.counted ? { total: totalOf(labels, asked) } : {}) };
 }
 
 /** The label of each thread whose entry a listing may give. */

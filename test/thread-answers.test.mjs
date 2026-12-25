@@ -61,7 +61,7 @@ test("a listed thread's other participants are given with the fields the reader 
     return member.equals(agent) ? { state: 'working', since: AT, means: 'not given here' } : { state: 'offline', means: '' };
   };
   const listed = [{ id: agent, project: 'agent-board', effort: 'threads', role: 'builder', files: { at: '/in/a', seen: '/in/a' } }];
-  const [shown, unread] = await threadsShown(owner, [thread, standIn], { listed, memberState });
+  const [shown, unread] = await threadsShown(owner, [thread, standIn], { listed, lookUps: { memberState, successorOf: async () => undefined } });
   assert.deepEqual(plain(shown.participants), [{ id: 'run/agent', project: 'agent-board', effort: 'threads', role: 'builder', state: 'working', since: AT }, { id: 'run/other', state: 'offline' }]);
   assert.deepEqual([shown.unread, unread, asked.sort()], [1, standIn, ['run/agent', 'run/other']]);
 });

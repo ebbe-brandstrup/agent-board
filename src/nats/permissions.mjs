@@ -14,8 +14,8 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  *   record, turn record and unread entries. Every record of the board is the forwarder's to write.
  * - **It reads under its grants**, by direct get by subject: the records of messages to it and to each
  *   member whose inbox it may read, and of messages from itself and from each member it may read; the
- *   refusals of its own requests; the list of whom it may address, published for it alone; and the
- *   forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
+ *   refusals of its own requests; the list of whom it may address, published for it alone; which members
+ *   are retired and to whom; and the forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
  *   consumers', so it learns no subject, id or entry beyond those. The stream sequences the server
  *   reports with what it reads and writes still show how much the board holds and when it grew, which
  *   the owner accepts (TECH_DEBT).
@@ -77,6 +77,7 @@ export function permissionsFor(grants, member) {
     `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownUnread}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.addressable}.$KV.${BUCKETS.addressable}.${key}`,
+    `${API}.DIRECT.GET.KV_${BUCKETS.retired}.>`,
   ];
   return { pub: { allow }, sub: { allow: [`${SUBJECTS.inboxPrefix(member)}.>`] } };
 }
@@ -121,7 +122,7 @@ export function postFiltersUnder(grants, member) {
  * The permissions of a forwarder, the installation's writer of the board: it reads every request and
  * removes each once decided, reads and writes the board's record, from its leader where a message's
  * place or a write just refused is asked about, keeps its own record in
- * `forwarders`, publishes in `addressable` whom each member may address and in `THREADS` each member's entries of threads, and reads which members the installation issued credentials to in `issued`. To
+ * `forwarders`, publishes in `addressable` whom each member may address, in `retired` each retired member's successor and in `THREADS` each member's entries of threads, and reads which members the installation issued credentials to in `issued`. To
  * decide which messages no session was in reach to read, it reads the entries of messages not yet read in `unread`, and
  * each member's record in `presence` and wake record in `wakes`. To return a retired member's messages it
  * lists the entries of several members at once in `unread`, and removes each once its return or a read is
@@ -137,6 +138,7 @@ export function forwarderPermissions() {
         'thread.>',
         `$KV.${BUCKETS.forwarders}.>`,
         `$KV.${BUCKETS.addressable}.>`,
+        `$KV.${BUCKETS.retired}.>`,
         `$KV.${BUCKETS.unread}.>`,
         `${API}.CONSUMER.CREATE.KV_${BUCKETS.unread}`,
         ...['INFO', 'DELETE'].map((verb) => `${API}.CONSUMER.${verb}.KV_${BUCKETS.unread}.*`),
@@ -147,7 +149,7 @@ export function forwarderPermissions() {
         `${API}.DIRECT.GET.${THREADS}.>`,
         `${API}.STREAM.MSG.DELETE.${REQUESTS}`,
         `${API}.STREAM.MSG.DELETE.${THREADS}`,
-        ...[STREAM, REQUESTS, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`, `KV_${BUCKETS.addressable}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
+        ...[STREAM, REQUESTS, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`, `KV_${BUCKETS.addressable}`, `KV_${BUCKETS.retired}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
         `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}.>`,

@@ -1,3 +1,4 @@
+import { withRetirement } from './member-state.mjs';
 import { requireWithinLimit } from './text-limit.mjs';
 
 /**
@@ -140,9 +141,12 @@ import { requireWithinLimit } from './text-limit.mjs';
  * - `memberState(member)` resolves to `{ state, since?, means }`, the member's state now (`stateOf`) and
  *   what it means (`meaningOfState`), with the
  *   recorded harness process checked on this host; `since` is absent where it is unknown.
+ * - `successorOf(member)` resolves to the member that takes the place of `member`, where the grants retire it, to any
+ *   caller, and undefined where they do not, as for a member they do not define. It follows the grants tables as
+ *   `members` does.
  * - `members(reader)` resolves to whom `reader` may address, in the order of their ids as text, each
- *   `{ id, project?, effort?, role?, files?, recorded?, state, since? }`: what its entry in the grants says of it,
- *   `recorded` where `reader` may record its messages, and its state now. It follows the grants tables as they change, on the networked board once the
+ *   `{ id, project?, effort?, role?, files?, recorded?, state, since?, retiredTo? }`: what its entry in the grants says of it,
+ *   `recorded` where `reader` may record its messages, its state now, and its successor where it is retired. It follows the grants tables as they change, on the networked board once the
  *   forwarder has published them. It refuses `not-granted` for a reader the grants do not define, and
  *   on the networked board for one no forwarder has published a list for.
  * - `heartbeat(member, ttl)` renews a waiter lease for a member with no harness, `ttl` milliseconds
@@ -185,7 +189,7 @@ import { requireWithinLimit } from './text-limit.mjs';
  * - `threads(reader, { open?, kinds?, project?, effort?, after?, limit? })` resolves to
  *   `{ threads, next?, total? }`, one page of the threads the reader has a post in, sent or received,
  *   the one with the latest post first: each as the reader has it (`threadFor`), with `participants` the
- *   others in it, each `{ id, project?, effort?, role?, state, since? }`, its fields those `members` lists
+ *   others in it, each `{ id, project?, effort?, role?, state, since?, retiredTo? }`, its fields those `members` lists
  *   it with. What it is asked for is read as `listingAsked` says, and refuses `bad-position` so; `next` is what
  *   the next page is asked for as `after`, absent on the last. `total`, on the first page of a listing
  *   of `open` threads alone, is `{ threads, unread }`: how many threads match and how many of those
@@ -212,11 +216,11 @@ import { requireWithinLimit } from './text-limit.mjs';
  *
  * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, runSuperseded: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function,
- *   memberState: Function, members: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
+ *   memberState: Function, successorOf: Function, members: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
  *   armedReceiver: Function, unreadCount: Function, lastWake: Function, turn: Function, changeTurn: Function, threads: Function, thread: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'runSuperseded', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'members', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'runSuperseded', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'successorOf', 'members', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations
@@ -243,6 +247,20 @@ export function asPort(implementation) {
 export async function postMessage(port, message) {
   requireWithinLimit(message.text);
   return port.post(message);
+}
+
+/**
+ * An answer about what a member is doing, with whom it is retired to where it is: the one way every command
+ * and door that gives such an answer says so.
+ *
+ * @template T
+ * @param {BoardPort} port
+ * @param {MemberId} member
+ * @param {T} answer as `withRetirement` takes it
+ * @returns {Promise<ReturnType<typeof withRetirement<T>>>}
+ */
+export async function saidOfMember(port, member, answer) {
+  return withRetirement(answer, { member, successor: await port.successorOf(member) });
 }
 
 /**

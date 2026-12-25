@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { refuseUnlessMayAddress, refuseWhereRetired } from '../src/addressing.mjs';
+import { refuseUnlessMayAddress, refuseUnlessTaken, refuseWhereRetired } from '../src/addressing.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
@@ -24,4 +24,17 @@ test('A51 a post to a retired member is refused retired, in words that name its 
     () => refuseWhereRetired(critic, lead),
     refusedWith('retired', 'run/critic is retired and takes no posts; run/lead takes the place of run/critic: any other member writes to run/lead instead, which takes a grant to address it'),
   );
+});
+
+test('A51 a post is refused for its recipient\'s retirement only where its sender may address the member and the board does not hold it', () => {
+  const refusedFor = (given) => {
+    try {
+      refuseUnlessTaken({ from: outsider, to: critic, mayAddress: true, successor: lead, isHeld: false, ...given });
+      return undefined;
+    } catch ({ code, message }) {
+      return [code, message.includes('run/lead')];
+    }
+  };
+  assert.deepEqual([{}, { isHeld: true }, { successor: undefined }].map(refusedFor), [['retired', true], undefined, undefined]);
+  assert.deepEqual([{ mayAddress: false }, { mayAddress: false, isHeld: true }].map(refusedFor), [['not-granted', false], ['not-granted', false]]);
 });

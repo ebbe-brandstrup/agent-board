@@ -2695,6 +2695,11 @@ function retirementsOf(stated, defined) {
 function whereToWriteInstead(retired, successor) {
   return `${successor} takes the place of ${retired}: any other member writes to ${successor} instead, which takes a grant to address it`;
 }
+var WHAT_RETIRING_DOES = "is retired: a message posted to it is refused, and what it had not read is returned to its senders";
+function meaningOfRetirement(member, successor) {
+  return `${member} ${WHAT_RETIRING_DOES}; ${whereToWriteInstead(member, successor)}.`;
+}
+var MEANING_OF_THE_RETIRED = `A member with a \`retiredTo\` ${WHAT_RETIRING_DOES}; \`retiredTo\` names the successor that takes its place: any other member writes to the successor instead, which takes a grant to address it.`;
 function endOfChain(member, statements, defined) {
   const chain = /* @__PURE__ */ new Set([member]);
   for (const current of chain) {
@@ -3246,6 +3251,149 @@ function harnessProcessGiven(text2) {
   }
 }
 
+// src/lease.mjs
+function leaseUntil(now, length) {
+  return timeText(now + length);
+}
+function isLive(until, now) {
+  return until !== void 0 && msOfTime(until) > now;
+}
+
+// src/session-id.mjs
+var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+var CONSTRUCTION3 = /* @__PURE__ */ Symbol("SessionId construction");
+var SessionId = class _SessionId {
+  /** @type {string} the id; an own field, so ids compare structurally */
+  text;
+  /** Set only by the constructor, so no object built another way passes as a session id. */
+  #brand = true;
+  /** Not for callers: a session id is made by `parse`. */
+  constructor(construction, text2) {
+    if (construction !== CONSTRUCTION3) throw new BoardRefusal("bad-invocation", "a session id is made by SessionId.parse");
+    this.text = text2;
+    Object.freeze(this);
+  }
+  /**
+   * @param {unknown} text
+   * @returns {SessionId}
+   * @throws {BoardRefusal} `bad-invocation` for anything outside the grammar
+   */
+  static parse(text2) {
+    if (typeof text2 !== "string" || !SESSION_ID.test(text2)) {
+      throw new BoardRefusal("bad-invocation", `a session id is a letter or digit, then letters, digits, "_" and "-", at most 128 in all, not ${JSON.stringify(text2) ?? "nothing"}`);
+    }
+    return new _SessionId(CONSTRUCTION3, text2);
+  }
+  /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` */
+  static isSessionId(value) {
+    return typeof value === "object" && value !== null && #brand in value;
+  }
+  toString() {
+    return this.text;
+  }
+  toJSON() {
+    return this.text;
+  }
+  /** @param {unknown} other @returns {boolean} whether `other` is a session id with the same text */
+  equals(other) {
+    return _SessionId.isSessionId(other) && other.toString() === this.text;
+  }
+};
+var HEARTBEAT_SESSION = "_board-heartbeat";
+function requireRecordedSession(text2) {
+  if (text2 !== HEARTBEAT_SESSION) SessionId.parse(text2);
+  return text2;
+}
+function requireSessionId(value) {
+  if (!SessionId.isSessionId(value)) throw new BoardRefusal("bad-record", "a session id value is needed");
+  return value;
+}
+
+// src/member-record.mjs
+var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", renewedAt: "time?", harness: "object?", ended: "time?", layerChangedAt: "time?" };
+var RECORD = {
+  key: "turn",
+  kinds: {
+    in: { ...BASELINE_FIELDS, turnSince: "time", turnUntil: "time", turnHarness: "object?" },
+    out: { ...BASELINE_FIELDS, turnSince: "time?" }
+  }
+};
+var REFUSAL4 = { code: "bad-record", what: "a member's record" };
+function serialiseMemberRecord(record) {
+  return JSON.stringify(record);
+}
+function parseMemberRecord(text2) {
+  return recordOf(parsedJson(text2, REFUSAL4));
+}
+function recordOf(plain) {
+  const fields = kinded(plain, RECORD, REFUSAL4);
+  refuseHalfALease(fields);
+  holding(REFUSAL4, () => requireRecordedSession(fields.session));
+  if (fields.waiter !== void 0) holding(REFUSAL4, () => BoardId.parse(fields.waiter));
+  const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
+  const turnHarness = fields.turnHarness === void 0 ? {} : { turnHarness: harnessProcessOf(fields.turnHarness) };
+  return Object.freeze({ ...fields, ...harness, ...turnHarness });
+}
+function refuseHalfALease({ waiter, waiterEnded, until, waiterSince }) {
+  if (waiterEnded === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
+  throw new BoardRefusal(REFUSAL4.code, `${REFUSAL4.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
+}
+function isTurnOfItsProcess(record) {
+  return mayBeSameProcess(record.harness, record.turnHarness);
+}
+function armedReceiverOf(record) {
+  return record?.waiter === void 0 ? void 0 : BoardId.parse(record.waiter);
+}
+
+// src/member-state.mjs
+var PRESENT = /* @__PURE__ */ new Set(["working", "listening"]);
+function stateOf(record, { now, harnessLives: harnessLives2 }) {
+  if (record === void 0) return stateAnswer("deaf", void 0, false);
+  if (isOffline(record, harnessLives2)) return stateAnswer("offline", offlineSince(record, now), false);
+  const waiterAttached = isLive(record.until, now);
+  if (isInLiveTurn(record, now)) return stateAnswer("working", record.turnSince, waiterAttached);
+  if (waiterAttached) return stateAnswer("listening", latest(lastTurnEnd(record), record.waiterSince), true);
+  return stateAnswer("deaf", latest(lastSignOfLife(record, now), lastTurnEnd(record)), false);
+}
+function presenceOf(record, reading) {
+  if (!PRESENT.has(stateOf(record, reading).state)) return { present: false };
+  const leases = [record.until, isInLiveTurn(record, reading.now) ? record.turnUntil : void 0].filter((until) => isLive(until, reading.now));
+  return { present: true, until: latest(...leases) };
+}
+function answerOfPresence(presence) {
+  return presence.present ? presence : { ...presence, means: MEANING_OF_ABSENCE };
+}
+function withRetirement(answer, { member, successor }) {
+  return successor === void 0 ? answer : { ...answer, retiredTo: successor, means: meaningOfRetirement(member, successor) };
+}
+function isOffline(record, harnessLives2) {
+  return harnessLives2 === "gone" || record.ended !== void 0;
+}
+function offlineSince(record, now) {
+  return record.ended ?? lastSignOfLife(record, now);
+}
+function lastSignOfLife(record, now) {
+  return latest(waiterEnd(record, now), record.waiterSince, record.renewedAt, record.turnSince, record.layerChangedAt);
+}
+function waiterEnd(record, now) {
+  if (record.waiterEnded !== void 0) return record.waiterEnded;
+  return isLive(record.until, now) ? void 0 : record.until;
+}
+function isInLiveTurn(record, now) {
+  return record.turn === "in" && isLive(record.turnUntil, now) && isTurnOfItsProcess(record);
+}
+function lastTurnEnd(record) {
+  if (record.turn === "in") return isTurnOfItsProcess(record) ? record.turnUntil : void 0;
+  return record.turnSince;
+}
+function latest(...times) {
+  const known = times.filter((time) => time !== void 0);
+  return known.length === 0 ? void 0 : known.reduce((later, time) => msOfTime(time) > msOfTime(later) ? time : later);
+}
+function stateAnswer(state, since, waiterAttached) {
+  return since === void 0 ? { state, waiterAttached } : { state, since, waiterAttached };
+}
+
 // src/text-limit.mjs
 var MAX_TEXT_BYTES = 1024 * 1024;
 function requireWithinLimit(text2) {
@@ -3257,7 +3405,7 @@ function requireWithinLimit(text2) {
 }
 
 // src/adapter.mjs
-var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "runSuperseded", "commitWake", "releaseHandOver", "markRead", "recordInTheLog", "heartbeat", "recordBaseline", "recordLayer", "memberState", "members", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "turn", "changeTurn", "threads", "thread", "records", "mayPost"]);
+var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "runSuperseded", "commitWake", "releaseHandOver", "markRead", "recordInTheLog", "heartbeat", "recordBaseline", "recordLayer", "memberState", "successorOf", "members", "facts", "present", "ownPresence", "posts", "show", "armedReceiver", "lastWake", "turn", "changeTurn", "threads", "thread", "records", "mayPost"]);
 function asPort(implementation) {
   const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== "function");
   if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(", ")}`);
@@ -3266,6 +3414,9 @@ function asPort(implementation) {
 async function postMessage(port, message) {
   requireWithinLimit(message.text);
   return port.post(message);
+}
+async function saidOfMember(port, member, answer) {
+  return withRetirement(answer, { member, successor: await port.successorOf(member) });
 }
 async function listenOnce(port, member, wait2) {
   const taken2 = await port.take(member, wait2);
@@ -3280,6 +3431,10 @@ async function listenOnce(port, member, wait2) {
 // src/addressing.mjs
 function refuseUnlessMayAddress(from, to, mayAddress) {
   if (!mayAddress) throw new BoardRefusal("not-granted", `${from} may not post to ${to}`);
+}
+function refuseUnlessTaken({ from, to, mayAddress, successor, isHeld: isHeld3 }) {
+  refuseUnlessMayAddress(from, to, mayAddress);
+  if (!isHeld3) refuseWhereRetired(to, successor);
 }
 function refuseWhereRetired(to, successor) {
   if (successor !== void 0) throw new BoardRefusal("retired", `${to} is retired and takes no posts; ${whereToWriteInstead(to, successor)}`);
@@ -3491,7 +3646,7 @@ var REQUESTS = {
 };
 var MEMBER_FIELDS2 = ["to", "recordFrom"];
 var ID_FIELDS = ["replyTo", "thread"];
-var REFUSAL4 = { code: "bad-record", what: "an outbox request" };
+var REFUSAL5 = { code: "bad-record", what: "an outbox request" };
 var ANY_ID = "0".repeat(26);
 var LONGEST_FILING = [...FILED_BY].sort((a, b) => b.length - a.length)[0];
 var MAX_REQUEST_BYTES = Buffer.byteLength(serialiseRequest(postRequest({
@@ -3559,7 +3714,7 @@ var FILE_REFUSALS = {
   "too-large": "holds a text over the limit"
 };
 function checkedRequest(plain) {
-  const fields = kinded(plain, { key: "kind", kinds: REQUESTS }, REFUSAL4);
+  const fields = kinded(plain, { key: "kind", kinds: REQUESTS }, REFUSAL5);
   for (const name of MEMBER_FIELDS2.filter((each) => each in fields)) fields[name] = MemberId.parse(fields[name]);
   for (const name of ID_FIELDS.filter((each) => each in fields)) fields[name] = BoardId.parse(fields[name]);
   if (fields.kind === "post") checkPostRequest(fields);
@@ -3607,14 +3762,6 @@ function samePost(held, given4) {
 }
 function idReused(id) {
   return new BoardRefusal("id-reused", `the board holds a different post under the id ${id}; post again under another id, or under this id with the same sender, recipient, parent, thread, fields, attachments and text`);
-}
-
-// src/lease.mjs
-function leaseUntil(now, length) {
-  return timeText(now + length);
-}
-function isLive(until, now) {
-  return until !== void 0 && msOfTime(until) > now;
 }
 
 // src/harness-process.mjs
@@ -3769,8 +3916,8 @@ function leaseSlice(length) {
 function forwarderAskDue({ askedAt, now, every }) {
   return askedAt === void 0 || now - askedAt >= every;
 }
-var RECORD = { holder: "text", until: "time", pid: "text?", host: "text?", startedAt: "text?", released: "time?", failed: "text?", predecessors: "list?", checked: "positive-integer?" };
-var REFUSAL5 = { code: "bad-record", what: "a forwarder's record" };
+var RECORD2 = { holder: "text", until: "time", pid: "text?", host: "text?", startedAt: "text?", released: "time?", failed: "text?", predecessors: "list?", checked: "positive-integer?" };
+var REFUSAL6 = { code: "bad-record", what: "a forwarder's record" };
 function forwarderRecord(holder, now, length, pid, { identity, predecessors = [], checked } = {}) {
   return Object.freeze({
     holder,
@@ -3808,8 +3955,8 @@ function parseForwarderRecord(text2) {
   } catch (error) {
     throw new BoardRefusal("bad-record", `a forwarder's record is JSON: ${error.message}`);
   }
-  const record = shaped(plain, RECORD, REFUSAL5);
-  if (record.predecessors !== void 0) record.predecessors = record.predecessors.map((each) => Object.freeze(shaped(each, PROCESS, REFUSAL5)));
+  const record = shaped(plain, RECORD2, REFUSAL6);
+  if (record.predecessors !== void 0) record.predecessors = record.predecessors.map((each) => Object.freeze(shaped(each, PROCESS, REFUSAL6)));
   return Object.freeze(record);
 }
 var PROCESS = { host: "text", pid: "positive-integer", startedAt: "text" };
@@ -4147,7 +4294,7 @@ function mayShow(grants, reader, message) {
 var LIST = { members: "list" };
 var LISTED = { id: "text", project: "line?", effort: "line?", role: "line?", files: "object?", recorded: "boolean?" };
 var FILES2 = { at: "path", seen: "path" };
-var REFUSAL6 = { code: "bad-record", what: "a member's list of whom it may address" };
+var REFUSAL7 = { code: "bad-record", what: "a member's list of whom it may address" };
 function memberListOf(grants, reader) {
   refuseUnlessDefined(grants, reader);
   return addressable(grants, reader).map((id) => {
@@ -4159,156 +4306,26 @@ function serialiseMemberList(list) {
   return JSON.stringify({ members: list });
 }
 function parseMemberList(text2) {
-  return shaped(parsedJson(text2, REFUSAL6), LIST, REFUSAL6).members.map((entry) => {
-    const { id, files, ...fields } = shaped(entry, LISTED, REFUSAL6);
+  return shaped(parsedJson(text2, REFUSAL7), LIST, REFUSAL7).members.map((entry) => {
+    const { id, files, ...fields } = shaped(entry, LISTED, REFUSAL7);
     return Object.freeze({
-      id: holding(REFUSAL6, () => MemberId.parse(id)),
+      id: holding(REFUSAL7, () => MemberId.parse(id)),
       ...fields,
-      ...files === void 0 ? {} : { files: Object.freeze(shaped(files, FILES2, REFUSAL6)) }
+      ...files === void 0 ? {} : { files: Object.freeze(shaped(files, FILES2, REFUSAL7)) }
     });
   });
 }
-async function withStates(list, memberState) {
+async function withStates(list, { memberState, successorOf: successorOf2 }) {
   return Promise.all(list.map(async (member) => {
-    const { state, since } = await memberState(member.id);
-    return { ...member, state, ...since === void 0 ? {} : { since } };
+    const [{ state, since }, successor] = await Promise.all([memberState(member.id), successorOf2(member.id)]);
+    return { ...member, state, ...since === void 0 ? {} : { since }, ...successor === void 0 ? {} : { retiredTo: successor } };
   }));
 }
 function statesSaid(listed2) {
-  return Object.fromEntries(listed2.map(({ state }) => [state, meaningOfState(state)]));
+  const [retired, others] = [listed2.filter(isRetired), listed2.filter((member) => !isRetired(member))];
+  return { ...Object.fromEntries(others.map(({ state }) => [state, meaningOfState(state)])), ...retired.length === 0 ? {} : { retired: MEANING_OF_THE_RETIRED } };
 }
-
-// src/session-id.mjs
-var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-var CONSTRUCTION3 = /* @__PURE__ */ Symbol("SessionId construction");
-var SessionId = class _SessionId {
-  /** @type {string} the id; an own field, so ids compare structurally */
-  text;
-  /** Set only by the constructor, so no object built another way passes as a session id. */
-  #brand = true;
-  /** Not for callers: a session id is made by `parse`. */
-  constructor(construction, text2) {
-    if (construction !== CONSTRUCTION3) throw new BoardRefusal("bad-invocation", "a session id is made by SessionId.parse");
-    this.text = text2;
-    Object.freeze(this);
-  }
-  /**
-   * @param {unknown} text
-   * @returns {SessionId}
-   * @throws {BoardRefusal} `bad-invocation` for anything outside the grammar
-   */
-  static parse(text2) {
-    if (typeof text2 !== "string" || !SESSION_ID.test(text2)) {
-      throw new BoardRefusal("bad-invocation", `a session id is a letter or digit, then letters, digits, "_" and "-", at most 128 in all, not ${JSON.stringify(text2) ?? "nothing"}`);
-    }
-    return new _SessionId(CONSTRUCTION3, text2);
-  }
-  /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` */
-  static isSessionId(value) {
-    return typeof value === "object" && value !== null && #brand in value;
-  }
-  toString() {
-    return this.text;
-  }
-  toJSON() {
-    return this.text;
-  }
-  /** @param {unknown} other @returns {boolean} whether `other` is a session id with the same text */
-  equals(other) {
-    return _SessionId.isSessionId(other) && other.toString() === this.text;
-  }
-};
-var HEARTBEAT_SESSION = "_board-heartbeat";
-function requireRecordedSession(text2) {
-  if (text2 !== HEARTBEAT_SESSION) SessionId.parse(text2);
-  return text2;
-}
-function requireSessionId(value) {
-  if (!SessionId.isSessionId(value)) throw new BoardRefusal("bad-record", "a session id value is needed");
-  return value;
-}
-
-// src/member-record.mjs
-var BASELINE_FIELDS = { session: "text", waiter: "text?", until: "time?", waiterSince: "time?", waiterEnded: "time?", renewedAt: "time?", harness: "object?", ended: "time?", layerChangedAt: "time?" };
-var RECORD2 = {
-  key: "turn",
-  kinds: {
-    in: { ...BASELINE_FIELDS, turnSince: "time", turnUntil: "time", turnHarness: "object?" },
-    out: { ...BASELINE_FIELDS, turnSince: "time?" }
-  }
-};
-var REFUSAL7 = { code: "bad-record", what: "a member's record" };
-function serialiseMemberRecord(record) {
-  return JSON.stringify(record);
-}
-function parseMemberRecord(text2) {
-  return recordOf(parsedJson(text2, REFUSAL7));
-}
-function recordOf(plain) {
-  const fields = kinded(plain, RECORD2, REFUSAL7);
-  refuseHalfALease(fields);
-  holding(REFUSAL7, () => requireRecordedSession(fields.session));
-  if (fields.waiter !== void 0) holding(REFUSAL7, () => BoardId.parse(fields.waiter));
-  const harness = fields.harness === void 0 ? {} : { harness: harnessProcessOf(fields.harness) };
-  const turnHarness = fields.turnHarness === void 0 ? {} : { turnHarness: harnessProcessOf(fields.turnHarness) };
-  return Object.freeze({ ...fields, ...harness, ...turnHarness });
-}
-function refuseHalfALease({ waiter, waiterEnded, until, waiterSince }) {
-  if (waiterEnded === void 0 ? waiterSince === void 0 || until !== void 0 : waiter !== void 0 && until === void 0 && waiterSince === void 0) return;
-  throw new BoardRefusal(REFUSAL7.code, `${REFUSAL7.what} holds a lease with the time it lapses, or a waiter with its end and no lease`);
-}
-function isTurnOfItsProcess(record) {
-  return mayBeSameProcess(record.harness, record.turnHarness);
-}
-function armedReceiverOf(record) {
-  return record?.waiter === void 0 ? void 0 : BoardId.parse(record.waiter);
-}
-
-// src/member-state.mjs
-var PRESENT = /* @__PURE__ */ new Set(["working", "listening"]);
-function stateOf(record, { now, harnessLives: harnessLives2 }) {
-  if (record === void 0) return stateAnswer("deaf", void 0, false);
-  if (isOffline(record, harnessLives2)) return stateAnswer("offline", offlineSince(record, now), false);
-  const waiterAttached = isLive(record.until, now);
-  if (isInLiveTurn(record, now)) return stateAnswer("working", record.turnSince, waiterAttached);
-  if (waiterAttached) return stateAnswer("listening", latest(lastTurnEnd(record), record.waiterSince), true);
-  return stateAnswer("deaf", latest(lastSignOfLife(record, now), lastTurnEnd(record)), false);
-}
-function presenceOf(record, reading) {
-  if (!PRESENT.has(stateOf(record, reading).state)) return { present: false };
-  const leases = [record.until, isInLiveTurn(record, reading.now) ? record.turnUntil : void 0].filter((until) => isLive(until, reading.now));
-  return { present: true, until: latest(...leases) };
-}
-function answerOfPresence(presence) {
-  return presence.present ? presence : { ...presence, means: MEANING_OF_ABSENCE };
-}
-function isOffline(record, harnessLives2) {
-  return harnessLives2 === "gone" || record.ended !== void 0;
-}
-function offlineSince(record, now) {
-  return record.ended ?? lastSignOfLife(record, now);
-}
-function lastSignOfLife(record, now) {
-  return latest(waiterEnd(record, now), record.waiterSince, record.renewedAt, record.turnSince, record.layerChangedAt);
-}
-function waiterEnd(record, now) {
-  if (record.waiterEnded !== void 0) return record.waiterEnded;
-  return isLive(record.until, now) ? void 0 : record.until;
-}
-function isInLiveTurn(record, now) {
-  return record.turn === "in" && isLive(record.turnUntil, now) && isTurnOfItsProcess(record);
-}
-function lastTurnEnd(record) {
-  if (record.turn === "in") return isTurnOfItsProcess(record) ? record.turnUntil : void 0;
-  return record.turnSince;
-}
-function latest(...times) {
-  const known = times.filter((time) => time !== void 0);
-  return known.length === 0 ? void 0 : known.reduce((later, time) => msOfTime(time) > msOfTime(later) ? time : later);
-}
-function stateAnswer(state, since, waiterAttached) {
-  return since === void 0 ? { state, waiterAttached } : { state, since, waiterAttached };
-}
+var isRetired = ({ retiredTo }) => retiredTo !== void 0;
 
 // src/deep-frozen.mjs
 function deepFrozen(value) {
@@ -4528,11 +4545,25 @@ var BOARD = contractStated({
 async function attached(port, { from, to, id, files }, io2) {
   const post3 = id ?? BoardId.fresh(io2.clock);
   const recipient = (await port.members(from)).find((member) => member.id.equals(to));
-  refuseUnlessMayAddress(from, to, recipient !== void 0);
+  const successor = recipient?.retiredTo;
+  const isHeld3 = successor !== void 0 && id !== void 0 && await isShown(port, from, id);
+  refuseUnlessTaken({ from, to, mayAddress: recipient !== void 0, successor, isHeld: isHeld3 });
   const plan = attachmentPlan({ post: post3, files: recipient.files, paths: files.map(io2.absolutePath) });
-  await io2.copyFiles(recipient.files.at, plan.map(({ copy: copy2 }) => copy2));
+  await io2.copyFiles(recipient.files.at, plan.map(({ copy: copy2 }) => copy2)).catch((error) => {
+    if (!isHeld3 || !isRefusedAs(error, "no-attachments")) throw error;
+  });
   return { id: post3, attachments: plan.map(({ seen }) => seen) };
 }
+async function isShown(port, reader, id) {
+  try {
+    await port.show(reader, id);
+    return true;
+  } catch (error) {
+    if (isRefusedAs(error, "unknown-message")) return false;
+    throw error;
+  }
+}
+var isRefusedAs = (error, code) => error instanceof BoardRefusal && error.code === code;
 var SUBCOMMANDS = commandTable({
   post: {
     form: "--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... <text>",
@@ -4640,11 +4671,11 @@ var SUBCOMMANDS = commandTable({
   heartbeat: {
     form: "--as <id> [--ttl <ms>]",
     does: "Keeps a member that no harness runs listening for --ttl milliseconds, or for the board's presence lease without it. A member whose receiver is listening or whose session is working is left as it is.",
-    prints: "{ present: true, until }, or { present: false, means } where the member is not present after it, as with a --ttl of 0; `means` says what to do.",
+    prints: "{ present: true, until }, or { present: false, means } where the member is not present after it, as with a --ttl of 0; `means` says what to do. Either with `retiredTo`, the successor, where the member is retired, and `means` then says that it is and to write to the successor.",
     refuses: MEMBER_REFUSALS,
     run: async ({ as, ttl }, io2) => {
       const { port, timing } = await io2.board();
-      return answerOfPresence(await port.heartbeat(as, ttl ?? timing.leases.presence));
+      return saidOfMember(port, as, answerOfPresence(await port.heartbeat(as, ttl ?? timing.leases.presence)));
     }
   },
   facts: {
@@ -4657,24 +4688,28 @@ var SUBCOMMANDS = commandTable({
   present: {
     form: "<id>",
     does: "Looks whether the member <id> is present: in a turn, or listening.",
-    prints: "{ present: true }, or { present: false, means }, `means` saying what that means for a message posted to the member and what to do.",
+    prints: "{ present: true }, or { present: false, means }, `means` saying what that means for a message posted to the member and what to do. Either with `retiredTo`, the successor, where the member is retired, and `means` then says that it is and to write to the successor.",
     refuses: BOARD_REFUSALS,
     run: async ({ id }, io2) => {
-      const { present } = await (await io2.port()).present(id);
-      return answerOfPresence({ present });
+      const port = await io2.port();
+      const { present } = await port.present(id);
+      return saidOfMember(port, id, answerOfPresence({ present }));
     }
   },
   state: {
     form: "<id>",
     does: "Looks up what the member <id> is doing, to judge what becomes of a message posted to it.",
-    prints: "{ state, since, means }: `working` in a turn, `listening` for messages, `deaf` with neither, or `offline` once its harness has ended; `since` is left out where it is unknown; `means` says what the state means for a message posted now, and what to do.",
+    prints: "{ state, since, means }: `working` in a turn, `listening` for messages, `deaf` with neither, or `offline` once its harness has ended; `since` is left out where it is unknown; `means` says what the state means for a message posted now, and what to do. With `retiredTo`, the successor, where the member is retired, whatever its session is doing, and `means` then says that it is and to write to the successor.",
     refuses: BOARD_REFUSALS,
-    run: async ({ id }, io2) => (await io2.port()).memberState(id)
+    run: async ({ id }, io2) => {
+      const port = await io2.port();
+      return saidOfMember(port, id, await port.memberState(id));
+    }
   },
   members: {
     form: "--as <id>",
     does: "Lists the members that <id> may post to, to choose a recipient by who it is and by whether it is there to read. A grant of a prefix covers every member under it, one defined later and <id> itself included.",
-    prints: "{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, recorded, state, since }, where a field its grants entry does not give is left out, as is `since` where it is unknown; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `recorded` is true where the grants let you record its messages, as a session does what its owner types; `state` is as `board state` gives it, and `means` says once, for each state among them, what it means for a message posted now, and what to do.",
+    prints: "{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, recorded, state, since, retiredTo }, where a field its grants entry does not give is left out, as is `since` where it is unknown and `retiredTo` where the member is not retired; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `recorded` is true where the grants let you record its messages, as a session does what its owner types; `state` is as `board state` gives it; `retiredTo` is the successor of a retired member; and `means` says once, for each state among those not retired, what it means for a message posted now, and what to do, and under `retired`, where any is, what being retired means.",
     refuses: { ...BOARD_REFUSALS, "not-granted": "the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential" },
     run: async ({ as }, io2) => {
       const members = await (await io2.port()).members(as);
@@ -7201,11 +7236,10 @@ function kindAsking(asks) {
 }
 function checkPost({ record, grants, owner, id, request }) {
   const given4 = givenPost(id, owner, request);
-  if (request.recordFrom === void 0) refuseUnlessMayAddress(owner, request.to, mayPost(grants, owner, request.to));
-  else refuseUnlessMayRecord(grants, owner, request);
   const held = record.addressed(id);
+  if (request.recordFrom !== void 0) refuseUnlessMayRecord(grants, owner, request);
+  else refuseUnlessTaken({ from: owner, to: request.to, mayAddress: mayPost(grants, owner, request.to), successor: successorOf(grants, request.to), isHeld: held !== void 0 });
   if (held === void 0) {
-    if (request.recordFrom === void 0) refuseWhereRetired(request.to, successorOf(grants, request.to));
     if (request.attachments !== void 0) refuseUnlessAttached({ post: id, files: filesOf(grants, request.to), attachments: request.attachments });
     if (request.thread !== void 0) refuseUnlessMayJoin(record, request.thread, { id, ...given4 });
     return;
@@ -7508,10 +7542,10 @@ function isParty(member, address) {
 function threadStandIn(id) {
   return Object.freeze({ id, unreadable: `the board cannot read what it keeps of the thread ${id} for a listing; \`board thread ${id}\` gives its posts` });
 }
-async function threadsShown(reader, threads3, { listed: listed2, memberState }) {
+async function threadsShown(reader, threads3, { listed: listed2, lookUps }) {
   const fields = new Map(listed2.map(({ id, project, effort, role }) => [id.toString(), { project, effort, role }]));
   const others = new Map(threads3.flatMap(({ participants = [] }) => participants).filter((member) => !member.equals(reader)).map((member) => [member.toString(), { id: member, ...given2(fields.get(member.toString())) }]));
-  const shown = new Map((await withStates([...others.values()], memberState)).map((member) => [member.id.toString(), member]));
+  const shown = new Map((await withStates([...others.values()], lookUps)).map((member) => [member.id.toString(), member]));
   return threads3.map((thread2) => isStandIn(thread2) ? thread2 : { ...thread2, participants: thread2.participants.map((member) => shown.get(member.toString())).filter((member) => member !== void 0) });
 }
 var given2 = (fields = {}) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== void 0));
@@ -7536,9 +7570,10 @@ async function threadGiven(folder, reader, thread2) {
 }
 async function threads(folder, reader, given4, memberState) {
   const asked = listingAsked(given4);
-  const listed2 = memberListOf(await readGrants(folder.grants), reader);
+  const grants = await readGrants(folder.grants);
+  const listed2 = memberListOf(grants, reader);
   const page = await threadsGiven(folder, reader, asked);
-  return { ...page, threads: await threadsShown(reader, page.threads, { listed: listed2, memberState }) };
+  return { ...page, threads: await threadsShown(reader, page.threads, { listed: listed2, lookUps: { memberState, successorOf: async (member) => successorOf(grants, member) } }) };
 }
 
 // src/local/adapter.mjs
@@ -7560,7 +7595,11 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
     memberState: members.memberState,
-    members: async (reader) => withStates(memberListOf(await readGrants(folder.grants), reader), members.memberState),
+    successorOf: async (member) => successorOf(await readGrants(folder.grants), member),
+    members: async (reader) => {
+      const grants = await readGrants(folder.grants);
+      return withStates(memberListOf(grants, reader), { memberState: members.memberState, successorOf: async (member) => successorOf(grants, member) });
+    },
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
     ownPresence: members.ownPresence,
@@ -19761,7 +19800,7 @@ function withCalls(nc, calls) {
 var STREAM = "BOARD";
 var REQUESTS2 = "REQUESTS";
 var THREADS2 = "THREADS";
-var BUCKETS = Object.freeze({ presence: "presence", unread: "unread", wakes: "wakes", turns: "turns", addressable: "addressable", forwarders: "forwarders", issued: "issued" });
+var BUCKETS = Object.freeze({ presence: "presence", unread: "unread", wakes: "wakes", turns: "turns", addressable: "addressable", retired: "retired", forwarders: "forwarders", issued: "issued" });
 var MARKER_TTL = "1s";
 var REQUEST_NAME_HEADER = "Board-Request";
 var SLOTS = MAX_OUTBOX_ENTRIES;
@@ -19786,6 +19825,7 @@ function bucketOptions() {
     [BUCKETS.wakes]: { history: 1, allow_direct: false },
     [BUCKETS.turns]: { history: 1, allow_direct: false },
     [BUCKETS.addressable]: { history: 1, allow_direct: true },
+    [BUCKETS.retired]: { history: 1, allow_direct: true },
     [BUCKETS.forwarders]: { history: 1, allow_direct: true, markerTTL: 1e3 },
     [BUCKETS.issued]: { history: 1, allow_direct: true }
   };
@@ -20720,7 +20760,8 @@ function permissionsFor(grants, member) {
     `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownUnread}`,
-    `${API}.DIRECT.GET.KV_${BUCKETS.addressable}.$KV.${BUCKETS.addressable}.${key}`
+    `${API}.DIRECT.GET.KV_${BUCKETS.addressable}.$KV.${BUCKETS.addressable}.${key}`,
+    `${API}.DIRECT.GET.KV_${BUCKETS.retired}.>`
   ];
   return { pub: { allow }, sub: { allow: [`${SUBJECTS.inboxPrefix(member)}.>`] } };
 }
@@ -20750,6 +20791,7 @@ function forwarderPermissions() {
         "thread.>",
         `$KV.${BUCKETS.forwarders}.>`,
         `$KV.${BUCKETS.addressable}.>`,
+        `$KV.${BUCKETS.retired}.>`,
         `$KV.${BUCKETS.unread}.>`,
         `${API}.CONSUMER.CREATE.KV_${BUCKETS.unread}`,
         ...["INFO", "DELETE"].map((verb) => `${API}.CONSUMER.${verb}.KV_${BUCKETS.unread}.*`),
@@ -20760,7 +20802,7 @@ function forwarderPermissions() {
         `${API}.DIRECT.GET.${THREADS2}.>`,
         `${API}.STREAM.MSG.DELETE.${REQUESTS2}`,
         `${API}.STREAM.MSG.DELETE.${THREADS2}`,
-        ...[STREAM, REQUESTS2, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`, `KV_${BUCKETS.addressable}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
+        ...[STREAM, REQUESTS2, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`, `KV_${BUCKETS.addressable}`, `KV_${BUCKETS.retired}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
         `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}.>`
@@ -21106,6 +21148,24 @@ function anotherForm(server, { form }, advice) {
   return new BoardRefusal("bad-record", `the board at ${server} ${says}: ${advice}`);
 }
 
+// src/nats/issued-members.mjs
+function issuedMembers() {
+  const members = /* @__PURE__ */ new Map();
+  let next = 1;
+  return {
+    since: async (client, sayFault) => {
+      for (; ; ) {
+        const entry = await client.first(`KV_${BUCKETS.issued}`, `$KV.${BUCKETS.issued}.>`, next);
+        if (entry === null) break;
+        next = entry.seq + 1;
+        const { value: member } = readOr(entry.subject, () => SUBJECTS.issuedMember(entry.subject.slice(`$KV.${BUCKETS.issued}.`.length)), sayFault);
+        if (member !== void 0) members.set(member.toString(), member);
+      }
+      return [...members.values()];
+    }
+  };
+}
+
 // src/nats/key-revisions.mjs
 async function writtenOnRevision(client, { bucket, key, revision, text: text2 }, readBack) {
   try {
@@ -21128,41 +21188,57 @@ async function listedEntryOf(client, { bucket, key }) {
   return entry;
 }
 
-// src/nats/member-lists.mjs
-var PREFIX = `$KV.${BUCKETS.addressable}.`;
-var NO_LIST = "";
+// src/nats/published-keys.mjs
+var NOTHING = "";
 var unknown = async () => ({ text: void 0, revision: 0 });
-function listsToWrite(grants, held) {
-  const given4 = new Map([...grants.members.keys()].map((id) => MemberId.parse(id)).map((member) => [SUBJECTS.memberKey(member), serialiseMemberList(memberListOf(grants, member))]));
-  const dropped = [...held.keys()].filter((key) => !given4.has(key)).map((key) => [key, NO_LIST]);
+function keysToWrite(given4, held) {
+  const dropped = [...held.keys()].filter((key) => !given4.has(key)).map((key) => [key, NOTHING]);
   return [...given4, ...dropped].filter(([key, text2]) => held.get(key)?.text !== text2).map(([key, text2]) => ({ key, text: text2, revision: held.get(key)?.revision ?? 0 }));
 }
-function publishedLists() {
+function publishedKeys(bucket) {
+  const prefix = `$KV.${bucket}.`;
   const held = /* @__PURE__ */ new Map();
   let next = 1;
   return {
-    follow: async (client) => {
+    follow: async (client, progressed) => {
       for (; ; ) {
-        const entry = await client.first(`KV_${BUCKETS.addressable}`, `${PREFIX}>`, next);
+        const entry = await client.first(`KV_${bucket}`, `${prefix}>`, next);
         if (entry === null) return;
         next = entry.seq + 1;
-        held.set(entry.subject.slice(PREFIX.length), { text: textOf(entry), revision: entry.seq });
+        held.set(entry.subject.slice(prefix.length), { text: textOf(entry), revision: entry.seq });
+        await progressed();
       }
     },
-    publish: async (client, grants, progressed) => {
-      for (const write of listsToWrite(grants, held)) {
-        await writtenOnRevision(client, { bucket: BUCKETS.addressable, ...write }, unknown);
+    publish: async (client, given4, progressed) => {
+      for (const write of keysToWrite(given4, held)) {
+        await writtenOnRevision(client, { bucket, ...write }, unknown);
         await progressed();
       }
     }
   };
 }
+
+// src/nats/member-lists.mjs
+function listsGiven(grants) {
+  return new Map([...grants.members.keys()].map((id) => MemberId.parse(id)).map((member) => [SUBJECTS.memberKey(member), serialiseMemberList(memberListOf(grants, member))]));
+}
 async function publishedListFor(client) {
-  const entry = await client.get(`KV_${BUCKETS.addressable}`, `${PREFIX}${SUBJECTS.memberKey(client.member)}`);
-  const text2 = entry === null ? NO_LIST : textOf(entry);
-  if (text2 === NO_LIST) throw new BoardRefusal("not-granted", `the board's forwarder has published no list for ${client.member}: the grants do not define it, or no forwarder has run since they did`);
+  const entry = await client.get(`KV_${BUCKETS.addressable}`, `$KV.${BUCKETS.addressable}.${SUBJECTS.memberKey(client.member)}`);
+  const text2 = entry === null ? NOTHING : textOf(entry);
+  if (text2 === NOTHING) throw new BoardRefusal("not-granted", `the board's forwarder has published no list for ${client.member}: the grants do not define it, or no forwarder has run since they did`);
   if (text2 === void 0) throw new BoardRefusal("bad-record", `the list published for ${client.member} cannot be read`);
   return parseMemberList(text2);
+}
+
+// src/nats/retirements.mjs
+function retirementsGiven(grants) {
+  return new Map(retiredMembers(grants).map(({ member, successor }) => [SUBJECTS.memberKey(member), successor.toString()]));
+}
+async function publishedSuccessorOf(client, member) {
+  const entry = await client.get(`KV_${BUCKETS.retired}`, `$KV.${BUCKETS.retired}.${SUBJECTS.memberKey(member)}`);
+  if (entry === null) return void 0;
+  const text2 = entry.string();
+  return text2 === NOTHING ? void 0 : holding({ code: "bad-record", what: `the successor published for ${member}` }, () => MemberId.parse(text2));
 }
 
 // src/nats/record.mjs
@@ -21501,7 +21577,8 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
   const issued = issuedMembers();
   const settled = settledRetirements();
   const awaited = awaitedMessages(settled);
-  const lists = publishedLists();
+  const lists = publishedKeys(BUCKETS.addressable);
+  const retirements = publishedKeys(BUCKETS.retired);
   const sayFault = sayingOnce(emit2);
   const putRecord = () => connection.whileOpen(async (client) => {
     const records2 = await client.bucket(BUCKETS.forwarders);
@@ -21517,7 +21594,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
     },
     open: async () => {
     },
-    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsFolder: grants, issued, settled, awaited, lists, sayFault, progressed, stopped }, timing)),
+    pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsFolder: grants, issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing)),
     renew: putRecord,
     outlives: isConnectionLost,
     release: async () => {
@@ -21545,30 +21622,36 @@ async function forwarderRecords(client) {
   }
   return found;
 }
-async function forwardOnce2(client, { grantsFolder, issued, settled, awaited, lists, sayFault, progressed, stopped }, timing) {
+var [THE_LISTS, THE_RETIREMENTS] = ["the lists of whom each member may address", "the successors of retired members"];
+async function forwardOnce2(client, { grantsFolder, issued, settled, awaited, lists, retirements, sayFault, progressed, stopped }, timing) {
   const reported = reportedSteps(progressed);
-  const step = (at, work) => steppedPast(work, { at, sayFault, stopped, reported });
-  const theLists = "the lists of whom each member may address";
-  const followed = await step(theLists, () => lists.follow(client));
+  const met = { sayFault, stopped, reported };
+  const followed = await madeInTurn([
+    [THE_LISTS, () => lists.follow(client, reported.progressed)],
+    [THE_RETIREMENTS, () => retirements.follow(client, reported.progressed)]
+  ], met);
   const grants = await readGrants(grantsFolder);
   const nothing = { pass: { recorded: 0, acknowledged: 0, refused: 0 }, faults: grants.faults };
-  if (followed.stopped || (await step(theLists, () => lists.publish(client, grants, reported.progressed))).stopped) return { ...nothing, stopped: true };
+  if (followed.stopped || (await madeInTurn([[THE_LISTS, () => lists.publish(client, listsGiven(grants), reported.progressed)]], met)).stopped) return { ...nothing, stopped: true };
   const decided2 = { ...await decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: timeText(timing.clock.now()) }), faults: grants.faults };
   if (decided2.stopped) return decided2;
-  const { recorded, ...ended2 } = await stepsAfterRequests(client, { grants, settled, awaited, sayFault, progressed, stopped }, timing);
+  const { recorded, ...ended2 } = await stepsAfterRequests(client, { grants, settled, awaited, retirements, sayFault, progressed, stopped }, timing);
   decided2.pass.recorded += recorded;
   return { ...decided2, ...ended2 };
 }
-async function stepsAfterRequests(client, { grants, settled, awaited, sayFault, progressed, stopped }, timing) {
+async function stepsAfterRequests(client, { grants, settled, awaited, retirements, sayFault, progressed, stopped }, timing) {
   const reported = reportedSteps(progressed);
-  const steps = [
+  return madeInTurn([
+    [THE_RETIREMENTS, () => retirements.publish(client, retirementsGiven(grants), reported.progressed)],
     ["the messages of retired members", () => returnedToSenders(natsReturnStore(client, sayFault), { grants, settled, now: timeText(timing.clock.now()), progressed: reported.progressed })],
     ["the messages no session was in reach to read", () => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed: reported.progressed })],
     ["the entries of threads", () => threadsPublished(client, { sayFault, progressed: reported.progressed })]
-  ];
+  ], { sayFault, stopped, reported });
+}
+async function madeInTurn(steps, met) {
   let recorded = 0;
   for (const [at, work] of steps) {
-    const made = await steppedPast(work, { at, sayFault, stopped, reported });
+    const made = await steppedPast(work, { at, ...met });
     if (made.stopped) return { recorded, stopped: true };
     recorded += made.value ?? 0;
   }
@@ -21662,22 +21745,6 @@ function membersToDecide(fromGrants, fromIssued) {
   const named = new Set(fromGrants.map(String));
   return [...fromGrants, ...fromIssued.filter((member) => !named.has(member.toString()))];
 }
-function issuedMembers() {
-  const members = /* @__PURE__ */ new Map();
-  let next = 1;
-  return {
-    since: async (client, sayFault) => {
-      for (; ; ) {
-        const entry = await client.first(`KV_${BUCKETS.issued}`, `$KV.${BUCKETS.issued}.>`, next);
-        if (entry === null) break;
-        next = entry.seq + 1;
-        const { value: member } = readOr(entry.subject, () => SUBJECTS.issuedMember(entry.subject.slice(`$KV.${BUCKETS.issued}.`.length)), sayFault);
-        if (member !== void 0) members.set(member.toString(), member);
-      }
-      return [...members.values()];
-    }
-  };
-}
 var CREDENTIAL = Object.freeze({ verifiedBy: "credential" });
 async function decisionOf(client, request, { owner, grants, now, sayFault }) {
   const entry = { owner, name: nameOf(request, { owner, sayFault }), text: textOf(request) };
@@ -21761,13 +21828,13 @@ function headed(name) {
 
 // src/nats/threads.mjs
 var READ_AT_ONCE = 50;
-async function threads2(client, given4, memberState) {
+async function threads2(client, given4, lookUps) {
   const asked = listingAsked(given4);
   const listed2 = await publishedListFor(client);
   const labels = await labelsListed(client, asked);
   const { given: page, next } = pageOf(labels, asked);
   const entries = (await Promise.all(page.map(({ id }) => entryOf(client, id)))).filter((entry) => entry !== void 0);
-  return { threads: await threadsShown(client.member, entries, { listed: listed2, memberState }), ...next === void 0 ? {} : { next }, ...asked.counted ? { total: totalOf(labels, asked) } : {} };
+  return { threads: await threadsShown(client.member, entries, { listed: listed2, lookUps }), ...next === void 0 ? {} : { next }, ...asked.counted ? { total: totalOf(labels, asked) } : {} };
 }
 async function labelsListed(client, { state, kinds, project, effort }) {
   const listings = await Promise.all(kinds.map((kind) => client.list(THREADS2, SUBJECTS.threadEntriesListed(client.member, { state, kind, project, effort }), { headersOnly: true })));
@@ -21923,6 +21990,8 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
   const as = (operation) => (...args) => connection.whileOpen((opened2) => operation(opened2, ...args));
   const submitting = (operation) => async (...args) => operation(await connection.open(), ...args);
   const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives: harnessLives2 });
+  const successorOf2 = as((client, member) => publishedSuccessorOf(client, requireMemberId(member)));
+  const lookUps = { memberState: members.memberState, successorOf: successorOf2 };
   const port = asPort({
     post: submitting((client, message) => post2(client, connection, message, timing)),
     take: as((client, member, options) => take2(client, member, options, timing)),
@@ -21932,10 +22001,11 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
     memberState: members.memberState,
-    members: as(async (client, reader) => withStates(await listFor(client, reader), members.memberState)),
+    successorOf: successorOf2,
+    members: as(async (client, reader) => withStates(await listFor(client, reader), lookUps)),
     threads: as((client, reader, asked) => {
       requireCaller(client, reader);
-      return threads2(client, asked, members.memberState);
+      return threads2(client, asked, lookUps);
     }),
     thread: as((client, reader, id) => {
       requireCaller(client, reader);

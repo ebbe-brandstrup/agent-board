@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { grantsFrom, grantsFromTables } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { memberListOf, parseMemberList, serialiseMemberList, statesSaid, withStates } from '../src/member-list.mjs';
-import { listsToWrite } from '../src/nats/member-lists.mjs';
+import { listsGiven } from '../src/nats/member-lists.mjs';
+import { keysToWrite } from '../src/nats/published-keys.mjs';
 import { meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
@@ -59,9 +60,20 @@ test('a stored list reads back as it was written, and anything else is refused b
 test("each listed member is given its state and since when, which is left out where it is unknown, and each state among them is explained once", async () => {
   const list = parseMemberList('{"members":[{"id":"run/a","role":"builder"},{"id":"run/b"},{"id":"run/c"}]}');
   const states = { 'run/a': { state: 'working', since: '2026-12-08T10:00:00.000Z', means: 'not given here' }, 'run/b': { state: 'offline', means: '' }, 'run/c': { state: 'offline', means: '' } };
-  const listed = await withStates(list, async (member) => states[member]);
+  const listed = await withStates(list, { memberState: async (member) => states[member], successorOf: async () => undefined });
   assert.deepEqual(plain(listed), [{ id: 'run/a', role: 'builder', state: 'working', since: '2026-12-08T10:00:00.000Z' }, { id: 'run/b', state: 'offline' }, { id: 'run/c', state: 'offline' }]);
   assert.deepEqual(statesSaid(listed), { working: meaningOfState('working'), offline: meaningOfState('offline') });
+});
+
+test('A55 a retired member is listed with its successor, and what its state means is not said for it', async () => {
+  const list = parseMemberList('{"members":[{"id":"run/a"},{"id":"run/b"},{"id":"run/c"}]}');
+  const states = { 'run/a': { state: 'working' }, 'run/b': { state: 'deaf' }, 'run/c': { state: 'offline' } };
+  const successors = { 'run/a': MemberId.parse('run/b'), 'run/c': owner };
+  const listed = await withStates(list, { memberState: async (member) => states[member], successorOf: async (member) => successors[member] });
+  assert.deepEqual(plain(listed), [{ id: 'run/a', state: 'working', retiredTo: 'run/b' }, { id: 'run/b', state: 'deaf' }, { id: 'run/c', state: 'offline', retiredTo: 'owner' }]);
+  const { retired, ...others } = statesSaid(listed);
+  assert.deepEqual(others, { deaf: meaningOfState('deaf') });
+  assert.match(retired, /`retiredTo` is retired: a message posted to it is refused.*`retiredTo` names the successor/);
 });
 
 test("the lists the forwarder writes are those that differ from what is held, each on the revision it was read at, with an empty one for a member the grants no longer define", () => {
@@ -72,7 +84,7 @@ test("the lists the forwarder writes are those that differ from what is held, ea
     ['run.gone', { text: '{"members":[{"id":"owner"}]}', revision: 6 }],
     ['run.gone.before', { text: '', revision: 7 }],
   ]);
-  assert.deepEqual(listsToWrite(grants, held), [
+  assert.deepEqual(keysToWrite(listsGiven(grants), held), [
     { key: 'owner', text: '{"members":[{"id":"run/a"},{"id":"run/b"}]}', revision: 4 },
     { key: 'run.b', text: '{"members":[{"id":"owner"}]}', revision: 0 },
     { key: 'run.gone', text: '', revision: 6 },

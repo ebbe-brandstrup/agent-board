@@ -48,6 +48,10 @@ test("a member's credential reads the list published for it, and no other member
   assert.deepEqual(allowedOf(critic).filter((subject) => subject.includes('addressable')), ['$JS.API.DIRECT.GET.KV_addressable.$KV.addressable.run.critic']);
 });
 
+test('a member looks up any retirement and writes none', () => {
+  assert.deepEqual(allowedOf(critic).filter((subject) => subject.includes('retired')), ['$JS.API.DIRECT.GET.KV_retired.>']);
+});
+
 test('a member granted to address anyone, a prefix that covers no one yet included, is one that may post, as its credential tells', () => {
   const told = grantsFrom({ members: { owner: { address: ['later/*'] }, 'run/builder': { address: ['owner'] }, 'run/watcher': { read: ['owner'] } } });
   assert.deepEqual(['owner', 'run/builder', 'run/watcher'].map((id) => MemberId.parse(id)).map((member) => mayPostUnder(permissionsFor(told, member), member)), [true, true, false]);
@@ -180,9 +184,9 @@ test("a member's listener is the one consumer named for it, on the posts to it, 
   assert.deepEqual(sub.allow, ['_INBOX.run.critic.=.>']);
 });
 
-test("the forwarder writes and reads every member's list", () => {
+test("the forwarder writes and reads every member's list and every retirement", () => {
   const forwarder = forwarderPermissions().pub.allow;
-  for (const subject of ['$KV.addressable.>', '$JS.API.STREAM.MSG.GET.KV_addressable']) assert.ok(forwarder.includes(subject), subject);
+  for (const subject of ['$KV.addressable.>', '$JS.API.STREAM.MSG.GET.KV_addressable', '$KV.retired.>', '$JS.API.STREAM.MSG.GET.KV_retired']) assert.ok(forwarder.includes(subject), subject);
 });
 
 test("the forwarder writes the board and removes requests, and the installation's doors touch only the record of issued keys", () => {
@@ -194,7 +198,7 @@ test("the forwarder writes the board and removes requests, and the installation'
 
 test("the forwarder removes unread entries, and writes no other key of a member's", () => {
   const written = forwarderPermissions().pub.allow.filter((subject) => subject.startsWith('$KV.'));
-  assert.deepEqual(new Set(written), new Set(['$KV.forwarders.>', '$KV.addressable.>', '$KV.unread.>']));
+  assert.deepEqual(new Set(written), new Set(['$KV.forwarders.>', '$KV.addressable.>', '$KV.retired.>', '$KV.unread.>']));
 });
 
 test('the forwarder lists unread entries, and makes a consumer on nothing else', () => {

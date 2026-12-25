@@ -13,7 +13,7 @@ const END_TOLD = "agent-board: the end of your turn was not recorded, as the boa
 /** `board-state` run for Codex's `event`, on a board whose record of a turn event is `recordLayer`; resolves to its answer and how long it took. */
 async function stateOn(event, recordLayer, args = []) {
   const clock = virtualClock();
-  const port = { recordLayer, memberState: async () => ({ state: 'listening' }) };
+  const port = { recordLayer, memberState: async () => ({ state: 'listening' }), successorOf: async () => undefined };
   const io = { env: {}, clock, readStdin: async () => harnessEvent('codex', event), board: async () => ({ port, timing: timingOf(undefined, clock) }), port: async () => port, eventTime: async () => clock.now(), harnessProcess: async () => undefined };
   const startedAt = clock.now();
   const answer = await runSingleCommand('board-state', STATE, ['--as', 'run/critic', '--harness', 'codex', ...args], io);

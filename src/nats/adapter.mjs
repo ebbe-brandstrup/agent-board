@@ -17,6 +17,7 @@ import { factsAnswered, handedItem } from '../unreadable.mjs';
 import { isHeldAt, itemOf, postAt, readableMessage, shownMessage } from './messages.mjs';
 import { postFilters } from './permissions.mjs';
 import { publishedListFor } from './member-lists.mjs';
+import { publishedSuccessorOf } from './retirements.mjs';
 import { withStates } from '../member-list.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { thread, threads } from './threads.mjs';
@@ -83,6 +84,8 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
   /** A submission, whose door settles each step itself, on the connection as it is then, so it knows whether its request may be written. */
   const submitting = (operation) => async (...args) => operation(await connection.open(), ...args);
   const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives });
+  const successorOf = as((client, member) => publishedSuccessorOf(client, requireMemberId(member)));
+  const lookUps = { memberState: members.memberState, successorOf };
   const port = asPort({
     post: submitting((client, message) => post(client, connection, message, timing)),
     take: as((client, member, options) => take(client, member, options, timing)),
@@ -92,8 +95,9 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
     memberState: members.memberState,
-    members: as(async (client, reader) => withStates(await listFor(client, reader), members.memberState)),
-    threads: as((client, reader, asked) => { requireCaller(client, reader); return threads(client, asked, members.memberState); }),
+    successorOf,
+    members: as(async (client, reader) => withStates(await listFor(client, reader), lookUps)),
+    threads: as((client, reader, asked) => { requireCaller(client, reader); return threads(client, asked, lookUps); }),
     thread: as((client, reader, id) => { requireCaller(client, reader); return thread(client, id); }),
     facts: as(facts),
     present: members.present,

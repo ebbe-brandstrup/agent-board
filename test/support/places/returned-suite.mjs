@@ -103,6 +103,16 @@ export function returnedSuite(openBoard) {
       assert.deepEqual(await handed(), [String(kept)]);
     });
 
+    test("A55 a member's successor is given to any member while the table names it, and not once it does not", async ({ signal }) => {
+      const given = async () => (await Promise.all([builder, studioCritic, critic].map((reader) => portAs(reader).successorOf(critic)))).map((successor) => successor && String(successor));
+      const until = (successor) => eventually(signal, given, (all) => all.every((each) => each === successor), `each is given ${successor}`);
+      assert.deepEqual(await given(), [undefined, undefined, undefined]);
+      await board.grant(CRITIC_RETIRED);
+      await until(String(orchestrator));
+      await board.grant(GRANTS);
+      await until(undefined);
+    });
+
     test('A54 a listing of threads counts a returned message as not unread', async ({ signal }) => {
       const listed = (unread) => eventually(signal, () => portAs().threads(critic, { open: true }), ({ threads, total }) => threads.length === 2 && total.unread === unread, `${unread} of the threads are listed unread`);
       const [returned, kept] = [await post('returned'), await post('still unread')];

@@ -62,14 +62,14 @@ export function threadStandIn(id) {
  *
  * @param {MemberId} reader
  * @param {(import('./threads.mjs').Thread | StandIn)[]} threads
- * @param {{ listed: import('./member-list.mjs').ListedMember[], memberState: (member: MemberId) => Promise<{ state: string, since?: string }> }} members
- *   whom the reader may address, whose fields it is shown, and the port's `memberState`
+ * @param {{ listed: import('./member-list.mjs').ListedMember[], lookUps: import('./member-list.mjs').MemberLookUps }} members
+ *   whom the reader may address, whose fields it is shown, and what is asked of each member shown
  * @returns {Promise<object[]>} a stand-in as it is
  */
-export async function threadsShown(reader, threads, { listed, memberState }) {
+export async function threadsShown(reader, threads, { listed, lookUps }) {
   const fields = new Map(listed.map(({ id, project, effort, role }) => [id.toString(), { project, effort, role }]));
   const others = new Map(threads.flatMap(({ participants = [] }) => participants).filter((member) => !member.equals(reader)).map((member) => [member.toString(), { id: member, ...given(fields.get(member.toString())) }]));
-  const shown = new Map((await withStates([...others.values()], memberState)).map((member) => [member.id.toString(), member]));
+  const shown = new Map((await withStates([...others.values()], lookUps)).map((member) => [member.id.toString(), member]));
   return threads.map((thread) => (isStandIn(thread) ? thread : { ...thread, participants: thread.participants.map((member) => shown.get(member.toString())).filter((member) => member !== undefined) }));
 }
 

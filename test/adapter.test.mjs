@@ -25,6 +25,7 @@ function recordingPort({ taken } = {}) {
     recordLayer: async () => undefined,
     memberRecord: async () => undefined,
     memberState: async () => ({ state: 'deaf' }),
+    successorOf: async () => undefined,
     members: async () => [],
     facts: async () => ({}),
     present: async () => ({ present: true }),

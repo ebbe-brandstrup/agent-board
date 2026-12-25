@@ -347,13 +347,13 @@ marker lapses and a forwarder reading on from its place would miss it. The pass 
 request. A fault in it is met as one in returning is. A member's credential may get any key of the
 bucket and write none; the forwarder may write them all.
 
-- [ ] **Failing cases:** in `test/member-list.test.mjs`, `A55 a retired member is listed with its successor, and what its state
+- [x] **Failing cases:** in `test/member-list.test.mjs`, `A55 a retired member is listed with its successor, and what its state
   means is not said for it`; in `test/member-state.test.mjs`, `A55 a retired member's state, presence and heartbeat name its
   successor and say to write to it, whatever its session is doing`, over a working, a deaf and an absent one; in
   `test/nats-retirements.test.mjs`, `what is published is made equal to the tables`: a new, a changed, an undone and an
   unchanged retirement, and one another forwarder undid; `a fault of the board's own work in publishing is said, and the messages are returned`; in `test/nats-permissions.test.mjs`, `a member looks up any retirement and writes none`; in the
   returned suite, since the port suite is at its 400 lines, `A55 a member's successor is given to any member while the table names it, and not once it does not`.
-- [ ] **Run** those files and `test/board-port-local.integration.mjs`, `test/board-port-nats.integration.mjs`,
+- [x] **Run** those files and `test/board-port-local.integration.mjs`, `test/board-port-nats.integration.mjs`,
   `test/nats-provision.integration.mjs`, `test/nats-member-operations.integration.mjs`; fail, implement, green; `node --run
   check:docs`. **Build. Commit.**
 

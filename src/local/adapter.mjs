@@ -5,6 +5,7 @@ import { ownFoldersOf } from './board-folders.mjs';
 import { afterOpening, byTheDeadline, forwarderAskedForEachSlice } from './board-waits.mjs';
 import { localMemberRecords } from './member-records.mjs';
 import { memberRecordOperations } from '../member-records.mjs';
+import { successorOf } from '../grants.mjs';
 import { memberListOf, withStates } from '../member-list.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
@@ -104,7 +105,11 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
     memberState: members.memberState,
-    members: async (reader) => withStates(memberListOf(await readGrants(folder.grants), reader), members.memberState),
+    successorOf: async (member) => successorOf(await readGrants(folder.grants), member),
+    members: async (reader) => {
+      const grants = await readGrants(folder.grants);
+      return withStates(memberListOf(grants, reader), { memberState: members.memberState, successorOf: async (member) => successorOf(grants, member) });
+    },
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
     ownPresence: members.ownPresence,

@@ -17,8 +17,25 @@ export function refuseUnlessMayAddress(from, to, mayAddress) {
 }
 
 /**
- * The refusal of a new post to a retired member. It names the successor, so it is for a sender that may address the
- * member, and it is not asked of a post the board already holds.
+ * The refusal of a post its recipient does not take from its sender, judged alike before the post's files are copied and
+ * as its request is decided. A sender that may not address the recipient is told that alone, and a post the board
+ * already holds is not refused for its recipient's retirement since.
+ *
+ * @param {object} post
+ * @param {import('./member-id.mjs').MemberId} post.from
+ * @param {import('./member-id.mjs').MemberId} post.to
+ * @param {boolean} post.mayAddress as `refuseUnlessMayAddress` takes it
+ * @param {import('./member-id.mjs').MemberId | undefined} post.successor whom `to` is retired to, undefined where it is not retired
+ * @param {boolean} post.isHeld whether the board holds a post under the post's id
+ * @throws {BoardRefusal} `not-granted`; `retired`, saying where to write instead
+ */
+export function refuseUnlessTaken({ from, to, mayAddress, successor, isHeld }) {
+  refuseUnlessMayAddress(from, to, mayAddress);
+  if (!isHeld) refuseWhereRetired(to, successor);
+}
+
+/**
+ * The refusal of a new post to a retired member, naming its successor.
  *
  * @param {import('./member-id.mjs').MemberId} to the post's recipient
  * @param {import('./member-id.mjs').MemberId | undefined} successor whom `to` is retired to, undefined where it is not retired

@@ -11,7 +11,7 @@ const [M1, M2] = ['01ARYZ6S41TSV4RRFFQ69G5FAV', '01ARYZ6S41TSV4RRFFQ69G5FAW'];
 /** `board-state` run for pi's turn end with `args`, on a board whose release of hand-overs is `releaseHandOver`; resolves to its answer's value. */
 async function turnEndWith(args, releaseHandOver, { whole = false } = {}) {
   const clock = virtualClock();
-  const port = { recordLayer: async () => {}, releaseHandOver, memberState: async () => ({ state: 'listening' }) };
+  const port = { recordLayer: async () => {}, releaseHandOver, memberState: async () => ({ state: 'listening' }), successorOf: async () => undefined };
   const io = { env: {}, clock, readStdin: async () => '', board: async () => ({ port, timing: timingOf(undefined, clock) }), port: async () => port, eventTime: async () => clock.now(), harnessProcess: async () => undefined };
   const answer = await runSingleCommand('board-state', STATE, ['--as', 'run/critic', '--harness', 'pi', '--session', 'the-session', '--event', 'agent_settled', ...args], io);
   if (whole) return answer;

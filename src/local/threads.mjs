@@ -1,3 +1,4 @@
+import { successorOf } from '../grants.mjs';
 import { memberListOf } from '../member-list.mjs';
 import { listingAsked, pageOf, totalOf } from '../thread-listing.mjs';
 import { threadShown, threadsShown, threadStandIn } from '../thread-answers.mjs';
@@ -40,7 +41,8 @@ export async function threadGiven(folder, reader, thread) {
 /** The port's `threads`: refused `not-granted` for a reader the grants do not define. */
 export async function threads(folder, reader, given, memberState) {
   const asked = listingAsked(given);
-  const listed = memberListOf(await readGrants(folder.grants), reader);
+  const grants = await readGrants(folder.grants);
+  const listed = memberListOf(grants, reader);
   const page = await threadsGiven(folder, reader, asked);
-  return { ...page, threads: await threadsShown(reader, page.threads, { listed, memberState }) };
+  return { ...page, threads: await threadsShown(reader, page.threads, { listed, lookUps: { memberState, successorOf: async (member) => successorOf(grants, member) } }) };
 }

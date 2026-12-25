@@ -1,7 +1,7 @@
 import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 
 /**
- * What a NATS installation of the board holds: three streams and seven key-value buckets.
+ * What a NATS installation of the board holds: three streams and eight key-value buckets.
  *
  * - `BOARD`, over `board.>`: the board's record, which only forwarders write (`subjects.mjs` names
  *   its subjects). It keeps every record with no age limit and takes one message per subject,
@@ -31,6 +31,8 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  *   record is, and read by the member alone.
  * - `addressable`: under each member's key, whom it may address (`member-list.mjs`), which the forwarder
  *   publishes from the grants and only that member reads, as members do not hold the grants tables.
+ * - `retired`: under the key of each member the grants retire, its successor's id (`retirements.mjs`), and
+ *   nothing once they no longer do, which the forwarder publishes from the grants and any member reads.
  * - `forwarders`: each running forwarder's record, `{ holder, until }`, under its holder.
  * - `issued`: the user keys the installation issued to each member, which the installation reads and
  *   writes, and a forwarder reads to learn whom credentials were issued to; and, under a key no member
@@ -42,7 +44,7 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
 export const STREAM = 'BOARD';
 export const REQUESTS = 'REQUESTS';
 export const THREADS = 'THREADS';
-export const BUCKETS = Object.freeze({ presence: 'presence', unread: 'unread', wakes: 'wakes', turns: 'turns', addressable: 'addressable', forwarders: 'forwarders', issued: 'issued' });
+export const BUCKETS = Object.freeze({ presence: 'presence', unread: 'unread', wakes: 'wakes', turns: 'turns', addressable: 'addressable', retired: 'retired', forwarders: 'forwarders', issued: 'issued' });
 export const MARKER_TTL = '1s';
 /** The header a request's message carries its name in, as the local board names a request's file. */
 export const REQUEST_NAME_HEADER = 'Board-Request';
@@ -91,6 +93,7 @@ export function bucketOptions() {
     [BUCKETS.wakes]: { history: 1, allow_direct: false },
     [BUCKETS.turns]: { history: 1, allow_direct: false },
     [BUCKETS.addressable]: { history: 1, allow_direct: true },
+    [BUCKETS.retired]: { history: 1, allow_direct: true },
     [BUCKETS.forwarders]: { history: 1, allow_direct: true, markerTTL: 1000 },
     [BUCKETS.issued]: { history: 1, allow_direct: true },
   };

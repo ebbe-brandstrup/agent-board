@@ -9,6 +9,7 @@ import { sayingOnce } from '../src/forwarder/faults-said.mjs';
 import { decidedUnder, hasForwarder, stepsAfterRequests } from '../src/nats/forwarding.mjs';
 import { askedAgain, NeverAnswered } from '../src/nats/asking-again.mjs';
 import { BUCKETS, REQUEST_NAME_HEADER, REQUESTS } from '../src/nats/layout.mjs';
+import { publishedKeys } from '../src/nats/published-keys.mjs';
 import { storedMessage } from '../src/nats/stored-messages.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -230,6 +231,7 @@ test('a request in a slot of no member the grants name and no credential was iss
 test("a fault of the board's own work in returning is said, and the undeliverable step still runs", async () => {
   const looked = [];
   const client = {
+    bucket: async () => ({ put: async () => {} }),
     list: async () => failingAsNobodyForesaw(),
     first: async (stream) => { looked.push(stream); return null; },
     get: async () => null,
@@ -238,7 +240,7 @@ test("a fault of the board's own work in returning is said, and the undeliverabl
   const retired = grantsFrom({ members: { 'run/builder': {}, 'run/critic': { retiredTo: 'run/builder' } } });
   const lines = [];
   const settled = settledRetirements();
-  const steps = { grants: retired, settled, awaited: awaitedMessages(settled), sayFault: sayingOnce((line) => lines.push(line)), progressed: async () => {}, stopped: () => false };
+  const steps = { grants: retired, settled, awaited: awaitedMessages(settled), retirements: publishedKeys(BUCKETS.retired), sayFault: sayingOnce((line) => lines.push(line)), progressed: async () => {}, stopped: () => false };
   assert.deepEqual(await stepsAfterRequests(client, steps, timingOf(undefined, virtualClock())), { recorded: 0 });
   assert.deepEqual([lines.map(({ failed }) => failed?.at), looked], [['the messages of retired members'], [`KV_${BUCKETS.unread}`]]);
 });

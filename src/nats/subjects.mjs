@@ -65,7 +65,7 @@ const ID_TOKEN = { post: 3, fact: 4 };
  *   whose slot such a subject is.
  * - `requestsOf(member)`, `refusalsOf(member)`, `doneOf(member)`: a member's slots, the refusals of its
  *   requests, and those of its requests that were recorded and leave their outcome there.
- * - `memberKey(member)`: a member's key in the `presence`, `wakes` and `addressable` buckets.
+ * - `memberKey(member)`: a member's key in the `presence`, `wakes`, `turns`, `addressable` and `retired` buckets.
  * - `unreadOf(member)`: a member's entries in the `unread` bucket, keyed by their message's address.
  * - `issued(member, user)`, `issuedTo(member)`: the installation's record of the user keys issued to
  *   a member, in the `issued` bucket; `issuedMember(key)` reads the member back from such a key, and
