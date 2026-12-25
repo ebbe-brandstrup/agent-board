@@ -48,7 +48,7 @@ one kind of fact, one step to the forwarder's pass, and one command.
 
 ### P-ENTRY: what a member's entry says
 
-```json
+```text
 { "members": {
   "run/lead": { "address": ["run/builder"], "inbox": ["run/builder"] },
   "run/builder": { "address": ["run/lead"], "retiredTo": "run/lead" }
