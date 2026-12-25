@@ -250,13 +250,13 @@ T3 orders a thread's posts and facts together, as a post after a `finished` fact
 gives that order. The local record numbers posts and facts apart, so two of them recorded in one commit have no order
 between them: give both one sequence first, which changes `BOARD_FORM`'s written forms.
 
-- [ ] **Failing cases:** `a post and a finish recorded in one commit are given in the order decided`, on the local board, where alone one commit holds several decisions; A43 with agents of two efforts and no read grant; `limits combine`; `a listing with no kind
+- [x] **Failing cases:** `a post and a finish recorded in one commit are given in the order decided`, on the local board, where alone one commit holds several decisions; A43 with agents of two efforts and no read grant; `limits combine`; `a listing with no kind
   given lists no aside, and its total counts none`; `a listing limited to open
   threads reads the text of no finished one, and its total comes from the names it already read`; `a
   listing follows a finish, a read, a placing, a move and a thread emptied`; `a
   listing reads one entry a thread however many posts it holds`; `a page goes on from the last and repeats none when nothing has
   changed`; `a forwarder killed before it published a move publishes it when the next one runs`.
-- [ ] **Run**, see them fail, implement, run green. **Commit.**
+- [x] **Run**, see them fail, implement, run green. **Commit.**
 
 ### T8a: A listen passes over what its member recorded (P-RECORDED)
 
