@@ -124,9 +124,9 @@ returned. A post refused meanwhile stays refused under its id, as every refused 
 
 ### P-SAID: who can see that a member is retired
 
-`board state`, `board present` and `board heartbeat` say today that a message waits for the member's next session. For a
-retired member that is false, so each also gives `retiredTo`, the successor, and a `means` that says to write to it. What the member's
-session is doing is still given, since it can be running as its member is retired.
+`board state`, `board present` and `board heartbeat`, and the door that gives a harness the same state, say today that a
+message waits for the member's next session. For a retired member that is false, so each also gives `retiredTo`, the
+successor, and a `means` that says to write to it. What the member's session is doing is still given, since it can be running as its member is retired.
 
 On the local board a command reads the tables. On NATS a member does not hold them, so the forwarder publishes each
 retired member with its successor, and every member may look one up by its id, as it may a member's presence. The forwarder makes what is published equal to the tables in each pass, once it has decided the pass's requests. An undone retirement is published as
@@ -151,8 +151,8 @@ recorder granted an inbox records it, and a coordinator may reply in such a thre
 recipient's alone.
 
 **On NATS a grant is part of the credential,** so a coordinator is issued a new one when an agent is added, as `read`
-grants require now. Listing under each of a member's four view names would fill a credential at 12 to 15 agents whose
-inbox and posts are both read. An inbox is therefore listed under one name. Reads that need that name at once take turns. How many agents a
+grants require now. Listing under each of a member's four view names would leave room for about
+half as many agents as listing under one. An inbox is therefore listed under one name. Reads that need that name at once take turns. How many agents a
 coordinator's credential then holds, measured by issuing it against the 61,440 bytes one may take:
 
 | Ids of the coordinator and its agents | Inbox and posts read, agents addressing ids of one length | The same, of two lengths | Inbox alone read |

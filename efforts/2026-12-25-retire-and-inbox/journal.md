@@ -126,3 +126,12 @@ tasks, rules first. Whichever of this effort and owner-threads reaches `main` se
   say so, and a read then recorded is the outcome.
 - Retirements are published after a pass's requests, so a slow write holds none up. Cases that undo a retirement wait for
   a whole pass, since a pass under way may still hold the older tables. The outcomes move to a module of their own.
+
+## 2026-12-25: review round 4 found nothing meaningful, and the planning ends
+
+Its nits were folded in: a long local mailbox is returned in commits of a bounded size, since one commit of tens of
+thousands of facts outlasts the forwarder's lease; the `board-state` door says a member is retired as `board state` does;
+the flow runs `present` and `heartbeat` too; and an unread message to a member that is not retired is asserted untouched.
+
+Over the four rounds the findings that repeated came from one mechanism, `listen` made to depend on outcomes, and ended
+when it was taken out rather than when it was handled better.

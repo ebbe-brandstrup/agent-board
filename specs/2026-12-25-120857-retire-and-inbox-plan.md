@@ -20,7 +20,7 @@ step does. An inbox is one new port operation over what both boards already publ
 ## Implementation handoff
 
 - **Branch:** `implement/retire-and-inbox`, merging into `main`.
-- **Order:** T1, T2, T3, T4, T5, T6, T7, T8, T9, T10. T6 needs only T1, and T7 only T1.
+- **Order:** T1, T2, T3, T4, T5, T6, T7, T8, T9, T10. T6 needs T1 and, for its NATS part, T5; T7 needs only T1.
 - **Gates:** `node --run quick-gate` on each task, and the integration files the task names. The full gate runs once, at
   the final commit.
 - **Shared files.** The owner-threads effort changes `src/grants.mjs`, `src/records.mjs`, `src/forwarder/decisions.mjs`,
@@ -112,7 +112,7 @@ recorder's list of kinds and of what a span carries); tests `test/records.test.m
 - `meaningOfReturned(member, successor) -> string`, which says: the member was retired before it read this message; T1's
   `whereToWriteInstead`; the text stays, `board show` gives it; a session already handed it may still read it, and a read
   recorded later means it was read after all.
-- `src/outcomes.mjs`, which takes the outcomes out of `src/records.mjs`, near its 400 lines: one table of outcomes in rank
+- `src/outcomes.mjs`, which takes the outcomes out of `src/records.mjs`, near its 400 lines, its importers with them: one table of outcomes in rank
   order, from which the rest derive: `read` (written by the recipient, leaves the inbox's
   unread), `returned` (by the forwarder, leaves it), `undeliverable` (by the forwarder, stays). `OUTCOME_KINDS` and
   `outcomeOf` keep their meaning. `isUnread(facts) -> boolean`. `mayRecordOutcome(kind, facts) -> boolean`: whether
@@ -182,7 +182,8 @@ fixture table); tests `test/returning.test.mjs`, `test/receiver-wakes.test.mjs`,
   the board that the messages' number makes grow, and `append(decided: { fact, message }[], progressed)
   -> Promise<number>`, which writes a fact only where no read of its message is held, and leaves no message it was given on the member's unread list.
 - `appendOutcomes(record, facts, sayFault)` in `src/local/undeliverable.mjs`, in place of `appendUndeliverable`, for
-  either of the forwarder's kinds. It commits once, and the store's `append` calls `progressed` after it.
+  either of the forwarder's kinds. The store's `append` gives it at most 500 facts at a
+  time, each a commit, and calls `progressed` between them, so a long mailbox does not hold the forwarder past its lease.
 - `readAmong` drops a hand-over, and `isReadAsFarAsKnown` leaves a message out of a wake, where `isUnread` is false of its
   facts. Both are renamed for that.
 
@@ -197,7 +198,8 @@ step, and the pass publishes again where either wrote.
   the wake`.
 - [ ] **Failing cases,** in the returned suite, run on the local board here and on NATS by T5:
   - `A53 a pass returns what a retired member had not read, an undeliverable message among them, and leaves a read one`:
-    three messages, the table changed, and `facts` awaited; then `returned.successor` is the successor on two, and the
+    three messages, and one to a member that is not
+    retired, the table changed, and `facts` awaited; the last is still unread and holds `delivered` alone; then `returned.successor` is the successor on two, and the
     third holds `delivered` and `read` alone.
   - `A52 a return decided before its message was read and appended after the read is not written`.
   - `A52 a read recorded after a return stands beside it`.
@@ -229,7 +231,8 @@ now, so a fault in one does not keep the other from running.
 
 - [ ] **Failing cases,** in `test/nats-returning.test.mjs`, over the wire's stand-in: `reading a retired member's unread
   entries reports progress after each, however many there are, and after a retired member with none`; `a fault in returning is said, and the undeliverable step
-  still runs`. In `test/nats-unread.test.mjs`: `A54 a returned message's entry is settled by the walk, and handed to
+  still runs`, over the pass's steps after its requests, which `src/nats/forwarding.mjs` exports for it as it does
+  `decidedUnder`. In `test/nats-unread.test.mjs`: `A54 a returned message's entry is settled by the walk, and handed to
   nobody`.
 - [ ] **Failing cases,** in `test/board-port-nats.integration.mjs`, the return recorded as `recordAsDecided` does, which
   leaves the entry: `A54 a returned message whose entry was left behind is neither counted nor handed over, its member not
@@ -243,7 +246,8 @@ now, so a fault in one does not keep the other from running.
 
 **Files:** create `src/nats/retirements.mjs`; modify `src/adapter.mjs`, `src/local/adapter.mjs`, `src/nats/adapter.mjs`,
 `src/nats/layout.mjs` (bucket `retired`), `src/nats/permissions.mjs`, `src/nats/forwarding.mjs`, `src/records.mjs`,
-`src/member-state.mjs`, `src/subcommands.mjs`, `README.md`; tests `test/member-state.test.mjs`,
+`src/member-state.mjs`, `src/subcommands.mjs`, `src/receiver/commands.mjs` (the `board-state` door, which answers as
+`board state` does, through the same function), `README.md`; tests `test/member-state.test.mjs`,
 `test/nats-retirements.test.mjs`, `test/nats-permissions.test.mjs`, `test/support/places/board-port-suite.mjs`.
 
 **Consumes:** T1's `successorOf` and `retiredMembers`. **Produces:**
@@ -344,7 +348,8 @@ member whose inbox it may read.
 - [ ] **Failing flow,** on both boards, through the shipped commands: `A61 a coordinator sees what its agent has not read,
   retires it, and the sender learns whom to write to instead`. The sender is a third member. The lead's `inbox --of <builder> --unread` gives the
   message; the table gains `retiredTo`; the sender's `facts` is awaited until `returned.successor` is the lead; its next
-  post is refused `retired` with the lead in `why`; `state` gives `retiredTo`; the inbox is `[]` with `--unread`, and holds
+  post is refused `retired` with the lead in `why`; `state`, `present` and
+  `heartbeat` each give `retiredTo`; the inbox is `[]` with `--unread`, and holds
   the message without it.
 - [ ] **Failing case,** in the flow every harness shares, left out unless the harness offers `resume`: `A54 a message
   returned while its member's session was ended is not handed to the session taken up, which reads the next post`. The
@@ -353,7 +358,8 @@ member whose inbox it may read.
 - [ ] **README:** in the part on grants, what `retiredTo` and `inbox` do, that a successor's entry stays while a member
   is retired to it and what happens where it does not, that a returned message cannot be un-returned, that a post
   refused meanwhile is posted again under a new id,
-  and that on a local board a retirement takes effect once a forwarder runs, which any board command starts. The example
+  and that on a local board a retirement takes effect once a forwarder runs, which any board
+  command of the user who owns the board folder starts. The example
   table is `json`. The upgrade paragraph already tells a user of a changed form what to do; confirm it holds.
 - [ ] **TECH_DEBT:** in "On NATS, a recorder's credential reads at most about thirty members", what an inbox grant adds
   and the design's table of agents, with what it depends on.
