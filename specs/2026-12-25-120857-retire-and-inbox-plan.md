@@ -505,13 +505,13 @@ member whose inbox it may read.
 **Files:** create `test/flows/retired-member.flow.mjs`; modify `test/support/places/real-harness/harness-flow.mjs`, `README.md`, `TESTING.md` (the flow's row),
 `TECH_DEBT.md`.
 
-- [ ] **Failing flow,** on both boards, through the shipped commands: `A61 a coordinator sees what its agent has not read,
+- [x] **Failing flow,** on both boards, through the shipped commands: `A61 a coordinator sees what its agent has not read,
   retires it, and the sender learns whom to write to instead`. The sender is a third member. The lead's `inbox --of <builder> --unread` gives the
   message; the table gains `retiredTo`; the sender's `facts` is awaited until `returned.successor` is the lead; its next
   post is refused `retired` with the lead in `why`; `state`, `present` and
   `heartbeat` each give `retiredTo`; the inbox is `[]` with `--unread`, and holds
   the message without it.
-- [ ] **Failing case,** in the flow every harness shares, left out unless the harness offers `resume`: `A54 a message
+- [x] **Failing case,** in the flow every harness shares, left out unless the harness offers `resume`: `A54 a message
   returned while its member's session was ended is not handed to the session taken up, which reads the next post`. The
   session ends; a message is posted; the member is retired and `returned` awaited; the retirement is undone and a whole pass waited for;
   a second message is posted; the session is taken up and is handed the second alone.
@@ -528,9 +528,9 @@ member whose inbox it may read.
   renaming the new one over it, since a folder's watcher need not see a file rewritten in place. See each recipe start an
   idle board's forwarder on such a change, on its own platform, and say in the journal which was not run. The example
   table is `json`. The upgrade paragraph already tells a user of a changed form what to do; confirm it holds.
-- [ ] **TECH_DEBT:** in the entry T7 rewrote on the length of a NATS credential, what an inbox grant adds
+- [x] **TECH_DEBT:** in the entry T7 rewrote on the length of a NATS credential, what an inbox grant adds
   and the design's table of agents, with what it depends on.
-- [ ] **Run** `BOARD_COMMANDS_FROM=dist node --test test/flows/retired-member.flow.mjs`, the same for each installed harness's
+- [x] **Run** `BOARD_COMMANDS_FROM=dist node --test test/flows/retired-member.flow.mjs`, the same for each installed harness's
   flow file, and `node --run check:docs`.
   **Commit.**
 

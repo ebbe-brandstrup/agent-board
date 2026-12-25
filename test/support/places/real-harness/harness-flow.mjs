@@ -17,6 +17,9 @@ const { builder, critic } = MEMBERS;
 /** The undeliverable lease, short so a message no session can reach gets its fact within a case. */
 const UNDELIVERABLE_MS = 2000;
 
+/** `OWNER_GRANTS`, with the critic retired to the orchestrator. */
+const CRITIC_RETIRED = { members: { ...OWNER_GRANTS.members, [critic]: { ...OWNER_GRANTS.members[critic], retiredTo: MEMBERS.orchestrator } } };
+
 /**
  * Declares the flow every supported harness runs, against the real harness `name` and the scripted
  * model, on a local board of its own: each case states a guarantee the board makes to every
@@ -368,6 +371,21 @@ export function harnessFlow(name) {
       window = await harness.resume(session);
       await becomes(signal, 'listening');
       assert.equal(await sessionNow(), session);
+    });
+
+    test('A54 a message returned while its member\'s session was ended is not handed to the session taken up, which reads the next post', { skip: leftOutUnlessOffered(setup, 'resume') }, async ({ signal }) => {
+      await becomes(signal, 'listening');
+      await harness.exit(window);
+      await becomes(signal, 'offline');
+      await noReceiverLeft(signal);
+      const returned = await post('before the retirement');
+      await board.grant(CRITIC_RETIRED);
+      await eventually(signal, () => factsOf(returned), (facts) => facts.returned !== undefined, `message ${returned.id} is returned`);
+      await board.grant(OWNER_GRANTS);
+      await board.afterAPass({ from: builder, to: MEMBERS.orchestrator });
+      const next = await post('once the retirement was undone');
+      await takenUpAndAskedAbout(signal, [next], () => harness.resume(session));
+      assert.deepEqual([(await factsOf(returned)).read, harness.model.carrying(returned.id)], [undefined, 0], 'the session was not handed the message returned');
     });
 
     test('the harness killed outright leaves its member offline with no receiver, and a post to it undeliverable offline; the resumed session is asked about that and what it was handed in a running tool and never read, with nobody typing, each run handed each at most once', { skip: leftOutUnlessOffered(setup, 'resume') }, async ({ signal }) => {

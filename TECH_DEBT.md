@@ -297,6 +297,16 @@ the subject around the id, so shorter ids gain little. A member that may post li
 1,380 with the 14-character ids. Reading a member's inbox as well costs more than reading its posts: with the inbox and the
 posts of every other member granted, a recorder with those ids holds 314 members.
 
+A coordinator that may post to its agents and is granted their inboxes, measured the same way, holds at most:
+
+| Ids of the coordinator and its agents | Agents, inbox and posts read | Agents, inbox alone read |
+| --- | --- | --- |
+| 28 and 47 characters | 369 | 579 |
+| 9 and 15 characters | 490 | 765 |
+
+How many depends on the length of the agents' ids and on what is granted for each; which of them the coordinator may
+post to adds nothing.
+
 What is owed is what a long line and a long credential cost, measured on nats-server 2.15.3:
 
 - Before login, whoever can reach the server can make it hold an unfinished line until its time to log in is up: 200 such
