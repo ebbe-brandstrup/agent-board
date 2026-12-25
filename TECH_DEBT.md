@@ -769,6 +769,26 @@ prompt no later event shows again, is one whose step fails before it reads what 
 cannot be read. The session's user is told, but for agy's. Revisit when something that outlives a member's sessions on a
 machine, such as the local forwarder or a door of its own, can carry a kept read to the board.
 
+## A user is told a read was lost where the board recorded it and only its copy could not be kept
+
+A read a model was shown is kept on its machine before the board is asked for it. Where keeping it fails, as with a full
+disk or a state folder the user may not write, and the board then records the read, the user is still told that the read
+"was not written and could not be kept on this machine". Seen by running a Codex read with a file in the state folder's
+place. The read is held, so nothing is lost but the user's trust in the sentence, each time a message is shown while the
+folder cannot be written. Likely only on such a machine. What would close it: the read step says which of the shown reads
+were neither answered nor kept, and a loss is told for those alone. To be closed before or with the entry below, whose
+fix hides it.
+
+## No flow of a real harness shows a read being kept
+
+The flows that run a real harness confine it to its own folder and the board's, and the state folder is neither, so every
+read a door there tries to keep fails, in runs that pass. The flows wait for what the board records, which it does
+without the copy. That a read is kept, and asked for again after the board was out of reach, is held by unit cases and by
+the doors' own files, but not against a real session, which `CLAUDE.md` asks of every guarantee. The note of a turn begun
+is kept in the same folder and is not shown there either. A door that could no longer keep a read would pass every flow.
+What would close it: the flows give the harness the state folder, which was tried with pi and Claude Code and passes, and
+assert that no door told its user of a read it could not keep.
+
 ## pi can both run a wake and put it back into the editor
 
 Where pi's model answers just as Escape is pressed, pi 1.11.0 both enters a queued wake into the conversation and puts

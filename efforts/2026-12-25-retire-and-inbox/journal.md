@@ -343,3 +343,8 @@ board form 6 and view form 3, so this effort's are `'7-returned'` and 4.
 - **A refused inbox on NATS says what to do in the refusal itself,** as the design asks and the plan put in the help alone.
 - **I committed one change with a failing integration case** (`14816a9`), since the step that was to stop me did not. The
   failure was the server's own, met under load and recorded in `TECH_DEBT.md`; the step reads each result now.
+- **Two faults `main` has too were found while T10 was reviewed,** neither of them caused by this effort nor on the way to
+  its goal: a user told a read was lost that the board recorded, and no real harness's flow showing a read kept. Both are
+  in `TECH_DEBT.md` with what closes them, and told to the captain, since the second touches a rule of `CLAUDE.md`.
+- **On NATS a return ends "unread" twice,** by the fact and by the entry removed, so breaking either alone leaves the flow
+  green there. Each has its own cases.
