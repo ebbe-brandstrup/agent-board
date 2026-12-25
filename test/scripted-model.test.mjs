@@ -4,7 +4,7 @@ import { frameShown } from './support/values/frames.mjs';
 import { anthropicAnswer, anthropicTurn } from './support/values/scripted-model/anthropic.mjs';
 import { responsesAnswer, responsesTurn } from './support/values/scripted-model/openai-responses.mjs';
 import { geminiAnswer, geminiTurn } from './support/values/scripted-model/gemini.mjs';
-import { answerTo, failTurn, heldToolRuns, holdUntil, leftUnanswered } from './support/values/scripted-model/script.mjs';
+import { answerTo, failTurn, heldToolRuns, holdUntil, leftUnanswered, runCommand } from './support/values/scripted-model/script.mjs';
 import { handedPerRun, shownIn, timesHanded, whereShown } from './support/values/scripted-model/hand-overs.mjs';
 
 const POSTED = { id: '01JDQ0000000000000000R0001', thread: '01JDQ0000000000000000R0002' };
@@ -60,6 +60,11 @@ describe('the scripted model answers a turn by its script', () => {
   test("agy's request to start the receiver runs its command line in the background", () => {
     const text = "Start the agent board's receiver now, in the background.\n\n(node /tmp/door/board-receive.mjs --harness agy)\n\nnode /tmp/door/board-receive.mjs --harness agy\n";
     assert.deepEqual(answerTo({ carriesToolResult: false, text }), { shell: 'node /tmp/door/board-receive.mjs --harness agy', background: true });
+  });
+
+  test('a turn asking to run a command runs the decoded shell command verbatim, newlines and quotes included', () => {
+    const cmd = `node '/tmp/door/board.mjs' post --from run/critic --to run/builder 'a; $(echo x) "q"'\ntouch /tmp/x`;
+    assert.deepEqual(answerTo({ carriesToolResult: false, text: runCommand(cmd) }), { shell: cmd });
   });
 
   test('a turn whose text ends asking to fail is refused, and one where more follows, as a harness joins a refused prompt to the next, is answered as the rest asks', () => {
@@ -201,6 +206,15 @@ describe('the Gemini interface', () => {
     const typed = `<USER_REQUEST>\n${failTurn()}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-23T16:15:46+01:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting.\n</USER_SETTINGS_CHANGE>`;
     assert.deepEqual(geminiTurn({ contents: [said(typed)] }), { carriesToolResult: false, text: failTurn() });
     assert.deepEqual(answerTo(geminiTurn({ contents: [said(typed)] })), { refuse: 'the scripted model refuses this request' });
+  });
+
+  test("hook system messages agy places beside a typed prompt are kept before the user's request, so the receiver instruction is read and FAIL-TURN at the end still refuses", () => {
+    const instruction = "Start the agent board's receiver now, in the background.\n\nnode /tmp/door/board-receive.mjs --harness agy\n";
+    const withHello = `<SYSTEM_MESSAGE>\n${instruction}</SYSTEM_MESSAGE>\n<USER_REQUEST>\nhello\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\ntime\n</ADDITIONAL_METADATA>`;
+    assert.deepEqual(geminiTurn({ contents: [said(withHello)] }), { carriesToolResult: false, text: `${instruction}hello` });
+    assert.deepEqual(answerTo(geminiTurn({ contents: [said(withHello)] })), { shell: 'node /tmp/door/board-receive.mjs --harness agy', background: true });
+    const withFail = `<SYSTEM_MESSAGE>\n${instruction}</SYSTEM_MESSAGE>\n<USER_REQUEST>\n${failTurn()}\n</USER_REQUEST>`;
+    assert.deepEqual(answerTo(geminiTurn({ contents: [said(withFail)] })), { refuse: 'the scripted model refuses this request' });
   });
 
   test("a turn is all the request shows after the model's last answer, as a wake agy put in a canceled tool's response before the next prompt", () => {

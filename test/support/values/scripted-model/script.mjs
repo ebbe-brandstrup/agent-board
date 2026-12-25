@@ -39,6 +39,14 @@ export function leftUnanswered() {
   return 'LEAVE-UNANSWERED';
 }
 
+/**
+ * What a case types to have the model run the exact shell command `command` (encoded as base64 so
+ * quotes, shell metacharacters and newlines pass through the terminal intact).
+ */
+export function runCommand(command) {
+  return `RUN-COMMAND ${Buffer.from(command, 'utf8').toString('base64')}`;
+}
+
 /** agy's request that the session start the board's receiver: the command line on a line of its own after a blank one. */
 const RECEIVER_REQUEST = /Start the agent board's receiver now[\s\S]*?\n\n(?<command>node [^\n]+)\n/;
 
@@ -75,9 +83,12 @@ export function answerTo({ carriesToolResult, running, text }, { reply } = {}) {
   if (text.trimEnd().endsWith(failTurn())) return { refuse: 'the scripted model refuses this request' };
   const hold = [...text.matchAll(/HOLD-UNTIL (?<file>\S+)/g)].at(-1);
   if (hold) return { shell: `touch ${shellWord(heldToolRuns(hold.groups.file))} && until [ -e ${shellWord(hold.groups.file)} ]; do sleep 0.1; done` };
+  const run = [...text.matchAll(/RUN-COMMAND (?<encoded>[A-Za-z0-9+/=]+)/g)].at(-1);
+  if (run) return { shell: Buffer.from(run.groups.encoded, 'base64').toString('utf8') };
+  if (replied) return replied;
   const receiver = RECEIVER_REQUEST.exec(text);
   if (receiver) return { shell: receiver.groups.command, background: true };
-  return replied ?? { text: 'OK' };
+  return { text: 'OK' };
 }
 
 function replyCommand({ board, as }, { id, from }) {

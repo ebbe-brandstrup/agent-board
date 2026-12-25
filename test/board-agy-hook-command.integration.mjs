@@ -36,27 +36,29 @@ describe('board-agy-hook on a local board', () => {
   const hookEnv = () => ({ ...board.envOf(critic), BOARD_MEMBER: critic, PLUGIN_ROOT });
   const invoke = (name, stdin) => runCommand('board-agy-hook', [name], hookEnv(), { stdin });
 
-  test("fed agy's SessionStart, it prints a systemMessage with the member brief and receiver instruction", async () => {
+  test("fed agy's SessionStart, it prints an injectSteps systemMessage with the member brief and receiver instruction", async () => {
     const transcriptPath = path.join(folder, 'transcript.jsonl');
     const stdin = harnessEvent('agy', 'SessionStart', { artifactDirectoryPath: folder, transcriptPath });
     const { status, stdout, stderr } = await invoke('session-start', stdin);
     assert.deepEqual([status, stderr], [0, '']);
     const parsed = JSON.parse(stdout);
-    assert.equal(typeof parsed.systemMessage, 'string');
-    assert.match(parsed.systemMessage, /You are run\/critic on the agent board\./);
-    assert.match(parsed.systemMessage, /board-receive\.mjs/);
+    const message = parsed.injectSteps?.[0]?.systemMessage?.systemMessage;
+    assert.equal(typeof message, 'string');
+    assert.match(message, /You are run\/critic on the agent board\./);
+    assert.match(message, /board-receive\.mjs/);
   });
 
-  test("fed agy's PreInvocation (invocationNum 0), it records the turn's start and prints a systemMessage with the member brief and receiver instruction", async () => {
+  test("fed agy's PreInvocation (invocationNum 0), it records the turn's start and prints an injectSteps systemMessage with the member brief and receiver instruction", async () => {
     const transcriptPath = path.join(folder, 'transcript.jsonl');
     await writeFile(transcriptPath, `${JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'hi' })}\n`);
     const stdin = harnessEvent('agy', 'PreInvocation', { artifactDirectoryPath: folder, transcriptPath });
     const { status, stdout, stderr } = await invoke('pre-invocation', stdin);
     assert.deepEqual([status, stderr], [0, '']);
     const parsed = JSON.parse(stdout);
-    assert.equal(typeof parsed.systemMessage, 'string');
-    assert.match(parsed.systemMessage, /You are run\/critic on the agent board\./);
-    assert.match(parsed.systemMessage, /board-receive\.mjs/);
+    const message = parsed.injectSteps?.[0]?.systemMessage?.systemMessage;
+    assert.equal(typeof message, 'string');
+    assert.match(message, /You are run\/critic on the agent board\./);
+    assert.match(message, /board-receive\.mjs/);
     assert.equal((await board.run(['state', critic])).value.state, 'working');
   });
 

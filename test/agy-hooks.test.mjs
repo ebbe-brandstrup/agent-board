@@ -355,11 +355,14 @@ test('a model call whose transcript cannot be read still records its turn, and r
   assert.deepEqual([stdout, /transcript/.test(stderr)], ['{}', true], stderr);
 });
 
+const injected = (text) => ({ injectSteps: [{ systemMessage: { systemMessage: text } }] });
+
 test('A11 session-start, first pre-invocation, and stop emit brief once per run and receiver instruction when needed, and {} when already present and told or on later invocations', async () => {
   // Fresh conversation at session-start (transcript not created yet -> ENOENT -> prompts 0)
   const fresh = reaching({ present: false, files: {} });
   const started = await run('session-start', EVENTS['session-start'], fresh);
-  assert.deepEqual([JSON.parse(started.stdout), started.stderr], [{ systemMessage: `${BRIEF}\n\n${stopInstruction(COMMAND)}` }, '']);
+  assert.deepEqual([JSON.parse(started.stdout), started.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
+  assert.equal(JSON.parse(fresh.files['/artifacts/scratch/agent-board-send-back.json']).startTold?.trigger, 'session-start');
   assert.ok(fresh.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true })));
 
   // Already present and already told for this run -> {}
@@ -370,7 +373,8 @@ test('A11 session-start, first pre-invocation, and stop emit brief once per run 
   // Resumed conversation with no SessionStart: first pre-invocation (invocationNum: 0) emits brief + receiver and calls startRun
   const resumed = reaching({ present: false, files: { '/transcript': typed(1) } });
   const firstCall = await run('pre-invocation', EVENTS['pre-invocation'], resumed);
-  assert.deepEqual([JSON.parse(firstCall.stdout), firstCall.stderr], [{ systemMessage: `${BRIEF}\n\n${stopInstruction(COMMAND)}` }, '']);
+  assert.deepEqual([JSON.parse(firstCall.stdout), firstCall.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
+  assert.equal(JSON.parse(resumed.files['/artifacts/scratch/agent-board-send-back.json']).startTold?.trigger, 'first-model-call');
   assert.ok(resumed.calls.some(([call, member, session]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION));
 
   // Subsequent model call (invocationNum > 0) emits {} and does not check ownPresence or startRun
@@ -378,13 +382,25 @@ test('A11 session-start, first pre-invocation, and stop emit brief once per run 
   assert.deepEqual(await run('pre-invocation', eventOf('PreInvocation', { initialNumSteps: 2, invocationNum: 1 }), secondCall), { stdout: '{}', stderr: '' });
   assert.equal(secondCall.calls.some(([call]) => call === 'ownPresence' || call === 'startRun'), false);
 
-  // Stop after pre-invocation already told for the same run/armed/prompts emits {}
+  // Stop after pre-invocation told the agent, when no receiver armed during the turn, still fires its fallback once, and never loops
+  const stopFallback = await run('stop', EVENTS.stop, reaching({ present: false, files: resumed.files }));
+  assert.deepEqual([JSON.parse(stopFallback.stdout), stopFallback.stderr], [{ decision: 'continue', reason: stopInstruction(COMMAND) }, '']);
   assert.deepEqual(await run('stop', EVENTS.stop, reaching({ present: false, files: resumed.files })), { stdout: '{}', stderr: '' });
+
+  // PreInvocation does not repeat SessionStart's telling on the same turn
+  const startThenPre = reaching({ present: false, files: { '/transcript': typed(1) } });
+  const fromStart = await run('session-start', EVENTS['session-start'], startThenPre);
+  assert.deepEqual([JSON.parse(fromStart.stdout), fromStart.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
+  assert.deepEqual(await run('pre-invocation', EVENTS['pre-invocation'], reaching({ present: false, files: startThenPre.files })), { stdout: '{}', stderr: '' });
+  // And Stop still fires its fallback once if no receiver armed after SessionStart told the agent
+  const fallbackAfterStart = await run('stop', EVENTS.stop, reaching({ present: false, files: startThenPre.files }));
+  assert.deepEqual([JSON.parse(fallbackAfterStart.stdout), fallbackAfterStart.stderr], [{ decision: 'continue', reason: stopInstruction(COMMAND) }, '']);
+  assert.deepEqual(await run('stop', EVENTS.stop, reaching({ present: false, files: startThenPre.files })), { stdout: '{}', stderr: '' });
 
   // Present for this conversation at session-start, but never told brief for this run -> brief only, then {}
   const presentUntold = reaching({ present: true, files: {} });
   const briefOnly = await run('session-start', EVENTS['session-start'], presentUntold);
-  assert.deepEqual([JSON.parse(briefOnly.stdout), briefOnly.stderr], [{ systemMessage: BRIEF }, '']);
+  assert.deepEqual([JSON.parse(briefOnly.stdout), briefOnly.stderr], [injected(BRIEF), '']);
   assert.deepEqual(await run('session-start', EVENTS['session-start'], presentUntold), { stdout: '{}', stderr: '' });
 });
 
@@ -392,7 +408,7 @@ test('emitting only brief at session-start or pre-invocation does not suppress S
   const files = { '/transcript': typed(1) };
   const atStart = reaching({ present: true, armed: RECEIVER_A, files });
   const started = await run('session-start', EVENTS['session-start'], atStart);
-  assert.deepEqual([JSON.parse(started.stdout), started.stderr], [{ systemMessage: BRIEF }, '']);
+  assert.deepEqual([JSON.parse(started.stdout), started.stderr], [injected(BRIEF), '']);
 
   // Receiver becomes absent with the same armed id and prompt count: Stop must still ask to start it
   const atStop = reaching({ present: false, armed: RECEIVER_A, files });
@@ -415,13 +431,13 @@ test('pre-invocation at invocationNum 0 checks ownPresence before recording turn
 test('A14 a new conversation id in the same process is told again with brief and receiver, and calls startRun with the new conversation id and same process holder', async () => {
   const reaches = reaching({ present: false, files: {} });
   const first = await run('session-start', EVENTS['session-start'], reaches);
-  assert.deepEqual(JSON.parse(first.stdout), { systemMessage: `${BRIEF}\n\n${stopInstruction(COMMAND)}` });
+  assert.deepEqual(JSON.parse(first.stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
 
   const nextConversation = 'conversation-2';
   const nextReaches = reaching({ present: true, presentFor: CONVERSATION, presentIn: AGY_PROCESS, files: {} });
   const nextEvent = eventOf('SessionStart', { conversationId: nextConversation, rootConversationId: nextConversation });
   const second = await run('session-start', nextEvent, nextReaches);
-  assert.deepEqual([JSON.parse(second.stdout), second.stderr], [{ systemMessage: `${BRIEF}\n\n${stopInstruction(COMMAND)}` }, '']);
+  assert.deepEqual([JSON.parse(second.stdout), second.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
   assert.ok(nextReaches.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === nextConversation && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true })));
 });
 
@@ -429,11 +445,11 @@ test('A14b the same conversation id under a new process is told again even when 
   const sharedFiles = { '/transcript': typed(1) };
   const firstRun = reaching({ present: false, harnessProcess: AGY_PROCESS, files: sharedFiles });
   const first = await run('pre-invocation', EVENTS['pre-invocation'], firstRun);
-  assert.deepEqual(JSON.parse(first.stdout), { systemMessage: `${BRIEF}\n\n${stopInstruction(COMMAND)}` });
+  assert.deepEqual(JSON.parse(first.stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
 
   // Same conversation, same folder (with told-record from AGY_PROCESS), new process AGY_PROCESS_2
   const secondRun = reaching({ present: false, harnessProcess: AGY_PROCESS_2, files: sharedFiles });
   const second = await run('pre-invocation', EVENTS['pre-invocation'], secondRun);
-  assert.deepEqual([JSON.parse(second.stdout), second.stderr], [{ systemMessage: `${BRIEF}\n\n${stopInstruction(COMMAND)}` }, '']);
+  assert.deepEqual([JSON.parse(second.stdout), second.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
   assert.ok(secondRun.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS_2, keptForItsHolder: true })));
 });

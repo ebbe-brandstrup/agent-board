@@ -175,9 +175,9 @@ async function reachOnStart({ name, event, member, pluginRoot, io, until, trigge
   const runKey = runKeyOf(event.conversationId, harness);
   const now = { armed: presence.receiver?.toString() ?? null, prompts, runKey };
   const last = await lastSendBack(io, record);
-  const lastReceiver = last?.receiver;
+  const lastStartTold = last?.startTold;
   const needBrief = last?.briefRunKey !== runKey;
-  const needReceiver = reachDecision({ presence, here: { conversation: event.conversationId, harness }, trigger, now, last: lastReceiver }) === 'start';
+  const needReceiver = reachDecision({ presence, here: { conversation: event.conversationId, harness }, trigger, now, last: lastStartTold }) === 'start';
   if (!needBrief && !needReceiver) return [];
   const root = requirePluginRoot(pluginRoot);
   const contributions = [];
@@ -193,7 +193,8 @@ async function reachOnStart({ name, event, member, pluginRoot, io, until, trigge
   }
   const next = {
     ...(needBrief ? { briefRunKey: runKey } : last?.briefRunKey === undefined ? {} : { briefRunKey: last.briefRunKey }),
-    ...(needReceiver ? { receiver: now } : lastReceiver === undefined ? {} : { receiver: lastReceiver }),
+    ...(needReceiver ? { startTold: { ...now, trigger } } : lastStartTold === undefined ? {} : { startTold: lastStartTold }),
+    ...(last?.stopTold === undefined ? {} : { stopTold: last.stopTold }),
   };
   await io.writeFile(record, JSON.stringify(next));
   return contributions;
@@ -221,9 +222,13 @@ async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, un
   const runKey = runKeyOf(event.conversationId, harness);
   const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)), runKey };
   const last = await lastSendBack(io, record);
-  if (reachDecision({ presence, here, trigger: 'turn-end', now, last: last?.receiver }) === 'nothing') return undefined;
+  if (reachDecision({ presence, here, trigger: 'turn-end', now, last: last?.stopTold }) === 'nothing') return undefined;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString() });
-  const next = { ...(last?.briefRunKey === undefined ? {} : { briefRunKey: last.briefRunKey }), receiver: now };
+  const next = {
+    ...(last?.briefRunKey === undefined ? {} : { briefRunKey: last.briefRunKey }),
+    ...(last?.startTold === undefined ? {} : { startTold: last.startTold }),
+    stopTold: now,
+  };
   await io.writeFile(record, JSON.stringify(next));
   return { part: 'receiver', decision: 'continue', text: stopInstruction(command) };
 }
@@ -250,14 +255,14 @@ function sendBackRecordOf({ artifactDirectoryPath }) {
   return `${artifactDirectoryPath}/scratch/agent-board-send-back.json`;
 }
 
-/** @returns {Promise<{ briefRunKey?: string, receiver?: { armed: string | null, prompts: number, runKey?: string } } | undefined>} undefined where the conversation never recorded a telling */
+/** @returns {Promise<{ briefRunKey?: string, startTold?: { armed: string | null, prompts: number, runKey?: string, trigger?: string }, stopTold?: { armed: string | null, prompts: number, runKey?: string } } | undefined>} undefined where the conversation never recorded a telling */
 async function lastSendBack(io, record) {
   try {
     const parsed = JSON.parse(await io.readFile(record));
-    if (parsed && typeof parsed === 'object' && Object.hasOwn(parsed, 'armed') && !Object.hasOwn(parsed, 'receiver')) {
+    if (parsed && typeof parsed === 'object' && Object.hasOwn(parsed, 'armed') && !Object.hasOwn(parsed, 'startTold') && !Object.hasOwn(parsed, 'stopTold')) {
       return {
         ...(parsed.briefRunKey === undefined ? {} : { briefRunKey: parsed.briefRunKey }),
-        receiver: { armed: parsed.armed, prompts: parsed.prompts, ...(parsed.runKey === undefined ? {} : { runKey: parsed.runKey }) },
+        stopTold: { armed: parsed.armed, prompts: parsed.prompts, ...(parsed.runKey === undefined ? {} : { runKey: parsed.runKey }) },
       };
     }
     return parsed;

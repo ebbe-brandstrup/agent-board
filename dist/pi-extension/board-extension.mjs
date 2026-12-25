@@ -168,13 +168,13 @@ var HARNESS_ROWS = Object.freeze({
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
       "read-settled": { kind: "events", proofs: ["CAP3"] },
       "event-answer-composed": { kind: "stated", proofs: ["A6", "A7"] },
-      "reachable-at-start": { kind: "instructed", proofs: ["A8"] },
-      "reachable-on-resume": { kind: "instructed", proofs: ["A8"] },
+      "reachable-at-start": { kind: "instructed", proofs: ["A8", "A22"] },
+      "reachable-on-resume": { kind: "instructed", proofs: ["A8", "A23"] },
       "bare-idle-launch": { offered: false, reason: "agy fires no hook on a bare launch until the first prompt (R1)" },
       "bare-idle-resume": { offered: false, reason: "agy fires no hook on a bare resume until the first prompt (R2)" },
       "told-identity": { kind: "instructed", proofs: ["A9"] },
-      "replying-without-approval": { kind: "launch-rules", proofs: ["A19", "A19a", "A19b", "A20", "A21"] },
-      "run-known": { kind: "events", proofs: ["A15", "A16", "A17", "A17b", "A17c"] },
+      "replying-without-approval": { kind: "launch-rules", proofs: ["A19", "A19a", "A19b", "A20", "A21", "A24"] },
+      "run-known": { kind: "events", proofs: ["A15", "A16", "A17", "A17b", "A17c", "A25"] },
       "session-end-known": { offered: false, reason: "agy runs no SessionEnd hook and ends its background commands with itself on /exit or closed window; kill -9 is caught by the receiver parent watch (KNOWN_LIMITATIONS.md)" }
     }
   })

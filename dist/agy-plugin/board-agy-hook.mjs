@@ -4322,13 +4322,13 @@ var HARNESS_ROWS = Object.freeze({
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
       "read-settled": { kind: "events", proofs: ["CAP3"] },
       "event-answer-composed": { kind: "stated", proofs: ["A6", "A7"] },
-      "reachable-at-start": { kind: "instructed", proofs: ["A8"] },
-      "reachable-on-resume": { kind: "instructed", proofs: ["A8"] },
+      "reachable-at-start": { kind: "instructed", proofs: ["A8", "A22"] },
+      "reachable-on-resume": { kind: "instructed", proofs: ["A8", "A23"] },
       "bare-idle-launch": { offered: false, reason: "agy fires no hook on a bare launch until the first prompt (R1)" },
       "bare-idle-resume": { offered: false, reason: "agy fires no hook on a bare resume until the first prompt (R2)" },
       "told-identity": { kind: "instructed", proofs: ["A9"] },
-      "replying-without-approval": { kind: "launch-rules", proofs: ["A19", "A19a", "A19b", "A20", "A21"] },
-      "run-known": { kind: "events", proofs: ["A15", "A16", "A17", "A17b", "A17c"] },
+      "replying-without-approval": { kind: "launch-rules", proofs: ["A19", "A19a", "A19b", "A20", "A21", "A24"] },
+      "run-known": { kind: "events", proofs: ["A15", "A16", "A17", "A17b", "A17c", "A25"] },
       "session-end-known": { offered: false, reason: "agy runs no SessionEnd hook and ends its background commands with itself on /exit or closed window; kill -9 is caught by the receiver parent watch (KNOWN_LIMITATIONS.md)" }
     }
   })
@@ -4848,7 +4848,7 @@ function serialiseAgyAnswer(eventName, composed) {
   if (hasDecision) {
     throw new BoardRefusal("bad-invocation", `event ${JSON.stringify(eventName)} does not take a decision; only Stop does`);
   }
-  return hasText ? JSON.stringify({ systemMessage: text2 }) : NOTHING;
+  return hasText ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text2 } }] }) : NOTHING;
 }
 
 // src/receiver/receiver-asks.mjs
@@ -4989,9 +4989,9 @@ async function reachOnStart({ name, event, member, pluginRoot, io: io2, until, t
   const runKey = runKeyOf(event.conversationId, harness);
   const now = { armed: presence.receiver?.toString() ?? null, prompts, runKey };
   const last = await lastSendBack(io2, record);
-  const lastReceiver = last?.receiver;
+  const lastStartTold = last?.startTold;
   const needBrief = last?.briefRunKey !== runKey;
-  const needReceiver = reachDecision({ presence, here: { conversation: event.conversationId, harness }, trigger, now, last: lastReceiver }) === "start";
+  const needReceiver = reachDecision({ presence, here: { conversation: event.conversationId, harness }, trigger, now, last: lastStartTold }) === "start";
   if (!needBrief && !needReceiver) return [];
   const root = requirePluginRoot(pluginRoot);
   const contributions = [];
@@ -5007,7 +5007,8 @@ async function reachOnStart({ name, event, member, pluginRoot, io: io2, until, t
   }
   const next = {
     ...needBrief ? { briefRunKey: runKey } : last?.briefRunKey === void 0 ? {} : { briefRunKey: last.briefRunKey },
-    ...needReceiver ? { receiver: now } : lastReceiver === void 0 ? {} : { receiver: lastReceiver }
+    ...needReceiver ? { startTold: { ...now, trigger } } : lastStartTold === void 0 ? {} : { startTold: lastStartTold },
+    ...last?.stopTold === void 0 ? {} : { stopTold: last.stopTold }
   };
   await io2.writeFile(record, JSON.stringify(next));
   return contributions;
@@ -5022,9 +5023,13 @@ async function sendBackToStartReceiver({ name, event, member, pluginRoot, io: io
   const runKey = runKeyOf(event.conversationId, harness);
   const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io2.readFile(event.transcriptPath)), runKey };
   const last = await lastSendBack(io2, record);
-  if (reachDecision({ presence, here, trigger: "turn-end", now, last: last?.receiver }) === "nothing") return void 0;
+  if (reachDecision({ presence, here, trigger: "turn-end", now, last: last?.stopTold }) === "nothing") return void 0;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString() });
-  const next = { ...last?.briefRunKey === void 0 ? {} : { briefRunKey: last.briefRunKey }, receiver: now };
+  const next = {
+    ...last?.briefRunKey === void 0 ? {} : { briefRunKey: last.briefRunKey },
+    ...last?.startTold === void 0 ? {} : { startTold: last.startTold },
+    stopTold: now
+  };
   await io2.writeFile(record, JSON.stringify(next));
   return { part: "receiver", decision: "continue", text: stopInstruction(command) };
 }
@@ -5049,10 +5054,10 @@ function sendBackRecordOf({ artifactDirectoryPath }) {
 async function lastSendBack(io2, record) {
   try {
     const parsed = JSON.parse(await io2.readFile(record));
-    if (parsed && typeof parsed === "object" && Object.hasOwn(parsed, "armed") && !Object.hasOwn(parsed, "receiver")) {
+    if (parsed && typeof parsed === "object" && Object.hasOwn(parsed, "armed") && !Object.hasOwn(parsed, "startTold") && !Object.hasOwn(parsed, "stopTold")) {
       return {
         ...parsed.briefRunKey === void 0 ? {} : { briefRunKey: parsed.briefRunKey },
-        receiver: { armed: parsed.armed, prompts: parsed.prompts, ...parsed.runKey === void 0 ? {} : { runKey: parsed.runKey } }
+        stopTold: { armed: parsed.armed, prompts: parsed.prompts, ...parsed.runKey === void 0 ? {} : { runKey: parsed.runKey } }
       };
     }
     return parsed;

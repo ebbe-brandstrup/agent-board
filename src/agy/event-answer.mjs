@@ -80,8 +80,9 @@ export function composeEventAnswer(contributions) {
  *
  * - On `Stop`: `{ decision, reason }` when `decision` and `text` are present, `{ decision }` when
  *   only `decision` is present, `'{}'` when neither is present; refuses `text` without `decision`.
- * - On non-`Stop` hooks (`SessionStart`, `PreInvocation`, `PostInvocation`, ...): `{ systemMessage }`
- *   when `text` is present, `'{}'` when empty; refuses `decision`.
+ * - On non-`Stop` hooks (`SessionStart`, `PreInvocation`, `PostInvocation`, ...):
+ *   `{ injectSteps: [{ systemMessage: { systemMessage: text } }] }` when `text` is present, `'{}'`
+ *   when empty; refuses `decision`.
  *
  * @param {string} eventName the agy hook event name (`SessionStart`, `PreInvocation`, `PostInvocation`, `Stop`, ...)
  * @param {{ text?: string, decision?: string }} composed
@@ -100,5 +101,5 @@ export function serialiseAgyAnswer(eventName, composed) {
   if (hasDecision) {
     throw new BoardRefusal('bad-invocation', `event ${JSON.stringify(eventName)} does not take a decision; only Stop does`);
   }
-  return hasText ? JSON.stringify({ systemMessage: text }) : NOTHING;
+  return hasText ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) : NOTHING;
 }

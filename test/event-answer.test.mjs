@@ -111,10 +111,10 @@ test('A6 serialiseAgyAnswer handles empty, Stop with/without text, non-Stop syst
     { part: 'brief', text: 'you are run/critic' },
   ]);
   assert.deepEqual(JSON.parse(serialiseAgyAnswer('SessionStart', startComposed)), {
-    systemMessage: 'you are run/critic\n\nstart receiver',
+    injectSteps: [{ systemMessage: { systemMessage: 'you are run/critic\n\nstart receiver' } }],
   });
   assert.deepEqual(JSON.parse(serialiseAgyAnswer('PreInvocation', startComposed)), {
-    systemMessage: 'you are run/critic\n\nstart receiver',
+    injectSteps: [{ systemMessage: { systemMessage: 'you are run/critic\n\nstart receiver' } }],
   });
 
   for (const eventName of ['SessionStart', 'PreInvocation', 'PostInvocation']) {
@@ -168,7 +168,7 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
   const brief = memberIdentity({ member: critic, boardCommand: `${pluginRoot}/board.mjs` });
 
   const pre = await agyHook('pre-invocation', { env, input: JSON.stringify({ ...baseEvent, hookEventName: 'PreInvocation', initialNumSteps: 0, invocationNum: 0 }), io });
-  assert.deepEqual([JSON.parse(pre.stdout), pre.stderr], [{ systemMessage: `${brief}\n\n${stopInstruction(command)}` }, '']);
+  assert.deepEqual([JSON.parse(pre.stdout), pre.stderr], [{ injectSteps: [{ systemMessage: { systemMessage: `${brief}\n\n${stopInstruction(command)}` } }] }, '']);
 
   const preLater = await agyHook('pre-invocation', { env, input: JSON.stringify({ ...baseEvent, hookEventName: 'PreInvocation', initialNumSteps: 1, invocationNum: 1 }), io });
   assert.deepEqual(preLater, { stdout: '{}', stderr: '' });
