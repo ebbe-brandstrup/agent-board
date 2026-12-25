@@ -84,6 +84,48 @@ test('a post to a member its grants do not let it address is refused as not-gran
   assert.deepEqual([refusedWith(decided), decided.refusal.message], ['not-granted', 'run/lead may not post to run/critic']);
 });
 
+/** The grants above with the critic retired to the lead, and allowed to record what the builder says to it. */
+const criticRetired = grantsFrom({
+  members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'], record: ['run/builder'], retiredTo: 'run/lead' }, 'run/lead': {} },
+});
+
+test('A51 a post to a retired member is refused retired, naming its successor', () => {
+  const decided = decide(recordOf([]), postEntry(builder, P2, postText(critic, 'x')), { given: criticRetired });
+  assert.deepEqual([refusedWith(decided), decided.refusal?.message], ['retired', 'run/critic is retired and takes no posts; run/lead takes the place of run/critic: any other member writes to run/lead instead, which takes a grant to address it']);
+});
+
+test('A51 a sender that may not address a retired member is refused not-granted, and told nothing of the retirement', () => {
+  const strangers = grantsFrom({ members: { 'run/builder': {}, 'run/critic': { retiredTo: 'run/lead' }, 'run/lead': {} } });
+  const decided = decide(recordOf([]), postEntry(builder, P2, postText(critic, 'x')), { given: strangers });
+  assert.deepEqual([refusedWith(decided), decided.refusal.message], ['not-granted', 'run/builder may not post to run/critic']);
+});
+
+test('A51 a recorded post asked for again after its recipient was retired is settled', () => {
+  assert.deepEqual(decide(withLoggedPost(), postEntry(builder, P1, postText(critic, 'first')), { given: criticRetired }), { outcome: 'settled' });
+});
+
+test('A51 a recorded post whose text cannot be read is told so when asked for again, its recipient retired or not', () => {
+  const damaged = unreadable(withLoggedPost(), { from: builder, to: critic });
+  for (const given of [grants, criticRetired]) {
+    const decided = decide(damaged, postEntry(builder, P1, postText(critic, 'first')), { given });
+    assert.deepEqual([refusedWith(decided), decided.refusal.message], ['bad-record', 'the record cannot be read']);
+  }
+});
+
+test('a reply to a retired member is refused, and records nothing about its parent', () => {
+  const fromCritic = newPost({ id: P1, from: critic, to: builder, text: 'first', verifiedBy: 'grants-alone', at: earlier, threadOf: () => undefined });
+  const decided = decide(recordOf([fromCritic, newFact({ fact: 'delivered', about: P1, by: critic, at: earlier })]), postEntry(builder, P2, postText(critic, 're', P1)), { given: criticRetired });
+  assert.deepEqual([refusedWith(decided), decided.records], ['retired', undefined]);
+});
+
+test("a retired member's own post and read, and what it records from its owner, are decided as any member's", () => {
+  const recordedFacts = (entry) => decide(withLoggedPost(), entry, { given: criticRetired }).records?.map((record) => record.fact ?? `${record.from} to ${record.to}`);
+  const saidToIt = serialiseRequest(postRequest({ to: critic, text: 'typed', recordFrom: builder }));
+  assert.deepEqual(recordedFacts(postEntry(critic, P2, postText(builder, 'still here'))), ['run/critic to run/builder', 'delivered']);
+  assert.deepEqual(recordedFacts(readEntry(critic, P1)), ['read']);
+  assert.deepEqual(recordedFacts(postEntry(critic, P2, saidToIt)), ['run/builder to run/critic', 'delivered', 'read']);
+});
+
 test('a post from a member the tables do not define is refused as not-granted', () => {
   assert.equal(refusedWith(decide(recordOf([]), postEntry(MemberId.parse('run/stranger'), P2, postText(critic, 'x')))), 'not-granted');
 });

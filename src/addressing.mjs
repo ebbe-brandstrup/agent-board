@@ -1,4 +1,5 @@
 import { BoardRefusal } from './refusal.mjs';
+import { whereToWriteInstead } from './retirement.mjs';
 
 /**
  * The refusal of a post its sender may not address to its recipient, and its wording, which every
@@ -13,4 +14,16 @@ import { BoardRefusal } from './refusal.mjs';
  */
 export function refuseUnlessMayAddress(from, to, mayAddress) {
   if (!mayAddress) throw new BoardRefusal('not-granted', `${from} may not post to ${to}`);
+}
+
+/**
+ * The refusal of a new post to a retired member. It names the successor, so it is for a sender that may address the
+ * member, and it is not asked of a post the board already holds.
+ *
+ * @param {import('./member-id.mjs').MemberId} to the post's recipient
+ * @param {import('./member-id.mjs').MemberId | undefined} successor whom `to` is retired to, undefined where it is not retired
+ * @throws {BoardRefusal} `retired`, saying where to write instead, where there is a successor
+ */
+export function refuseWhereRetired(to, successor) {
+  if (successor !== undefined) throw new BoardRefusal('retired', `${to} is retired and takes no posts; ${whereToWriteInstead(to, successor)}`);
 }

@@ -3224,9 +3224,52 @@ async function listenOnce(port, member, wait2) {
   return taken2.message;
 }
 
+// src/retirement.mjs
+function retirementsOf(stated, defined) {
+  const statements = Map.groupBy(stated.filter(({ member }) => defined.has(member)), ({ member }) => member);
+  const successors = /* @__PURE__ */ new Map();
+  const faults = [];
+  for (const member of statements.keys()) {
+    const { last, broken } = endOfChain(member, statements, defined);
+    if (broken === void 0) successors.set(member, last);
+    else faults.push(unfollowedFault(member, broken, statements));
+  }
+  return { successors, faults };
+}
+function whereToWriteInstead(retired, successor) {
+  return `${successor} takes the place of ${retired}: any other member writes to ${successor} instead, which takes a grant to address it`;
+}
+function endOfChain(member, statements, defined) {
+  const met = /* @__PURE__ */ new Set();
+  let current = member;
+  while (statements.has(current)) {
+    met.add(current);
+    const [next, ...others] = new Set(statements.get(current).map(({ successor }) => successor));
+    if (others.length > 0) return { broken: { at: current, why: "the tables do not agree on one" } };
+    if (!defined.has(next)) return { broken: { at: current, why: `the grants do not define ${next}` } };
+    if (met.has(next)) return { broken: { at: current, why: `the successors of ${next} lead back to it` } };
+    current = next;
+  }
+  return { last: current };
+}
+function unfollowedFault(member, { at, why }, statements) {
+  const chain = [.../* @__PURE__ */ new Set([member, at])].map((each) => inWords(statements.get(each))).join(", and ");
+  return {
+    table: statements.get(member).map(({ table }) => table).join(", "),
+    why: `${chain}, but ${why}, so ${member} is not retired and its other grants stand`,
+    members: []
+  };
+}
+function inWords(statements) {
+  return statements.map(({ table, member, successor }) => `${table} names ${successor} as the successor of ${member}`).join(" and ");
+}
+
 // src/addressing.mjs
 function refuseUnlessMayAddress(from, to, mayAddress) {
   if (!mayAddress) throw new BoardRefusal("not-granted", `${from} may not post to ${to}`);
+}
+function refuseWhereRetired(to, successor) {
+  if (successor !== void 0) throw new BoardRefusal("retired", `${to} is retired and takes no posts; ${whereToWriteInstead(to, successor)}`);
 }
 
 // src/agy/receiver-command.mjs
@@ -3955,43 +3998,6 @@ function parsedText(kind, text2) {
   }
 }
 
-// src/retirement.mjs
-function retirementsOf(stated, defined) {
-  const statements = Map.groupBy(stated.filter(({ member }) => defined.has(member)), ({ member }) => member);
-  const successors = /* @__PURE__ */ new Map();
-  const faults = [];
-  for (const member of statements.keys()) {
-    const { last, broken } = endOfChain(member, statements, defined);
-    if (broken === void 0) successors.set(member, last);
-    else faults.push(unfollowedFault(member, broken, statements));
-  }
-  return { successors, faults };
-}
-function endOfChain(member, statements, defined) {
-  const met = /* @__PURE__ */ new Set();
-  let current = member;
-  while (statements.has(current)) {
-    met.add(current);
-    const [next, ...others] = new Set(statements.get(current).map(({ successor }) => successor));
-    if (others.length > 0) return { broken: { at: current, why: "the tables do not agree on one" } };
-    if (!defined.has(next)) return { broken: { at: current, why: `the grants do not define ${next}` } };
-    if (met.has(next)) return { broken: { at: current, why: `the successors of ${next} lead back to it` } };
-    current = next;
-  }
-  return { last: current };
-}
-function unfollowedFault(member, { at, why }, statements) {
-  const chain = [.../* @__PURE__ */ new Set([member, at])].map((each) => inWords(statements.get(each))).join(", and ");
-  return {
-    table: statements.get(member).map(({ table }) => table).join(", "),
-    why: `${chain}, but ${why}, so ${member} is not retired and its other grants stand`,
-    members: []
-  };
-}
-function inWords(statements) {
-  return statements.map(({ table, member, successor }) => `${table} names ${successor} as the successor of ${member}`).join(" and ");
-}
-
 // src/grants.mjs
 function grantsFromTables(tables) {
   const faults = [];
@@ -4029,6 +4035,9 @@ function isOwnOrGranted(grants, reader, whose, permission) {
   const permissions = permissionsOfMember(grants, reader);
   if (permissions === void 0) return false;
   return target.equals(reader) || permissions[permission].has(target.toString());
+}
+function successorOf(grants, member) {
+  return grants.retired.get(requireMemberId(member).toString());
 }
 function mayRecord(grants, recorder, from) {
   const target = requireMemberId(from).toString();
@@ -4685,7 +4694,7 @@ var SUBCOMMANDS = commandTable({
     form: "--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... <text>",
     does: "Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --attach <file>, as often as needed, sends a file with it: the file is first copied into the folder the recipient has for files, under the id of the message, where the recipient reads it by the path the message names; the copy stays there whatever becomes of the post. --id is the id to post under: posting again under it with the same sender, recipient, parent, thread, fields, attachments and text is the same post, never a second one.",
     prints: "{ id, thread } once delivered. { id, queued, means } where the request waits on the board: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.",
-    refuses: { ...REQUEST_REFUSALS, "too-large": "the text is over the board's limit; `why` gives it", "unknown-parent": "--reply-to names a message the board does not hold or the sender may not read", "unknown-thread": "--thread names a thread the board does not hold, or whose first message is neither to nor from the post's sender or recipient", "bad-field": "a field is malformed, given twice, or `project` or `effort`, which the grants give; `why` says which", "no-attachments": "--attach: the recipient's grants entry names no folder for files, or the folder is not there on this machine or cannot be written, so the recipient could not read them; nothing is posted", "id-reused": "the board holds a different post under --id, or another file was sent under it by the same name", unconfirmed: "the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries" },
+    refuses: { ...REQUEST_REFUSALS, "too-large": "the text is over the board's limit; `why` gives it", retired: "the recipient is retired and takes no new posts; `why` names its successor, to write to instead, and not under an --id this refusal was given for", "unknown-parent": "--reply-to names a message the board does not hold or the sender may not read", "unknown-thread": "--thread names a thread the board does not hold, or whose first message is neither to nor from the post's sender or recipient", "bad-field": "a field is malformed, given twice, or `project` or `effort`, which the grants give; `why` says which", "no-attachments": "--attach: the recipient's grants entry names no folder for files, or the folder is not there on this machine or cannot be written, so the recipient could not read them; nothing is posted", "id-reused": "the board holds a different post under --id, or another file was sent under it by the same name", unconfirmed: "the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries" },
     run: async ({ from, to, id, replyTo, thread: thread2, field, question, attach, text: text2 }, io2) => {
       const message = { from, to, id, replyTo, thread: thread2, fields: fieldsGiven(field, question), text: text2 === "-" ? await io2.readStdin() : text2 };
       const port = await io2.port();
@@ -7339,6 +7348,7 @@ function checkPost({ record, grants, owner, id, request }) {
   else refuseUnlessMayRecord(grants, owner, request);
   const held = record.addressed(id);
   if (held === void 0) {
+    if (request.recordFrom === void 0) refuseWhereRetired(request.to, successorOf(grants, request.to));
     if (request.attachments !== void 0) refuseUnlessAttached({ post: id, files: filesOf(grants, request.to), attachments: request.attachments });
     if (request.thread !== void 0) refuseUnlessMayJoin(record, request.thread, { id, ...given4 });
     return;

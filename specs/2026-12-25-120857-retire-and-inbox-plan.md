@@ -173,13 +173,13 @@ recorder's list of kinds and of what a span carries); tests `test/records.test.m
 T1's `whereToWriteInstead`. `checkPost` asks it only where the board holds nothing under the id, and only of a post
 sent to another: one a member records for its owner is read as it is recorded, so it never waits for the member.
 
-- [ ] **Failing cases,** in `test/forwarder.test.mjs`: `A51 a post to a retired member is refused retired, naming its
+- [x] **Failing cases,** in `test/forwarder.test.mjs`: `A51 a post to a retired member is refused retired, naming its
   successor`; `A51 a sender that may not address a retired member is refused not-granted, and told nothing of the
   retirement`: the reason holds neither `retired` nor the successor; `A51 a recorded post asked for again after its
   recipient was retired is settled`; `A51 a recorded post whose text cannot be read is told so when
   asked for again, its recipient retired or not`; `a reply to a retired member is refused, and records nothing about its parent`; `a
   retired member's own post and read, and what it records from its owner, are decided as any member's`.
-- [ ] **Run** `node --test test/forwarder.test.mjs test/addressing.test.mjs`; fail, implement, green; `node --run
+- [x] **Run** `node --test test/forwarder.test.mjs test/addressing.test.mjs`; fail, implement, green; `node --run
   check:docs`. **Build. Commit.**
 
 ### T4: The forwarder returns a retired member's messages, on the local board (P-RETURNED, A53, A54, A68)

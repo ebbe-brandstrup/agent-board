@@ -26,8 +26,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  * whose read cannot be read has been read.
  *
  * - `post({ from, to, text, replyTo?, id?, thread?, fields?, attachments?, filedBy?, recordedBy? })` resolves to `{ id, thread }` once the board has stored
- *   the post and its delivered fact; refuses a post the grants do not allow, and `unknown-parent` a
- *   reply to a message the sender may not read, as to one the board does not hold. It waits for the
+ *   the post and its delivered fact; refuses a post the grants do not allow, `retired` one to a
+ *   retired member that the board does not hold, and `unknown-parent` a reply to a message the sender may not read, as to one the board does not hold. It waits for the
  *   forwarder's decision for as long as a forwarder's record is live, and resolves
  *   `{ id, queued: 'no-forwarder' }` where none is or the live one lapses: the request is on the
  *   board, and is delivered once a forwarder runs. A waiting post asks whether a forwarder is live
