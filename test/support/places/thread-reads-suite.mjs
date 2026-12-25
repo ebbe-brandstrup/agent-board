@@ -41,7 +41,7 @@ export function threadReadsSuite(openBoard) {
 
     const post = async (text, { from = builder, to = owner, ...given } = {}) => BoardId.parse(String((await board.portAs(given.recordedBy ?? from).post({ from, to, text, ...given })).id));
     const listing = (asked) => board.portAs(owner).threads(owner, asked).then(plain);
-    /** What the owner is given for `asked` once `holds` of it, since a board may publish a change after it answers the one that made it. */
+    /** What the owner is given for `asked` once `holds` of it, since a board may publish a change after it answers the one that made it, and a move thread by thread. */
     const listed = (signal, asked, holds, what) => eventually(signal, () => listing(asked), holds, what);
     const idsIn = ({ threads }) => threads.map(({ id }) => id);
     const areExactly = (...ids) => (given) => JSON.stringify(idsIn(given)) === JSON.stringify(ids.map(String));
@@ -87,8 +87,8 @@ export function threadReadsSuite(openBoard) {
       assert.deepEqual(await inIt(ask), [[`${ask}`, 'a question', ['delivered']]]);
       await board.portAs(builder).recordInTheLog(builder, { about: other, request: fileRequest({ thread: ask }) });
       assert.deepEqual(await inIt(ask), [[`${ask}`, 'a question', ['delivered']], [`${other}`, 'another', ['delivered', 'filed']]]);
-      const given = await listed(signal, { open: true }, areExactly(ask), 'the emptied thread is not listed');
-      assert.deepEqual([given.threads[0].last, given.total], [`${other}`, { threads: 1, unread: 1 }]);
+      const given = await listed(signal, { open: true }, (page) => areExactly(ask)(page) && page.threads[0].last === `${other}`, 'the move is listed in both threads');
+      assert.deepEqual(given.total, { threads: 1, unread: 1 });
       for (const [reader, id] of [[owner, other], [planner, ask]]) await assert.rejects(board.portAs(reader).thread(reader, id), (error) => error instanceof BoardRefusal && error.code === 'unknown-thread');
     });
   });

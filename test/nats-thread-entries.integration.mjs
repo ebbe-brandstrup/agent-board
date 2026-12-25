@@ -42,8 +42,8 @@ test('a move recorded by a forwarder that ended before it published it is listed
   }));
   assert.deepEqual([pass.recorded, idsOf(await listed())], [1, [`${second}`, `${first}`]]);
   await board.start();
-  const [moved] = await listedAs((threads) => threads.length === 1, 'the move is listed');
-  assert.deepEqual([moved.id, moved.last, moved.unread].map(String), [`${first}`, `${second}`, '2']);
+  const [moved] = await listedAs((threads) => threads.length === 1 && String(threads[0].last) === `${second}`, 'the move is listed in both threads');
+  assert.deepEqual([moved.id, moved.unread].map(String), [`${first}`, '2']);
 });
 
 test("a thread with more facts than the server gives in one answer is listed as its last one leaves it, and an entry is written only on the last its member has of the thread", async (t) => {

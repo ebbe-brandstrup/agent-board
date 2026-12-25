@@ -94,6 +94,8 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.deepEqual(await critics.markRead(first.id, critic), { recorded: true });
     assert.deepEqual(await critics.recordInTheLog(critic, { about: BoardId.parse(first.id), request: finishRequest() }), { recorded: true });
     assert.deepEqual(Object.keys(await critics.facts(critic, first.id)).sort(), ['delivered', 'read']);
+    assert.deepEqual((await critics.thread(critic, BoardId.parse(first.id))).map(({ text }) => text), ['first']);
+    assert.ok(Array.isArray((await critics.threads(critic, {})).threads));
     assert.equal((await critics.show(critic, first.id)).text, 'first');
     assert.deepEqual((await critics.posts(critic, builder)).map((post) => post.id.toString()), [first.id, second.id]);
     const { records } = await recorders.records(recorder, {});

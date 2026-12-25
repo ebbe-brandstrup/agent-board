@@ -179,7 +179,7 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   of `open` threads alone, is `{ threads, unread }`: how many threads match and how many of those
  *   hold a post the reader has not read. A thread whose entry cannot be read is given as
  *   `{ id, unreadable }`. A listing gives what the forwarder published, so on NATS it follows a record a moment
- *   after the record was answered. It refuses `not-granted` as `members` does.
+ *   after the record was answered, and a move one thread after the other. It refuses `not-granted` as `members` does.
  * - `thread(reader, id)` resolves to the posts from and to the reader that are in the thread `id`
  *   now, in the board's order, each whole with its `facts` as `facts` gives them, and `{ id, unreadable }` in the place of one that cannot
  *   be read. It refuses `unknown-thread` where there is none, the same answer for a thread between
